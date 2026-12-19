@@ -1,15 +1,11 @@
 import type { ResidualUnknownGraphConstraint } from "./residualUnknownGraphError.js";
 import { AnalysisError } from "./analysisErrorBase.js";
 
-/** Registry facts only the refusing ledger knows, for the caller's next step. */
 export interface UnknownRegistryFacts {
-  /** The stored head's revision, reported with a revision conflict. */
   readonly currentRevision?: number;
-  /** The stored unknown that a duplicate record would have created. */
   readonly existingUnknownId?: string;
 }
 
-/** Residual-unknown mutation failed a lifecycle, reference, or CAS invariant. */
 export class UnknownRegistryError extends AnalysisError {
   readonly _tag = "UnknownRegistryError";
 
@@ -21,7 +17,6 @@ export class UnknownRegistryError extends AnalysisError {
     | "revision-conflict"
     | "invalid-transition"
     | "integrity"
-    | "limit"
     | "constraint";
 
   constructor(
@@ -31,7 +26,6 @@ export class UnknownRegistryError extends AnalysisError {
       | "revision-conflict"
       | "invalid-transition"
       | "integrity"
-      | "limit"
       | ResidualUnknownGraphConstraint,
     options?: ErrorOptions & UnknownRegistryFacts,
   ) {

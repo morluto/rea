@@ -55,8 +55,6 @@ const observeEnvironment = async (
 it.each([undefined, ""])(
   "preserves Windows caller PATH %s and ownership token precedence at real process creation",
   async (path) => {
-    // On Windows this exercises the native Job Object launcher. On POSIX the
-    // configured-platform seam exposes the exact producer environment to a real child.
     const observed = await observeEnvironment("win32", path);
     const entries = Object.entries(observed);
     const canonical = Object.fromEntries(

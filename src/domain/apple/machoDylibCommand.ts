@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import type { MachoDependency } from "./dylibResolution.js";
 import { err, ok, type Result } from "../result.js";
@@ -16,7 +16,6 @@ const DEPENDENCY_COMMANDS: ReadonlyMap<number, MachoDependency["command"]> =
     [LC.LOAD_UPWARD_DYLIB, "LC_LOAD_UPWARD_DYLIB"],
   ]);
 
-/** Dependency order follows command order; LC_ID_DYLIB does not consume an ordinal. */
 export const machoDependencyCommand = (code: number) =>
   DEPENDENCY_COMMANDS.get(code) ?? null;
 
@@ -25,7 +24,6 @@ export const MACHO_DYLIB_NAME_MIN = 24;
 const MACHO_DYLIB_USE_NAME_OFFSET = 28;
 const DYLIB_USE_MARKER = 0x1a741800;
 
-// dyld interprets the alternate encoding on linked dependency commands.
 const canUseDylibFlags = (command: number, nameOffset: number): boolean =>
   nameOffset === MACHO_DYLIB_USE_NAME_OFFSET &&
   (command === LC.LOAD_DYLIB ||
@@ -41,20 +39,13 @@ export const machoDylibFieldsSize = (
     ? MACHO_DYLIB_USE_NAME_OFFSET
     : MACHO_DYLIB_NAME_MIN) - MACHO_DYLIB_FIELDS_OFFSET;
 
-/** Decode an admitted dylib prefix. The command, marker and name offset select the encoding. */
 export const readMachoDylibFields = (
   bytes: Uint8Array,
   command: number,
   nameOffset: number,
   littleEndian: boolean,
 ) => {
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+  const reader = new BinaryReader(bufferView(bytes), littleEndian, "macho");
   const timestamp = reader.u32(0);
   return {
     nameOffset,
@@ -69,7 +60,6 @@ export const readMachoDylibFields = (
 
 interface MachoDylibCommandFacts {
   readonly encoding: "dylib_command" | "dylib_use_command";
-  /** Classic commands have no flags field. Unknown modern bits remain source facts. */
   readonly flags: number | null;
   readonly currentVersion: number;
   readonly compatibilityVersion: number;
@@ -77,7 +67,6 @@ interface MachoDylibCommandFacts {
   readonly nameBytes: Uint8Array;
 }
 
-/** Decode classic or marker-bearing dylib fields without imposing text or flag policy. */
 export const readMachoDylibCommandFacts = (
   body: Uint8Array,
   command: number,

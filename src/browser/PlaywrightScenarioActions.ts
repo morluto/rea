@@ -41,14 +41,11 @@ interface PerformActionInput {
   readonly page: Page;
   readonly action: BrowserScenarioAction;
   readonly secrets: BrowserScenarioSecrets;
-  /** Origin of the scenario's start URL, the only origin a request step may address. */
   readonly startOrigin: string;
-  /** Cancellation of the step; a request step that sees it before sending sends nothing. */
   readonly signal?: AbortSignal | undefined;
   readonly onOpaqueRedirect?: () => void;
 }
 
-/** Watch the response selector before the UI action; matching does not prove action causality. */
 const savingResponse = (
   input: PerformActionInput,
   action: Extract<BrowserScenarioAction, { action: "click" | "press" }>,
@@ -65,7 +62,6 @@ const savingResponse = (
         signal: input.signal,
       });
 
-/** Execute one admitted declarative action; a request step sends one declared request through the page's own fetch, and no action runs caller-supplied code. */
 export const performPlaywrightScenarioAction = async (
   input: PerformActionInput,
 ): Promise<void> => {
@@ -74,7 +70,6 @@ export const performPlaywrightScenarioAction = async (
   const options = timeout === undefined ? {} : { timeout };
   switch (action.action) {
     case "goto":
-      // Placeholders fill the URL as written, before structured query values join it.
       await page.goto(
         secrets.url({
           ...action.destination,

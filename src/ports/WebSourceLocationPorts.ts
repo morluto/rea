@@ -12,7 +12,6 @@ import type {
 import type { z } from "zod";
 import type { ExecutionOptions } from "./AnalysisProvider.js";
 
-/** Actual selected source and local map bytes; no provider URL fetching. */
 export interface WebSourceLocationArtifacts extends SelectedWebScriptArtifacts {
   readonly sourceMap: {
     readonly file: z.output<typeof webArtifactFileSchema>;
@@ -21,7 +20,6 @@ export interface WebSourceLocationArtifacts extends SelectedWebScriptArtifacts {
   };
 }
 
-/** Replaceable artifact acquisition boundary for a caller-selected pairing. */
 export interface WebSourceLocationArtifactPort {
   close?(): Promise<void>;
   load(
@@ -30,7 +28,6 @@ export interface WebSourceLocationArtifactPort {
   ): Promise<Result<WebSourceLocationArtifacts, AnalysisError>>;
 }
 
-/** Replaceable codec receives map data and one explicit generated point. */
 export interface WebSourceMapPort {
   close?(): Promise<void>;
   trace(

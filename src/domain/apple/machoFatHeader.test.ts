@@ -1,9 +1,13 @@
 import { expect, it } from "vitest";
+import { bufferByteSource } from "../byteSource.js";
 import {
   readFatHeaderPrefix,
   readFatContainerHeader,
 } from "./machoContainer.js";
-import { readUniversalMachoImage } from "./machoImageSelection.js";
+import {
+  readUniversalMachoImage,
+  readUniversalMachoImageFromReader,
+} from "./machoImageSelection.js";
 
 const formats = [
   { magic: 0xcafebabe, wide: false, littleEndian: false },
@@ -70,7 +74,6 @@ it("keeps full-header file extent admission ahead of zero-count admission", () =
   });
 });
 
-/** A FAT header with `count` in its count field, `length` bytes long. */
 const fatHeader = (magic: number, count: number, length: number): Buffer => {
   const bytes = Buffer.alloc(length);
   bytes.writeUInt32BE(magic);
@@ -103,7 +106,6 @@ it.each(formats)(
       state: "truncated",
       extent,
     });
-    // A retained prefix is measured against the file's size, not its own.
     expect(readFatContainerHeader(bytes.subarray(0, 8), 30)).toMatchObject({
       state: "truncated",
       extent,
@@ -112,14 +114,11 @@ it.each(formats)(
 );
 
 it("keeps a short CAFEBABE file whose count reads as a JVM version outside FAT", () => {
-  // Major version 52 (Java 8) in the count field: a class file shorter than
-  // the table it would declare is not evidence of a cut-off universal file.
   expect(readFatContainerHeader(fatHeader(0xcafebabe, 52, 30), 30)).toEqual({
     state: "not-fat",
   });
 });
 
-/** A complete FAT32 file of arm64 and x86_64 slices, each a bare thin header. */
 const universalImage = (): Buffer => {
   const slices = [
     { cpuType: 0x0100000c, cpuSubtype: 0, offset: 4096 },
@@ -166,17 +165,26 @@ it.each([
     name: "a slice inside the FAT table",
     corrupt: (bytes: Buffer) => bytes.writeUInt32BE(16, 8 + 8),
   },
-])("keeps complete but corrupt FAT data malformed: $name", ({ corrupt }) => {
-  const bytes = universalImage();
-  corrupt(bytes);
-  const result = readUniversalMachoImage(bytes);
-  expect(result).toEqual({
-    ok: false,
-    error: expect.objectContaining({
-      failure: expect.objectContaining({ kind: "malformed", format: "macho" }),
-    }),
-  });
-  expect(result.ok ? undefined : result.error.failure).not.toHaveProperty(
-    "extent",
-  );
-});
+])(
+  "keeps complete but corrupt FAT data malformed: $name",
+  async ({ corrupt }) => {
+    const bytes = universalImage();
+    corrupt(bytes);
+    const result = readUniversalMachoImage(bytes);
+    expect(
+      await readUniversalMachoImageFromReader(bufferByteSource(bytes, 0)),
+    ).toEqual(result);
+    expect(result).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "malformed",
+          format: "macho",
+        }),
+      }),
+    });
+    expect(result.ok ? undefined : result.error.failure).not.toHaveProperty(
+      "extent",
+    );
+  },
+);

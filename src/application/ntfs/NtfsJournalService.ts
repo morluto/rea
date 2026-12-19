@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import { isHostLimitFailure } from "../../domain/parseFailure.js";
 import type { BigIntStats } from "node:fs";
 import {
@@ -14,22 +15,18 @@ import {
   assertStableArtifactState,
   projectStableArtifactFailure,
   stableArtifactInputOptions,
+  projectSelectedArtifactFileFailure,
   selectedFileRequirement,
   readerIntegrityFailure,
 } from "../../resources/index.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisAccessDeniedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
@@ -48,7 +45,11 @@ import {
   type MftMetadata,
 } from "../../domain/windows/ntfsMft.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import {
+  artifactFailureObservation,
+  completeProviderEvidence,
+  retainProjectedArtifactObservation,
+} from "../ProviderOperationExecution.js";
 
 type PathParameter = "mft_path" | "journal_path";
 const inputFailure = (
@@ -60,16 +61,11 @@ const inputFailure = (
     { path: [parameter], reason: "invalid_format", message },
   ]);
 
-/**
- * An acquisition the call could not hold: above the caller's
- * `max_file_bytes`, or (measured) beyond what the host could allocate.
- */
 const acquisitionConstraint = (
   kind: "budget" | "host",
   message: string,
   maxFileBytes: number,
   cause?: Error,
-  /** The acquisition's measured size, for a budget refusal. */
   requiredBytes?: number,
 ): AnalysisError =>
   new AnalysisResourceConstraintError(
@@ -104,8 +100,6 @@ const readFailure = (
   maxFileBytes: number,
 ): AnalysisError => {
   const { cause } = artifactFilePrimaryFacts(failure);
-  // The host could not hold an admitted acquisition in memory; this is
-  // measured capacity, not file I/O or the caller's byte budget.
   if (cause instanceof Error && isHostLimitFailure(cause))
     return acquisitionConstraint(
       "host",
@@ -136,24 +130,21 @@ const readFailure = (
     });
   if (cause instanceof ArtifactReaderFailure && cause.reason === "path")
     return inputFailure(parameter, cause.message, cause);
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return inputFailure(
-        parameter,
-        `Could not read the selected acquisition at ${path}`,
-        cause,
-      );
-  }
-  return new ArtifactOperationError(
-    operation,
-    "io",
-    undefined,
-    "NTFS acquisition read failed.",
-    { cause },
+  return (
+    projectSelectedArtifactFileFailure(
+      cause,
+      operation,
+      path,
+      "acquisition",
+      parameter,
+    ) ??
+    new ArtifactOperationError(
+      operation,
+      "io",
+      undefined,
+      "NTFS acquisition read failed.",
+      { cause },
+    )
   );
 };
 
@@ -167,7 +158,6 @@ const readAcquisition = async (
 ): Promise<Result<NtfsAcquisition, AnalysisError>> => {
   try {
     if (cached !== undefined) {
-      // A retained acquisition is admitted again under this call's budget.
       if (cached.snapshot.bytes.length > maxFileBytes)
         return err(
           acquisitionConstraint(
@@ -220,9 +210,7 @@ const retainCompletedMft = (
   failure: AnalysisError,
   metadata: MftMetadata,
 ) => {
-  const prior =
-    failure.partialObservation ??
-    primaryAnalysisError(failure).partialObservation;
+  const prior = artifactFailureObservation(failure);
   const observation = createEvidence(
     { path: input.mft_path, format: "ntfs-mft", sha256: mft.snapshot.sha256 },
     NTFS_JOURNAL_PROVIDER,
@@ -248,15 +236,7 @@ const retainCompletedMft = (
       locations: [{ kind: "artifact-path", path: input.mft_path }],
     },
   );
-  let current: AnalysisError | undefined = failure;
-  while (current !== undefined) {
-    if (
-      current.partialObservation === prior ||
-      current.partialObservation === undefined
-    )
-      current.partialObservation = observation;
-    current = current.cleanupPrimary;
-  }
+  retainProjectedArtifactObservation(failure, prior, observation);
   return err(failure);
 };
 
@@ -314,7 +294,6 @@ const inspectAdmittedJournal = async (
   cache: NtfsJournalCache,
   signal?: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  // Evidence records the caller's input; execution uses the resolved budget.
   const maxFileBytes =
     input.max_file_bytes ?? NTFS_JOURNAL_FILE_BYTES.default_value;
   const retained = cache.select(input.mft_path, input.journal_path);
@@ -341,7 +320,7 @@ const inspectAdmittedJournal = async (
         path: input.mft_path,
         sha256: mft.value.snapshot.sha256,
         bytes: mft.value.snapshot.bytes.length,
-      }),
+      } satisfies FileSnapshotPartialObservation),
     );
 
   const mftMetadata = selectMftMetadata(

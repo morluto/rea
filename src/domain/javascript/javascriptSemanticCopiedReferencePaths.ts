@@ -12,7 +12,6 @@ interface CopiedReferenceSource {
   readonly copyStartIndex?: number;
 }
 
-/** Map copied child selections once; the fresh copy itself keeps its own identity. */
 export const semanticCopiedReferencePath = (
   initializer: CopiedReferenceSource,
   path: PropertyPath,

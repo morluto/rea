@@ -24,18 +24,13 @@ const installCliRuntime = async (
   resultOutput = fixtureResultOutput.createCliResultOutput,
 ): Promise<void> => {
   await workspace.mkdir("dist");
-  // The bundle's entrypoints and shared chunks form one emitted runtime. The
-  // one-shot owner and its output admission stay production code; only the
-  // command runtime, its recorded registrars, and result output are replaced.
   await cp("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
     recursive: true,
   });
-  // Metadata remains external to the bundle and belongs to the same runtime.
   await cp(
     "dist/generatedPackageMetadata.js",
     workspace.path("dist/generatedPackageMetadata.js"),
   );
-  // Production chunks import their packages from the installation root.
   await symlink(
     resolve("node_modules"),
     workspace.path("node_modules"),
@@ -52,10 +47,9 @@ const installCliRuntime = async (
       "dist/cli-runtime/cliResultOutput.js",
       `${fixtureResultOutput.cliOutputCancellationStatus}\n${resultOutput}\n`,
     ),
-    // Without a recording, every command loads the replaced complete CLI.
     workspace.write(
       "dist/recordedCliCommandRegistrations.js",
-      "export const RECORDED_CLI_COMMAND_REGISTRATIONS = undefined;\n",
+      "export const RECORDED_CLI_COMMAND_REGISTRATIONS = undefined;\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;\n",
     ),
   ]);
 };
@@ -675,8 +669,6 @@ describe("executable dispatcher exit", () => {
   workspaceCliTest(
     "exits with the requested status once the command's handles close",
     async ({ processes, workspace }) => {
-      // The interval stops after the exit request: the loop drains, the
-      // process does not wait for the forced-exit grace, and the status holds.
       await installCliRuntime(
         workspace,
         "export const closeCliResources = () => {}; export const createCli = () => ({ serve: (_args, options) => { const timer = setInterval(() => {}, 50); options.exit(3); setTimeout(() => clearInterval(timer), 100); } });\n",

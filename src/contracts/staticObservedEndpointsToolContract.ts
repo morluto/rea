@@ -10,7 +10,6 @@ import type { ToolContract } from "./toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "./toolEffects.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 
-/** Standalone contract for lazy CLI registration of `compare-static-and-observed-endpoints`. */
 export const COMPARE_STATIC_AND_OBSERVED_ENDPOINTS_TOOL_CONTRACT = {
   name: "compare_static_and_observed_endpoints",
   cli: true,

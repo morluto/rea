@@ -9,7 +9,6 @@ import {
   withAnalysis,
 } from "./cliCommandRegistration.js";
 
-/** Every CLI command registrar; see `cliLoader.ts` for one-shot loading. */
 export const CLI_COMMAND_REGISTRATIONS = {
   setup: plain(
     () => import("./setupCommands.js"),
@@ -105,6 +104,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./pythonPycCommands.js"),
     "registerPythonPycCommands",
   ),
+  baml: cliRegistrar(() => import("./bamlCommands.js"), "registerBamlCommands"),
+  protobufDescriptors: cliRegistrar(
+    () => import("./protobufDescriptorCommands.js"),
+    "registerProtobufDescriptorCommands",
+  ),
+  managedFeatureInventory: cliRegistrar(
+    () => import("./managedFeatureInventoryCommands.js"),
+    "registerManagedFeatureInventoryCommands",
+  ),
   debPackage: cliRegistrar(
     () => import("./debPackageCommands.js"),
     "registerDebPackageCommands",
@@ -112,6 +120,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
   nugetNupkg: cliRegistrar(
     () => import("./nugetNupkgCommands.js"),
     "registerNugetNupkgCommands",
+  ),
+  pythonWheel: cliRegistrar(
+    () => import("./pythonWheelCommands.js"),
+    "registerPythonWheelCommands",
   ),
   vsixPackage: cliRegistrar(
     () => import("./vsixPackageCommands.js"),
@@ -144,11 +156,23 @@ export const CLI_COMMAND_REGISTRATIONS = {
   artifact: withAnalysis(
     () => import("./artifactCommands.js"),
     (module, context) =>
-      module.registerArtifactCommands(
+      module.registerInventoryCommands(
         context.cli,
         context.logger,
         context.analysis.runProviderAnalysis,
-        context.environment,
+      ),
+  ),
+  artifactComparison: cliRegistrarWithEnvironment(
+    () => import("./artifactComparisonCommand.js"),
+    "registerArtifactComparisonCommand",
+  ),
+  appleBundleArtifact: withAnalysis(
+    () => import("./artifactCommands.js"),
+    (module, context) =>
+      module.registerAppleBundleCommands(
+        context.cli,
+        context.logger,
+        context.analysis.runProviderAnalysis,
       ),
   ),
   managed: withAnalysis(
@@ -218,15 +242,23 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./browserScenarioCommands.js"),
     "registerBrowserScenarioCommands",
   ),
-  electron: plain(
+  electron: cliRegistrarWithEnvironment(
     () => import("./electronCommands.js"),
+    "registerElectronCommands",
+  ),
+  javaScriptApplication: plain(
+    () => import("./javascriptApplicationAnalysis.js"),
     (module, context) =>
-      module.registerElectronCommands(
+      module.registerJavaScriptApplicationCommand(
         context.cli,
         context.logger,
         context.environment,
-        { javascriptAnalysis: context.javascriptAnalysis },
+        context.javascriptAnalysis,
       ),
+  ),
+  javaScriptRuntimeReconciliation: cliRegistrar(
+    () => import("./electronCommands.js"),
+    "registerJavaScriptRuntimeReconciliationCommand",
   ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
@@ -296,18 +328,12 @@ export const CLI_COMMAND_REGISTRATIONS = {
 
 export type CliCommandRegistrationId = keyof typeof CLI_COMMAND_REGISTRATIONS;
 
-/** Each registrar's module, as `load` resolves it. */
 export type CliCommandModules = {
   readonly [Id in CliCommandRegistrationId]: Awaited<
     ReturnType<(typeof CLI_COMMAND_REGISTRATIONS)[Id]["load"]>
   >;
 };
 
-/**
- * Registrars of setup and of each published tool family. Every family id must
- * appear, so a new family decides its CLI commands; enhanced workflows are
- * MCP tools whose CLI entry points live with core analysis.
- */
 const CLI_FAMILY_REGISTRATIONS: {
   readonly [
     Family in "setup" | ToolFamilyId
@@ -332,8 +358,12 @@ const CLI_FAMILY_REGISTRATIONS: {
     "gpu",
     "rust",
     "pythonPyc",
+    "baml",
+    "protobufDescriptors",
+    "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
+    "pythonWheel",
     "vsixPackage",
     "ociImageLayout",
     "yara",
@@ -342,6 +372,8 @@ const CLI_FAMILY_REGISTRATIONS: {
     "mavenGradleMetadata",
     "sqlite",
     "artifact",
+    "artifactComparison",
+    "appleBundleArtifact",
   ],
   managed: ["managed"],
   firmware: ["firmware"],
@@ -360,7 +392,11 @@ const CLI_FAMILY_REGISTRATIONS: {
     "advancedBrowser",
     "browserScenario",
   ],
-  electron: ["electron"],
+  electron: [
+    "electron",
+    "javaScriptApplication",
+    "javaScriptRuntimeReconciliation",
+  ],
   "javascript-runtime": ["javaScriptRuntimeObservation"],
   application: [
     "guidance",
@@ -381,7 +417,6 @@ const CLI_FAMILY_REGISTRATIONS: {
   session: ["nativeFunctionMatching"],
 };
 
-/** Registration order: setup, then each family in catalog order. */
 export const CLI_REGISTRATION_ORDER: readonly CliCommandRegistrationId[] = [
   "setup" as const,
   ...TOOL_FAMILY_IDS,

@@ -18,7 +18,6 @@ const parse = (text: string | Buffer, maxListed = 100, chunk = 0) => {
   return parser.finish();
 };
 
-// Recorded from yara 4.6.0 `-s -L -m -g -q` on a synthetic sample.
 const RECORDED = [
   `Hello [tagA,tagB] [author="A \\"q\\" \\\\ b, c] [d",score =42,neg =-7,ok=true,nope=false,uni="caf\\303\\251"] ${SCANNED}`,
   "0x4:5:$t: hello",
@@ -173,8 +172,6 @@ describe("parseYaraMeta", () => {
   });
 
   it("decodes every escape yara's print_escaped_data writes", () => {
-    // Quote, apostrophe and backslash are backslash-escaped; 0x07..0x0d use
-    // C escapes; other control and high bytes are three-digit octal.
     expect(
       parseYaraMeta(String.raw`a="it\'s \"q\" \\ \a\b\t\n\v\f\r\033\177"`),
     ).toEqual([
@@ -314,9 +311,7 @@ describe("parseYaraDiagnostics", () => {
           `${odd}(4): error: syntax error, unexpected "(9): error: "`,
           '/inc/a.yar(3): error: undefined identifier "b(1): c"',
           `error: rule "S" in ${odd}(6): undefined string "$x"`,
-          // A file yara names that was not given, whose name contains "(N): ".
           "/rules/odd(2): x.yar(4): error: syntax error",
-          // Two splits each leave a complete diagnostic: the location is unknown.
           'error: rule "T" in /rules/odd(2): x.yar(7): undefined identifier "q"',
           "/a(1): error: b.yar(2): error: syntax error",
         ].join("\n"),

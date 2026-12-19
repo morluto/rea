@@ -1,10 +1,11 @@
 import { startFakeCdpBrowser, type FakeOptions } from "./fakeCdpBrowser.js";
 import type { FakeCdpCommand } from "./fakeCdpBrowserTypes.js";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const runtimeSourceA = "// 🔥\r\nfunction selected(){ return 'A'; }";
 export const runtimeSourceB = "function untouched(){ return 'B'; }";
 
-/** Producer fixture uses same-URL distinct scripts and a producer hash unlike the UTF-8 digest. */
 export const startRuntimeBrowser = (overrides: FakeOptions = {}) =>
   startFakeCdpBrowser({
     ...overrides,
@@ -165,7 +166,6 @@ const runtimeEvents = (command: FakeCdpCommand, origin: string) => {
   }));
 };
 
-/** Positions Chrome 156 reported for an inline script in a helper frame. */
 export const negativeColumnScript = {
   scriptId: "helper-inline",
   executionContextId: 7,
@@ -178,10 +178,6 @@ export const negativeColumnScript = {
 export const negativeColumnScriptUrl = (origin: string) =>
   `${origin}/empty.html?cross-origin-isolated=1`;
 
-/**
- * Replays that script and a listener on its first line. Positions on a
- * script's first line include its start column, so the listener's is negative.
- */
 export const startNegativeColumnBrowser = () =>
   startRuntimeBrowser({
     commandEvents: (command, origin) =>
@@ -216,3 +212,21 @@ export const startNegativeColumnBrowser = () =>
           }
         : undefined,
   });
+
+export const partialElectronScriptOptions = (root: string): FakeOptions => ({
+  electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
+  commandEvents: ({ method }) =>
+    method === "Debugger.enable"
+      ? [
+          {
+            method: "Debugger.scriptParsed",
+            sessionId: "session-1",
+            params: {
+              scriptId: "partial-script",
+              url: pathToFileURL(join(root, "app.js")).href,
+              executionContextId: 1,
+            },
+          },
+        ]
+      : undefined,
+});

@@ -15,6 +15,7 @@ import {
   ZIP64_LOCATOR,
   readZip64DirectoryRecord,
   readZip64Locator,
+  zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
@@ -23,7 +24,6 @@ import {
   ZIP_MAX_COMMENT_BYTES,
 } from "./zipEndOfCentralDirectory.js";
 
-/** Application package identities carried by ZIP containers. */
 export const ZIP_APPLICATION_PACKAGE_FORMATS = [
   "ipa",
   "apk",
@@ -34,20 +34,17 @@ export const ZIP_APPLICATION_PACKAGE_FORMATS = [
   "app-pack",
 ] as const;
 
-/** The generic ZIP container and its application packages share an archive reader. */
 export const ZIP_PACKAGE_FORMATS = [
   "zip",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,
 ] as const;
 export type ZipPackageFormat = (typeof ZIP_PACKAGE_FORMATS)[number];
 
-/** All ZIP package families share archive ownership and inventory coverage. */
 export const isZipPackageFormat = (
   format: string,
 ): format is ZipPackageFormat =>
   ZIP_PACKAGE_FORMATS.some((candidate) => candidate === format);
 
-/** Local-header, classic/Zip64 empty-archive, and split ZIP signatures. */
 export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x03, 0x04],
   [0x50, 0x4b, 0x05, 0x06],
@@ -55,18 +52,55 @@ export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x07, 0x08],
 ] as const;
 
-/** A local file header can identify a ZIP before a complete end record is available. */
 export const hasZipLocalHeader = (bytes: Uint8Array): boolean =>
   ZIP_SIGNATURES[0].every((byte, index) => bytes[index] === byte);
 
-/** Recognize a ZIP signature, not directory validity or supported storage. */
 export const hasZipSignature = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
   ZIP_SIGNATURES.some((signature) =>
     signature.every((byte, index) => bytes[index] === byte),
   );
 
-/** Positional read of at most `length` bytes; a short result means end of file. */
+const ZIP_DATA_DESCRIPTOR_BYTES = 16;
+
+const ZIP_RECORD_HEADERS = [
+  [ZIP_SIGNATURES[0], ZIP_LOCAL_HEADER_BYTES, "ZIP local file header"],
+  [ZIP_SIGNATURES[1], ZIP_EOCD_BYTES, "ZIP EOCD record"],
+  [ZIP_SIGNATURES[2], ZIP64_END.fixedBytes, "ZIP64 EOCD record"],
+  [ZIP_SIGNATURES[3], ZIP_DATA_DESCRIPTOR_BYTES, "ZIP data descriptor"],
+] as const;
+
+const ZIP_MAX_FIXED_RECORD_BYTES = Math.max(
+  ...ZIP_RECORD_HEADERS.map(([, requiredBytes]) => requiredBytes),
+);
+
+export const zipRecordShortfall = async (
+  fileSize: number,
+  read: PositionalRead,
+): Promise<
+  | {
+      readonly label: string;
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
+  | undefined
+> => {
+  const signatureBytes = ZIP_SIGNATURES[0].length;
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < signatureBytes ||
+    fileSize >= ZIP_MAX_FIXED_RECORD_BYTES
+  )
+    return undefined;
+  const prefix = await read(0, signatureBytes);
+  for (const [signature, requiredBytes, label] of ZIP_RECORD_HEADERS)
+    if (signature.every((byte, index) => prefix[index] === byte))
+      return fileSize < requiredBytes
+        ? { label, availableBytes: fileSize, requiredBytes }
+        : undefined;
+  return undefined;
+};
+
 export type PositionalRead = (
   position: number,
   length: number,
@@ -79,7 +113,9 @@ type TrailingDirectory = {
   readonly entries: bigint;
 };
 
-/** Resolve the end record without reading an extensible sector or directory. */
+const zipReader = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(Buffer.from(bytes), true, "zip");
+
 const trailingDirectory = async (
   end: number,
   classic: ZipEndOfCentralDirectory,
@@ -90,30 +126,14 @@ const trailingDirectory = async (
     locatorAt < 0
       ? undefined
       : readZip64Locator(
-          new BinaryReader(
-            Buffer.from(await read(locatorAt, ZIP64_LOCATOR.bytes)),
-            true,
-            "zip",
-          ),
+          zipReader(await read(locatorAt, ZIP64_LOCATOR.bytes)),
           0,
         );
   if (locator !== undefined) {
-    const fallback = locatorAt - ZIP64_END.fixedBytes;
-    // A declared pointer covers adjusted offsets and variable-size records;
-    // the fixed-record fallback covers an unchanged archive after a prefix.
-    for (const at of [
-      locator.recordOffset <= BigInt(fallback)
-        ? Number(locator.recordOffset)
-        : -1,
-      fallback,
-    ]) {
+    for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorAt)) {
       if (at < 0) continue;
       const record = readZip64DirectoryRecord(
-        new BinaryReader(
-          Buffer.from(await read(at, ZIP64_END.fixedBytes)),
-          true,
-          "zip",
-        ),
+        zipReader(await read(at, ZIP64_END.fixedBytes)),
         0,
         locatorAt - at,
       );
@@ -150,7 +170,6 @@ const trailingDirectory = async (
   };
 };
 
-/** Read only the conditional Zip64 local-offset field in the first record. */
 const firstLocalOffset = async (
   reader: BinaryReader,
   directory: number,
@@ -175,13 +194,6 @@ const firstLocalOffset = async (
   return at + 8 <= end ? fields.word(at, 64) : undefined;
 };
 
-/**
- * Recognize a single-disk ZIP whose end-of-central-directory record ends the
- * file after leading non-ZIP bytes, such as a self-extractor or script stub.
- * The first directory entry and the local header it refers to must fit their
- * respective regions. The probe handles adjusted and unadjusted member offsets
- * for nonempty classic and Zip64 ZIPs on a single volume.
- */
 export const hasTrailingZipArchive = async (
   size: number,
   read: PositionalRead,
@@ -190,7 +202,6 @@ export const hasTrailingZipArchive = async (
   const tailStart = Math.max(0, size - ZIP_EOCD_BYTES - ZIP_MAX_COMMENT_BYTES);
   const tail = Buffer.from(await read(tailStart, size - tailStart));
   if (tail.length !== size - tailStart) return false;
-  // A comment may contain EOCD-like bytes; validate each candidate's directory.
   for (const candidate of zipEndOfCentralDirectoryCandidates(tail)) {
     const frame = await trailingDirectory(
       tailStart + candidate.offset,
@@ -206,11 +217,11 @@ export const hasTrailingZipArchive = async (
       continue;
     const directoryBytes = Number(frame.size);
     const directory = frame.end - directoryBytes;
-    // Offsets written before leading bytes were prepended are shifted by them.
     if (frame.offset > BigInt(directory)) continue;
     const shift = directory - Number(frame.offset);
-    const header = Buffer.from(await read(directory, ZIP_CENTRAL_HEADER.bytes));
-    const headerReader = new BinaryReader(header, true, "zip");
+    const headerReader = zipReader(
+      await read(directory, ZIP_CENTRAL_HEADER.bytes),
+    );
     const extent = readZipCentralExtent(headerReader, 0, directoryBytes);
     if (!extent.ok) continue;
     const declaredLocal = await firstLocalOffset(
@@ -227,9 +238,8 @@ export const hasTrailingZipArchive = async (
     const localOffset = Number(declaredLocal) + shift;
     if (localOffset === 0 || localOffset > directory - ZIP_LOCAL_HEADER_BYTES)
       continue;
-    const local = Buffer.from(await read(localOffset, ZIP_LOCAL_HEADER_BYTES));
     const dataOffset = zipLocalDataOffset(
-      new BinaryReader(local, true, "zip"),
+      zipReader(await read(localOffset, ZIP_LOCAL_HEADER_BYTES)),
       localOffset,
     );
     if (dataOffset !== undefined && dataOffset <= directory) return true;
@@ -237,26 +247,12 @@ export const hasTrailingZipArchive = async (
   return false;
 };
 
-/**
- * Classify a ZIP-backed package by its complete lower-cased path suffix.
- *
- * This is deliberately extension-only. Callers must separately verify ZIP
- * magic before trusting the classification for a root input. A generic ZIP
- * root can still be admitted as an APK from its central directory; that
- * probe does not change this suffix result or nested members. HarmonyOS `.har`
- * is intentionally absent: the suffix also names HTTP Archive JSON, so a
- * Harmony shared archive is only established from verified ZIP bytes. The
- * HarmonyOS App Pack suffix `.app` is also absent here: it applies only to
- * root inputs (see `classifyAndHashRootForInventory`), because a nested ZIP entry ending
- * in `.app` inside another package, such as an IPA, is not an App Pack.
- */
 export const zipPackageFormatForPath = (
   path: string,
 ): ZipPackageFormat | undefined => {
   const lower = path.toLowerCase();
   if (lower.endsWith(".zip")) return "zip";
   if (lower.endsWith(".ipa")) return "ipa";
-  // An Android App Bundle is a ZIP archive, not a standalone APK.
   if (lower.endsWith(".aab")) return "zip";
   if (lower.endsWith(".apk")) return "apk";
   if (lower.endsWith(".msix") || lower.endsWith(".msixbundle")) return "msix";
@@ -266,18 +262,10 @@ export const zipPackageFormatForPath = (
   return undefined;
 };
 
-/**
- * Classify a verified ZIP root input by its path. The HarmonyOS App Pack
- * suffix `.app` applies only to root inputs; a nested ZIP member ending in
- * `.app` keeps its observed format.
- */
-export const zipRootPackageFormat = (path: string): ZipPackageFormat => {
-  const lower = path.toLowerCase();
-  return lower.endsWith(".app")
+export const zipRootPackageFormat = (path: string): ZipPackageFormat =>
+  path.slice(-4).toLowerCase() === ".app"
     ? "app-pack"
-    : (zipPackageFormatForPath(lower) ?? "zip");
-};
+    : (zipPackageFormatForPath(path) ?? "zip");
 
-/** Inventory lists entries, not all bytes surrounding the central directory. */
 export const ZIP_NON_ENTRY_LIMITATION =
   "ZIP inventory lists central-directory entries only. Non-entry bytes, including leading bytes before the first entry such as a self-extractor stub, an APK Signing Block before the central directory or a ZIP comment after it, are not occurrences.";

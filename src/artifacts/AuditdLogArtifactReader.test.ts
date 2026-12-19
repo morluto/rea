@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { expect, it } from "vitest";
 
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
@@ -11,7 +8,9 @@ import {
   AUDITD_RETAINED_TYPE_LIMIT,
 } from "../domain/linux/auditdLog.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 const record = (
   type: string,
@@ -22,24 +21,14 @@ const record = (
 ): string =>
   `type=${type} msg=audit(${String(seconds)}.${String(millis)}:${String(serial)}): ${body}`;
 
-const writeLog = async (name: string, text: string): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-auditd-");
-  const path = join(directory, name);
-  await writeFile(path, text);
-  return path;
-};
+const writeLog = (name: string, text: string | Uint8Array): Promise<string> =>
+  createTestTempFile("rea-auditd-", name, text);
 
 const metadataOf = async (text: string) => {
   const reader = new AuditdLogArtifactReader(await writeLog("audit.log", text));
-  // The log declares no members, so the traversal only builds the inventory
-  // and reports what it could not establish through the coverage callback.
-  const limitations: string[] = [];
   try {
-    for await (const _entry of reader.entries(undefined, {
-      onCoverage: (coverage) => limitations.push(...coverage.limitations),
-    })) {
-      // No members.
-    }
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    const limitations = coverage.flatMap((traversal) => traversal.limitations);
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "auditd-log")
       throw new Error("Expected auditd-log metadata");
@@ -207,8 +196,6 @@ it("keeps the same event identity apart across different nodes", async () => {
       `node=host2 ${record("SYSCALL", 1700000000, 123, 1000, "success=yes")}`,
     ].join("\n"),
   );
-  // An unqualified record and a node=host2 record share a timestamp and serial
-  // but belong to different hosts, so they must not be joined.
   expect(metadata.event_count).toBe(3);
   expect(metadata.events.map((event) => event.node)).toEqual([
     null,
@@ -272,9 +259,7 @@ const NON_UTF8 = Buffer.from([
 ]);
 
 it("keeps records with distinct non-UTF-8 bodies apart", async () => {
-  const directory = await createTestTempDirectory("rea-auditd-");
-  const path = join(directory, "audit.log");
-  await writeFile(path, NON_UTF8);
+  const path = await writeLog("audit.log", NON_UTF8);
   const reader = new AuditdLogArtifactReader(path);
   try {
     for await (const _entry of reader.entries()) {
@@ -310,8 +295,6 @@ it("reports the tail event total as an upper bound when a run repeats", async ()
   const lines = Array.from({ length: 4096 }, (_unused, index) =>
     record("SYSCALL", 1700000000, 100, 1000 + index, "success=yes"),
   );
-  // A, B, A: the second run of A is the same event counted again, so the total
-  // over-counts and must not be presented as an exact count.
   lines.push(
     record("SYSCALL", 1700000000, 200, 5000, "success=yes"),
     record("SYSCALL", 1700000000, 300, 6000, "success=yes"),
@@ -319,8 +302,6 @@ it("reports the tail event total as an upper bound when a run repeats", async ()
   );
   const metadata = await metadataOf(`${lines.join("\n")}\n`);
   expect(metadata.event_count).toBe(4099);
-  // The second run of A repeats an event, so the total can only be an upper
-  // bound and no honest lower bound exists.
   expect(metadata.event_count_upper_bound).toBe(true);
   expect(metadata.event_count_lower_bound).toBe(false);
   expect(metadata.event_count_identity_omitted).toBe(false);
@@ -333,10 +314,6 @@ it("reports a single tail event split into runs as an upper bound, not a lower b
   const lines = Array.from({ length: 4096 }, (_unused, index) =>
     record("SYSCALL", 1700000000, 100, 1000 + index, "success=yes"),
   );
-  // One tail event, its two records split by a retained event's record. The
-  // tail sees the same identity twice and counts it twice; with only that one
-  // identity the old code called the total a lower bound, but the run itself
-  // already inflated it, so nothing below the upper bound is honest.
   lines.push(
     record("SYSCALL", 1700000000, 200, 5000, "success=yes"),
     record("SYSCALL", 1700000000, 100, 1000, "success=yes"),
@@ -354,7 +331,6 @@ it("names the type sample omission for a wide event", async () => {
   const metadata = await metadataOf(`${wide.join("\n")}\n`);
   expect(metadata.events[0]?.record_count).toBe(18);
   expect(metadata.events[0]?.record_types).toHaveLength(16);
-  // Two distinct types fall past the 16 listed; their records are still counted.
   expect(metadata.events[0]?.record_types_omitted).toBe(2);
   expect(metadata.limitations.join(" ")).toContain(
     "record_types_omitted counts the omitted type names",
@@ -381,10 +357,6 @@ it("stops retaining record digests within one event and says so", async () => {
 });
 
 it("counts omitted type labels once however many records carry them", async () => {
-  // 64 distinct types fill the cap; two records then repeat one 65th type. The
-  // event holds one label past the cap and two records past it, so the distinct
-  // count is one — the old record-based count reported two, which corrupted
-  // `record_types_omitted` and the affected-event tally.
   const capped = Array.from(
     { length: AUDITD_RETAINED_EVENT_TYPE_LIMIT },
     (_unused, index) =>
@@ -403,9 +375,6 @@ it("counts omitted type labels once however many records carry them", async () =
   const metadata = await metadataOf(`${capped.join("\n")}\n`);
   const event = metadata.events[0];
   expect(event?.record_count).toBe(AUDITD_RETAINED_EVENT_TYPE_LIMIT + 2);
-  // The 16 listed types are W00..W15; 48 more capped types plus PAST fall past
-  // the display list. Two records name PAST, but it is one distinct label, so
-  // the count is 49 — the old record-based count reported 50.
   expect(event?.record_types_omitted).toBe(64 - 16 + 1);
   expect(metadata.limitations.join(" ")).toContain(
     "1 event(s) hold types past",
@@ -413,8 +382,6 @@ it("counts omitted type labels once however many records carry them", async () =
 });
 
 it("bounds the whole-file type table once the retained window fills", async () => {
-  // The window holds 4096 events; a log past it that names a fresh type per
-  // record must not grow the totals table with the file.
   const lines = Array.from({ length: 4096 }, (_unused, index) =>
     record("SYSCALL", 1700000000, 100, 1000 + index, "success=yes"),
   );
@@ -433,18 +400,17 @@ it("bounds the whole-file type table once the retained window fills", async () =
 });
 
 it("keeps headers that differ only in invalid bytes as distinct events", async () => {
-  // Two lines whose `node=` differs by one byte UTF-8 cannot decode. A lossy
-  // decode turns both bytes into U+FFFD, so the two headers become one identity
-  // and join into a single event; a byte-faithful header keeps them apart.
   const lineWith = (nodeSuffix: number): Buffer =>
     Buffer.concat([
       Buffer.from("node=host"),
       Buffer.from([nodeSuffix]),
       Buffer.from(" type=SYSCALL msg=audit(1700000000.100:1000): x=1\n"),
     ]);
-  const directory = await createTestTempDirectory("rea-auditd-bytes-");
-  const path = join(directory, "audit.log");
-  await writeFile(path, Buffer.concat([lineWith(0x80), lineWith(0x81)]));
+  const path = await createTestTempFile(
+    "rea-auditd-bytes-",
+    "audit.log",
+    Buffer.concat([lineWith(0x80), lineWith(0x81)]),
+  );
   const reader = new AuditdLogArtifactReader(path);
   try {
     for await (const _entry of reader.entries()) {
@@ -454,7 +420,6 @@ it("keeps headers that differ only in invalid bytes as distinct events", async (
     if (metadata?.kind !== "auditd-log")
       throw new Error("Expected auditd-log metadata");
     expect(metadata.malformed_line_count).toBe(0);
-    // Two raw node values must stay two events; a lossy decode merges them.
     expect(metadata.event_count).toBe(2);
   } finally {
     await reader.close();
@@ -462,9 +427,6 @@ it("keeps headers that differ only in invalid bytes as distinct events", async (
 });
 
 it("bounds the omitted-label set of one event and reports a lower bound", async () => {
-  // The per-event cap fills, then the same event names far more distinct labels
-  // than are retained past it. The set must stop growing, and the count must be
-  // reported as a lower bound rather than as an exact total.
   const lines = Array.from(
     {
       length:
@@ -485,8 +447,6 @@ it("bounds the omitted-label set of one event and reports a lower bound", async 
   const event = metadata.events[0]!;
   expect(event.record_count).toBe(lines.length);
   expect(event.record_types_omitted_exact).toBe(false);
-  // Listed display omissions plus the retained labels past the cap; the 500
-  // further labels are not retained, so the reported count is a floor.
   expect(event.record_types_omitted).toBe(
     AUDITD_RETAINED_EVENT_TYPE_LIMIT - 16 + AUDITD_RETAINED_OMITTED_TYPE_LIMIT,
   );
@@ -496,10 +456,9 @@ it("bounds the omitted-label set of one event and reports a lower bound", async 
 });
 
 it("reports UTF-8 header text as written and raw bytes when it is not UTF-8", async () => {
-  const directory = await createTestTempDirectory("rea-auditd-text-");
-  const path = join(directory, "audit.log");
-  await writeFile(
-    path,
+  const path = await createTestTempFile(
+    "rea-auditd-text-",
+    "audit.log",
     Buffer.concat([
       Buffer.from(
         "node=hôte type=SYSCALL msg=audit(1700000000.100:1000): x=1\n",
@@ -539,9 +498,6 @@ it("reports UTF-8 header text as written and raw bytes when it is not UTF-8", as
 });
 
 it("judges record order within each node rather than across hosts", async () => {
-  // Two hosts emit at the same millisecond with unrelated serials. Node `a`
-  // follows with a lower serial than its own earlier event: out of order. Node
-  // `b`'s low serial says nothing about `a`, so it must not be counted.
   const metadata = await metadataOf(
     [
       "node=a type=SYSCALL msg=audit(1700000000.007:900): x=1",
@@ -550,13 +506,10 @@ it("judges record order within each node rather than across hosts", async () => 
     ].join("\n") + "\n",
   );
   expect(metadata.event_count).toBe(3);
-  // Only the final `a` record is out of order; `b`'s serial is not comparable.
   expect(metadata.out_of_order_record_count).toBe(1);
 });
 
 it("keeps a record whose opaque body holds a line-separator character", async () => {
-  // The scanner splits on "\n" only, so a U+2028 in the body keeps the record
-  // on one line while still exercising the separator `.` excludes from a regex.
   const metadata = await metadataOf(
     [
       record("SYSCALL", 1700000000, 123, 1000, "success=yes"),
@@ -586,6 +539,59 @@ it("samples a bounded window of events while totals cover the whole file", async
   expect(metadata.events).toHaveLength(32);
   expect(metadata.omitted_events).toBe(8);
 });
+
+it("reports a record header cut before its event identity as truncated", async () => {
+  const path = await writeLog(
+    "cut-header.log",
+    "type=SYSCALL msg=audit(1748451600.321:7",
+  );
+  const reader = new AuditdLogArtifactReader(path);
+  try {
+    await expect(async () => {
+      for await (const entry of reader.entries())
+        throw new Error(`unexpected auditd entry ${entry.path}`);
+    }).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "auditd-log",
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "auditd-log",
+    },
+  });
+});
+
+it("keeps complete events when the final auditd header is cut", async () => {
+  const tail = "type=SYSCALL msg=audit(1748451600.321:8";
+  const metadata = await metadataOf(
+    record("SYSCALL", 1748451600, 321, 7, "success=yes") + "\n" + tail,
+  );
+  expect(metadata.record_count).toBe(1);
+  expect(metadata.events.map((event) => event.event_id)).toEqual([
+    "1748451600.321:7",
+  ]);
+  expect(metadata.malformed_lines).toMatchObject([{ line: 2, excerpt: tail }]);
+  expect(metadata.trailing_bytes).toBe(tail.length);
+});
+
+it.each(["123:7", "123.:7", "123)", "123.4:9\n"])(
+  "reports %j as malformed where a complete header cannot be recovered",
+  async (suffix) => {
+    await expect(
+      metadataOf("type=SYSCALL msg=audit(" + suffix),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+    });
+  },
+);
 
 it("refuses a file with no auditd record as malformed", async () => {
   const reader = new AuditdLogArtifactReader(

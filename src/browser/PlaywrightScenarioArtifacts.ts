@@ -187,7 +187,6 @@ const captureStorage = async (input: {
   }
 };
 
-/** Capture selected step artifacts without retaining data after scope loss. */
 export const capturePlaywrightStepArtifacts = async (input: {
   readonly context: BrowserContext;
   readonly page: Page;

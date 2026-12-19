@@ -40,7 +40,6 @@ type FixtureLaunch = {
 class FixtureLauncher implements GhidraLauncher {
   readonly launches: FixtureLaunch[] = [];
   readonly requests: string[] = [];
-  /** Extra handshake fields, one entry per launch in order. */
   readonly handshakeReports: Record<string, unknown>[] = [];
   cleanupAllowed = true;
   cleanupAttempts = 0;
@@ -118,8 +117,6 @@ const installationHost: GhidraInstallationHost = {
     }),
 };
 
-// Only installation discovery and the Java bridge are simulated. Requests use
-// the production client, real child/socket and public MCP session routing.
 const connectGhidra = async () => {
   const directory = await createTestTempDirectory("rea-ghidra-reopen-");
   const target = join(directory, "target.elf");

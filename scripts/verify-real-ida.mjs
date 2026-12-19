@@ -175,7 +175,6 @@ const observe = (input) => {
       ),
     );
     for (const observation of evidence.raw_result.observations) {
-      // Hex-Rays reads select their lease by instance id through execute_python.
       const database =
         config.protocol === "hexrays"
           ? observation.arguments.instance_id
@@ -327,6 +326,17 @@ const mcp = async (cliDossier) => {
     assert.equal(dossier.pseudocode, cliDossier.pseudocode);
     assert.deepEqual(dossier.assembly, cliDossier.assembly);
     assert.equal(analyzed.operation, "analyze_function");
+    const settled = functionDossierSchema.parse(
+      observe(
+        await call("analyze_function", {
+          procedure: values.procedure,
+          detail: "complete",
+        }),
+      ),
+    );
+    assert.equal(settled.procedure.address, dossier.procedure.address);
+    assert.equal(settled.procedure.name, dossier.procedure.name);
+    assert.equal(settled.pseudocode, dossier.pseudocode);
     for (const [name, args] of [
       ["list_procedures", {}],
       ["list_strings", {}],
@@ -364,7 +374,7 @@ const mcp = async (cliDossier) => {
           assert.equal(value, dossier.procedure.address);
           break;
         case "procedure_assembly":
-          assert.equal(value, dossier.assembly.join("\n"));
+          assert.equal(value, settled.assembly.join("\n"));
           break;
         case "procedure_pseudo_code":
           assert.equal(value, dossier.pseudocode);
@@ -377,7 +387,7 @@ const mcp = async (cliDossier) => {
           break;
         case "read_function_instructions":
           assert.deepEqual(value.procedure.address, dossier.procedure.address);
-          assert.deepEqual(value.instructions, dossier.assembly);
+          assert.deepEqual(value.instructions, settled.assembly);
           break;
         case "list_strings":
         case "search_strings":
@@ -566,8 +576,6 @@ const cleanup = async () => {
       );
     } else {
       if (config.protocol === "hexrays") {
-        // Leases are per server process, so a fresh server proves release by
-        // listing no live database inside any REA private workspace.
         const inventory = await upstream.call("list_databases", {});
         assert.ok(
           inventory.instances.every(({ path }) =>
@@ -603,7 +611,6 @@ try {
   await mcp(await cli());
   await cleanup();
   assert.equal(await sha256File(target), before);
-  // Engines write databases beside their input; only the private copy may get one.
   assert.deepEqual((await readdir(dirname(target))).sort(), siblings);
   report.checks.push(
     "original target bytes and sibling directory entries unchanged",

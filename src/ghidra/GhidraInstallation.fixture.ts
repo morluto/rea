@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { parseConfig } from "../config/parseConfig.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { tmpdir } from "node:os";
 import { join, parse, relative } from "node:path";
@@ -16,10 +17,8 @@ import {
   SUPPORTED_GHIDRA_VERSION,
 } from "./GhidraReleasePolicy.js";
 
-/** Properties text for an install at the verified release and its declared JDK floor. */
 export const verifiedGhidraApplicationProperties = `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`;
 
-/** JDK observation that satisfies the verified install's declared minimum. */
 export const verifiedGhidraJavaObservation = (
   home = "/jdk-25",
 ): GhidraJavaObservation => ({
@@ -32,7 +31,12 @@ export const verifiedGhidraJavaObservation = (
   osName: "Linux",
 });
 
-/** Simulated valid installation for profile tests; never starts Ghidra or Java. */
+export const ghidraProfileConfig = (environment: NodeJS.ProcessEnv) => {
+  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value;
+};
+
 export const ghidraProfileInstallationHost: GhidraInstallationHost = {
   platform: "linux",
   architecture: "x64",
@@ -41,12 +45,6 @@ export const ghidraProfileInstallationHost: GhidraInstallationHost = {
   probeJava: () => javaProbeOk(verifiedGhidraJavaObservation()),
 };
 
-/**
- * A temporary installation directory the simulated Linux host accepts as
- * absolute. On Windows it is made under the working directory and spelled as a
- * POSIX path on that drive; other hosts get an ordinary test directory. The
- * caller owns and disposes the native directory.
- */
 export const createSimulatedInstallDirectory = async (
   prefix: string,
 ): Promise<{
@@ -70,7 +68,6 @@ export const createSimulatedInstallDirectory = async (
   };
 };
 
-/** Own the simulated directory for a single test. */
 export const simulatedInstallDirectory = async (
   prefix: string,
 ): Promise<string> => {
@@ -79,7 +76,6 @@ export const simulatedInstallDirectory = async (
   return directory.path;
 };
 
-/** A confirmed absent Java command for installation admission fixtures. */
 export const missingJavaProbe = err<GhidraJavaProbeFailure>({
   _tag: "GhidraJavaProbeFailure",
   code: "runtime_missing",

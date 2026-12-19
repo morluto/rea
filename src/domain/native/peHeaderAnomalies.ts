@@ -1,10 +1,5 @@
 import { z } from "zod";
 
-/**
- * Declared PE header and directory values that the Windows loader ignores or
- * caps. Readers accept these layouts and report what they disregarded; a
- * value the operation itself needs is still refused when it cannot be read.
- */
 const PE_HEADER_ANOMALY_CODES = [
   "optional_header_size_below_fields",
   "directory_count_above_maximum",
@@ -25,7 +20,6 @@ export const peHeaderAnomaliesSchema = z
     "Declared header and directory values the Windows loader ignores or caps, read as the loader reads them instead of refused",
   );
 
-/** A data-directory Size below the structure the loader reads at its RVA. */
 export const peDirectorySizeAnomaly = (
   name: string,
   index: number,

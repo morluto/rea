@@ -187,7 +187,6 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
       error: expect.any(AnalysisOutputError),
     });
 
-  // Untrustedness is validated via structured trust fields rather than prose scanning.
   expect(
     await serviceFor({
       ...valid,

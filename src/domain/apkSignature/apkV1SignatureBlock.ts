@@ -1,23 +1,6 @@
-/**
- * Decode the PKCS#7 / CMS `SignedData` inside a v1 (JAR) signature block
- * (`META-INF/*.RSA|DSA|EC`) far enough to name its signers: the raw DER of
- * every certificate it carries and, per `SignerInfo`, which of those
- * certificates it identifies (by `issuerAndSerialNumber` or
- * `subjectKeyIdentifier`) and its digest and signature algorithm OIDs.
- *
- * This owns the CMS BER structure only. Certificate facts (fingerprint,
- * subject) stay with the adapter's X.509 owner, and no signature is verified:
- * a `SignerInfo` naming a certificate is what the block declares.
- *
- * Dependency-free and bounded. Every tag and length is checked against its
- * enclosing element; BER indefinite lengths (which some JAR signers emit) are
- * accepted for constructed elements, within a nesting depth and a total
- * element budget, so a hostile block cannot drive unbounded work. Counts past
- * format-justified caps are a distinct `budget-exceeded` error, never
- * conflated with malformed input.
- */
 import { type Result, err, ok } from "../result.js";
 import { keyedBy, uniqueKeyed } from "../keyedCollection.js";
+import { bufferView } from "../binaryContainer.js";
 import { decodeAsn1Oid } from "../asn1Oid.js";
 import { Asn1BerFailure, Asn1BerReader, type Asn1BerNode } from "../asn1Ber.js";
 
@@ -35,33 +18,22 @@ export type ApkV1BlockError =
       readonly limit: number;
     };
 
-/** Certificates in one block: a signer leaf plus a short chain is the norm. */
 const MAX_V1_BLOCK_CERTIFICATES = 32;
-/** SignerInfos in one block; apksig verifies one, more is pathological. */
 const MAX_V1_SIGNER_INFOS = 32;
-/** Nesting depth; SignedData → X.509 extensions is under 12 levels deep. */
 const MAX_ASN1_DEPTH = 32;
-/** Elements read while decoding one block; bounds work for any byte length. */
 const MAX_ASN1_ELEMENTS = 65_536;
 
 export interface ApkV1SignerInfo {
   readonly identifiedBy: "issuer-and-serial" | "subject-key-identifier";
-  /** Index into `certificates` of the certificate the SignerInfo names; null when no unique raw certificate matches. */
   readonly certificateIndex: number | null;
-  /** Several distinct DER certificates match the same declared signer identifier. */
   readonly certificateIssue?: "ambiguous-identifier";
   readonly digestAlgorithmOid: string;
   readonly signatureAlgorithmOid: string;
 }
 
 export interface ApkV1SignedData {
-  /** Raw DER of each certificate in `SignedData.certificates`, in block order. */
   readonly certificates: readonly Uint8Array[];
   readonly signerInfos: readonly ApkV1SignerInfo[];
-  /**
-   * Bytes after the ContentInfo. apksig's BER parser reads one top-level value
-   * and ignores what follows, so they do not make the block unreadable.
-   */
   readonly trailingBytes: number;
 }
 
@@ -77,11 +49,9 @@ const TAG = {
   context0: 0xa0,
   context1: 0xa1,
   context3: 0xa3,
-  /** `[0] IMPLICIT SubjectKeyIdentifier` (primitive). */
   context0Primitive: 0x80,
 } as const;
 
-/** Expected failures inside one decode; converted to a Result at the boundary. */
 class BlockFailure {
   constructor(readonly error: ApkV1BlockError) {}
 }
@@ -92,13 +62,10 @@ class ApkBerReader {
   readonly #reader: Asn1BerReader;
 
   constructor(bytes: Uint8Array) {
-    const buffer = Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const buffer = bufferView(bytes);
     this.#reader = new Asn1BerReader(buffer, MAX_ASN1_ELEMENTS, MAX_ASN1_DEPTH);
   }
 
-  /** One TLV starting at `at`, which must end at or before `limit`. */
   read(at: number, limit: number, depth: number): Asn1BerNode {
     try {
       return this.#reader.read(at, limit, depth);
@@ -135,7 +102,6 @@ const expectTag = (
   return tlv;
 };
 
-/** BER permits an OCTET STRING to use constructed form with string fragments. */
 const expectOctetString = (
   tlv: Asn1BerNode | undefined,
   what: string,
@@ -160,7 +126,6 @@ const expectOctetString = (
   return tlv;
 };
 
-/** Dotted OID text; arcs are accumulated as BigInt so no arc overflows. */
 const oidText = (content: Uint8Array): string => {
   const decoded = decodeAsn1Oid(content, { bytes: 64, arcBytes: 64 });
   if (decoded.ok) return decoded.value;
@@ -188,11 +153,6 @@ const algorithmOid = (tlv: Asn1BerNode | undefined, what: string) =>
 const equalBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && Buffer.compare(a, b) === 0;
 
-/**
- * apksig compares serials as signed INTEGER values, tolerating redundant sign
- * octets even though DER requires minimal encoding. Normalize each parsed
- * identity once; retain the original certificate encoding independently.
- */
 const integerIdentityContents = (bytes: Uint8Array): Uint8Array => {
   let start = 0;
   while (start < bytes.length - 1) {
@@ -204,7 +164,6 @@ const integerIdentityContents = (bytes: Uint8Array): Uint8Array => {
   return start === 0 ? bytes : bytes.subarray(start);
 };
 
-/** Optional identity interpretation may remain unknown while raw certificate identity survives. */
 const unavailableIdentityInterpretation = (cause: unknown): boolean =>
   cause instanceof BlockFailure &&
   (cause.error.kind === "malformed-pkcs7" ||
@@ -265,7 +224,6 @@ const directoryNameKey = (name: Asn1BerNode): string | null => {
   }
 };
 
-/** The X.509 facts a SignerInfo can name: issuer Name DER, serial and SKI. */
 interface CertificateIdentity {
   readonly encoded: Uint8Array;
   readonly issuer: Uint8Array;
@@ -274,11 +232,6 @@ interface CertificateIdentity {
   readonly subjectKeyIdentifier: Uint8Array | null;
 }
 
-/**
- * Read issuer, serial and subjectKeyIdentifier from a certificate's
- * tbsCertificate. A certificate that does not have this shape cannot be named
- * by a SignerInfo (null) but is still reported by the adapter's X.509 owner.
- */
 const certificateIdentity = (
   reader: ApkBerReader,
   certificate: Asn1BerNode,
@@ -340,7 +293,6 @@ const certificateIdentity = (
   }
 };
 
-/** Match an identifier to raw certificate identity, independently of certificate order. */
 const matchingCertificate = (
   identities: readonly (CertificateIdentity | null)[],
   matches: (identity: CertificateIdentity) => boolean,
@@ -362,7 +314,6 @@ const matchingCertificate = (
       certificateIndex = index;
     }
   }
-  // Repeated copies of the exact same DER still name one certificate identity.
   return { certificateIndex };
 };
 
@@ -408,7 +359,6 @@ const signerInfo = (
     );
   } else throw malformed(`${what} has no supported signer identifier`);
   const digestAlgorithmOid = algorithmOid(fields[2], `${what} digestAlgorithm`);
-  // signedAttrs ([0] IMPLICIT) is optional before signatureAlgorithm.
   const next = fields[3]?.tag === TAG.context0 ? 4 : 3;
   const signatureAlgorithmOid = algorithmOid(
     fields[next],
@@ -447,7 +397,6 @@ const decode = (bytes: Uint8Array): ApkV1SignedData => {
   const certificates: Asn1BerNode[] = [];
   if (fields[at]?.tag === TAG.context0) {
     for (const choice of fields[at]!.children) {
-      // Other CertificateChoices (extended, attribute, other) carry no X.509 signer.
       if (choice.tag !== TAG.sequence)
         throw malformed(
           `certificate choice with tag 0x${choice.tag.toString(16)} is not an X.509 certificate`,
@@ -484,7 +433,6 @@ const decode = (bytes: Uint8Array): ApkV1SignedData => {
   };
 };
 
-/** Decode one v1 signature block's PKCS#7 SignedData. Nothing is verified. */
 export const decodeV1SignatureBlock = (
   bytes: Uint8Array,
 ): Result<ApkV1SignedData, ApkV1BlockError> => {

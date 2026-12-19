@@ -85,7 +85,6 @@ describe("browser scenario literal credentials", () => {
         {
           headers: [
             {
-              // The marker stands for the sent text, so no prefix remains.
               name: "Authorization",
               value: {
                 source: "literal",

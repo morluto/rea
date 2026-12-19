@@ -1,8 +1,10 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "./artifactComparison.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   artifactInventoryResultSchema,
@@ -26,24 +28,25 @@ import {
 import { resolveArtifactReaderLimits } from "./artifactReaderLimits.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
-const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
-  createEvidence(
-    {
-      path: "packing-observation",
-      sha256: inventory.manifest.root_sha256,
-      format: inventory.manifest.root_format,
-    },
-    ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory,
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+const changedDimensions = (...dimensions: string[]) => ({
+  status: "changed",
+  changes: [{ classification: "changed", dimensions }],
+});
 
-/** Recommit observation variants so comparisons exercise valid Evidence carriers. */
+const expectedPathChange = (
+  logicalPath: string,
+  classification: string,
+  dimension: string,
+) =>
+  expect.objectContaining({
+    logical_path: logicalPath,
+    classification,
+    dimensions: [dimension],
+  });
+
+const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
+  observedFileInventoryEvidence(inventory, "packing-observation");
+
 const commit = (inventory: ArtifactInventoryResult) => {
   const graphSha256 = artifactGraphDigest({
     nodes: inventory.nodes,
@@ -115,6 +118,56 @@ const relationInventory = (
 };
 
 it.each([
+  {
+    side: "left",
+    hashStatus: "verified",
+    classification: "unknown",
+    dimensions: ["availability"],
+  },
+  {
+    side: "right",
+    hashStatus: "mismatched",
+    classification: "contradiction",
+    dimensions: ["availability", "integrity"],
+  },
+] as const)(
+  "keeps duplicate path groups $classification with $hashStatus bytes on the $side",
+  ({ side, hashStatus, classification, dimensions }) => {
+    const { inventory: left } = relationInventory();
+    const { inventory: right } = relationInventory("3");
+    const grouped = side === "left" ? left : right;
+    const duplicate = grouped.occurrences[1]!;
+    grouped.occurrences.splice(2, 0, {
+      ...duplicate,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: grouped.manifest.root_artifact_id,
+        logicalPath: duplicate.logical_path,
+        entryKind: duplicate.entry_kind,
+        duplicateOrdinal: 1,
+      }),
+      hash_status: hashStatus,
+    });
+    grouped.manifest.occurrence_count++;
+    const compared = compareArtifacts(commit(left), commit(right));
+    expect(
+      compared.changes.filter(({ logical_path }) => logical_path !== "."),
+    ).toEqual([
+      expect.objectContaining({
+        logical_path: "one.js",
+        classification,
+        dimensions,
+        left_occurrence_id: null,
+        right_occurrence_id: null,
+      }),
+      expect.objectContaining({
+        logical_path: "two.js",
+        classification: "changed",
+      }),
+    ]);
+  },
+);
+
+it.each([
   { absent: "left", absentCoverage: "complete", classification: "added" },
   { absent: "right", absentCoverage: "complete", classification: "removed" },
   { absent: "left", absentCoverage: "unknown", classification: "unknown" },
@@ -160,6 +213,17 @@ it.each([
   },
 );
 
+it("reauthenticates an inventory whose caller can still change its contents", () => {
+  const { inventory, evidence } = relationInventory();
+  const source = Object.freeze({ ...evidence, normalized_result: inventory });
+  expect(compareArtifacts(source, evidence).status).toBe("unchanged");
+
+  inventory.manifest.edge_count += 1;
+  expect(() => compareArtifacts(source, evidence)).toThrow(
+    EvidenceIntegrityError,
+  );
+});
+
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",
   (partialSide) => {
@@ -181,11 +245,7 @@ it.each(["left", "right"] as const)(
       status: "truncated",
       summary: { changed: 0 },
       changes: expect.arrayContaining([
-        expect.objectContaining({
-          logical_path: "one.js",
-          classification: "unknown",
-          dimensions: ["availability"],
-        }),
+        expectedPathChange("one.js", "unknown", "availability"),
       ]),
     });
     expect(compareArtifacts(evidence, evidence)).toMatchObject({
@@ -227,11 +287,7 @@ it("does not infer a relation change when a retained edge's logical parent is om
     status: "truncated",
     summary: { changed: 0 },
     changes: expect.arrayContaining([
-      expect.objectContaining({
-        logical_path: "one.js",
-        classification: "unknown",
-        dimensions: ["availability"],
-      }),
+      expectedPathChange("one.js", "unknown", "availability"),
     ]),
   });
 });
@@ -254,13 +310,87 @@ it("compares complete relations when an unrelated node is omitted", () => {
   expect(result).toMatchObject({
     status: "truncated",
     changes: expect.arrayContaining([
-      expect.objectContaining({
-        logical_path: "one.js",
-        classification: "changed",
-        dimensions: ["relations"],
-      }),
+      expectedPathChange("one.js", "changed", "relations"),
     ]),
   });
+});
+
+it("preserves producer facts when comparing otherwise identical relationships", () => {
+  const { inventory } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+  const producer: NonNullable<typeof edge.producer> = {
+    tool: "archive-reader",
+    arguments: ["one.js"],
+    tool_version: "1",
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  edge.producer = producer;
+  const left = commit(inventory);
+
+  edge.producer = {
+    effects: ["read"],
+    exit_code: 0,
+    executable_sha256: null,
+    tool_version: "1",
+    arguments: ["one.js"],
+    tool: "archive-reader",
+  };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([]);
+
+  edge.producer = { ...producer, arguments: ["--metadata", "one.js"] };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([
+    expectedPathChange("one.js", "changed", "relations"),
+  ]);
+});
+
+it("compares containment parents and producer commands independently", () => {
+  const { inventory, evidence: original } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const second = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "two.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+
+  const originalParent = member.parent_occurrence_id;
+  member.parent_occurrence_id = second.occurrence_id;
+  const differentParent = commit(inventory);
+  member.parent_occurrence_id = originalParent;
+
+  edge.producer = {
+    tool: "fixture",
+    arguments: ["left", "right"],
+    tool_version: null,
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  const originalProducer = commit(inventory);
+  edge.producer.arguments.reverse();
+  const differentProducer = commit(inventory);
+
+  for (const [left, right] of [
+    [original, differentParent],
+    [original, originalProducer],
+    [originalProducer, differentProducer],
+  ] as const) {
+    expect(compareArtifacts(left, right).changes).toEqual([
+      expectedPathChange("one.js", "changed", "relations"),
+    ]);
+  }
+  expect(compareArtifacts(originalProducer, originalProducer).changes).toEqual(
+    [],
+  );
 });
 
 it("keeps a historical edge and its Evidence while reporting omitted coverage as unknown", () => {
@@ -333,6 +463,11 @@ const packingObservation = (
     nodeChanges,
   );
 
+const unknownAvailabilityChange = () => ({
+  status: "unknown",
+  changes: [{ classification: "unknown", dimensions: ["availability"] }],
+});
+
 it.each([
   [{ artifact_kind: "unknown" }, { artifact_kind: "javascript" }, "verified"],
   [{ artifact_kind: "javascript" }, { artifact_kind: "unknown" }, "verified"],
@@ -363,10 +498,7 @@ it.each([
       packingObservation(undefined, hashStatus, false, left),
       packingObservation(undefined, "verified", false, right),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
   },
 );
 
@@ -381,10 +513,7 @@ it("retains definite kind and format changes between known occurrence values", (
       artifact_format: "file",
     }),
   );
-  expect(result).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["kind", "format"] }],
-  });
+  expect(result).toMatchObject(changedDimensions("kind", "format"));
 });
 
 it.each(["media_type", "architecture"] as const)(
@@ -400,10 +529,7 @@ it.each(["media_type", "architecture"] as const)(
         { [field]: "known" },
       ),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
   },
 );
 
@@ -424,10 +550,7 @@ it.each([
 ] as const)("compares known packing declarations %s to %s", (left, right) => {
   expect(
     compareArtifacts(packingObservation(left), packingObservation(right)),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 it.each([
@@ -442,10 +565,7 @@ it.each([
       packingObservation(left),
       packingObservation(right),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
     expect(result.limitations).toEqual([
       expect.stringContaining("omitted metadata may be a legacy observation"),
     ]);
@@ -458,12 +578,7 @@ it("retains proven content changes alongside unknown packing metadata", () => {
       packingObservation(undefined),
       packingObservation(true, "verified", true),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [
-      { classification: "changed", dimensions: ["content", "availability"] },
-    ],
-  });
+  ).toMatchObject(changedDimensions("content", "availability"));
 });
 
 it("retains known packing changes when content is unavailable", () => {
@@ -472,12 +587,7 @@ it("retains known packing changes when content is unavailable", () => {
       packingObservation(false),
       packingObservation(true, "unavailable"),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [
-      { classification: "changed", dimensions: ["metadata", "availability"] },
-    ],
-  });
+  ).toMatchObject(changedDimensions("metadata", "availability"));
 });
 
 it("compares declared digests without using limitation prose", () => {
@@ -547,10 +657,7 @@ it("keeps unavailable content unknown when packing declarations agree", () => {
       packingObservation(true),
       packingObservation(true, "unavailable"),
     ),
-  ).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  ).toMatchObject(unknownAvailabilityChange());
 });
 
 it("keeps integrity contradictions ahead of packing differences", () => {
@@ -570,7 +677,6 @@ type FormatMetadata = NonNullable<ArtifactOccurrence["format_metadata"]>;
 const declared = (formatMetadata: FormatMetadata) =>
   observation({ hash_status: "verified", format_metadata: formatMetadata });
 
-/** One metadata record in a container; a content digit gives it a node. */
 const recordObservation = (
   formatMetadata: FormatMetadata | undefined,
   record: {
@@ -636,6 +742,68 @@ const recordObservation = (
   return commit(inventory);
 };
 
+it("compares MetaTrader resource declarations with identical payload bytes", () => {
+  const resource = {
+    kind: "mql-program-entry",
+    role: "resource",
+    table_index: 0,
+    name: "res\\Close.bmp",
+    resource_kind: 2,
+    record_index: 0,
+    unpacked_size: 1080,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(resource, content);
+
+  for (const changed of [
+    { name: "res\\Open.bmp" },
+    { resource_kind: 3 },
+    { record_index: 1 },
+    { unpacked_size: 2048 },
+  ])
+    expect(
+      compareArtifacts(
+        left,
+        recordObservation({ ...resource, ...changed }, content),
+      ),
+      JSON.stringify(changed),
+    ).toMatchObject(changedDimensions("metadata"));
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation({ ...resource, table_index: 5 }, content),
+    ),
+  ).toMatchObject({ status: "unchanged" });
+});
+
+it("keeps an unreadable MetaTrader resource name unknown", () => {
+  const resource = {
+    kind: "mql-program-entry",
+    role: "resource",
+    table_index: 0,
+    name: "res\\Close.bmp",
+    resource_kind: 2,
+    record_index: 0,
+    unpacked_size: 1080,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const result = compareArtifacts(
+    recordObservation({ ...resource, name: null }, content),
+    recordObservation(resource, content),
+  );
+  expect(result).toMatchObject(unknownAvailabilityChange());
+  expect(
+    compareArtifacts(
+      recordObservation({ ...resource, name: null }, content),
+      recordObservation({ ...resource, resource_kind: 3 }, content),
+    ).changes,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ classification: "changed" }),
+    ]),
+  );
+});
+
 it("compares NDS CPU entry addresses with identical member content", () => {
   const arm9 = {
     kind: "nds-entry",
@@ -652,10 +820,7 @@ it("compares NDS CPU entry addresses with identical member content", () => {
       recordObservation(arm9, content),
       recordObservation({ ...arm9, entry_address: 0x0200_0004 }, content),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 it("compares NDS overlay RAM addresses with identical member content and ignores FAT IDs", () => {
@@ -689,10 +854,7 @@ it("compares NDS overlay RAM addresses with identical member content and ignores
         content,
       ),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
   expect(
     compareArtifacts(
       left,
@@ -829,10 +991,7 @@ it("compares an ESP segment declaration without its layout or derived class", ()
   ).toMatchObject({ status: "unchanged", changes: [] });
   expect(
     compareArtifacts(declared(espImageSegment), declared(movedSegment)),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 const ubiVolume: FormatMetadata = {
@@ -858,6 +1017,55 @@ const ubiVolume: FormatMetadata = {
   source_ranges: [],
 };
 
+const amigaHunkEntry: FormatMetadata = {
+  kind: "amiga-hunk-entry",
+  hunk: 0,
+  role: "code",
+  memory: "any",
+  extended_flags: null,
+  declared_bytes: 4,
+  stored_bytes: 4,
+};
+
+it("compares an Amiga hunk's memory and allocated size", () => {
+  expect(
+    compareArtifacts(declared(amigaHunkEntry), declared(amigaHunkEntry)),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      declared(amigaHunkEntry),
+      declared({ ...amigaHunkEntry, hunk: 1, stored_bytes: 8 }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      declared(amigaHunkEntry),
+      declared({ ...amigaHunkEntry, memory: "chip" }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+  expect(
+    compareArtifacts(
+      declared(amigaHunkEntry),
+      declared({ ...amigaHunkEntry, declared_bytes: 16 }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+  expect(
+    compareArtifacts(
+      declared({ ...amigaHunkEntry, memory: "extended", extended_flags: 2 }),
+      declared({ ...amigaHunkEntry, memory: "extended", extended_flags: 4 }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+});
+
 it("compares a UBI volume declaration without its PEB placement", () => {
   expect(
     compareArtifacts(
@@ -868,13 +1076,108 @@ it("compares a UBI volume declaration without its PEB placement", () => {
       }),
     ),
   ).toMatchObject({ status: "unchanged", changes: [] });
-  // A renumbered volume keeps its path and bytes but not its lookup identity.
   expect(
     compareArtifacts(declared(ubiVolume), declared({ ...ubiVolume, id: 1 })),
+  ).toMatchObject(changedDimensions("metadata"));
+});
+
+const romfsHardlink: FormatMetadata = {
+  kind: "romfs-entry",
+  header_offset: 0x60,
+  entry_type: "hardlink",
+  spec_info: 0x40,
+  executable: false,
+  header_checksum_valid: true,
+  source_name: "alias",
+  hardlink_target: "etc/a",
+};
+
+it("compares a romfs hard link by its target path, not its header offsets", () => {
+  expect(
+    compareArtifacts(
+      recordObservation(romfsHardlink),
+      recordObservation({
+        ...romfsHardlink,
+        header_offset: 0x80,
+        spec_info: 0x50,
+      }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      recordObservation(romfsHardlink),
+      recordObservation({ ...romfsHardlink, hardlink_target: "etc/b" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsHardlink, hardlink_target: null }),
+      recordObservation({ ...romfsHardlink, hardlink_target: null }),
+    ),
   ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+    status: "unknown",
+    changes: [{ classification: "unknown", dimensions: ["availability"] }],
   });
+});
+
+it("compares a romfs name stored as non-UTF-8 bytes by those bytes", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+      recordObservation(romfsFile),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+});
+
+it("compares a romfs name by its stored spelling, not its NFC path", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  expect(
+    compareArtifacts(
+      recordObservation(romfsFile),
+      recordObservation({ ...romfsFile, source_name: "e\u0301" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
 });
 
 it("retains a changed declaration when content is unavailable", () => {
@@ -886,13 +1189,7 @@ it("retains a changed declaration when content is unavailable", () => {
         format_metadata: movedSegment,
       }),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [
-      { classification: "changed", dimensions: ["metadata", "availability"] },
-    ],
-  });
-  // Declared dimensions keep the schema order, ahead of availability.
+  ).toMatchObject(changedDimensions("metadata", "availability"));
   expect(
     compareArtifacts(
       declared(espImageSegment),
@@ -920,10 +1217,7 @@ it.each([
       ? observation({ hash_status: "verified" })
       : declared(other),
   );
-  expect(result).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  expect(result).toMatchObject(unknownAvailabilityChange());
   expect(result.limitations).toEqual([
     expect.stringMatching(
       /metadata declarations are missing.*complete declaration unavailable/u,
@@ -966,8 +1260,6 @@ it("does not compare HEX region metadata, which the region's path encodes", () =
     first_line: 1,
     last_line: 2,
   };
-  // Record and line counts are layout, and equal bytes stay unchanged beside
-  // an observation without the metadata, such as an extracted region.
   for (const other of [
     declared({ ...region, record_count: 4, first_line: 3, last_line: 6 }),
     observation({ hash_status: "verified" }),
@@ -980,7 +1272,6 @@ it("does not compare HEX region metadata, which the region's path encodes", () =
 });
 
 it("compares a node-less record of any compared kind by its declaration", () => {
-  // No reader emits such a record; the rule follows the table, not a format.
   expect(
     compareArtifacts(
       recordObservation(espImageSegment),
@@ -992,13 +1283,7 @@ it("compares a node-less record of any compared kind by its declaration", () => 
       recordObservation(espImageSegment),
       recordObservation(movedSegment),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
 });
 
 it("compares node-less records by declaration and keeps content changes", () => {
@@ -1013,30 +1298,16 @@ it("compares node-less records by declaration and keeps content changes", () => 
       recordObservation(runtimeOption),
       recordObservation({ ...runtimeOption, source_name: "pyi-python-flag O" }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
-  // Equal declarations do not hide a change in content that a record names.
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { content: "a" }),
       recordObservation(runtimeOption, { content: "b" }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["content"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "content")]);
 });
 
 it("compares a node-less record's occurrence fields but not its limitations", () => {
-  // A PYZ namespace record and the reader's caveat for it.
   const namespace: FormatMetadata = {
     ...runtimeOption,
     container: "pyz",
@@ -1047,7 +1318,6 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
   const caveat =
     "Namespace package has no importable bytecode; its declared payload is not materialized.";
   const plain = recordObservation(namespace, { limitations: [caveat] });
-  // A known encryption change survives a declaration that one side omits.
   const result = compareArtifacts(
     plain,
     recordObservation(undefined, { encrypted: true, limitations: [caveat] }),
@@ -1064,20 +1334,12 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
       /metadata declarations are missing.*complete declaration unavailable/u,
     ),
   ]);
-  // A record's `executable` marking is a declared field like `encrypted`.
   expect(
     compareArtifacts(
       plain,
       recordObservation(namespace, { executable: true, limitations: [caveat] }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["executable"],
-    }),
-  ]);
-  // Limitations describe the observation, so a caveat alone is no change.
+  ).toEqual([expectedPathChange("record", "changed", "executable")]);
   expect(compareArtifacts(plain, recordObservation(namespace))).toMatchObject({
     status: "unchanged",
     changes: [],
@@ -1085,29 +1347,18 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
 });
 
 it("compares a node-less record's recorded ASAR storage", () => {
-  // No reader records storage on a metadata record. A recorded value is a
-  // declared fact like `encrypted`, and an omitted one stays unknown.
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { unpacked: false }),
       recordObservation(runtimeOption, { unpacked: true }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { unpacked: true }),
       recordObservation(runtimeOption),
     ),
-  ).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  ).toMatchObject(unknownAvailabilityChange());
 });
 
 it("names the constraint an unchanged comparison with changes violates", () => {
@@ -1209,13 +1460,7 @@ it("reports stored directory filename spelling changes on symlinks and unavailab
     ),
   ).toMatchObject({
     status: "changed",
-    changes: [
-      expect.objectContaining({
-        logical_path: nfc,
-        classification: "changed",
-        dimensions: ["metadata"],
-      }),
-    ],
+    changes: [expectedPathChange(nfc, "changed", "metadata")],
   });
 
   expect(
@@ -1236,7 +1481,6 @@ it("reports stored directory filename spelling changes on symlinks and unavailab
 });
 
 it("reads, projects, and compares saved inventories whose effective_limits omit android_dtbo", () => {
-  // Every current group except the later android_dtbo policy.
   const { android_dtbo: _dtbo, ...historicalLimits } =
     resolveArtifactReaderLimits();
   const makeHistoricalEvidence = (secondContent: string) => {
@@ -1298,10 +1542,7 @@ it.each([null, false, true])(
       packingObservation(undefined, "verified", false, { executable: null }),
       packingObservation(undefined, "verified", false, { executable }),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
   },
 );
 

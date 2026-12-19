@@ -9,6 +9,11 @@ import {
 import { MFT_INLINE_HEADER_LIMIT } from "../windows/ntfsMft.js";
 import { JOURNAL_INLINE_OBJECT_LIMIT } from "../linux/systemdJournal.js";
 import {
+  PREFETCH_RUN_COUNT_BYTES,
+  PREFETCH_RUN_TIME_BYTES,
+  prefetchFileBytesSchema,
+} from "../windows/prefetchFormat.js";
+import {
   AUDITD_INLINE_DIAGNOSTIC_LIMIT,
   AUDITD_INLINE_EVENT_LIMIT,
   AUDITD_INLINE_EVENT_TYPE_LIMIT,
@@ -20,7 +25,7 @@ import {
   KUBERNETES_AUDIT_INLINE_STAGE_LIMIT,
   KUBERNETES_AUDIT_INLINE_VERB_LIMIT,
 } from "../linux/kubernetesAuditLog.js";
-import { offset, uint32 } from "./primitives.js";
+import { byteRange, offset, uint32 } from "./primitives.js";
 
 const ntfsRecordHeaderSchema = z.strictObject({
   index: offset,
@@ -61,7 +66,6 @@ const ntfsRecordHeaderSchema = z.strictObject({
   }),
 });
 
-/** NTFS $MFT record-header and resident file-name coverage facts. */
 export const ntfsMftMetadataSchema = z.strictObject({
   kind: z.literal("ntfs-mft"),
   record_bytes: offset,
@@ -97,10 +101,19 @@ const androidOtaOperationCountSchema = z.strictObject({
   count: uint32,
 });
 
-/**
- * CrAU v2 DeltaArchiveManifest facts. Signatures are counted, not verified.
- * Partition images are reconstructed only from REPLACE, ZERO and REPLACE_ZSTD.
- */
+const androidOtaPartitionShape = {
+  new_partition_info: androidOtaPartitionInfoSchema,
+  old_partition_info: androidOtaPartitionInfoSchema.nullable(),
+  version: z.string().nullable(),
+  run_postinstall: z.boolean().nullable(),
+  postinstall_path: z.string().nullable(),
+  filesystem_type: z.string().nullable(),
+  operation_counts: z.array(androidOtaOperationCountSchema),
+  total_data_length: offset,
+  merge_operation_count: uint32,
+  estimate_cow_size: offset.nullable(),
+};
+
 export const androidOtaPayloadMetadataSchema = z.strictObject({
   kind: z.literal("android-ota-payload"),
   magic: z.literal("CrAU"),
@@ -131,16 +144,7 @@ export const androidOtaPayloadMetadataSchema = z.strictObject({
       index: uint32,
       name: z.string(),
       path: z.string(),
-      new_partition_info: androidOtaPartitionInfoSchema,
-      old_partition_info: androidOtaPartitionInfoSchema.nullable(),
-      version: z.string().nullable(),
-      run_postinstall: z.boolean().nullable(),
-      postinstall_path: z.string().nullable(),
-      filesystem_type: z.string().nullable(),
-      operation_counts: z.array(androidOtaOperationCountSchema),
-      total_data_length: offset,
-      merge_operation_count: uint32,
-      estimate_cow_size: offset.nullable(),
+      ...androidOtaPartitionShape,
       extractable: z.boolean(),
     }),
   ),
@@ -164,22 +168,12 @@ export type AndroidOtaPayloadMetadata = z.infer<
   typeof androidOtaPayloadMetadataSchema
 >;
 
-/** One partition the payload writes; reconstructed bytes are not a file range. */
 export const androidOtaPartitionMetadataSchema = z.strictObject({
   kind: z.literal("android-ota-partition"),
   index: uint32,
   name: z.string(),
   extractable: z.boolean(),
-  new_partition_info: androidOtaPartitionInfoSchema,
-  old_partition_info: androidOtaPartitionInfoSchema.nullable(),
-  version: z.string().nullable(),
-  run_postinstall: z.boolean().nullable(),
-  postinstall_path: z.string().nullable(),
-  filesystem_type: z.string().nullable(),
-  operation_counts: z.array(androidOtaOperationCountSchema),
-  total_data_length: offset,
-  merge_operation_count: uint32,
-  estimate_cow_size: offset.nullable(),
+  ...androidOtaPartitionShape,
 });
 export type AndroidOtaPartitionMetadata = z.infer<
   typeof androidOtaPartitionMetadataSchema
@@ -192,11 +186,6 @@ const androidSparseChunkCountsSchema = z.strictObject({
   crc32: uint32,
 });
 
-/**
- * Android sparse image header and chunk-table facts. The stored image checksum
- * and CRC32 chunk values are recorded, not verified. Fill patterns list the
- * first 16 distinct values and CRC32 chunks the first 16 chunks.
- */
 export const androidSparseImageMetadataSchema = z.strictObject({
   kind: z.literal("android-sparse-image"),
   magic: z.literal("0xed26ff3a"),
@@ -211,7 +200,6 @@ export const androidSparseImageMetadataSchema = z.strictObject({
   image_checksum: uint32,
   checksums_verified: z.literal(false),
   chunk_counts: androidSparseChunkCountsSchema,
-  /** Expanded output bytes each chunk type covers; CRC32 chunks cover none. */
   covered_bytes: z.strictObject({
     raw: offset,
     fill: offset,
@@ -230,11 +218,6 @@ export type AndroidSparseImageMetadata = z.infer<
   typeof androidSparseImageMetadataSchema
 >;
 
-/**
- * Android boot and vendor_boot header facts. Addresses, names, and the
- * command line are declarations from the image. The digest, v4 signature,
- * and AVB footer are recorded and not verified.
- */
 export const androidBootImageMetadataSchema = z.strictObject({
   kind: z.literal("android-boot-image"),
   image_kind: z.enum(["boot", "vendor-boot"]),
@@ -299,7 +282,6 @@ export type AndroidBootImageMetadata = z.infer<
   typeof androidBootImageMetadataSchema
 >;
 
-/** One stored boot-image component. Compression is a leading-magic observation. */
 export const androidBootImageEntryMetadataSchema = z.strictObject({
   kind: z.literal("android-boot-image-entry"),
   role: z.enum([
@@ -330,7 +312,6 @@ export type AndroidBootImageEntryMetadata = z.infer<
   typeof androidBootImageEntryMetadataSchema
 >;
 
-/** systemd journal header and object-table facts. */
 export const systemdJournalHeaderSchema = z.strictObject({
   compatible_flags: uint32,
   compatible_flag_names: z.array(z.string()),
@@ -339,10 +320,7 @@ export const systemdJournalHeaderSchema = z.strictObject({
   state: z.string(),
   file_id: z.string(),
   machine_id: z.string(),
-  // Null when the compatible `tail-entry-boot-id` flag is clear, so the bytes
-  // hold the legacy boot id rather than a tail-entry identity.
   tail_entry_boot_id: z.string().nullable(),
-  // The legacy boot id at the same offset; exactly one of the two is non-null.
   boot_id: z.string().nullable(),
   seqnum_id: z.string(),
   header_size: offset,
@@ -360,7 +338,6 @@ export const systemdJournalHeaderSchema = z.strictObject({
   head_entry_realtime: offset,
   tail_entry_realtime: offset,
   tail_entry_monotonic: offset,
-  // Null when the declared header predates the field's introduction.
   n_data: offset.nullable(),
   n_fields: offset.nullable(),
   n_tags: offset.nullable(),
@@ -370,10 +347,7 @@ export const systemdJournalHeaderSchema = z.strictObject({
   tail_entry_array_offset: uint32.nullable(),
   tail_entry_array_n_entries: uint32.nullable(),
   tail_entry_offset: offset.nullable(),
-  // Fields whose declared value exceeded 2^53-1 and report that ceiling.
   overflowed_fields: z.array(z.string()),
-  // Fields left unread because the declared header could not be anchored; their
-  // reported zeros are not observations.
   unread_fields: z.array(z.string()),
 });
 
@@ -384,7 +358,6 @@ export const systemdJournalObjectHeaderSchema = z.strictObject({
   flags: uint32,
   flag_names: z.array(z.string()),
   size: offset,
-  // True when the declared size exceeded 2^53-1 and `size` is that ceiling.
   size_overflowed: z.boolean(),
   compressed: z.boolean(),
 });
@@ -440,36 +413,25 @@ export const androidDtboEntryMetadataSchema = z.strictObject({
   flags: z.number().int().min(0).max(0xffff_ffff).nullable(),
   compression: z.enum(ANDROID_DTBO_COMPRESSION_MODES).nullable(),
   custom: z.array(z.number().int().min(0).max(0xffff_ffff)),
-  /** Null for a compressed payload, whose inner magic was not examined. */
   fdt_magic_valid: z.boolean().nullable(),
 });
 export type AndroidDtboEntryMetadata = z.infer<
   typeof androidDtboEntryMetadataSchema
 >;
 
-/** Raw source bytes of an auditd token that is not valid UTF-8. */
 const auditdHex = z.string().regex(/^(?:[0-9a-f]{2})+$/u);
 const auditdTypeCount = z.strictObject({
   type: z.string(),
   type_hex: auditdHex.exactOptional(),
   count: offset,
 });
-/** auditd text-log facts: record and event totals plus a sampled event window. */
 export const auditdLogMetadataSchema = z.strictObject({
   kind: z.literal("auditd-log"),
   line_count: offset,
   record_count: offset,
   event_count: offset,
-  /**
-   * True when an event past the retained window was counted once per run of
-   * its records, so `event_count` may repeat an event. Both bound flags are
-   * false when the tail could not hold an identity it met, which leaves the
-   * total unbounded in either direction.
-   */
   event_count_upper_bound: z.boolean(),
-  /** Always false: a repeated tail run repeats an event, so no lower bound holds. */
   event_count_lower_bound: z.boolean(),
-  /** True when a tail identity was dropped, so no bound can be stated. */
   event_count_identity_omitted: z.boolean(),
   event_type_counts: z.array(auditdTypeCount),
   malformed_line_count: offset,
@@ -518,14 +480,16 @@ const kubernetesAuditCount = z.strictObject({
   label: z.string(),
   count: offset,
 });
-/** One stage line: the stage, its source line and the request's own instant. */
 const kubernetesAuditStageRecordSchema = z.strictObject({
   stage: kubernetesAuditStageSchema,
   line: offset,
+  source_range: byteRange.exactOptional(),
+  request_received_timestamp_raw: z.string().nullable().exactOptional(),
+  stage_timestamp_raw: z.string().nullable().exactOptional(),
+  timestamp_text_omitted: z.literal(true).exactOptional(),
   request_received_timestamp: z.number().int().nullable(),
   response_code: z.number().int().nullable(),
 });
-/** Kubernetes audit log facts: line and stage totals plus a sampled event window. */
 export const kubernetesAuditLogMetadataSchema = z.strictObject({
   kind: z.literal("kubernetes-audit-log"),
   line_count: offset,
@@ -563,7 +527,6 @@ export const kubernetesAuditLogMetadataSchema = z.strictObject({
         resource: z.string().nullable(),
         namespace: z.string().nullable(),
         object_name: z.string().nullable(),
-        // As the event recorded it; a status code is an integer, not a byte offset.
         response_code: z.number().int().nullable(),
         response_code_line: offset.nullable(),
         stages: z
@@ -582,7 +545,6 @@ export const kubernetesAuditLogMetadataSchema = z.strictObject({
 });
 
 const vbmetaHex = z.string().regex(/^[0-9a-f]*$/u);
-/** An unsigned 64-bit value that is metadata only, as a decimal string. */
 const vbmetaU64Decimal = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
 const vbmetaSha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const vbmetaAlgorithmName = z.enum([
@@ -678,7 +640,6 @@ const androidVbmetaUnknownDescriptorSchema = z.strictObject({
   tag_name: z.literal("UNKNOWN"),
 });
 
-/** One vbmeta descriptor. Unknown tags keep their tag, size, and file offset. */
 export const androidVbmetaDescriptorSchema = z.discriminatedUnion("tag_name", [
   androidVbmetaPropertyDescriptorSchema,
   androidVbmetaHashtreeDescriptorSchema,
@@ -691,11 +652,6 @@ export type AndroidVbmetaDescriptor = z.infer<
   typeof androidVbmetaDescriptorSchema
 >;
 
-/**
- * Android Verified Boot vbmeta header and descriptors. Range fields are the
- * header's own block-relative values. Descriptor `offset` is a file offset.
- * Signatures and digests are recorded and not verified.
- */
 export const androidVbmetaMetadataSchema = z.strictObject({
   kind: z.literal("android-vbmeta"),
   magic: z.literal("AVB0"),
@@ -726,10 +682,6 @@ export const androidVbmetaMetadataSchema = z.strictObject({
   trailing_bytes: offset,
   signatures_verified: z.literal(false),
   descriptors: z.array(androidVbmetaDescriptorSchema),
-  /**
-   * Null when every descriptor decoded. Otherwise the malformed descriptor
-   * that stopped the walk; `descriptors` holds the decoded prefix.
-   */
   descriptor_failure: z
     .strictObject({
       kind: z.enum(["malformed", "truncated"]),
@@ -743,7 +695,6 @@ export const androidVbmetaMetadataSchema = z.strictObject({
 });
 export type AndroidVbmetaMetadata = z.infer<typeof androidVbmetaMetadataSchema>;
 
-/** One stored vbmeta range. The role restates the child path. */
 export const androidVbmetaEntryMetadataSchema = z.strictObject({
   kind: z.literal("android-vbmeta-entry"),
   role: z.enum(["authentication-block", "public-key", "public-key-metadata"]),
@@ -752,7 +703,6 @@ export type AndroidVbmetaEntryMetadata = z.infer<
   typeof androidVbmetaEntryMetadataSchema
 >;
 
-/** A complete stored descriptor, including its 16-byte header. */
 export const androidVbmetaDescriptorEntryMetadataSchema = z.strictObject({
   kind: z.literal("android-vbmeta-descriptor"),
   index: uint32,
@@ -771,6 +721,35 @@ export type AndroidVbmetaDescriptorEntryMetadata = z.infer<
   typeof androidVbmetaDescriptorEntryMetadataSchema
 >;
 
+export const prefetchMetadataSchema = z
+  .strictObject({
+    kind: z.literal("windows-prefetch"),
+    version: z.enum(["17", "23"]),
+    file_bytes: prefetchFileBytesSchema,
+    declared_file_bytes: uint32,
+    executable_name: z
+      .string()
+      .min(1)
+      .max(30)
+      .refine((name) => !name.includes("\u0000"))
+      .nullable(),
+    executable_path_hash: z.string().regex(/^[0-9a-f]{8}$/u),
+    run_count: uint32.nullable(),
+    run_time_slots: z.literal(1).nullable(),
+  })
+  .refine(
+    (facts) =>
+      facts.run_count === null ||
+      facts.file_bytes >= PREFETCH_RUN_COUNT_BYTES[facts.version],
+    { path: ["run_count"] },
+  )
+  .refine(
+    (facts) =>
+      facts.run_time_slots === null ||
+      facts.file_bytes >= PREFETCH_RUN_TIME_BYTES[facts.version],
+    { path: ["run_time_slots"] },
+  );
+
 /**
  * ISO 9660 primary volume descriptor facts, with what the rest of the
  * descriptor set declares. The identifiers, sizes, set and sequence numbers,
@@ -779,7 +758,7 @@ export type AndroidVbmetaDescriptorEntryMetadata = z.infer<
  * calendar times are null). `volume_descriptor_count`,
  * `el_torito_boot_record`, `joliet_level`, `name_source`, `directory_count`
  * and `file_count` are derived from the descriptors present and the walked
- * tree. Rock Ridge, UDF and El Torito boot images are not decoded.
+ * tree. UDF and El Torito boot images are not decoded.
  */
 export const iso9660MetadataSchema = z.strictObject({
   kind: z.literal("iso9660"),
@@ -813,12 +792,14 @@ export type Iso9660Metadata = z.infer<typeof iso9660MetadataSchema>;
  * One ISO 9660 directory member, from its directory record or records.
  * `identifier`, `extent_location`, `extended_attribute_length`, `file_flags`,
  * `recording_date`, `file_unit_size` and `interleave_gap_size` are observed in
- * the member's first record. `index`, `extent_count`, `extent_layout`,
+ * the member's first record. `rock_ridge_name`, when present, is its inline
+ * alternate name from the primary tree. `index`, `extent_count`, `extent_layout`,
  * `hidden` and `associated` are derived.
  */
 export const iso9660EntryMetadataSchema = z.strictObject({
   kind: z.literal("iso9660-entry"),
   index: uint32,
+  rock_ridge_name: z.string().min(1).exactOptional(),
   identifier: z.string(),
   extent_location: uint32,
   extended_attribute_length: uint32,

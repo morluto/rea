@@ -1,6 +1,13 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+export function checkOnly(generator, args = process.argv.slice(2)) {
+  const unknown = args.find((argument) => argument !== "--check");
+  if (unknown !== undefined)
+    throw new Error(`Unknown ${generator} option: ${unknown}`);
+  return args.length > 0;
+}
+
 const isMissing = (cause) =>
   typeof cause === "object" &&
   cause !== null &&
@@ -9,12 +16,14 @@ const isMissing = (cause) =>
 
 const normalizeLineEndings = (value) => value.replaceAll("\r\n", "\n");
 
+export const readNormalizedText = async (path) =>
+  normalizeLineEndings(await readFile(path, "utf8"));
+
 const preserveLineEndings = (source, existing) =>
   existing?.includes("\r\n") === true
     ? normalizeLineEndings(source).replaceAll("\n", "\r\n")
     : source;
 
-/** Compare or update one generated text artifact with actionable diagnostics. */
 export const ensureGeneratedFile = async ({
   path,
   source,
@@ -40,7 +49,6 @@ export const ensureGeneratedFile = async ({
   return { changed: true };
 };
 
-/** Relative paths in depth-first order, sorting siblings by entry name. */
 export async function regularFilePaths(root, invalidEntryMessage) {
   const paths = [];
   async function walk(directory, prefix) {

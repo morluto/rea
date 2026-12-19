@@ -12,7 +12,12 @@ scripts for copying code, following code comparisons and playing the dinosaur
 speed reconstruction. Small Python commands maintain shared HTML, prepare
 downloads and check the site. The site uses ordinary static files without a
 frontend framework or bundler. A build generates all editions in
-`website/_site/`. Language switching needs no JavaScript.
+`website/_site/`. Language switching needs no JavaScript. When the browser's
+languages prefer another complete edition of the page, a small floating offer
+links to it in that language until the reader picks a language or dismisses it.
+Each catalog's `View this page in English` and `Dismiss` messages supply the offer
+in its own language; without them the offer shows the language name, and the
+page's translation status is unaffected.
 
 Korean editions load the variable Noto Sans KR webfont through Google Fonts
 (`fonts.googleapis.com` and `fonts.gstatic.com`) so the preferred Korean font
@@ -40,7 +45,10 @@ python3 scripts/website.py serve
 
 Open <http://127.0.0.1:4173/>. Refresh the browser after editing a file.
 After editing source HTML or a catalog, run `python3 scripts/prepare-website.py`
-to rebuild the preview. `serve` prepares the site once when it starts.
+to rebuild the preview. On startup, `serve` runs `sync` before preparing the
+site. This can rewrite shared regions in `website/public/`. To review drift
+without changing source files, run `python3 scripts/website.py sync --check`
+before starting the server.
 Keep the virtual environment active when preparing assets. CairoSVG needs the
 native Cairo library; the sharing card uses DejaVu Sans. On Debian or Ubuntu,
 install them with `sudo apt-get install libcairo2 fonts-dejavu-core`. On an
@@ -124,8 +132,11 @@ Draft label and robots meta tag when it is ready. The same command accepts
 routes under `guides/` and `showcase/`. New pages still need their own content;
 the scaffold supplies the common structure.
 
-The regions marked `website:sharing`, `website:header` and `website:footer` are
-generated from the templates. Edit the template rather than a generated copy.
+`sync` generates the regions marked `website:theme`, `website:sharing`,
+`website:header` and `website:footer` from the corresponding templates.
+On the [contributors page](#update-contributors), it also regenerates
+`website:contributors` from the saved snapshot and template. Edit the
+template to change a shared region.
 The `.html.tmpl` partials own their generated whitespace; HTML formatter-ignore
 comments keep the repository formatter from changing those regions. Their
 content is checked by `sync --check`, while ordinary page content stays subject
@@ -186,6 +197,9 @@ describe its recorded investigation; update them only when repeating that work.
 - `public/faq/index.html`: concise answers about setup, updates, analysis and troubleshooting.
 - `public/contributors/index.html`: one searchable, commit-ranked grid of GitHub contributors, with profile links and contribution guidance.
 - `public/guides/`: a guide hub and native, JavaScript/Electron and browser examples.
+- `public/guides/what-is-reverse-engineering/index.html`: a plain-English explanation of reverse engineering, its uses, methods and legal caveats.
+- `public/guides/reverse-engineering-with-ai/index.html`: how an AI agent reverse engineers software with REA, how to check its answers, limits and setup.
+- `public/guides/ghidra-ida-ai-agent/index.html`: connecting a coding agent to Ghidra or IDA through REA, with setup commands and safety boundaries.
 - `public/guides/rl-environments/index.html`: recording a web app, exporting a runnable environment, and adding tasks and reward checks.
 - `public/examples/`: downloadable Electron source and an interactive Notes browser app.
 - `public/assets/`: shared styles, interactions, favicon and explanatory figures.
@@ -215,6 +229,13 @@ authors and GraphQL commit authors by SHA. It counts a linked account once per
 commit and fetches its public avatar for `public/contributors/avatars.png`.
 Review and commit the JSON, PNG, rendered page, and catalog updates together.
 Builds and offline checks use the saved snapshot.
+
+The `Refresh website contributors` workflow runs these commands every Monday
+and on demand. When people or commit counts change, it opens or updates a pull
+request from `chore/refresh-website-contributors`. Set the
+`WEBSITE_CONTRIBUTORS_TOKEN` Actions secret to a token that can push branches
+and open pull requests so CI starts on them. Without it, the workflow uses
+`GITHUB_TOKEN`, and CI starts only after you close and reopen the pull request.
 
 ## Search and sharing metadata
 
@@ -330,8 +351,8 @@ respecting reduced-motion preferences. Both the prompt and animation work
 without JavaScript. The homepage and agent setup section share a copyable
 installation prompt; setup still presents its plan for approval.
 
-The header's sun/moon button switches the color theme. A first visit follows the
-system preference, falling back to light when no preference is given. Manual
+The header's sun/moon button switches the color theme. A first visit starts in
+dark, whatever the system preference. Manual
 choices are saved in browser storage under `rea-theme` and apply across pages,
 language editions and tabs on the same host. If storage is blocked, the button
 still works for the current page. Without JavaScript, the site stays light and
@@ -384,9 +405,9 @@ Three case-study previews lead to further investigations. The closing sections
 offer a guided first task and target-specific guides. FAQ, Discord and issue
 links each have their own line explaining their purpose.
 Every content page's header and footer link GitHub, Discord and X. The main
-navigation contains Get started, Showcases, Blog and Guides. FAQ and Contributors
-are in the footer. Utility controls use quiet borders with visible hover and
-keyboard focus states.
+navigation contains Get started, Showcases, Blog, Guides and Contributors. FAQ
+is in the footer, and Contributors is also linked there. Utility controls use
+quiet borders with visible hover and keyboard focus states.
 A right-side table of contents stays visible at widths of 1800px and above,
 with a 48px gap from the content. CSS owns this layout choice; the homepage
 script reads the displayed position when opening or closing the menu.
@@ -520,12 +541,16 @@ uses `ard.json` and `rel="ard"`; AI Catalog uses its separate `ai-catalog.json`
 envelope. Both entries point to the same ZIP with the registered
 `application/zip` media type.
 
-Cloudflare's Worker selects Markdown when an explicit `Accept: text/markdown`
-has higher quality than HTML. HTML wins ties and remains the default. Successful
-reading-page responses include `Vary: Accept` and an alternate Markdown Link;
-Markdown uses `Content-Type: text/markdown; charset=utf-8`. Static `_headers`
-advertises discovery resources, sets discovery CORS to `*`, and supplies MIME
-types. Build-generated HTML `<link>` elements also advertise these resources.
+Cloudflare's Worker compares the `Accept` quality for each representation using
+its most specific matching range: the exact media type, then `text/*`, then
+`*/*`. It serves Markdown when its quality is positive and higher than HTML's.
+HTML wins ties and remains the default. For example,
+`Accept: text/*, text/html;q=0` selects Markdown when the page has a Markdown
+file. Successful reading-page responses include `Vary: Accept` and an alternate
+Markdown Link. Markdown uses `Content-Type: text/markdown; charset=utf-8`.
+Static `_headers` advertises discovery resources, sets discovery CORS to `*`,
+and supplies MIME types. Build-generated HTML `<link>` elements also advertise
+these resources.
 
 GitHub Pages and the Python preview serve the same files and HTML links, with
 direct Markdown URLs such as `guides/javascript/index.md`. They do not execute

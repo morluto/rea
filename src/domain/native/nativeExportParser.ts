@@ -1,3 +1,5 @@
+import { hexLiteral as hex } from "../hexLiteral.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { invariantViolation } from "../internalInvariant.js";
 import {
   BinaryFormatFailure,
@@ -5,6 +7,7 @@ import {
   BinaryResourceFailure,
   createFileMappingIndex,
   hasElfMagic,
+  binaryReadFailureMessage as failureMessage,
   isBinaryFormatOrStringLimitFailure,
   type BinaryStringReadLimit,
 } from "../binaryContainer.js";
@@ -46,6 +49,7 @@ import {
   DEFAULT_ELF_EXPORT_TABLE_LIMITS,
   readElfDynamicExportTables,
   readElfDynamicExportTablesFromReader,
+  requireElfExportFileRange,
   type ElfExportTableLimits,
   type ElfExportTableSelection,
   type ElfExportTables,
@@ -65,17 +69,10 @@ const SHT_GNU_VERSYM = 0x6fffffff;
 const PE_EXPORT_DIRECTORY = 0;
 const PE_EXPORT_DIRECTORY_BYTES = 40;
 const MAXIMUM_NAME_BYTES = 4096;
-/**
- * The caller's export inventory budgets: rows and declared symbol counts
- * (`max_entries`), text retained across rows (`max_text_bytes`; names can
- * repeat one long string-table entry), and one table read
- * (`max_structure_bytes`).
- */
 export interface NativeExportBudgets extends ElfExportTableLimits {
   readonly textBytes: number;
 }
 
-/** The budgets an export reader uses when its caller selected none. */
 export const DEFAULT_NATIVE_EXPORT_BUDGETS: NativeExportBudgets = {
   ...DEFAULT_ELF_EXPORT_TABLE_LIMITS,
   textBytes: DEFAULT_NATIVE_EXPORT_TEXT_BYTES,
@@ -88,14 +85,8 @@ const retainedTextBytes = (...strings: readonly (string | null)[]): number =>
     0,
   );
 
-/** Which inventory budget refused the image. */
 export const NATIVE_EXPORT_LIMITS = ["rows", "retained_text"] as const;
 
-/**
- * An inventory budget an image can exhaust. The failure's `LimitRef` names it
- * so consumers derive its control from the producer, not from text: `rows` is
- * `max_entries` and `retained_text` is `max_text_bytes`.
- */
 export type NativeExportLimit = (typeof NATIVE_EXPORT_LIMITS)[number];
 
 const nativeExportLimit = (
@@ -113,7 +104,6 @@ const nativeExportLimit = (
     required,
   );
 
-/** Retained text stops at the first excess, so only the budget is known. */
 const checkRetainedText = (bytes: number, maximum: number): void => {
   if (bytes > maximum)
     throw nativeExportLimit(
@@ -123,7 +113,6 @@ const checkRetainedText = (bytes: number, maximum: number): void => {
     );
 };
 
-/** Charge retained text and rows at their owning storage boundary. */
 const createRetention = (budgets: NativeExportBudgets) => {
   let rows = 0;
   let text = 0;
@@ -146,9 +135,6 @@ const createRetention = (budgets: NativeExportBudgets) => {
   };
 };
 
-const hex = (value: bigint | number) => `0x${value.toString(16)}`;
-
-/** A declared table count is the complete need for that table. */
 const rowBudget = (count: number, label: string, rows: number): void => {
   if (count > rows)
     throw nativeExportLimit(
@@ -173,17 +159,6 @@ const coverage = (
         exports,
       };
 
-const failureMessage = (cause: unknown): string => {
-  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
-  throw cause;
-};
-
-/**
- * `.dynsym` entry 0 is the reserved undefined symbol. The gABI requires every
- * field, including `st_name`, to be zero. A nonzero name does not by itself
- * define a symbol, so the inventory continues and the deviation is recorded.
- * Any other nonzero field means the reserved slot holds a real symbol.
- */
 const reservedElfDynamicSymbolNote = (
   bytes: Uint8Array,
   bits: 32 | 64,
@@ -227,14 +202,12 @@ const ELF_TYPES: Readonly<Record<number, ElfExport["type"]>> = {
   6: "tls",
   10: "ifunc",
 };
-/** Version names by index, read from `.gnu.version_d` and `.gnu.version_r`. */
 type DecodedElfString = ReturnType<typeof decodeElfExportName>;
 
 class ElfVersionWorkFailure extends BinaryResourceFailure {}
 
 const MAX_VERSION_DIAGNOSTIC_ISSUES = 64;
 
-/** Charge both headers and auxiliary visits, bounded independently of max_entries. */
 const versionRecordStep = (size: number, width: number): (() => boolean) => {
   const allowance = Math.min(
     Math.floor(size / width),
@@ -252,7 +225,6 @@ const versionRecordStep = (size: number, width: number): (() => boolean) => {
   };
 };
 
-/** One format owner decodes each selected string-table offset at most once. */
 const createVersionNameReader = (textBytes: number) => {
   type CachedName =
     | { readonly value: DecodedElfString | null }
@@ -298,10 +270,6 @@ const createVersionNameReader = (textBytes: number) => {
   return readName;
 };
 
-/**
- * The one GNU version section of a type: undefined when absent, null when
- * declared more than once. A repeat is recorded; neither table is chosen.
- */
 const versionSection = (
   byType: Keyed<NativeSection, number>,
   type: number,
@@ -478,7 +446,6 @@ function* projectElfExports(
     const symbol = parsedSymbol.value;
     const binding = elfSymbolExportBinding(symbol.binding);
     const visibility = elfSymbolExportVisibility(symbol.other);
-    // Undefined, local and hidden/internal symbols are not exports.
     if (
       binding === undefined ||
       symbol.section_index === 0 ||
@@ -569,7 +536,6 @@ function* projectElfExports(
   };
 }
 
-/** Shared bounded checkpoints; consumers may yield/cancel without another parser. */
 export function* parseNativeExportsSteps(
   bytes: Buffer,
   artifact: Artifact,
@@ -593,7 +559,6 @@ export function* parseNativeExportsSteps(
   );
 }
 
-/** Synchronous callers use exactly the same parsed facts and resource bounds. */
 export const parseNativeExports = (
   bytes: Buffer,
   artifact: Artifact,
@@ -648,34 +613,6 @@ const createSourceReaders = (source: ByteSource) => {
   return { readRange, readPrefix, readStringTable };
 };
 
-const requireElfFileRange = (
-  fileSize: number,
-  offset: bigint,
-  size: bigint,
-  label: string,
-): { readonly offset: number; readonly size: number } => {
-  if (offset < 0n || offset > BigInt(fileSize))
-    throw new BinaryFormatFailure(
-      "malformed",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-      },
-    );
-  if (size < 0n || size > BigInt(fileSize) - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-        offset: Number(offset),
-      },
-    );
-  return { offset: Number(offset), size: Number(size) };
-};
-
 type PeExportRead =
   | { readonly kind: "range"; readonly offset: number; readonly length: number }
   | {
@@ -713,8 +650,6 @@ function* parsePeExportSteps(
         ...PE_LIMITATIONS,
       ],
     };
-  // The loader reads the export directory at its RVA and uses Size only to
-  // bound forwarder strings, so a short Size leaves the table readable.
   if (directory.size < PE_EXPORT_DIRECTORY_BYTES)
     headerAnomalies.push(
       peDirectorySizeAnomaly(
@@ -830,9 +765,7 @@ function* parsePeExportSteps(
       if (functionsReader.u32(functionIndex * 4) === 0) continue;
       const name = nameBytes.toString("latin1");
       retain.text(name);
-      const list = namesByFunction.get(functionIndex) ?? [];
-      list.push(name);
-      namesByFunction.set(functionIndex, list);
+      appendToMapList(namesByFunction, functionIndex, name);
     } catch (cause) {
       issues.push({
         code: "name_unreadable",
@@ -1006,13 +939,13 @@ function* readVersionNamesSteps(
         "unsupported",
         `${label} strings are SHF_COMPRESSED and were not decompressed`,
       );
-    const names = requireElfFileRange(
+    const names = requireElfExportFileRange(
       fileSize,
       strings.offset,
       strings.size,
       `${label} strings`,
     );
-    const table = requireElfFileRange(
+    const table = requireElfExportFileRange(
       fileSize,
       section.offset,
       section.size,
@@ -1346,7 +1279,7 @@ function* readElfSectionExportTableSteps(
       "malformed",
       "ELF dynamic symbol table entry size, length, null entry or string-table link is invalid",
     );
-  const { offset: table, size } = requireElfFileRange(
+  const { offset: table, size } = requireElfExportFileRange(
     fileSize,
     dynsym.offset,
     dynsym.size,
@@ -1354,7 +1287,7 @@ function* readElfSectionExportTableSteps(
   );
   const count = size / width;
   rowBudget(count, "ELF dynamic symbol table", rows);
-  const nameRange = requireElfFileRange(
+  const nameRange = requireElfExportFileRange(
     fileSize,
     strings.offset,
     strings.size,
@@ -1389,7 +1322,7 @@ function* readElfSectionExportTableSteps(
           "malformed",
           `Symbol version table has ${String(versym.size)} bytes for ${String(count)} symbols`,
         );
-      const versymRange = requireElfFileRange(
+      const versymRange = requireElfExportFileRange(
         fileSize,
         versym.offset,
         BigInt(count * 2),
@@ -1490,7 +1423,6 @@ const parseElfExportsFromHandle = async (
   return step.value;
 };
 
-/** Same PE/ELF export inspection over a random-access handle without buffering the full image. */
 export const parseNativeExportsFromHandle = async (
   source: ByteSource,
   artifact: Artifact,

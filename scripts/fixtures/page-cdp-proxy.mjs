@@ -2,13 +2,6 @@ import { createServer } from "node:http";
 
 import WebSocket, { WebSocketServer } from "ws";
 
-/**
- * Expose Chrome discovery through a page-scoped-only CDP endpoint.
- *
- * The proxy deliberately reports a `/devtools/page/<id>` socket from
- * `/json/version`, so the verifier cannot silently fall back to the browser
- * socket. WebSocket bytes are forwarded without interpreting CDP messages.
- */
 export async function startPageCdpProxy(upstreamEndpoint) {
   const clients = new Set();
   const upstreams = new Set();

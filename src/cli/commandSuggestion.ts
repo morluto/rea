@@ -21,7 +21,6 @@
  * IN THE SOFTWARE.
  */
 
-/** The edit distance between two strings. */
 const editDistance = (left: string, right: string): number => {
   const row = Array.from({ length: right.length + 1 }, (_, index) => index);
   for (let i = 1; i <= left.length; i += 1) {
@@ -39,13 +38,6 @@ const editDistance = (left: string, right: string): number => {
   return row[right.length]!;
 };
 
-/**
- * The command a mistyped name most likely meant, or undefined. Candidates
- * that extend the input rank first, then ones that contain it, then ones
- * within a small edit distance (2 for inputs of up to 4 characters, otherwise
- * half the input's length). Within a tier the smallest distance wins, and the
- * first candidate wins a tie. Case is ignored.
- */
 export const suggestCommand = (
   input: string,
   candidates: Iterable<string>,
@@ -56,16 +48,17 @@ export const suggestCommand = (
   let bestScore = Infinity;
   for (const candidate of candidates) {
     const name = candidate.toLowerCase();
-    const distance = editDistance(lower, name);
-    const score =
-      name.startsWith(lower) && name !== lower
-        ? distance
-        : name.includes(lower)
-          ? 100 + distance
-          : distance <= threshold
-            ? 200 + distance
-            : undefined;
-    if (score !== undefined && score < bestScore) {
+    const gap = Math.abs(name.length - lower.length);
+    let score: number;
+    if (name.includes(lower)) {
+      score = name !== lower && name.startsWith(lower) ? gap : 100 + gap;
+    } else {
+      if (gap > threshold || 200 + gap >= bestScore) continue;
+      const distance = editDistance(lower, name);
+      if (distance > threshold) continue;
+      score = 200 + distance;
+    }
+    if (score < bestScore) {
       bestScore = score;
       best = candidate;
     }

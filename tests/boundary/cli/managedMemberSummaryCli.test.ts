@@ -14,10 +14,8 @@ import { expect } from "vitest";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
-import {
-  analysisViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { managedMemberSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
@@ -27,12 +25,22 @@ import {
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks durable summary/paging help, ldtoken MemberRef classification, complete member Evidence after process exit and target removal, and summary refusal without a durable destination. MCP boundary checks oversized retained user strings, full paging after file removal and unknown collections.
+
+const memberSummaryArguments = (path: string, destination: string) => [
+  "inspect-managed-members",
+  path,
+  "--detail",
+  "summary",
+  "--evidence_output",
+  destination,
+  "--json",
+];
 
 const memberFixture = (): Buffer =>
   buildManagedPeFixture({
     methodRowCount: 2,
     memberRefRowCount: 3,
-    // ldarg.0; ldfld field; call member ref; ldstr "ok"; pop; ret
     ilBody: Buffer.from([
       (18 << 2) | 2,
       0x02,
@@ -330,8 +338,6 @@ cliTest(
     const report = managedMemberInspectionSchema.parse(
       parent.normalized_result,
     );
-    // Selected Fixture.Program bodies reference only 0x0a000001 and no
-    // ExportedType matches the selected type names.
     expect(report.member_refs.map(({ token }) => token)).toEqual([
       "0x0a000001",
     ]);
@@ -348,20 +354,10 @@ cliTest(
     expect(summary.summary).not.toHaveProperty("member_refs");
     expect(summary.summary).not.toHaveProperty("methods");
 
-    // Whole-assembly (unselected) inspection retains all three MemberRef rows
-    // and the System.Object ExportedType row.
     const wholeBundlePath = join(root, "whole-members.json");
     const wholeReply = await cli.run({
       cwd: root,
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        "whole-members.json",
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, "whole-members.json"),
     });
     expect(wholeReply.exitCode).toBe(0);
     const wholeDelivered = wholeReply.json as { summary: unknown };
@@ -393,8 +389,6 @@ cliTest(
       parent,
       report,
     };
-    // The producer has exited and its target is gone. Reuse only the reader
-    // process across page selections; every command still loads the bundle.
     await verifyCliFullPages(
       pageContext,
       summary.summary.reported_counts,
@@ -458,15 +452,7 @@ cliTest(
     const parent = parseEvidence(complete.json);
     for (const destination of [path, join(root, "absent", "bundle.json")]) {
       const result = await cli.run({
-        arguments: [
-          "inspect-managed-members",
-          path,
-          "--detail",
-          "summary",
-          "--evidence_output",
-          destination,
-          "--json",
-        ],
+        arguments: memberSummaryArguments(path, destination),
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -476,7 +462,6 @@ cliTest(
           reason: destination === path ? "exists" : "missing",
         },
       });
-      // Delivery failures are the shared publication's error projection.
       const failure = analysisErrorProjectionSchema.parse(result.json);
       if (failure.code !== "invalid_request")
         throw new Error(`Unexpected publication failure: ${failure.code}`);
@@ -501,15 +486,7 @@ cliTest(
       arguments: ["inspect-managed-members", path, "--json"],
     });
     const summary = await cli.run({
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        destination,
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, destination),
     });
     expect(complete.exitCode).toBe(1);
     expect(summary.exitCode).toBe(1);
@@ -528,15 +505,7 @@ cliTest(
     const destination = join(root, "bundle.json");
     await writeFile(path, buildManagedPeFixture({ virtualSectionSize: 0 }));
     const result = await cli.run({
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        destination,
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, destination),
     });
     expect(result.exitCode).toBe(0);
     const summary = managedMemberSummaryViewResultSchema.parse(
@@ -593,7 +562,6 @@ cliTest(
   },
 );
 
-// Exercise both exit statuses and both delivery paths where OS signals exist.
 const managedCancellation = [
   { signal: "SIGINT", status: 130, delivery: "event" },
   {

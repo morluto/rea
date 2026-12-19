@@ -48,6 +48,8 @@ const hasGeometryHeaderAt = (bytes: Buffer, offset: number): boolean =>
 
 export const hasAndroidSuperGeometry = (prefix: Buffer): boolean =>
   geometryMagicAt(prefix, 0) ||
+  (geometryMagicAt(prefix, PRIMARY_GEOMETRY) &&
+    prefix.length < PRIMARY_GEOMETRY + GEOMETRY_SIZE) ||
   hasGeometryHeaderAt(prefix, PRIMARY_GEOMETRY) ||
   hasGeometryHeaderAt(prefix, BACKUP_GEOMETRY);
 
@@ -287,8 +289,6 @@ const readCopy = async (
 };
 
 const copyFailure = (failure: FormatTargetFailure): SuperCopyFailure => {
-  // This parser reports structure, truncation, and coverage only. An
-  // unrecognized target is a different owner's result and is not metadata.
   if (
     failure.kind !== "malformed" &&
     failure.kind !== "truncated" &&
@@ -307,7 +307,6 @@ const attemptRead = async <T>(
   try {
     return ok(await read());
   } catch (cause: unknown) {
-    // Capacity, cancellation, and host I/O failures stop the operation.
     if (!(cause instanceof ParseFailureError) || cause.failure.kind === "limit")
       throw cause;
     return err(copyFailure(cause.failure));

@@ -3,9 +3,11 @@
 `inspect_firmware_vector_table` (`rea inspect-firmware-vector-table`) decodes
 ARM M-profile exception/IRQ vector tables (`armv6-m`, `armv7-m`, `armv7e-m`,
 `armv8-m.base`, `armv8-m.main`, `armv8.1-m.main`, the same variant names
-`open_binary` accepts for raw images) and
-RISC-V `mtvec` trap tables directly from a local firmware image without opening
-an analysis session or executing target code.
+`open_binary` accepts for raw images), classic ARM A/R-profile instruction
+exception tables (`arm-a-r`), RISC-V `mtvec` trap tables (`riscv`), Atmel AVR
+flash interrupt jump tables (`avr`), and Motorola 68000 big-endian exception
+vector tables (`m68k`) directly from a local firmware image without opening an
+analysis session or executing target code.
 
 ## When to use it
 
@@ -30,6 +32,29 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
   while leaving `reset_code_address` `null`) across standard cause codes
   (`MachineSoftwareInterrupt`, `MachineTimerInterrupt`,
   `MachineExternalInterrupt`) and local interrupt slots (`>= 16`).
+- Disassemble classic ARM A/R-profile (`arm-a-r`) 8-slot A32 exception tables
+  (`Reset`, `UndefinedInstruction`, `SupervisorCall`, `PrefetchAbort`,
+  `DataAbort`, `Reserved`, `IRQ`, `FIQ`) encoded as `B <target>`,
+  `LDR pc, [pc, #±imm12]` (resolving 4-byte-aligned 32-bit literal-pool handler
+  pointers and keeping odd or unaligned PC loads unknown when ARMv4/v4T and
+  ARMv5T–v7 interworking rules differ or violate A32 alignment), `MOV pc, #imm`,
+  or `SUBS pc, lr, #imm` / `MOVS pc, lr`, checking 32-byte `VBAR` alignment and
+  flagging infinite self-branches (`b .`).
+- Decode Atmel AVR (`avr`) flash interrupt vectors with 2-byte or 4-byte slots.
+  A padded `RJMP` can look like two short slots with an empty interrupt.
+  When the width is ambiguous, REA reports only RESET. Use the device layout
+  to set both `avr_slot_bytes` and `max_entries` (including RESET). This also
+  keeps trailing startup code out of the interrupt table.
+  Use the byte address of file offset zero for `base_address`. REA also reports
+  `slot_address`, `reset_code_address` and `target_code_address` in bytes.
+  For example, if a listing gives a target as program word `0x10`, look
+  for byte address `0x20` in REA. The conversion is the same for both slot
+  widths. If the listing already uses byte addresses, compare them directly.
+- Decode Motorola 68000 (`m68k`) 32-bit big-endian exception vector tables
+  (`InitialSSP`, `Reset`, `BusError`, `AddressError`, `IllegalInstruction`,
+  `ZeroDivide`, `CHK`, `TRAPV`, `PrivilegeViolation`, `Trace`, Line 1010/1111
+  emulators, `Level1Autovector`..`Level7Autovector`, `TRAP0`..`TRAP15`, and user
+  device vectors `64..255`), flagging odd stack or handler addresses.
 - Bind external IRQ numbers to declared peripheral interrupt names from an
   optional caller-supplied CMSIS-SVD XML text (`svd_xml`) within
   `max_svd_xml_nodes` and `max_svd_expanded_chars` without guessing vendor names
@@ -55,12 +80,30 @@ rea inspect-firmware-vector-table firmware.bin \
 In MCP, call `inspect_firmware_vector_table` with `path`, `architecture`, and
 `base_address`, plus optional `vector_table_offset`, `max_entries`, `svd_xml`,
 `max_svd_xml_nodes`, `max_svd_expanded_chars`, `max_file_bytes`, and `detail`
-(`"complete"` or `"summary"`). When `detail: "summary"` is selected (or when
-omitted `detail` exceeds the agent response budget), complete Evidence is
-retained and individual slots, shared-handler groups, and anomalies can be paged
-with `inspect_analysis_view` (`kind: "firmware-vector-table"`, collections
-`arm_entries`, `riscv_slots`, `shared_handler_groups`, and `anomalies`, or
-`kind: "evidence-json"`).
+(`"complete"` or `"summary"`).
+
+`inspect_firmware_vector_table` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). A larger CLI result prints delivery facts and
+includes a summary only when the summary fits. Follow `delivery.next` to page a
+saved result with `inspect-analysis-view`; if the CLI saved no copy, use
+`delivery.rerun.complete` for inline output or `delivery.rerun.retained` to save
+a new bundle. `--detail complete` returns the full Evidence inline, and
+`--detail summary --evidence_output /absolute/path/vector-table.evidence.json`
+saves a bundle before printing the summary.
+
+On MCP, an over-budget result returns the retained summary when it fits and can
+be retained; if the summary is withheld, use
+`details.reported_limits.agent_budget.next` from the `resource_constraint`
+error. Other sessions return complete Evidence within the transport limit.
+Explicit `detail: "complete"` returns all decoded slots inline;
+`detail: "summary"` retains the complete Evidence and returns its summary. Page
+retained Evidence with `inspect_analysis_view` (`kind:
+"firmware-vector-table"`, collections `arm_entries`, `arm_ar_slots`,
+`riscv_slots`, `avr_slots`, `m68k_entries`, `shared_handler_groups`, and
+`anomalies`, or `kind: "evidence-json"`).
 
 ## Provenance and limitations
 

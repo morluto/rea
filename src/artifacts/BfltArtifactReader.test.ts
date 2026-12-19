@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { bfltFile } from "../domain/bfltExecutable.fixture.js";
 import {
@@ -127,3 +129,70 @@ it.each(
     });
   },
 );
+
+it.each([0x01, 0x05, 0x09])(
+  "reports unmapped loader-image bytes before and after relocations (flags=%i)",
+  async (flags) => {
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile(
+        "rea-bflt-unmapped-",
+        "app.flt",
+        bfltFile({
+          text: TEXT,
+          data: DATA,
+          flags,
+          relocations: [0],
+          relocationGap: Buffer.from("gap!"),
+          trailingBytes: Buffer.from("extra"),
+        }),
+      ),
+    );
+    expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "data.bin",
+      "relocations.bin",
+      "text.bin",
+    ]);
+    expect(snapshot.coverage.status).toBe("unknown");
+    const source = flags === 0x01 ? "file" : "inflated image";
+    expect(snapshot.limitations).toEqual(
+      expect.arrayContaining([
+        `4 unmapped byte(s) at offset 0x58 in the ${source} are not exposed as entries.`,
+        `5 unmapped byte(s) at offset 0x60 in the ${source} are not exposed as entries.`,
+      ]),
+    );
+  },
+);
+
+it("reports a header cut short after its magic as truncated", async () => {
+  const bytes = bfltFile().subarray(0, 40);
+  const reader = new BfltArtifactReader(
+    await createTestTempFile("rea-bflt-short-header-", "app.flt", bytes),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "bflt",
+        extent: { availableBytes: 40, requiredBytes: 64 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports bytes after data when the relocation table is empty", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await createTestTempFile(
+      "rea-bflt-unmapped-",
+      "app.flt",
+      bfltFile({ text: TEXT, data: DATA, trailingBytes: Buffer.from("extra") }),
+    ),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "5 unmapped byte(s) at offset 0x58 in the file are not exposed as entries.",
+  );
+});

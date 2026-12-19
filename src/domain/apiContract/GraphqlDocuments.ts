@@ -17,7 +17,6 @@ export interface GraphqlSourceDocument {
   readonly text: string;
 }
 
-/** The library does not distinguish syntax and parser-policy errors with a stable code. */
 export class GraphqlDocumentRefusal extends Error {
   readonly source: GraphqlSource | null;
   constructor(
@@ -42,7 +41,6 @@ export class GraphqlDocumentRefusal extends Error {
   }
 }
 
-/** Public parser allowances bound allocation; iterative AST admission bounds subsequent traversal. */
 export const parseGraphqlDocument = (
   document: GraphqlSourceDocument,
   role: GraphqlSource["role"],
@@ -86,7 +84,6 @@ export const parseGraphqlDocument = (
         { parser: "graphql-js" },
         {
           cause,
-          // The host ran out of stack or heap; no REA control was reached.
           measuredExhaustion: true,
           remediationAction:
             "Use a smaller, less deeply nested complete document.",

@@ -75,7 +75,6 @@ cliTest(
       expect(parseMcpToolError(response).error).toMatchObject(expected);
     }
 
-    // A record with a changed payload is not authenticated as a standalone record.
     const altered = { ...record, normalized_result: { observed: false } };
     const malformed = {
       ...readyProcessLedgerRequest(),

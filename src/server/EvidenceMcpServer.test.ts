@@ -33,6 +33,16 @@ import {
 } from "../../tests/support/lifecycleHarness.js";
 import { createToolResultDelivery } from "./toolResult.js";
 
+const heldPromptCompletion = (id: number, value: string): JSONRPCMessage => ({
+  jsonrpc: "2.0",
+  id,
+  method: "completion/complete",
+  params: {
+    ref: { type: "ref/prompt", name: "held" },
+    argument: { name: "topic", value },
+  },
+});
+
 const firstText = (result: {
   readonly content: readonly {
     readonly type: string;
@@ -205,7 +215,6 @@ it("aborts a running tool with a caller abort that keeps the client's reason", a
       { name: "held", arguments: {} },
       { signal: controller.signal },
     );
-    // The SDK reports a caller abort as REQUEST_TIMEOUT carrying the reason.
     const rejected = expect(pending).rejects.toMatchObject({
       code: SdkErrorCode.RequestTimeout,
       message: "user stopped",
@@ -430,8 +439,6 @@ describe("SDK validation error delivery", () => {
           receive?.(message);
         };
 
-        // The normal reply and SDK validation error already negotiate and decode
-        // correctly before oversized recovery replaces an SDK-encoded envelope.
         const valid = await client.callTool({
           name: "procedure_pseudo_code",
           arguments: { required: "present" },
@@ -792,7 +799,6 @@ it("skips object-root output schema projection on output=off while keeping runti
     });
     expect(invalidOutput.isError).toBe(true);
 
-    // Non-object union root keeps 2025 legacy `{ result }` wrapping.
     const wrapped = await client.callTool({
       name: "union_tool",
       arguments: {},
@@ -860,7 +866,6 @@ describe("unknown MCP tool remediation", () => {
       const hyphenMessage = await callUnknownMessage(client, "open-binary");
       expect(hyphenMessage).toContain("open_binary");
 
-      // Multi-word unknown name falls back to any-word ranking when no tool matches every word.
       const fallbackMessage = await callUnknownMessage(
         client,
         "decompile_nonexistent_variant",
@@ -877,7 +882,6 @@ describe("unknown MCP tool remediation", () => {
       expect(oversizedMessage).not.toContain("Closest advertised");
       expect(oversizedMessage).not.toContain("untrusted_probe_");
 
-      // Session survives unknown tool calls and continues serving valid tools.
       const followUp = await client.callTool({
         name: "open_binary",
         arguments: {},
@@ -947,7 +951,6 @@ describe("unknown MCP tool remediation", () => {
       expect(message).toContain(
         "Call tools/list, select an advertised tool, and retry",
       );
-      // In-scope session tools are still suggested on the same scoped server.
       const inScopeMessage = await callUnknownMessage(client, "open-binary");
       expect(inScopeMessage).toContain("Closest advertised tools: open_binary");
       expect(inScopeMessage).not.toContain("decompile_all");
@@ -973,6 +976,30 @@ const responseFor = (
       "id" in message &&
       message.id === id,
   );
+
+const initializeClient = async (
+  clientTransport: InMemoryTransport,
+  received: readonly unknown[],
+): Promise<void> => {
+  await clientTransport.start();
+  await clientTransport.send({
+    jsonrpc: "2.0",
+    id: 0,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "dup-client", version: "1" },
+    },
+  });
+  await expect
+    .poll(() => responseFor(received, 0, "result"))
+    .toMatchObject({ id: 0 });
+  await clientTransport.send({
+    jsonrpc: "2.0",
+    method: "notifications/initialized",
+  });
+};
 
 const holdResultSend = (
   transport: {
@@ -1070,7 +1097,6 @@ describe("duplicate in-flight request IDs", () => {
       });
       await handler.reached(testLifetime.promise, "first admitted_tool call");
 
-      // Duplicate in-flight id:42 must be rejected directly without overwriting callA.
       await clientTransport.send({
         jsonrpc: "2.0",
         id: 42,
@@ -1099,7 +1125,6 @@ describe("duplicate in-flight request IDs", () => {
           ),
         )
         .toBe(true);
-      // Admission settled cleanly (no orphaned McpToolRequest).
       await Promise.all(calls);
       expect(calls.size).toBe(0);
     } finally {
@@ -1196,24 +1221,7 @@ describe("duplicate in-flight request IDs", () => {
     const serving = serveStdio(() => server, { transport: serverTransport });
     const testLifetime = createDeferred<void>();
     try {
-      await clientTransport.start();
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 0,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "dup-client", version: "1" },
-        },
-      });
-      await expect
-        .poll(() => responseFor(received, 0, "result"))
-        .toMatchObject({ id: 0 });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      });
+      await initializeClient(clientTransport, received);
       await clientTransport.send({
         jsonrpc: "2.0",
         id: 11,
@@ -1328,33 +1336,8 @@ describe("duplicate in-flight request IDs", () => {
     const serving = serveStdio(() => server, { transport: serverTransport });
     const testLifetime = createDeferred<void>();
     try {
-      await clientTransport.start();
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 0,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "dup-client", version: "1" },
-        },
-      });
-      await expect
-        .poll(() => responseFor(received, 0, "result"))
-        .toMatchObject({ id: 0 });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "completion/complete",
-        params: {
-          ref: { type: "ref/prompt", name: "held" },
-          argument: { name: "topic", value: "v" },
-        },
-      });
+      await initializeClient(clientTransport, received);
+      await clientTransport.send(heldPromptCompletion(7, "v"));
       await replyGate.reached(
         testLifetime.promise,
         "first completion reply send",
@@ -1364,15 +1347,7 @@ describe("duplicate in-flight request IDs", () => {
         method: "notifications/cancelled",
         params: { requestId: 7, reason: "stop" },
       });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "completion/complete",
-        params: {
-          ref: { type: "ref/prompt", name: "held" },
-          argument: { name: "topic", value: "v" },
-        },
-      });
+      await clientTransport.send(heldPromptCompletion(7, "v"));
       await expect
         .poll(() => responseFor(received, 7, "error"))
         .toMatchObject({
@@ -1396,15 +1371,7 @@ describe("duplicate in-flight request IDs", () => {
           id: 7,
           result: { completion: { values: ["value"] } },
         });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "completion/complete",
-        params: {
-          ref: { type: "ref/prompt", name: "held" },
-          argument: { name: "topic", value: "again" },
-        },
-      });
+      await clientTransport.send(heldPromptCompletion(7, "again"));
       await handler.reached(testLifetime.promise, "reused completion id");
       expect(signals).toHaveLength(2);
       expect(signals[1]?.aborted).toBe(false);
@@ -1468,33 +1435,8 @@ describe("duplicate in-flight request IDs", () => {
     const serving = serveStdio(() => server, { transport: serverTransport });
     const testLifetime = createDeferred<void>();
     try {
-      await clientTransport.start();
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 0,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "dup-client", version: "1" },
-        },
-      });
-      await expect
-        .poll(() => responseFor(received, 0, "result"))
-        .toMatchObject({ id: 0 });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "completion/complete",
-        params: {
-          ref: { type: "ref/prompt", name: "held" },
-          argument: { name: "topic", value: "v" },
-        },
-      });
+      await initializeClient(clientTransport, received);
+      await clientTransport.send(heldPromptCompletion(7, "v"));
       await first.reached(testLifetime.promise, "first completion handler");
       await clientTransport.send({
         jsonrpc: "2.0",
@@ -1506,15 +1448,7 @@ describe("duplicate in-flight request IDs", () => {
         kind: "request-cancelled",
         clientReason: "stop",
       });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "completion/complete",
-        params: {
-          ref: { type: "ref/prompt", name: "held" },
-          argument: { name: "topic", value: "next" },
-        },
-      });
+      await clientTransport.send(heldPromptCompletion(7, "next"));
       await second.reached(
         testLifetime.promise,
         "reused completion after cancel",
@@ -1529,4 +1463,28 @@ describe("duplicate in-flight request IDs", () => {
       await Promise.all([clientTransport.close(), serving.close()]);
     }
   });
+});
+
+it("settles every MCP close hook when one throws synchronously", async () => {
+  const server = new EvidenceMcpServer(
+    { name: "close-test", version: "1" },
+    { capabilities: {} },
+    undefined,
+    createToolResultDelivery(4096),
+  );
+  const first = new Error("first close");
+  const second = new Error("second close");
+  let finished = false;
+  server.registerCloseHook(() => {
+    throw first;
+  });
+  server.registerCloseHook(async () => {
+    await Promise.resolve();
+    finished = true;
+    throw second;
+  });
+  const result: unknown = await server.close().catch((cause: unknown) => cause);
+  expect(finished).toBe(true);
+  expect(result).toBeInstanceOf(AggregateError);
+  expect((result as AggregateError).errors).toEqual([first, second]);
 });

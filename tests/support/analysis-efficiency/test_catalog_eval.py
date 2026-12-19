@@ -106,8 +106,6 @@ class CatalogEvaluationTests(unittest.TestCase):
                     'payload_resource_observation': {'payload_exit_code': 0, 'payload_cleanup_verified': True,
                                                      'cpu_stat': {'usage_usec': 1}, 'memory_peak_bytes': 1},
                 }) + '\n')
-                # The completed first trial is valid; the external build happens
-                # between trials, outside the driver's artifact lock.
                 module.write_text('build B')
                 return subprocess.CompletedProcess(command, 0)
 

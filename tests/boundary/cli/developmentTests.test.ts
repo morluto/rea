@@ -9,6 +9,7 @@ import {
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -51,7 +52,6 @@ const commit = (root: string, message: string) =>
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-development-tests-");
   await mkdir(join(root, "src"));
-  // The runner spawns the exact-test and exclusive-lock scripts.
   await copyScriptsWithImports(
     [
       "scripts/run-development-tests.mjs",
@@ -68,9 +68,6 @@ const fixture = async () => {
   );
   await writeFile(join(root, "package.json"), '{"type":"module"}\n');
   await writeFile(join(root, ".gitignore"), "node_modules\nselected.txt\n");
-  // Disable Vitest's disk module cache in nested fixture configs; root/node_modules
-  // symlinks the parent workspace's node_modules, so a lockfile mismatch would
-  // otherwise clear the parent runner's node_modules/.vitest-cache mid-run.
   await writeFile(
     join(root, "vitest.config.mjs"),
     'export default { test: { fsModuleCache: false, projects: [{ test: { name: "domain", fsModuleCache: false, include: ["src/**/*.test.ts"] } }] } };\n',
@@ -86,8 +83,6 @@ const fixture = async () => {
   return root;
 };
 
-// Assertions read the child's plain-text summary. An inherited color setting
-// styled the counts in the CI lane; NO_COLOR takes precedence over FORCE_COLOR.
 const testCommand = (root: string, ...arguments_: string[]) =>
   run(
     root,
@@ -95,6 +90,94 @@ const testCommand = (root: string, ...arguments_: string[]) =>
     ["scripts/run-development-tests.mjs", ...arguments_],
     { ...process.env, NO_COLOR: "1" },
   );
+
+const tracedTestCommand = (root: string, ...arguments_: string[]) =>
+  run(
+    root,
+    process.execPath,
+    ["scripts/run-development-tests.mjs", ...arguments_],
+    { ...process.env, GIT_TRACE: "1" },
+  );
+
+describe("development test runner comparison base", () => {
+  it("keeps Git diagnostics out of the changed-test revision", async () => {
+    const root = await fixture();
+    const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    const plan = await tracedTestCommand(
+      root,
+      "changed",
+      "--base",
+      "HEAD",
+      "--dry-run",
+    );
+    expect(JSON.parse(plan.stdout)).toMatchObject({
+      baseCommit: head,
+      vitestArguments: expect.arrayContaining([`--changed=${head}`]),
+    });
+    expect(plan.stderr).toContain("merge-base");
+  });
+
+  it("tells a shallow checkout to deepen history when the base ref exists", async () => {
+    const upstream = await fixture();
+    const ancestor = (await git(upstream, "rev-parse", "HEAD")).stdout.trim();
+    await git(upstream, "switch", "-c", "feature");
+    await writeFile(
+      join(upstream, "src/value.ts"),
+      "export const value = 2;\n",
+    );
+    await git(upstream, "add", "src/value.ts");
+    await commit(upstream, "feature work");
+    await git(upstream, "switch", "main");
+    await writeFile(join(upstream, "README.md"), "# Main advanced\n");
+    await git(upstream, "add", "README.md");
+    await commit(upstream, "main work");
+
+    const root = await createTestTempDirectory(
+      "rea-shallow-development-tests-",
+    );
+    await git(
+      root,
+      "clone",
+      "--quiet",
+      "--depth=1",
+      "--no-single-branch",
+      "--branch",
+      "feature",
+      pathToFileURL(upstream).href,
+      ".",
+    );
+    await git(root, "fetch", "origin", "main");
+    expect(
+      (await git(root, "rev-parse", "--is-shallow-repository")).stdout.trim(),
+    ).toBe("true");
+    await expect(
+      git(root, "rev-parse", "--verify", "origin/main"),
+    ).resolves.toBeDefined();
+    await expect(
+      tracedTestCommand(root, "changed", "--dry-run"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Deepen the history for both refs (for example, with git fetch --unshallow)",
+      ),
+    });
+    await expect(
+      testCommand(root, "changed", "--dry-run", "--base", "missing-ref"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Fetch origin/main or pass --base REVISION",
+      ),
+    });
+
+    await git(root, "fetch", "--unshallow", "origin");
+    const result = await testCommand(root, "changed", "--dry-run");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      baseCommit: ancestor,
+      vitestArguments: expect.arrayContaining([`--changed=${ancestor}`]),
+    });
+  });
+});
 
 describe("development test runner symlink aliases", () => {
   it("rejects excluded file and directory aliases without running their targets", async ({

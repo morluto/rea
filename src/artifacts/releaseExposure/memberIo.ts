@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityCheck } from "../../domain/artifactOperationError.js";
 import { MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES } from "../../domain/releaseExposure.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -20,13 +20,11 @@ import {
 } from "../../resources/index.js";
 import { RELEASE_EXPOSURE_AUDIT_OPERATION as OPERATION } from "./releaseExposureFailures.js";
 
-/** One read attempt. Allowance and read failure are different facts. */
 export type MemberRead =
   | { readonly kind: "bytes"; readonly bytes: Buffer }
   | { readonly kind: "over_allowance"; readonly prefix: Buffer | null }
   | { readonly kind: "unread" };
 
-/** An inventoried digest the member's complete bytes must still match. */
 export interface ExpectedMemberDigest {
   readonly sha256: string;
   readonly changed: string;
@@ -49,10 +47,6 @@ export const overAllowance = (bytes: Buffer): MemberRead => ({
 export const fitAllowance = (bytes: Buffer, budget: number): MemberRead =>
   bytes.length <= budget ? { kind: "bytes", bytes } : overAllowance(bytes);
 
-/**
- * A file that changed while being read is a changed release member, unless the
- * caller is reading the selected artifact itself.
- */
 export const asReadFailure = (
   cause: unknown,
   integrityCheck: ArtifactIntegrityCheck = "member-identity",
@@ -64,10 +58,6 @@ export const asReadFailure = (
       })
     : cause;
 
-/**
- * A read that left cleanup unfinished is never a skipped member, whatever its
- * reason: only the error tells the caller a descriptor is still retained.
- */
 export const rethrowReadFailure = (
   cause: unknown,
   integrityCheck?: ArtifactIntegrityCheck,
@@ -83,10 +73,6 @@ export const rethrowReadFailure = (
     throw failure;
 };
 
-/**
- * Own one member descriptor. A failed close stays retained by the resource
- * scope, and the primary failure survives it.
- */
 export const withMemberDescriptor = async <T>(
   filePath: string,
   { resources, signal }: MemberIoContext,
@@ -126,7 +112,7 @@ export const readStreamBounded = async (
   let failure: unknown;
   try {
     for await (const chunk of stream) {
-      if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+      if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
       const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       chunks.push(piece);
       total += piece.length;
@@ -137,9 +123,6 @@ export const readStreamBounded = async (
       }
       hash?.update(piece);
     }
-    // The digest covers the whole member, so it is only checked when the
-    // member ended within the allowance. A member past the allowance is never
-    // read further to finish the hash: it stays over_allowance, unverified.
     if (
       !overBudget &&
       expected !== undefined &&
@@ -199,8 +182,6 @@ export const readSpan = async (
             { integrityCheck: "member-identity" },
           );
         if (offset + length > observed.size) return null;
-        // Charge bytes as they arrive, so a read that fails after partial
-        // progress still counts what it consumed against the allowance.
         let charged = 0;
         const bytes = await readFileHandleRange(
           handle,
@@ -209,7 +190,7 @@ export const readSpan = async (
           (bytesRead) => {
             tracker.memberBytesRead += bytesRead - charged;
             charged = bytesRead;
-            if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+            if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
           },
         );
         const after = await handle.stat();

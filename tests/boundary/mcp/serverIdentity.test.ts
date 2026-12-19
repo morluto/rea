@@ -1,4 +1,5 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -35,7 +36,10 @@ import {
   renderInputSchemaRemediation,
 } from "../../../src/domain/analysisErrorPresentation.js";
 import { createServerIdentity } from "../../../src/process/ServerIdentity.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import type {
   AnalysisProvider,
   CapabilityDescriptor,
@@ -55,15 +59,7 @@ const availabilityProvider = (
     operation,
     available: true,
     reason: null,
-    effects: {
-      mutatesArtifact: false,
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
-      mayWriteFilesystem: false,
-      changesPermissions: false,
-      requiresRoot: false,
-    },
+    effects: noProviderEffects(),
     limitations: [],
   });
   return {
@@ -94,7 +90,6 @@ describe("server and catalog identity", () => {
     const contract = toolContract("search_strings");
     expect(contract.availability).toBe("active-target");
     const original = createCatalogDigests([contract], []);
-    // A server that predates the advertised prerequisite sentence.
     const { availability: _omitted, ...undeclared } = contract;
     const changed = createCatalogDigests([undeclared], []);
     expect(changed.combined_sha256).not.toBe(original.combined_sha256);
@@ -162,7 +157,6 @@ it.skipIf(process.platform === "win32")(
     await writeFile(other, "other entrypoint");
     await symlink(scripts, join(scratch, "link"));
     const selected = `${scratch}/link/../scripts/rea.mjs`;
-    // Bun selects a script through native traversal (#8844).
     const identity = (server_path: string) =>
       createServerIdentity({
         catalog: DEFAULT_CATALOG_IDENTITY,
@@ -184,9 +178,6 @@ it.skipIf(process.platform === "win32")(
       state: "unknown",
       reasons: [],
     });
-    // Node resolves its entrypoint lexically, so this spelling runs
-    // scratch/rea.mjs even though traversal through the link leaves scratch.
-    // Bun traverses the link and runs a different file.
     const lexical = join(scratch, "rea.mjs");
     await writeFile(lexical, "lexical entrypoint");
     await writeFile(join(root, "package", "rea.mjs"), "traversed entrypoint");
@@ -227,8 +218,6 @@ it("compares Windows server paths by native realpath identity", async () => {
       platform: "win32",
     });
 
-  // A junction spelling of the running file is the same registration, while
-  // a different existing file still mismatches and a missing one is unknown.
   expect(identity(join(scratch, "link", "rea.mjs")).alignment).toMatchObject({
     state: "aligned",
     reasons: [],
@@ -268,8 +257,6 @@ it.skipIf(process.platform !== "win32")(
         platform: "win32",
       });
 
-    // Only the native Windows realpath canonicalizes letter case and
-    // separator spellings of the running file to one identity.
     expect(identity(join(scratch, "LINK", "REA.MJS")).alignment).toMatchObject({
       state: "aligned",
       reasons: [],
@@ -330,7 +317,6 @@ describe("active-target availability over MCP", () => {
     const session = createTestBinarySession(
       availabilityProvider(["inspect_macho", "inspect_artifact"]),
     );
-    // Availability does not depend on compiling every advertised output schema.
     const server = createServer(
       { kind: "session", session },
       { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
@@ -351,7 +337,6 @@ describe("active-target availability over MCP", () => {
       await client.connect(clientTransport);
       const listed = await client.listTools();
       const before = await readStatus(client);
-      // inspect_artifact can inspect a selected path without a target.
       expect(activeTargetReasons(before)).toEqual({
         inspect_macho: "target_required",
         inspect_artifact: "available",
@@ -371,7 +356,7 @@ describe("active-target availability over MCP", () => {
         inspect_artifact: "available",
         inspect_managed_artifact: "available",
       });
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
       await openTarget(client, executable);
       const native = await readStatus(client);
       expect(activeTargetReasons(native)).toEqual({
@@ -380,7 +365,7 @@ describe("active-target availability over MCP", () => {
         inspect_managed_artifact: "available",
       });
       expect(await client.listTools()).toEqual(listed);
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
       const closed = await readStatus(client);
       expect(activeTargetReasons(closed).inspect_macho).toBe("target_required");
       for (const status of [artifact, native, closed])
@@ -420,12 +405,9 @@ describe("active-target first contact over MCP", () => {
       const described = (name: string) =>
         tools.find((tool) => tool.name === name)?.description ?? "";
       expect(described("search_strings")).toContain(ACTIVE_TARGET_PREREQUISITE);
-      // A tool that reads its own path never claims to need a target.
       expect(described("inspect_go_binary")).not.toContain(
         ACTIVE_TARGET_PREREQUISITE,
       );
-      // The file path belongs to open_binary, so fixing the arguments alone
-      // cannot succeed: the recovery names the open first.
       const misdirected = {
         name: "search_strings",
         arguments: { path: executable },
@@ -452,8 +434,6 @@ describe("active-target first contact over MCP", () => {
           },
         },
       });
-      // A composed workflow with valid arguments is refused as a whole with
-      // the advertised recovery, not reported as a batch of child failures.
       expect(
         parseMcpToolError(
           await client.callTool({

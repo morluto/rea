@@ -19,13 +19,11 @@ const label = (
 const KITCHEN = label(1, "Kitchen", { description: "Pots", color: "#aa3300" });
 const TOOLS = label(2, "Tools");
 
-/** What a label form sends: every member, those left as they were empty. */
 const formBody = (entity: Entity): Entity => {
   const { id: _id, ...sent } = entity;
   return sent;
 };
 
-/** Two label creates through a form that sends every member, the members left empty differing between them, in a collection kept sorted by name. */
 export const formLabelRows = (
   icons: readonly [JsonValue, JsonValue] = ["", ""],
 ): TimedCaptureRow[] => {
@@ -50,7 +48,6 @@ export const formLabelRows = (
   ];
 };
 
-/** The form label creates, then a rename that moves a label to the end of the name order, read back. */
 export const RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = (() => {
   const rows = formLabelRows();
   const zinc = { ...KITCHEN, name: "Zinc" };
@@ -74,7 +71,6 @@ const page = (results: readonly Entity[]): Entity => ({
   results: [...results],
 });
 
-/** Tag creates whose list answers carry `all`, the listed ids in list order, as Paperless-ngx's do. */
 export const LISTED_ID_ROWS: readonly TimedCaptureRow[] = (() => {
   const harbour = label(3, "Harbour");
   const quarry = label(4, "Quarry");
@@ -96,10 +92,6 @@ const folder = (id: number, title: string, version = 1): Entity => ({
   version,
 });
 
-/**
- * One seeded folder, two creates that sort after it, and a rename that sorts first, as Grafana lists folders by
- * title: no read before the rename shows whether the folders are kept by title or in creation order.
- */
 export const TITLE_ORDER_ROWS: readonly TimedCaptureRow[] = (() => {
   const rota = folder(1, "Lighthouse Rota");
   const alpha = folder(2, "Scratch Alpha");
@@ -132,7 +124,6 @@ const OWNER = {
   created: "2026-10-01T09:00:00Z",
 };
 
-/** A create answer before the application loads what it stored: the owner's unset values and an empty list spelled `[]` where reads spell `null`. */
 const unloaded = (entity: Entity, at: number): Entity => ({
   ...entity,
   assignees: [],
@@ -149,7 +140,6 @@ const task = (id: number, title: string, at: number): Entity => ({
   created: bookClock(at),
 });
 
-/** Task creates whose answers show the owner and assignees unloaded, then a done flag whose answer spells empty assignees `[]`. */
 export const UNLOADED_ANSWER_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = task(1, "Trim the wicks", 0);
   const first = task(2, "Order lamp oil", 2);
@@ -182,7 +172,6 @@ export const UNLOADED_ANSWER_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Task creates whose answers show the owner by id alone, which their item reads show in full. */
 export const PARTIAL_OWNER_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = task(1, "Trim the wicks", 0);
   const first = task(2, "Order lamp oil", 2);
@@ -203,7 +192,6 @@ export const PARTIAL_OWNER_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** A tag as the application stores it: a text color it derives from the color, which no rule rebuilds. */
 const painted = (id: number, name: string, color: string, text: string) => ({
   id,
   name,
@@ -211,7 +199,6 @@ const painted = (id: number, name: string, color: string, text: string) => ({
   text_color: text,
 });
 
-/** Two tag creates whose derived text colors differ, then deletes of both, each read back as gone. */
 export const DERIVED_TEXT_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = painted(1, "Inbox", "#2a9d8f", "#ffffff");
   const light = painted(2, "Light", "#a8dadc", "#000000");
@@ -248,7 +235,6 @@ const contact = (
   emailOptedOut: fields.email === null ? null : false,
 });
 
-/** A contact form's full create, then one with only the last name, whose empty members store as sent: `null` where the first stored a string, and an opt-out flag `null` where it stored `false`. */
 export const MINIMAL_CONTACT_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = contact(1, {
     firstName: "Ada",
@@ -278,7 +264,6 @@ export const MINIMAL_CONTACT_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** The form label creates, then a bulk rename naming each label and its new name in an array, read back. */
 export const BULK_RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = (() => {
   const rows = formLabelRows();
   const [attic, garden] = [
@@ -294,7 +279,6 @@ export const BULK_RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Notes created with text, then sent `null`, then left out and stored `""`, each read back. */
 export const NOTE_DEFAULT_ROWS: readonly TimedCaptureRow[] = (() => {
   const note = (id: number, name: string, text: string | null) => ({
     id,
@@ -320,10 +304,6 @@ export const NOTE_DEFAULT_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/**
- * Two seeded folders and two creates whose ids and titles both ascend, so either could be the order kept, then a
- * rename that sorts first by title.
- */
 export const ID_OR_TITLE_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [folder(1, "Alpha"), folder(2, "Bravo")];
   const [charlie, delta] = [folder(3, "Charlie"), folder(4, "Delta")];
@@ -343,10 +323,6 @@ export const ID_OR_TITLE_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/**
- * Two seeded folders and two creates kept in creation order, which a list read after both shows (`Charlie` after
- * `Zulu`), then a rename whose read happens to follow title order.
- */
 export const CREATION_ORDER_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [folder(1, "Alpha"), folder(2, "Bravo")];
   const [zulu, charlie] = [folder(3, "Zulu"), folder(4, "Charlie")];
@@ -366,7 +342,6 @@ export const CREATION_ORDER_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Two label creates that send and echo empty tags, one `null` and one `[]`, as an application storing what it is sent does. */
 export const ECHOED_EMPTY_ROWS: readonly TimedCaptureRow[] = (() => {
   const tagged = (entity: Entity, tags: JsonValue): Entity => ({
     ...entity,
@@ -388,7 +363,6 @@ export const ECHOED_EMPTY_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Two bulk label renames that send the empty tags each label holds as the form does, `null` on one and `[]` on the other, and echo them. */
 export const BULK_EMPTY_TAG_ROWS: readonly TimedCaptureRow[] = (() => {
   const tagged = (entity: Entity, tags: JsonValue): Entity => ({
     ...entity,
@@ -417,16 +391,13 @@ export const BULK_EMPTY_TAG_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/**
- * Two seeded books kept in id order, which their names follow too, a create a read sorted by shelf places by its tie
- * with a seeded book, then a rename an unsorted read lists in name order.
- */
+const shelved = (id: number, name: string, shelf: string): Entity => ({
+  id,
+  name,
+  shelf,
+});
+
 export const SHELF_SORTED_ROWS: readonly TimedCaptureRow[] = (() => {
-  const shelved = (id: number, name: string, shelf: string): Entity => ({
-    id,
-    name,
-    shelf,
-  });
   const [alpha, bravo] = [shelved(1, "Alpha", "b"), shelved(2, "Bravo", "a")];
   const charlie = shelved(3, "Charlie", "a");
   const renamed = shelved(3, "Aardvark", "a");
@@ -444,7 +415,6 @@ export const SHELF_SORTED_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Seeded folders listed out of title order, then a rename after which a list read happens to show title order. */
 export const UNSORTED_SEED_ROWS: readonly TimedCaptureRow[] = (() => {
   const [charlie, bravo, alpha] = [
     folder(1, "Charlie"),
@@ -461,7 +431,6 @@ export const UNSORTED_SEED_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Labels listed by name but not by id, a create no list shows placed, then a rename read back by id only. */
 export const UNPLACED_CREATE_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo, delta] = [
     label(3, "Alpha"),
@@ -480,7 +449,6 @@ export const UNPLACED_CREATE_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** A rename confirmed in place by an unsorted list, then a second rename whose list is sorted by title: serving would move only the second. */
 export const CONFIRMED_RENAME_ROWS: readonly TimedCaptureRow[] = (() => {
   const [delta, bravo, alpha] = [
     folder(1, "Delta"),
@@ -501,15 +469,9 @@ export const CONFIRMED_RENAME_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Books kept in id order, which a `?sort=shelf` read breaks ties of by name, then a rename that read shows reordered. */
 export const SHELF_TIE_ROWS: readonly TimedCaptureRow[] = (() => {
-  const shelved = (id: number, name: string): Entity => ({
-    id,
-    name,
-    shelf: "a",
-  });
-  const [alpha, bravo] = [shelved(1, "Alpha"), shelved(2, "Bravo")];
-  const zulu = shelved(1, "Zulu");
+  const [alpha, bravo] = [shelved(1, "Alpha", "a"), shelved(2, "Bravo", "a")];
+  const zulu = shelved(1, "Zulu", "a");
   return [
     ["GET", "/api/books", [alpha, bravo]],
     ["GET", "/api/books?sort=-id", [bravo, alpha]],
@@ -522,13 +484,7 @@ export const SHELF_TIE_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Books listed by name but not by id, a create no read shows placed, then a rename only a read sorted by shelf shows moved. */
 export const SHELF_GUESS_ROWS: readonly TimedCaptureRow[] = (() => {
-  const shelved = (id: number, name: string, shelf: string): Entity => ({
-    id,
-    name,
-    shelf,
-  });
   const [alpha, bravo, delta] = [
     shelved(3, "Alpha", "b"),
     shelved(1, "Bravo", "a"),
@@ -548,7 +504,6 @@ export const SHELF_GUESS_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Two renames a list sorted by name shows moved, the first read back between them only by a list its query sorts by id. */
 export const ID_SORTED_READ_ROWS: readonly TimedCaptureRow[] = (() => {
   const book = (id: number, name: string): Entity => ({ id, name });
   const [charlie, bravo, alpha] = [
@@ -571,7 +526,6 @@ export const ID_SORTED_READ_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Folders listed out of title order, then two renames before a list sorted by title that moving each in turn cannot reach. */
 export const UNSORTED_PENDING_ROWS: readonly TimedCaptureRow[] = (() => {
   const [echo, foxtrot, bravo, delta] = [
     folder(1, "Echo"),
@@ -592,7 +546,6 @@ export const UNSORTED_PENDING_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** A label renamed twice: a list shows the first rename in place, a list in name order the second. */
 const renamedTwice = (
   names: readonly [string, string, string],
   first: string,
@@ -614,21 +567,18 @@ const renamedTwice = (
   ];
 };
 
-/** Bravo renamed Delta and listed in place, then renamed Zulu and listed last. */
 export const IN_PLACE_THEN_LAST_ROWS = renamedTwice(
   ["Bravo", "Alpha", "Charlie"],
   "Delta",
   "Zulu",
 );
 
-/** Alpha renamed Zulu and listed in place, then renamed Delta and listed last. */
 export const IN_PLACE_THEN_SORTED_ROWS = renamedTwice(
   ["Alpha", "Bravo", "Charlie"],
   "Zulu",
   "Delta",
 );
 
-/** A user create that sends `active: false` and is answered so, whose read shows the account active. */
 export const ACTIVE_ON_READ_ROWS: readonly TimedCaptureRow[] = (() => {
   const user = (id: number, name: string, active: boolean): Entity => ({
     id,

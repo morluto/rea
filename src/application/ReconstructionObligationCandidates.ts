@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { uniqueSorted, uniqueSortedBy } from "../domain/canonicalOrdering.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 
@@ -23,7 +24,6 @@ type CandidateFields = Omit<
   "binding" | "status" | "diagnostics"
 >;
 
-/** Internal generated or reviewed obligation before manifest closure evaluation. */
 export interface ReconstructionObligationCandidate extends CandidateFields {
   readonly definitionCount: number;
   readonly disposition: "active" | "blocked" | "out-of-scope";
@@ -34,7 +34,6 @@ export interface ReconstructionObligationCandidateSet {
   readonly limitations: readonly string[];
 }
 
-/** Derive conservative candidates from graph, process, and reviewed inputs. */
 export const deriveReconstructionObligationCandidates = (
   request: Pick<
     ResolvedReconstructionObligationRequest,
@@ -115,13 +114,8 @@ const deriveApplicationCandidates = (
     const semanticGraph = source.semanticGraph;
     const unknownIdsByNode = new Map<string, string[]>();
     for (const unknown of semanticGraph.unknowns) {
-      // Candidate targets are possibilities, not established node bindings.
-      if (unknown.node_id !== null) {
-        const ids = unknownIdsByNode.get(unknown.node_id) ?? [];
-        ids.push(unknown.unknown_id);
-        unknownIdsByNode.set(unknown.node_id, ids);
-      }
-      // Keep every frontier visible, including families without a policy.
+      if (unknown.node_id !== null)
+        appendToMapList(unknownIdsByNode, unknown.node_id, unknown.unknown_id);
       limitations.add(
         `Semantic graph ${semanticGraph.graph_id} contains unresolved ${unknown.family} unknown ${unknown.unknown_id}: ${unknown.detail}`,
       );
@@ -416,26 +410,23 @@ const addCandidate = (
     candidates.set(candidate.obligation_id, candidate);
     return;
   }
+  const authority_references = uniqueSortedBy(
+    [...current.authority_references, ...candidate.authority_references],
+    (reference) =>
+      `${reference.evidence_id}:${reference.state}:${reference.location}`,
+  );
   candidates.set(candidate.obligation_id, {
     ...current,
-    authority_references: uniqueSortedBy(
-      [...current.authority_references, ...candidate.authority_references],
-      (reference) =>
-        `${reference.evidence_id}:${reference.state}:${reference.location}`,
-    ),
+    authority_references,
     observed_cases: uniqueSortedBy(
       [...current.observed_cases, ...candidate.observed_cases],
       (item) => `${item.kind}:${item.evidence_id}:${item.location}`,
     ),
-    source_state: sourceState([
-      ...current.authority_references,
-      ...candidate.authority_references,
-    ]),
+    source_state: sourceState(authority_references),
     residual_unknown_ids: uniqueSorted([
       ...current.residual_unknown_ids,
       ...candidate.residual_unknown_ids,
     ]),
-    // Each observation keeps its own unresolved authority and next steps.
     unavailable_authority: uniqueSorted([
       ...current.unavailable_authority,
       ...candidate.unavailable_authority,
@@ -444,9 +435,6 @@ const addCandidate = (
       ...current.required_next_evidence,
       ...candidate.required_next_evidence,
     ]),
-    // A generated ID digests its derivation key, so two generated candidates
-    // with one ID are the same claim seen by several records. Only another
-    // reviewed definition can introduce a competing definition.
     definitionCount:
       current.origin === "generated" && candidate.origin === "generated"
         ? current.definitionCount

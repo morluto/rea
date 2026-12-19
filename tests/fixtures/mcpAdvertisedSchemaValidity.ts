@@ -1,4 +1,5 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
 import {
   jsonPointerSyntaxProblem,
   jsonPointerTokens,
@@ -12,36 +13,20 @@ import {
 } from "../../src/contracts/jsonSchemaKeywords.js";
 import { arrayItemSchemaError } from "./mcpClientSchemaConstraints.js";
 
-/** Advertised schema pair as a client receives it from `tools/list`. */
 interface AdvertisedToolSchemas {
   readonly name: string;
   readonly inputSchema: Record<string, unknown>;
   readonly outputSchema?: Record<string, unknown> | undefined;
 }
 
-/**
- * Validate registered schemas: Ajv's declared-dialect meta-schema and
- * reference resolution, then array `items`. Compiling catches a projection
- * that drops a referenced definition or leaves a local `$ref` without its
- * target, which a byte-budget assertion alone would not. Literal portability
- * belongs to the advertised dialect projection, so it is checked on the
- * schemas a served catalog lists, not here.
- */
 export function advertisedSchemaErrors(
   tools: readonly AdvertisedToolSchemas[],
 ): string[] {
-  // Reuse Ajv's meta-schema validators, then clear each root's reference
-  // namespace, including nested IDs, before validating the next schema.
   const ajv = new Ajv2020({
     strict: false,
     validateFormats: false,
     addUsedSchema: false,
-    // Keep shared definitions as compiled functions instead of expanding them
-    // at every reference, while still compiling every $ref target.
     inlineRefs: false,
-    // This check compiles schemas to detect invalid references but never runs
-    // their validators. Generated-code optimization adds substantial work here
-    // without checking another contract; actual SDK validators keep defaults.
     code: { optimize: false },
   });
   return tools.flatMap((tool) =>
@@ -70,10 +55,6 @@ export function advertisedSchemaErrors(
   );
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Resolve a local JSON Pointer reference inside one schema document. */
 export function resolveReference(schema: unknown, reference: string): unknown {
   if (!reference.startsWith("#")) return undefined;
   let pointer: string;
@@ -96,7 +77,6 @@ export function resolveReference(schema: unknown, reference: string): unknown {
   return value;
 }
 
-/** Local `$ref` cycles in each advertised schema; clients reject recursion. */
 export function recursiveReferences(
   tools: readonly AdvertisedToolSchemas[],
 ): string[] {
@@ -125,7 +105,6 @@ export function recursiveReferences(
   );
 }
 
-/** Local `$ref`s in input schema positions, which some clients cannot resolve. */
 export function localInputReferences(
   tools: readonly AdvertisedToolSchemas[],
 ): string[] {
@@ -138,16 +117,15 @@ export function localInputReferences(
         if (schemaMapKeywords.has(key) && isRecord(value)) {
           for (const [name, schema] of Object.entries(value))
             visit(schema, `${path}.${key}.${name}`);
-        } else if (schemaArrayKeywords.has(key) && Array.isArray(value)) {
+        } else if (
+          Array.isArray(value) &&
+          (schemaArrayKeywords.has(key) || schemaChildKeywords.has(key))
+        ) {
           value.forEach((schema, index) =>
             visit(schema, `${path}.${key}[${index}]`),
           );
         } else if (schemaChildKeywords.has(key)) {
-          if (Array.isArray(value))
-            value.forEach((schema, index) =>
-              visit(schema, `${path}.${key}[${index}]`),
-            );
-          else visit(value, `${path}.${key}`);
+          visit(value, `${path}.${key}`);
         }
       }
     };

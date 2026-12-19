@@ -1,10 +1,6 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/**
- * Fake xcrun: answers toolchain lookups from fixture files and, given
- * `swiftc … -o OUT`, writes a helper that reads every requested PID.
- */
 export const writeFakeXcrun = async (
   directory: string,
   blocking = false,

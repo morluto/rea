@@ -16,14 +16,12 @@ import {
 import type { TestDelivery } from "../support/completeEvidenceByDefault.js";
 import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 
-/** Owned MCP SDK session shared by application workflow scenarios. */
 export interface ApplicationMcpHarness {
   readonly client: Client;
   readonly session: BinarySession;
   readonly close: () => Promise<void>;
 }
 
-/** Connect complete-Evidence workflow fixtures through production registration. */
 export async function createApplicationMcpHarness(
   options: {
     readonly session?: BinarySession;
@@ -31,7 +29,6 @@ export async function createApplicationMcpHarness(
     readonly clientIdentity?: McpClientIdentity;
     readonly schemaValidator?: Parameters<TestMcp["connect"]>[2];
     readonly registerCleanup?: (close: ApplicationMcpHarness["close"]) => void;
-    /** "budgeted" leaves an omitted detail to the agent result budget. */
     readonly testDelivery?: TestDelivery;
   } = {},
 ): Promise<ApplicationMcpHarness> {
@@ -101,3 +98,13 @@ export async function createApplicationMcpHarness(
     throw cause;
   }
 }
+
+export const connectRetainedFacts = async () => {
+  const harness = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("Reading retained facts must not start a deep provider");
+    }),
+  });
+  onTestFinished(() => harness.close());
+  return harness;
+};

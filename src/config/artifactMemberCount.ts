@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
@@ -15,25 +15,18 @@ import {
 } from "../domain/artifactReaderLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 
-/** The ZIP reader field `artifact.member_count` supplies when a call has no `artifact_limits`. */
 export const ZIP_MEMBER_COUNT_PARAMETER = "artifact_limits.zip.member_count";
 
 const CONSTRAINT = `REA_ARTIFACT_MEMBER_COUNT must be a decimal integer from 1 to ${String(MAXIMUM_ARTIFACT_READER_COUNT)} members; the default is ${String(DEFAULT_ARTIFACT_MEMBER_COUNT)}.`;
 
 const memberCountRecovery = `On a running MCP session, call update_analysis_settings for ${ARTIFACT_MEMBER_COUNT_SETTING}, then retry. For CLI or future REA processes, correct REA_ARTIFACT_MEMBER_COUNT in the launch environment.`;
 
-/** Launch seed for `artifact.member_count`, shared with launch admission. */
 export const artifactMemberCountSchema = positiveDecimalIntegerSchema(
   1,
   MAXIMUM_ARTIFACT_READER_COUNT,
   CONSTRAINT,
 );
 
-/**
- * The session member count one artifact operation applies: a runtime override,
- * then the launch seed, then the default. An invalid seed is refused rather
- * than replaced by the default.
- */
 export const runtimeArtifactMemberCount = (
   environment: Readonly<Record<string, string | undefined>>,
   read?: AnalysisSettingsReader,
@@ -61,25 +54,14 @@ export const runtimeArtifactMemberCount = (
   return { value: parsed.data, source: "setting" };
 };
 
-/**
- * Member count for a ZIP reader whose caller has no `artifact_limits` field.
- * `environment` is the launch environment selected for this runtime.
- * Flutter APK inventory, Playwright trace import, and SAZ decoding use this.
- */
 export const operationZipMemberCount = (
   environment: Readonly<Record<string, string | undefined>>,
   read?: AnalysisSettingsReader,
 ): ArtifactMemberCount => runtimeArtifactMemberCount(environment, read);
 
-/**
- * The public count sentence for a ZIP reader that has no `artifact_limits`
- * argument. Recovery names `artifact.member_count`, the setting that supplied
- * the cap.
- */
 export const zipMemberCountReason = (effectiveValue: number): string =>
   `ZIP admission reached ${ARTIFACT_MEMBER_COUNT_SETTING} at ${String(effectiveValue)} count. ${memberCountRecovery}`;
 
-/** A central-directory count refusal for the count admission already resolved. */
 export const zipMemberCountRefusal = (
   operation: string,
   resolved: ArtifactMemberCount,
@@ -92,7 +74,6 @@ export const zipMemberCountRefusal = (
     { member_count: resolved.value },
     {
       ...(cause === undefined ? {} : { cause }),
-      remediationAction: memberCountRecovery,
       limit: analysisSettingLimit(
         ARTIFACT_MEMBER_COUNT_SETTING,
         resolved.value,
@@ -101,7 +82,6 @@ export const zipMemberCountRefusal = (
     },
   );
 
-/** The public count refusal when this reader limit is the ZIP member count. */
 export const zipMemberCountConstraint = (
   operation: string,
   cause: {

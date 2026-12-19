@@ -2,7 +2,7 @@
 
 REA ships one Windows x64 Node-API 8 addon. Users do not compile it or install
 another runtime. Ghidra and a full JDK remain bring-your-own prerequisites.
-The addon uses Windows 10+ APIs and admits fixed local NTFS/ReFS volumes only.
+The addon uses Windows 10+ APIs. Its filesystem ownership controls admit fixed local NTFS/ReFS volumes only.
 
 The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
@@ -53,22 +53,87 @@ refusing the new control. For example, JavaScript source staging requires
 `runtimeWriteTransient: true`. Do not replace it with immutable staging or
 path-based writes to suppress an incompatibility.
 
-From the checkout root, replace `<matching-version>` with the `version` in
-`package.json`:
+Run the example for your shell from the checkout root. It reads the version
+from `package.json`, checks the downloaded archive against the npm registry,
+and restores the manifest and addon. The example uses a new temporary directory
+and removes it when the commands finish.
+
+In PowerShell (Windows 10+):
+
+```powershell
+$version = node -p "require('./package.json').version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the checkout version.' }
+$package = "rea-agents@$version"
+$manifest = 'package/native/windows/build/manifest.json'
+$addon = 'package/native/windows/build/rea-windows-x64.node'
+$stage = (New-Item -ItemType Directory -ErrorAction Stop -Path (
+  Join-Path ([IO.Path]::GetTempPath()) "rea-windows-$([guid]::NewGuid())"
+)).FullName
+try {
+  $expected = npm view $package dist.integrity
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read the npm registry digest.' }
+  npm pack $package --ignore-scripts --pack-destination $stage
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the matching archive.' }
+  $archive = Join-Path $stage "rea-agents-$version.tgz"
+  $actual = node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" $archive
+  if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+    throw 'The archive digest does not match the npm registry.'
+  }
+  tar -xzf $archive -C $stage $manifest $addon
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the two artifact files.' }
+  $destination = 'native/windows/build'
+  New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
+  $files = (Join-Path $stage $manifest), (Join-Path $stage $addon)
+  Copy-Item -LiteralPath $files -Destination $destination -Force -ErrorAction Stop
+  npm run verify:windows-native:artifact
+  if ($LASTEXITCODE -ne 0) { throw 'The restored Windows artifact did not pass verification.' }
+} finally {
+  Remove-Item -LiteralPath $stage -Recurse -Force
+}
+```
+
+In POSIX shell (Git Bash or WSL):
 
 ```sh
-npm pack rea-agents@<matching-version>
-tar -xzf rea-agents-<matching-version>.tgz
-mkdir -p native/windows/build
-cp package/native/windows/build/manifest.json native/windows/build/
-cp package/native/windows/build/rea-windows-x64.node native/windows/build/
+(
+  set -eu
+  version=$(node -p "require('./package.json').version")
+  package="rea-agents@$version"
+  manifest=package/native/windows/build/manifest.json
+  addon=package/native/windows/build/rea-windows-x64.node
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/rea-windows.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  expected=$(npm view "$package" dist.integrity)
+  npm pack "$package" --ignore-scripts --pack-destination "$stage"
+  archive="$stage/rea-agents-$version.tgz"
+  actual=$(node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" "$archive")
+  if [ "$actual" != "$expected" ]; then
+    printf '%s\n' 'The archive digest does not match the npm registry.' >&2
+    exit 1
+  fi
+  tar -xzf "$archive" -C "$stage" "$manifest" "$addon"
+  destination=native/windows/build
+  mkdir -p "$destination"
+  cp "$stage/$manifest" "$stage/$addon" "$destination/"
+  npm run verify:windows-native:artifact
+)
 ```
 
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
 
+## Diagnose private-directory self-test failures
+
+If `rea doctor` reports `Private root DACL allows inheritance`, Windows
+returned a private directory whose access list still allows inherited
+permissions. Run `rea doctor` from a normal PowerShell session outside the
+editor, service, or automation runner that started the failing command. If
+that succeeds, compare the two launch environments with your administrator.
+The private-directory check must succeed in the environment that will run REA.
+
 ## Boundaries
 
+- Process launches use an explicit drive-absolute or ordinary UNC executable path. Relative paths and device namespaces are not accepted. These process paths do not broaden filesystem admission or private-runtime ownership.
 - Opaque Node objects carry a native type tag, resource kind, and closed state.
   A pathname, serialized object, or forged handle cannot grant authority.
 - Input admission opens every component with `OPEN_REPARSE_POINT`, verifies

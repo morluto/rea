@@ -1,6 +1,6 @@
 import type { BrowserObservationPort } from "../../src/ports/BrowserObservationPort.js";
 import type { JavaScriptRuntimeObservationPort } from "../../src/ports/javascript/JavaScriptRuntimeObservationPort.js";
-import { CDP_BROWSER_PROVIDER_IDENTITY } from "../../src/browser/providerIdentities.js";
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../../src/domain/comparisonEvidenceIdentity.js";
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "../../src/inspector/providerIdentity.js";
 import { createBrowserScenarioProvider } from "../../src/composition/browserScenario.js";
 import { createElectronObservationProvider } from "../../src/composition/electronObservation.js";
@@ -18,7 +18,6 @@ const unselected = async () =>
     ),
   );
 
-/** Recording ports exercise application composition without claiming real engines. */
 export const optionalObservationFactories = (
   calls: string[],
 ): OptionalObservationFactories => {
@@ -43,9 +42,7 @@ export const optionalObservationFactories = (
     analyzeBundle: unselected,
     observeSession: unselected,
     discoverWebMcpTools: unselected,
-    compareCaptures: unselected,
     captureScreenshot: unselected,
-    compareScreenshots: unselected,
   };
   const runtime: JavaScriptRuntimeObservationPort = {
     identity: () => V8_INSPECTOR_PROVIDER_IDENTITY,

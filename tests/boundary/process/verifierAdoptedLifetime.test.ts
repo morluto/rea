@@ -30,8 +30,6 @@ it("keeps the shared owner's real MCP connection open across an unrelated comman
             )
           ).stdout,
         ).toBe("ok");
-        // The helper adopted this exact transport before entering the callback.
-        // A new protocol request must still work after command supervision.
         await client.ping();
       },
       { commands },

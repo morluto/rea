@@ -46,7 +46,6 @@ export const macHopperCanonicalLauncherCandidates = (
       ]),
 ];
 
-/** Build deterministic candidates from the discovered app bundle names. */
 const macHopperRenamedLauncherCandidates = (
   homeDirectory: string,
   bundleNamesByRoot: ReadonlyMap<string, readonly string[]>,
@@ -65,9 +64,6 @@ const macHopperRenamedLauncherCandidates = (
       ),
   );
 
-// A linked application bundle retains its selected spelling. Runtime and
-// doctor validate the executable beneath each candidate, rejecting dangling
-// links and links to ordinary files without interpreting the bundle again.
 const possibleBundleNames = (entries: readonly Dirent[]): readonly string[] =>
   entries
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
@@ -77,13 +73,11 @@ const localBundleNames = (root: string): readonly string[] => {
   try {
     return possibleBundleNames(readdirSync(root, { withFileTypes: true }));
   } catch (cause: unknown) {
-    // Missing or unreadable optional app directories contain no candidates.
     void cause;
     return [];
   }
 };
 
-/** Yield renamed bundles from the local filesystem, reading each root only if needed. */
 export function* localMacHopperRenamedLauncherCandidates(
   homeDirectory: string,
 ): Generator<string> {
@@ -94,7 +88,6 @@ export function* localMacHopperRenamedLauncherCandidates(
     );
 }
 
-/** Read the same renamed bundles without blocking the event loop, for doctor. */
 export const readMacHopperRenamedLauncherCandidates = async (
   homeDirectory: string,
 ): Promise<readonly string[]> => {
@@ -106,7 +99,6 @@ export const readMacHopperRenamedLauncherCandidates = async (
         possibleBundleNames(await readdir(root, { withFileTypes: true })),
       );
     } catch (cause: unknown) {
-      // Missing or unreadable optional app directories contain no candidates.
       void cause;
     }
   }

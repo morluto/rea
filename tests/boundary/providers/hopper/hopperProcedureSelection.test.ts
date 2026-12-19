@@ -46,14 +46,9 @@ beforeAll(async () => {
   observed = JSON.parse(stdout) as ProbeOutput;
 });
 
-/** Frame one bridge error reply as the NDJSON line the client reads. */
 const replyLine = (error: JsonValue | undefined) =>
   JSON.stringify({ id: 7, error });
 
-/**
- * Carry one bridge diagnostic through the wire parser, the client's response
- * projection and operation attribution.
- */
 const procedureReferencesFailure = (selector: string) => {
   const message = hopperReplyEnvelope.parse(
     replyLine(observed.results[selector]?.diagnostic),
@@ -175,7 +170,6 @@ it("Hopper reports a name outside every procedure as a resolved symbol and names
       ],
     },
   });
-  // Recovery names contract operations only; each adapter renders its spelling.
   expect(continuing.remediation?.action).not.toMatch(/\bCLI\b|\brea \b|MCP/u);
   expect(continuing.message).not.toContain("requested address");
 
@@ -257,7 +251,6 @@ it("Hopper answers incoming references and callers of an address outside every p
     },
     direction: "incoming",
   });
-  // Each recorded source once, in address order, with its containing procedure.
   expect(
     references.references.map(({ source_address, source_procedure }) => [
       source_address,
@@ -281,7 +274,6 @@ it("Hopper answers incoming references and callers of an address outside every p
   });
   expect(projectHopperAddressReferences(callers)).toEqual(["0x401000"]);
 
-  // A name stays a procedure selector; the shared owner resolves it.
   for (const key of ["references CloseHandle", "callers CloseHandle"])
     expect(observed.incoming[key]).toMatchObject({
       diagnostic: {

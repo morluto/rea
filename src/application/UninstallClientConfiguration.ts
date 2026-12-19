@@ -11,6 +11,7 @@ import { clientRegistrationOwnership } from "./ClientRegistration.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {
+  aggregateUninstallStatus,
   item,
   type UninstallAction,
   type UninstallFileSystem,
@@ -34,7 +35,6 @@ export const uninstallConfigPaths = (
   ]),
 ];
 
-/** Whether a client loads this entry: present and not disabled. */
 export const enabledRegistration = (entry: unknown): boolean =>
   entry !== undefined &&
   !(
@@ -44,17 +44,13 @@ export const enabledRegistration = (entry: unknown): boolean =>
     entry.enabled === false
   );
 
-/** Whether removal would change this configuration. */
 export const registrationPresent = (
   parsed: ClientConfigurationDocument,
 ): boolean => {
   const name = PRODUCT_IDENTITY.mcpServerKey;
   return (
     Object.hasOwn(parsed.servers, name) ||
-    // Beside a native OpenCode V2 table, OpenCode also loads a V1 `mcp.rea`.
     legacyClientServerPath(parsed, name) !== undefined ||
-    // Harness ownership is the stable entry id. A stale or malformed launcher
-    // still belongs to that id, and so does a direct patch that projects no row.
     (parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry)
   );
 };
@@ -79,11 +75,6 @@ export const resolveUninstallConfigPath = async (
   );
 };
 
-/**
- * Share the exact ownership and applicability decision with preflight. A
- * removable legacy entry carries its document path, so removal edits exactly
- * the entry this decision admitted.
- */
 export type RegistrationRemoval = {
   readonly removeNative: boolean;
   readonly legacyPath: readonly string[] | undefined;
@@ -92,7 +83,6 @@ export type RegistrationRemoval = {
 export type RegistrationRemovalRefusal = {
   readonly kind: "shadowed_unowned_member" | "foreign_legacy_fallback";
   readonly detail: string;
-  /** The owned rows that motivated removal; refusing the edit keeps them. */
   readonly owned: RegistrationRemoval;
 };
 
@@ -151,6 +141,7 @@ export const clientRegistrationRemoval = (
       });
   }
   if (
+    parsed.dialect === "opencode_v2" &&
     removeNative &&
     legacyPath === undefined &&
     legacyClientServerPath(parsed, name) !== undefined
@@ -163,7 +154,6 @@ export const clientRegistrationRemoval = (
   return ok(ownership);
 };
 
-/** Apply the same exact row edits to both the projected and published document. */
 export const registrationRemovalDocument = (
   parsed: ClientConfigurationDocument,
   removal: RegistrationRemoval,
@@ -187,10 +177,6 @@ export const registrationRemovalDocument = (
   };
 };
 
-/**
- * Layered clients are removed file by file, but callers look up one status by
- * client name. Aggregate status does not invalidate any constituent outcome.
- */
 export const collapseUninstallItems = (
   items: readonly UninstallItem[],
 ): UninstallItem[] => {
@@ -208,14 +194,7 @@ export const collapseUninstallItems = (
     if (first === undefined)
       throw new Error("Uninstall outcome group has no actions.");
     if (actions.length === 1) return { name, ...first };
-    const status = actions.reduce(
-      (selected, action) =>
-        uninstallStatusPriority(action.status) >
-        uninstallStatusPriority(selected)
-          ? action.status
-          : selected,
-      first.status,
-    );
+    const status = aggregateUninstallStatus(actions);
     return {
       name,
       status,
@@ -223,23 +202,4 @@ export const collapseUninstallItems = (
       actions,
     };
   });
-};
-
-const uninstallStatusPriority = (status: UninstallItem["status"]): number => {
-  switch (status) {
-    case "failed":
-      return 3;
-    case "removed":
-      return 2;
-    case "retained":
-      return 1;
-    case "skipped":
-      return 0;
-    default: {
-      const exhaustive: never = status;
-      throw new TypeError(
-        `Unhandled uninstall item status: ${String(exhaustive)}`,
-      );
-    }
-  }
 };

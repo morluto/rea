@@ -1,28 +1,19 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import {
-  effectiveClientServer,
-  type ClientConfigurationDocument,
-} from "../../../src/application/ClientConfigurationDocument.js";
-import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
+import {
+  readProjectRegistration,
+  projectServer as serverNamed,
+  writeProjectConfiguration,
+  stdioServer as server,
+} from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const writeSettings = async (path: string, servers: unknown) => {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ "amp.mcpServers": servers }));
-};
-
-const server = (command: string) => ({ command, args: ["mcp"] });
-
-const serverNamed = (
-  document: ClientConfigurationDocument | undefined,
-  name: string,
-) =>
-  document === undefined ? undefined : effectiveClientServer(document, name);
+const writeSettings = (path: string, servers: unknown) =>
+  writeProjectConfiguration(path, { "amp.mcpServers": servers });
 
 const fixture = async ({ repository = true } = {}) => {
   const root = await createTestTempDirectory("rea-amp-workspace-");
@@ -46,13 +37,7 @@ const fixture = async ({ repository = true } = {}) => {
     userSettings: client.configPath,
     workspace,
     projectDirectory,
-    read: () =>
-      readEffectiveClientRegistrationConfiguration(
-        client,
-        undefined,
-        process.platform,
-        { projectDirectory },
-      ),
+    read: () => readProjectRegistration(client, projectDirectory),
   };
 };
 
@@ -86,7 +71,6 @@ it("reads only the nearest workspace settings between the working directory and 
 
   const result = await read();
   if (!result.ok) throw Error(result.error.detail);
-  // The nearer file has no rea row, and Amp does not consult the farther one.
   expect(result.value.configPath).toBe(userSettings);
   expect(serverNamed(result.value.document, "rea")).toEqual(server("user"));
   expect(serverNamed(result.value.document, "other")).toEqual(

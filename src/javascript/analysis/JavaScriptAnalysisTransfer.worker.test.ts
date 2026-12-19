@@ -34,8 +34,6 @@ import { createJavaScriptSourceAnalysis } from "./JavaScriptSourceAnalysis.js";
 import { spawnOwnedProviderProcess } from "../../process/ProviderProcess.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 
-// Analyze inert source through the production worker and writer. Only the
-// completed private transfer file or its descriptor is faulted before handoff.
 it.each([
   "valid",
   "utf8",

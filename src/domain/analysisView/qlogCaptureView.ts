@@ -1,17 +1,15 @@
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
+import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { z } from "zod";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import type { WebNetworkCapture } from "../webNetworkCapture.js";
 import {
   qlogCaptureFactsSchema,
   type QlogCaptureFacts,
 } from "../qlogCapture.js";
-import { ok, type Result } from "../result.js";
+import type { Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const traceSchema = qlogCaptureFactsSchema.shape.traces.element;
@@ -26,46 +24,29 @@ export const qlogSummarySchema = qlogViewContextSchema.extend({
   incomplete_fact_record_count: z.int().nonnegative(),
 });
 
-/** Select retained trace facts without copying event inventories or every contribution. */
 const pageRequestShape = analysisViewPageFields("qlog");
-const traceSelectorShape = { trace_index: z.int().nonnegative() };
-const streamSelectorShape = {
-  ...traceSelectorShape,
+const traceRequestShape = {
+  ...pageRequestShape,
+  trace_index: z.int().nonnegative(),
+};
+const streamRequestShape = {
+  ...traceRequestShape,
   stream_id: streamSchema.shape.stream_id,
   direction: streamSchema.shape.direction,
 };
+const requestFacet = <Shape extends z.ZodRawShape, Facet extends string>(
+  shape: Shape,
+  facet: Facet,
+) => z.strictObject({ ...shape, facet: z.literal(facet) });
+
 export const qlogViewRequestSchema = z.discriminatedUnion("facet", [
-  z.strictObject({ ...pageRequestShape, facet: z.literal("traces") }),
-  z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
-    facet: z.literal("streams"),
-  }),
-  z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
-    facet: z.literal("loss-declarations"),
-  }),
-  z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
-    facet: z.literal("incomplete-records"),
-  }),
-  z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
-    facet: z.literal("contributions"),
-  }),
-  z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
-    facet: z.literal("ranges"),
-  }),
-  z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
-    facet: z.literal("final-sizes"),
-  }),
+  requestFacet(pageRequestShape, "traces"),
+  requestFacet(traceRequestShape, "streams"),
+  requestFacet(traceRequestShape, "loss-declarations"),
+  requestFacet(traceRequestShape, "incomplete-records"),
+  requestFacet(streamRequestShape, "contributions"),
+  requestFacet(streamRequestShape, "ranges"),
+  requestFacet(streamRequestShape, "final-sizes"),
 ]);
 export type QlogViewRequest = z.output<typeof qlogViewRequestSchema>;
 
@@ -91,57 +72,75 @@ const streamSummarySchema = streamSchema
     covered_range_count: z.int().nonnegative(),
     reported_final_size_count: z.int().nonnegative(),
   });
-/** Each page advertises exactly the retained item contract for its facet. */
 export const qlogViewPageSchema = z.discriminatedUnion("facet", [
-  z.strictObject({
-    facet: z.literal("traces"),
-    items: z.array(traceSummarySchema),
-  }),
-  z.strictObject({
-    facet: z.literal("streams"),
-    items: z.array(streamSummarySchema),
-  }),
-  z.strictObject({
-    facet: z.literal("loss-declarations"),
-    items: traceSchema.shape.loss_declarations,
-  }),
-  z.strictObject({
-    facet: z.literal("incomplete-records"),
-    items: traceSchema.shape.incomplete_fact_records,
-  }),
-  z.strictObject({
-    facet: z.literal("contributions"),
-    items: streamSchema.shape.contributions,
-  }),
-  z.strictObject({
-    facet: z.literal("ranges"),
-    items: streamSchema.shape.covered_ranges,
-  }),
-  z.strictObject({
-    facet: z.literal("final-sizes"),
-    items: streamSchema.shape.reported_final_sizes,
-  }),
+  facetPage("traces", z.array(traceSummarySchema)),
+  facetPage("streams", z.array(streamSummarySchema)),
+  facetPage("loss-declarations", traceSchema.shape.loss_declarations),
+  facetPage("incomplete-records", traceSchema.shape.incomplete_fact_records),
+  facetPage("contributions", streamSchema.shape.contributions),
+  facetPage("ranges", streamSchema.shape.covered_ranges),
+  facetPage("final-sizes", streamSchema.shape.reported_final_sizes),
 ]);
 type QlogViewPage = z.output<typeof qlogViewPageSchema>;
+type QlogCapture = Extract<WebNetworkCapture, { format: "qlog" }>;
+type Trace = QlogCaptureFacts["traces"][number];
+type Stream = Trace["streams"][number];
+
+const indexTraceStreams = (trace: Trace) => {
+  const directions = {
+    sent: new Map<string, Stream | null>(),
+    received: new Map<string, Stream | null>(),
+  };
+  for (const stream of trace.streams) {
+    const index = directions[stream.direction];
+    index.set(stream.stream_id, index.has(stream.stream_id) ? null : stream);
+  }
+  return directions;
+};
+
+const indexedStreams = cachedImmutableJsonIndex(
+  (_capture: QlogCapture) =>
+    new WeakMap<Trace, ReturnType<typeof indexTraceStreams>>(),
+);
+
+const selectStream = (
+  capture: QlogCapture,
+  trace: Trace,
+  view: Pick<Stream, "stream_id" | "direction">,
+): Stream | undefined => {
+  const indexes = indexedStreams(capture);
+  if (indexes !== undefined) {
+    let index = indexes.get(trace);
+    if (index === undefined) {
+      index = indexTraceStreams(trace);
+      indexes.set(trace, index);
+    }
+    return index[view.direction].get(view.stream_id) ?? undefined;
+  }
+  const selected = trace.streams.filter(
+    (stream) =>
+      stream.stream_id === view.stream_id &&
+      stream.direction === view.direction,
+  );
+  return selected.length === 1 ? selected[0] : undefined;
+};
 
 export const summarizeQlogCapture = (qlog: QlogCaptureFacts) => {
   const { traces, ...context } = qlog;
-  return {
+  const summary = {
     ...context,
     trace_count: traces.length,
-    retained_stream_count: traces.reduce(
-      (sum, trace) => sum + trace.streams.length,
-      0,
-    ),
-    loss_declaration_count: traces.reduce(
-      (sum, trace) => sum + trace.loss_declarations.length,
-      0,
-    ),
-    incomplete_fact_record_count: traces.reduce(
-      (sum, trace) => sum + trace.incomplete_fact_records.length,
-      0,
-    ),
+    retained_stream_count: 0,
+    loss_declaration_count: 0,
+    incomplete_fact_record_count: 0,
   };
+  for (const trace of traces) {
+    summary.retained_stream_count += trace.streams.length;
+    summary.loss_declaration_count += trace.loss_declarations.length;
+    summary.incomplete_fact_record_count +=
+      trace.incomplete_fact_records.length;
+  }
+  return summary;
 };
 
 const summarizeTrace = ({
@@ -167,11 +166,10 @@ const summarizeStream = ({
   reported_final_size_count: reported_final_sizes.length,
 });
 
-/** Array offsets refer to retained facts, whose scope remains all recorded events. */
 export const projectQlogCapturePage = <
   Shared extends { readonly parent_evidence_id: string },
 >(
-  qlog: QlogCaptureFacts,
+  capture: QlogCapture,
   view: QlogViewRequest,
   shared: Shared,
 ): Result<
@@ -184,35 +182,9 @@ export const projectQlogCapturePage = <
   },
   AnalysisError
 > => {
-  const { traces, ...context } = qlog;
+  const { traces, ...context } = capture.qlog;
   const envelope = { ...shared, kind: "qlog" as const, view, context };
-  const select = <Facet extends string, Source, Row>(
-    facet: Facet,
-    rows: readonly Source[],
-    project: (row: Source) => Row,
-  ) => {
-    const selected = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches: undefined, project },
-      {
-        parentEvidenceId: shared.parent_evidence_id,
-        envelope: {
-          ...envelope,
-          page: { facet, items: [] },
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: `qlog ${facet}`,
-      },
-    );
-    if (!selected.ok) return selected;
-    const { rows: items, total } = selected.value;
-    return ok({
-      ...envelope,
-      page: { facet, items },
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    });
-  };
+  const select = createByteBoundedFacetSelector(view, envelope, "qlog");
 
   if (view.facet === "traces")
     return select(view.facet, traces, summarizeTrace);
@@ -235,18 +207,13 @@ export const projectQlogCapturePage = <
   if (view.facet === "incomplete-records")
     return select(view.facet, trace.incomplete_fact_records, identity);
 
-  const streams = trace.streams.filter(
-    (stream) =>
-      stream.stream_id === view.stream_id &&
-      stream.direction === view.direction,
-  );
-  if (streams.length !== 1)
+  const stream = selectStream(capture, trace, view);
+  if (stream === undefined)
     return invalidAnalysisView(
       "Select one unambiguous retained stream ID and direction within the trace.",
       "stream_id",
     );
 
-  const stream = streams[0]!;
   if (view.facet === "contributions")
     return select(view.facet, stream.contributions, identity);
   if (view.facet === "ranges")

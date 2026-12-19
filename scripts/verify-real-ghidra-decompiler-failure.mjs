@@ -8,6 +8,7 @@ import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseConfig } from "../dist/config/parseConfig.js";
 import { GhidraClient } from "../dist/ghidra/GhidraClient.js";
 import { parseGhidraFunctionResult } from "../dist/ghidra/GhidraFunctionValues.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import { GhidraProvider } from "../dist/ghidra/GhidraProvider.js";
@@ -61,8 +62,6 @@ let cleaned = true;
 let report;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const injected = "Ghidra decompilation failed: Injected backend failure";
-// The workspace stays while an owned Ghidra process or server may still use
-// it: this cleanup confirms only once their cleanup was verified.
 workspaceFixture.releaseAfter(() => {
   if (!cleaned)
     throw new Error(
@@ -80,7 +79,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       ...(process.platform === "darwin" ? ["-dynamiclib"] : ["-shared"]),
       "-fPIC",
       "-O0",
-      // Bind this source-owned fixture's calls to its own definitions on ELF.
       ...(process.platform === "linux" ? ["-Wl,-Bsymbolic"] : []),
       join(fixtures, "cross-format.c"),
       "-o",
@@ -125,6 +123,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       join(fixtures, "ReaDecompilerFailureProbe.java"),
       bridge,
     ],
+    env: await ghidraFixtureHome(join(workspace, "ghidra-home")),
     runId: run.run_id,
     expectedCommand: null,
   });
@@ -206,8 +205,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     );
   }
 
-  // The degraded dossier must satisfy the same provider output contract REA
-  // applies to every bridge reply.
   const degraded = parseGhidraFunctionResult(
     "analyze_function",
     probe.degraded,
@@ -216,7 +213,6 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.equal(degraded.value.cachePolicy, "live");
   const dossier = degraded.value.value;
   assert.equal(dossier.facet_availability.pseudocode.available, false);
-  // The reason goes on to name the payload allowance and its recovery.
   assert.ok(
     dossier.facet_availability.pseudocode.reason.startsWith(`${injected}. `),
     dossier.facet_availability.pseudocode.reason,
@@ -234,8 +230,6 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.equal(baseline.value.cachePolicy, undefined);
   assert.deepEqual(dossier.basic_blocks, baseline.value.value.basic_blocks);
 
-  // The healthy path through the real provider and authenticated transport
-  // keeps its pseudocode and native API boundary.
   const provider = new GhidraProvider(
     config.value,
     silentLogger,

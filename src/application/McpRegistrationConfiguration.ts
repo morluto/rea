@@ -19,6 +19,7 @@ import {
 } from "./ClientConfigurationDocument.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import {
+  throwCleanupFailure,
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
@@ -44,7 +45,7 @@ const registrationLocation = (client: McpRegistrationClient) => ({
 const configurationLayerFailure = (
   error: ClientConfigurationFileError,
 ): Result<never, ConfigurationError> => {
-  if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
+  throwCleanupFailure(error);
   return err(new ConfigurationError(error.detail));
 };
 
@@ -88,12 +89,6 @@ const registrationDocumentFailure = (
         ),
       );
 
-/**
- * Merge REA's entry into one selected client document. `platform` is the host
- * the catalog resolved the client for; it decides the document's environment
- * name rules. `launcherEnvironment` is the environment the client will start
- * in, which decides client-level MCP switches such as Mastra Code's.
- */
 export const prepareRegistration = async (
   path: string,
   client: McpRegistrationClient,
@@ -157,7 +152,6 @@ export const prepareRegistration = async (
       : effectiveClientServer(inherited, PRODUCT_IDENTITY.mcpServerKey),
   );
   if (!desired.ok) return desired;
-  // The client's own settings policy can exclude or override this entry.
   if (client.setupClient !== undefined) {
     const policy = await readClientPolicyBlock(
       client.setupClient,
@@ -190,6 +184,7 @@ export const prepareRegistration = async (
     [
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacy === undefined ? [] : [legacy]),
+      ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
     ],
     { removeShadowedMembersAt: legacy === undefined ? [] : [legacy] },
   );
@@ -333,7 +328,6 @@ export type PreparedRegistration = Extract<
   { readonly ok: true }
 >["value"];
 
-/** Re-admit native layers around the caller's identity-verified target snapshot. */
 export const verifyEffectiveRegistration = async (
   prepared: PreparedRegistration,
   targetText: string,

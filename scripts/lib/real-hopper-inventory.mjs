@@ -5,7 +5,6 @@ import {
   requireEvidenceProvider,
 } from "./mcp-verifier-results.mjs";
 
-/** Verify real Hopper inventories and address filters through the MCP transport. */
 export async function verifyHopperInventories(client, options) {
   const inventoryCounts = {};
   for (const operation of ["list_strings", "list_names"]) {

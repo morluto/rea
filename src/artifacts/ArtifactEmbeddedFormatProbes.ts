@@ -19,8 +19,14 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { findDotnetBundleHeader } from "./dotnet/DotnetBundle.js";
+import {
+  locateManagedImage,
+  type ManagedImageLocationResult,
+} from "./dotnet/ManagedImageLocation.js";
+import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   locateNodeSea,
   type NodeSeaLocation,
@@ -38,7 +44,6 @@ const NODE_SEA_ISOLATED_LIMIT_PARAMETERS = new Set([
   "artifact_limits.node_sea.blob_bytes",
 ]);
 
-/** Completed observations and explicit recognition limits; null alone is examined absence. */
 export interface ArtifactEmbeddedFormatProbeFacts {
   readonly sourceState: RegularFileState;
   readonly readerLimits?: ArtifactReaderLimits;
@@ -48,10 +53,10 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly nodeSea?: NodeSeaLocation | null;
   readonly nodeSeaRecognitionFailure?: ArtifactReaderFailure;
   readonly dotnetBundleHeaderOffset?: number | null;
+  readonly managedImage?: ManagedImageLocationResult;
   readonly pyInstaller?: PyInstallerCookieObservation;
 }
 
-/** Share format observations only across admissions of the same unchanged regular file. */
 export class ArtifactEmbeddedFormatProbes {
   #facts: ArtifactEmbeddedFormatProbeFacts;
 
@@ -95,10 +100,13 @@ export class ArtifactEmbeddedFormatProbes {
     if (this.#facts.godotPck !== undefined)
       return this.#facts.godotPck ?? undefined;
     const location = await locateGodotPck(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+        prefix,
+      ),
       this.signal,
-      prefix,
     );
     this.#facts = { ...this.#facts, godotPck: location ?? null };
     return location;
@@ -158,7 +166,6 @@ export class ArtifactEmbeddedFormatProbes {
     abortIfNeeded(this.signal);
     if (this.#facts.dotnetBundleHeaderOffset !== undefined)
       return this.#facts.dotnetBundleHeaderOffset ?? undefined;
-    // An apphost inside a recognized CArchive cannot claim its outer carrier.
     const packaged = await this.pyInstaller();
     const header = await findDotnetBundleHeader(
       this.source.handle,
@@ -171,13 +178,34 @@ export class ArtifactEmbeddedFormatProbes {
     return header;
   }
 
+  async managedImage(): Promise<ManagedImageLocationResult> {
+    abortIfNeeded(this.signal);
+    if (this.#facts.managedImage !== undefined) return this.#facts.managedImage;
+    const observed = await locateManagedImage(
+      (offset, length) =>
+        readFileHandleRange(
+          this.source.handle,
+          offset,
+          Math.max(0, Math.min(length, this.source.initial.size - offset)),
+          () => abortIfNeeded(this.signal),
+        ),
+      this.source.initial.size,
+    );
+    abortIfNeeded(this.signal);
+    this.#facts = { ...this.#facts, managedImage: observed };
+    return observed;
+  }
+
   async bunStandalone(): Promise<BunStandaloneProbe> {
     abortIfNeeded(this.signal);
     if (this.#facts.bunStandalone !== undefined)
       return this.#facts.bunStandalone;
     const observed = await probeBunStandaloneGraph(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+      ),
       this.signal,
       this.limits.bun,
     );

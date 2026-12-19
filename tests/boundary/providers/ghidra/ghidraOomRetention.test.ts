@@ -12,25 +12,24 @@ import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { ok } from "../../../../src/domain/result.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
 import type { GhidraClientOptions } from "../../../../src/ghidra/GhidraClientTypes.js";
-import type { GhidraJavaObservation } from "../../../../src/ghidra/GhidraJavaProbe.js";
 import type {
   GhidraLaunchSession,
   GhidraLauncher,
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
+import { ghidraStartupTimeoutGuidance } from "../../../../src/ghidra/GhidraSessionErrorProjection.js";
 import { silentLogger } from "../../../../src/logger.js";
+import { ghidraJavaObservation } from "../../../fixtures/ghidraJavaObservation.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { GhidraFixtureLauncher } from "./ghidraClient.fixture.js";
 
 type Mode = ConstructorParameters<typeof GhidraFixtureLauncher>[0];
 
-/** Real provider, client, process capture and projection; only the JVM is simulated. */
 const failedOperation = async (
   mode: Mode,
   options: {
     readonly startupTimeoutMs?: number;
     readonly readMemoryCgroup?: GhidraClientOptions["readMemoryCgroup"];
-    /** Complete one operation first so the session is known to have run. */
     readonly afterSuccess?: boolean;
   } = {},
 ) => {
@@ -39,7 +38,10 @@ const failedOperation = async (
     launch: async (session: GhidraLaunchSession) => {
       const launched = await fixture.launch(session);
       if (!launched.ok) return launched;
-      return ok({ ...launched.value, configuredMaxHeap: "4G" });
+      return ok({
+        ...launched.value,
+        configuredMaxHeap: { value: "4G", source: "GHIDRA_HEADLESS_MAXMEM" },
+      });
     },
   };
   const directory = await createTestTempDirectory("rea-ghidra-oome-");
@@ -68,21 +70,7 @@ const failedOperation = async (
       architecture: process.arch,
       readText: () => "application.version=12.2\napplication.java.min=25\n",
       executable: () => true,
-      probeJava: () =>
-        ok<GhidraJavaObservation>({
-          osArch: process.arch === "arm64" ? "aarch64" : "amd64",
-          osName:
-            process.platform === "darwin"
-              ? "Mac OS X"
-              : process.platform === "win32"
-                ? "Windows 11"
-                : "Linux",
-          version: "25.0.1",
-          major: 25,
-          home: "/fixture/jdk",
-          bits: 64,
-          runtime: "jdk",
-        }),
+      probeJava: () => ok(ghidraJavaObservation()),
     },
     (clientOptions) =>
       new GhidraClient({
@@ -199,8 +187,11 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(projected.code).toBe("provider_timeout");
       expect(projected.message).toContain("a memory cause cannot be ruled out");
-      expect(projected.remediation.action).not.toContain(
-        "GHIDRA_HEADLESS_MAXMEM",
+      expect(projected.remediation.action).toBe(
+        ghidraStartupTimeoutGuidance(4_000, "fresh-import", {
+          value: "4G",
+          source: "GHIDRA_HEADLESS_MAXMEM",
+        }).continuingCallerGuidance.remediationAction,
       );
     });
   },
@@ -254,7 +245,6 @@ describe.skipIf(process.platform === "win32")(
       let reads = 0;
       const projected = await failedOperation("sigkill_tools", {
         readMemoryCgroup: async ({ retainFailedClose }) => {
-          // The post-kill sample leaves an owner pending for session cleanup.
           if (reads === 1) retainFailedClose("/proc/self/cgroup", stuck);
           return { path: "/", oomKills: reads++, memoryMax: 3_221_225_472 };
         },

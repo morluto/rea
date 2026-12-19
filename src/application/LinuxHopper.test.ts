@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  hopperSetupSupport,
   installLinuxHopper,
   LINUX_HOPPER_SETUP_HOSTS,
   linuxHopperInstallDisclosure,
@@ -167,6 +168,24 @@ describe("Linux Hopper host classification", () => {
       expect(supportsReaHost(distribution)).toBe(true);
     },
   );
+
+  it("reports an unreadable macOS version as unknown rather than below the floor", () => {
+    const mac = { platform: "darwin", architecture: "arm64" } as const;
+    expect(hopperSetupSupport(mac, undefined, undefined)).toEqual({
+      supported: false,
+      remediation:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+    });
+    expect(hopperSetupSupport(mac, "Big Sur", undefined)).toEqual({
+      supported: false,
+      remediation:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+    });
+    expect(hopperSetupSupport(mac, "11.7", undefined)).toEqual({
+      supported: false,
+      remediation: "Upgrade to macOS 12 or newer.",
+    });
+  });
 
   it("detects unresolved or loader-reported shared libraries", () => {
     expect(

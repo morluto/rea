@@ -301,50 +301,6 @@ it("handles a synchronous stat provider throw as an artifact input failure", asy
   }
 });
 
-it("cancels a hash when the signal aborts while its listener is added", async () => {
-  const { directory, path } = await createArtifact();
-  let aborted = false;
-  // A signal that aborts as the hash adds its listener, before it reports
-  // the abort through `aborted`.
-  const signal = {
-    get aborted() {
-      return aborted;
-    },
-    addEventListener: (
-      _type: string,
-      listener: Parameters<EventTarget["addEventListener"]>[1],
-    ) => {
-      aborted = true;
-      if (typeof listener === "function") listener(new Event("abort"));
-      else listener.handleEvent(new Event("abort"));
-    },
-    removeEventListener: () => {},
-    dispatchEvent: () => true,
-    onabort: null,
-    reason: undefined,
-    throwIfAborted: () => {},
-  } as AbortSignal;
-  const stat = vi.fn(async () => ({ isFile: () => true }) as unknown as Stats);
-  const runOwned = vi.fn(async () => ownedOutput());
-  const service = new ReverseEngineeringService({ stat, runOwned });
-
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal },
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(stat).not.toHaveBeenCalled();
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 it("cancels a hash before it opens the file when the signal aborts during stat", async () => {
   const { directory, path } = await createArtifact();
   const controller = new AbortController();
@@ -444,11 +400,16 @@ it("rejects work after reaching the concurrent provider-operation limit", async 
     if (!rejected.ok) {
       expect(rejected.error._tag).toBe("AnalysisResourceConstraintError");
       expect(rejected.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      if (rejected.error instanceof AnalysisResourceConstraintError)
+      if (rejected.error instanceof AnalysisResourceConstraintError) {
+        expect(rejected.error.retryable).toBe(true);
+        expect(rejected.error.recovery).toMatchObject({
+          measuredExhaustion: true,
+        });
         expect(rejected.error.reportedLimits).toMatchObject({
           max_concurrent_operations: 8,
           active_operations: 8,
         });
+      }
     }
     expect(providerCalls).toBe(0);
 
@@ -551,7 +512,12 @@ it("drains an active provider operation before service shutdown resolves", async
 it("relays caller cancellation to the admitted provider signal", async () => {
   const { directory, path } = await createArtifact();
   const controller = new AbortController();
-  const addAbortListener = vi.spyOn(controller.signal, "addEventListener");
+  const reason = new Error("cancel provider command");
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
   let announceStarted: (() => void) | undefined;
   const started = new Promise<void>((resolve) => {
     announceStarted = resolve;
@@ -579,13 +545,9 @@ it("relays caller cancellation to the admitted provider signal", async () => {
   );
   await withVerifierCleanup(async () => {
     await awaitAcknowledgement(started, operation, "provider command");
-    controller.abort();
-    expect(addAbortListener).toHaveBeenCalledWith(
-      "abort",
-      expect.any(Function),
-      { once: true },
-    );
+    controller.abort(reason);
     expect(providerSignal?.aborted).toBe(true);
+    expect(providerSignal?.reason).toBe(reason);
     releaseRun();
     await expect(operation).resolves.toMatchObject({
       ok: false,
@@ -637,7 +599,7 @@ it("passes an AbortSignal-like caller value through without relaying it", async 
 
     expect(result.ok).toBe(true);
     expect(signal.addEventListener).not.toHaveBeenCalled();
-    expect(signal.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(signal.removeEventListener).not.toHaveBeenCalled();
     expect(digest).toHaveBeenCalledTimes(2);
     expect(runOwned).toHaveBeenCalledTimes(1);
   } finally {
@@ -893,8 +855,6 @@ it("keeps a cleanup owner confirmed when a concurrent retry observed it incomple
       ok: false,
       error: { cleanupIncomplete: true },
     });
-    // The first retry verifies the stop while a second, concurrent retry's
-    // stop reports the group as still present.
     const before = stops;
     queued.push(
       () => verifiedStop,
@@ -906,10 +866,8 @@ it("keeps a cleanup owner confirmed when a concurrent retry observed it incomple
     await waitFor(() => expect(stops).toBe(before + 2));
     releaseVerifiedStop();
     expect(await confirming).toEqual({ ok: true, value: null });
-    // The concurrent stop reports only after the owner was confirmed.
     releaseStaleStop();
     await stale;
-    // The confirmed owner is gone: a later retry has nothing left to stop.
     expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
     expect(stops).toBe(before + 2);
   } finally {
@@ -1019,8 +977,6 @@ it("stops an owner registered during cleanup retry before admitting another comm
     });
     expect(entered).toBe(2);
     expect(ownerB.stop).toHaveBeenCalledTimes(1);
-    // The admission that observed the incomplete stop binds the cleanup error.
-    // A later retry keeps that owner and its resources.
     expect(await service.retryCleanup()).toMatchObject({
       ok: false,
       error: {
@@ -1140,7 +1096,6 @@ it("retains a capability failure when its injected owned runner also reports inc
     if (first.ok) throw new Error("Expected the capability failure");
     expect(first.error._tag).toBe("AnalysisCapabilityUnavailableError");
     expect(first.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-    // The selected executable, as the command port resolves it here.
     const selected = createReverseEngineeringCommandPort(process.env).rizin({
       path,
       command: "iI",
@@ -1227,7 +1182,6 @@ it("preserves a provider timeout when cancellation arrives during the final dige
 
 it("classifies E2BIG as a provider command resource constraint", async () => {
   const { directory, path } = await createArtifact();
-  // The owned supervisor rethrows the launcher's spawn error unchanged.
   const runOwned = vi
     .fn<typeof runOwnedCommand>()
     .mockImplementationOnce(async (spawn) => {
@@ -1311,7 +1265,6 @@ it.each(["objdump", "rizin"] as const)(
       digest: async () => {
         digests += 1;
         if (digests === 1) return "a".repeat(64);
-        // The read finished, but the close a stalled mount holds did not.
         throw Object.assign(new Error("digest close reached the deadline"), {
           code: "ETIMEDOUT",
         });
@@ -1352,8 +1305,6 @@ it.each(["objdump", "rizin"] as const)(
       expect(result.value.limitations).not.toContain(
         POST_RUN_ARTIFACT_UNREADABLE,
       );
-      // The limitation names the setting that stopped the hash, its value
-      // and the error, so the caller can raise that setting.
       const deadline = postRunArtifactDigestDeadline(provider, 1_500);
       for (const fact of ["command_timeout_ms", "1500", "ETIMEDOUT"])
         expect(deadline).toContain(fact);

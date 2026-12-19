@@ -8,7 +8,7 @@ import {
   rename,
   stat,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -105,8 +105,6 @@ it("preserves the hidden ARM64 marker through fuse scanning and reporting", asyn
     "rea-electron-fuses-hidden-arm64-",
   );
   const universal = universalFuseImage();
-  // Model Apple's ARM32/hidden-ARM64 layout: keep both physical FAT rows,
-  // but declare only the visible ARM32 row in nfat_arch.
   universal.bytes.writeUInt32BE(1, 4);
   universal.bytes.writeUInt32BE(12, 8);
   universal.bytes.writeUInt32BE(9, 12);
@@ -263,6 +261,36 @@ describe("Electron fuse wire reading", () => {
     expect(missing.runtime_implications).toEqual([]);
     expect(missing.limitations.join(" ")).toContain("unknown, not disabled");
   });
+
+  it.each([4, 12, 31])(
+    "reports a %i-byte sentinel prefix at the end of the file as truncated",
+    async (length) => {
+      const root = await createTestTempDirectory(
+        "rea-electron-fuses-cut-sentinel-",
+      );
+      const path = join(root, "cut");
+      await writeFile(
+        path,
+        thinMacho(0x0100000c, FUSE_SENTINEL.subarray(0, length)),
+      );
+      const report = await inspect(path);
+      expect(report.slices[0]).toMatchObject({
+        sentinel_count: 1,
+        sentinels: [
+          {
+            sentinel_offset: 32,
+            wire_version: null,
+            declared_length: null,
+            fuses: [],
+            complete: false,
+          },
+        ],
+      });
+      expect(report.limitations.join(" ")).toContain(
+        "sentinel or wire at file offset 32 is truncated",
+      );
+    },
+  );
 });
 
 describe("ELF embedded ASAR integrity applicability", () => {
@@ -762,8 +790,6 @@ describe("absolute Electron Framework symlinks", () => {
       "rea-electron-fuses-absolute-cycle-",
     );
     const current = join(framework, "Versions", "Current");
-    // A valid A binary exists, so this also proves the failed Current walk is
-    // not mistaken for absence and silently replaced by the fallback.
     await symlink(current, current);
 
     await expectHopLimit(app);
@@ -1006,3 +1032,18 @@ it("retains the identity of a directory removed by a terminal parent segment", a
     readElectronFuseImage(located.file.path, { selection: located.file }),
   ).rejects.toBeInstanceOf(RegularFileChangedError);
 });
+
+it.runIf(sep !== "/")(
+  "accepts a forward-slash spelling of the same framework target",
+  async () => {
+    const root = await createTestTempDirectory("rea-electron-fuses-fwdslash-");
+    const framework = join(root, "Electron Framework.framework");
+    await mkdir(join(framework, "Versions", "A"), { recursive: true });
+    const binary = join(framework, "Versions", "A", "Electron Framework");
+    await writeFile(binary, thinFuseImage([0x31]).bytes);
+    const forwardPath = binary.split(sep).join("/");
+    expect(forwardPath).not.toBe(binary);
+    const report = await inspect(forwardPath);
+    expect(report.slices[0]?.sentinels[0]?.fuses[0]?.state).toBe("enabled");
+  },
+);

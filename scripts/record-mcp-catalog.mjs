@@ -5,8 +5,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
-// Runtime discovery is generated from the same canonical registrations, after
-// default identity has been recorded and before bundling.
 const compiled = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const read = (name) => import(pathToFileURL(join(compiled, name)).href);
 const [
@@ -33,7 +31,6 @@ const [
   read("contracts/promptToolFamilyScope.js"),
 ]);
 const recordCatalog = async () => {
-  // Catalog generation is independent of the host account and user configuration.
   const home = await mkdtemp(join(tmpdir(), "rea-mcp-catalog-"));
   const environment = {
     HOME: home,
@@ -56,14 +53,24 @@ const recordCatalog = async () => {
       const closed = await session.close({ retainProviderDocuments: true });
       if (!closed.ok) throw closed.error;
     });
-    const server = createServer({ kind: "session", session }, { environment });
-    cleanup.push(() => server.close());
-    const client = new Client({ name: "rea-catalog-recorder", version: "1" });
-    cleanup.push(() => client.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const connectRecorder = async (
+      serverEnvironment,
+      name = "rea-catalog-recorder",
+    ) => {
+      const server = createServer(
+        { kind: "session", session },
+        { environment: serverEnvironment },
+      );
+      cleanup.push(() => server.close());
+      const client = new Client({ name, version: "1" });
+      cleanup.push(() => client.close());
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      return { server, client };
+    };
+    const { server, client } = await connectRecorder(environment);
     const tools = (await client.listTools()).tools.map((tool) => {
       const contract = TOOL_CONTRACTS.find(({ name }) => name === tool.name);
       if (contract === undefined) throw new Error(`Missing tool ${tool.name}`);
@@ -72,36 +79,16 @@ const recordCatalog = async () => {
       ].jsonSchema.output({ target: "draft-2020-12" });
       return {
         ...tool,
-        // Deferred listings omit outputs and calls use canonical validation.
-        // An object root is enough for the SDK's legacy result codec. Keep
-        // other roots intact for wrapping, and the session schema for doctor.
         outputSchema:
           tool.name === "binary_session" || outputSchema.type !== "object"
             ? outputSchema
             : { type: "object" },
       };
     });
-    // Record the compact schemas a legacy client receives. The SDK stamps or
-    // wraps a non-object root before REA compacts that listing.
-    const compactServer = createServer(
-      { kind: "session", session },
-      {
-        environment: {
-          ...environment,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
-        },
-      },
+    const { client: compactClient } = await connectRecorder(
+      { ...environment, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+      "rea-catalog-recorder-compact",
     );
-    cleanup.push(() => compactServer.close());
-    const compactClient = new Client({
-      name: "rea-catalog-recorder-compact",
-      version: "1",
-    });
-    cleanup.push(() => compactClient.close());
-    const [compactClientTransport, compactServerTransport] =
-      InMemoryTransport.createLinkedPair();
-    await compactServer.connect(compactServerTransport);
-    await compactClient.connect(compactClientTransport);
     const compactOutputSchemas = Object.fromEntries(
       (await compactClient.listTools()).tools.flatMap((tool) =>
         tool.outputSchema === undefined ? [] : [[tool.name, tool.outputSchema]],

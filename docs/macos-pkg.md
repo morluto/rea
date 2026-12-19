@@ -38,6 +38,34 @@ algorithm and the embedded certificate subject's and issuer's common names
 through `node:crypto` `X509Certificate`. Verification is always
 `not_verified`.
 
+Coverage is complete only when the header and TOC extents are accounted for
+and the heap ranges that the TOC declares account for every heap byte: each
+file's data, each extended attribute's data, the TOC checksum, and the
+signature and x-signature blobs. Nonzero header bytes past the 28-byte header,
+bytes inside the declared compressed TOC extent after the TOC zlib stream, a
+`toc_length_uncompressed` that disagrees with the inflated TOC, and heap bytes
+after the last range or in a gap between ranges leave coverage `unknown`, and
+a limitation names the relevant sizes and, for unaccounted bytes, their first
+file offset. The one exception is a notarization ticket
+that `xcrun stapler staple` appended after the heap: a 16-byte `t8lr`
+terminator trailer, the ticket, and a 16-byte `t8lr` ticket trailer that names
+the ticket length, both trailers at version 1. That layout is accounted for
+and reported as `stapled_ticket` (ticket file offset and length, or `null`
+when there is none); the ticket is not verified. Evidence written before
+tickets were recognized omits `stapled_ticket`.
+
+Check whether inspection reached inventory. For example, if `installer.pkg`
+contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
+`target_unavailable` before opening the package. With all four bytes of
+`xar!`, the same command returns an inventory whose root
+`format_metadata.refusals` includes `truncated-header`. The XAR header
+requires at least 28 bytes.
+
+The inventory reader itself also recognizes a `.pkg` file containing only
+`x`, `xa`, or `xar`. It preserves those bytes in `format_metadata.xar.magic`
+and records `truncated-header` on the root. A longer file beginning with
+`xar` followed by a byte other than `!` does not match.
+
 Malformed or truncated input keeps what was safely read: a short header, a TOC
 that extends past EOF, a zlib inflate failure, an out-of-bounds heap range, a
 declared extracted-size that disagrees with the decoded member, or garbage

@@ -6,7 +6,6 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 
 const digest = (character: string) => character.repeat(64);
 
-/** An extraction whose cleanup left `count` long residual paths behind. */
 const extraction = (count: number) =>
   artifactExtractionResultSchema.parse({
     manifest: {
@@ -60,7 +59,6 @@ it("bounds each summary sample by bytes and pages the rest", async () => {
     view: { kind: "summary" },
   });
   if (!summary.ok) throw summary.error;
-  // Each path is about 1 KB, so four fit the 4096-byte sample.
   expect(summary.value.normalized_result).toMatchObject({
     summary: {
       cleanup: {

@@ -69,11 +69,12 @@ process.stdin.on("data", (chunk) => {
       value: { session_id: sessionId },
     } = await expectGdbSessionStarted(manager);
 
-    await expect(manager.closeAll()).rejects.toThrow();
+    await expect(manager.closeAll()).rejects.toMatchObject({
+      errors: [expect.objectContaining({ code: "stop-failed" })],
+    });
     expect(stopCalls).toBe(1);
     expect(manager.status(sessionId)?.state).toBe("closed");
 
-    // The failed close must not be cached: a later closeAll retries cleanup.
     await expect(manager.closeAll()).resolves.toBeUndefined();
     expect(stopCalls).toBe(2);
     expect(manager.status(sessionId)).toBeUndefined();

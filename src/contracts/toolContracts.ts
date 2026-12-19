@@ -14,8 +14,12 @@ import { IL2CPP_TOOL_CONTRACTS } from "./il2cpp/il2cppToolContracts.js";
 import { RUST_TOOL_CONTRACTS } from "./rust/rustToolContracts.js";
 import { LABVIEW_TOOL_CONTRACTS } from "./labview/labviewToolContracts.js";
 import { PYTHON_PYC_TOOL_CONTRACTS } from "./python/pythonPycToolContracts.js";
+import { BAML_TOOL_CONTRACTS } from "./managed/bamlToolContracts.js";
+import { PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS } from "./managed/protobufDescriptorToolContracts.js";
+import { MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS } from "./managed/managedFeatureInventoryToolContracts.js";
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "./deb/debPackageToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nuget/nupkgToolContracts.js";
+import { PYTHON_WHEEL_TOOL_CONTRACTS } from "./python/pythonWheelToolContracts.js";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "./vsix/vsixPackageToolContracts.js";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "./oci/ociImageLayoutToolContracts.js";
 import { YARA_TOOL_CONTRACTS } from "./yara/yaraToolContracts.js";
@@ -57,10 +61,6 @@ import { ENVIRONMENT_TOOL_CONTRACTS } from "./environmentToolContracts.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { BROWSER_SCENARIO_TOOL_CONTRACTS } from "./browserScenarioToolContracts.js";
 
-/**
- * Canonical contract-array owners in public catalog order. Each public
- * contract belongs to exactly one of these groups.
- */
 const CATALOG_CONTRACT_GROUPS = {
   ANALYSIS_SETTINGS_TOOL_CONTRACTS,
   OFFICIAL_TOOL_CONTRACTS,
@@ -81,7 +81,9 @@ const CATALOG_CONTRACT_GROUPS = {
   PYTHON_PYC_TOOL_CONTRACTS,
   DEB_PACKAGE_TOOL_CONTRACTS,
   NUGET_NUPKG_TOOL_CONTRACTS,
+  PYTHON_WHEEL_TOOL_CONTRACTS,
   VSIX_PACKAGE_TOOL_CONTRACTS,
+  BAML_TOOL_CONTRACTS,
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
   YARA_TOOL_CONTRACTS,
   ERLANG_BEAM_TOOL_CONTRACTS,
@@ -93,6 +95,8 @@ const CATALOG_CONTRACT_GROUPS = {
   CAPTURE_TOOL_CONTRACTS,
   SIGNAL_TOOL_CONTRACTS,
   MANAGED_TOOL_CONTRACTS,
+  PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS,
+  MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS,
   ANDROID_TOOL_CONTRACTS,
   APKTOOL_TOOL_CONTRACTS,
   PCAP_TOOL_CONTRACTS,
@@ -120,13 +124,8 @@ const CATALOG_CONTRACT_GROUPS = {
   FRIDA_TOOL_CONTRACTS,
 } as const;
 
-/**
- * Every named contract group: the catalog groups above plus provider-owned
- * subsets of one of them, which capability declarations may select whole.
- */
 export const TOOL_CONTRACT_GROUPS = {
   ...CATALOG_CONTRACT_GROUPS,
-  // Both are subsets of BROWSER_PROVIDER_TOOL_CONTRACTS.
   BROWSER_TOOL_CONTRACTS,
   BROWSER_SCENARIO_TOOL_CONTRACTS,
 } as const;
@@ -136,12 +135,10 @@ export type ToolContractGroupId = keyof typeof TOOL_CONTRACT_GROUPS;
 type CatalogContract =
   (typeof CATALOG_CONTRACT_GROUPS)[keyof typeof CATALOG_CONTRACT_GROUPS][number];
 
-/** Complete ordered public inventory used by registration and verification. */
 export const TOOL_CONTRACTS: readonly CatalogContract[] = Object.values(
   CATALOG_CONTRACT_GROUPS,
 ).flat();
 
-/** Public tool contract paired with its canonical catalog index. */
 export interface ToolContractEntry {
   readonly contract: CatalogContract;
   readonly index: number;
@@ -151,12 +148,10 @@ const TOOL_CONTRACTS_BY_NAME: ReadonlyMap<string, ToolContractEntry> = new Map(
   TOOL_CONTRACTS.map((contract, index) => [contract.name, { contract, index }]),
 );
 
-/** Resolve a public contract entry in catalog order in O(1). */
 export const toolContractEntry = (
   name: string,
 ): ToolContractEntry | undefined => TOOL_CONTRACTS_BY_NAME.get(name);
 
-/** Resolve a public contract by name while retaining its exact schema types. */
 export const toolContract = <
   Name extends (typeof TOOL_CONTRACTS)[number]["name"],
 >(

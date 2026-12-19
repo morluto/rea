@@ -140,7 +140,6 @@ cliTest(
   "inspects empty optional BEAM chunks through CLI and MCP without losing source evidence",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-beam-empty-chunks-");
-    // Append an inert chunk to the compiler fixture; no bytecode is executed.
     const original = erlangBeamOtp29Fixture();
     const extension = erlangBeamChunksFixture([["FunT", Buffer.alloc(0)]]);
     const emptyLambda = Buffer.concat([original, extension.subarray(12)]);
@@ -162,7 +161,6 @@ cliTest(
         atomEncoding: "utf8",
         exportedFunction: "hello",
       },
-      // This reduced legacy container asserts structural facts, not runtime loading.
       {
         label: "legacy-atoms",
         bytes: erlangBeamLegacyAtomsFixture(Buffer.alloc(0)),
@@ -260,7 +258,6 @@ cliTest(
 
     const control = await inspectBeam(cli, controlPath);
     const extended = await inspectBeam(cli, extendedPath);
-    // Golden facts from beam_lib:chunks/2 on the compiler-produced OTP 29 file.
     expect(control.normalized_result.module).toBe("rea_beam_fixture");
     expect(control.normalized_result.atoms?.map((atom) => atom.name)).toEqual([
       "rea_beam_fixture",
@@ -354,7 +351,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-beam-table-tail-");
     const path = join(root, "table-tail.beam");
     const bytes = oneAtomBeam(0xab);
-    // Move one byte of alignment padding into the AtU8 payload.
     bytes.writeUInt32BE(7, 16);
     await writeFile(path, bytes);
     const { normalized_result: report } = await inspectBeam(cli, path);
@@ -407,8 +403,6 @@ cliTest(
     expect(trailing.normalized_result.form.location.bytes).toBe(
       formBytes.length,
     );
-    // The declared form parses identically, but the surplus bytes are disclosed
-    // rather than silently folded into complete coverage.
     expect(control.normalized_result.coverage).toMatchObject({
       status: "complete",
       trailing_bytes: 0,
@@ -471,8 +465,6 @@ cliTest(
       },
     });
 
-    // Retain bytes beyond the declared form. They cannot supply the second
-    // chunk's payload even though the complete file contains it.
     bytes.writeUInt32BE(secondHeader, 4);
     await writeFile(path, bytes);
     const refused = await inspect();

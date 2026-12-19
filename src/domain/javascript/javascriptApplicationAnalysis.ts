@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { javaScriptRouteInventorySchema } from "./javascriptRouteInventory.js";
-import { canBorrowParsedJsonSnapshot } from "../immutableJson.js";
+import {
+  canBorrowParsedJsonSnapshot,
+  immutableJsonSnapshotMember,
+  isImmutableJsonSnapshot,
+} from "../immutableJson.js";
 
 import {
   javascriptApplicationGraphSchema,
@@ -24,7 +28,6 @@ import {
 
 const countSchema = z.int().min(0);
 
-/** Public target-free request for static JavaScript application analysis. */
 export const analyzeJavaScriptApplicationInputSchema = z.strictObject({
   input_path: localPathStringSchema,
   format: z.enum(["auto", "asar", "directory"]).default("auto"),
@@ -33,7 +36,6 @@ export const analyzeJavaScriptApplicationInputSchema = z.strictObject({
   ...javaScriptAnalysisResourceControlsSchema.shape,
 });
 
-/** Compact counts for the high-level Electron architecture/security surface. */
 const electronBoundarySummarySchema = z.strictObject({
   browser_windows: countSchema,
   explicit_web_preferences: countSchema,
@@ -57,20 +59,7 @@ const electronBoundarySummarySchema = z.strictObject({
   native_addon_bindings: countSchema,
   resolved_native_addon_bindings: countSchema,
   protocol_registrations: countSchema,
-  /** `node:vm` compilations whose logic may live in an opaque bytecode cache. */
   v8_cached_data_compilations: countSchema.exactOptional(),
-  /**
-   * Whether the Electron boundary surface was actually recovered. `empty` means
-   * an analyzed source names Electron but no boundary fact was recovered, so the
-   * zeroes above are missing coverage and not evidence of absence. `partial`
-   * means some boundary facts were recovered while other Electron-loading
-   * sources were not fully examined or reported, for example after the result
-   * budget ran out; counts from those sources are unknown, not zero.
-   *
-   * Absent when no retained fact names an Electron module. Absence is unknown
-   * rather than proof that the application has no Electron surface: unread
-   * sources, failed analysis, and dynamic module names can hide one.
-   */
   electron_semantics: z.enum(["recovered", "partial", "empty"]).exactOptional(),
 });
 
@@ -190,7 +179,6 @@ function* checkApplicationBindingsSteps(
   }
 }
 
-/** JavaScript application analysis with an authenticated semantic companion. */
 export const javascriptApplicationAnalysisResultSchema =
   applicationAnalysisResultShape.superRefine((result, context) => {
     const steps = checkApplicationBindingsSteps(result, context);
@@ -208,8 +196,6 @@ const ownedAnalysisResultShape = applicationAnalysisResultShape.extend({
   ),
 });
 
-// One successful interpretation per exact immutable source. Weak keys retain
-// neither a second graph nor a source beyond its Evidence lifetime.
 const validatedImmutableResults = new WeakSet<object>();
 const isValidatedImmutableResult = (
   input: unknown,
@@ -218,7 +204,8 @@ const isValidatedImmutableResult = (
   input !== null &&
   validatedImmutableResults.has(input);
 
-/** Reuse exact owned graphs while validating metadata and cross-graph bindings. */
+const ownedFastPathResults = new WeakSet<object>();
+
 export function* parseOwnedJavaScriptApplicationAnalysisSteps(
   input: unknown,
 ): Generator<void, JavaScriptApplicationAnalysisResult> {
@@ -232,14 +219,10 @@ export function* parseOwnedJavaScriptApplicationAnalysisSteps(
       },
     });
     if (issues.length > 0) throw new z.ZodError(issues);
-    // Keep this existing fast path and its metadata normalization. Rewalking
-    // already owned graphs just to borrow the wrapper would add full-graph work.
+    ownedFastPathResults.add(prepared.data);
     return prepared.data;
   }
   const result = javascriptApplicationAnalysisResultSchema.parse(input);
-  // Borrow only if parsing preserved the exact representation. A future schema
-  // default/normalization must still return its parsed value, without caching.
-  // Admission follows full validation, including completion of yielding checks.
   if (canBorrowParsedJsonSnapshot(input, result)) {
     validatedImmutableResults.add(input);
     return input;
@@ -247,17 +230,68 @@ export function* parseOwnedJavaScriptApplicationAnalysisSteps(
   return result;
 }
 
-/** Parsed public JavaScript application analysis request. */
+const OWNED_GRAPH_FIELDS: ReadonlySet<string> = new Set([
+  "graph",
+  "semantic_graph",
+]);
+
+const matchesSealedOwnedResult = (sealed: object, parsed: object): boolean => {
+  if (Object.getPrototypeOf(sealed) !== Object.getPrototypeOf(parsed))
+    return false;
+  const keys = Reflect.ownKeys(sealed);
+  if (keys.length !== Reflect.ownKeys(parsed).length) return false;
+  for (const key of keys) {
+    if (typeof key !== "string") return false;
+    const a = Object.getOwnPropertyDescriptor(sealed, key);
+    const b = Object.getOwnPropertyDescriptor(parsed, key);
+    if (
+      a === undefined ||
+      b === undefined ||
+      !Object.hasOwn(a, "value") ||
+      !Object.hasOwn(b, "value") ||
+      a.enumerable !== b.enumerable
+    )
+      return false;
+    if (
+      OWNED_GRAPH_FIELDS.has(key)
+        ? a.value !== b.value
+        : !canBorrowParsedJsonSnapshot(
+            immutableJsonSnapshotMember(sealed, key),
+            b.value,
+          )
+    )
+      return false;
+  }
+  return true;
+};
+
+export function* admitSealedOwnedJavaScriptApplicationResultSteps(
+  result: JavaScriptApplicationAnalysisResult,
+): Generator<void, boolean> {
+  if (!ownedFastPathResults.has(result) || !isImmutableJsonSnapshot(result))
+    return false;
+  const prepared = ownedAnalysisResultShape.safeParse(result);
+  if (!prepared.success || !matchesSealedOwnedResult(result, prepared.data))
+    return false;
+  let bound = true;
+  yield* checkApplicationBindingsSteps(prepared.data, {
+    addIssue: () => {
+      bound = false;
+    },
+  });
+  if (!bound) return false;
+  validatedImmutableResults.add(result);
+  return true;
+}
+
 export type AnalyzeJavaScriptApplicationInput = z.infer<
   typeof analyzeJavaScriptApplicationInputSchema
 >;
 
-/** Validated high-level JavaScript application analysis result. */
 export type JavaScriptApplicationAnalysisResult = z.infer<
   typeof javascriptApplicationAnalysisResultSchema
 >;
 
-/** Validated high-level Electron boundary counts. */
 export type ElectronBoundarySummary = z.infer<
   typeof electronBoundarySummarySchema
 >;

@@ -21,7 +21,6 @@ const execute = promisify(execFile);
 const NOTE = "Documents/today.txt";
 const SECRET = "control-token-secret";
 
-/** A fake app's headless mode: it reports what it was given, then changes the file it read. */
 const REPORTING_APP = String.raw`
 import json, os, sys
 path = sys.argv[1]
@@ -35,7 +34,6 @@ print("REA " + json.dumps({
 print("App quit")
 `;
 
-/** A computer's home with the note in it and the fake app beside it. */
 const computer = async () => {
   const root = await createTestTempDirectory("reader-runner-");
   const home = join(root, "home");
@@ -46,7 +44,6 @@ const computer = async () => {
   return { home, app };
 };
 
-/** Run the runner as computer-exec runs it in the session: the session's environment, its control token included. */
 const run = async (home: string, reader: DesktopTaskReader, path?: string) => {
   const [python = "", ...rest] = readerCommand(reader, path);
   const { stdout } = await execute(python, rest, {
@@ -109,13 +106,13 @@ it("runs the reader on a private copy of the file in a fresh home, without the d
   expect(copy.endsWith("/today.txt")).toBe(true);
   expect(copy.startsWith(home)).toBe(false);
   expect(report.stdin).toBe(`open ${copy}`);
-  // The copy and the fresh home are siblings in the runner's own folder.
   expect(String(report.home).startsWith(dirname(dirname(copy)))).toBe(true);
   expect(String(report.config).startsWith(String(report.home))).toBe(true);
   expect(report.cwd).toBe(dirname(copy));
-  // The reader changed only its copy, which is gone with its folder.
   expect(await readFile(join(home, NOTE), "utf8")).toBe("milk\neggs\n");
-  await expect(access(dirname(dirname(copy)))).rejects.toThrow();
+  await expect(access(dirname(dirname(copy)))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("retains a remotely owned copy until the matching lease removes it", async () => {
@@ -142,12 +139,18 @@ it("retains a remotely owned copy until the matching lease removes it", async ()
       PYTHON_READER_CLEANUP,
       JSON.stringify({ ...lease, token: "other" }),
     ]),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "RuntimeError: reader folder ownership does not match",
+    ),
+  });
   await expect(access(lease.path)).resolves.toBeUndefined();
   const refused = `import shutil\ndef fail(path): raise PermissionError("denied")\nshutil.rmtree = fail\nexec(${JSON.stringify(PYTHON_READER_CLEANUP)})`;
   await expect(
     execute(python, ["-I", "-c", refused, JSON.stringify(lease)]),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("PermissionError: denied"),
+  });
   expect(await readFile(`${lease.path}.owner`, "utf8")).toBe(lease.token);
   await execute(python, [
     "-I",
@@ -155,8 +158,10 @@ it("retains a remotely owned copy until the matching lease removes it", async ()
     PYTHON_READER_CLEANUP,
     JSON.stringify(lease),
   ]);
-  await expect(access(lease.path)).rejects.toThrow();
-  await expect(access(`${lease.path}.owner`)).rejects.toThrow();
+  await expect(access(lease.path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(access(`${lease.path}.owner`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("passes maximum-length Unicode stdin through bounded arguments to the real reader", async () => {
@@ -227,7 +232,9 @@ it("answers absent for a file the home does not hold, without running the reader
     output: "lines",
   });
   expect(readerAnswerView(stdout)).toBeUndefined();
-  await expect(access(join(home, "ran"))).rejects.toThrow();
+  await expect(access(join(home, "ran"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -379,7 +386,9 @@ it("stops a reader past its timeout, with the processes it started", async () =>
   expect(view?.error).toContain("ran past its 1 s");
   expect(Date.now() - started).toBeLessThan(10_000);
   await new Promise((resolve) => setTimeout(resolve, 3500));
-  await expect(access(join(home, "late"))).rejects.toThrow();
+  await expect(access(join(home, "late"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("runs a reader whose file shares a name with the runner's own folders and files", async () => {
@@ -428,7 +437,6 @@ it("stops the reader, the processes it started and its folder when the export is
       {
         id: "stuck",
         file: NOTE,
-        // Python, not the system's sleep, whose environment macOS withholds from the run token sweep.
         argv: [
           "python3",
           "-c",
@@ -451,8 +459,11 @@ it("stops the reader, the processes it started and its folder when the export is
   };
   const reader = await pid();
   controller.abort(new Error("cancelled"));
-  await expect(read).rejects.toThrow();
+  await expect(read).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    operation: "export_desktop_application",
+  });
   expect(await processHasStopped(reader)).toBe(true);
   const folder = (await readFile(join(out, "cwd"), "utf8")).trim();
-  await expect(access(folder)).rejects.toThrow();
+  await expect(access(folder)).rejects.toMatchObject({ code: "ENOENT" });
 });

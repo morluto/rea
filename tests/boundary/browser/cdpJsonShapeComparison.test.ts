@@ -72,7 +72,6 @@ it("captures all repeated array rows and empty arrays without retaining payload 
 
 const compareNetwork = compareInspectionDimension("network");
 
-/** Give retained request facts a complete, independently authored inventory. */
 const completeInventory = (source: WebPageInspection): WebPageInspection => ({
   ...passiveNetworkCapture([]),
   target: source.target,
@@ -267,7 +266,6 @@ const captureBody = (
         : responseBody,
     base64Encoded: source === "base64 response",
   });
-  // Keep the actual event records and attach-limited producer coverage.
   const authored = passiveNetworkCapture([]);
   return webPageInspectionSchema.parse({
     ...authored,

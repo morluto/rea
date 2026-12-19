@@ -160,7 +160,6 @@ cliTest(
       ...selected,
       REA_OBJDUMP_COMMAND: join(home, "replacement-objdump"),
       HOPPER_LOADER_ARGS_JSON: "[]",
-      // Empty headless heap explicitly selects the lower-priority caller value.
       GHIDRA_HEADLESS_MAXMEM: "",
       GHIDRA_MAXMEM: "768M",
       REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -332,8 +331,6 @@ cliTest.for([
         [process.execPath, resolve("scripts/rea.mjs"), "mcp"],
         env,
       );
-      // A current dsh registration records its tool call deadline; without
-      // it doctor reports the registration stale rather than healthy.
       if (scenario.format === "dsh") entry.toolCallTimeoutMs = 3_600_000;
       if (scenario.position === "expression name")
         entry.env = Object.fromEntries(
@@ -522,7 +519,6 @@ for (const scenario of scenarios)
         code: "ENOENT",
       });
 
-      // Model the caller repairing the named setting before rerunning setup.
       const repaired = registration(scenario.repaired);
       await writeFile(config, repaired);
       const configured = await run([
@@ -844,7 +840,6 @@ ${lookup}`;
     expect(await readFile(cordis, "utf8")).toBe(unresolvedLocator);
     expect(await recoveryFiles()).toEqual(backups);
 
-    // With no explicit IDA file or config root, the saved lookup needs the home setting.
     const unknown = registration();
     await writeFile(cordis, unknown);
     const blocked = await run(["doctor"]);
@@ -1020,7 +1015,6 @@ cliTest(
       .parse(registration);
     expect(launcher.env).not.toHaveProperty("REA_IDA_MCP_CONFIG");
 
-    // Doctor can derive the new budget from the registered locator alone.
     const replacement = join(home, "replacement-ida.json");
     await saveIdaSetting(replacement, 1_200_000);
     const doctor = await run(["doctor"], undefined);
@@ -1039,8 +1033,6 @@ cliTest(
       },
     });
 
-    // An inherited override governs the budget, even if the shadowed
-    // registration is valid with a different budget or cannot be parsed.
     const inherited = join(home, "inherited-ida.json");
     await writeIdaRegistration(inherited, 1_800_000);
     const inheritedStatus = {
@@ -1064,7 +1056,6 @@ cliTest(
       .soft((await run(["doctor"], undefined, inherited)).json)
       .toMatchObject(inheritedStatus);
 
-    // MCP rereads the file even when the client did not inherit setup's XDG.
     await writeFile(savedConfig, "{");
     const start = await processes.run(launcher.command, launcher.args, {
       cwd: home,
@@ -1156,10 +1147,6 @@ for (const [client, provider] of [
       expect(healthy.exitCode, healthy.stdout).toBe(0);
       expect(JSON.stringify(healthy.json)).not.toContain('"advisory"');
 
-      // Only the stored client's provider path identifies this changed budget;
-      // the doctor/setup process has no IDA configuration in its environment.
-      // A longer budget makes the registered deadline too short: doctor reports
-      // it stale and setup raises it.
       await writeRegistration(2_400_001);
       const doctor = await run(["doctor", "--client", client, "--json"]);
       expect(doctor.exitCode, doctor.stdout).toBe(1);

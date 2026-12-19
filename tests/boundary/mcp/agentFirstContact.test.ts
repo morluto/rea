@@ -1,4 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { fc } from "@fast-check/vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -8,7 +9,16 @@ import type { ToolContract } from "../../../src/contracts/toolContractTypes.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import {
+  analysisViewCaptureEvidence,
+  analysisViewNativeEvidence,
+} from "../../fixtures/analysisView.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -17,20 +27,7 @@ import {
   type ServedTool,
 } from "../../fixtures/servedToolCatalog.js";
 
-// What an agent's first, mistaken calls receive. Each served tool is called
-// with generated wrong arguments on a session with nothing open, and every
-// refusal must keep three promises:
-//   I1 every tool the refusal names as a next step is advertised, and a tool
-//      that needs an open target names open_binary, whatever the argument
-//      error;
-//   I2 arguments the served schema accepts never get schema remediation;
-//   I3 retryable:true means an identical replay may succeed, so a refusal
-//      that a deterministic replay repeats unchanged must not claim it.
-
 type JsonRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 type MistakeKind =
   | "unknown_path_key"
@@ -38,7 +35,8 @@ type MistakeKind =
   | "nothing_open"
   | "missing_file"
   | "unknown_id"
-  | "stale_revision";
+  | "stale_revision"
+  | "unusable_selection";
 
 interface WrongCall {
   readonly tool: string;
@@ -46,12 +44,6 @@ interface WrongCall {
   readonly args: JsonRecord;
 }
 
-/**
- * The promise a finding breaks, one code per check so a known failure of one
- * check never admits another check's failure for the same call: I1 is
- * `unadvertised_next_tool` and `omits_open_binary`, I2 `schema_remediation`
- * and I3 `replay_repeats`.
- */
 type Check =
   | "unadvertised_next_tool"
   | "omits_open_binary"
@@ -75,7 +67,6 @@ const contracts: ReadonlyMap<string, ToolContract> = new Map(
 const requiresTarget = (tool: string): boolean =>
   contracts.get(tool)?.availability === "active-target";
 
-/** Effects that could reach past REA's own state when a call is admitted. */
 const reachesOutside = (tool: string): boolean => {
   const effects = contracts.get(tool)?.effects;
   if (effects === undefined) return true;
@@ -111,7 +102,6 @@ interface Values {
   readonly unknownKey: string;
 }
 
-/** Keys an agent guesses for its target file. */
 const GUESSED_KEYS = ["path", "file", "binary_path", "target"] as const;
 
 const DEFAULT_VALUES: Values = {
@@ -119,13 +109,6 @@ const DEFAULT_VALUES: Values = {
   unknownKey: "path",
 };
 
-/**
- * The wrong calls an agent makes first, from each tool's first example.
- * Calls that schema validation or the open-target check refuses are made
- * for every tool. Calls that the served schema admits run only for tools
- * whose declared effects stay inside REA, so the sweep never launches,
- * writes, changes a device or reaches the network.
- */
 const wrongCallsFor = (tool: ServedTool, values: Values): WrongCall[] => {
   const contract = contracts.get(tool.name);
   const example = contract?.examples[0]?.input;
@@ -136,7 +119,6 @@ const wrongCallsFor = (tool: ServedTool, values: Values): WrongCall[] => {
   const calls: WrongCall[] = [];
   const add = (kind: MistakeKind, args: JsonRecord) =>
     calls.push({ tool: tool.name, kind, args });
-  // The guessed key, or the next guess when the tool serves that name.
   const unknownKey = [values.unknownKey, ...GUESSED_KEYS].find(
     (key) => !(key in properties),
   );
@@ -147,7 +129,6 @@ const wrongCallsFor = (tool: ServedTool, values: Values): WrongCall[] => {
     add("omitted_required", rest);
   }
   if (requiresTarget(tool.name)) {
-    // An optional path names its own target; without it the open one is used.
     const pathless = Object.fromEntries(
       Object.entries(base).filter(
         ([field, value]) =>
@@ -172,13 +153,6 @@ type Refusal = ReturnType<typeof parseMcpToolError>["error"];
 const SCHEMA_REMEDIATION =
   /advertised input schema|Read the declared input schema/iu;
 
-/**
- * Tool names a refusal offers as next steps. The structured
- * `recovery.operation` is the producer's next-tool fact and is kept whatever
- * it names, so a misspelled or removed tool fails I1. Prose is free text in
- * which field names, codes and tool names share one spelling, so only a
- * contract's tool name is read from it as a next step.
- */
 const namedTools = (refusal: Refusal): readonly string[] => {
   const named = new Set<string>();
   for (const [token] of refusal.remediation.action.matchAll(
@@ -215,7 +189,6 @@ beforeAll(async () => {
   });
   const server = createServer(
     { kind: "session", session },
-    // The settings the served catalog was listed with.
     { environment: defaultMcpEnvironment(), logger: silentLogger },
   );
   client = new Client(
@@ -239,10 +212,6 @@ afterAll(async () => {
 const call = async (tool: string, args: JsonRecord): Promise<CallToolResult> =>
   (await client.callTool({ name: tool, arguments: args })) as CallToolResult;
 
-/**
- * Check one call's refusal and, for I3, its identical replay. Returns
- * undefined when the call succeeded, so a sweep can count what it checked.
- */
 const judge = async (
   wrong: WrongCall,
 ): Promise<
@@ -291,80 +260,12 @@ const judge = async (
   return { error, findings };
 };
 
-/**
- * Refusals known to break a promise, grouped by root cause and keyed
- * `check tool kind`. Fixing a cause removes its entries: an entry that no
- * longer matches a finding fails the sweep, and a new finding fails it too.
- */
 interface KnownFailure {
   readonly reason: string;
   readonly findings: readonly string[];
 }
 
-/** `check tool kind` entries for each tool listed. */
-const entries = (
-  check: Check,
-  kind: MistakeKind,
-  tools: readonly string[],
-): readonly string[] => tools.map((tool) => `${check} ${tool} ${kind}`);
-
-const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
-  schemaRemediationOnConformingInput: {
-    reason:
-      "#15312 (open: #15331): a missing file that the served schema accepts is presented as a schema mismatch with inspect_input_contract.",
-    findings: [
-      ...entries("schema_remediation", "missing_file", [
-        "inspect_api_contract",
-        "inspect_apk_signature",
-        "inspect_apple_ips",
-        "inspect_binary_hardening",
-        "inspect_byte_entropy",
-        "inspect_deb_package",
-        "inspect_devicetree",
-        "inspect_dwarf_units",
-        "inspect_electron_fuses",
-        "inspect_elf_debug_link",
-        "inspect_elf_dependencies",
-        "inspect_elf_notes",
-        "inspect_elf_unwind_ranges",
-        "inspect_erlang_beam",
-        "inspect_esp_nvs",
-        "inspect_evtx_archive",
-        "inspect_firmware_vector_table",
-        "inspect_go_binary",
-        "inspect_il2cpp_metadata",
-        "inspect_kernel_build_config",
-        "inspect_kernel_module",
-        "inspect_labview_artifact",
-        "inspect_macho_function_starts",
-        "inspect_maven_gradle_metadata",
-        "inspect_native_exports",
-        "inspect_native_initializers",
-        "inspect_ntfs_journal",
-        "inspect_nuget_nupkg",
-        "inspect_oci_image_layout",
-        "inspect_pe_certificates",
-        "inspect_pe_imports",
-        "inspect_pe_load_config",
-        "inspect_pe_overlay",
-        "inspect_pe_resources",
-        "inspect_pe_unwind_ranges",
-        "inspect_playwright_trace",
-        "inspect_python_pyc",
-        "inspect_rust_binary",
-        "inspect_uefi_nvram",
-        "inspect_v8_code_cache",
-        "inspect_vsix_package",
-        "inspect_windows_shortcut",
-      ]),
-    ],
-  },
-  retryableByCodeTable: {
-    reason:
-      "#15323: revision_conflict is retryable by code, but an unchanged update with a stale expected_revision fails the same way every time.",
-    findings: ["replay_repeats update_unknown stale_revision"],
-  },
-};
+const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {};
 
 const knownEntries = Object.values(KNOWN_FAILURES).flatMap(
   ({ findings }) => findings,
@@ -391,7 +292,6 @@ it("keeps recovery promises on every generated wrong first call", async () => {
     checked.set(wrong.kind, (checked.get(wrong.kind) ?? 0) + 1);
     findings.push(...judged.findings);
   }
-  // Each generated mistake reached refusals; an empty sweep proves nothing.
   for (const kind of SWEPT_KINDS)
     expect(checked.get(kind), kind).toBeGreaterThan(0);
   const keys = [...new Set(findings.map(findingKey))].sort();
@@ -410,36 +310,26 @@ it("keeps recovery promises on every generated wrong first call", async () => {
 });
 
 it("keeps recovery promises for generated mistaken values", async () => {
-  const tools = new Map(
-    served
-      .filter((tool) => wrongCallsFor(tool, DEFAULT_VALUES).length > 0)
-      .map((tool) => [tool.name, tool]),
-  );
   const segment = fc.stringMatching(/^[a-z][a-z0-9_.-]{0,11}$/u);
-  const values = fc.record({
-    missingFile: fc
-      .array(segment, { minLength: 1, maxLength: 4 })
-      .map((parts) => `/rea-first-contact-missing/${parts.join("/")}`),
-    unknownKey: fc.constantFrom(...GUESSED_KEYS),
-  });
-  await fc.assert(
-    fc.asyncProperty(
-      fc.constantFrom(...tools.keys()),
-      values,
-      fc.nat(),
-      async (name, generated, pick) => {
-        const tool = tools.get(name);
-        if (tool === undefined) throw new Error(`${name} is not served`);
-        const calls = wrongCallsFor(tool, generated);
-        const wrong = calls[pick % calls.length];
-        if (wrong === undefined) return true;
-        // A generated key or path is another spelling of the same mistake,
-        // so the sweep's known failures cover it.
-        return ((await judge(wrong))?.findings ?? []).every(isKnown);
-      },
-    ),
-    { seed: 15_309, numRuns: 150, interruptAfterTimeLimit: 20_000 },
+  const generated = fc.sample(
+    fc.record({
+      missingFile: fc
+        .array(segment, { minLength: 1, maxLength: 4 })
+        .map((parts) => `/rea-first-contact-missing/${parts.join("/")}`),
+      unknownKey: fc.constantFrom(...GUESSED_KEYS),
+    }),
+    { seed: 15_309, numRuns: 2 },
   );
+  const calls = served.flatMap((tool) =>
+    generated.flatMap((values) => wrongCallsFor(tool, values)),
+  );
+  const broken = new Set<string>();
+  for (const wrong of calls) {
+    const findings = (await judge(wrong))?.findings ?? [];
+    for (const finding of findings.filter((each) => !isKnown(each)))
+      broken.add(findingKey(finding));
+  }
+  expect([...broken].sort()).toEqual([]);
 });
 
 it("reports a structured next step that names no served tool", () => {
@@ -471,9 +361,56 @@ it("marks a stale revision retryable only when a replay can succeed", async () =
   expect(judged?.error.code, JSON.stringify(judged?.error)).toBe(
     "revision_conflict",
   );
-  expect(judged?.findings.filter((finding) => !isKnown(finding))).toEqual([]);
-  // The known failure still holds; remove its entry once it is fixed.
-  expect(judged?.findings.map(findingKey)).toEqual(
-    knownEntries.filter((entry) => entry.endsWith(" stale_revision")),
-  );
+  expect(judged?.error.retryable).toBe(false);
+  expect(judged?.findings.map(findingKey)).toEqual([]);
+});
+
+it("names the next step when a schema-valid selection cannot be used", async () => {
+  const root = await createTestTempDirectory("rea-first-contact-selection-");
+  const text = join(root, "notes.txt");
+  await writeFile(text, "not a LabVIEW or Electron artifact");
+  const app = join(root, "Plain.app");
+  await mkdir(join(app, "Contents", "MacOS"), { recursive: true });
+  await writeFile(join(app, "Contents", "MacOS", "Plain"), "#!/bin/sh\n");
+  const bundle = join(root, "bundle.json");
+  const records = [analysisViewNativeEvidence(), analysisViewCaptureEvidence()];
+  await writeFile(bundle, JSON.stringify(createEvidenceBundle(records)));
+  const cases: readonly (readonly [string, JsonRecord, string, RegExp])[] = [
+    [
+      "update_analysis_settings",
+      {
+        ...contracts.get("update_analysis_settings")?.examples[0]?.input,
+        expected_revision: 99,
+      },
+      "invalid_request",
+      /^Call inspect_analysis_settings .* expected_revision 0\.$/u,
+    ],
+    [
+      "inspect_electron_fuses",
+      { path: app },
+      "invalid_request",
+      /^Select an Electron executable, an Electron \.app bundle/u,
+    ],
+    [
+      "inspect_analysis_view",
+      {
+        source: { kind: "evidence-file", path: bundle },
+        view: { kind: "summary" },
+      },
+      "invalid_request",
+      /^Retry with source\.evidence_id set to one of the listed records\.$/u,
+    ],
+    [
+      "inspect_labview_artifact",
+      { path: text },
+      "unsupported_target",
+      /^The selected target's labview form is outside what inspect_labview_artifact reads\./u,
+    ],
+  ];
+  for (const [tool, args, code, remediation] of cases) {
+    const judged = await judge({ tool, kind: "unusable_selection", args });
+    expect(judged?.error.code, tool).toBe(code);
+    expect(judged?.error.remediation.action, tool).toMatch(remediation);
+    expect(judged?.findings.map(findingKey), tool).toEqual([]);
+  }
 });

@@ -6,7 +6,13 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { inventoryArtifact } from "../../artifacts/inventory/ArtifactInventory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { artifactInventorySubject } from "../../domain/artifactInventoryEvidence.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  evidenceSubjectInput,
+  type Evidence,
+} from "../../domain/evidence.js";
+import { createArtifactInspection } from "../../domain/artifactInspection.js";
+import { collectArtifactInventorySourceEvidence } from "./ArtifactInventorySources.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
@@ -60,6 +66,55 @@ const build = async (root: string, files: readonly string[]) => {
   await mkdir(root, { recursive: true });
   for (const file of files) await writeFile(join(root, file), file);
 };
+
+it("uses known provenance before reading an inspection's embedded inventory", async () => {
+  const root = await createTestTempDirectory("rea-compare-provenance-");
+  await build(root, ["a.txt"]);
+  const inventory = await inventoryEvidence(root);
+  const inspection = createArtifactInspection(inventory);
+  const carrier = createEvidence(
+    evidenceSubjectInput(inventory.subject),
+    inventory.provider,
+    {
+      operation: "inspect_artifact",
+      parameters: {},
+      result: inspection,
+      evidenceLinks: inspection.evidence_links,
+    },
+  );
+  let reads = 0;
+  const observed = {
+    ...carrier,
+    get normalized_result() {
+      reads += 1;
+      return carrier.normalized_result;
+    },
+  };
+  const lookup = (id: string) =>
+    id === inventory.evidence_id ? inventory : undefined;
+  const expectedOrder = [inventory.evidence_id, carrier.evidence_id];
+  const fromLookup = collectArtifactInventorySourceEvidence([observed], lookup);
+  expect(fromLookup.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(fromLookup[0]).toBe(inventory);
+  const fromKnownRoots = collectArtifactInventorySourceEvidence(
+    [observed, inventory],
+    undefined,
+  );
+  expect(fromKnownRoots.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(reads).toBe(0);
+  const fromEmbedded = collectArtifactInventorySourceEvidence(
+    [observed],
+    undefined,
+  );
+  expect(fromEmbedded.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(reads).toBe(1);
+});
 
 it("collects a deep retained source chain in dependency order", async () => {
   const root = await createTestTempDirectory("rea-compare-depth-");
@@ -156,13 +211,10 @@ it("compares a partial directory's summary as partial instead of refusing it", a
     (id) => records.get(id),
   );
   if (!sources.ok) throw sources.error;
-  // The summary resolves to its exact partial parent.
   expect(sources.value.left.evidence_id).toBe(partial.evidence_id);
   const compared = compareArtifactEvidence(sources.value);
   if (!compared.ok) throw compared.error;
   expect(compared.value.comparison.status).toBe("unknown");
-  // Each side reports unknown traversal coverage, then carries its source
-  // Evidence's own limitations under its side label.
   const { left, right } = sources.value;
   expect(left.limitations.length).toBeGreaterThan(0);
   expect(right.limitations.length).toBeGreaterThan(0);
@@ -208,7 +260,6 @@ it("settles a structural-artifact claim from two complete directory inventories"
           },
         ],
       },
-      // Identical trees at two paths are one path-free observation.
       createEvidenceBundle([
         ...new Map(
           [left, right, compared.value.evidence].map((record) => [
@@ -219,14 +270,11 @@ it("settles a structural-artifact claim from two complete directory inventories"
       ]),
     );
   };
-  // A confirmed difference fails the claim instead of leaving it unknown.
   const failed = await verify(changed);
   expect(failed.status).toBe("fail");
   expect(JSON.stringify(failed)).not.toContain(
     "Structural source artifact identity is unavailable.",
   );
-  // Identical trees at two paths are one observation, so they cannot serve
-  // as independent original and reconstruction sources.
   expect((await verify(same)).status).toBe("unknown");
 });
 

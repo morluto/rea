@@ -1,4 +1,4 @@
-import { digestCanonicalValue } from "../canonicalDigest.js";
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { parseRecordedTransportUrl } from "../recordedTransportUrl.js";
 import { err, ok, type Result } from "../result.js";
@@ -19,15 +19,31 @@ import type { StaticObservedEndpointComparison } from "./staticObservedEndpointS
 type Endpoint = StaticObservedEndpointComparison["static_endpoints"][number];
 type Group = StaticObservedEndpointComparison["observed_groups"][number];
 type Match = StaticObservedEndpointComparison["matches"][number];
-const identity = (prefix: string, facts: unknown) =>
-  `${prefix}_${digestCanonicalValue(facts)}`;
 const routeKey = (origin: string, path: string, rules: string) =>
   JSON.stringify([origin, path, rules]);
 
-/** Interpret only method-bearing API spellings; fetch options and XHR methods stay unknown. */
+const KNOWN_HTTP_METHODS = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+
 const methodFor = (
   mechanism: unknown,
+  declaredMethod?: unknown,
 ): Pick<Endpoint, "method" | "method_basis"> => {
+  if (
+    typeof declaredMethod === "string" &&
+    KNOWN_HTTP_METHODS.has(declaredMethod.toUpperCase())
+  )
+    return {
+      method: declaredMethod.toUpperCase(),
+      method_basis: "api-definition",
+    };
   if (typeof mechanism !== "string")
     return { method: null, method_basis: "unknown" };
   if (/(?:^|[.:])EventSource$/u.test(mechanism))
@@ -42,7 +58,6 @@ const methodFor = (
     : { method: method.toUpperCase(), method_basis: "callee-spelling" };
 };
 
-/** Keep recorded spelling; targets requiring URL normalization stay unknown instead of acquiring a different identity. */
 const targetFor = (
   value: unknown,
   origin: string | undefined,
@@ -57,7 +72,6 @@ const targetFor = (
   if (value.startsWith("/") && !value.startsWith("//")) {
     const path = value.split(/[?#]/u, 1)[0]!;
     if (origin === undefined) return { ...unknown("origin-required"), path };
-    // Use the same recorded URL owner as HAR, rather than URL.pathname's normalization.
     const parsed = parseRecordedTransportUrl(`${origin}${path}`);
     if (
       parsed.path !== path ||
@@ -115,7 +129,6 @@ interface ObservedIndex {
 }
 type Node = JavaScriptApplicationGraph["nodes"][number];
 
-/** Each route owns its methods and ambiguity; a group is never guessed from display text. */
 const indexObservedGroups = (
   input: ComparisonInput,
 ): Result<ObservedIndex, AnalysisError> => {
@@ -134,7 +147,7 @@ const indexObservedGroups = (
     );
     if (!admitted.ok) return admitted;
     const row: Group = {
-      group_id: identity("observed_endpoint", [
+      group_id: prefixedCanonicalId("observed_endpoint", [
         input.captureEvidenceId,
         source.method,
         source.origin,
@@ -179,20 +192,26 @@ const readStaticEndpoint = (
   if (!admitted.ok) return admitted;
   const candidate = properties.interpretation === "candidate";
   const partial = properties.resolution === "partial";
+  const inferredSdk =
+    typeof properties.sdk_profile === "string" &&
+    observation.evidence.state === "inferred";
   let reason: Endpoint["reason"] = null;
   if (candidate) reason = "candidate-endpoint";
-  else if (observation.evidence.state !== "observed")
+  else if (observation.evidence.state !== "observed" && !inferredSdk)
     reason = "unconfirmed-static-observation";
   else if (partial) reason = "partial-target";
   return ok({
-    endpoint_id: identity("static_endpoint", [
+    endpoint_id: prefixedCanonicalId("static_endpoint", [
       input.applicationEvidenceId,
       node.node_id,
       observation.observation_id,
     ]),
     node_id: node.node_id,
     observation_id: observation.observation_id,
-    ...methodFor(reason === null ? properties.mechanism : undefined),
+    ...methodFor(
+      reason === null ? properties.mechanism : undefined,
+      reason === null ? properties.method : undefined,
+    ),
     ...(reason !== null
       ? {
           origin: null,
@@ -254,7 +273,7 @@ const matchEndpoint = (
         ? ("exact" as const)
         : ("template-compatible" as const);
     return ok({
-      match_id: identity("endpoint_match", [
+      match_id: prefixedCanonicalId("endpoint_match", [
         endpoint.endpoint_id,
         selected.row.group_id,
         basis,
@@ -316,7 +335,6 @@ const summarize = (
   return summary;
 };
 
-/** Join admitted observations in indexed work; retain one concrete witness per pairing. */
 export const compareStaticObservedEndpoints = (
   input: ComparisonInput,
 ): Result<

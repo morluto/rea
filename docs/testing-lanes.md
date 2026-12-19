@@ -13,7 +13,9 @@ protocol, and checks that the target survives debugger close and writes to the
 selected TTY. The suite is included in the reverse-tools Vitest and mutation
 typecheck selections; its real-provider assertions skip when Rizin 0.7.4 is
 unavailable. Run the focused command above on a host with that provider for the
-explicit real-provider verification gate.
+explicit real-provider verification gate. With `REA_REQUIRE_RIZIN=0.7.4`, the
+suite fails instead of skipping when the host is not Linux or the Rizin on
+`PATH` is missing or is not 0.7.4.
 
 The decoder and map inputs of `execute_rizin_command` have their own
 real-provider gate. Run
@@ -25,10 +27,42 @@ decodes. It also reads bytes below the base address, at it, at the end of the
 image and past it, and checks a call with only `base_address`. Two of the images are ones that Rizin's AVR and
 BIOS loaders claim without `-n`. It also selects an arch that no host uses by
 default, an arch plugin that Rizin does not have, and a bits value that the
-arch lacks. The test names the Rizin version it ran. It skips when no Rizin is
-on `PATH`; to check another build, put its directory first on `PATH`. It has
-passed with Rizin 0.9.1 (Homebrew, macOS arm64) and Rizin 0.7.4 (official static
-build, Linux x86_64).
+arch lacks. It checks that REA rejects a width that no plugin declares, such
+as 17, which Rizin would apply, and that Rizin applies the declared ARM widths
+as given. The test names the Rizin version it ran. It skips when no Rizin is
+on `PATH`; to check another build, put its directory first on `PATH`. Set
+`REA_REQUIRE_RIZIN` to a version, such as `0.9.1`, to make a missing Rizin, or a
+Rizin on `PATH` that reports another version, fail the suite instead of
+skipping it. It has passed with Rizin 0.9.1 (Homebrew, macOS arm64) and Rizin
+0.7.4 (official static build, Linux x86_64).
+
+`.github/workflows/real-rizin.yml` runs both gates on `ubuntu-24.04`
+(x86_64). It runs on manual dispatch, and CI calls it when the change plan
+selects the `rizin_provider` scope in `scripts/ci/scopes.mjs`: `src/rizin/**`,
+the Rizin contracts and CLI command, the workflow, these tests and every file
+they import directly, and `ownedDebuggerSession.ts`, which their helpers
+import. `tests/boundary/filesystem/ciChangeScope.test.ts` reads the gates that
+the workflow runs and fails when one of their imports does not select the
+scope. Its matrix installs the official static
+Linux x86_64 release of each version the docs make claims about, and sets
+`REA_REQUIRE_RIZIN` to that version. The decoder and map input gate runs on
+both legs; the inferior TTY gate runs on the 0.7.4 leg only. The job summary
+records the Rizin binary, its version banner and the archive hash. Each leg
+downloads its archive (more than 100 MB) on every run.
+
+| Rizin | Asset (format: `tar.xz`)            | Size (bytes) | Pinned SHA-256 source                          | Checked    |
+| ----- | ----------------------------------- | ------------ | ---------------------------------------------- | ---------- |
+| 0.9.1 | `rizin-v0.9.1-static-x86_64.tar.xz` | 137,626,404  | GitHub release asset digest                    | 2026-11-11 |
+| 0.7.4 | `rizin-v0.7.4-static-x86_64.tar.xz` | 109,416,864  | Contributor download (the asset has no digest) | 2026-11-11 |
+
+The assets come from
+`https://github.com/rizinorg/rizin/releases/download/v<version>/`. Rizin
+publishes no signature or checksum file for them, so the pinned hash shows only
+that the archive has not changed since it was checked; it does not prove that
+Rizin built it. The lane checks the hash before it extracts the archive. To add
+or update a version, record the asset size and GitHub digest from
+`gh api repos/rizinorg/rizin/releases/tags/v<version>`. If the asset has no
+digest, download it once, hash it, and record that here.
 
 Each real-toolchain command must require only the host tools needed to prove
 its stated claim. Use a host-native fixture for host/provider acceptance, and
@@ -38,20 +72,33 @@ missing command, target, and lane in any failure message. A lane must not imply
 that a host or target is covered when it was skipped.
 
 Ghidra lanes use the [supported Ghidra and JDK installation](getting-started/installation.md#ghidra).
+A lane that runs `analyzeHeadless` itself gives it a private home and Ghidra
+settings folder inside the lane's workspace, so the run leaves the analysis
+user's Ghidra settings unchanged.
 
 | Ghidra lane                                | Supported runner/target                                                                                                                                     | Additional local tools                                                |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `npm run verify:ghidra`                    | Linux x64/arm64 ELF or macOS x64/arm64 Mach-O                                                                                                               | Host C compiler, supported Ghidra and JDK                             |
 | `npm run verify:ghidra:project-coverage`   | POSIX host; selected-project call coverage, real MCP, retained Evidence and an unexecuted host fixture                                                      | Host C compiler, supported Ghidra and JDK                             |
-| `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names                                             | supported Ghidra and JDK                                              |
+| `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names, analyzer sub-option readback and refusal   | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:swift`              | macOS x64/arm64 Mach-O                                                                                                                                      | Host Swift compiler, supported Ghidra and JDK                         |
+| `npm run verify:ghidra:universal`          | macOS x64/arm64; source-owned universal Mach-O; container Evidence identity and universal-file offsets through CLI and MCP                                  | Clang with both macOS architectures, supported Ghidra and JDK         |
 | `npm run verify:ghidra:riscv`              | Linux/macOS x64/arm64 host; source-owned RV32/RV64 double-float and RV32 ilp32 and ilp32f ELF through CLI and MCP                                           | RISC-V Clang, LLD, LLVM readelf and objdump, supported Ghidra and JDK |
+| `npm run verify:ghidra:thunk-calls`        | Linux ELF `-fPIC` shared library; callers and callees through PLT thunks via MCP and the CLI                                                                | C compiler, supported Ghidra and JDK                                  |
+| `npm run verify:ghidra:xtensa`             | Linux/macOS host; source-owned windowed and call0 Xtensa ELF from annotated bytes; optional C fixtures                                                      | GNU or LLVM readelf, supported Ghidra and JDK; optional Espressif GCC |
 | `npm run verify:ghidra:switch`             | Linux x64 ELF; GCC/Clang `-O2` and stripped switch fixtures; does not cover the Clang `-O0` non-zero-base defect                                            | GCC, Clang, GNU nm/objdump/strip, supported Ghidra and JDK            |
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
 | `npm run verify:ghidra:windows`            | Controlled Windows x64 with native x86-64 PE; `-- --x86` selects native x86 PE                                                                              | supported Ghidra and JDK, and the matching native artifact            |
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
+
+The Xtensa lane writes its windowed and call0 base fixtures from annotated
+instruction bytes, so it needs no Xtensa compiler. It also opens copies with
+changed `.xtensa.info` declarations: copies that declare absolute literals or
+unrecognized values, or have no section, are refused. `REA_XTENSA_CC` adds C
+fixtures built with Espressif's GCC, one of them with `-mabi=call0`, and
+`REA_XTENSA_LX106_CC` adds a call0 fixture built with an ESP8266 compiler.
 
 The optional Swift lane compiles a source-owned fixture and checks modern and
 provider-demangled procedure names through real stdio MCP, with and without the
@@ -212,13 +259,22 @@ See [Android analysis](guides/android/android-analysis.md) for boundaries and re
 
 The **Real Android metadata bridge** workflow compiles the Java bridge and runs
 its metadata regressions against the same checksum-pinned engine and public APK.
-It runs on branch pushes affecting its bridge, fixture or engine inputs, and can
-also be dispatched manually or called by another workflow. It uses the runner's
-JDK with two active processors and a 512 MiB heap; it needs no npm dependency
-installation. This lane checks exact raw/display class selectors, raw member names and field
-DEX types used by mapping lookups, and the existing cold-metadata regressions. It does not establish CLI/MCP parity or application
-execution behavior. The broader `verify:android` lane checks CLI/MCP parity;
-neither lane runs the APK.
+CI selects it for changes to the bridge, fixtures, engine pin or workflow.
+It can also be dispatched manually. The matrix checks the architecture of Node
+and JDK 21 on Linux x64 and arm64, macOS arm64, Windows Server x64 and
+Windows 11 arm64. Each job uses two active processors and a 512 MiB heap
+without installing npm dependencies. A passing Windows arm64 bridge test
+covers the Java bridge alone. REA's Windows process controls still require x64.
+The tests check raw and displayed class selectors, raw member names, field
+DEX types used by mapping lookups and metadata before code generation.
+Use `verify:android` for CLI/MCP parity. Both lanes read the APK as data.
+
+For a native arm64 check, manually run **Real Android metadata bridge** with
+`verify_arm` selected. On Linux and macOS this builds REA and runs
+`npm run verify:android` with the same JDK and verified fixtures. Windows 11
+arm64 runs the built-in APK signature inspection tests through the CLI and
+MCP. Those tests exercise a portable reader without starting a JADX process.
+The optional checks install locked npm dependencies on the arm64 runners.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
@@ -419,8 +475,11 @@ at the same upstream commit, using `tests/conformance/ida/inventory.c` built
 with `clang -O0 -arch arm64` and the procedure `_rea_fixture_add` (Mach-O C
 symbols carry a leading underscore). Before the headless session waited out
 the transient `busy` health a worker can report right after opening, that lane
-failed intermittently on that host. Linux headless, modern attached GUI tools,
-other engine versions and architectures remain unverified; see the
+failed intermittently on that host. The headless profile has also passed on
+Windows x64 with IDA Pro 9.5 at the same commit, using the fixture built as an
+x86-64 PE with llvm-mingw `clang -O0` and Windows `whoami.exe`. Linux
+headless, modern attached GUI tools, other engine versions and architectures
+remain unverified; see the
 [provider guide](providers/ida-provider.md).
 
 Native IDA MCP verification uses `"protocol": "native"` with an already-running native plugin and requires `--second-procedure other_function --second-marker unique_second_body_text` to exercise GUI function switching and a return to the first function. These options remain optional for other profiles. The literal marker must appear in the second function's pseudocode and be absent from the first. Native cloud/widget failures are reported without hidden retries.
@@ -683,8 +742,9 @@ lanes. Classification compares the PR head with its merge base, so later
 base-branch changes do not expand that scope. Static and portable-test aggregate jobs
 remain present and fail if classification fails.
 
-Pull requests with code changes run only the portable tests the change
-affects; main pushes, scheduled and manual runs, release qualification and
+Fast PRs with code changes run affected portable tests or the complete suite.
+Default pushes to `main` warm caches without running portable tests. Scheduled
+sweeps that need fresh results, manual runs, release qualification and
 `ci:full` run the complete suite. See
 [pull-request test selection](development/testing.md#pull-request-test-selection)
 for the selection rules, fallbacks and gate.
@@ -740,7 +800,11 @@ Shared process/contract/CLI boundaries, dependencies, other packaging inputs,
 unknown paths, and changes to the planner select the fast Linux x64 baseline:
 portable code checks and the installed-package runtime lane, without provider
 lanes or the multi-host package matrix. A shared file with exactly one owner
-still selects that owner. Full qualification still selects every lane.
+still selects that owner. Native process changes also select the hosts they
+affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows launch and authority
+helpers select the package matrix and curated Windows job. Changes to host
+identity, shared command launch or process ownership select both. Full
+qualification still selects every lane.
 CI timing collection, timing history, and test-report helper edits retain static
 checks and the complete portable suite without selecting unrelated host/provider
 lanes. Classification, qualification, gate, release receipt, and unknown CI
@@ -767,16 +831,17 @@ the PR; scheduled full qualification reports it after merge. Ownership globs do
 not follow imports. Use the `ci:full` label when a change may have native-host
 or provider effects outside its owners.
 
-Ordinary main pushes use the same owner scopes as PRs. Their diff starts at a
-successful ancestor push run of this CI workflow, rather than the preceding
-push: changes from failed or cancelled intermediate runs remain in scope.
-Missing, untrusted, or non-ancestor history selects the fast Linux x64
-baseline: portable checks and the Linux runtime lane. The lookup is
-bounded to the last 100 successful push runs; lookup failures broaden selection.
-Pull requests run their selected tests, or the complete suite when selection
-falls back; main pushes run the source group and every fast built shard, without coverage
-instrumentation in this fast tier. Ordinary PR matrices cancel remaining
-shards after the first failure. Main,
+Pushes to `main` default to the `warm` tier, which runs static checks, the
+build and advertised-schema verification to refresh shared caches. Set the
+repository variable `REA_CI_FULL_ON_PUSH=true` to enable fast verification on
+each push. In that mode, CI selects lanes by comparing the head with a
+successful ancestor from a scheduled CI run. It searches up to the last
+100 successful scheduled runs. Without a verified ancestor, push verification
+falls back to portable checks and the Linux runtime lane. When portable tests
+are selected on a fast push, the source group and all ten built shards run
+without coverage.
+
+Ordinary PR matrices cancel remaining shards after the first failure. Main,
 `ci:full`, scheduled, manual, and release qualification retain every shard's
 results after a failure. Available failed-shard reports remain diagnostic only:
 failed, cancelled, skipped, or missing selected shards cannot pass the gate or
@@ -794,18 +859,18 @@ Scheduled full qualification is admitted every six hours at minute 23 (03:23,
 sweeps run on the intervening two-hour slots (01:23, 05:23, 07:23, 11:23,
 13:23, 17:23, 19:23, and 23:23 UTC), running the complete portable suite,
 publishing `test-timings-fast`, and running changed host/provider lanes since
-the last verified scheduled ancestor. Pushes to `main` default to the `warm`
-tier (running `static`, `build`, advertised-schema verification, and refreshing
-shared caches without replaying the 12-shard portable suite); setting
-`REA_CI_FULL_ON_PUSH=true` restores per-push fast verification. Other scheduled
-runs can reuse a successful receipt for the exact source SHA
+the last verified scheduled ancestor. Other scheduled runs can reuse a
+successful receipt for the exact source SHA
 from the same repository's trusted CI workflow on its default branch (full
 qualification requires `ci-full-qualification-v1`; fast sweeps accept either
 `ci-full-qualification-v1` or `ci-fast-sweep-v1`). Both the
 receipt and original workflow run must be less than 24 hours old, so retrying an
-old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain proof runs full
-validation; API lookup failure also runs full. Lookups examine at most 100 named
-receipts and three candidate runs within a 20-second budget. Reused runs select
+old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain
+proof runs full validation. API lookup failure also runs full validation.
+The lookup reads up to 100 artifacts per page and verifies up to three matching
+candidate runs per receipt name within a shared 20-second deadline. Paging stops
+when a receipt is verified, the candidate limit is reached, or the listing ends
+with a short page or the reported total. Reused runs select
 no validation lanes, identify the original run, and produce no new receipt, so
 reuse cannot indefinitely extend proof freshness. They make no fresh provider
 observation. Manual dispatch, `ci:full`, and exact release qualification always
@@ -825,6 +890,12 @@ does not start those lanes on a fast PR. Each
 classification job records its selection and broad-fallback reasons in the run
 summary. Representative Git-diff cases live in
 `tests/boundary/filesystem/ciChangeScope.test.ts`.
+
+Fast built tests use Linux ARM64 for portable files and one Linux x64 shard for
+files with x64-only cases. Register these files in
+`LINUX_X64_BUILT_TEST_FILES` in `scripts/lib/test-projects.mjs` when adding or
+moving such cases. A selected plan with any registered file uses x64 for its
+shards. Full qualification uses x64 for the complete suite.
 
 `CI required` checks classification and every selected lane,
 rejecting failed, cancelled, or unexpectedly skipped work. It rejects missing or
@@ -914,8 +985,8 @@ renamed test, is weighted at the median recorded duration until a published
 artifact records it. Each file keeps its full duration on one worker. Extra
 workers overlap other files in the same sequence group, and `process-boundary`
 runs after that group. Every discovered file still belongs to exactly one shard;
-worker limits and project ordering remain unchanged. Fast qualification keeps
-twelve built shards without coverage. The merge job rejects successful reports
+worker limits and project ordering remain unchanged. Fast qualification runs
+the built shards without coverage. The merge job rejects successful reports
 with missing, unexpected, or duplicate portable files. Coverage instrumentation
 and aggregate thresholds remain enforced in full qualification.
 Missing or unusable history falls back to Vitest's default assignment. Only
@@ -948,18 +1019,19 @@ root lockfiles, and `.npmrc`. An exact-key miss restores the newest cache for
 that OS and architecture, so a lockfile change reuses unchanged tarballs while
 `npm ci` still verifies the lockfile. Only push, schedule, and manual events on
 the repository's default branch may save shared npm caches, and only from the
-opted-in writer for that host: Static checks for Linux x64, the package matrix
-for every other included host, and the Windows curated lane. Every other job
-restores without saving, so parallel jobs do not publish duplicate copies.
+opted-in writer for that host. Static checks saves Linux ARM64 downloads,
+Build package saves Linux x64 downloads, the package matrix saves macOS
+downloads, and the curated lane saves Windows downloads. Other jobs restore
+without saving.
 Pull requests restore only. Static snapshots are saved only after the static
 job's validation succeeds. Cache deletion is a
 separate workflow, because reusable qualification calls this workflow and
 cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
-is cancelled, that workflow runs on `ubuntu-latest` and deletes older
-`rea-static-v1`, `rea-static-deep-v1`, and `rea-portable-build-v2` entries for
-that runner's OS and architecture, plus older `knip-meta-v1` entries for that
-OS. It keeps two generations plus the key that run saved. A fast run that did
+is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
+`rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
+two generations plus the key that run saved. A fast run that did
 not publish a deep or Knip snapshot still leaves the two newest entries in
 those families. It
 deletes an npm download record only when another record has the same key, cache
@@ -1022,7 +1094,9 @@ status, and Android logcat on success or failure. The emulator is disposable.
 
 `npm run verify:pcap -- --pcap PATH` exercises caller-supplied tshark and
 capinfos against a saved capture. Linux verification uses Wireshark 4.6.6
-and captures containing DNS, TLS and HTTP traffic. Native Windows and macOS
+and captures containing DNS, TLS and HTTP traffic. Wireshark 5.0.0 was checked
+on Linux arm64 against 4.6.10 with the same capture: both verifiers passed and
+the summaries matched apart from the tool identity. Native Windows and macOS
 engine behavior remains unverified; process fixtures do not establish it.
 See [Packet capture analysis](guides/data/pcap-analysis.md) for contracts and budgets.
 
@@ -1101,8 +1175,11 @@ elf2image`, including `--secure-pad-v2`, `--ram-only-header` and
 `--pad-to-size`, signs one with RSA, ECDSA P-256 and P-384 keys, and compares
 REA's facts with `esptool image-info` and `espsecure signature-info-v2`. It
 compares extracted segments and signature blocks with the producer's bytes,
-and derives malformed images and ESP8266 v1 and v3 images. It checks each
-tool before building and warns when esptool is not the pinned v5.6.0.
+and derives malformed images. It builds ESP8266 v1 and v3 images, checks that
+REA refuses them without the chip, and compares their
+`--target-format esp8266-image` reads with `esptool image-info --chip
+esp8266`. It checks each tool before building and warns when esptool is not
+the pinned v5.6.0.
 `REA_XTENSA_ESP32_GCC` adds an ESP32 Xtensa build. See
 [ESP images](esp-image.md).
 

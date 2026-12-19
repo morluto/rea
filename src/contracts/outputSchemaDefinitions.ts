@@ -3,13 +3,12 @@ import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Schema = Record<string, unknown>;
 
-/** Keywords that change how a reference resolves inside the subschema that holds them. */
 const RESOLUTION_KEYWORDS = new Set([
   "$id",
   "$anchor",
@@ -21,31 +20,9 @@ const RESOLUTION_KEYWORDS = new Set([
 const DEFINITION_KEYWORDS = ["$defs", "definitions"] as const;
 type DefinitionKeyword = (typeof DEFINITION_KEYWORDS)[number];
 const ALTERNATIVE_KEYWORDS = new Set(["anyOf", "oneOf"]);
-// Up to this serialized size an alternative stays inline: a reference and a
-// definition entry add about 45 bytes, and validators compile a small
-// alternative into little code. Measured on inspect_analysis_view, larger
-// alternatives as definitions cut the SDK validator's compile peak from about
-// 500 to 185 MiB while the schema shrank.
 export const INLINE_ALTERNATIVE_BYTES = 1024;
-// A definition name that is its own JSON Pointer token and URI fragment.
 const PLAIN_DEFINITION_NAME = /^[A-Za-z0-9_.-]+$/u;
 
-/**
- * Lay out a projected output schema so that clients' validators compile it
- * in bounded pieces. Validators such as Ajv compile each definition into its
- * own function, but a union with inline alternatives compiles into one
- * function that holds every alternative. For inspect_analysis_view that one
- * function covered every view result, and the MCP SDK's default validator
- * spent seconds and about 500 MiB compiling it.
- *
- * Each large union alternative becomes a definition of its own. Definitions
- * that are identical after this are merged, which also removes the copies
- * that Zod emits for equal schemas built separately.
- *
- * Moving a subschema keeps its meaning only when every reference resolves
- * against the root's definitions by a plain name and nothing re-scopes
- * resolution, so any other schema is returned unchanged.
- */
 export const shareOutputDefinitions = (root: Schema): Schema => {
   const keyword = definitionKeyword(root);
   if (keyword === undefined) return root;
@@ -166,61 +143,31 @@ const exceedsJsonLengthStep = (
   return exceedsJsonObjectLength(value as Record<string, unknown>, limit, used);
 };
 
-/** Short-circuiting check equivalent to `JSON.stringify(value).length > limit`. */
 const exceedsJsonLength = (value: unknown, limit: number): boolean =>
   exceedsJsonLengthStep(value, limit, { total: 0 });
 
-const mapResolvesWithinDefinitions = (
-  value: Record<string, unknown>,
-  prefix: string,
-  names: ReadonlySet<string>,
+const everySchemaChild = (
+  node: Schema,
+  visit: (child: unknown) => boolean,
 ): boolean => {
-  for (const name in value) {
-    if (
-      Object.hasOwn(value, name) &&
-      !resolvesWithinDefinitions(value[name], prefix, names)
-    )
-      return false;
-  }
-  return true;
-};
-
-const arrayResolvesWithinDefinitions = (
-  items: readonly unknown[],
-  prefix: string,
-  names: ReadonlySet<string>,
-): boolean => {
-  for (let i = 0; i < items.length; i++) {
-    if (!resolvesWithinDefinitions(items[i], prefix, names)) return false;
-  }
-  return true;
-};
-
-const childrenResolveWithinDefinitions = (
-  schema: Record<string, unknown>,
-  prefix: string,
-  names: ReadonlySet<string>,
-): boolean => {
-  for (const key in schema) {
-    if (!Object.hasOwn(schema, key)) continue;
-    const value = schema[key];
+  for (const key in node) {
+    if (!Object.hasOwn(node, key)) continue;
+    const value = node[key];
     if (schemaMaps.has(key)) {
-      if (
-        isRecord(value) &&
-        !mapResolvesWithinDefinitions(value, prefix, names)
-      )
+      if (!isRecord(value)) continue;
+      for (const name in value) {
+        if (Object.hasOwn(value, name) && !visit(value[name])) return false;
+      }
+    } else {
+      const singleton = schemaChildren.has(key);
+      if (!singleton && !schemaArrays.has(key)) continue;
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+          if (!visit(value[i])) return false;
+        }
+      } else if (singleton && !visit(value)) {
         return false;
-    } else if (schemaArrays.has(key)) {
-      if (
-        Array.isArray(value) &&
-        !arrayResolvesWithinDefinitions(value, prefix, names)
-      )
-        return false;
-    } else if (schemaChildren.has(key)) {
-      const ok = Array.isArray(value)
-        ? arrayResolvesWithinDefinitions(value, prefix, names)
-        : resolvesWithinDefinitions(value, prefix, names);
-      if (!ok) return false;
+      }
     }
   }
   return true;
@@ -231,19 +178,22 @@ const resolvesWithinDefinitions = (
   prefix: string,
   names: ReadonlySet<string>,
 ): boolean => {
-  if (!isRecord(schema)) return true;
-  for (const keyword in schema) {
-    if (!Object.hasOwn(schema, keyword)) continue;
-    if (RESOLUTION_KEYWORDS.has(keyword)) return false;
-  }
-  if (Object.hasOwn(schema, "$ref")) {
-    const reference = schema.$ref;
-    if (typeof reference !== "string" || !reference.startsWith(prefix))
-      return false;
-    const name = reference.slice(prefix.length);
-    if (!PLAIN_DEFINITION_NAME.test(name) || !names.has(name)) return false;
-  }
-  return childrenResolveWithinDefinitions(schema, prefix, names);
+  const visit = (schema: unknown): boolean => {
+    if (!isRecord(schema)) return true;
+    for (const keyword in schema) {
+      if (!Object.hasOwn(schema, keyword)) continue;
+      if (RESOLUTION_KEYWORDS.has(keyword)) return false;
+    }
+    if (Object.hasOwn(schema, "$ref")) {
+      const reference = schema.$ref;
+      if (typeof reference !== "string" || !reference.startsWith(prefix))
+        return false;
+      const name = reference.slice(prefix.length);
+      if (!PLAIN_DEFINITION_NAME.test(name) || !names.has(name)) return false;
+    }
+    return everySchemaChild(schema, visit);
+  };
+  return visit(schema);
 };
 
 const hoistLargeAlternatives = (
@@ -277,7 +227,7 @@ const hoistLargeAlternatives = (
         )
           return rebuilt;
         const name = freshName();
-        setOwnSchemaProperty(hoisted, name, rebuilt);
+        setJsonProperty(hoisted, name, rebuilt);
         hasHoisted = true;
         return { $ref: `${prefix}${name}` };
       },
@@ -292,7 +242,7 @@ const hoistLargeAlternatives = (
     if (rebuilt !== body) {
       if (rebuiltDefinitions === undefined)
         rebuiltDefinitions = { ...definitions };
-      setOwnSchemaProperty(rebuiltDefinitions, name, rebuilt);
+      setJsonProperty(rebuiltDefinitions, name, rebuilt);
     }
   }
   const rebuiltRoot = visit(root, keyword) as Schema;
@@ -325,57 +275,30 @@ const collectDefinitionReferrers = (
   prefix: string,
   referrers: Map<string, Set<string>>,
 ): void => {
-  if (!isRecord(node)) return;
-  if (Object.hasOwn(node, "$ref")) {
-    const reference = node.$ref;
-    if (typeof reference === "string" && reference.startsWith(prefix))
-      addReferrer(referrers, reference.slice(prefix.length), caller);
-  }
-  for (const key in node) {
-    if (!Object.hasOwn(node, key)) continue;
-    const value = node[key];
-    if (schemaMaps.has(key)) {
-      if (!isRecord(value)) continue;
-      for (const name in value) {
-        if (Object.hasOwn(value, name))
-          collectDefinitionReferrers(caller, value[name], prefix, referrers);
-      }
-    } else if (schemaArrays.has(key)) {
-      if (!Array.isArray(value)) continue;
-      for (let i = 0; i < value.length; i++)
-        collectDefinitionReferrers(caller, value[i], prefix, referrers);
-    } else if (schemaChildren.has(key)) {
-      if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++)
-          collectDefinitionReferrers(caller, value[i], prefix, referrers);
-      } else {
-        collectDefinitionReferrers(caller, value, prefix, referrers);
-      }
+  const visit = (node: unknown): boolean => {
+    if (!isRecord(node)) return true;
+    if (Object.hasOwn(node, "$ref")) {
+      const reference = node.$ref;
+      if (typeof reference === "string" && reference.startsWith(prefix))
+        addReferrer(referrers, reference.slice(prefix.length), caller);
     }
-  }
+    return everySchemaChild(node, visit);
+  };
+  visit(node);
 };
 
 const redirectWithAliases = (
   node: unknown,
   aliases: ReadonlyMap<string, string>,
   prefix: string,
-  options?: {
-    readonly ownKeyword?: DefinitionKeyword;
-    readonly onTarget?: (target: string) => void;
-  },
+  onTarget?: (target: string) => void,
+  ownKeyword?: DefinitionKeyword,
 ): unknown => {
   if (!isRecord(node)) return node;
-  const onTarget = options?.onTarget;
   const rebuilt = mapSchemaChildren(
     node,
-    (child) =>
-      redirectWithAliases(
-        child,
-        aliases,
-        prefix,
-        onTarget === undefined ? undefined : { onTarget },
-      ),
-    options?.ownKeyword,
+    (child) => redirectWithAliases(child, aliases, prefix, onTarget),
+    ownKeyword,
   );
   if (!Object.hasOwn(rebuilt, "$ref")) return rebuilt;
   const reference = rebuilt.$ref;
@@ -408,8 +331,6 @@ const seedMergeState = (definitions: Schema, prefix: string): MergeState => {
     if (!Object.hasOwn(definitions, name)) continue;
     order.set(name, index++);
     const body = definitions[name];
-    // Zod emits equal schemas with the same key order. A body that differs
-    // only in key order stays separate, which costs bytes, not meaning.
     const text = JSON.stringify(body);
     const first = firstByBody.get(text);
     if (first === undefined) {
@@ -451,7 +372,7 @@ const runMergeRound = (
       state.live.get(name),
       roundMerged,
       prefix,
-      { onTarget: (target) => addReferrer(state.referrers, target, name) },
+      (target) => addReferrer(state.referrers, target, name),
     );
     state.live.set(name, nextBody);
   }
@@ -461,28 +382,23 @@ const runMergeRound = (
     if (existing === undefined) {
       state.firstByBody.set(text, name);
       state.bodyText.set(name, text);
-    } else if (state.order.get(name)! < state.order.get(existing)!) {
-      state.firstByBody.set(text, name);
-      state.bodyText.set(name, text);
-      state.bodyText.delete(existing);
-      state.live.delete(existing);
-      nextMerged.set(existing, name);
-      state.finalAlias.set(existing, name);
-    } else {
-      state.bodyText.delete(name);
-      state.live.delete(name);
-      nextMerged.set(name, existing);
-      state.finalAlias.set(name, existing);
+      continue;
     }
+    const nameWins = state.order.get(name)! < state.order.get(existing)!;
+    const winner = nameWins ? name : existing;
+    const loser = nameWins ? existing : name;
+    if (nameWins) {
+      state.firstByBody.set(text, winner);
+      state.bodyText.set(winner, text);
+    }
+    state.bodyText.delete(loser);
+    state.live.delete(loser);
+    nextMerged.set(loser, winner);
+    state.finalAlias.set(loser, winner);
   }
   return nextMerged;
 };
 
-/**
- * Merge definitions with identical bodies into the first of them, repeating
- * until no two remain identical, because a merge can make the definitions
- * that reference the merged ones identical too.
- */
 const mergeIdenticalDefinitions = (
   root: Schema,
   keyword: DefinitionKeyword,
@@ -490,21 +406,24 @@ const mergeIdenticalDefinitions = (
 ): Schema => {
   const definitions = root[keyword] as Schema;
   const state = seedMergeState(definitions, prefix);
-  let roundMerged: Map<string, string> = new Map(state.finalAlias);
+  let roundMerged = state.finalAlias;
   while (roundMerged.size > 0)
     roundMerged = runMergeRound(state, roundMerged, prefix);
   if (state.finalAlias.size === 0) return root;
-  const resolvedAlias = new Map<string, string>();
   for (const [loser, initial] of state.finalAlias) {
     let target = initial;
     while (state.finalAlias.has(target)) target = state.finalAlias.get(target)!;
-    resolvedAlias.set(loser, target);
+    state.finalAlias.set(loser, target);
   }
   const mergedDefinitions: Schema = {};
   for (const [name, body] of state.live)
-    setOwnSchemaProperty(mergedDefinitions, name, body);
-  const redirectedRoot = redirectWithAliases(root, resolvedAlias, prefix, {
-    ownKeyword: keyword,
-  }) as Schema;
+    setJsonProperty(mergedDefinitions, name, body);
+  const redirectedRoot = redirectWithAliases(
+    root,
+    state.finalAlias,
+    prefix,
+    undefined,
+    keyword,
+  ) as Schema;
   return { ...redirectedRoot, [keyword]: mergedDefinitions };
 };

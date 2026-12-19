@@ -6,9 +6,12 @@ import {
   ArtifactFileCleanupFailure,
 } from "../resources/index.js";
 import {
+  DPKG_PROVIDES_FORMAT,
   PACKAGE_FILE_FIELDS,
   packageFileMismatch,
+  parseDependencyProviders,
   parseDpkgDebFields,
+  type PackageFileFields,
 } from "../domain/desktop/debianPackageFile.js";
 import type { DesktopPackage } from "../domain/desktop/desktopCapture.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -34,12 +37,40 @@ type PackageFileFacts = Pick<
   "package_file" | "package_file_reason"
 >;
 
-/**
- * The file's SHA-256, size and identity, streamed through one admitted
- * descriptor that must hold still while it is read, or why it could not be
- * read. A close that fails is thrown with the handle's cleanup owner, which
- * fails the capture, even when the capture was also cancelled.
- */
+const dependencyProviders = async (
+  fields: PackageFileFields,
+  runQuery: QueryRunner,
+  signal: AbortSignal | undefined,
+): Promise<
+  Pick<
+    NonNullable<DesktopPackage["package_file"]>,
+    "dependency_providers" | "dependency_providers_reason"
+  >
+> => {
+  const unknown = (why: string) => ({
+    dependency_providers_reason: `${why}, so a dependency the host had no package of is installed by its own name, which apt refuses when it is virtual`,
+  });
+  if (fields.depends.length === 0 && fields.pre_depends.length === 0)
+    return { dependency_providers: {} };
+  const outcome = await queryUtf8Text(
+    runQuery,
+    "dpkg-query",
+    ["-W", `-f=${DPKG_PROVIDES_FORMAT}`],
+    signal,
+  );
+  if (outcome.kind === "missing") return unknown("dpkg-query is not installed");
+  if (outcome.kind === "undecodable")
+    return unknown(
+      "dpkg-query returned invalid UTF-8 for the installed packages",
+    );
+  if (outcome.kind !== "read")
+    return unknown("dpkg-query could not list the installed packages");
+  const providers = parseDependencyProviders(outcome.text, fields);
+  return providers === undefined
+    ? unknown("dpkg-query listed installed packages REA could not read")
+    : { dependency_providers: providers };
+};
+
 const hashPackageFile = async (
   path: string,
   signal: AbortSignal | undefined,
@@ -71,12 +102,6 @@ const hashPackageFile = async (
   }
 };
 
-/**
- * The `.deb` file the caller says installed the application: its control
- * fields from `dpkg-deb --field`, then its SHA-256 and size, recorded only
- * when it holds the installed package's name, version and architecture;
- * otherwise why not. The file itself is never copied.
- */
 export const inspectPackageFile = async (
   path: string,
   installed: DesktopPackage,
@@ -100,7 +125,6 @@ export const inspectPackageFile = async (
       `${path} could not be checked, so it was not read as a file`,
     );
   if (!regularFile) return refused(`${path} is not a regular file`);
-  // dpkg-deb and the hash read the file apart; its identity must hold across both.
   const before = await stat(path).catch(() => undefined);
   if (before === undefined) return refused(`${path} could not be read`);
   const outcome = await queryUtf8Text(
@@ -138,6 +162,7 @@ export const inspectPackageFile = async (
       sha256: hashed.sha256,
       size: hashed.bytes,
       ...fields,
+      ...(await dependencyProviders(fields, runQuery, signal)),
     },
   };
 };

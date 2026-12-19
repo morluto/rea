@@ -1,13 +1,11 @@
 import { err, ok, type Result } from "../result.js";
 
-/** Relative module syntax differs from an arbitrary dot-prefixed filename. */
 export const isRelativeJavaScriptModuleSpecifier = (value: string): boolean =>
   value === "." ||
   value === ".." ||
   value.startsWith("./") ||
   value.startsWith("../");
 
-/** Node file-module URL paths decode once and reject encoded separators. */
 export const decodeJavaScriptModuleUrlPath = (
   value: string,
 ): Result<string, string> => {

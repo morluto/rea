@@ -3,11 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { sameGitHubRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 import { parseStaticTaskContext } from "./static-task-context.mjs";
 
 const execute = promisify(execFile);
-/** Job display name owns the artifact that contains that gate's diagnostics. */
 export const STATIC_EVIDENCE_ARTIFACTS = {
   "Static checks": "static-check-reports",
   "Deep static checks": "static-deep-check-reports",
@@ -19,8 +20,19 @@ const API_ROOT = "https://api.github.com/repos";
 const SHA = /^[0-9a-f]{40}$/iu;
 const TASK_HASH = /^[a-f0-9]{16}$/u;
 
-/** Compare parsed static diagnostics only after source, task, host, and ancestry proof. */
-export function classifyFailure({
+export function classifyFailure(input) {
+  return (
+    comparisonFailure(input) ?? classifyBlobs(input.diagnostics, input.blobs)
+  );
+}
+
+export async function classifyFailureWithBlobLookup(input, lookup) {
+  return (
+    comparisonFailure(input) ?? classifyBlobs(input.diagnostics, await lookup())
+  );
+}
+
+function comparisonFailure({
   repository,
   defaultBranch,
   run,
@@ -33,66 +45,59 @@ export function classifyFailure({
   mainContext,
   executionSourcesVerified,
   ancestry,
-  blobs,
 }) {
-  const failedGate = firstFailure([
-    () => [
+  const gates = {
+    run_or_job_not_a_completed_failure: () =>
       !isCompletedFailure(run) ||
-        job?.status !== "completed" ||
-        !isFailedConclusion(job?.conclusion),
-      "run_or_job_not_a_completed_failure",
-    ],
-    () => [
+      job?.status !== "completed" ||
+      !isFailedConclusion(job?.conclusion),
+    run_event_or_repository_identity_unverified: () =>
       !isEligiblePullRun(run, repository) ||
-        !isEligibleMainRun(mainRun, defaultBranch, repository),
-      "run_event_or_repository_identity_unverified",
-    ],
-    () => [
+      !isEligibleMainRun(mainRun, defaultBranch, repository),
+    failed_job_not_the_same_static_gate: () =>
       job?.name !== mainJob?.name ||
-        !Object.hasOwn(STATIC_EVIDENCE_ARTIFACTS, job?.name ?? ""),
-      "failed_job_not_the_same_static_gate",
-    ],
-    () => [
+      !Object.hasOwn(STATIC_EVIDENCE_ARTIFACTS, job?.name ?? ""),
+    structured_diagnostics_missing_or_invalid: () =>
       !Array.isArray(diagnostics) ||
-        diagnostics.length === 0 ||
-        !Array.isArray(mainDiagnostics),
-      "structured_diagnostics_missing_or_invalid",
-    ],
-    () => [
+      diagnostics.length === 0 ||
+      !Array.isArray(mainDiagnostics),
+    static_task_context_missing_or_invalid: () =>
       !validContext(context) || !validContext(mainContext),
-      "static_task_context_missing_or_invalid",
-    ],
-    () => [
+    checkout_sources_not_verified_against_api_commits: () =>
       executionSourcesVerified !== true,
-      "checkout_sources_not_verified_against_api_commits",
-    ],
-    () => [
+    task_or_toolchain_identity_differs: () =>
       !sameExecutionContext(context, mainContext),
-      "task_or_toolchain_identity_differs",
-    ],
-    () => [
+    main_head_not_proven_ancestor_of_tested_base: () =>
       ancestry?.status !== "ahead" && ancestry?.status !== "identical",
-      "main_head_not_proven_ancestor_of_tested_base",
-    ],
-    () => [
+    main_head_is_not_the_verified_merge_base: () =>
       ancestry?.mergeBaseSha !== mainRun?.head_sha,
-      "main_head_is_not_the_verified_merge_base",
-    ],
-    () => [
+    owning_task_hash_differs: () =>
       !sameTaskHashes(diagnostics, context, mainContext),
-      "owning_task_hash_differs",
-    ],
-  ]);
-  if (failedGate) return outcome("unknown", failedGate.reason);
+  };
+  for (const [reason, failed] of Object.entries(gates))
+    if (failed()) return outcome("unknown", reason);
   const keys = diagnostics.map(diagnosticKey);
-  const mainKeys = new Set(mainDiagnostics.map(diagnosticKey).filter(Boolean));
+  const remaining = new Map();
+  for (const item of mainDiagnostics) {
+    const key = diagnosticKey(item);
+    if (key !== null) remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   if (keys.some((key) => key === null))
     return outcome("unknown", "diagnostic_shape_not_supported");
-  if (!keys.every((key) => mainKeys.has(key)))
-    return outcome(
-      "unknown",
-      "main_run_does_not_contain_the_same_structured_diagnostic",
-    );
+  // Repeated messages can represent different source locations in the same file.
+  for (const key of keys) {
+    const count = remaining.get(key) ?? 0;
+    if (count === 0)
+      return outcome(
+        "unknown",
+        "main_run_does_not_contain_the_same_structured_diagnostic",
+      );
+    remaining.set(key, count - 1);
+  }
+  return null;
+}
+
+function classifyBlobs(diagnostics, blobs) {
   const blobStatus = blobIdentityStatus(diagnostics, blobs);
   if (blobStatus !== "identical")
     return outcome(
@@ -120,7 +125,7 @@ export function isFailedConclusion(value) {
 export function isEligibleMainRun(run, defaultBranch, repository) {
   return (
     isEligibleStaticRun(run) &&
-    run.repository.full_name === repository &&
+    sameGitHubRepository(run.repository.full_name, repository) &&
     run.head_branch === defaultBranch &&
     ["push", "schedule", "workflow_dispatch"].includes(run.event)
   );
@@ -128,15 +133,25 @@ export function isEligibleMainRun(run, defaultBranch, repository) {
 export function pullRequestBaseSha(run, repository) {
   if (
     run?.event !== "pull_request" ||
-    run.repository?.full_name !== repository ||
+    !sameGitHubRepository(run.repository?.full_name, repository) ||
     !Array.isArray(run.pull_requests) ||
     run.pull_requests.length !== 1
   )
     return null;
-  const base = run.pull_requests[0].base;
-  return base?.repo?.full_name === repository && SHA.test(base?.sha ?? "")
-    ? base.sha
-    : null;
+  const base = run.pull_requests[0]?.base;
+  const repo = base?.repo;
+  if (safeSha(base?.sha) === null) return null;
+  const named = repo?.full_name !== undefined;
+  if (named && !sameGitHubRepository(repo.full_name, repository)) return null;
+  if (!named || repo.id !== undefined) {
+    if (
+      !isGitHubId(repo?.id) ||
+      !isGitHubId(run.repository.id) ||
+      Number(repo.id) !== Number(run.repository.id)
+    )
+      return null;
+  }
+  return base.sha;
 }
 
 export function safeSha(value) {
@@ -176,7 +191,9 @@ export function selectStaticCheckArtifact(
   const [artifact] = matches;
   if (
     artifact.expired !== false ||
-    String(artifact.workflow_run?.id) !== String(run.id) ||
+    !isGitHubId(run?.id) ||
+    !isGitHubId(artifact.workflow_run?.id) ||
+    String(artifact.workflow_run.id) !== String(run.id) ||
     artifact.workflow_run?.head_sha !== run.head_sha
   )
     return null;
@@ -195,7 +212,6 @@ export function validRepoPath(value) {
   );
 }
 
-/** Download one named static report archive and parse only whitelisted JSON members. */
 export async function readStaticCheckArtifact({
   repository,
   artifactId,
@@ -236,7 +252,6 @@ export async function readStaticCheckArtifact({
   }
 }
 
-/** Accept only the three named producer outputs; no archive paths are written to disk. */
 export async function parseStaticArchive(archivePath) {
   const { stdout: listing } = await execute("unzip", ["-Z1", archivePath], {
     encoding: "utf8",
@@ -309,7 +324,6 @@ function normalizeDuplicates(report) {
     report.statistics.total.percentage < 0
   )
     throw new Error("jscpd report is malformed");
-  // The producer owns the checker outcome; do not copy or infer its threshold.
   const exitCode = report.reaCheck?.exitCode;
   if (exitCode === undefined || exitCode === 0) return [];
   if (!Number.isSafeInteger(exitCode) || exitCode < 0)
@@ -352,10 +366,9 @@ async function readLimitedBytes(response, limit) {
 }
 
 function positiveId(value) {
-  const id = Number(value);
-  if (!Number.isSafeInteger(id) || id < 1)
+  if (!isGitHubId(value))
     throw new Error("artifact ID must be a positive integer");
-  return String(id);
+  return String(value);
 }
 
 function diagnosticKey(item) {
@@ -424,7 +437,7 @@ function isEligibleStaticRun(run) {
     isRecord(run) &&
     run.status === "completed" &&
     isFailedConclusion(run.conclusion) &&
-    SHA.test(run.head_sha ?? "") &&
+    safeSha(run.head_sha) !== null &&
     typeof run.repository?.full_name === "string" &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );
@@ -434,13 +447,6 @@ function isCompletedFailure(run) {
 }
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function firstFailure(checks) {
-  for (const check of checks) {
-    const [failed, reason] = check();
-    if (failed) return { reason };
-  }
-  return null;
 }
 function outcome(classification, reason) {
   return { classification, reason };

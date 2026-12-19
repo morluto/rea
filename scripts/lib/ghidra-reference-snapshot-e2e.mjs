@@ -16,7 +16,6 @@ import { serializeAnalysisSnapshot } from "../../dist/domain/analysisSnapshot.js
 import { createLegacyGhidraSnapshot } from "./ghidra-legacy-snapshot-e2e.mjs";
 import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
-/** Reject a valid older snapshot whose instruction-only collector omitted a real edge. */
 export async function verifyLegacyGhidraReferenceSnapshot(
   client,
   { target, procedure, omittedEdge, entrypoint, env },
@@ -33,7 +32,6 @@ export async function verifyLegacyGhidraReferenceSnapshot(
       record.parameters.procedure === procedure,
   );
   assert.ok(observed);
-  // A snapshot from an earlier bridge: same profile, another producer digest.
   const { producer } = observed.analysis_profile.parameters;
   assert.match(
     producer?.sources_sha256 ?? "",
@@ -52,8 +50,6 @@ export async function verifyLegacyGhidraReferenceSnapshot(
   if (!parsed.ok) throw parsed.error;
   const nativeTarget = parsed.value;
   const result = structuredClone(observed.normalized_result);
-  // Reconstruct the observed pre-fix omission; all other data
-  // comes from the real provider and the file has a fully valid Evidence binding.
   result.incoming_references = result.incoming_references.filter(
     (edge) =>
       edge.source_address !== omittedEdge.source_address ||

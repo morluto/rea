@@ -2,7 +2,6 @@ import { z } from "zod";
 import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 import { relationshipCoverageSchema } from "../relationshipCoverage.js";
 
-/** One recorded traversal outcome; source levels and array positions retain identity. */
 export const nativeCallGraphNodeSchema = z.discriminatedUnion("status", [
   z.object({
     address: z.string(),
@@ -18,7 +17,6 @@ export const nativeCallGraphNodeSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Provider-independent result owned by the shared call-graph workflow. */
 export const nativeCallGraphSchema = z.strictObject({
   graph: z.record(z.string(), z.array(nativeCallGraphNodeSchema)),
   limitations: z.array(z.string()),

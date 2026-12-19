@@ -1,6 +1,5 @@
 import { vi } from "vitest";
 
-/** Environment variables that redirect where supported clients keep config. */
 const CLIENT_LOCATION_ENVIRONMENT = [
   "HOME",
   "USERPROFILE",
@@ -51,13 +50,14 @@ const CLIENT_LOCATION_ENVIRONMENT = [
   "QODER_CONFIG_DIR",
   "QWEN_HOME",
   "SAND_DATA_ROOT",
+  "VIBE_ENABLE_MCP",
+  "VIBE_HOME",
   "VSCODE_APPDATA",
   "VSCODE_CWD",
   "VSCODE_PORTABLE",
   "XDG_CONFIG_HOME",
 ] as const;
 
-/** Clear the developer's client locations so tests resolve only their temporary homes. */
 export const clearClientLocationEnvironment = (): void => {
   for (const name of CLIENT_LOCATION_ENVIRONMENT) vi.stubEnv(name, undefined);
 };

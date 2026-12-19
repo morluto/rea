@@ -73,9 +73,14 @@ propose `extract_artifact` followed by `inspect_devicetree` on the extracted
 
 - `dt_table_header` version other than `0` or `1` returns an unsupported-input
   refusal (`version`).
-- Files shorter than the 32-byte header, declared `header_size`, declared
-  `total_size`, or entry table return a truncated refusal before entry
-  admission limits are applied.
+- If the file contains only the three bytes `d7 b7 ab`, REA recognizes a
+  truncated DTBO image. `inspect-artifact --json` reports `unsupported_target`
+  with `details.failure_kind` set to `truncated` and `details.field` set to
+  `magic`. The 32 bytes in `details.required_bytes` cover the fixed header,
+  including the four-byte magic. Two matching bytes alone do not identify DTBO.
+- Once recognized, an image shorter than the fixed header, declared
+  `header_size`, declared `total_size`, or entry table returns a truncated
+  refusal before entry admission limits are applied.
 - `header_size` and `dt_entry_size` are bounded by intrinsic format invariants
   and declared `total_size` / file size; the reader reads only 32 bytes from
   `dt_table_header` and 32 decoded bytes per row.

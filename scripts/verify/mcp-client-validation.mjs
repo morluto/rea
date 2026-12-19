@@ -1,9 +1,10 @@
-import { tokenize } from "./source-tokens.mjs";
+import { stripTypeScriptTypes } from "node:module";
+import {
+  afterTypeArguments,
+  callOpenAfterTypeArguments,
+  tokenize,
+} from "./source-tokens.mjs";
 import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
-
-// CI runs the architecture guards before installing dependencies, so this
-// reads the call from scripts/verify/source-tokens.mjs tokens rather than a
-// parser package.
 
 // Skips files that never name Client. Comments between `new`, `Client` and
 // `(` are read from the tokens, so this test must not require them adjacent.
@@ -14,7 +15,6 @@ const OPENERS = new Map([
   ["{", "}"],
 ]);
 
-/** The text of a quoted string token, or undefined for a template. */
 const quotedText = (source, token) => {
   const quote = source[token.start];
   if (quote !== '"' && quote !== "'") return undefined;
@@ -27,32 +27,69 @@ const quotedText = (source, token) => {
   return undefined;
 };
 
-/** The property name a token spells when it is an object key position. */
 const keyName = (source, token) =>
   token.kind === "id" ? token.text : quotedText(source, token);
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
-/**
- * Read the SDK constructor's second argument. Its whole expression must
- * be an object literal naming its own jsonSchemaValidator option.
- */
+const endsArgument = (token) => isPunct(token, ",") || isPunct(token, ")");
+
+const optionsLiteralEndsArgument = (source, tokens, start) => {
+  let parens = 0;
+  let close = start;
+  for (; close < tokens.length; close += 1) {
+    const token = tokens[close];
+    if (isPunct(token, "(")) parens += 1;
+    if (!isPunct(token, ")")) continue;
+    if (parens === 0) break;
+    parens -= 1;
+  }
+  if (close === tokens.length) return false;
+  const text = source.slice(tokens[start].start, tokens[close].start + 1);
+  const prefix = "checkOptions(";
+  try {
+    const { tokens: shape } = tokenize(
+      stripTypeScriptTypes(prefix + text).slice(prefix.length),
+    );
+    let open = 0;
+    while (isPunct(shape[open], "(")) open += 1;
+    if (!isPunct(shape[open], "{")) return false;
+    let at = open + 1;
+    for (let depth = 1; at < shape.length && depth > 0; at += 1) {
+      if (shape[at]?.kind !== "punct") continue;
+      if (shape[at].text === "{") depth += 1;
+      else if (shape[at].text === "}") depth -= 1;
+    }
+    for (let wrapper = 0; wrapper < open; wrapper += 1, at += 1)
+      if (!isPunct(shape[at], ")")) return false;
+    return endsArgument(shape[at]);
+  } catch {
+    return false;
+  }
+};
+
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
+  let optionsStart = 0;
+  let optionsObject = 0;
   let argumentObject = false;
+  let objectDepth = 0;
   let named = false;
   for (let index = open; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (closers.length === 1 && isPunct(token, ",")) {
       if (inOptions) return false;
       inOptions = true;
+      optionsStart = index + 1;
+      optionsObject = optionsStart;
+      while (isPunct(tokens[optionsObject], "(")) optionsObject += 1;
       continue;
     }
     if (token.kind === "punct" && OPENERS.has(token.text)) {
-      if (closers.length === 1 && token.text === "{") {
-        const before = tokens[index - 1];
-        argumentObject = inOptions && isPunct(before, ",");
+      if (index === optionsObject && token.text === "{") {
+        argumentObject = true;
+        objectDepth = closers.length + 1;
         named = false;
       }
       closers.push(OPENERS.get(token.text));
@@ -62,16 +99,26 @@ const callNamesValidator = (source, tokens, open) => {
       closers.pop();
       if (closers.length === 0) return false;
       if (
-        closers.length === 1 &&
         token.text === "}" &&
         argumentObject &&
-        named &&
-        (isPunct(tokens[index + 1], ",") || isPunct(tokens[index + 1], ")"))
-      )
-        return true;
+        closers.length === objectDepth - 1
+      ) {
+        if (
+          named &&
+          ((closers.length === 1 && endsArgument(tokens[index + 1])) ||
+            optionsLiteralEndsArgument(source, tokens, optionsStart))
+        )
+          return true;
+        argumentObject = false;
+      }
       continue;
     }
-    if (closers.length !== 2 || closers[1] !== "}" || !argumentObject) continue;
+    if (
+      closers.length !== objectDepth ||
+      closers.at(-1) !== "}" ||
+      !argumentObject
+    )
+      continue;
     const before = tokens[index - 1];
     const after = tokens[index + 1];
     if (
@@ -84,26 +131,28 @@ const callNamesValidator = (source, tokens, open) => {
   return false;
 };
 
-/**
- * Number of `completeEvidenceClient(new Client(...))` calls in `content` whose own arguments do not
- * pass a `jsonSchemaValidator` property. The source is tokenized, so the
- * option is read from the second argument's own object literal. Comments,
- * client metadata and neighbouring calls cannot stand in for options.
- */
+const clientCallOpen = (tokens, start) => {
+  let identifier = start;
+  while (isPunct(tokens[identifier], "(")) identifier += 1;
+  if (tokens[identifier]?.kind !== "id" || tokens[identifier].text !== "Client")
+    return undefined;
+  let at = identifier + 1;
+  for (let opening = start; opening < identifier; opening += 1) {
+    at = afterTypeArguments(tokens, at);
+    if (!isPunct(tokens[at], ")")) return undefined;
+    at += 1;
+  }
+  return callOpenAfterTypeArguments(tokens, at);
+};
+
 export const countDefaultValidationClients = (content) => {
   if (!MENTIONS_CLIENT.test(content)) return 0;
   const { tokens } = tokenize(content);
   let count = 0;
   for (let index = 0; index + 2 < tokens.length; index += 1) {
-    if (
-      tokens[index].kind === "id" &&
-      tokens[index].text === "new" &&
-      tokens[index + 1].kind === "id" &&
-      tokens[index + 1].text === "Client" &&
-      tokens[index + 2].kind === "punct" &&
-      tokens[index + 2].text === "(" &&
-      !callNamesValidator(content, tokens, index + 2)
-    )
+    if (tokens[index].kind !== "id" || tokens[index].text !== "new") continue;
+    const open = clientCallOpen(tokens, index + 1);
+    if (open !== undefined && !callNamesValidator(content, tokens, open))
       count += 1;
   }
   return count;

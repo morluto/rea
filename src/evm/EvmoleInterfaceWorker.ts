@@ -25,7 +25,6 @@ const requestSchema = z.strictObject({
   encoding: z.enum(["raw", "hex"]),
   producer_limits: evmProducerLimitsSchema,
 });
-/** Maximum UTF-8 byte size of the REA-authored worker request JSON file. */
 const MAX_EVM_WORKER_REQUEST_BYTES = 64 * 1024;
 class UnsupportedContainer extends Error {}
 

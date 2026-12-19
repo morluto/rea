@@ -46,9 +46,6 @@ describe("childConditions", () => {
     const length = 4 * 1024 * 1024;
     const huge = element(`a b ${"x".repeat(length)}`);
 
-    // A selector names a member by at most 64 characters. Count the characters
-    // read one at a time, and refuse any whole-string rewrite of the long
-    // text, as collapsing all of it before measuring would do.
     const allowed = 1024;
     let read = 0;
     const string = String.prototype;

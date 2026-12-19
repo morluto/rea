@@ -9,6 +9,7 @@ import { evaluateCodexEvents } from "./CodexAgentEval.js";
 import {
   agentFixtureAnswerInstructions,
   agentFixtureClaims,
+  completedMessage as final,
 } from "./AgentEvaluationFixtures.js";
 import { inspectManagedArtifactBytes } from "../../../src/dotnet/ManagedArtifactInspector.js";
 import { inspectManagedMembersBytes } from "../../../src/dotnet/ManagedMemberInspector.js";
@@ -68,10 +69,6 @@ const delivered = (
     ...overrides,
   },
 });
-const final = (text: string) => ({
-  type: "item.completed",
-  item: { type: "agent_message", text },
-});
 const claimFor = (
   evidence: Evidence,
   overrides: Record<string, unknown> = {},
@@ -119,7 +116,6 @@ const claimFailures = (
   assess(events, answer([claimFor(evidence)]), rubric).factualAssessment
     .claims[0]?.failures;
 
-// Synthetic transcript cases exercise grading, not an SDK-built assembly oracle.
 const managedTranscript = () => {
   const bytes = buildManagedPeFixture({
     typeNamespace: "AgentEval",
@@ -450,7 +446,6 @@ describe("managed member grounding", () => {
   });
 });
 
-// Removing exact fixture comparison or accepted-source validation must break these regressions.
 describe("known-answer fixture grading", () => {
   it("passes closed claims against authenticated MCP Evidence with equivalent result aliases", () => {
     const evidence = createObservation();

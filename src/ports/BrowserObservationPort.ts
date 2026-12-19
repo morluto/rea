@@ -21,20 +21,12 @@ import type {
   WebMcpDiscovery,
 } from "../domain/webMcpDiscovery.js";
 import type {
-  BrowserCaptureComparison,
-  BrowserCaptureComparisonInput,
-} from "../domain/browserCaptureComparison.js";
-import type {
   CaptureWebScreenshotInput,
-  CompareWebScreenshotsInput,
   WebScreenshot,
-  WebScreenshotDiff,
 } from "../domain/webScreenshot.js";
 import type { ProviderIdentity, ExecutionOptions } from "./AnalysisProvider.js";
 
-/** Provider-neutral application boundary for passive browser observation. */
 export interface BrowserObservationPort {
-  /** Release provider-owned transports during command or server shutdown. */
   close?(): Promise<void>;
   identity(): ProviderIdentity;
   listTargets(
@@ -57,14 +49,8 @@ export interface BrowserObservationPort {
     input: DiscoverWebMcpToolsInput,
     options?: ExecutionOptions,
   ): Promise<Result<WebMcpDiscovery, AnalysisError>>;
-  compareCaptures(
-    input: BrowserCaptureComparisonInput,
-  ): Promise<Result<BrowserCaptureComparison, AnalysisError>>;
   captureScreenshot(
     input: CaptureWebScreenshotInput,
     options?: ExecutionOptions,
   ): Promise<Result<WebScreenshot, AnalysisError>>;
-  compareScreenshots(
-    input: CompareWebScreenshotsInput,
-  ): Promise<Result<WebScreenshotDiff, AnalysisError>>;
 }

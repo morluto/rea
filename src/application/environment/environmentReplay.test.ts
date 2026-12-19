@@ -39,7 +39,6 @@ const replay = (
   return result.value;
 };
 
-/** The fixture source with /api/users/2's response replaced by HAR base64 content the decoder retained. */
 const base64Source = async (bytes: Buffer): Promise<EnvironmentSource> => {
   const encoded = bytes.toString("base64");
   const capture = environmentManifestCaptureFixture([
@@ -452,7 +451,6 @@ describe("replayEnvironmentTool bodies", () => {
       body: binary.toString("base64"),
       replay: { body_encoding: "base64", body_recorded: true },
     });
-    // A leading byte-order mark is recorded content, not decoding noise.
     expect(
       replay(
         "get_users_by_id",
@@ -489,7 +487,6 @@ describe("replayEnvironmentTool bodies", () => {
         expected.toString(encoding === "base64" ? "base64" : "utf8"),
       );
     }
-    // Under the limit in recorded bytes, even though its base64 spelling is longer.
     const small = Buffer.alloc(200 * 1024, 0xff);
     expect(
       replay("get_users_by_id", { id: "2" }, await base64Source(small)),

@@ -27,7 +27,6 @@ const contextDeclaration = z.object({
   auxData: contextAuxDataSchema.optional(),
 });
 
-/** Active runtime admission retains its required positions and exact auxiliary declarations. */
 export const runtimeScriptParsedSchema = scriptDeclaration.extend({
   scriptId: z.string().min(1),
   executionContextId: integer,
@@ -45,10 +44,8 @@ export const runtimeContextSchema = z.object({
   context: contextDeclaration.extend({ id: integer }).passthrough(),
 });
 
-/** Narrow frame claims may be retained without borrowing unbounded auxiliary JSON. */
 export interface CdpContextFrameClaim {
   readonly state: "missing" | "invalid" | "observed";
-  /** Supplied string spelling, including an invalid empty claim, remains available. */
   readonly frameId: string | undefined;
 }
 export const cdpContextFrameClaim = (
@@ -66,7 +63,6 @@ export const cdpContextFrameClaim = (
   };
 };
 
-/** Numeric producer identity and the safe integer lookup spelling have distinct policies. */
 const contextIdentity = (reported: unknown) => {
   const id = numberValue(reported);
   return {
@@ -94,7 +90,6 @@ export const readCdpExecutionContextCreated = (params: unknown) => {
 export const readCdpExecutionContextDestroyed = (params: unknown) =>
   contextIdentity(recordValue(params)?.executionContextId);
 
-/** Partial passive observations do not impose the active runtime's required fields. */
 export const readCdpScriptParsed = (params: unknown) => {
   const value = recordValue(params);
   const identity = contextIdentity(value?.executionContextId);
@@ -122,7 +117,6 @@ export const readCdpScriptParsed = (params: unknown) => {
     sourceMapUrl: value?.sourceMapURL,
   };
 };
-/** Missing claims allow other producer evidence; malformed and conflicting claims never do. */
 export const selectCdpScriptFrame = (
   script: CdpContextFrameClaim,
   context: CdpContextFrameClaim | undefined,

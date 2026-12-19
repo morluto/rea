@@ -10,28 +10,22 @@ import {
 } from "./UpdateMaintenance.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Global npm installation that owns the running package and its entry point. */
 export interface NpmInstallation {
   readonly manager: "npm";
   readonly prefix: string;
   readonly packageRoot: string;
 }
 
-/** Bun global installation that owns the running package and its entry point. */
 export interface BunInstallation {
   readonly manager: "bun";
-  /** Bun's global project directory, which owns `node_modules/rea-agents`. */
   readonly globalDirectory: string;
   readonly packageRoot: string;
 }
 
-/** Global package-manager installation that owns the running package. */
 export type UpdateInstallation = NpmInstallation | BunInstallation;
 
-/** Output policy for the package manager subprocess. */
 export type UpdateOutput = "human" | "structured";
 
-/** Why release lookup failed before a version could be compared. */
 export type ReleaseLookupFailure =
   | { readonly kind: "unavailable"; readonly detail: string }
   | {
@@ -42,7 +36,6 @@ export type ReleaseLookupFailure =
   | { readonly kind: "unsupported-package-manager"; readonly detail: string }
   | { readonly kind: "invalid-metadata"; readonly detail: string };
 
-/** Effects used to update and verify one identified REA installation. */
 export interface UpdateHost {
   installation(): Promise<UpdateInstallation | undefined>;
   latestVersion(
@@ -65,7 +58,6 @@ export interface UpdateHost {
   close?(): Promise<string | undefined>;
 }
 
-/** Verified update outcome, separate from the unapplied integration plan. */
 export type UpdateResult = (
   | {
       readonly status: "current";
@@ -99,7 +91,6 @@ export type UpdateResult = (
     }
 ) & { readonly cleanupFailure?: string };
 
-/** Resolve the exact package-manager command for the identified installation and release. */
 export const updateInstallCommand = (
   installation: UpdateInstallation,
   version: string,
@@ -118,7 +109,6 @@ export const updateInstallCommand = (
         release,
       ];
     case "bun":
-      // The host pins Bun's global directory and working directory for this command.
       return ["bun", "add", "--global", "--ignore-scripts", release];
     default: {
       const exhaustive: never = manager;
@@ -156,7 +146,6 @@ const versionCheckRemediation = (
   }
 };
 
-/** Identify, resolve, install, and verify REA without applying setup changes. */
 export const runUpdate = async (
   currentVersion: string,
   host: UpdateHost,
@@ -226,7 +215,12 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       reason: "unknown-install-method",
-      remediation: `This copy of REA was not installed with npm or Bun, so rea update cannot upgrade it. If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents. You can also ask your agent to update REA for you. If you installed REA another way, update it with the tool you used.`,
+      remediation: [
+        "REA could not confirm how this copy was installed. The update stopped before installation.",
+        `If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents.`,
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update. Use the prefix you installed REA into if it differs from $HOME/.local.',
+        "You can ask your agent to run the command. For other installations, update with the tool you originally used.",
+      ].join(" "),
     };
   const installed = await host.installVersion(
     installation,

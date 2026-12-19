@@ -15,12 +15,11 @@ async function command(program, args) {
 }
 
 function commit(value) {
-  if (!/^[a-f0-9]{40}$/u.test(value ?? ""))
+  if (typeof value !== "string" || !/^[a-f0-9]{40}$/u.test(value))
     throw new Error("Expected a full release commit SHA");
   return value;
 }
 
-/** Both decisions create the same Git ref. Its target identifies the winner. */
 export async function recordReleaseAttempt(api, source, parent, decision) {
   commit(source);
   commit(parent);
@@ -116,7 +115,6 @@ async function requireUnpublished(api, source, version) {
     throw new Error(`Cannot confirm MCP Registry absence for ${version}`);
 }
 
-/** Inspect the final GitHub release without starting a fresh release attempt. */
 export async function inspectGithubRelease(api, tag, source) {
   const release = await api(`releases/tags/${tag}`);
   if (release.status !== 404) {
@@ -139,7 +137,10 @@ export async function inspectGithubRelease(api, tag, source) {
       throw new Error(
         `Annotated release tag lookup failed: HTTP ${annotated.status}`,
       );
-    object = (await annotated.json())?.object;
+    const resolved = await annotated.json();
+    if (resolved?.sha !== object.sha)
+      throw new Error("Unexpected annotated release tag identity");
+    object = resolved.object;
   }
   if (object?.type !== "commit" || commit(object.sha) !== commit(source))
     throw new Error(
@@ -195,7 +196,6 @@ export async function requireCurrentMainCheckpoint(run, api, source) {
     );
 }
 
-/** Retire publication authority, including when the label was already removed. */
 export async function retireAbandonedRelease(run, api, repository, source, pr) {
   const pending = "autorelease: pending";
   if (pr.labels.some(({ name }) => name === pending)) {
@@ -269,7 +269,6 @@ async function main() {
   }
   if (GITHUB_REF !== "refs/heads/main")
     throw new Error("Run release abandonment from main");
-  // Only revisions with this protocol can be safely fenced from an original rerun.
   await command("git", [
     "cat-file",
     "-e",

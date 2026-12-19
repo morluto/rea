@@ -21,13 +21,11 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 const verifierRun = createVerifierRun();
 const timings = createVerifierPhaseTimings();
 const root = process.cwd();
-// Windows children write beneath the root; a private root's DELETE handle would block them.
 const fixture = await VerifierFixture.open({
   prefix: "rea-windows-package-",
   private: false,
 });
 const workspace = fixture.path;
-// The package command owner releases the fixture after its commands close.
 const workspaceOwner = { path: workspace, close: () => fixture.release() };
 const prefix = join(workspace, "prefix");
 let commands;

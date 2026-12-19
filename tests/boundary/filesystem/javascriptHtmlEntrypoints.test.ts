@@ -219,7 +219,6 @@ it("reports unanalyzed inline HTML scripts instead of claiming complete coverage
   expect(result.graph.limitations).toContain(
     "www/index.html has 2 inline JavaScript bodies starting at lines 5, 8 that were not analyzed; endpoints, storage, imports and other facts in them are absent from the evidence.",
   );
-  // The external script is still projected as before.
   expect(
     result.graph.edges.some(
       ({ relation, properties }) =>
@@ -283,14 +282,12 @@ it("retains the first 100 HTML and SVG inline script locations in document order
       };
     }),
   );
-  // The gap record knows exactly which locations the bound dropped.
   expect(gap?.evidence.coverage).toEqual({
     status: "partial",
     truncated: true,
     omitted_count: 4_900,
     limits: [limit],
   });
-  // The graph is truncated too, but unanalyzed bodies hide an unknown total.
   expect(result.graph.coverage).toMatchObject({
     status: "partial",
     truncated: true,

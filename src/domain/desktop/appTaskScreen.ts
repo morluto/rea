@@ -2,28 +2,21 @@ import { equalJsonValues } from "../jsonValue.js";
 import type { DesktopTask, DesktopTaskCheck } from "./appTask.js";
 import type { TaskCheckOutcome, TaskFileView } from "./appTaskChecks.js";
 
-/** The model a bundle's screen judge asks when the runner's config names none for judges or by default. */
 export const DEFAULT_JUDGE_MODEL = "anthropic/claude-sonnet-5-5";
-/** How long the display is left to draw the agent's last action before the judge's screenshot. */
 export const SCREEN_SETTLE_MS = 1000;
-/** The largest checkpoint screenshot the export ships as a judge's example. */
 export const SCREEN_EXAMPLE_MAX_BYTES = 2 * 1024 * 1024;
-/** How many times the judge is asked each question; the check passes on most of them saying yes. */
 export const SCREEN_JUDGE_VOTES = 3;
 
-/** A screen judge check: a yes-or-no question about the app's screen. */
 export type ScreenJudgeCheck = Extract<
   DesktopTaskCheck,
   { kind: "screen_judge" }
 >;
 
-/** The build's screenshots a screen-judged verifier ships, base64 JPEG: the seed's, where the answer is no, and the end's, where it is yes. */
 export interface ScreenExamples {
   readonly fail: string;
   readonly pass: string;
 }
 
-/** Runs a bundle's own judge on one screenshot file, as the witness does, and gives the check's outcome. */
 export type ScreenJudge = (
   verifier: string,
   check: ScreenJudgeCheck,
@@ -31,7 +24,6 @@ export type ScreenJudge = (
   signal: AbortSignal,
 ) => Promise<TaskCheckOutcome>;
 
-/** Whether a task's checks are screen judges, which the parser lets stand only alone. */
 export const isScreenTask = (task: DesktopTask): boolean =>
   task.checks.some(({ kind }) => kind === "screen_judge");
 
@@ -41,7 +33,6 @@ const readable = (view: TaskFileView | undefined): boolean =>
     view.format !== "binary" &&
     typeof view.error !== "string");
 
-/** The files whose change between two sets of views a check could read: readable or absent at both ends, and not the same. */
 export const readableChanges = (
   seed: ReadonlyMap<string, TaskFileView>,
   end: ReadonlyMap<string, TaskFileView>,
@@ -60,7 +51,6 @@ export const readableChanges = (
 
 const EXAMPLES_LINE = /^EXAMPLES = (\{.*\})$/mu;
 
-/** The examples a screen-judged verifier holds, or undefined when it holds none. */
 export const screenExamplesOf = (
   verifier: string,
 ): ScreenExamples | undefined => {
@@ -83,7 +73,6 @@ export const screenExamplesOf = (
   return undefined;
 };
 
-/** The judge's code: a screenshot through the computer's MCP tools, then votes through litellm on agentenv's model config. */
 const PYTHON_SCREEN_JUDGE = String.raw`
 #: Calls a vote makes before the judge counts as not answering.
 ATTEMPTS = 3
@@ -167,7 +156,6 @@ if __name__ == "__main__":
     print(json.dumps(asyncio.run(judge_screen(json.loads(sys.argv[2]), shot))))
 `;
 
-/** The verifier artifact of a screen-judged task: the judge, its two examples from the build, and the checks' questions. */
 export const renderScreenVerifier = (
   task: DesktopTask,
   app: string,

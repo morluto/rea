@@ -18,13 +18,6 @@ import type { SeedVersion } from "./DesktopExportFiles.js";
 
 type StatePath = DesktopApplicationState["paths"][number];
 
-/**
- * The owned files present at the seed with their digests, and those read as
- * uncompressed text, which boot respells in its original encoding, excluding `isLeftOut`
- * names: lock files the app holds while it runs, since a copied one makes it
- * find its profile or document in use, and its logs, which record facts about
- * the capture host.
- */
 export const seedVersions = (
   files: ReadonlyMap<string, StatePath>,
   paths: readonly string[],
@@ -51,12 +44,6 @@ export const seedVersions = (
   return { seeds, textSeeds: textSeeds.sort(), locks: locks.sort() };
 };
 
-/**
- * Each seed file's permission bits at the seed, from the last change the
- * capture recorded at or before it, or else the state the first later change
- * started from, but for the 0644 a written file gets anyway. A file the
- * capture saw no change to has no recorded mode.
- */
 export const seedModes = (
   capture: DesktopApplicationCapture,
   seeds: ReadonlyMap<string, SeedVersion>,
@@ -79,7 +66,6 @@ export const seedModes = (
   );
 };
 
-/** Home paths of captured files and of settings directories, in either spelling. */
 const capturedLaunchPaths = (
   capture: DesktopApplicationCapture,
   files: ReadonlyMap<string, StatePath>,
@@ -104,13 +90,10 @@ const capturedLaunchPaths = (
   }
   for (const file of files.values()) remember(file.path);
   const known = [...captured];
-  // A settings folder between a selected root and a captured file is a path
-  // too. An option value that merely resolves under the home is not.
   return (path) =>
     captured.has(path) || known.some((file) => isWithinAny(file, [path]));
 };
 
-/** The launch command, opening the seed's one document when the app takes files. */
 export const planLaunch = (
   capture: DesktopApplicationCapture,
   electron: boolean,
@@ -184,8 +167,6 @@ export const planLaunch = (
       : application.argv;
   const launch = openSeedDocument(electronLaunchArguments(argv, electron), {
     home: host.home,
-    // Resolve captured relative arguments against the directory the app used,
-    // then place the process in the seeded spelling of that directory.
     workingDirectory: capturedDirectory,
     launchDirectory: workingDirectory,
     exec: application.desktop_entry?.exec ?? null,

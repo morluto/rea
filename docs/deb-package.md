@@ -38,9 +38,10 @@ operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
 `conffiles` and `md5sums` report presence and line counts. Maintainer scripts
-(`preinst`, `postinst`, `prerm`, `postrm`, `config`, `triggers`) report only
-the interpreter line and byte length. Script text is not returned and is never
-executed.
+(`preinst`, `postinst`, `prerm`, `postrm`, `config`) report only the
+interpreter line and byte length. Script text is not returned and is never
+executed. The `triggers` file is a dpkg directive list, not a maintainer
+script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
@@ -51,16 +52,38 @@ in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
 `max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are
 unsupported. Package signatures (debsig/dpkg-sig) are not verified.
 
-Complete Evidence remains the default. `inspect_analysis_view` can project a
-`summary` of identity and counts from retained Evidence without reopening the
-`.deb`.
+`inspect_deb_package` is an agent-budget operation. With `detail` omitted,
+the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Larger results include
+`delivery` facts and return a `summary` of identity, ar members,
+coverage and counts when it also fits. When the summary is withheld, the CLI
+prints the delivery facts and MCP returns `resource_constraint` with its
+paging call at `details.reported_limits.agent_budget.next`. Follow
+`delivery.next` when present to page the complete Evidence through
+`inspect_analysis_view` kind `evidence-json` without reopening the `.deb`.
+The response's `delivery.note` states the recovery, and a cache-file
+`delivery.next` names the retained file's path and Evidence ID. If the CLI
+reports `delivery.retained: "not-retained"`, use `delivery.rerun.complete`
+for full output or `delivery.rerun.retained` to save a new bundle.
+`--detail complete` / `detail: "complete"` requests the full Evidence inline
+even when it exceeds the agent result budget; the MCP transport limit still
+applies. Other MCP sessions deliver complete Evidence within that limit.
+
+The CLI accepts `--detail summary --evidence_output /absolute/path/deb.json`
+to save the complete Evidence in a bundle of your choosing and print the
+summary. An MCP server without Evidence retention refuses explicit summary
+and returns complete Evidence when `detail` is omitted.
 
 ## Failed inspection
 
 A file that is not a Debian ar archive, a member whose declared size runs past
 EOF, or a tar header whose checksum fails reports `unsupported_target` with
 a `failure_kind` of `malformed` or `truncated`. Members and control facts
-already parsed stay on the refusal as partial diagnostics.
+already parsed stay on the refusal as partial diagnostics. A per-file pax
+header, GNU long name or long link with no following member also reports
+`malformed` and retains the preceding entries.
 
 A bzip2 or lzma control or data member is `unsupported_target`. An xz member
 whose native decoder cannot load on this platform is the same refusal. Truncated

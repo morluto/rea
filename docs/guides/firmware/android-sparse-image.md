@@ -55,11 +55,21 @@ and ext4 or EROFS partitions stay `file`.
 
 ## Failures and bounded work
 
+If the entire file is the three bytes `3a ff 26`, REA recognizes a sparse
+image even though the final magic byte (`ed`) is missing. A three-byte
+sample from a longer file is insufficient. For the short file,
+`inspect-artifact --json` reports `unsupported_target` with
+`details.failure_kind` set to `truncated` and `details.field` set to
+`sparse_header`. The 28 bytes in `details.required_bytes` cover the fixed
+header. Retrieve the complete image before attempting expansion.
+
 A chunk with an unknown type, a `total_sz` that disagrees with its type and
 block count, a zero block size, or a block size that is not a multiple of 4 is
 malformed. A chunk table whose output blocks do not equal `total_blks` is
 malformed. A chunk header or RAW chunk that ends past the file is truncated,
-and so is a `total_chunks` whose chunk headers cannot fit in the file.
+and so is a `total_chunks` whose chunk headers cannot fit in the file;
+truncated header and chunk failures report `details.offset`, `details.field`,
+`details.available_bytes` and `details.required_bytes`.
 
 The reader reads the 28-byte header, then only the extension `file_hdr_sz`
 declares, and admits two per-call limits before any chunk is read:

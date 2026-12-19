@@ -39,10 +39,6 @@ export const BINARY_ARCHITECTURES = [
 ] as const;
 export type BinaryArchitecture = (typeof BINARY_ARCHITECTURES)[number];
 
-/**
- * Families admitted only by explicit raw-binary selection. Header detection
- * never yields them, so detected targets and Evidence subjects exclude them.
- */
 export const RAW_ONLY_ARCHITECTURES = [
   "6502",
   "m68k",
@@ -50,11 +46,6 @@ export const RAW_ONLY_ARCHITECTURES = [
 ] as const satisfies readonly BinaryArchitecture[];
 export type RawOnlyArchitecture = (typeof RAW_ONLY_ARCHITECTURES)[number];
 
-/**
- * ELF header facts for a family whose ISA and ABI are not established by the
- * family name alone. Consumers admit a lane from these declarations rather than
- * re-reading the header.
- */
 export interface ElfFamilyMetadata {
   readonly elfClass: 32 | 64;
   readonly byteOrder: "little" | "big";
@@ -63,41 +54,23 @@ export interface ElfFamilyMetadata {
   readonly hasInterpreter?: boolean;
 }
 
-/**
- * Admitted headerless load. File offset 0 maps at `baseAddress` and analysis
- * starts at `entryPoint`; consumers read each role here instead of deriving
- * one from the other.
- */
 export interface RawBinaryLoad {
-  /** Canonical address of file offset 0. */
   readonly baseAddress: string;
-  /** Caller-named profile variant; absent for the family's generic decoder. */
   readonly architectureVariant?: ArchitectureVariant;
-  /** Canonical code entry. */
   readonly entryPoint: string;
-  /** Instruction set at the entry, when the variant fixes one. */
   readonly entryIsaMode?: RawEntryIsaMode;
   readonly entrySource: RawBinaryEntrySource;
 }
 
-/**
- * Whether the caller chose the entry or it was read from a vector table.
- * Only canonical values are kept: caller spellings are not facts about the
- * load, and a session reused across spellings must report the same load.
- */
 export type RawBinaryEntrySource =
   | { readonly kind: "caller" }
   | {
       readonly kind: "vector-table";
-      /** Canonical address of word 0. */
       readonly address: string;
-      /** Word 1 as read, including its Thumb bit. */
       readonly resetVector: string;
-      /** Word 0 as read; observed and not validated. */
       readonly initialStackPointer: string;
     };
 
-/** Prefix shared by CodeView RVA mapping and both payload readers. */
 export const PE_CODEVIEW_PREFIX_BYTES = 4096;
 
 export type PeCodeViewPath =
@@ -108,39 +81,33 @@ export type PeCodeViewPath =
   | {
       readonly pdbPath: null;
       readonly pdbFileName: null;
-      /** Exact bytes before the record's NUL terminator, with unknown text decoding. */
       readonly pdbPathBytesHex: string;
     };
 
-/** Referenced CodeView debug symbols from a PE debug directory. */
 export type PeCodeViewRecord = PeCodeViewPath & {
   readonly guid: string | null;
   readonly age: number;
 };
 
-/** Families whose parsed target variant carries `ElfFamilyMetadata`. */
 export const ELF_METADATA_ARCHITECTURES = [
   "mips",
   "riscv",
   "powerpc",
+  "xtensa",
 ] as const satisfies readonly BinaryArchitecture[];
 
-/** Families that require a specialized target variant instead of generic headers. */
 export const HEADER_ARCHITECTURE_EXCLUSIONS = [
   ...ELF_METADATA_ARCHITECTURES,
   ...RAW_ONLY_ARCHITECTURES,
   "hexagon",
-  "xtensa",
   "arm64_32",
 ] as const satisfies readonly BinaryArchitecture[];
 
-/** Recognized family with no specialized target member; the header alone is the fact. */
 export type HeaderArchitecture = Exclude<
   BinaryArchitecture,
   (typeof HEADER_ARCHITECTURE_EXCLUSIONS)[number]
 >;
 
-/** Typed declaration-inspection limitation; consumers switch on `kind`, never prose. */
 export type MipsElfLimitation =
   | {
       readonly kind: "truncated_section_table";
@@ -154,7 +121,6 @@ export type MipsElfLimitation =
       readonly message: string;
     };
 
-/** Extract human-readable messages from typed MIPS ELF inspection limitations. */
 export const mipsLimitationMessages = (
   limitations?: readonly MipsElfLimitation[],
 ): readonly string[] =>
@@ -162,13 +128,6 @@ export const mipsLimitationMessages = (
 
 const MIPS_ET_EXEC = 2;
 
-/**
- * Whether an ELF header has the recordless legacy ELF32 MIPS ET_EXEC shape:
- * MIPS-I / MIPS32 / MIPS32r2 with unspecified ABI and no ASE, machine,
- * FP64, NAN2008, n32, or 32bitmode flags. Does not by itself establish lane
- * admission (ABI flags, GNU attributes, and limitations are checked by the
- * provider profile).
- */
 export const isRecordlessLegacyMipsExecHeader = (
   metadata: ElfFamilyMetadata,
 ): boolean => {
@@ -193,64 +152,57 @@ export const isRecordlessLegacyMipsExecHeader = (
   );
 };
 
-/** Raw ELF facts; family recognition does not establish ISA or ABI support. */
 export interface MipsElfMetadata extends ElfFamilyMetadata {
-  /** Undefined until inspected; null means no ABI record was observed. */
   readonly abiFlags?: MipsAbiFlags | null;
-  /** Undefined until inspected; null means no GNU attribute section was observed. */
   readonly gnuAttributes?: MipsGnuAttributes | null;
-  /** Unavailable declaration sources; missing records there remain unknown. */
   readonly limitations?: readonly MipsElfLimitation[];
-  /** Complete dynamic REL declarations, or the reason they could not be inspected. */
   readonly sharedLoad?:
     | {
         readonly status: "complete";
         readonly relocationCount: number;
-        /** The dynamic table declares DF_1_PIE. */
         readonly declaresPie?: true;
+        readonly declaresSoname?: true;
         readonly relocationTypes: readonly number[];
         readonly symbolRelativeCount: number;
-        /** Every PT_LOAD virtual address with its program-header index, in header order. */
         readonly loadAddresses: readonly {
           readonly headerIndex: number;
           readonly virtualAddress: number;
         }[];
-        /** Android prelink trailer base; null when the file has no trailer. */
         readonly prelinkBase: number | null;
       }
     | { readonly status: "unavailable"; readonly reason: string };
 }
 
-/** Raw ELF facts; family recognition does not establish ISA or ABI support. */
+export interface ArmElfMetadata extends ElfFamilyMetadata {
+  readonly headerSize: number;
+  readonly cpuArch?: number | null;
+  readonly cpuArchProfile?: string | null;
+  readonly extensions?: readonly ArmIsaExtensionDeclaration[];
+  readonly limitations?: readonly string[];
+}
+
+export interface ArmIsaExtensionDeclaration {
+  readonly tag: number;
+  readonly value: number;
+}
+
 export interface RiscvElfMetadata extends ElfFamilyMetadata {
-  /** Undefined until `.riscv.attributes` is inspected. */
   readonly isa?: RiscvIsaDeclaration;
-  /** Undefined until the section table is inspected; read for ET_EXEC and ET_DYN. */
   readonly sectionOverlap?: ElfSectionOverlap;
 }
 
-/** One allocated section as its header declares it; values are lowercase 0x-hex. */
 export interface ElfSectionExtent {
   readonly index: number;
-  /** Display only; null when the section-name table was not read. */
   readonly name: string | null;
   readonly address: string;
   readonly size: string;
 }
 
-/** A section that takes part in an overlap of another shape. */
 export interface ElfSectionWitness extends ElfSectionExtent {
   readonly nobits: boolean;
   readonly executable: boolean;
 }
 
-/**
- * Allocated address ranges that an executable section of a fixed-address image
- * shares with another section. `code-reservation` is the one verified shape: a
- * NOBITS section that starts with an executable PROGBITS section and covers it,
- * with no other section overlapping either, as ESP-IDF's `.flash_rodata_dummy`
- * reserves `.flash.text`.
- */
 export type ElfSectionOverlap =
   | { readonly status: "none" }
   | {
@@ -258,34 +210,27 @@ export type ElfSectionOverlap =
       readonly code: ElfSectionExtent & { readonly offset: string };
       readonly reservation: ElfSectionExtent;
     }
-  /** The two sections whose overlap departs from that shape. */
   | {
       readonly status: "unsupported";
       readonly witnesses: readonly [ElfSectionWitness, ElfSectionWitness];
     }
   | { readonly status: "unavailable"; readonly reason: string };
 
-/** The ISA an image declares in `.riscv.attributes`; not proof of every instruction. */
 export type RiscvIsaDeclaration =
   | {
       readonly status: "declared";
-      /** `Tag_RISCV_arch` exactly as declared. */
       readonly arch: string;
       readonly xlen: 32 | 64;
       readonly base: "i" | "e";
-      /** Extension names in declaration order, without versions. */
       readonly extensions: readonly string[];
     }
-  /** Every section header was examined and none declares `Tag_RISCV_arch`. */
   | { readonly status: "absent" }
   | {
       readonly status: "unavailable";
       readonly reason: string;
-      /** The declared string, when one was read but not understood. */
       readonly arch?: string;
     };
 
-/** Declared fields of the 24-byte MIPS ABI flags record, not inferred semantics. */
 export interface MipsAbiFlags {
   readonly version: number;
   readonly isaLevel: number;
@@ -300,21 +245,51 @@ export interface MipsAbiFlags {
   readonly flags2: number;
 }
 
-/** File-scope GNU object attributes parsed from `SHT_GNU_ATTRIBUTES`. */
 export interface MipsGnuAttributes {
-  /** Tag_GNU_MIPS_ABI_FP; null means this file did not declare the tag. */
   readonly fpAbi: number | null;
-  /** Tag_GNU_MIPS_ABI_MSA vector-argument ABI; null means undeclared. */
   readonly msa: number | null;
 }
 
-/** Byte range of the selected slice inside its universal Mach-O container. */
+export interface XtensaElfMetadata
+  extends ElfFamilyMetadata, Partial<XtensaInfoDeclarations> {}
+
+export interface XtensaInfoDeclarations {
+  readonly abi: XtensaAbiDeclaration;
+  readonly literals: XtensaLiteralDeclaration;
+}
+
+export type XtensaAbiDeclaration =
+  | { readonly status: "declared"; readonly abi: "windowed" | "call0" }
+  | XtensaInfoUndeclared;
+
+export type XtensaLiteralDeclaration =
+  | {
+      readonly status: "declared";
+      readonly literals: "pc-relative" | "absolute";
+    }
+  | XtensaInfoUndeclared;
+
+export type XtensaInfoUndeclared =
+  | { readonly status: "unrecognized"; readonly value: string }
+  | { readonly status: "absent" }
+  | {
+      readonly status: "unavailable";
+      readonly reason: string;
+      readonly limit?: XtensaInfoBound;
+    };
+
+export interface XtensaInfoBound {
+  readonly boundary: "xtensa_info";
+  readonly maximum_bytes: number;
+  readonly declared_bytes: number;
+  readonly runtime_override: false;
+}
+
 export interface UniversalMachOSlice {
   readonly offset: number;
   readonly size: number;
 }
 
-/** FAT-table identity; CPU family alone cannot identify a universal slice. */
 export interface UniversalMachOSliceIdentity extends UniversalMachOSlice {
   readonly cpuType: number;
   readonly cpuSubtype: number;
@@ -323,11 +298,8 @@ export interface UniversalMachOSliceIdentity extends UniversalMachOSlice {
 interface BinaryTargetIdentity {
   readonly path: string;
   readonly sourcePath?: string;
-  /** Verbatim selected spelling when it differs from the inspected file path. */
   readonly callerInputPath?: string;
-  /** Selected artifact spelling determines name-based format hints and external companions. */
   readonly artifactSelectedPath?: string;
-  /** Info.plist of the Apple bundle the target was resolved from. */
   readonly bundleInfoPlist?: string;
   readonly bundleExecutableSelection?: BundleExecutableSelection;
   readonly sha256: string;
@@ -340,60 +312,31 @@ type NonExecutableMetadata = {
   readonly managed?: never;
 };
 
-type ExecutableTarget = BinaryTargetIdentity & {
+type ExecutableTarget<
+  Architecture extends BinaryArchitecture = HeaderArchitecture,
+> = BinaryTargetIdentity & {
   readonly kind: "executable";
-  readonly architecture: HeaderArchitecture;
-  readonly availableArchitectures: readonly HeaderArchitecture[];
+  readonly architecture: Architecture;
+  readonly availableArchitectures: readonly Architecture[];
 };
 
-/**
- * Canonical local target identity and provider-neutral file classification.
- * Each variant carries only metadata established for that exact file kind.
- */
+type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
+  ExecutableTarget<Architecture> & {
+    readonly format: "elf";
+    readonly executableRole?: never;
+    readonly managed?: never;
+  };
+
 export type BinaryTarget =
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "mips";
-      readonly availableArchitectures: readonly "mips"[];
-      readonly mips: MipsElfMetadata;
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "riscv";
-      readonly availableArchitectures: readonly "riscv"[];
-      readonly riscv: RiscvElfMetadata;
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "powerpc";
-      readonly availableArchitectures: readonly "powerpc"[];
-      /** Family identity does not select a processor variant. */
+  | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
+  | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
+  | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })
+  | (ElfFamilyTarget<"powerpc"> & {
       readonly powerpc: ElfFamilyMetadata;
-      readonly executableRole?: never;
-      readonly managed?: never;
     })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "hexagon";
-      readonly availableArchitectures: readonly "hexagon"[];
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "xtensa";
-      readonly availableArchitectures: readonly "xtensa"[];
-      readonly executableRole?: never;
-      readonly managed?: never;
+  | ElfFamilyTarget<"hexagon">
+  | (ElfFamilyTarget<"xtensa"> & {
+      readonly xtensa: XtensaElfMetadata;
     })
   | (BinaryTargetIdentity & {
       readonly kind: "executable";
@@ -405,19 +348,27 @@ export type BinaryTarget =
       readonly managed?: never;
     })
   | (ExecutableTarget & {
-      readonly format: "mach-o" | "elf" | "dos-mz" | "dos-com";
+      readonly format: "mach-o" | "dos-mz" | "dos-com";
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
     })
   | (ExecutableTarget & {
       readonly format: "mach-o-universal";
-      /** Selected slice range a provider must analyze instead of the container. */
       readonly universalSlice: UniversalMachOSlice;
-      /** Exact validated FAT declarations, when supplied by target admission. */
       readonly universalSlices?: readonly UniversalMachOSliceIdentity[];
-      /** Physical FAT table width observed at target admission. */
       readonly universalContainerKind?: "fat32" | "fat64";
+      readonly executableRole?: never;
+      readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "elf";
+      readonly architecture: Exclude<HeaderArchitecture, "arm">;
+      readonly availableArchitectures: readonly Exclude<
+        HeaderArchitecture,
+        "arm"
+      >[];
       readonly executableRole?: never;
       readonly managed?: never;
     })
@@ -436,38 +387,30 @@ export type BinaryTarget =
   | (BinaryTargetIdentity & {
       readonly kind: "executable";
       readonly format: "gamecube-dol";
-      /** Fixed by the DOL selection; the header does not carry a CPU family. */
       readonly architecture: "powerpc";
       readonly availableArchitectures: readonly ["powerpc"];
       readonly byteOrder: "big";
       readonly bits: 32;
-      /** Canonical hex entry taken from the DOL header. */
       readonly entryPoint: string;
       readonly entryPointSource: "dol-header";
-      /** Validated header: used sections, BSS, and BSS-overlapping data slots. */
       readonly dol: DolHeader;
       readonly executableRole?: never;
       readonly managed?: never;
     })
   | (ExecutableTarget & {
       readonly format: "pe";
-      /** Original COFF machine; undefined means this header fact is unavailable. */
       readonly peMachine?: number;
-      /** Provider-neutral PE image role observed from COFF characteristics. */
       readonly executableRole:
         | "application"
         | "shared-library"
         | "non-executable";
-      /** Whether the PE declares a non-empty CLI header data-directory entry. */
       readonly managed: boolean;
-      /** Referenced CodeView debug symbols from the PE debug directory, if present. */
       readonly codeView?: PeCodeViewRecord;
     })
   | (BinaryTargetIdentity &
       NonExecutableMetadata & {
         readonly kind: "database";
         readonly format: "analysis-database";
-        /** Engine identified at admission; null when the database is unidentified. */
         readonly databaseEngine: AnalysisDatabaseEngine | null;
       })
   | (BinaryTargetIdentity &
@@ -482,7 +425,6 @@ export type BinaryTarget =
       NonExecutableMetadata & {
         readonly kind: "archive";
         readonly format: "esp-flash-image";
-        /** How the dump is read; null inputs take their defaults. */
         readonly espFlash: EspFlashTargetSelection;
       })
   | (BinaryTargetIdentity &
@@ -491,23 +433,19 @@ export type BinaryTarget =
         readonly format: TargetFormatsOfKind<"artifact">;
       });
 
-/** Caller inputs that select how an ESP flash dump is read. */
 export interface EspFlashTargetSelection {
-  /** The caller selected the format, so the table scan runs without a bootloader. */
   readonly selected: boolean;
-  /** Flash address of the dump's first byte. */
   readonly flashOffset: number | null;
-  /** Flash address of the partition table. */
   readonly partitionTableOffset: number | null;
 }
 
-/** Whether an executable target contains a thin or universal Mach-O image. */
 export const isMachOFormat = (
   format: unknown,
 ): format is "mach-o" | "mach-o-universal" =>
   format === "mach-o" || format === "mach-o-universal";
 
-/** Result-affecting artifact selection; canonical packed identity remains target.path. */
+export const isPeFormat = (format: unknown): format is "pe" => format === "pe";
+
 export const artifactTargetSelectedPath = (target: BinaryTarget): string =>
   target.kind === "archive" || target.kind === "artifact"
     ? (target.artifactSelectedPath ?? target.sourcePath ?? target.path)

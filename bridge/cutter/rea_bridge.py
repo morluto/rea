@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 if os.name == "nt":
     import ctypes
@@ -34,20 +34,10 @@ except ImportError:
     from PySide2.QtCore import QCoreApplication, QObject, Signal
 
 
-# Request and response frame budget in bytes, excluding the trailing LF.
-# REA_BRIDGE_MAX_REQUEST_BYTES selects it. Unset stays 16777216.
-# 7464 is the authenticated frame of the largest bounded symbol name.
-# The 64-receipt recovery status is smaller with current_file null. A path
-# that fits is kept. A path that does not fit is null, not the descriptor path.
-# 536870887 is Node's 536870888-character string ceiling minus the framing LF.
-# The ceiling is the encoded payload; JSON expansion is measured before it.
-# A fitting response is signed from bounded JSON pieces and written in 64 KiB
-# chunks, so this maximum does not retain several copies of the frame.
 _BRIDGE_MAX_REQUEST_BYTES_SETTING = "REA_BRIDGE_MAX_REQUEST_BYTES"
 DEFAULT_BRIDGE_MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MINIMUM_BRIDGE_MAX_REQUEST_BYTES = 7464
 MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536870887
-# The outer authenticated frame around the escaped JSON payload, excluding LF.
 _AUTHENTICATED_PREFIX = b'{"response":"'
 _AUTHENTICATED_PROOF_MARK = b'","proof":"'
 _PROOF_HEX_LENGTH = 64
@@ -58,13 +48,9 @@ _AUTHENTICATED_FRAME_OVERHEAD = (
     + len(b'"}')
 )
 _AUTHENTICATED_WRITE_BUFFER_BYTES = 64 * 1024
-# Raw JSON is produced in pieces no larger than this many characters.
-# One character expands to at most six JSON bytes (\u00XX) before the outer
-# string escape, so a piece stays far below the frame ceiling.
 _JSON_CHUNK_CHARS = 64 * 1024
-# Fixed admission cap. It does not follow REA_BRIDGE_MAX_REQUEST_BYTES.
-# A further accept is closed. Starting a worker must not stop the listener.
 MAX_CONNECTION_WORKERS = 8
+EVICTED_WORKER_EXIT_SECONDS = 1.0
 
 
 def _close_socket(connection: socket.socket) -> None:
@@ -99,8 +85,6 @@ def _parse_bridge_max_request_bytes(raw):
     if isinstance(raw, int):
         value = raw
     elif isinstance(raw, str):
-        # ASCII digits only. str.isdigit() accepts numerals such as U+0668
-        # that the TypeScript setting rejects.
         if re.fullmatch(r"[1-9][0-9]*", raw) is None:
             raise RuntimeError(constraint)
         value = int(raw)
@@ -162,17 +146,23 @@ def _bridge_max_request_bytes_recovery():
     )
 
 
-def _frame_limit_exceeded():
+def _frame_limit_exceeded(limit_bytes: int = MAX_FRAME_BYTES):
     return ValueError(
         "frame-limit-exceeded: Bridge request exceeds the %d-byte payload limit. %s"
-        % (MAX_FRAME_BYTES, _bridge_max_request_bytes_recovery())
+        % (limit_bytes, _bridge_max_request_bytes_recovery())
+    )
+
+
+def _hello_frame_limit_exceeded(limit_bytes: int) -> ValueError:
+    return ValueError(
+        "frame-limit-exceeded: Bridge hello exceeds the fixed %d-byte payload limit. "
+        "Send a smaller hello." % limit_bytes
     )
 
 
 SOCKET_TIMEOUT_SECONDS = 20
 AUTH_FRAME_TIMEOUT_SECONDS = 1
-# The client request deadline. The authenticated frame read may use up to
-# this long; it does not grow past it when the byte ceiling is raised.
+HELLO_FRAME_MAX_BYTES = 4 * 1024
 REQUEST_DEADLINE_SECONDS = 25
 
 
@@ -649,14 +639,12 @@ class _BridgeServer(threading.Thread):
         self.token = secrets.token_urlsafe(32)
         self.poisoned = False
         self.connection_ordinal = 0
-        # The client proof is inside the authenticated frame, so that read
-        # cannot start after proof. It runs off the accept loop. One
-        # authenticated command still runs at a time. completed_connection
-        # is the longest prefix of these ordinals whose handlers have
-        # terminated, not "this status ordinal minus one".
         self._command_lock = threading.Lock()
         self._connections_lock = threading.Lock()
+        self._slot_released = threading.Condition(self._connections_lock)
         self._connections: set[socket.socket] = set()
+        self._unauthenticated: dict[socket.socket, None] = {}
+        self._evicted: set[socket.socket] = set()
         self._workers: list[threading.Thread] = []
         self._finished_through = 0
         self._finished_ordinals: set[int] = set()
@@ -693,8 +681,6 @@ class _BridgeServer(threading.Thread):
             if descriptor_info.st_uid != os.getuid() or stat.S_IMODE(descriptor_info.st_mode) & 0o077:
                 raise RuntimeError("Cutter bridge descriptor must be owned by the current user with mode 0600")
             stream = os.fdopen(descriptor, "w", encoding="utf-8")
-            # The stream owns the descriptor now; closing the number again
-            # could close a descriptor another thread has since opened.
             descriptor = None
             with stream:
                 stream.write(json.dumps(payload))
@@ -732,7 +718,7 @@ class _BridgeServer(threading.Thread):
                 self._workers = [
                     worker for worker in self._workers if worker.is_alive()
                 ]
-                at_capacity = len(self._workers) >= MAX_CONNECTION_WORKERS
+                at_capacity = not self._admit_slot_locked()
             if at_capacity:
                 _close_socket(connection)
                 continue
@@ -746,12 +732,13 @@ class _BridgeServer(threading.Thread):
             )
             with self._connections_lock:
                 self._connections.add(connection)
+                self._unauthenticated[connection] = None
                 self._workers.append(worker)
             try:
                 worker.start()
             except RuntimeError:
                 with self._connections_lock:
-                    self._connections.discard(connection)
+                    self._release_connection_locked(connection)
                     if worker in self._workers:
                         self._workers.remove(worker)
                 self._note_connection_finished(connection_ordinal)
@@ -772,7 +759,10 @@ class _BridgeServer(threading.Thread):
                 connection.settimeout(AUTH_FRAME_TIMEOUT_SECONDS)
                 authenticated = False
                 try:
-                    hello = self._receive_frame(connection)
+                    hello = self._receive_frame(
+                        connection, AUTH_FRAME_TIMEOUT_SECONDS, HELLO_FRAME_MAX_BYTES,
+                        limit_error=_hello_frame_limit_exceeded,
+                    )
                     if not isinstance(hello, dict) or hello.get("kind") != "rea-auth-v2" or not isinstance(hello.get("nonce"), str) or len(hello["nonce"]) != 64:
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
@@ -788,8 +778,6 @@ class _BridgeServer(threading.Thread):
                     if not isinstance(request_bytes, str) or not isinstance(presented_proof, str):
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
-                    # Update the prefix and the request separately. One joined
-                    # preimage would retain another copy of a maximum-sized command.
                     expected_proof = hmac.new(self.token.encode(), digestmod=hashlib.sha256)
                     expected_proof.update(
                         f"rea-cutter-client-v2:{self.session_id}:{client_nonce}:{server_nonce}:".encode()
@@ -802,6 +790,10 @@ class _BridgeServer(threading.Thread):
                     if not isinstance(request, dict) or request.get("session_id") != self.session_id:
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
+                    with self._connections_lock:
+                        if connection in self._evicted:
+                            return
+                        self._unauthenticated.pop(connection, None)
                     authenticated = True
                     with self._command_lock:
                         connection.settimeout(SOCKET_TIMEOUT_SECONDS)
@@ -855,7 +847,53 @@ class _BridgeServer(threading.Thread):
         finally:
             self._note_connection_finished(connection_ordinal)
             with self._connections_lock:
-                self._connections.discard(connection)
+                self._release_connection_locked(connection)
+
+    def _admit_slot_locked(self) -> bool:
+        """Free a slot for a new connection; the caller holds the lock.
+
+        An authenticated connection is never evicted. Otherwise the oldest
+        connection still authenticating is evicted, so peers that never
+        prove the token cannot keep the REA client out. The slot stays held
+        until the evicted worker exits; this waits a bounded time for that.
+        """
+        if len(self._connections) < MAX_CONNECTION_WORKERS:
+            return True
+        deadline = (
+            time.monotonic()
+            + EVICTED_WORKER_EXIT_SECONDS * MAX_CONNECTION_WORKERS
+        )
+        while True:
+            victim = next(iter(self._unauthenticated), None)
+            if victim is not None:
+                del self._unauthenticated[victim]
+                self._evicted.add(victim)
+                try:
+                    victim.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            elif not self._evicted:
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            admitted = self._slot_released.wait_for(
+                lambda: len(self._connections) < MAX_CONNECTION_WORKERS
+                or getattr(self, "stopping", False),
+                min(remaining, EVICTED_WORKER_EXIT_SECONDS),
+            )
+            if getattr(self, "stopping", False):
+                return False
+            if admitted:
+                return True
+            if not self._unauthenticated:
+                return False
+
+    def _release_connection_locked(self, connection: socket.socket) -> None:
+        self._connections.discard(connection)
+        self._unauthenticated.pop(connection, None)
+        self._evicted.discard(connection)
+        self._slot_released.notify_all()
 
     def _note_connection_finished(self, ordinal: int) -> None:
         """Record one accepted connection as terminated.
@@ -880,29 +918,28 @@ class _BridgeServer(threading.Thread):
     def _receive_frame(
         connection: socket.socket,
         timeout_seconds: float = AUTH_FRAME_TIMEOUT_SECONDS,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+        *,
+        limit_error: Callable[[int], ValueError] = _frame_limit_exceeded,
     ) -> dict[str, Any]:
         data = bytearray()
         deadline = time.monotonic() + timeout_seconds
         newline = -1
         while newline < 0:
-            if len(data) > MAX_FRAME_BYTES:
-                raise _frame_limit_exceeded()
+            if len(data) > max_frame_bytes:
+                raise limit_error(max_frame_bytes)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise socket.timeout("authentication frame timed out")
             connection.settimeout(remaining)
-            # MAX_FRAME_BYTES limits the JSON payload; the terminating LF is
-            # framing and may be the one byte beyond that payload budget.
-            part = connection.recv(min(65536, MAX_FRAME_BYTES + 1 - len(data)))
+            part = connection.recv(min(65536, max_frame_bytes + 1 - len(data)))
             if not part:
                 raise ValueError("incomplete authentication frame")
             scanned = len(data)
             data.extend(part)
-            # The delimiter is one byte, so it cannot straddle a chunk.
-            # Search only the bytes just received.
             newline = data.find(b"\n", scanned)
-        if newline > MAX_FRAME_BYTES:
-            raise _frame_limit_exceeded()
+        if newline > max_frame_bytes:
+            raise limit_error(max_frame_bytes)
         if newline != len(data) - 1:
             raise ValueError("invalid framed request")
         value = json.loads(bytes(data[:newline]))
@@ -911,9 +948,6 @@ class _BridgeServer(threading.Thread):
     def _send_authenticated(self, connection: socket.socket, value: dict[str, Any], client_nonce: str, server_nonce: str) -> None:
         if self._deliver_authenticated(connection, value, client_nonce, server_nonce):
             return
-        # Keep the recovery payload. Include the observed path when it
-        # fits. An explicit null path means unknown, so the client does
-        # not pair this generation with the descriptor's older path.
         bounded = self._bounded_status_response(value)
         if bounded is not None:
             observed_path = value.get("current_file")
@@ -947,7 +981,6 @@ class _BridgeServer(threading.Thread):
         value = self._truncated_response(value)
         if self._deliver_authenticated(connection, value, client_nonce, server_nonce):
             return
-        # This fixed-size fallback is checked through the same signed framing path.
         self._deliver_authenticated(connection, {
             "ok": False,
             "error": "response-limit-exceeded",
@@ -966,7 +999,6 @@ class _BridgeServer(threading.Thread):
         try:
             self._write_authenticated_frame(connection, value, proof)
         except OSError:
-            # A disconnected caller must not fall through to another payload.
             pass
         return True
 
@@ -975,9 +1007,6 @@ class _BridgeServer(threading.Thread):
     ) -> str | None:
         if not _within_response_limit(value):
             return None
-        # The payload budget excludes the terminating LF. Fragments are
-        # measured and signed here, then discarded. The write pass encodes
-        # them again so a maximum-sized reply is not held in several copies.
         frame_size = _AUTHENTICATED_FRAME_OVERHEAD
         proof = hmac.new(self.token.encode(), digestmod=hashlib.sha256)
         proof.update(
@@ -1101,8 +1130,6 @@ class _BridgeServer(threading.Thread):
         try:
             connection.sendall(encoded + b"\n")
         except OSError:
-            # A disconnected caller must not terminate the bridge thread or
-            # prevent later commands from being served.
             pass
 
     def stop(self) -> None:
@@ -1112,6 +1139,7 @@ class _BridgeServer(threading.Thread):
         except OSError:
             pass
         with self._connections_lock:
+            self._slot_released.notify_all()
             connections = list(self._connections)
         for connection in connections:
             try:
@@ -1297,18 +1325,14 @@ def _within_response_limit(value: Any) -> bool:
             if current.isascii():
                 size += len(current)
             else:
-                # Count UTF-8 bytes without allocating a copy of the whole output.
                 try:
                     size += sum(
                         len(current[start:start + 65536].encode("utf-8"))
                         for start in range(0, len(current), 65536)
                     )
                 except UnicodeEncodeError:
-                    # Unencodable output also needs the signed omission fallback.
                     return False
             size += current.count('"') + current.count("\\")
-            # A short escape is two JSON bytes and was already counted as one.
-            # Other controls expand to a six-byte \\u00XX sequence.
             if _CONTROL_CHAR_RE.search(current) is not None:
                 size += sum(
                     1 if ord(character) in (0x08, 0x09, 0x0A, 0x0C, 0x0D) else 5
@@ -1321,8 +1345,6 @@ def _within_response_limit(value: Any) -> bool:
                 return False
             seen.add(identity)
             count = len(current)
-            # Braces, one colon per entry, and commas between entries.
-            # Keys and values are counted when they are visited.
             size += 2 + count + max(0, count - 1)
             if size > MAX_FRAME_BYTES:
                 return False
@@ -1335,7 +1357,6 @@ def _within_response_limit(value: Any) -> bool:
                 return False
             seen.add(identity)
             count = len(current)
-            # Brackets and commas between items. Each item is counted below.
             size += 2 + max(0, count - 1)
             if size > MAX_FRAME_BYTES:
                 return False

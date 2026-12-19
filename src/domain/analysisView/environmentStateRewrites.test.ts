@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
-import { StateRecordChronology } from "./StateRecordChronology.js";
-import { rewriteCuts } from "./environmentStateRewrites.js";
 import {
-  writeSpanCheck,
+  StateRecordChronology,
   type StateRecordFacts,
-} from "./environmentStateRules.js";
+} from "../environment/StateRecordChronology.js";
+import { rewriteCuts } from "./environmentStateRewrites.js";
+import { writeSpanCheck } from "./environmentStateRules.js";
 
 const record = (
   ordinal: number,
@@ -67,8 +67,6 @@ it.each([
     expect(writeSpanCheck([write], chronology)(earlier, later)).toBe(possible);
     expect(cuts.get("/api/items")).toBe(possible ? write : undefined);
     if (end === undefined) {
-      // A possible explanation prevents an independence proof; it does not prove
-      // that the write completed, or that it caused the observed difference.
       expect(chronology.completedBefore(write, earlier)).toBe(false);
     }
   },

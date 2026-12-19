@@ -224,7 +224,6 @@ it.each([
       if (reason instanceof ProviderCleanupError) {
         expect((await commands.prepare()).ok).toBe(false);
         releaseOwnedCleanup(reason);
-        // Observe the settled cached failure before admitting a fresh allocation.
         const settled = await commands.prepare();
         expect(settled).toEqual({ ok: false, error: reason });
         expect(reason.cleanupIncomplete).toBe(false);
@@ -593,8 +592,7 @@ it.each(["source", "destination", "both"] as const)(
       expect(result.error.cleanupIncomplete).toBe(true);
       allow = true;
       expect((await commands.close()).ok).toBe(true);
-      for (const owner of retained)
-        expect(() => fstatSync(owner.handle.fd)).toThrow();
+      for (const owner of retained) expect(owner.handle.fd).toBe(-1);
       expect(rootClose).toHaveBeenCalledOnce();
       expect(existsSync(root.path)).toBe(false);
       expect(result.error.cleanupIncomplete).toBe(false);

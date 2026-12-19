@@ -12,6 +12,9 @@ import { readBinaryContainerFromReader } from "../domain/native/readBinaryContai
 import { recoverGoStringLiteralsFromReader } from "./GoStringLiterals.js";
 import { bufferByteSource } from "../domain/byteSource.js";
 
+const inspectFixtureWithLiterals = (bytes: Buffer) =>
+  readGoFixture(bytes, { includeStringLiterals: true });
+
 const recoverStringFixture = (
   bytes: Buffer,
   container: BinaryContainer,
@@ -91,11 +94,8 @@ it.each([
       (await readGoFixture(fixture.bytes)).string_literals,
     ).toBeUndefined();
 
-    const recovered = (
-      await readGoFixture(fixture.bytes, {
-        includeStringLiterals: true,
-      })
-    ).string_literals;
+    const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+      .string_literals;
     expect(recovered).toEqual({
       evidence_kind: "inferred",
       discovered_count: 3,
@@ -161,11 +161,8 @@ it.each([
       },
     ],
   });
-  const recovered = (
-    await readGoFixture(fixture.bytes, {
-      includeStringLiterals: true,
-    })
-  ).string_literals;
+  const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+    .string_literals;
   expect(recovered?.items.map((item) => item.value)).toEqual([
     "ListResourceProviders",
     "genai",
@@ -175,10 +172,10 @@ it.each([
 it("recovers only admitted printable ranges at the default literal length", async () => {
   const parts = [
     Buffer.from("café\t日本語\n"),
-    Buffer.from([0xff, 0xfe, 0x41]), // Malformed UTF-8.
+    Buffer.from([0xff, 0xfe, 0x41]),
     Buffer.from("bad\0str"),
-    Buffer.from([0xc2, 0x85]), // C1 control.
-    Buffer.from([0xef, 0xbf, 0xbf]), // Noncharacter.
+    Buffer.from([0xc2, 0x85]),
+    Buffer.from([0xef, 0xbf, 0xbf]),
     Buffer.alloc(DEFAULT_LITERAL_BYTES, 0x61),
     Buffer.alloc(DEFAULT_LITERAL_BYTES + 1, 0x62),
   ];
@@ -206,11 +203,8 @@ it("recovers only admitted printable ranges at the default literal length", asyn
   });
   fixture.bytes.write("CODE", 0x1000);
 
-  const recovered = (
-    await readGoFixture(fixture.bytes, {
-      includeStringLiterals: true,
-    })
-  ).string_literals;
+  const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+    .string_literals;
   expect(recovered?.items.map((item) => item.value)).toEqual([
     "café\t日本語\n",
     "a".repeat(DEFAULT_LITERAL_BYTES),
@@ -343,11 +337,8 @@ it.each([false, true])(
       ],
     });
 
-    const recovered = (
-      await readGoFixture(fixture.bytes, {
-        includeStringLiterals: true,
-      })
-    ).string_literals;
+    const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+      .string_literals;
     expect(recovered?.items).toEqual([
       {
         value: "ListResourceProviders",
@@ -402,11 +393,8 @@ it("rejects invisible/bidi Cf format controls while keeping U+200C ZWNJ, U+200D 
     headers,
   });
 
-  const recovered = (
-    await readGoFixture(fixture.bytes, {
-      includeStringLiterals: true,
-    })
-  ).string_literals;
+  const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+    .string_literals;
   expect(recovered?.items.map((item) => item.value)).toEqual([
     "می\u200cخواهم",
     "👩\u200d💻",
@@ -468,8 +456,6 @@ it("bounds rejected-slice caching across thousands of distinct NUL slices withou
     },
     container,
   );
-  // Alternating pages bypass read-ahead. The oldest rejected candidate is
-  // read again after the bounded rejection cache forgets it.
   expect(firstTargetReads).toBe(2);
   expect(recovered).toEqual({
     evidence_kind: "inferred",
@@ -561,8 +547,6 @@ it("indexes 25,000 Mach-O load regions and sections without quadratic stalls and
     sections,
   };
 
-  // Indexing reads each mapping, load region and section once or twice
-  // (100,000 reads here); a per-lookup scan reads 25,000 regions per lookup.
   let tableReads = 0;
   const budget = 8 * count;
   const counted = <T extends object>(table: readonly T[]): readonly T[] =>
@@ -790,9 +774,7 @@ it("recovers longer literals with a selected budget without conflating offset/le
       { section: "data", offsetInSection: 32, ptr: 0x102001n, len: 808n },
     ],
   });
-  const limited = await readGoFixture(fixture.bytes, {
-    includeStringLiterals: true,
-  });
+  const limited = await inspectFixtureWithLiterals(fixture.bytes);
   expect(limited.string_literals).toMatchObject({
     truncated: true,
     limits_reached: ["max_string_literal_bytes"],
@@ -865,8 +847,6 @@ it("charges and reads only the admitted bytes of distant short string candidates
       reference_count: 1,
     })),
   );
-  // Read-only data is also scanned for headers. Charge every intersecting read,
-  // including any page prefetch whose start precedes the actual target.
   expect(payloadBytes).toBeGreaterThanOrEqual(rodata.length);
   expect(payloadBytes).toBeLessThanOrEqual(
     rodata.length + placements.length * 2,

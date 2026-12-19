@@ -1,25 +1,9 @@
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { socketResourceOperations } from "./javascriptSocketResource.fixture.js";
 
-/**
- * `tls.connect` resolves `minVersion`/`maxVersion` before it opens a socket, so a bad
- * literal throws from the call itself and no socket exists.
- *
- * Measured on Node 24.22.1, accepted: `"TLSv1"`, `"TLSv1.1"`, `"TLSv1.2"`, `"TLSv1.3"`,
- * `null`, `undefined`, and the member being absent. Threw
- * `ERR_TLS_INVALID_PROTOCOL_VERSION`: `"TLSv1.0"`, `"tlsv1"`, `"tlsv1.2"`, `"TLSv1.4"`,
- * `"nope"`, `""`, `5`, `true`, `{}`, `[]`; a BigInt throws `TypeError`.
- *
- * The set is exact and case-sensitive, so it is a closed list rather than a pattern.
- * `net` ignores these members entirely.
- */
-const acquisitionsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import tls from "node:tls";\nimport net from "node:net";\nfunction g() { ${body}; }`,
-  )
-    .resourceOperations.filter(({ kind }) => kind === "acquire")
-    .map(({ kind, method }) => ({ kind, method }));
+const acquisitionsFor = (body: string) => socketResourceOperations(body, "");
 
 it.each([
   [
@@ -47,9 +31,6 @@ it.each([
   ["a negative-zero version", `tls.connect({ port: 80, minVersion: -0 })`],
   ["a negative maximum", `tls.connect({ port: 80, maxVersion: -1 })`],
 ] as const)("emits no socket acquisition for %s", (_name, call) => {
-  // Both members are resolved before the socket opens, so an accepted minimum does not
-  // make a rejected maximum irrelevant. `tls` also reads the options object from every
-  // positional overload. Measured on Node 24.22.1.
   expect(acquisitionsFor(call)).toEqual([]);
 });
 
@@ -86,9 +67,6 @@ it.each([
     `tls.connect({ port: 80, get minVersion() { return "TLSv1.2"; } })`,
   ],
 ] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  // Several object arguments merge in order, so a later one wins; a supplied
-  // `secureContext` bypasses version parsing entirely; and an accessor runs a body, so its
-  // result is not settled by this literal. Measured on Node 24.22.1.
   expect(acquisitionsFor(call)).toEqual([
     { kind: "acquire", method: "connect" },
   ]);
@@ -120,8 +98,6 @@ it.each([
   ["a negative BigInt version", `tls.connect({ port: 80, minVersion: -1n })`],
   ["a version method member", `tls.connect({ port: 80, minVersion() {} })`],
 ] as const)("emits no socket acquisition for %s", (_name, call) => {
-  // An ordinary method cannot install a version, and an arrow, function, class or signed
-  // BigInt version is a truthy non-string, so each of these throws at the call site.
   expect(acquisitionsFor(call)).toEqual([]);
 });
 it.each([
@@ -159,9 +135,6 @@ it.each([
     `tls.connect({ port: 80, minVersion: Infinity })`,
   ],
 ] as const)("emits no socket acquisition for %s", (_name, call) => {
-  // A falsy secure context does not bypass version parsing; Node copies at most one options
-  // object so a third argument is ignored; an exact computed key names the same member; and
-  // an unshadowed NaN or Infinity is a non-string version. Measured on Node 24.22.1.
   expect(acquisitionsFor(call)).toEqual([]);
 });
 
@@ -199,8 +172,6 @@ it.each([
     `const o = {}; tls.connect({ port: 80, ...o, minVersion: "nope" })`,
   ],
 ] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  // Only a truthy context bypasses parsing, the second object wins when slot 0 is an
-  // object, and an accessor runs a body this reader does not replay.
   expect(acquisitionsFor(call)).toEqual([
     { kind: "acquire", method: "connect" },
   ]);
@@ -219,9 +190,6 @@ it.each([
     `const o = { minVersion: "TLSv1.2" }; tls.connect({ port: 443, minVersion: "nope" }, o)`,
   ],
 ] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  // `semanticStaticPropertyKey` is the nullable owner: an unresolved key is `null`, not
-  // `""`. An accessor can also replace a plain method before Node copies it, and a
-  // non-literal second argument is a merged options object rather than an absent one.
   expect(acquisitionsFor(call)).toEqual([
     { kind: "acquire", method: "connect" },
   ]);
@@ -240,16 +208,12 @@ it.each([
   ],
   ["a typeof version", `tls.connect({ port: 443, minVersion: typeof 1 })`],
 ] as const)("emits no socket acquisition for %s", (_name, call) => {
-  // `-0` is falsy, so the context does not bypass parsing; and a unary operator over a
-  // settled operand is a settled non-string primitive, which Node refuses.
   expect(acquisitionsFor(call)).toEqual([]);
 });
 
 it.each([
   ["a void version", `tls.connect({ port: 443, minVersion: void 0 })`],
 ] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  // `void` is `undefined`, which Node reads as "not given", and a plain method is a value
-  // Node never reads as a version name when no accessor can replace it.
   expect(acquisitionsFor(call)).toEqual([
     { kind: "acquire", method: "connect" },
   ]);

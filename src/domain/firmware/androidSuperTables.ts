@@ -96,25 +96,6 @@ export const readSuperTableDescriptors = (
   return tables;
 };
 
-const records = <T>(
-  bytes: Buffer,
-  tablesOffset: number,
-  tables: Tables,
-  name: TableName,
-  parse: (record: Buffer, offset: number, index: number) => T,
-): T[] => {
-  const table = tables[name];
-  const { stride } = TABLES[name];
-  return Array.from({ length: table.count }, (_, index) => {
-    const start = table.start + index * stride;
-    return parse(
-      bytes.subarray(start, start + stride),
-      tablesOffset + start,
-      index,
-    );
-  });
-};
-
 const readNameBytes = (bytes: Buffer, offset: number): Buffer => {
   const field = bytes.subarray(0, NAME_BYTES);
   const zero = field.indexOf(0);
@@ -146,8 +127,6 @@ const readDevice = (
   const first = fields.word(0, 64);
   const bytes = fields.word(16, 64);
   const sectors = bytes / SECTOR;
-  // `first == sectors` names the sector just past the device. A linear
-  // extent has a non-zero length, so that sector is not a usable start.
   if (
     bytes === 0n ||
     bytes % SECTOR !== 0n ||
@@ -243,8 +222,6 @@ const readExtent = (
       offset + 12,
     );
   const physical = physicalSector * SECTOR;
-  // A short capture affects byte availability, while the checked device
-  // bounds above determine whether this mapping is valid metadata.
   const imageRangeStatus =
     rawFileSize === null || deviceIndex !== 0
       ? "not-in-image"
@@ -289,37 +266,33 @@ export const readSuperPartitions = (
   },
   minorVersion: number,
 ): SuperPartition[] => {
-  const groups = records(bytes, tablesOffset, tables, "groups", readGroup);
-  const devices = records(
-    bytes,
-    tablesOffset,
-    tables,
-    "block_devices",
-    (record, offset, index) => readDevice(record, offset, index, metadataEnd),
+  const records = <T>(
+    name: TableName,
+    parse: (record: Buffer, offset: number, index: number) => T,
+  ): T[] => {
+    const table = tables[name];
+    const { stride } = TABLES[name];
+    return Array.from({ length: table.count }, (_, index) => {
+      const start = table.start + index * stride;
+      return parse(
+        bytes.subarray(start, start + stride),
+        tablesOffset + start,
+        index,
+      );
+    });
+  };
+  const groups = records("groups", readGroup);
+  const devices = records("block_devices", (record, offset, index) =>
+    readDevice(record, offset, index, metadataEnd),
   );
   const sectorsPerBlock = BigInt(logicalBlockSize) / SECTOR;
   const capturedBytes = rawFileSize === null ? null : BigInt(rawFileSize);
-  const extents = records(
-    bytes,
-    tablesOffset,
-    tables,
-    "extents",
-    (record, offset, index) =>
-      readExtent(
-        record,
-        offset,
-        index,
-        devices,
-        capturedBytes,
-        sectorsPerBlock,
-      ),
+  const extents = records("extents", (record, offset, index) =>
+    readExtent(record, offset, index, devices, capturedBytes, sectorsPerBlock),
   );
   const claimed = new Set<number>();
   const names = new Set<string>();
   const partitions = records(
-    bytes,
-    tablesOffset,
-    tables,
     "partitions",
     (record, offset, index): SuperPartition => {
       const name = readNameBytes(record, offset).toString("latin1");
@@ -376,7 +349,6 @@ export const readSuperPartitions = (
           logical_offset: String(logical),
         });
         logical += extent.length;
-        // AOSP accounts only for extents backed by storage in group capacity.
         if (extent.facts.kind === "linear")
           group.allocatedBytes += extent.length;
         if (logical > MAX_SECTORS * SECTOR)

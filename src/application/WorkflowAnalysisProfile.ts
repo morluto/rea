@@ -5,7 +5,16 @@ import {
 } from "../domain/analysisProfile.js";
 import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 
-/** Commit a workflow result to its upstream profile and applicable semantic revision. */
+const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
+  ["binary_overview", 5],
+  ["batch_decompile", 4],
+  ["trace_feature", 9],
+  ["get_call_graph", 3],
+  ["trace_native_values", 3],
+  ["trace_call_path", 2],
+  ["inspect_native_dispatch_metadata", 4],
+]);
+
 export const workflowAnalysisProfile = (
   upstream: AnalysisProfileCommitment,
   operation?: AnalysisOperation,
@@ -15,7 +24,6 @@ export const workflowAnalysisProfile = (
     workflowAnalysisProfileParameters(upstream, operation),
   );
 
-/** The owned profile shape, with null allowed when estimating its envelope. */
 export const workflowAnalysisProfileParameters = (
   upstream: AnalysisProfileCommitment | null,
   operation?: AnalysisOperation,
@@ -28,17 +36,5 @@ export const workflowAnalysisProfileParameters = (
         value_flow_absence: "recorded-versus-unavailable-v1",
       }
     : {}),
-  ...(operation === "binary_overview"
-    ? { workflow_revision: 5 }
-    : operation === "batch_decompile"
-      ? { workflow_revision: 4 }
-      : operation === "trace_feature"
-        ? { workflow_revision: 9 }
-        : operation === "get_call_graph"
-          ? { workflow_revision: 3 }
-          : operation === "trace_native_values"
-            ? { workflow_revision: 3 }
-            : operation === "trace_call_path"
-              ? { workflow_revision: 2 }
-              : { workflow_revision: 1 }),
+  workflow_revision: workflowRevisions.get(operation) ?? 1,
 });

@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -18,7 +19,6 @@ import {
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
 import { CdpScriptSourceBudget } from "./CdpScriptSourceBudget.js";
 
@@ -36,7 +36,6 @@ interface ElectronScriptCaptureInput {
   readonly files?: ElectronFileScope;
 }
 
-/** Normalize local script metadata and optionally approved source. */
 export const captureElectronScripts = async (
   input: ElectronScriptCaptureInput,
 ): Promise<ElectronPageInspection["scripts"]> => {
@@ -47,8 +46,6 @@ export const captureElectronScripts = async (
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.request.command_timeout_ms,
   );
-  // The scripts parsed by now are the capture; later scriptParsed events
-  // keep appending to the live list while this loop awaits.
   const scripts = [...input.scripts];
   const sourceBudget =
     input.request.include_script_sources && scripts.length > 0
@@ -56,7 +53,7 @@ export const captureElectronScripts = async (
       : undefined;
   try {
     for (const script of scripts) {
-      throwIfCallerCancelled(input.signal);
+      throwIfElectronInspectionCancelled(input.signal);
       const frame = input.frameScopeForScript(script);
       if (frame.state === "excluded") {
         input.completeness.exclude("scripts", "out_of_target_scope");
@@ -87,8 +84,6 @@ export const captureElectronScripts = async (
         is_module: script.isModule,
         language: script.language,
       };
-      // Digest text has fixed ASCII width; count the final metadata shape
-      // before canonical hashing or retaining the expanded public projection.
       const remaining =
         CDP_CAPTURE_SCRIPT_METADATA_LIMITS.retainedBytes - metadataBytes;
       const retainedBytes =
@@ -133,9 +128,4 @@ export const captureElectronScripts = async (
       compareUnicodeCodePoints(left.script_key, right.script_key),
     ),
   };
-};
-
-const throwIfCallerCancelled = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };

@@ -1,7 +1,10 @@
+import {
+  readArtifactEntries,
+  readArtifactEntriesWithFailure,
+} from "../../tests/fixtures/artifactEntries.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
@@ -15,6 +18,7 @@ import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
+import { sha256 } from "../../tests/support/sha256.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { n64RomFixture, n64RomImage } from "../domain/n64Rom.fixture.js";
 import {
@@ -23,34 +27,15 @@ import {
   N64_IPL3_END,
   N64_IPL3_OFFSET,
 } from "../domain/n64Rom.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
+import type { ArtifactEntry } from "../resources/index.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
-
-const digest = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const write = (bytes: Buffer, name = "game.z64"): Promise<string> =>
   createTestTempFile("rea-n64-", name, bytes);
 
 const read = async (bytes: Buffer) => {
   const reader = new N64RomArtifactReader(await write(bytes));
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
 
 describe("Nintendo 64 ROM reader", () => {
@@ -140,7 +125,7 @@ describe("Nintendo 64 ROM reader", () => {
       await write(image.encoded, "game.v64"),
     );
     expect(graph.manifest.root_format).toBe("n64-rom");
-    expect(graph.manifest.root_sha256).toBe(digest(image.encoded));
+    expect(graph.manifest.root_sha256).toBe(sha256(image.encoded));
     expect(graph.coverage.status).toBe("unknown");
     const program = graph.occurrences.find(
       (row) => row.logical_path === "program.z64",
@@ -157,8 +142,8 @@ describe("Nintendo 64 ROM reader", () => {
     expect(
       graph.nodes.find((node) => node.artifact_id === program?.artifact_id)
         ?.sha256,
-    ).toBe(digest(image.normalized));
-    expect(digest(image.encoded)).not.toBe(digest(image.normalized));
+    ).toBe(sha256(image.normalized));
+    expect(sha256(image.encoded)).not.toBe(sha256(image.normalized));
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,
@@ -225,7 +210,7 @@ it.each(["v64", "n64"] as const)(
         count++;
       }
       expect(count).toBeGreaterThan(1);
-      expect(hash.digest("hex")).toBe(digest(image.normalized));
+      expect(hash.digest("hex")).toBe(sha256(image.normalized));
 
       const controller = new AbortController();
       const stream = await reader.open(programEntry, controller.signal);
@@ -242,3 +227,24 @@ it.each(["v64", "n64"] as const)(
     }
   },
 );
+
+it("auto-detects a magic-only Nintendo 64 header and reports its short header as truncated", async () => {
+  const bytes = Buffer.from(n64RomImage().encoded.subarray(0, 4));
+  const path = await write(bytes, "game.bin");
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { format: "n64-rom" },
+  });
+  const result = await readArtifactEntriesWithFailure(
+    new N64RomArtifactReader(path),
+  );
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "n64-rom",
+      field: "header",
+      extent: { availableBytes: 4, requiredBytes: N64_HEADER_BYTES },
+    },
+  });
+});

@@ -112,7 +112,6 @@ it.each([
 
 it("does not scan an unnamed ELF section whose declared range leaves the file", async () => {
   const bytes = rustElfSectionNameFixture("empty");
-  // The compiler path still exists at 2048, but its declared section no longer fits.
   bytes.writeBigUInt64LE(BigInt(bytes.length), 384 + 32);
   expect(
     readBinaryContainer(bytes, "elf-directory").sections,
@@ -147,7 +146,6 @@ it.each([
 ] as const)(
   "reads a rustc hash followed by %s only when it is a path separator",
   async (separator, hashes) => {
-    // Windows builds store /rustc/<hash>\library\...; the fixture path is at 2048.
     const bytes = createRustImage({ format: "pe" });
     bytes.write(
       separator,
@@ -385,7 +383,7 @@ it("refuses invalid zlib and PE padding without its required layout facts", asyn
   const bytes = createRustImage({ format: "pe", includeRustc: false });
   bytes.writeUInt32LE(0, entry + 8);
   bytes.writeUInt32LE(512, entry + 16);
-  bytes.writeUInt32LE(512, 188); // Optional-header FileAlignment.
+  bytes.writeUInt32LE(512, 188);
   const payloadOffset = 1024;
   const nonzeroSuffix = Buffer.from(bytes);
   nonzeroSuffix[payloadOffset + payloadBytes] = 1;
@@ -465,7 +463,7 @@ it("finds rustc paths in read-only ELF load data without section headers", async
   bytes.writeBigUInt64LE(0n, 40);
   bytes.writeUInt16LE(0, 60);
   bytes.writeUInt16LE(0, 62);
-  bytes.writeUInt32LE(4, 132); // PF_R, no write or execute permission.
+  bytes.writeUInt32LE(4, 132);
 
   expect(await inspectImage(bytes)).toMatchObject({
     auditable_metadata: null,
@@ -501,8 +499,6 @@ it("refuses a universal Mach-O container", async () => {
 
 it("keeps the container's truncated failure and its facts unchanged", async () => {
   const bytes = createRustImage({ format: "elf" });
-  // The fixture's first program header is at byte 128; p_filesz and
-  // p_memsz are at +32 and +40.
   bytes.writeBigUInt64LE(BigInt(bytes.length) * 2n, 128 + 32);
   bytes.writeBigUInt64LE(BigInt(bytes.length) * 2n, 128 + 40);
   const rust = await thrown(() => inspectImage(bytes));
@@ -517,9 +513,25 @@ it("keeps the container's truncated failure and its facts unchanged", async () =
   });
 });
 
+it("reports a dependency zlib stream cut inside its trailer as truncated", async () => {
+  const bytes = createRustImage({
+    format: "elf",
+    payload: rustDependencyPayload().subarray(0, -1),
+  });
+  const cause = await thrown(() => inspectImage(bytes));
+  expect(cause).toBeInstanceOf(ParseFailureError);
+  expect(cause).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "rust-auditable",
+      offset: 1024,
+      field: "section",
+    },
+  });
+});
+
 it("does not read SHT_NOBITS dependency sections as stored bytes", async () => {
   const bytes = createRustImage({ format: "elf" });
-  // The fixture writes the .dep-v0 section header at byte 384.
   bytes.writeUInt32LE(8, 384 + 4);
   expect(await thrown(() => inspectImage(bytes))).toMatchObject({
     failure: { kind: "malformed", format: "rust-auditable" },
@@ -528,7 +540,6 @@ it("does not read SHT_NOBITS dependency sections as stored bytes", async () => {
 
 it("reads a rustc path from a read-only ELF section whose name exceeds 64 bytes", async () => {
   const bytes = createRustImage({ format: "elf", omitSection: true });
-  // omitSection places the rustc section header at 384 and shstrtab at 320.
   const nameOffset = bytes.readUInt32LE(384);
   const tableOffset = Number(bytes.readBigUInt64LE(320 + 24));
   const longName = Buffer.concat([Buffer.alloc(65, 0x61), Buffer.from([0])]);
@@ -648,7 +659,7 @@ const positionalImage = (bytes: Buffer, pause?: () => Promise<void>) => {
 it("reads overlapping read-only ELF section and load bytes once", async () => {
   const bytes = Buffer.alloc(8192);
   rustElfSectionNameFixture("named").copy(bytes);
-  bytes.writeUInt32LE(4, 132); // Read-only PT_LOAD.
+  bytes.writeUInt32LE(4, 132);
   bytes.writeBigUInt64LE(4096n, 136);
   bytes.writeBigUInt64LE(0x401000n, 144);
   bytes.writeBigUInt64LE(4096n, 160);

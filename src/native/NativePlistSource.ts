@@ -5,16 +5,15 @@ import {
   mapArtifactFileFailure,
   resolveArtifactSourcePath,
   ArtifactReaderFailure,
-  ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
   artifactFileCancellationError,
-  bindArtifactFileCleanup,
   assertArtifactReadActive,
   withArtifactRegularFile,
   type ArtifactResourceScope,
 } from "../resources/index.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { hasBinaryPlistHeaderPrefix } from "../domain/apple/appleArchiveFormat.js";
 import { realpath, stat, type FileHandle } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { isPathWithinRoot } from "../domain/localPath.js";
@@ -33,13 +32,10 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { projectNativeFileCleanupFailure } from "./NativeFileCleanupFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   assertStableRegularFileIdentity,
@@ -53,11 +49,6 @@ import {
 } from "./parsers/plist.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * Resolved lookup identity and selection intent, independent of file readiness.
- * `selected` came from the caller's `path` input, `target` is the session
- * target itself, and `default` is the bundle's Info.plist.
- */
 export interface NativePlistSelection {
   readonly path: string;
   readonly origin: "selected" | "target" | "default";
@@ -77,8 +68,6 @@ export const resolveNativePlistSelection = async (
     )
       return ok({ path: target.path, origin: "target" });
     const source = target.sourcePath ?? target.path;
-    // Bundle admission records the source directory independently of its
-    // present readiness. A lost root cannot become a standalone selection.
     const bundleRoot =
       target.bundleInfoPlist !== undefined && source !== target.path
         ? source
@@ -113,7 +102,6 @@ export const resolveNativePlistSelection = async (
   }
 };
 
-/** Resolve a plist selection from the separately identified app resource root. */
 export const resolveBundleResourcePlistSelection = (
   root: ResolvedAppBundleResourceRoot,
   requested: string | undefined,
@@ -136,7 +124,6 @@ const bundlePlistSelection = (
         bundleRoot,
       };
 
-/** The bundle whose Contents/MacOS directory directly holds the program. */
 const macOSBundleRoot = (path: string): string | undefined => {
   const programs = dirname(path);
   const contents = dirname(programs);
@@ -145,11 +132,6 @@ const macOSBundleRoot = (path: string): string | undefined => {
     : undefined;
 };
 
-/**
- * Report a plist that cannot be decoded against the input that chose it: the
- * caller's `path` selection, the session target itself, or the target's
- * missing default, rather than as a failed tool run.
- */
 export const unreadablePlist = (
   selection: NativePlistSelection,
   reason: string,
@@ -159,7 +141,6 @@ export const unreadablePlist = (
   const sentence = reason.endsWith(".") ? reason : `${reason}.`;
   switch (selection.origin) {
     case "default": {
-      // Name the default that is missing and the selection that still works.
       const missingDefault = `The target has no readable default plist at ${path}: ${sentence} Select another plist in the target with the path input.`;
       return new AnalysisCapabilityUnavailableError(
         IDENTITY.id,
@@ -173,7 +154,6 @@ export const unreadablePlist = (
       );
     }
     case "target":
-      // The caller sent no `path`; the open target is the plist that failed.
       return new BinaryTargetError(
         path,
         `cannot inspect it as a property list: ${sentence}`,
@@ -196,45 +176,15 @@ interface PlistFileInput {
   readonly signal: AbortSignal | undefined;
 }
 
-/** Translate only physical file outcomes, never a later signal or arbitrary abort value. */
 export const nativePlistFailure = (
   cause: unknown,
   selection: NativePlistSelection | undefined,
-): AnalysisError => {
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const physical =
-      cause instanceof ArtifactFileCleanupFailure
-        ? cause.fileCleanupFailure
-        : undefined;
-    const previous =
-      physical?.outcome.kind === "failed"
-        ? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection)
-        : physical?.completionCancellation === undefined
-          ? undefined
-          : cancelledBy(
-              "inspect_plist",
-              carriedReason(physical.completionCancellation.reason),
-            );
-    const previousProjection =
-      previous === undefined ? null : projectAnalysisError(previous);
-    const failure = new ProviderCleanupError(
-      IDENTITY.id,
-      cause.cleanup.resources,
-      {
-        reason: cause.cleanup.reason,
-        previous_error: previousProjection,
-      },
-      {
-        operation: "inspect_plist",
-        cause,
-        cleanupPrimary: previous,
-      },
-    );
-    bindArtifactFileCleanup(cause, failure);
-    return failure;
-  }
-  return nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
-};
+): AnalysisError =>
+  projectNativeFileCleanupFailure(cause, {
+    providerId: IDENTITY.id,
+    operation: "inspect_plist",
+    classifyPrimary: (facts) => nativePlistPrimaryFailure(facts, selection),
+  }) ?? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
 
 const nativePlistPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,
@@ -383,7 +333,6 @@ const plistOutsideBundle = (selection: NativePlistSelection): AnalysisError => {
   );
 };
 
-/** Resolve the path once for admission, without giving it to command producers. */
 const admitBundlePlist = async (
   selection: NativePlistSelection,
   root: string,
@@ -424,8 +373,6 @@ const verifyBundlePlist = async (
     await observePlistRoot(admitted.root),
   );
   try {
-    // Resolve the user's spelling again so an alias change cannot silently
-    // select a different source. Compare the named file to this exact open.
     await assertArtifactSelectedSource(admitted.path, selection.path);
     await assertStableRegularFileIdentity(file, admitted.path, initial, {
       symlinks: "reject",
@@ -436,7 +383,6 @@ const verifyBundlePlist = async (
   }
 };
 
-/** The admitted path and the owned descriptor must agree before reading. */
 export const readNativePlistBytes = async (
   input: PlistFileInput,
 ): Promise<Result<Buffer, AnalysisError>> => {
@@ -526,10 +472,6 @@ const readPlistSourceBytes = async (
   return bytes;
 };
 
-/**
- * Bytes examined for leading markup when `file` does not name the format.
- * This is a probe window, not a document cap, and has no runtime override.
- */
 const PLIST_MARKUP_PROBE_BYTES = 4096;
 const PLIST_PROBE_DECODERS = {
   "utf-8": new TextDecoder("utf-8"),
@@ -537,16 +479,17 @@ const PLIST_PROBE_DECODERS = {
   "utf-16be": new TextDecoder("utf-16be"),
 } as const;
 
-/** Source classification remains independent of plutil's converted value format. */
 export const plistSourceFormat = (
   description: string,
   source: Uint8Array,
 ): z.infer<typeof inspectPlistSchema>["format"] => {
-  if (/binary property list/iu.test(description)) return "binary";
+  if (
+    hasBinaryPlistHeaderPrefix(source) ||
+    /binary property list/iu.test(description)
+  )
+    return "binary";
   if (/\bXML\b/iu.test(description)) return "xml";
   if (/\bJSON\b/iu.test(description)) return "json";
-  // `file` reports `data` for XML containing a control character or NUL byte,
-  // which CoreFoundation can still read, so the source decides the label.
   const head = source.subarray(0, PLIST_MARKUP_PROBE_BYTES);
   const encoding =
     head[0] === 0xff && head[1] === 0xfe
