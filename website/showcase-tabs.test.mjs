@@ -5,7 +5,11 @@ import { chromium } from "playwright-core";
 
 const origin = "https://rea.tools";
 
-async function openShowcase(browser, route = "/") {
+async function openShowcase(
+  browser,
+  route = "/",
+  { translations = true } = {},
+) {
   const page = await browser.newPage({
     reducedMotion: "reduce",
     viewport: { width: 1440, height: 900 },
@@ -16,6 +20,7 @@ async function openShowcase(browser, route = "/") {
     ["/assets/i18n.js", "assets/i18n.js"],
     ["/assets/styles.css", "assets/styles.css"],
   ]);
+  if (!translations) files.delete("/assets/i18n.js");
   await page.route("**/*", (request) => {
     const url = new URL(request.request().url());
     const file = url.origin === origin && files.get(url.pathname);
@@ -353,4 +358,24 @@ await test("reasoning captions align with the reading edge in narrow home pages"
       assert.ok(gaps[align === "left" ? "right" : "left"] > 10);
     });
   }
+});
+
+await test("showcase and percent controls work when translation loading fails", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/", { translations: false });
+  const dino = page.locator("#showcase-tab-dino");
+  await dino.click();
+  assert.equal(await dino.getAttribute("aria-selected"), "true");
+  await page.locator('[data-percent-key="percent"]').click();
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "20",
+  );
+  assert.equal(
+    await page.locator("[data-percent-status]").textContent(),
+    "10% of 200 is 20. Press = to add it.",
+  );
 });
