@@ -88,6 +88,26 @@ cliTest(
     const output = join(root, "sources");
     const bytes = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 61, 0, 1]);
     await writeFile(path, bytes);
+    const missingBundle = await cli.run({
+      arguments: [
+        "decompile-jvm-artifact",
+        path,
+        output,
+        "--detail",
+        "summary",
+        "--json",
+      ],
+      environment: { REA_VINEFLOWER_COMMAND: command, REA_LOG_LEVEL: "silent" },
+      timeoutMs: 20_000,
+    });
+    expect(missingBundle.exitCode).toBe(1);
+    expect(missingBundle.json).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [{ message: expect.stringContaining("--evidence_output") }],
+      },
+    });
+    expect(await readdir(root)).toEqual(["Fixture.class"]);
     const decompilation = await cli.run({
       arguments: ["decompile-jvm-artifact", path, output, "--json"],
       environment: { REA_VINEFLOWER_COMMAND: command, REA_LOG_LEVEL: "silent" },

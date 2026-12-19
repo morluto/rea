@@ -508,6 +508,8 @@
 
 - Report static CarPlay scene declarations from Apple property lists and CarPlay capability declarations from inspected signature entitlements. [#19381](https://github.com/morluto/rea/pull/19381). Thanks @laichm1219-design.
 
+- Request a compact JVM source export in the CLI or MCP. The summary keeps the manifest and counts, with full source hashes and diagnostics in the retained Evidence.
+
 - Export reconstructed Java from a class, JAR or ZIP with a local Vineflower launcher. CLI and MCP keep source hashes, dependencies, diagnostics and a manifest. Thanks to @flitzrrr in [#3753](https://github.com/morluto/rea/pull/3753).
 
 ### ⚠ BREAKING CHANGES

@@ -1,4 +1,5 @@
 import type { JvmRequest } from "../../src/domain/jvm/jvmAnalysis.js";
+import { jvmFixtureExecution } from "../fixtures/jvmExecution.js";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -116,6 +117,57 @@ it.each([false, true])(
       });
   },
 );
+
+it("keeps the complete source report if a one-time export has no retention", async () => {
+  const cli = createCommandCli();
+  const stderr = "observed warning\n".repeat(3_000);
+  const execute = vi.fn(async (request: JvmRequest) =>
+    jvmFixtureExecution(request, stderr),
+  );
+  const close = vi.fn(async () => {});
+  registerJvmCommands(
+    cli,
+    silentLogger,
+    {},
+    {
+      async inspectAvailability() {
+        return {
+          status: "available",
+          code: null,
+          reason: null,
+          diagnostics: {},
+        };
+      },
+      execute,
+      close,
+    },
+  );
+  let stdout = "";
+  await cli.serve(
+    [
+      "decompile-jvm-artifact",
+      "/targets/probe.jar",
+      "/analysis/probe",
+      "--no-retain",
+      "--json",
+    ],
+    {
+      stdout: (text) => {
+        stdout += text;
+      },
+      exit: () => undefined,
+    },
+  );
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(stdout)).toMatchObject({
+    operation: "decompile_jvm_artifact",
+    normalized_result: {
+      diagnostics: { stderr },
+      sources: [{ relative_path: "org/example/Probe.java" }],
+    },
+  });
+});
 
 it("retains the completed JVM observation when interrupted during final close", async () => {
   const client = {

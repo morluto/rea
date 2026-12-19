@@ -121,6 +121,9 @@ export const deliverCliAnalysisEvidence = async (
     signal,
     detail,
     evidenceOutput,
+    ...(input.rerunRecoversResult === undefined
+      ? {}
+      : { rerunRecoversResult: input.rerunRecoversResult }),
     ...(input.callerInputPath === undefined
       ? {}
       : { callerInputPath: input.callerInputPath }),

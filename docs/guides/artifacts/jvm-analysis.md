@@ -67,6 +67,10 @@ Equivalent MCP input:
 }
 ```
 
+For a large export, add `--detail summary --evidence_output /work/export-evidence.json` to a fresh CLI request. The summary includes the manifest path and hash, source and dependency counts, the selected prefix, and the lengths of captured diagnostics. The Evidence bundle keeps every source and dependency hash and the captured diagnostic text. Choose a new bundle path outside the export directory.
+
+In MCP, request `"detail": "summary"` with a session that retains Evidence. Read the full inventory with `inspect_analysis_view` using `normalized_result.parent_evidence_id` and the `evidence-json` view. Use `complete` when you need the entire report inline. An export writes files once. Read the retained result instead of repeating a request against an existing destination.
+
 - Inputs and dependencies are absolute paths to regular local files.
 - The output directory must be absolute and absent; its parent must already exist. Existing destinations are rejected without overwriting caller files.
 - `classpath` supplies regular `.jar` or `.class` dependency files for type resolution only. REA snapshots each input and checks it again before publication. A missing selected file fails the request. Omitted libraries can change the source without producing a warning.
