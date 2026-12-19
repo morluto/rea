@@ -100,6 +100,8 @@
 
 - Place translation fallback notices in the visible main region and report pages where no such region exists. [#21546](https://github.com/morluto/rea/pull/21546). Thanks @ShuaixinHuang.
 
+- Keep headings in hidden sections out of the website contents list and skip their copy-link buttons. [#21714](https://github.com/morluto/rea/pull/21714). Thanks @XiaoBinGan.
+
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
 
 - Require a translated page’s English hreflang link to point to its own route. [#21595](https://github.com/morluto/rea/pull/21595). Thanks @2SinceJuly.
