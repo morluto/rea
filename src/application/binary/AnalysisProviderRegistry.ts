@@ -53,6 +53,13 @@ import {
   evaluateAnalysisProviderCandidate,
   type AnalysisProviderCandidateEvaluation,
 } from "./AnalysisProviderEvaluation.js";
+import {
+  decideAutoProviderSelection,
+  pendingProviderCandidates,
+  type EligibleAnalysisProviderEvaluation,
+  type ProviderCandidateEligibility,
+  type ProviderSelectionState,
+} from "./AutoProviderSelectionPolicy.js";
 import { withCandidateRejections } from "./AnalysisProviderCandidateDiagnostics.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { ownedProcessPrerequisiteAvailability } from "../../providers/ownedProcessAvailability.js";
@@ -82,6 +89,7 @@ export interface AnalysisProviderCandidateStatus {
         readonly diagnostics: Readonly<Record<string, JsonValue>>;
       };
   readonly selected: boolean;
+  readonly eligibility: ProviderCandidateEligibility;
   readonly capabilities: readonly CapabilityDescriptor[];
   readonly selectionSource: AnalysisProviderSelectionSource | null;
   readonly rejections: readonly ProviderSelectionRejection[];
@@ -102,6 +110,8 @@ export interface AnalysisProviderBinding {
 export interface AnalysisProviderSelection {
   readonly requestedProviderId: string;
   readonly binding: AnalysisProviderBinding | null;
+  readonly selectionState: ProviderSelectionState;
+  readonly unboundReason?: "auxiliary-inspection";
   readonly candidates: readonly AnalysisProviderCandidateStatus[];
 }
 
@@ -341,6 +351,7 @@ export class AnalysisProviderRegistry {
                 diagnostics: {},
               },
         selected: false,
+        eligibility: "unevaluated",
         capabilities: provider
           .capabilities()
           .map((capability) => structuredClone(capability)),
@@ -527,6 +538,8 @@ export class AnalysisProviderRegistry {
         return ok({
           requestedProviderId: selector,
           binding: null,
+          selectionState: "unbound",
+          unboundReason: "auxiliary-inspection",
           candidates: baseline,
         });
       if (
@@ -540,7 +553,11 @@ export class AnalysisProviderRegistry {
         return ok({
           requestedProviderId: selector,
           binding: null,
-          candidates: baseline,
+          selectionState: "unbound",
+          candidates: baseline.map((status) => ({
+            ...status,
+            eligibility: "ineligible" as const,
+          })),
         });
       if (selector !== "auto")
         return await this.#selectConcrete(
@@ -567,22 +584,34 @@ export class AnalysisProviderRegistry {
   unboundOperationError(
     operation: string,
     selection: AnalysisProviderSelection,
+    supportsOperation: (hasOperation: (name: string) => boolean) => boolean = (
+      hasOperation,
+    ) => hasOperation(operation),
   ): ProviderSelectionError {
+    const pending = selection.selectionState === "selection_required";
+    const choices = pending
+      ? pendingProviderCandidates(selection).filter(({ capabilities }) =>
+          supportsOperation((name) =>
+            capabilities.some(
+              (capability) =>
+                capability.available && capability.operation === name,
+            ),
+          ),
+        )
+      : selection.candidates;
     const reason: ProviderSelectionFailureReason =
-      selection.candidates.length > 0 &&
-      selection.candidates.every(
-        ({ targetSupport }) => targetSupport.status === "unsupported",
-      )
-        ? "target_unsupported"
-        : "provider_unavailable";
-    return selectionError(
-      reason,
-      selection.requestedProviderId,
-      selection.candidates,
-      {
-        operation,
-      },
-    );
+      pending && choices.length > 0
+        ? "ambiguous"
+        : selection.candidates.length > 0 &&
+            selection.candidates.every(
+              ({ targetSupport }) => targetSupport.status === "unsupported",
+            )
+          ? "target_unsupported"
+          : "provider_unavailable";
+    return selectionError(reason, selection.requestedProviderId, choices, {
+      operation,
+      rejectionCandidates: selection.candidates,
+    });
   }
 
   async #selectConcrete(
@@ -649,10 +678,7 @@ export class AnalysisProviderRegistry {
       selectedResult(
         providerId,
         source,
-        {
-          ...evaluated,
-          profile: evaluated.profile,
-        },
+        { ...evaluated, profile: evaluated.profile },
         statuses,
       ),
     );
@@ -685,7 +711,7 @@ export class AnalysisProviderRegistry {
               })
             : ok({
                 candidate: provider,
-                status,
+                status: { ...status, eligibility: "ineligible" },
               } satisfies AnalysisProviderCandidateEvaluation);
         },
       ),
@@ -714,29 +740,16 @@ export class AnalysisProviderRegistry {
     const statuses = evaluations.map(({ status }) =>
       withCandidateRejections(status),
     );
-    const usable = evaluations.filter(
-      (
-        evaluation,
-      ): evaluation is AnalysisProviderCandidateEvaluation & {
-        readonly profile: AnalysisProfileCommitment;
-      } => evaluation.profile !== undefined,
-    );
-    if (usable.length === 0)
+    const decision = decideAutoProviderSelection(evaluations);
+    if (decision.state !== "bound")
       return ok({
         requestedProviderId: "auto",
         binding: null,
+        selectionState: decision.state,
         candidates: statuses,
       });
-    if (usable.length > 1)
-      return err(
-        selectionError(
-          "ambiguous",
-          "auto",
-          usable.map(({ status }) => status),
-          { rejectionCandidates: statuses },
-        ),
-      );
-    const selected = usable[0];
+    const selected: EligibleAnalysisProviderEvaluation | undefined =
+      decision.eligible[0];
     if (selected === undefined)
       throw new TypeError("Usable provider selection disappeared");
     return ok(
@@ -816,6 +829,7 @@ const projectCandidateStatus = async (
             ) ?? provider.inspectTargetSupport(target)),
           ),
     selected: false,
+    eligibility: "unevaluated",
     capabilities: readiness.capabilities.map((capability) =>
       structuredClone(capability),
     ),
@@ -826,30 +840,23 @@ const projectCandidateStatus = async (
 
 const selectedResult = (
   requestedProviderId: string,
-  source: AnalysisProviderSelectionSource,
-  evaluated: AnalysisProviderCandidateEvaluation & {
-    readonly profile: AnalysisProfileCommitment;
+  source: AnalysisProviderBinding["selectionSource"],
+  evaluated: EligibleAnalysisProviderEvaluation & {
     readonly createClient?: AnalysisProviderBoundClientFactory;
   },
   statuses: readonly AnalysisProviderCandidateStatus[],
 ): AnalysisProviderSelection => {
-  const identity = evaluated.profile.provider;
-  const capabilities = evaluated.status.capabilities.map((capability) => ({
-    ...capability,
-    provider: structuredClone(identity),
-  }));
-  const selectedStatus = withCandidateRejections({
+  const capabilities = evaluated.status.capabilities;
+  const selectedStatus = {
     ...evaluated.status,
-    provider: structuredClone(identity),
     selected: true,
-    capabilities,
     selectionSource: source,
-  });
+  } satisfies AnalysisProviderCandidateStatus;
   return {
     requestedProviderId,
     binding: {
       provider: evaluated.candidate,
-      identity: structuredClone(identity),
+      identity: structuredClone(evaluated.profile.provider),
       selectionSource: source,
       profile: structuredClone(evaluated.profile),
       ...(evaluated.releaseVerification === undefined
@@ -866,6 +873,7 @@ const selectedResult = (
         : { createClient: evaluated.createClient }),
       capabilities,
     },
+    selectionState: "bound",
     candidates: replaceCandidate(statuses, selectedStatus),
   };
 };

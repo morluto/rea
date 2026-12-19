@@ -29,6 +29,7 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
+  AnalysisResourceConstraintError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
@@ -54,6 +55,7 @@ import type {
   BinarySessionPort,
   BinaryOpenResult,
   OpenSelectionReceipt,
+  BinarySessionStatusSnapshot,
 } from "./BinarySessionPort.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 import {
@@ -81,6 +83,7 @@ import {
   requiresNativeSourceAdmissionBeforeReplay,
   snapshotNotSavedLimitation,
 } from "./AnalysisSnapshotCache.js";
+import { pendingProviderCandidates } from "./AutoProviderSelectionPolicy.js";
 import {
   resolveSessionOpen,
   resolveSessionTarget,
@@ -100,6 +103,10 @@ import {
   type EngineCloseReport,
 } from "../../domain/engineCloseReport.js";
 import { closeAnalysisClient } from "../../providers/AnalysisClientCleanup.js";
+import {
+  createProviderSelectionEvidence,
+  type ProviderSelectionEvidenceOmission,
+} from "./ProviderSelectionEvidence.js";
 import { bundleExecutableProvenance } from "../../domain/apple/bundleExecutableProvenance.js";
 import {
   analysisErrorWithCleanupDependencies,
@@ -145,6 +152,9 @@ interface SessionBinding extends SessionRun {
   readonly target: BinaryTarget;
   readonly profile: AnalysisProfileCommitment | null;
   readonly profilelessWorkflowProfile?: AnalysisProfileCommitment;
+  readonly selectionEvidenceOmission?:
+    | ProviderSelectionEvidenceOmission
+    | undefined;
   nativeSourceAdmitted: boolean;
 }
 
@@ -390,17 +400,10 @@ export class BinarySession
     });
   }
 
-  /**
-   * Fast-path liveness gate (#1719): short-circuit only when the retained
-   * client is genuinely alive. The probe reads the child's operation health
-   * rather than the composite's unconditionally-ok `health`, so a dead child
-   * falls through and a real client is started; an aborted caller leaves the
-   * session untouched. Returns the fast-path result, or undefined to fall
-   * through to the slow path.
-   */
   async #tryRetainedFastPath(
     retained: SessionBinding,
     target: BinaryTarget,
+    route: SessionProviderRoute,
     options: Pick<BinarySessionOpenOptions, "signal" | "snapshot">,
   ): Promise<Result<BinaryTarget, AnalysisError> | undefined> {
     const live = await this.#retainedClientLive(retained.client, options);
@@ -411,7 +414,13 @@ export class BinarySession
       const imported = this.importAnalysisSnapshot(options.snapshot);
       if (!imported.ok) return imported;
     }
-    this.#active = { ...retained, target };
+    let selectionEvidenceOmission = retained.selectionEvidenceOmission;
+    if (route !== retained.route || selectionEvidenceOmission !== undefined) {
+      const recorded = this.#recordProviderSelection(target, route);
+      if (!recorded.ok) return recorded;
+      selectionEvidenceOmission = recorded.value;
+    }
+    this.#active = { ...retained, target, route, selectionEvidenceOmission };
     return ok(target);
   }
 
@@ -632,6 +641,7 @@ export class BinarySession
       const fastPath = await this.#tryRetainedFastPath(
         retained,
         target,
+        route,
         options,
       );
       if (fastPath !== undefined) return fastPath;
@@ -759,6 +769,16 @@ export class BinarySession
         return err(await this.#failedOpen(run, previous, imported.error));
       }
     }
+    const recorded = this.#recordProviderSelection(target, route);
+    if (!recorded.ok) {
+      this.#active = undefined;
+      return err(await this.#failedOpen(run, previous, recorded.error));
+    }
+    if (recorded.value !== undefined)
+      this.#active = {
+        ...this.#active,
+        selectionEvidenceOmission: recorded.value,
+      };
     return ok(target);
   }
 
@@ -869,6 +889,26 @@ export class BinarySession
         );
       return ok(value);
     });
+  }
+
+  #recordProviderSelection(
+    target: BinaryTarget,
+    route: SessionProviderRoute,
+  ): Result<ProviderSelectionEvidenceOmission | undefined, AnalysisError> {
+    const selection = route.selection;
+    if (selection === undefined || selection.candidates.length === 0)
+      return ok(undefined);
+    const created = createProviderSelectionEvidence(target, selection);
+    if (!created.ok) return created;
+    const recorded = this.recordEvidence(created.value);
+    if (recorded.ok) return ok(undefined);
+    const failure = recorded.error;
+    if (
+      failure instanceof AnalysisResourceConstraintError &&
+      (failure.resource === "capacity" || failure.resource === "memory")
+    )
+      return ok(failure.resource);
+    return recorded;
   }
 
   beginShutdown(): void {
@@ -1286,13 +1326,21 @@ export class BinarySession
       : primary;
   }
 
-  status(options: BinarySessionStatusOptions = {}): Promise<JsonValue> {
+  async status(options?: BinarySessionStatusOptions): Promise<JsonValue> {
+    return (await this.statusSnapshot(options)).status;
+  }
+
+  statusSnapshot(
+    options: BinarySessionStatusOptions = {},
+  ): Promise<BinarySessionStatusSnapshot> {
     return options.refreshCandidates === true
       ? this.#serialize(() => this.#status(options), { abortPrompts: false })
       : this.#status(options);
   }
 
-  #status(options: BinarySessionStatusOptions): Promise<JsonValue> {
+  async #status(
+    options: BinarySessionStatusOptions,
+  ): Promise<BinarySessionStatusSnapshot> {
     const resourceRun = this.#activeBundleResources;
     const run =
       this.#active ??
@@ -1301,7 +1349,9 @@ export class BinarySession
       this.#pendingCleanup?.run;
     const client = run?.client;
     const cleanupRetry = this.#statusCleanupRetry();
-    return binarySessionStatus({
+    const route = this.#currentRoute();
+    const selectionEvidenceOmission = this.#active?.selectionEvidenceOmission;
+    const status = await binarySessionStatus({
       ...options,
       investigation: this.investigationStatistics(),
       target: this.#active?.target,
@@ -1311,7 +1361,10 @@ export class BinarySession
             bundleResourceRoot: resourceRun.root,
             resourceCapabilities: resourceRun.capabilities,
           }),
-      route: this.#currentRoute(),
+      route,
+      ...(selectionEvidenceOmission === undefined
+        ? {}
+        : { selectionEvidenceOmission }),
       router: this.#providerRouter,
       runtimeUnavailability: this.#runtimeAvailability.entries,
       runId: run?.runId,
@@ -1323,6 +1376,10 @@ export class BinarySession
         this.#externalMutationCleanupFailure?.cleanupIncomplete === true ||
         this.#retainsCloseCleanup(),
     });
+    return {
+      status,
+      pendingProviderCandidates: pendingProviderCandidates(route.selection),
+    };
   }
 
   activeTarget(): BinaryTarget | undefined {
