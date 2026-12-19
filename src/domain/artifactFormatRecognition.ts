@@ -378,7 +378,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("evtx", hasEvtxHeader),
   when("sqlite", hasSqliteHeader),
-  when("hermes-bytecode", hasHermesBytecodeHeader),
+  ({ prefix, fileSize }) =>
+    hasHermesBytecodeHeader(prefix, fileSize)
+      ? { state: "recognized", format: "hermes-bytecode" }
+      : undefined,
   when("windows-shortcut", hasWindowsShortcutHeader),
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
