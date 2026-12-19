@@ -64,7 +64,11 @@ export interface MachoLayout {
   fixups: FixupCommands;
   baseAddress: bigint;
   offset(address: bigint, size?: number): number;
-  readCString(address: bigint, maximumBytes?: number): Buffer;
+  readCString(
+    address: bigint,
+    maximumBytes?: number,
+    onScanned?: (bytes: number) => void,
+  ): Buffer;
 }
 
 const hex = hexLiteral;
@@ -177,18 +181,18 @@ export const parseMachoLayout = (
       );
     }
   };
-  const readCString = (address: bigint, maximumBytes?: number): Buffer => {
+  const readCString = (
+    address: bigint,
+    maximumBytes = sliceEnd - slice,
+    onScanned?: (bytes: number) => void,
+  ): Buffer => {
     offset(address);
-    const sliceBytes = sliceEnd - slice;
-    const callerBound = maximumBytes !== undefined && maximumBytes < sliceBytes;
+    const sliceSize = sliceEnd - slice;
+    const allowance = Math.min(sliceSize, maximumBytes);
     try {
-      return mappings.readCString(
-        bytes,
-        address,
-        callerBound ? maximumBytes : sliceBytes,
-      );
+      return mappings.readCString(bytes, address, allowance, onScanned);
     } catch (cause) {
-      if (callerBound && isBinaryStringReadLimit(cause)) throw cause;
+      if (allowance < sliceSize && isBinaryStringReadLimit(cause)) throw cause;
       if (
         !(cause instanceof BinaryFormatFailure) &&
         !isBinaryStringReadLimit(cause)

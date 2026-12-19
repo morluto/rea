@@ -1,3 +1,7 @@
+import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
 import type { PointerFixups } from "../domain/apple/appleMachoFixups.js";
 import type {
@@ -5,6 +9,40 @@ import type {
   FacetDecodeFacts,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import type { ObjcClassListScan } from "./AppleObjcDispatchFacets.js";
+
+export const appleMetadataOutputExhausted = () =>
+  parseLimitConstraint(
+    "inspect_native_dispatch_metadata",
+    "capacity",
+    decodeLimit(
+      "macho",
+      `Apple static metadata exceeds the ${NATIVE_COMMAND_OUTPUT_BUDGET_BYTES}-byte output allowance.`,
+      {
+        name: "apple-metadata-output-bytes",
+        maximum: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+      },
+    ),
+    {
+      legacyMaximumKey: "max_output_bytes",
+      retryable: false,
+      measuredExhaustion: true,
+      remediationAction:
+        "Reduce max_records to inspect a smaller set of metadata records.",
+    },
+  );
+
+export const createAppleDiagnosticBudget = () => {
+  let remaining = NATIVE_COMMAND_OUTPUT_BUDGET_BYTES;
+  return (...parts: string[]): string => {
+    remaining -= 2;
+    if (remaining < 0) throw appleMetadataOutputExhausted();
+    for (const part of parts) {
+      remaining -= jsonStringByteLength(part, remaining + 2) - 2;
+      if (remaining < 0) throw appleMetadataOutputExhausted();
+    }
+    return parts.join("");
+  };
+};
 
 const describeFixups = (fixups: PointerFixups): string => {
   const descriptions: string[] = [];
@@ -28,6 +66,7 @@ const describeFixups = (fixups: PointerFixups): string => {
 /** The facts of one Apple dispatch metadata decode that its coverage reports. */
 export interface DispatchCoverageInput {
   readonly result: ObjcSwiftMetadata;
+  readonly diagnostic?: ((...parts: string[]) => string) | undefined;
   readonly failures: readonly string[];
   readonly categoryIssues: readonly DecodeIssue[];
   readonly examined: number;
@@ -45,6 +84,7 @@ export interface DispatchCoverageInput {
 export const pushDispatchCoverage = (input: DispatchCoverageInput): void => {
   const {
     result,
+    diagnostic = (...parts: string[]) => parts.join(""),
     failures,
     categoryIssues,
     examined,
@@ -90,13 +130,25 @@ export const pushDispatchCoverage = (input: DispatchCoverageInput): void => {
     if (record.decode?.status === "decoded") decodedClasses++;
     else
       classRecords.push(
-        `class ${record.name}: ${record.decode?.reason ?? record.decode?.status ?? "decode_status_missing"}`,
+        diagnostic(
+          "class ",
+          record.name,
+          ": ",
+          record.decode?.reason ??
+            record.decode?.status ??
+            "decode_status_missing",
+        ),
       );
   }
   for (const record of result.objc_protocol_records) {
     if (record.decode.status !== "decoded")
       classRecords.push(
-        `protocol ${record.name}: ${record.decode.reason ?? record.decode.status}`,
+        diagnostic(
+          "protocol ",
+          record.name,
+          ": ",
+          record.decode.reason ?? record.decode.status,
+        ),
       );
   }
   const categoryMethodReasons: string[] = [];
@@ -104,17 +156,44 @@ export const pushDispatchCoverage = (input: DispatchCoverageInput): void => {
     if (record.decode.status === "decoded") continue;
     if (record.category === undefined)
       classRecords.push(
-        `method ${record.class_name} ${record.method_type} ${record.selector}: ${record.decode.reason ?? record.decode.status}`,
+        diagnostic(
+          "method ",
+          record.class_name,
+          " ",
+          record.method_type,
+          " ",
+          record.selector,
+          ": ",
+          record.decode.reason ?? record.decode.status,
+        ),
       );
     else
       categoryMethodReasons.push(
-        `category method ${record.category} ${record.class_name} ${record.method_type} ${record.selector}: ${record.decode.reason ?? record.decode.status}`,
+        diagnostic(
+          "category method ",
+          record.category ?? "null",
+          " ",
+          record.class_name,
+          " ",
+          record.method_type,
+          " ",
+          record.selector,
+          ": ",
+          record.decode.reason ?? record.decode.status,
+        ),
       );
   }
   for (const record of result.objc_ivars) {
     if (record.decode.status !== "decoded")
       classRecords.push(
-        `ivar ${record.class_name}.${record.name}: ${record.decode.reason ?? record.decode.status}`,
+        diagnostic(
+          "ivar ",
+          record.class_name,
+          ".",
+          record.name,
+          ": ",
+          record.decode.reason ?? record.decode.status,
+        ),
       );
   }
   const classReasons = [

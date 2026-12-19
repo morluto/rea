@@ -1,4 +1,6 @@
 import { hexLiteral as hex } from "../domain/hexLiteral.js";
+import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -42,7 +44,10 @@ const decoded = { status: "decoded" as const, reason: null };
 const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
 const RO_META = 1;
 
-const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
+export const readLocalClass = (
+  read: Pick<ObjcDispatchReaders, "pointer" | "string">,
+  address: bigint,
+) => {
   const ro = read.pointer(address + 32n) & ~7n;
   const name = read.string(read.pointer(ro + 24n));
   if (name.length === 0)
@@ -57,7 +62,7 @@ const resolveSuperclass = (
   read: ObjcDispatchReaders,
   address: bigint,
   className: string,
-  failures: string[],
+  failure: (...parts: string[]) => void,
 ): { name: string | null; address: string | null } => {
   const external = boundClassName(read, address + 8n);
   if (external !== undefined) return { name: external, address: null };
@@ -70,8 +75,13 @@ const resolveSuperclass = (
     };
   } catch (cause: unknown) {
     if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-    failures.push(
-      `Superclass pointer ${hex(superclass)} of ${className} could not be decoded: ${errorMessage(cause)}`,
+    failure(
+      "Superclass pointer ",
+      hex(superclass),
+      " of ",
+      className,
+      " could not be decoded: ",
+      errorMessage(cause),
     );
     return { name: null, address: hex(superclass) };
   }
@@ -92,6 +102,7 @@ export const decodeObjcDispatchFacets = (input: {
   budget: DispatchRecordBudget;
   maxListSlots: number;
   result: ObjcSwiftMetadata;
+  failure?: ((...parts: string[]) => void) | undefined;
 }): {
   failures: string[];
   categoryIssues: DecodeIssue[];
@@ -110,8 +121,15 @@ export const decodeObjcDispatchFacets = (input: {
     result,
   } = input;
   const failures: string[] = [];
+  const failure =
+    input.failure ??
+    ((...parts: string[]) => {
+      failures.push(parts.join(""));
+    });
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
+  const maximumProjectedMethodBytes = NATIVE_COMMAND_OUTPUT_BUDGET_BYTES / 4;
+  let projectedMethodBytes = 0;
   const methods = (
     list: bigint,
     className: string,
@@ -238,7 +256,7 @@ export const decodeObjcDispatchFacets = (input: {
       u64: read.u64,
     },
     result,
-    failures,
+    failure,
   });
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
@@ -287,7 +305,7 @@ export const decodeObjcDispatchFacets = (input: {
     };
     const report = () => {
       const text = diagnostics.text();
-      if (text !== null) failures.push(text);
+      if (text !== null) failure(text);
     };
     return { read: readSlot, report };
   };
@@ -316,7 +334,7 @@ export const decodeObjcDispatchFacets = (input: {
         protocolReader.record(pointer.value.address, pointer.value.membership);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        failure(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
@@ -350,11 +368,9 @@ export const decodeObjcDispatchFacets = (input: {
     const roFlags = read.u32(ro);
     const root = (roFlags & 2) !== 0;
     const swiftInitialized = (roFlags & RO_HAS_SWIFT_INITIALIZER) !== 0;
-    const superclass = resolveSuperclass(read, address, name, failures);
+    const superclass = resolveSuperclass(read, address, name, failure);
     if (superclass.name === null && superclass.address === null && !root)
-      failures.push(
-        `Superclass of ${name} requires external binding resolution`,
-      );
+      failure("Superclass of ", name, " requires external binding resolution");
     const ivarList = read.pointer(ro + 48n);
     let ivarCount: number | null = meta ? null : 0;
     let classListTruncated = false;
@@ -383,7 +399,7 @@ export const decodeObjcDispatchFacets = (input: {
         } catch (cause: unknown) {
           if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
           void cause;
-          failures.push(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
+          failure(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
         }
         const ivarName = read.string(read.pointer(entry + 8n));
         if (ivarName.length === 0)
@@ -421,12 +437,28 @@ export const decodeObjcDispatchFacets = (input: {
         });
       }
     }
-    const classMethods = methods(
+    const ownImplementations = methods(
       read.pointer(ro + 32n),
       name,
       meta ? "class" : "instance",
       undefined,
       onTruncated,
+    );
+    let methodProjectionLimited = false;
+    const classMethods = projectObjcClassMethods(
+      ownImplementations,
+      (selector) => {
+        const overhead = 128;
+        const remaining = maximumProjectedMethodBytes - projectedMethodBytes;
+        const bytes =
+          overhead + jsonStringByteLength(selector, remaining - overhead);
+        if (bytes > remaining) {
+          methodProjectionLimited = true;
+          return false;
+        }
+        projectedMethodBytes += bytes;
+        return true;
+      },
     );
     const properties = readObjcPropertiesOf(read, ro + 64n, {
       owner: name,
@@ -436,9 +468,7 @@ export const decodeObjcDispatchFacets = (input: {
     });
     const adoptedProtocols = protocolReader.readList(ro + 40n, onTruncated);
     if (!adoptedProtocols.ok)
-      failures.push(
-        `Protocol list of ${name}: ${adoptedProtocols.error.reason}`,
-      );
+      failure("Protocol list of ", name, ": ", adoptedProtocols.error.reason);
     const protocols = adoptedProtocols.ok
       ? adoptedProtocols.value
       : adoptedProtocols.error.names;
@@ -447,6 +477,11 @@ export const decodeObjcDispatchFacets = (input: {
         ? ["superclass_binding_unresolved"]
         : []),
       ...(classListTruncated ? ["max_records_reached"] : []),
+      ...(methodProjectionLimited
+        ? [
+            `class_method_projection_byte_budget_exhausted (${maximumProjectedMethodBytes} bytes)`,
+          ]
+        : []),
       ...(adoptedProtocols.ok ? [] : ["protocol_list_unreadable"]),
     ];
     const row: ObjcSwiftMetadata["objc_classes"][number] = {
@@ -454,7 +489,7 @@ export const decodeObjcDispatchFacets = (input: {
       super_class: superclass.name,
       is_meta_class: meta === ((roFlags & RO_META) !== 0) ? meta : null,
       is_root_class: root,
-      methods: projectObjcClassMethods(classMethods),
+      methods: classMethods,
       properties,
       protocols,
       ivar_count: ivarCount,
@@ -478,7 +513,7 @@ export const decodeObjcDispatchFacets = (input: {
         readClass(read.pointer(address), true);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
+        failure("Metaclass of ", name, ": ", errorMessage(cause));
       }
     }
   };
@@ -532,7 +567,7 @@ export const decodeObjcDispatchFacets = (input: {
         // boundary it would break before appending the failure reason, and
         // with larger limits malformed classes would starve valid ones.
         classListEntriesUnread++;
-        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        failure(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }

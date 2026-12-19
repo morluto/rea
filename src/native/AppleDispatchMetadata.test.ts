@@ -3,7 +3,10 @@ import {
   fatImage,
   fatSliceRange,
 } from "../artifacts/apple/MachoImage.fixture.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { malformedInput } from "../domain/parseFailure.js";
+import * as jsonOutputSize from "../domain/jsonValueByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import { describe, expect, it, vi } from "vitest";
 import * as dispatchCoverage from "./AppleDispatchCoverage.js";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
@@ -4496,4 +4499,71 @@ describe("Objective-C class method ownership", () => {
       "Alpha_cls_2",
     ]);
   });
+});
+
+it("reports projected output exhaustion through the named limit and existing recovery", () => {
+  const measuredSize = vi
+    .spyOn(jsonOutputSize, "jsonValueByteLength")
+    .mockReturnValueOnce(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES + 1);
+  try {
+    expect(() =>
+      decodeAppleDispatchMetadata(fixture(), 100, provenance),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisResourceConstraintError",
+        operation: "inspect_native_dispatch_metadata",
+        resource: "capacity",
+        reportedLimits: {
+          max_output_bytes: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+        },
+        recovery: {
+          retryable: false,
+          measuredExhaustion: true,
+          remediationAction:
+            "Reduce max_records to inspect a smaller set of metadata records.",
+        },
+        cause: expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "limit",
+            format: "macho",
+            limit: {
+              name: "apple-metadata-output-bytes",
+              maximum: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+            },
+          }),
+        }),
+      }),
+    );
+  } finally {
+    measuredSize.mockRestore();
+  }
+});
+
+it("bounds repeated aliases to one long ivar encoding and reports an exhausted decode", () => {
+  const ivarCount = 3_500;
+  const template = fixture();
+  const ivarList = template.length;
+  const stringOffset = ivarList + 8 + ivarCount * 32;
+  const aliased = `{Wide=${'"m"i'.repeat(900)}}`;
+  const bytes = Buffer.alloc(stringOffset + aliased.length + 1);
+  template.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeBigUInt64LE(base + BigInt(ivarList), 0x330);
+  bytes.writeUInt32LE(32, ivarList);
+  bytes.writeUInt32LE(ivarCount, ivarList + 4);
+  bytes.write(aliased, stringOffset);
+  for (let index = 0; index < ivarCount; index++) {
+    const entry = ivarList + 8 + index * 32;
+    template.copy(bytes, entry, 0x508, 0x528);
+    bytes.writeBigUInt64LE(base + BigInt(stringOffset), entry + 16);
+  }
+  const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+  expect(result.objc_ivars.length).toBe(ivarCount);
+  expect(() =>
+    decodeAppleDispatchMetadata(bytes, 20_000, {
+      ...provenance,
+      path: "p".repeat(25_000),
+    }),
+  ).toThrow(AnalysisResourceConstraintError);
 });
