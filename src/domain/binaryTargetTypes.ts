@@ -28,6 +28,7 @@ export const BINARY_ARCHITECTURES = [
   "arm",
   "arm64",
   "arm64_32",
+  "loongarch",
   "mips",
   "6502",
   "riscv",
@@ -90,6 +91,7 @@ export type PeCodeViewRecord = PeCodeViewPath & {
 };
 
 export const ELF_METADATA_ARCHITECTURES = [
+  "loongarch",
   "mips",
   "riscv",
   "powerpc",
@@ -151,6 +153,19 @@ export const isRecordlessLegacyMipsExecHeader = (
       0
   );
 };
+
+export type LoongArchFloatAbi =
+  | "soft"
+  | "single"
+  | "double"
+  | "unspecified"
+  | "reserved";
+
+export interface LoongArchElfMetadata extends ElfFamilyMetadata {
+  readonly floatAbi: LoongArchFloatAbi;
+  readonly objectAbiVersion: 0 | 1;
+  readonly undeclaredFlags: number;
+}
 
 export interface MipsElfMetadata extends ElfFamilyMetadata {
   readonly abiFlags?: MipsAbiFlags | null;
@@ -328,6 +343,9 @@ type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
   };
 
 export type BinaryTarget =
+  | (ElfFamilyTarget<"loongarch"> & {
+      readonly loongarch: LoongArchElfMetadata;
+    })
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
   | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
   | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })

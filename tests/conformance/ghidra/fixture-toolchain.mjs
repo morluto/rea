@@ -17,6 +17,11 @@ export const FIXTURE_TOOLS = Object.freeze({
   riscvReadelf: { variable: "REA_RISCV_READELF", fallback: "llvm-readelf" },
   riscvObjdump: { variable: "REA_RISCV_OBJDUMP", fallback: "llvm-objdump" },
   xtensaReadelf: { variable: "REA_XTENSA_READELF", fallback: "readelf" },
+  loongarchGcc: {
+    variable: "REA_LOONGARCH_GCC",
+    fallback: "loongarch64-linux-gnu-gcc",
+  },
+  loongarchReadelf: { variable: "REA_LOONGARCH_READELF", fallback: "readelf" },
   make: { fallback: "make" },
   pspConfig: { fallback: "psp-config" },
   pspCompiler: { fallback: "psp-gcc" },
@@ -128,6 +133,14 @@ export const LANE_TOOLCHAINS = Object.freeze({
     runs(tools.riscvObjdump, llvm),
   ],
   xtensa: [runs(tools.xtensaReadelf, gnuOrLlvmReadelf)],
+  loongarch: [
+    runs(
+      tools.loongarchGcc,
+      /^loongarch64(?:-[a-z0-9]+)*-linux-gnu(?:-[a-z0-9.]+)?\s*$/u,
+      ["-dumpmachine"],
+    ),
+    runs(tools.loongarchReadelf, gnuReadelf),
+  ],
   esp: [
     ...targets(tools.riscvClang, "riscv32-unknown-elf"),
     runs(tools.riscvLinker),
