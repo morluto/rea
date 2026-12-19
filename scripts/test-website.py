@@ -3012,6 +3012,31 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "<main><dl><div><dt>Terme<dd><div><p>Définition</div><p>Suite</div></dl></main>",
         )
 
+    def test_omitted_table_cell_and_row_end_tags_keep_cells_translatable(self):
+        source = (
+            "<main><table><tr><th>Name<th>Value<tr><td>One<td>Read <em>this</em>"
+            "<tbody><tr><td>Next<td>Last</table>"
+            "<table><tr><td><table><tr><td>Inner</table>Outer</table></main>"
+        )
+        units = ["Name", "Value", "One", "Read {ph0}this{ph1}", "Next", "Last", "Inner", "Outer"]
+        translations = {
+            "Name": "Nom", "Value": "Valeur", "One": "Un",
+            "Read {ph0}this{ph1}": "Lire {ph0}ceci{ph1}", "Next": "Suivant",
+            "Last": "Dernier", "Inner": "Intérieur", "Outer": "Extérieur",
+        }
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")], units,
+        )
+        messages = {("page:guide", text): translations[text] for text in units}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><table><tr><th>Nom<th>Valeur<tr><td>Un<td>Lire <em>ceci</em>"
+            "<tbody><tr><td>Suivant<td>Dernier</table>"
+            "<table><tr><td><table><tr><td>Intérieur</table>Extérieur</table></main>",
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<table><tr><td><em>One<td>Two</table>")
+
     def test_omitted_paragraphs_close_with_implicit_list_items(self):
         source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
         self.assertEqual(
