@@ -25,7 +25,7 @@ import {
 } from "../application/SetupNextStep.js";
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
 import { cliCommandFor } from "../contracts/cliCommandNames.js";
-import { BINARY_ANALYSIS_PROVIDER_IDS } from "../application/binary/BinaryProviderIds.js";
+import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 
 const promptStreams = {
   input: process.stdin,
@@ -313,7 +313,7 @@ export const describeReadyCapabilities = (
 ): readonly string[] => {
   const providers = readyProviders(result);
   const binaryReady = result.doctor.availableProviders.some((id) =>
-    BINARY_ANALYSIS_PROVIDER_IDS.has(id),
+    NATIVE_ANALYSIS_PROVIDER_IDS.has(id),
   );
   const jebConfigured = result.doctor.providerInspections?.some(
     ({ id, configured }) => id === "jeb" && configured,
