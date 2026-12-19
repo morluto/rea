@@ -248,6 +248,22 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["title"], "Current")
             self.assertIn("Inactive", page.read_text())
 
+    def test_search_indexes_heading_image_alternatives_without_changing_markup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><h1><img src="title.png" alt="Quick start"></h1>'
+                            '<section id="keys"><h2>Press <img src="key.png" alt="Enter">'
+                            '<img hidden src="old.png" alt="Old"><img src="dot.png" alt=""></h2></section>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "Quick start")
+            self.assertEqual(guide["sections"], [["Press Enter", "keys"]])
+            self.assertIn('alt="Quick start"', page.read_text())
+            self.assertIn("# Quick start", page.with_suffix(".md").read_text())
+
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

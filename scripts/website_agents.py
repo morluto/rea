@@ -143,9 +143,11 @@ def index_guide(site, path, soup, main, indexes):
         return ""
 
     def heading_text(node):
-        if node.select_one("br, [hidden]"):
+        if node.select_one("br, [hidden], img[alt]"):
             node = copy(node)
             remove_hidden_descendants(node)
+            for image in node.select("img[alt]"):
+                image.replace_with(image["alt"])
             for line_break in node.find_all("br"):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
