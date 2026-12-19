@@ -171,8 +171,9 @@ the complete record. Reducing the row count of a references view addresses
 the separate projection allowance, not the initial tool reply.
 
 `procedure_address`, `procedure_callees`, `procedure_callers` and
-`resolve_containing_procedure` are also agent-budget operations. With `detail`
-omitted, each returns complete Evidence inline when it fits the
+`resolve_containing_procedure` are also agent-budget operations. In an MCP session
+that retains Evidence and offers `inspect_analysis_view`, omitted `detail` returns
+complete Evidence inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
 and otherwise the retained summary. MCP sessions that do not retain Evidence or
 offer `inspect_analysis_view` deliver the complete Evidence within the transport
