@@ -37,6 +37,15 @@ undefined. Installation `application.properties` has a fixed 1 MiB read allowanc
 with no runtime override. The failure retains that allowance and directs recovery
 at the selected installation metadata.
 
+If `rea doctor --provider ghidra --json` fails, find the `java` check in
+`providerInspections[].checks[]`. Even when `detail` identifies a full JDK,
+`ok: false` with `code: "version_unresolved"` can mean REA could not read
+Ghidra's Java requirements. If `remediation` names an unavailable
+`application.properties` or a missing `application.java.min`, point
+`GHIDRA_INSTALL_DIR` at the extracted release root containing
+`Ghidra/application.properties`. Run doctor again to learn the supported
+Java range before changing `JAVA_HOME`.
+
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
 Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares
@@ -421,6 +430,23 @@ parent ID and an `evidence-file` source pointing to that bundle. With `detail`
 omitted, the CLI and MCP return complete Evidence inline when it fits the
 [agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
 and the retained summary otherwise.
+
+In MCP, the retained summary requires a session that retains Evidence and
+offers `inspect_analysis_view`. If the complete result and its summary both
+exceed the budget, or the summary cannot be retained, the call returns
+`resource_constraint` and keeps the complete Evidence. Follow
+`details.reported_limits.agent_budget.next` to page the retained record
+instead of repeating Ghidra work. A withheld summary does not mean the
+relocation inventory is empty; the retained complete Evidence remains available
+for paging. MCP sessions without retention or that view return complete Evidence
+within the transport limit.
+
+Explicit `detail: "complete"` requests full inline Evidence within the MCP
+transport limit. Explicit `detail: "summary"` retains the complete Evidence
+and returns verification state, observed identity and counts; page the
+retained record with `normalized_result.parent_evidence_id`. On the CLI,
+`--detail complete` prints the full report inline, while summary delivery
+keeps the `--evidence_output` requirement shown above.
 
 An unsuccessful numeric procedure lookup reports the current Ghidra image base
 and gives the CLI commands above alongside the corresponding MCP operations.

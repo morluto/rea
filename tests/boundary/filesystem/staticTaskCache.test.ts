@@ -14,6 +14,10 @@ import { resolveTypeScriptCompiler } from "../../../scripts/run-typescript.mjs";
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const turbo = join(repository, "scripts/run-turbo.mjs");
 const reportScript = join(repository, "scripts/ci/static-check-report.mjs");
+const duplicateReportPathScript = join(
+  repository,
+  "scripts/ci/duplicate-report-path.mjs",
+);
 const rootConfigSchema = z.object({
   globalDependencies: z.array(z.string()).optional(),
   globalPassThroughEnv: z.array(z.string()).optional(),
@@ -212,6 +216,10 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
     await writeFile(
       join(root, "scripts/ci/static-check-report.mjs"),
       await readFile(reportScript, "utf8"),
+    );
+    await writeFile(
+      join(root, "scripts/ci/duplicate-report-path.mjs"),
+      await readFile(duplicateReportPathScript, "utf8"),
     );
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);

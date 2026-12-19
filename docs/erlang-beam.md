@@ -62,10 +62,28 @@ format failures.
 
 ## Select retained facts
 
-With `detail` omitted, `inspect_erlang_beam` returns complete Evidence inline
-when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. Request a summary with a `beam` view to
-read a few facts in the first call while retaining the complete inspection:
+With `detail` omitted, `inspect_erlang_beam` is an agent-budget operation.
+Complete Evidence is returned inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). Larger results follow the delivery path:
+
+- On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+  returns the retained summary with `delivery` facts. Follow `delivery.next` to
+  page the complete record. If the summary exceeds the budget or cannot be
+  retained, the call returns a `resource_constraint` error; use
+  `details.reported_limits.agent_budget.next` to page the retained record.
+  A session without retention returns complete Evidence within the transport
+  limit.
+- On the CLI, an over-budget result prints delivery facts and includes
+  `summary` only when it fits. Follow `delivery.next` to page a saved result;
+  if no copy was saved, append the flags from `delivery.rerun.complete` or
+  `delivery.rerun.retained` to the original command, keeping its inputs.
+- Explicit `detail: "complete"` returns all Evidence inline. Explicit
+  `detail: "summary"` retains complete Evidence in the MCP session or saves it
+  through the CLI `--evidence_output` option and returns the summary.
+
+Request a summary with a `beam` view to read a few facts in the first call
+while retaining the complete inspection:
 
 ```json
 {
@@ -138,11 +156,19 @@ value, range and default; raise it on the next call.
 
 Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.
-The reader checks each encountered chunk's payload and alignment padding against
-the declared form before applying the chunk count limit.
-An atom count above `max_atoms` still checks the length fields of at most
-`max_atoms` entries. A length that leaves too few bytes for the remaining
-entries is a format failure.
+A truncated header, form, or chunk header reports `failure_kind: "truncated"`
+and `format: "beam"` in `details`. The refusal includes the following byte
+counts and locations.
+
+- `header` starts at offset 0 and requires 12 bytes.
+- `form` starts at offset 8 and requires the declared form size.
+- `chunk_header` starts at the chunk offset and requires 8 bytes. Its
+  available bytes stop at the declared form boundary.
+  The reader checks each encountered chunk's payload and alignment padding against
+  the declared form before applying the chunk count limit.
+  An atom count above `max_atoms` still checks the length fields of at most
+  `max_atoms` entries. A length that leaves too few bytes for the remaining
+  entries is a format failure.
 
 This workflow does not execute bytecode, inflate `LitT` literals, or decode
 `Attr`/`CInf` external-term payloads. Complete coverage describes this static

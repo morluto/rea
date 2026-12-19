@@ -1,4 +1,11 @@
-import { cp, mkdir, readFile, readdir } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+} from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 
 import {
@@ -56,8 +63,13 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
     32,
     (directory) => mkdir(directory, { recursive: true }),
   );
-  await runSettledConcurrent(filesToCopy, 32, ({ source, destination }) =>
-    cp(source, destination, { verbatimSymlinks: true }),
+  await runSettledConcurrent(
+    filesToCopy,
+    32,
+    async ({ source, destination }) => {
+      if ((await lstat(source)).isFile()) await copyFile(source, destination);
+      else await cp(source, destination, { verbatimSymlinks: true });
+    },
   );
   if (await pathExists(join(snapshot, "skills")))
     throw new Error("repository skill check must run without generated skills");

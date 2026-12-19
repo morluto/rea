@@ -202,6 +202,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Audit logs
 
 - [Kubernetes audit logs](guides/artifacts/kubernetes-audit-logs.md)
+- [Linux auditd logs](guides/artifacts/linux-auditd-logs.md)
 
 ## Process capture and instrumentation
 
