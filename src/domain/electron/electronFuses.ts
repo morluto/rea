@@ -228,7 +228,7 @@ const describeSentinel = (
 ): void => {
   if (!sentinel.complete)
     limitations.push(
-      `Electron fuse wire at file offset ${sentinel.sentinel_offset} is truncated; fuse bytes past the slice stay unknown.`,
+      `Electron fuse sentinel or wire at file offset ${sentinel.sentinel_offset} is truncated; fuse bytes past the slice stay unknown.`,
     );
   if (sentinel.wire_version === null) return;
   if (sentinel.wire_version !== 1) {
@@ -361,7 +361,12 @@ const validateSentinel = (
     (sentinel.wire_version === null ? 0 : 1) +
     (sentinel.declared_length === null ? 0 : 1) +
     sentinel.fuses.length;
-  if (wireEnd > slice.file_offset + slice.size)
+  const truncatedSentinel =
+    !sentinel.complete &&
+    sentinel.wire_version === null &&
+    sentinel.declared_length === null &&
+    sentinel.fuses.length === 0;
+  if (wireEnd > slice.file_offset + slice.size && !truncatedSentinel)
     context.addIssue({
       code: "custom",
       path: ["slices", sliceIndex, "sentinels", sentinelIndex],
@@ -369,7 +374,7 @@ const validateSentinel = (
     });
   if (
     sentinel.sentinel_offset < slice.file_offset ||
-    sentinelEnd > slice.file_offset + slice.size
+    (sentinelEnd > slice.file_offset + slice.size && !truncatedSentinel)
   )
     context.addIssue({
       code: "custom",
