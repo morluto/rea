@@ -296,5 +296,29 @@ class DuplicateTranslationAttributeChecks(unittest.TestCase):
             I18N.render_attributes(source, "guide/index.html", messages)
 
 
+class TranslatedStyleReferenceChecks(unittest.TestCase):
+    def test_localized_style_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/hero.png").touch()
+            source = (
+                '<p style="background: url(../assets/hero.png)">Hero</p>'
+                '<p style="background: url(https://example.com/hero.png)">Remote</p>'
+                '<p style="background-image: image(\'../assets/hero.png\')">Image</p>'
+                '<div style="--cover: url(../assets/hero.png); color: red">Cover</div>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "zh-CN"})
+        self.assertEqual(
+            output,
+            '<p style="background: url(&quot;../../assets/hero.png&quot;);">Hero</p>'
+            '<p style="background: url(https://example.com/hero.png)">Remote</p>'
+            '<p style="background-image: image(&quot;../../assets/hero.png&quot;);">Image</p>'
+            '<div style="--cover: url(&quot;../../assets/hero.png&quot;); color: red;">Cover</div>',
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
