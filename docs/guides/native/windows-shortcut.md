@@ -22,6 +22,19 @@ preserve that exact selection:
 }
 ```
 
+## Check whether the recorded arguments are readable
+
+If you started with `inspect-artifact`, a `windows-shortcut` inventory with
+`coverage.scope: "root"` and `coverage.status: "complete"` covers the file
+bytes. Run `inspect-windows-shortcut` on the same file to check the fields
+declared by the header.
+
+For example, a 76-byte shortcut with only `HasArguments` and `IsUnicode`
+set can have complete root inventory coverage. The shortcut reader reports
+partial coverage with `coverage.failing_offset: 76` because the argument
+character count is missing. Treat the arguments as unknown and recover the
+complete file before concluding that the shortcut passed no arguments.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte
@@ -110,8 +123,12 @@ IDList items (4096 maximum) and 64 ExtraData blocks (1024 maximum) are
 examined by default. Retained string payload bytes across StringData,
 LinkInfo, and ExtraData are limited to 64 KiB by default (1 MiB maximum).
 Malformed `HeaderSize` or `LinkCLSID`, and exhausted budgets, fail without
-partial success. Truncation after a valid header, ExtraData size overruns, and
-odd Unicode lengths return partial coverage with `coverage.failing_offset`.
+partial success. A file shorter than the 76-byte header whose first 20 bytes
+still carry a valid `HeaderSize` and `LinkCLSID` is reported as `truncated`
+with `details.available_bytes` and `details.required_bytes`; a shorter file
+with a wrong `HeaderSize` or `LinkCLSID` stays `malformed`. Truncation after a
+valid header, ExtraData size overruns, and odd Unicode lengths return partial
+coverage with `coverage.failing_offset`.
 A LinkInfo, VolumeID, or network-name string offset that points inside its
 structure header or outside its structure is reported at the offset field.
 A `LinkInfoHeaderSize` below 0x1C does not shrink the mandatory 28-byte

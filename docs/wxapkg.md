@@ -22,10 +22,19 @@ Encrypted PC-client packages start with the `V1MMWX` magic instead of the
 plain header. They keep their format identity but report `encrypted`
 directory status with unknown coverage: member identities and bytes remain
 unknown and no decryption is attempted, so extraction refuses with a typed
-error rather than producing ciphertext. Declared tables or data regions
-that exceed the file, truncated rows, invalid UTF-8 names, and counts that
-cannot fit their table are malformed-input errors. All member extents must
-fit the data region declared by one index-length convention.
+error rather than producing ciphertext.
+
+For a damaged plaintext package, check `details.failure_kind` in the
+`inspect-artifact --json` response.
+
+- `truncated` covers a declared table or data region that extends past
+  the file. A file ending just after the `0xED` mark also reports
+  `truncated`, with 14 bytes available and 18 required for the header.
+  Retrieve the complete package.
+- `malformed` covers a declared index length too small for the declared
+  row count, invalid UTF-8 member names, and inconsistent member extents.
+  All members must fit the data region under the same index-length
+  convention.
 
 Coverage is complete only when the header, the parsed rows and the members
 account for every file byte. Members may share one stored range, so their

@@ -55,11 +55,21 @@ blocks a source `.vi` carries.
 
 ## Delivery
 
-`detail: "complete"` returns the whole block inventory inline. With
-`detail: "summary"`, or with `detail` omitted when the complete result would
-exceed the agent result budget, the reply carries the container, version and
-heap facts with block and section counts. The complete inventory stays in
-retained Evidence. Page it with `inspect_analysis_view` kind
+`inspect_labview_artifact` is an agent-budget operation. On an MCP server that
+retains Evidence and offers `inspect_analysis_view`, with `detail` omitted,
+complete Evidence is returned inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger results, the server returns a retained summary when it fits and can
+be retained; follow `delivery.next` to page the retained Evidence. When the
+summary is withheld, MCP returns `resource_constraint` with the paging call
+under `details.reported_limits.agent_budget.next`; the complete Evidence stays
+retained, so page it instead of rerunning the inspection. Other MCP sessions
+return complete Evidence within the transport limit.
+
+`detail: "complete"` returns the whole block inventory inline, subject to the
+MCP transport limit. With `detail: "summary"`, the reply carries the container,
+version and heap facts with block and section counts. The complete inventory
+stays in retained Evidence. Page it with `inspect_analysis_view` kind
 `labview-artifact`, collection `blocks` or `sections` (optionally filtered to one
 four-character `block`), or read it whole with kind `evidence-json`. The CLI
 takes `--detail` and `--evidence_output` the same way.
@@ -96,7 +106,15 @@ the inventory identifies a block.
   field is null there.
 - Member VIs stored inside an `.llb` are not listed in this release.
 - Malformed or oversized containers fail instead of returning a partial
-  inventory. The reader accepts complete artifacts up to 256 MiB. A container
+  inventory. Truncated refusals report `details.failure_kind: "truncated"`,
+  `details.format: "labview-rsrc"`, the failing `offset` and `field`, and
+  `details.available_bytes` and `details.required_bytes` measured from that
+  offset to the enclosing file, info list, or data section. A header cut before
+  32 bytes reports `offset: 0`, `field: "header"`; a data or info range past the
+  file names the failing range. A short block count, block header list,
+  section-start table, section name, or section data reports its own start
+  offset and the bytes it needs. The reader accepts complete
+  artifacts up to 256 MiB. A container
   that exceeds the block, total-section, or directory-walk allowance fails with
   `resource_constraint` rather than returning a partial inventory or a silently
   truncated scan. A section whose decode would exceed the container's fixed

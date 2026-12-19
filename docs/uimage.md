@@ -14,8 +14,8 @@ alongside names. Type names cover every image type in the pinned
 has none and is named `loadable`. Unrecognized identifiers have the name
 `unknown`.
 
-The header's CRC32 and the declared payload's CRC32 must verify before a
-successful inventory. `payload.bin` contains the complete stored payload.
+By default, both the header CRC32 and payload CRC32 must match for
+inventory to succeed. `payload.bin` contains the complete stored payload.
 Multi-file images also expose `image-0.bin`, `image-1.bin`, and so on. These
 component names are generated from table order. Components follow the zero-terminated big-endian size table, with four-byte
 padding after every nonfinal component. Script images (`boot.scr`) carry the
@@ -34,13 +34,35 @@ the UTF-8 bytes before the first NUL, or null when those bytes cannot be decoded
 exactly. For example, a producer can truncate a multibyte character at the
 32-byte boundary; replacement characters do not establish a source name.
 
+## Inspecting a payload after a CRC mismatch
+
+A header CRC32 mismatch makes the header malformed under either integrity
+policy. For a payload CRC32 mismatch, the default policy fails with
+`artifact_integrity_mismatch`. To inspect the stored bytes while keeping
+the discrepancy visible, run:
+
+```sh
+rea inspect-artifact firmware.bin --integrity-policy record-and-continue --json
+```
+
+Check the root occurrence for `format_metadata.crc_verified: false` and
+the `crc32` entry for `.` in `integrity_contradictions`. A verified hash
+on `payload.bin` describes the bytes REA read. It does not resolve the
+disagreement with the declared CRC32.
+
+With the same policy, a malformed multi-image or script size table can
+leave only `payload.bin` available, even when the payload CRC32 matches.
+Check the limitations before selecting components. Coverage is `unknown`
+in this case. The component count ceiling still applies.
+
 ## Bounded work and retained facts
 
 The reader admits at most 4,096 components, a resource policy rather than a
 format maximum. It reads at most 16,388 bytes for the size table and refuses a
 structurally possible excess count as a capacity limit before its remaining
 payload CRC scan. If the observed size entries, minimum terminator and component
-bytes cannot fit in the declared payload, it instead refuses the input as malformed.
+bytes cannot fit in the declared payload, the table is malformed and the
+selected integrity policy applies.
 Shared artifact identity hashing has separate cost. The
 same prefix participates in the native incremental CRC32 calculation; no
 custom bytewise CRC table or full-payload buffer is retained. Remaining CRC

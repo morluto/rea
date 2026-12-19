@@ -213,7 +213,18 @@ export const mqlProgramResourceTableRange = (
         extent: { availableBytes: fileSize, requiredBytes: offset + length },
       },
     );
-  if (offset + header.resourceSectionBytes !== fileSize)
+  const sectionEnd = offset + header.resourceSectionBytes;
+  if (sectionEnd > fileSize)
+    throw truncatedInput(
+      MQL_PROGRAM_FORMAT,
+      `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} ends past the ${String(fileSize)}-byte file.`,
+      {
+        offset: 0x1c,
+        field: "resource_section",
+        extent: { availableBytes: fileSize, requiredBytes: sectionEnd },
+      },
+    );
+  if (sectionEnd !== fileSize)
     throw malformedInput(
       MQL_PROGRAM_FORMAT,
       `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} does not end at the ${String(fileSize)}-byte file end.`,

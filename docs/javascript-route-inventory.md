@@ -21,21 +21,45 @@ Select a compact view in either MCP analysis call:
 }
 ```
 
-Keep the original analysis inputs in that call. For the CLI, pass the same
-selection as `--view '<JSON>' --detail summary --evidence_output routes.json`.
-The complete Evidence bundle is written without overwriting existing files.
-Unselected delivery retains the existing complete result. A web-bundle summary
-requires an explicit route or web-bundle view; application summaries also support the existing
-general summary when `view` is omitted.
+Keep the original analysis inputs in that call. On the CLI, pass only the
+inner `view` object to `--view` and set `--detail` separately. For example:
 
-Use the returned `normalized_result.parent_evidence_id` with
+```sh
+rea analyze-javascript-application ./app --detail summary --evidence_output routes.json \
+  --view '{"kind":"javascript-routes","collection":"routes","where":{"path_prefix":"/reports"},"fields":["path","classification","confidence"],"limit":20}' --json
+```
+
+The CLI reply lists the selected routes in `summary.normalized_result.items`.
+Its `summary.normalized_result.parent_evidence_id` identifies the complete
+record in `routes.json`. Choose a new filename for each export. To get a
+general summary from either tool, request summary detail and omit the view.
+
+On MCP, use the returned `normalized_result.parent_evidence_id` with
 `inspect_analysis_view` on the same connection. The CLI's exported bundle can be
-reopened with `inspect-evidence-bundle`; its `records` contain the complete
-Evidence. `inspect_analysis_view`'s `evidence-file` source accepts either one
-Evidence record or an exported bundle with the selected `evidence_id`.
-Views do not reopen source files or
-reconnect to a browser. A parent without `route_inventory` is unmeasured,
-rather than an empty route set.
+reopened with `inspect-evidence-bundle`. Its `records` contain the complete
+Evidence. The `evidence-file` source for `inspect_analysis_view` accepts either
+one Evidence record or an exported bundle with the selected `evidence_id`.
+Views read retained or exported Evidence. A parent without `route_inventory`
+has unmeasured routes.
+
+## Delivery when detail is omitted
+
+Both tools return complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Above the budget, they can return a summary with the full size and budget in
+`delivery`. Follow `delivery.next` when present to page the retained record
+without rerunning analysis.
+
+If the CLI reports `delivery.retained: "not-retained"`,
+`delivery.rerun.retained` gives the arguments to rerun and save the report.
+`delivery.rerun.complete` gives the arguments to rerun and print it inline.
+MCP servers need Evidence retention and `inspect_analysis_view` to return a
+budgeted summary. Without either, they deliver complete Evidence subject to
+transport limits.
+
+Use `detail: "complete"` (CLI `--detail complete`) to request full inline
+delivery. For explicit CLI summary delivery, keep `--evidence_output` to save
+the complete bundle before exit.
 
 ## Page captured endpoint observations and inferences
 

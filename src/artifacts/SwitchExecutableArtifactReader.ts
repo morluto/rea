@@ -37,6 +37,7 @@ import {
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
   malformedArtifactFor,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   createExactArtifactRead,
@@ -98,6 +99,27 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     super(path, label, admitted, `Switch ${label} executable`);
     this.format = format;
     this.#expandedBytes = expandedBytes;
+  }
+
+  #recordTruncatedEntry(
+    adapterKey: string,
+    detail: string,
+    fileSize: number,
+    site: {
+      readonly offset: number;
+      readonly field: SwitchExecutableEntryMetadata["role"];
+      readonly requiredBytes: number;
+    },
+  ): void {
+    const format = this.format;
+    const extent = {
+      ...site,
+      availableBytes: Math.max(0, fileSize - site.offset),
+    };
+    const truncated = truncatedArtifactFor(format, format.toUpperCase());
+    this.#refusals.set(adapterKey, () =>
+      unavailable(detail, truncated(detail, extent)),
+    );
   }
 
   protected override contentRefusal(
@@ -222,9 +244,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       if (segment.truncated) {
         const detail = `${segment.name} segment is truncated: it declares ${String(segment.fileSize)} stored bytes at offset ${String(segment.fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
-        this.#refusals.set(adapterKey, () =>
-          unavailable(detail, malformedArtifactFor("nso", "NSO")(detail)),
-        );
+        this.#recordTruncatedEntry(adapterKey, detail, fileSize, {
+          offset: segment.fileOffset,
+          field: segment.name,
+          requiredBytes: segment.fileSize,
+        });
       } else {
         const loaded = await this.#loadNsoSegment(segment, read, signal);
         if (loaded.ok) {
@@ -392,9 +416,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         const detail = `${role} ${memoryOffset === null ? "asset" : "segment"} is truncated: it declares ${String(size)} bytes at offset ${String(fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
         limitations.push(detail);
-        this.#refusals.set(adapterKey, () =>
-          unavailable(detail, malformedArtifactFor("nro", "NRO")(detail)),
-        );
+        this.#recordTruncatedEntry(adapterKey, detail, fileSize, {
+          offset: fileOffset,
+          field: role,
+          requiredBytes: size,
+        });
       }
       entries.push({
         path,
