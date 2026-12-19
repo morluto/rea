@@ -5,11 +5,16 @@ engine, target execution or external tools. It supports FDT versions 16 and 17.
 As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#versioning)
 requires, a later version whose `last_comp_version` is 17 or lower is read with
 the version 17 header layout. Other versions return `unsupported_target`.
-Corrupt recognized blobs return `invalid_request`, and exhausted budgets return
-`resource_constraint` without partial success. A blob whose header ends before
-the version's header length, or whose declared `totalsize` exceeds the file, is
-refused as `truncated` with `details.available_bytes` and
-`details.required_bytes`.
+Exhausted budgets return `resource_constraint` without partial success.
+
+A damaged DTB also returns `unsupported_target`. Check `details.failure_kind`
+to distinguish the two size errors.
+
+- If a block extends beyond the declared `totalsize` even though the file
+  contains that many bytes, the layout is `malformed`. Select a well-formed DTB.
+- If the header is shorter than the version requires or `totalsize` exceeds
+  the file length, the DTB is `truncated`. Compare `details.available_bytes`
+  with `details.required_bytes` and retrieve the complete file.
 
 [DTSpec §5.4.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#lexical-structure)
 requires zero padding after structure node names and property values. For
