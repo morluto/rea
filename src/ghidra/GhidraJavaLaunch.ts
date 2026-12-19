@@ -106,8 +106,6 @@ export const ghidraJavaLaunch = async (options: {
   const isolatedArguments = [
     `-Duser.home=${options.homeRoot}`,
     `-Djava.io.tmpdir=${options.tempRoot}`,
-    // HotSpot can leave shared hsperfdata files outside java.io.tmpdir.
-    // The Windows wrapper already supplies this via JDK_JAVA_OPTIONS.
     ...(hotSpot && options.platform !== "win32" ? ["-XX:-UsePerfData"] : []),
   ];
   const supportArguments = [
