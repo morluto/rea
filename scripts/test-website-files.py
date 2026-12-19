@@ -376,6 +376,30 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
 
 
 class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
+    def test_svg_inline_styles_check_local_urls_in_declarations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:meta="urn:example:metadata">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<path style="fill:url(#local); stroke:url(present.svg#stroke)"/>'
+                '<g style="filter:url(&quot;missing.svg#blur&quot;); /* url(comment.svg) */ '
+                'mask:url(missing-mask.svg#shape)" meta:style="fill:url(metadata.svg)"/>'
+                '<text style="font-family:&quot;url(label.svg)&quot;">Guide</text>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing.svg#blur",
+                "diagram.svg: missing local target: missing-mask.svg#shape",
+            ],
+        )
+        self.assertEqual(references, 4)
+
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

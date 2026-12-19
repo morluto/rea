@@ -5,7 +5,7 @@ from urllib.parse import unquote, urlsplit
 
 import html5lib
 from markdown_it import MarkdownIt
-from tinycss2 import parse_stylesheet
+from tinycss2 import parse_blocks_contents, parse_stylesheet
 import yaml
 
 from website import HeadTitleParser, link_relations
@@ -207,6 +207,19 @@ def svg_references(root):
         for name, value in element.attrib.items():
             if name in ("href", "{http://www.w3.org/1999/xlink}href", "src") and value:
                 yield value
+
+
+def svg_css_references(root):
+    namespace = "{http://www.w3.org/2000/svg}"
+    for element in root.iter():
+        if not element.tag.startswith(namespace):
+            continue
+        if element.tag == namespace + "style":
+            yield from css_references("".join(element.itertext()))
+        if style := element.get("style"):
+            for item in parse_blocks_contents(style, skip_comments=True, skip_whitespace=True):
+                if item.type == "declaration":
+                    yield from _css_component_urls(item.value)
 
 
 def html_named_anchors(source):
