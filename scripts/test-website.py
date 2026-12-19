@@ -1811,6 +1811,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
+    def test_new_page_rejects_generated_file_ancestors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            with patch.object(WEBSITE, "shared_blocks", return_value={}):
+                for route in ("sitemap.xml/demo", "examples/notes-example.zip/info", "favicon.ico/help",
+                              ".well-known/ard.json/demo", "assets/rea-social-card.png/detail"):
+                    with self.subTest(route=route), self.assertRaisesRegex(ValueError, "generated file"):
+                        WEBSITE.new_page(root, route, "Guide", "Example")
+                self.assertFalse((root / "website/public").exists())
+                page = WEBSITE.new_page(root, "blog/sitemap.xml/demo", "Guide", "Example")
+                self.assertTrue(page.is_file())
+
     def test_new_pages_cannot_occupy_generated_redirect_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
