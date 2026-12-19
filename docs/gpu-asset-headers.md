@@ -82,8 +82,18 @@ disagreement is reported as a fact, not a refusal:
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 
-A header that breaks its format's structure refuses with a malformed-input
-error that names the format and offset. Examples are a DDS_PIXELFORMAT
+A short KTX header stops inspection before `extent_check` is available.
+Even a file of 6 to 11 bytes identifies KTX or KTX2 if every byte matches
+the start of the corresponding 12-byte identifier. The sixth byte
+distinguishes the versions. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated` and
+`details.offset` set to 0. Compare `details.available_bytes` with
+`details.required_bytes` (64 for KTX, 80 for KTX2) before retrieving a
+complete copy.
+
+A structurally invalid header returns `unsupported_target` with
+`details.failure_kind` set to `malformed` and the format and offset in
+`details`. Examples are a DDS_PIXELFORMAT
 whose size is not 32, a GLB whose first chunk is not JSON or whose chunk
 length is not 4-byte aligned, a KTX endianness marker that is neither byte
 order, and a level count above 32. The GLB JSON chunk is parsed for counts

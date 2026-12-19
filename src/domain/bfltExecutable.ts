@@ -51,8 +51,12 @@ export interface BfltExecutable {
   readonly complete: boolean;
 }
 
-export const hasBfltMagic = (prefix: Uint8Array): boolean =>
-  BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
+export const hasBfltMagic = (prefix: Uint8Array, fileSize: number): boolean =>
+  (prefix.length >= BFLT_MAGIC.length ||
+    (prefix.length > 0 && prefix.length === fileSize)) &&
+  BFLT_MAGIC.every(
+    (byte, index) => index >= prefix.length || prefix[index] === byte,
+  );
 
 const hex = hexLiteral;
 
@@ -153,13 +157,16 @@ export const parseBflt = (
   expandedBytes = artifactExpansionBudgetBytes(bytes.length),
   maxInflatedBytes = BFLT_MAX_INFLATED_BYTES,
 ): Result<BfltExecutable, RegionDecodeFailure> => {
-  if (bytes.length < BFLT_HEADER_SIZE || !hasBfltMagic(bytes))
+  if (!hasBfltMagic(bytes, bytes.length))
     return err({
       kind: "malformed",
-      message:
-        bytes.length < BFLT_HEADER_SIZE
-          ? `bFLT header is truncated: ${String(bytes.length)} bytes, expected ${String(BFLT_HEADER_SIZE)}`
-          : "the file does not begin with the bFLT magic",
+      message: "the file does not begin with the bFLT magic",
+    });
+  if (bytes.length < BFLT_HEADER_SIZE)
+    return err({
+      kind: "truncated",
+      message: `bFLT header needs ${String(BFLT_HEADER_SIZE)} bytes; the file has ${String(bytes.length)}`,
+      extent: { availableBytes: bytes.length, requiredBytes: BFLT_HEADER_SIZE },
     });
   const revision = readUint32At(bytes, 4, false);
   const entry = readUint32At(bytes, 8, false);

@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { pe } from "../../src/domain/binaryTarget.fixture.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
@@ -272,6 +273,37 @@ cliTest(
     expect(parseMcpToolError(bad).error).toMatchObject({
       code: "invalid_request",
     });
+  },
+);
+
+cliTest(
+  "projects a cut PE optional header through CLI and MCP",
+  async ({ cli }) => {
+    const offset = 64 + 24;
+    const availableBytes = 200;
+    const root = await createTestTempDirectory("rea-pe-short-optional-");
+    const path = join(root, "short.exe");
+    await writeFile(path, pe(0x8664).subarray(0, offset + availableBytes));
+
+    const failure = {
+      code: "unsupported_target",
+      details: {
+        format: "pe",
+        failure_kind: "truncated",
+        field: "pe.optional-header",
+        offset,
+        available_bytes: availableBytes,
+        required_bytes: 240,
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-pe-overlay", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject(failure);
+    const call = await cli.sharedMcpCall!();
+    const mcp = await call("inspect_pe_overlay", { path });
+    expect(parseMcpToolError(mcp).error).toMatchObject(failure);
   },
 );
 

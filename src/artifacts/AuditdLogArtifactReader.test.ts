@@ -9,6 +9,7 @@ import {
 } from "../domain/linux/auditdLog.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 const record = (
@@ -538,6 +539,59 @@ it("samples a bounded window of events while totals cover the whole file", async
   expect(metadata.events).toHaveLength(32);
   expect(metadata.omitted_events).toBe(8);
 });
+
+it("reports a record header cut before its event identity as truncated", async () => {
+  const path = await writeLog(
+    "cut-header.log",
+    "type=SYSCALL msg=audit(1748451600.321:7",
+  );
+  const reader = new AuditdLogArtifactReader(path);
+  try {
+    await expect(async () => {
+      for await (const entry of reader.entries())
+        throw new Error(`unexpected auditd entry ${entry.path}`);
+    }).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "auditd-log",
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "auditd-log",
+    },
+  });
+});
+
+it("keeps complete events when the final auditd header is cut", async () => {
+  const tail = "type=SYSCALL msg=audit(1748451600.321:8";
+  const metadata = await metadataOf(
+    record("SYSCALL", 1748451600, 321, 7, "success=yes") + "\n" + tail,
+  );
+  expect(metadata.record_count).toBe(1);
+  expect(metadata.events.map((event) => event.event_id)).toEqual([
+    "1748451600.321:7",
+  ]);
+  expect(metadata.malformed_lines).toMatchObject([{ line: 2, excerpt: tail }]);
+  expect(metadata.trailing_bytes).toBe(tail.length);
+});
+
+it.each(["123:7", "123.:7", "123)", "123.4:9\n"])(
+  "reports %j as malformed where a complete header cannot be recovered",
+  async (suffix) => {
+    await expect(
+      metadataOf("type=SYSCALL msg=audit(" + suffix),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+    });
+  },
+);
 
 it("refuses a file with no auditd record as malformed", async () => {
   const reader = new AuditdLogArtifactReader(
