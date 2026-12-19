@@ -142,7 +142,12 @@ export type ArMemberFailure =
   | { readonly kind: "header"; readonly reason: "header" | "size" | "name" }
   | {
       readonly kind: "inline-name";
-      readonly reason: "thin" | "length" | "truncated";
+      readonly reason: "thin" | "length";
+    }
+  | {
+      readonly kind: "inline-name-bounds";
+      readonly length: number;
+      readonly available: number;
     }
   | { readonly kind: "name-limit"; readonly required: number };
 
@@ -188,12 +193,15 @@ export const readArMember = async (
         ? "thin"
         : name.length > header.size
           ? "length"
-          : name.length > fileSize - dataOffset
-            ? "truncated"
-            : undefined;
+          : undefined;
     if (reason !== undefined) return err({ kind: "inline-name", reason });
-    if (name.length > options.maxNameBytes)
-      return err({ kind: "name-limit", required: name.length });
+    const available = fileSize - dataOffset;
+    if (name.length > options.maxNameBytes || name.length > available)
+      return err({
+        kind: "inline-name-bounds",
+        length: name.length,
+        available,
+      });
     const raw = arInlineName(await read(dataOffset, name.length));
     return member(decodedArName(raw), name.length);
   }

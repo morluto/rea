@@ -1190,6 +1190,26 @@ it("refuses a GNU ar long name above the name limit before repeating it", async 
   expect(error.partial?.ar.format_version).toBe("2.0");
 });
 
+it("keeps the name limit ahead of truncation for a cut BSD ar name", async () => {
+  const bytes = Buffer.concat([
+    debPackageFixture(),
+    arMemberHeader("#1/4097", 4097, true),
+    Buffer.from("x"),
+  ]);
+  const error = await expectFailure(
+    () => parse(bytes),
+    DebPackageAllowanceFailure,
+  );
+  expect(error.message).toContain(
+    "4097 bytes exceeds the 4096-byte name limit",
+  );
+  expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
+    "debian-binary",
+    "control.tar.gz",
+    "data.tar.gz",
+  ]);
+});
+
 it("resolves a GNU ar long name at the name limit", async () => {
   const longName = "n".repeat(4096);
   const report = await parse(

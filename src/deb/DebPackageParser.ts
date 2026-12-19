@@ -254,12 +254,14 @@ const parseArMembers = async (
         return formatFailure("malformed", `Invalid ar ${failure.reason}.`);
       if (failure.kind === "name-limit")
         return { members, error: memberNameTooLong(failure.required) };
-      return failure.reason === "truncated"
-        ? formatFailure(
-            "truncated",
-            "BSD ar long name extends past the end of the file.",
-          )
-        : formatFailure("malformed", "BSD ar long name length is invalid.");
+      if (failure.kind === "inline-name-bounds")
+        return failure.length > MAX_AR_MEMBER_NAME_BYTES
+          ? { members, error: memberNameTooLong(failure.length) }
+          : formatFailure(
+              "truncated",
+              "BSD ar long name extends past the end of the file.",
+            );
+      return formatFailure("malformed", "BSD ar long name length is invalid.");
     }
     const { header, dataOffset: dataStart, dataSize } = step.value;
     if (!step.value.name.ok)

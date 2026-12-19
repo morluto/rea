@@ -155,6 +155,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
+        else if (
+          step.error.kind === "inline-name-bounds" &&
+          step.error.length <= step.error.available
+        )
+          limit("name_bytes", step.error.length);
         else if (step.error.kind === "truncated-header") {
           terminalFailure = truncatedArtifact(
             this.format,
@@ -169,9 +174,9 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limitations.push(terminalFailure.message);
         } else
           limitations.push(
-            step.error.kind === "inline-name"
-              ? `Invalid or unsupported BSD ar name at byte ${String(offset)}.`
-              : `Invalid or truncated ar header at byte ${String(offset)}.`,
+            step.error.kind === "header"
+              ? `Invalid or truncated ar header at byte ${String(offset)}.`
+              : `Invalid or unsupported BSD ar name at byte ${String(offset)}.`,
           );
         break;
       }
