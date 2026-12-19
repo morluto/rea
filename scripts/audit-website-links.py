@@ -38,6 +38,7 @@ class GitHubTarget(NamedTuple):
     endpoint: str
     release_asset: str | None = None
     file_route: str | None = None
+    directory_route: str | None = None
 
 
 FILE_ROUTE_LABELS = {
@@ -45,8 +46,12 @@ FILE_ROUTE_LABELS = {
     "raw": "Raw GitHub URL",
 }
 
+DIRECTORY_ROUTE_LABELS = {
+    "tree": "GitHub tree URL",
+}
 
-def github_contents(repo, parts, file_route=None):
+
+def github_contents(repo, parts, file_route=None, directory_route=None):
     """Resolve the ref and source path shared by raw, blob and tree URLs."""
     namespace = None
     if len(parts) >= 2 and parts[0] == "refs" and parts[1] in ("heads", "tags"):
@@ -82,7 +87,9 @@ def github_contents(repo, parts, file_route=None):
     if namespace:
         ref = f"refs/{namespace}/{ref}"
     endpoint = f"{repo}/contents/{quote(path, safe='/')}?ref={quote(ref, safe='')}"
-    return GitHubTarget(endpoint, file_route=file_route)
+    return GitHubTarget(
+        endpoint, file_route=file_route, directory_route=directory_route
+    )
 
 
 def github_target(url):
@@ -102,7 +109,12 @@ def github_target(url):
         return GitHubTarget(repo)
     kind = parts[2]
     if kind in ("blob", "tree"):
-        return github_contents(repo, parts[3:], file_route=kind if kind == "blob" else None)
+        return github_contents(
+            repo,
+            parts[3:],
+            file_route="blob" if kind == "blob" else None,
+            directory_route="tree" if kind == "tree" else None,
+        )
     if kind in ("issues", "pull") and len(parts) == 4 and parts[3].isdigit():
         return GitHubTarget(f"{repo}/{'pulls' if kind == 'pull' else 'issues'}/{parts[3]}")
     if kind == "commit" and len(parts) == 4:
@@ -168,6 +180,10 @@ def probe_url(value):
             if target is None:
                 return dict(result, status="unknown", reason="GitHub UI route; check in a browser")
             data = github_api(target.endpoint)
+            if target.directory_route:
+                if not isinstance(data, list):
+                    label = DIRECTORY_ROUTE_LABELS[target.directory_route]
+                    return dict(result, status="broken", reason=f"{label} points to a file")
             if target.file_route:
                 if isinstance(data, list):
                     label = FILE_ROUTE_LABELS[target.file_route]

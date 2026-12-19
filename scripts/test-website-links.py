@@ -255,6 +255,21 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
 
+    def test_github_tree_routes_require_a_directory_target(self):
+        sha = "a" * 40
+        repo = "https://github.com/morluto/rea"
+        cases = (
+            (f"{repo}/tree/{sha}/README.md", {"type": "file"}, "broken", "GitHub tree URL points to a file"),
+            (f"{repo}/tree/{sha}/docs", [{"type": "file"}], "ok", None),
+            (f"{repo}/tree/{sha}", [{"type": "file"}], "ok", None),
+        )
+        for value, payload, status, reason in cases:
+            with self.subTest(value=value), patch.object(AUDIT, "github_api", return_value=payload):
+                report = AUDIT.probe_url(value)
+            self.assertEqual(report["status"], status, report)
+            if reason:
+                self.assertEqual(report["reason"], reason)
+
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"
