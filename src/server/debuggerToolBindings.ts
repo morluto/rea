@@ -45,6 +45,7 @@ export interface Radare2SessionToolOptions {
     "start" | "execute" | "status" | "close" | "retryCleanupFailures"
   >;
   readonly session: ExternalMutationAdmission | undefined;
+  readonly retention: AnalysisViewRetention;
 }
 
 export interface GdbToolOptions {
@@ -186,6 +187,7 @@ interface Radare2StatusInput {
 const radare2StartBinding = <Name extends Radare2StartName>(
   manager: Radare2SessionToolOptions["manager"],
   session: ExternalMutationAdmission | undefined,
+  retention: AnalysisViewRetention,
   operationName: Name,
 ): ContractToolBinding<Name> =>
   ({
@@ -275,8 +277,30 @@ const radare2StartBinding = <Name extends Radare2StartName>(
                 ),
               );
         }
+        const recorded: Array<{
+          readonly argument: string;
+          readonly observation: Evidence;
+        }> = [];
+        for (const kept of observed) {
+          const stored = retention.recordEvidence?.(kept.observation);
+          if (!stored?.ok) {
+            if (stored?.ok === false) return stored;
+            recorded.push({
+              argument: kept.argument,
+              observation: kept.observation,
+            });
+            continue;
+          }
+          recorded.push({
+            argument: kept.argument,
+            observation: kept.observation,
+          });
+        }
         return ok({
-          value: started.value,
+          value: {
+            session_id: started.value.session_id,
+            ...(recorded.length === 0 ? {} : { initial_commands: recorded }),
+          } satisfies JsonValue,
           retained: { session_id: started.value.session_id },
         });
       },
@@ -346,10 +370,12 @@ const radare2CloseBinding = <
 export const bindRadare2Tools = ({
   manager,
   session,
+  retention,
 }: Radare2SessionToolOptions): ContractToolBindings => ({
   start_radare2_session: radare2StartBinding(
     manager,
     session,
+    retention,
     "start_radare2_session",
   ),
   radare2_command: radare2CommandBinding(manager, session, "radare2_command"),
@@ -368,10 +394,12 @@ export const bindRadare2Tools = ({
 export const bindRadare2DebugTools = ({
   manager,
   session,
+  retention,
 }: Radare2SessionToolOptions): ContractToolBindings => ({
   start_radare2_debug_session: radare2StartBinding(
     manager,
     session,
+    retention,
     "start_radare2_debug_session",
   ),
   radare2_debug_command: radare2CommandBinding(

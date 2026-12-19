@@ -115,6 +115,76 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "returns each completed initial command as an observation on a successful start",
+  async () => {
+    const directory = await createTestTempDirectory("rea-r2-initial-mcp-");
+    const provider = join(directory, "fake-radare2.mjs");
+    await writeFile(provider, fakeRadare2Provider);
+    await chmod(provider, 0o700);
+    const artifact = join(directory, "fixture.bin");
+    await writeFile(artifact, "fixture");
+    const manager = new Radare2SessionManager({
+      ...process.env,
+      REA_R2_COMMAND: provider,
+    });
+    const server = radare2McpServer("radare2-initial", manager);
+    const client = new Client(
+      { name: "radare2-initial", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const started = await client.callTool({
+        name: "start_radare2_session",
+        arguments: {
+          path: artifact,
+          initial_commands: ["ij", "e scr.color=0"],
+        },
+      });
+      expect(started.isError, JSON.stringify(started)).not.toBe(true);
+      const parsed = z
+        .object({
+          session_id: z.string().uuid(),
+          initial_commands: z.array(
+            z.object({
+              argument: z.string().min(1),
+              observation: z.object({
+                evidence_id: z.string().min(1),
+                operation: z.string().min(1),
+                normalized_result: z.unknown(),
+              }),
+            }),
+          ),
+        })
+        .parse(started.structuredContent);
+      expect(parsed.initial_commands.map(({ argument }) => argument)).toEqual([
+        "initial_commands[0]",
+        "initial_commands[1]",
+      ]);
+      expect(
+        parsed.initial_commands.map(({ observation }) => observation.operation),
+      ).toEqual(["start_radare2_session", "start_radare2_session"]);
+      const closed = await client.callTool({
+        name: "close_radare2_session",
+        arguments: { session_id: parsed.session_id },
+      });
+      expect(closed.isError).not.toBe(true);
+    } finally {
+      await closeVerifierResources([
+        () => client.close(),
+        () => server.close(),
+        async () => {
+          await manager.closeAll();
+        },
+      ]);
+    }
+  },
+);
+
 it("closes a started session that a cancelling admission never delivers", async () => {
   const released: string[] = [];
   let startedCount = 0;

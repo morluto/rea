@@ -35,6 +35,7 @@ const createService = (
           call_graph: { blocks: [] },
           xrefs: [],
           pseudo_code: "int main(void) { return 0; }",
+          command_records: [],
           limitations: [],
         });
       },
@@ -402,6 +403,72 @@ process.stdin.on("data", (chunk) => {
           imports: [{ address: 12288, name: "helper" }],
         },
       ]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "retains each raw command reply in the dossier",
+    async () => {
+      const directory = await createTestTempDirectory("rea-r2-dossier-raw-");
+      const script = join(directory, "fake-radare2");
+      const artifact = join(directory, "fixture.bin");
+      await writeFile(artifact, "fixture");
+      await writeFile(
+        script,
+        `#!/usr/bin/env node
+if (process.argv.includes("-version")) {
+  process.stdout.write("radare2 6.2.6 +0 abi:174 @ darwin-arm_64\\n");
+  process.exit(0);
+}
+process.stdout.write("\\0");
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  input += chunk;
+  for (;;) {
+    const boundary = input.indexOf("\\n");
+    if (boundary < 0) break;
+    const line = input.slice(0, boundary);
+    input = input.slice(boundary + 1);
+    let command = "";
+    try { command = JSON.parse(line).cmd ?? ""; } catch { continue; }
+    let res = "";
+    if (command === "aaa") res = "analysis output";
+    else if (command.startsWith("pdfj")) res = "[]";
+    else if (command.startsWith("agcj")) res = "[]";
+    else if (command.startsWith("axtj")) res = "[]";
+    else if (command.startsWith("pdc")) res = "int main(void) { return 0; }";
+    process.stdout.write(JSON.stringify({ res, error: false, value: 0, code: 0, logs: [{ type: "INFO", message: "noted" }] }) + "\\0");
+  }
+});
+`,
+      );
+      await chmod(script, 0o755);
+      const port = createRadare2FunctionAnalysis({
+        REA_R2_COMMAND: script,
+        PATH: process.env.PATH ?? "",
+      });
+
+      const result = await port.analyze({ path: artifact, function: "main" });
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw result.error;
+      expect(result.value.command_records).toHaveLength(5);
+      expect(result.value.command_records[0]).toMatchObject({
+        view: "analysis",
+        command: "aaa",
+        completed: true,
+        command_error: false,
+        output: "analysis output",
+        logs: [{ type: "INFO", message: "noted" }],
+      });
+      expect(result.value.command_records.map(({ view }) => view)).toEqual([
+        "analysis",
+        "disassembly",
+        "call_graph",
+        "xrefs",
+        "pseudo_code",
+      ]);
+      expect(result.value.command_records[4]?.output).toContain("main(void)");
     },
   );
 

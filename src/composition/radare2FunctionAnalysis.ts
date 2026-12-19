@@ -1,5 +1,6 @@
 import type {
   Radare2FunctionAnalysis,
+  Radare2FunctionAnalysisCommandRecord,
   Radare2FunctionAnalysisPort,
   Radare2FunctionAnalysisRequest,
 } from "../application/reverse/Radare2FunctionAnalysisPort.js";
@@ -80,6 +81,32 @@ const viewFailure = (
   return null;
 };
 
+const commandRecord = (
+  view: keyof typeof COMMANDS,
+  result: Radare2CommandResult,
+): Radare2FunctionAnalysisCommandRecord => ({
+  view,
+  command: result.command,
+  completed: result.completion_status === "complete",
+  command_error: result.command_error,
+  output: result.output,
+  output_truncated: result.output_truncated,
+  output_invalid_utf8: result.output_invalid_utf8 === true,
+  logs: result.command_logs.map((log) => ({
+    type: log.type,
+    ...(log.origin === undefined ? {} : { origin: log.origin }),
+    message: log.message,
+  })),
+});
+
+const commandRecords = (
+  results: Partial<Record<keyof typeof COMMANDS, Radare2CommandResult>>,
+): readonly Radare2FunctionAnalysisCommandRecord[] =>
+  (Object.keys(COMMANDS) as (keyof typeof COMMANDS)[]).flatMap((key) => {
+    const result = results[key];
+    return result === undefined ? [] : [commandRecord(key, result)];
+  });
+
 const partialAnalysis = (
   request: Radare2FunctionAnalysisRequest,
   results: Partial<Record<keyof typeof COMMANDS, Radare2CommandResult>>,
@@ -99,6 +126,7 @@ const partialAnalysis = (
     call_graph: callGraph.value,
     xrefs: xrefs.value,
     pseudo_code: results.pseudo_code?.output ?? "",
+    command_records: commandRecords(results),
     limitations: [
       "The dossier stopped before every view completed; the collected views are retained and the missing ones are named.",
       ...missing.map((key) => `${key}: not collected.`),
@@ -229,6 +257,7 @@ const gather = async (
     call_graph: callGraph.value,
     xrefs: xrefs.value,
     pseudo_code: results.pseudo_code?.output ?? "",
+    command_records: commandRecords(results),
     limitations,
   });
 };

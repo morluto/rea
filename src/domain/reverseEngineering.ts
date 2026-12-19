@@ -549,6 +549,24 @@ export const radare2FunctionAnalysisSchema = z.object({
   call_graph: z.unknown(),
   xrefs: z.unknown(),
   pseudo_code: z.string(),
+  command_records: z.array(
+    z.object({
+      view: z.string(),
+      command: z.string(),
+      completed: z.boolean(),
+      command_error: z.boolean(),
+      output: z.string(),
+      output_truncated: z.boolean(),
+      output_invalid_utf8: z.boolean(),
+      logs: z.array(
+        z.object({
+          type: z.string(),
+          origin: z.string().optional(),
+          message: z.string(),
+        }),
+      ),
+    }),
+  ),
   limitations: z.array(z.string()),
 });
 

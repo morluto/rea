@@ -6,10 +6,21 @@ import {
   timerDurationMsSchema,
 } from "../domain/analysisResourceLimits.js";
 import { completeOrUnknownCoverageSchema } from "../domain/coverage.js";
+import { evidenceSchema } from "../domain/evidence.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 
 const sessionId = z.string().uuid();
+const initialCommandObservations = z
+  .array(
+    z.strictObject({
+      argument: z.string().min(1),
+      observation: evidenceSchema,
+    }),
+  )
+  .describe(
+    "Evidence for each initial command that completed inside this admission, in order; absent when no initial_commands ran.",
+  );
 const commandTimeoutMs = timerDurationMsSchema
   .exactOptional()
   .describe(
@@ -40,7 +51,7 @@ export const RADARE2_DEBUG_SESSION_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Start a persistent Radare2 debug session with `-N -q0 -d` on one local executable artifact (on Linux, macOS and Windows; REA executes the target under radare2's debugger with dbg.exitkills=true). On macOS the radare2 binary itself must be signed by a development identity with debugging entitlements; an ad-hoc signed build cannot attach. Optional caller-selected `initial_commands` (at most 16, single-line, unrestricted like any session command) run once inside the same admission before the session is reported ready; if one fails, the session is closed and the start fails. REA runs no analysis automatically — running `aaa` is the caller's choice via `initial_commands` or a later command; analysis coverage is whatever commands ran. Commands and loaded plugins can execute foreign code, mutate files, access the network, and read files outside the selected artifact; identities and contents of those external inputs are not bound to Evidence. In a shared MCP server, starting this session retires any active binary-analysis session; after session effects have settled, call open_binary before further analysis. Close an active Ghidra session explicitly first. The session lives in this REA MCP process and is not tied to an inferior or TTY.",
+      "Start a persistent Radare2 debug session with `-N -q0 -d` on one local executable artifact (on Linux, macOS and Windows; REA executes the target under radare2's debugger with dbg.exitkills=true). On macOS the radare2 binary itself must be signed by a development identity with debugging entitlements; an ad-hoc signed build cannot attach. Optional caller-selected `initial_commands` (at most 16, single-line, unrestricted like any session command) run once inside the same admission before the session is reported ready; if one fails, the session is closed and the start fails. A successful start returns each completed initial command's Evidence in initial_commands (argument and observation, in order). REA runs no analysis automatically — running `aaa` is the caller's choice via `initial_commands` or a later command; analysis coverage is whatever commands ran. Commands and loaded plugins can execute foreign code, mutate files, access the network, and read files outside the selected artifact; identities and contents of those external inputs are not bound to Evidence. In a shared MCP server, starting this session retires any active binary-analysis session; after session effects have settled, call open_binary before further analysis. Close an active Ghidra session explicitly first. The session lives in this REA MCP process and is not tied to an inferior or TTY.",
     inputSchema: z.strictObject({
       path: z.string().min(1),
       command_timeout_ms: commandTimeoutMs,
@@ -54,7 +65,9 @@ export const RADARE2_DEBUG_SESSION_TOOL_CONTRACTS = [
         .max(16)
         .optional(),
     }),
-    outputSchema: z.strictObject({ session_id: sessionId }),
+    outputSchema: z.strictObject({ session_id: sessionId }).extend({
+      initial_commands: initialCommandObservations.exactOptional(),
+    }),
     examples: [
       {
         title: "Start Radare2 analysis session",

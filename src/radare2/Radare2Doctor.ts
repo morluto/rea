@@ -45,6 +45,8 @@ export const probeRadare2SessionVersion = async (
     const output = await execFileOutput(executable, ["-version"], {
       timeout: 10_000,
       env: { ...environment },
+      stopSignal: "SIGTERM",
+      maxBuffer: 64 * 1024,
       ...(signal === undefined ? {} : { signal }),
     });
     if (output.stdoutInvalidUtf8 === true || output.stderrInvalidUtf8 === true)

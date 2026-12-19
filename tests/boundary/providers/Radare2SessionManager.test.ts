@@ -9,7 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 import { ok, type Result } from "../../../src/domain/result.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { Radare2SessionManager } from "../../../src/radare2/Radare2SessionManager.js";
+import { DarwinProcessOwnershipInspectionError } from "../../../src/process/DarwinProcessRunTokenReader.js";
+import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { requirePermissionDenial } from "../../fixtures/permissionDenial.js";
 import { waitFor } from "../../support/testWait.js";
@@ -342,12 +345,13 @@ describe("Radare2SessionManager lifecycle", () => {
         "-0",
         artifact,
       ]);
-      expect((await readFile(profilePath, "utf8")).split("\n")).toEqual([
+      const profileText = await readFile(profilePath, "utf8");
+      expect(profileText.split("\n")).toEqual([
         "stdout=/dev/null",
         "stdin=/dev/null",
-        'setenv=REA_R2_DEBUG_PROBE="a\\"b\\nc\\\\d"',
-        `setenv=REA_PROCESS_RUN_ID="${started.value.session_id}"`,
       ]);
+      expect(profileText).not.toContain("REA_R2_DEBUG_PROBE");
+      expect(profileText).not.toContain("REA_PROCESS_RUN_ID");
       if (process.platform !== "win32")
         expect((await stat(profilePath)).mode & 0o077).toBe(0);
       control.exit(0);
@@ -1135,6 +1139,122 @@ describe("Radare2SessionManager cleanup retention", () => {
     expect(retried.ok).toBe(true);
     expect(manager.status(started.value.session_id)).toBeUndefined();
   });
+
+  it("keeps the typed staged-directory cleanup failure through closeAll", async (context) => {
+    await requirePermissionDenial(context, "directory-write");
+    const directory = await createTestTempDirectory("rea-r2-staged-");
+    const artifact = join(directory, "fixture.bin");
+    await writeFile(artifact, "fixture");
+    const { spawnProcess } = createInjectedProcess({
+      startup: (startupControl) => {
+        startupControl.output("\u0000");
+      },
+    });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux", debug: true },
+    );
+    const started = await manager.start({ path: artifact });
+    if (!started.ok) throw started.error;
+    const options = (
+      spawnProcess.mock.calls[0] as [{ arguments?: string[] }] | undefined
+    )?.[0];
+    const args = options?.arguments ?? [];
+    const profileIndex = args.indexOf("-r");
+    const stagedDirectory = dirname(args[profileIndex + 1] ?? "");
+    try {
+      await chmod(stagedDirectory, 0o500);
+      const rejection = await manager
+        .closeAll()
+        .catch((cause: unknown) => cause);
+      expect(rejection).toBeInstanceOf(AggregateError);
+      const failure = (rejection as AggregateError).errors.find(
+        (one): one is AnalysisError => one instanceof AnalysisError,
+      );
+      if (failure === undefined)
+        throw new Error("expected the staged cleanup failure to stay typed");
+      expect(failure.cleanupIncomplete).toBe(true);
+      expect(failure.cleanupResources).toContain(stagedDirectory);
+      await chmod(stagedDirectory, 0o700);
+      const retried = await manager.retryCleanupFailures();
+      expect(retried.ok).toBe(true);
+      await expect(stat(stagedDirectory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      await chmod(stagedDirectory, 0o700).catch(() => undefined);
+      await rm(stagedDirectory, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+      await manager.closeAll().catch(() => undefined);
+    }
+  });
+
+  it("keeps the typed staged-directory failure on a command timeout whose stop verified", async (context) => {
+    await requirePermissionDenial(context, "directory-write");
+    const directory = await createTestTempDirectory("rea-r2-staged-timeout-");
+    const artifact = join(directory, "fixture.bin");
+    await writeFile(artifact, "fixture");
+    const { spawnProcess } = createInjectedProcess({
+      startup: (startupControl) => {
+        startupControl.output("\u0000");
+      },
+    });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux", debug: true, frameTimeoutMs: 40 },
+    );
+    const started = await manager.start({ path: artifact });
+    if (!started.ok) throw started.error;
+    const options = (
+      spawnProcess.mock.calls[0] as [{ arguments?: string[] }] | undefined
+    )?.[0];
+    const args = options?.arguments ?? [];
+    const profileIndex = args.indexOf("-r");
+    const stagedDirectory = dirname(args[profileIndex + 1] ?? "");
+    try {
+      await chmod(stagedDirectory, 0o500);
+      const failed = await manager.execute(
+        started.value.session_id,
+        "ij",
+        undefined,
+        { commandTimeoutMs: 40 },
+      );
+      expect(failed.ok).toBe(false);
+      if (!failed.ok) {
+        expect(failed.error.cleanupIncomplete).toBe(true);
+        expect(failed.error.cleanup?.resources).toContain(stagedDirectory);
+        const aggregate =
+          failed.error.cause instanceof AggregateError
+            ? failed.error.cause
+            : undefined;
+        const timeout =
+          aggregate !== undefined
+            ? aggregate.errors.find(
+                (one): one is AnalysisError =>
+                  one instanceof AnalysisError &&
+                  one._tag === "AnalysisTimeoutError",
+              )
+            : undefined;
+        expect(timeout).toBeDefined();
+      }
+      await chmod(stagedDirectory, 0o700);
+      const retried = await manager.retryCleanupFailures();
+      expect(retried.ok).toBe(true);
+      await expect(stat(stagedDirectory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(failed.ok ? undefined : failed.error.cleanupIncomplete).toBe(
+        false,
+      );
+    } finally {
+      await chmod(stagedDirectory, 0o700).catch(() => undefined);
+      await rm(stagedDirectory, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+      await manager.closeAll().catch(() => undefined);
+    }
+  });
 });
 
 describe("Radare2SessionManager r2pipe2 protocol failures", () => {
@@ -1766,5 +1886,100 @@ describe("Radare2SessionManager delivery views", () => {
       state: "ready",
     });
     await manager.closeAll();
+  });
+});
+
+describe("Radare2SessionManager startup cleanup retention", () => {
+  it("retains an ownership-inspection helper from a failed spawn for cleanup retry", async () => {
+    const directory = await createTestTempDirectory("rea-r2-inspect-");
+    const artifact = join(directory, "fixture.bin");
+    await writeFile(artifact, "fixture");
+    const marker = new ProviderCleanupError(
+      "process-ownership",
+      ["owned-helper-root"],
+      { reason: "controlled helper teardown failure" },
+    );
+    const close = vi.fn(async () => {
+      releaseOwnedCleanup(marker);
+    });
+    const inspection = new DarwinProcessOwnershipInspectionError(
+      "controlled compiler failure",
+      { cleanupFailure: marker, cleanupOwner: { close } },
+    );
+    const spawnProcess = vi.fn(async () => {
+      throw inspection;
+    });
+    const manager = new Radare2SessionManager(
+      { REA_R2_COMMAND: "/selected/r2" },
+      { spawnProcess, platform: "linux" },
+    );
+
+    try {
+      const refused = await manager.start({ path: artifact });
+      expect(refused.ok).toBe(false);
+      if (refused.ok) return;
+      expect(refused.error.cleanupIncomplete).toBe(true);
+      expect(refused.error.cleanupResources).toContain("owned-helper-root");
+      expect(close).not.toHaveBeenCalled();
+      expect(marker.cleanupIncomplete).toBe(true);
+
+      const retried = await manager.retryCleanupFailures();
+      expect(retried.ok).toBe(true);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(refused.error.cleanupIncomplete).toBe(false);
+      expect(marker.cleanupIncomplete).toBe(false);
+      expect(spawnProcess).toHaveBeenCalledTimes(1);
+    } finally {
+      await manager.closeAll();
+    }
+  });
+
+  it("keeps a cleanup owner that fails its retry through closeAll", async () => {
+    const directory = await createTestTempDirectory("rea-r2-inspect2-");
+    const artifact = join(directory, "fixture.bin");
+    await writeFile(artifact, "fixture");
+    const marker = new ProviderCleanupError(
+      "process-ownership",
+      ["owned-helper-root"],
+      { reason: "controlled helper teardown failure" },
+    );
+    let failures = 0;
+    const close = vi.fn(async () => {
+      failures += 1;
+      if (failures === 1) throw new Error("controlled helper close failure");
+      releaseOwnedCleanup(marker);
+    });
+    const inspection = new DarwinProcessOwnershipInspectionError(
+      "controlled compiler failure",
+      { cleanupFailure: marker, cleanupOwner: { close } },
+    );
+    const spawnProcess = vi.fn(async () => {
+      throw inspection;
+    });
+    const manager = new Radare2SessionManager(
+      { REA_R2_COMMAND: "/selected/r2" },
+      { spawnProcess, platform: "linux" },
+    );
+
+    try {
+      const refused = await manager.start({ path: artifact });
+      expect(refused.ok).toBe(false);
+      let aggregate: unknown;
+      try {
+        await manager.closeAll();
+      } catch (cause) {
+        aggregate = cause;
+      }
+      expect(aggregate).toBeInstanceOf(AggregateError);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(marker.cleanupIncomplete).toBe(true);
+
+      const retried = await manager.retryCleanupFailures();
+      expect(retried.ok).toBe(true);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(marker.cleanupIncomplete).toBe(false);
+    } finally {
+      await manager.closeAll();
+    }
   });
 });

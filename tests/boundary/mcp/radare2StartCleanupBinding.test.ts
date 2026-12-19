@@ -69,6 +69,7 @@ const startBinding = (manager: Record<string, unknown>): BindingMutation => {
       radare2: {
         manager: manager as unknown as Radare2SessionManager,
         session: undefined,
+        retention: { recordEvidence: undefined, evidenceById: undefined },
       },
     },
     { recordEvidence: undefined, evidenceById: undefined },

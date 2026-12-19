@@ -14,6 +14,7 @@ import type {
   CapabilityDescriptor,
   ExecutionOptions,
   ProviderAvailability,
+  ProviderIdentity,
   ProviderTargetSupport,
 } from "../ports/AnalysisProvider.js";
 import type {
@@ -26,12 +27,16 @@ import {
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
   occupiedHostCapacityConstraint,
   OwnerCancellation,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
-import { createAnalysisProfile } from "../domain/analysisProfile.js";
+import {
+  createAnalysisProfile,
+  type AnalysisProfileCommitment,
+} from "../domain/analysisProfile.js";
 import {
   analysisErrorWithCleanupDependencies,
   providerCleanupErrorFromFailures,
@@ -45,6 +50,18 @@ import {
 } from "../domain/native/bytePattern.js";
 import { MAX_INSTRUCTION_SEARCH_MATCHES } from "../domain/native/nativeInstructionSearch.js";
 import { isRecord } from "../kernel/isRecord.js";
+import {
+  DEFAULT_GHIDRA_C_PARENTHESIS_DEPTH,
+  DEFAULT_GHIDRA_SIGNATURE_MAX_UTF16,
+  DEFAULT_GHIDRA_TYPE_DECLARATIONS_MAX_UTF16,
+  MAXIMUM_GHIDRA_C_PARENTHESIS_DEPTH,
+  MAXIMUM_GHIDRA_SIGNATURE_MAX_UTF16,
+  MAXIMUM_GHIDRA_TYPE_DECLARATIONS_MAX_UTF16,
+  MINIMUM_GHIDRA_C_PARENTHESIS_DEPTH,
+  MINIMUM_GHIDRA_C_TEXT_UTF16,
+} from "../domain/analysisResourceLimits.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { byteToHex } from "../kernel/byteToHex.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { matchRegexValues } from "../process/RegexMatcher.js";
@@ -202,7 +219,10 @@ const splitRangesAcrossIoMaps = (
     boundaries.add(range.start);
     boundaries.add(range.end);
   }
-  for (const map of maps)
+  const sortedMaps = [...maps].sort((left, right) =>
+    left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
+  );
+  for (const map of sortedMaps)
     for (const range of clipped) {
       if (map.start > range.start && map.start < range.end)
         boundaries.add(map.start);
@@ -221,7 +241,22 @@ const splitRangesAcrossIoMaps = (
     for (let cut = 0; cut < cuts.length - 1; cut += 1) {
       const start = cuts[cut]!;
       const end = cuts[cut + 1]!;
-      const map = maps.find((one) => one.start <= start && end <= one.end);
+      let low = 0;
+      let high = sortedMaps.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (sortedMaps[middle]!.start <= start) low = middle + 1;
+        else high = middle;
+      }
+      let map: NativeRange | undefined;
+      for (let probe = low - 1; probe >= 0; probe -= 1) {
+        const candidate = sortedMaps[probe]!;
+        if (candidate.end >= end) {
+          map = candidate;
+          break;
+        }
+        if (candidate.end < start) break;
+      }
       segments.push({
         name: map?.name ?? range.name,
         segment: range.name,
@@ -422,6 +457,8 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
     const settled: Promise<void> = execFileOutput(executable, ["-version"], {
       timeout: 5_000,
       env: { ...this.#environment },
+      stopSignal: "SIGTERM",
+      maxBuffer: 64 * 1024,
     })
       .then((output) => {
         if (this.#versionProbe?.settled !== settled) return;
@@ -673,6 +710,19 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
     const skippable =
       HOST_PLATFORM.platform !== "win32" &&
       !(this.#environment.REA_R2_COMMAND ?? "radare2").includes("/");
+    const refuse = (
+      reason: string,
+      options: { readonly retry?: "never" } = {},
+    ) =>
+      err(
+        new AnalysisCapabilityUnavailableError(
+          RADARE2_ANALYSIS_PROVIDER_IDENTITY.id,
+          "open_binary",
+          reason,
+          options,
+        ),
+      );
+    const attempts = new Map<string, number>();
     for (;;) {
       const resolution = await this.#availabilityExecutable();
       if (!resolution.exhausted) this.#resolvedAvailability = resolution;
@@ -682,33 +732,48 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
           ? cached.executable
           : undefined;
       if (executable === undefined)
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            RADARE2_ANALYSIS_PROVIDER_IDENTITY.id,
-            "open_binary",
-            `REA could not resolve ${this.#environment.REA_R2_COMMAND ?? "radare2"} on the search path; install radare2 or set REA_R2_COMMAND.`,
-          ),
+        return refuse(
+          `REA could not resolve ${this.#environment.REA_R2_COMMAND ?? "radare2"} on the search path; install radare2 or set REA_R2_COMMAND.`,
         );
       const verdict = this.#versionSupport;
-      if (
-        skippable &&
-        verdict?.executable === executable &&
-        verdict.verdict === "unlaunchable"
-      ) {
-        this.#launches.unlaunchable.add(executable);
-        this.#launches.launchFailure = {
-          executable,
-          reason: verdict.reason ?? "spawn failed",
-        };
-        this.#versionSupport = undefined;
-        continue;
+      if (verdict?.executable === executable) {
+        if (verdict.verdict === "supported")
+          return ok(verdict.version ?? executable);
+        if (verdict.verdict === "unsupported")
+          return refuse(
+            `radare2 ${verdict.version ?? "unknown"} cannot provide the replies session-backed analysis requires; upgrade to ${RADARE2_SESSION_FLOOR.major}.${RADARE2_SESSION_FLOOR.minor}.${RADARE2_SESSION_FLOOR.patch} or newer.`,
+            { retry: "never" },
+          );
+        if (verdict.verdict === "unrecognized")
+          return refuse(
+            `The radare2 version output from ${executable} was not a recognized radare2 banner; REA cannot confirm the release.`,
+            { retry: "never" },
+          );
+        if (skippable && verdict.verdict === "unlaunchable") {
+          this.#launches.unlaunchable.add(executable);
+          this.#launches.launchFailure = {
+            executable,
+            reason: verdict.reason ?? "spawn failed",
+          };
+          this.#versionSupport = undefined;
+          continue;
+        }
+        return refuse(
+          `Unable to run ${executable} -version: ${verdict.reason ?? "the probe did not settle"}`,
+        );
       }
-      if (verdict?.executable === executable && verdict.verdict === "supported")
-        return ok(verdict.version ?? executable);
       if (signal?.aborted) return err(cancelledBy("open_binary", signal));
+      if ((attempts.get(executable) ?? 0) >= 2)
+        return refuse(
+          `The radare2 -version probe for ${executable} settled without a verdict ${String(attempts.get(executable) ?? 0)} times; retry the request.`,
+        );
+      attempts.set(executable, (attempts.get(executable) ?? 0) + 1);
       this.#probeVersion(executable);
       const probe = this.#versionProbe;
-      if (probe === undefined) continue;
+      if (probe === undefined)
+        return refuse(
+          `The radare2 version probe for ${executable} did not settle; retry the request.`,
+        );
       if (signal !== undefined) {
         const aborted = new Promise<void>((resolve) => {
           const onAbort = (): void => resolve();
@@ -723,6 +788,7 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
       } else {
         await probe.settled;
       }
+      if (signal?.aborted) return err(cancelledBy("open_binary", signal));
     }
   }
 
@@ -775,8 +841,18 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
     };
   }
 
-  createClient(target: BinaryTarget): AnalysisClient {
-    return new Radare2AnalysisClient(target, this.#environment, this.#launches);
+  createClient(
+    target: BinaryTarget,
+    profile?: AnalysisProfileCommitment,
+  ): AnalysisClient {
+    return new Radare2AnalysisClient(
+      target,
+      this.#environment,
+      this.#launches,
+      profile !== undefined && profile.provider.id === "radare2"
+        ? { provider: profile.provider }
+        : {},
+    );
   }
 }
 
@@ -834,6 +910,7 @@ class Radare2AnalysisClient implements AnalysisClient {
   readonly #dataLabels = new Map<string, string>();
   #closing = false;
   #closed = false;
+  readonly #providerIdentity: ProviderIdentity;
 
   #starting: Promise<Result<BoundSession, AnalysisError>> | undefined;
   #startAbort: AbortController | undefined;
@@ -849,10 +926,27 @@ class Radare2AnalysisClient implements AnalysisClient {
     target: BinaryTarget,
     environment: Readonly<NodeJS.ProcessEnv>,
     launches: LaunchAwareness,
+    options: { readonly provider?: ProviderIdentity } = {},
   ) {
     this.#target = target;
     this.#environment = environment;
     this.#launches = launches;
+    this.#providerIdentity =
+      options.provider ?? RADARE2_ANALYSIS_PROVIDER_IDENTITY;
+  }
+
+  #execution(
+    parsed: Result<unknown, AnalysisError>,
+    limitations: readonly string[],
+  ): Result<AnalysisExecution, AnalysisError> {
+    return parsed.ok
+      ? ok(
+          createAnalysisExecution(parsed.value, this.#providerIdentity, {
+            subject: this.#subject(),
+            limitations,
+          }),
+        )
+      : parsed;
   }
 
   #subject() {
@@ -909,6 +1003,8 @@ class Radare2AnalysisClient implements AnalysisClient {
         const output = await execFileOutput(command, ["-version"], {
           timeout: 10_000,
           env: { ...this.#environment },
+          stopSignal: "SIGTERM",
+          maxBuffer: 64 * 1024,
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
         if (
@@ -1520,32 +1616,26 @@ class Radare2AnalysisClient implements AnalysisClient {
     }
   }
 
-  #execution(
-    parsed: Result<unknown, AnalysisError>,
-    limitations: readonly string[],
-  ): Result<AnalysisExecution, AnalysisError> {
-    return parsed.ok
-      ? ok(
-          createAnalysisExecution(
-            parsed.value,
-            RADARE2_ANALYSIS_PROVIDER_IDENTITY,
-            { subject: this.#subject(), limitations },
-          ),
-        )
-      : parsed;
-  }
-
   async execute(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, unknown>>,
     options: ExecutionOptions = {},
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     switch (operation) {
+      case "health":
+        return ok(
+          createAnalysisExecution(null, this.#providerIdentity, {
+            subject: null,
+            limitations: [
+              "A live radare2 process is not retained for health probes; the probe only reports the provider as reachable.",
+            ],
+          }),
+        );
       case "list_documents":
         return ok(
           createAnalysisExecution(
             [basename(this.#target.path)],
-            RADARE2_ANALYSIS_PROVIDER_IDENTITY,
+            this.#providerIdentity,
             {
               subject: this.#subject(),
               limitations: [
@@ -2117,27 +2207,28 @@ class Radare2AnalysisClient implements AnalysisClient {
     if (!callSites.ok) return callSites;
     const callerOf = async (
       entry: Record<string, unknown>,
-    ): Promise<string | undefined> => {
+    ): Promise<Result<string | undefined, AnalysisError>> => {
       const container = field(entry, "fcn_addr");
       if (typeof container === "number" || typeof container === "bigint")
-        return hex(container);
+        return ok(hex(container));
       const site = field(entry, "from");
       if (typeof site !== "number" && typeof site !== "bigint")
-        return undefined;
+        return ok(undefined);
       const probe = await this.#run(operation, `afij @ ${hex(site)}`, options);
-      if (!probe.ok) return undefined;
+      if (!probe.ok) return err(probe.error);
       const rows = this.#project(operation, () => jsonArray(probe.value));
-      if (!rows.ok) return undefined;
+      if (!rows.ok) return err(rows.error);
       const exact = rows.value.length === 1 ? rows.value[0] : undefined;
-      if (exact === undefined || !isRecord(exact)) return undefined;
-      return hex(entryAddress(exact));
+      if (exact === undefined || !isRecord(exact)) return ok(undefined);
+      return ok(hex(entryAddress(exact)));
     };
     const callers: string[] = [];
     for (const entry of callSites.value) {
       if (!isRecord(entry)) continue;
       const caller = await callerOf(entry);
-      if (caller !== undefined && !callers.includes(caller))
-        callers.push(caller);
+      if (!caller.ok) return err(caller.error);
+      if (caller.value !== undefined && !callers.includes(caller.value))
+        callers.push(caller.value);
     }
     return this.#execution(ok(callers), [
       "Callers are the procedure entries containing the call sites radare2 found; unresolved indirect references may be absent.",
@@ -2219,7 +2310,7 @@ class Radare2AnalysisClient implements AnalysisClient {
     const value =
       command === "pdc" && output.value.length === 0 ? null : output.value;
     return ok(
-      createAnalysisExecution(value, RADARE2_ANALYSIS_PROVIDER_IDENTITY, {
+      createAnalysisExecution(value, this.#providerIdentity, {
         subject: this.#subject(),
         limitations: [
           command === "pdc"
@@ -2871,17 +2962,111 @@ class Radare2AnalysisClient implements AnalysisClient {
     parameter: string,
     value: unknown,
   ): Result<string, AnalysisError> {
-    if (
-      typeof value !== "string" ||
-      value.length === 0 ||
-      /[\r\n\u0000]/u.test(value)
-    )
+    if (typeof value !== "string" || /[\r\n\u0000]/u.test(value))
       return err(
         new AnalysisInputError(operation, {
-          userMessage: `${parameter} must be a non-empty single-line string.`,
+          userMessage: `${parameter} must be a single-line string; empty text clears the comment.`,
         }),
       );
     return ok(value);
+  }
+
+  #parserLengthConstraint(
+    operation: AnalysisOperation,
+    field: string,
+    text: string,
+    requested: unknown,
+    control: {
+      readonly parameter: string;
+      readonly unit: string;
+      readonly minimum: number;
+      readonly defaultValue: number;
+      readonly maximum: number;
+    },
+  ): Result<null, AnalysisError> {
+    const effective =
+      typeof requested === "number" ? requested : control.defaultValue;
+    const required = text.length;
+    if (required <= effective) return ok(null);
+    return err(
+      parseLimitConstraint(
+        operation,
+        "cpu",
+        decodeLimit(
+          "c-declarations",
+          `${field} has ${String(required)} ${control.unit}, above the ${control.parameter} bound of ${String(effective)}. radare2's type parser cannot be cancelled, so REA bounds the text it parses. Nothing in this call was applied`,
+          { name: control.parameter, maximum: effective, required },
+        ),
+        {
+          retryable: false,
+          requestSent: false,
+          limit: {
+            control_kind: "parameter",
+            parameter: control.parameter,
+            effective_value: effective,
+            unit: "count",
+            minimum: control.minimum,
+            maximum: control.maximum,
+            default_value: control.defaultValue,
+            applies_at: "next_call",
+            required_value: required,
+          },
+        },
+      ),
+    );
+  }
+
+  #parserDepthConstraint(
+    operation: AnalysisOperation,
+    field: string,
+    text: string,
+    requested: unknown,
+  ): Result<null, AnalysisError> {
+    const effective =
+      typeof requested === "number"
+        ? requested
+        : DEFAULT_GHIDRA_C_PARENTHESIS_DEPTH;
+    let depth = 0;
+    let required = 0;
+    for (const character of text) {
+      if (character === "(") {
+        depth += 1;
+        if (depth > required) required = depth;
+      } else if (character === ")" && depth > 0) {
+        depth -= 1;
+      }
+    }
+    if (required <= effective) return ok(null);
+    return err(
+      parseLimitConstraint(
+        operation,
+        "cpu",
+        decodeLimit(
+          "c-declarations",
+          `${field} nests parentheses ${String(required)} levels deep, above the parenthesis_max_depth bound of ${String(effective)}. radare2's type parser cannot be cancelled, so REA bounds the text it parses. Nothing in this call was applied`,
+          {
+            name: "parenthesis_max_depth",
+            maximum: effective,
+            required,
+          },
+        ),
+        {
+          retryable: false,
+          requestSent: false,
+          limit: {
+            control_kind: "parameter",
+            parameter: "parenthesis_max_depth",
+            effective_value: effective,
+            unit: "count",
+            minimum: MINIMUM_GHIDRA_C_PARENTHESIS_DEPTH,
+            maximum: MAXIMUM_GHIDRA_C_PARENTHESIS_DEPTH,
+            default_value: DEFAULT_GHIDRA_C_PARENTHESIS_DEPTH,
+            applies_at: "next_call",
+            required_value: required,
+          },
+        },
+      ),
+    );
   }
 
   #flagName(
@@ -2963,7 +3148,7 @@ class Radare2AnalysisClient implements AnalysisClient {
         "A flag at an address that a later analysis pass turns into a function keeps the flag, but `address_name` there reports the function name instead: radare2 adopts only `sym.`-prefixed flags when it creates a function and generates a name for any other flag.",
       );
     return ok(
-      createAnalysisExecution(true, RADARE2_ANALYSIS_PROVIDER_IDENTITY, {
+      createAnalysisExecution(true, this.#providerIdentity, {
         subject: this.#subject(),
         limitations,
       }),
@@ -3081,7 +3266,7 @@ class Radare2AnalysisClient implements AnalysisClient {
     return ok(
       createAnalysisExecution(
         Object.fromEntries(applied),
-        RADARE2_ANALYSIS_PROVIDER_IDENTITY,
+        this.#providerIdentity,
         {
           subject: this.#subject(),
           limitations: [
@@ -3135,6 +3320,29 @@ class Radare2AnalysisClient implements AnalysisClient {
         ? undefined
         : this.#lineValue(operation, "signature", parameters["signature"]);
     if (signature !== undefined && !signature.ok) return signature;
+    if (signature !== undefined) {
+      const length = this.#parserLengthConstraint(
+        operation,
+        "signature",
+        signature.value,
+        parameters["signature_max_utf16"],
+        {
+          parameter: "signature_max_utf16",
+          unit: "UTF-16 code units",
+          minimum: MINIMUM_GHIDRA_C_TEXT_UTF16,
+          defaultValue: DEFAULT_GHIDRA_SIGNATURE_MAX_UTF16,
+          maximum: MAXIMUM_GHIDRA_SIGNATURE_MAX_UTF16,
+        },
+      );
+      if (!length.ok) return length;
+      const depth = this.#parserDepthConstraint(
+        operation,
+        "signature",
+        signature.value,
+        parameters["parenthesis_max_depth"],
+      );
+      if (!depth.ok) return depth;
+    }
     const ready = await this.#ensureAnalyzed(operation, options);
     if (!ready.ok) return ready;
     const bound = await this.#session(operation, options.signal);
@@ -3153,6 +3361,8 @@ class Radare2AnalysisClient implements AnalysisClient {
     );
     if (!resolvedTarget.ok) return resolvedTarget;
     const target = resolvedTarget.value;
+    const priorName = field(entry.value, "name");
+    const priorSignature = field(entry.value, "signature");
     const writes: Array<{
       readonly command: string;
       readonly what: string;
@@ -3172,6 +3382,18 @@ class Radare2AnalysisClient implements AnalysisClient {
                   : undefined,
             },
           ]),
+      ...(signature !== undefined &&
+      name === undefined &&
+      typeof priorName === "string" &&
+      priorName.length > 0
+        ? [
+            {
+              command: `afn ${priorName} @ ${target}`,
+              what: "The post-signature rename",
+              undo: () => undefined,
+            },
+          ]
+        : []),
       ...(name === undefined
         ? []
         : [
@@ -3187,30 +3409,52 @@ class Radare2AnalysisClient implements AnalysisClient {
       ...(comment === undefined
         ? []
         : [
-            {
-              command: `CCu base64:${Buffer.from(comment.value, "utf8").toString("base64")} @ ${target}`,
-              what: "The comment write",
-              undo: () =>
-                priorComment !== undefined && priorComment.length > 0
-                  ? `CCu base64:${Buffer.from(priorComment, "utf8").toString("base64")} @ ${target}`
-                  : `CC- @ ${target}`,
-              text: comment.value,
-              kind: "comment" as const,
-            },
+            comment.value.length === 0
+              ? {
+                  command: `CC- @ ${target}`,
+                  what: "The comment clear",
+                  undo: () =>
+                    priorComment !== undefined && priorComment.length > 0
+                      ? `CCu base64:${Buffer.from(priorComment, "utf8").toString("base64")} @ ${target}`
+                      : undefined,
+                  text: comment.value,
+                  kind: "comment" as const,
+                }
+              : {
+                  command: `CCu base64:${Buffer.from(comment.value, "utf8").toString("base64")} @ ${target}`,
+                  what: "The comment write",
+                  undo: () =>
+                    priorComment !== undefined && priorComment.length > 0
+                      ? `CCu base64:${Buffer.from(priorComment, "utf8").toString("base64")} @ ${target}`
+                      : `CC- @ ${target}`,
+                  text: comment.value,
+                  kind: "comment" as const,
+                },
           ]),
       ...(inline === undefined
         ? []
         : [
-            {
-              command: `CCu base64:${Buffer.from(inline.value, "utf8").toString("base64")} @ ${target}`,
-              what: "The inline comment write",
-              undo: () =>
-                priorComment !== undefined && priorComment.length > 0
-                  ? `CCu base64:${Buffer.from(priorComment, "utf8").toString("base64")} @ ${target}`
-                  : `CC- @ ${target}`,
-              text: inline.value,
-              kind: "inline" as const,
-            },
+            inline.value.length === 0
+              ? {
+                  command: `CC- @ ${target}`,
+                  what: "The inline comment clear",
+                  undo: () =>
+                    priorComment !== undefined && priorComment.length > 0
+                      ? `CCu base64:${Buffer.from(priorComment, "utf8").toString("base64")} @ ${target}`
+                      : undefined,
+                  text: inline.value,
+                  kind: "inline" as const,
+                }
+              : {
+                  command: `CCu base64:${Buffer.from(inline.value, "utf8").toString("base64")} @ ${target}`,
+                  what: "The inline comment write",
+                  undo: () =>
+                    priorComment !== undefined && priorComment.length > 0
+                      ? `CCu base64:${Buffer.from(priorComment, "utf8").toString("base64")} @ ${target}`
+                      : `CC- @ ${target}`,
+                  text: inline.value,
+                  kind: "inline" as const,
+                },
           ]),
     ];
     let priorComment: string | undefined;
@@ -3224,8 +3468,6 @@ class Radare2AnalysisClient implements AnalysisClient {
       if (!prior.ok) return prior;
       priorComment = prior.value.replace(/\r?\n$/u, "").trim();
     }
-    const priorName = field(entry.value, "name");
-    const priorSignature = field(entry.value, "signature");
     const hadAnnotationEdits = this.#sessionEdits.has("annotation");
     const applied: Array<{
       readonly undo: string | undefined;
@@ -3288,7 +3530,7 @@ class Radare2AnalysisClient implements AnalysisClient {
       this.#sessionEdits.add("annotation");
       if (kind !== undefined) this.#sessionComments.set(target, { kind });
       applied.push({ undo: undo(), what });
-      if (text === undefined) continue;
+      if (kind === undefined) continue;
       const readBack = await this.#runBound(
         operation,
         bound.value,
@@ -3304,7 +3546,7 @@ class Radare2AnalysisClient implements AnalysisClient {
             `${what} did not round-trip: radare2 holds ${JSON.stringify(stored)} at ${target} instead.`,
           ),
         );
-      if (kind !== undefined)
+      if (text.length > 0)
         writtenComment = { address: target, kind, text: stored };
     }
     const refreshed = await this.#analyzeFunction(
@@ -3517,9 +3759,26 @@ class Radare2AnalysisClient implements AnalysisClient {
       .sort((left, right) =>
         left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
       );
-    const pieceAt = (address: bigint): ScannedRange | undefined =>
-      mapped.find((piece) => address >= piece.start && address < piece.end);
-    let oversized = false;
+    let pieceCursor = 0;
+    const pieceAt = (address: bigint): ScannedRange | undefined => {
+      if (pieceCursor > 0) {
+        const prior = mapped[pieceCursor - 1]!;
+        if (address < prior.start) pieceCursor = 0;
+      }
+      while (pieceCursor < mapped.length) {
+        const piece = mapped[pieceCursor]!;
+        if (address < piece.start) return undefined;
+        if (address < piece.end) return piece;
+        pieceCursor += 1;
+      }
+      return undefined;
+    };
+    const collectionCap =
+      budget < MAX_BYTE_SEARCH_MATCHES
+        ? budget + 1
+        : MAX_BYTE_SEARCH_MATCHES + 1;
+    const examined: ScannedRange[] = [];
+    const completed = new Set<ScannedRange>();
     let stray: { readonly first: bigint; count: number } | undefined;
     scan: for (const piece of mapped) {
       let from =
@@ -3527,10 +3786,11 @@ class Radare2AnalysisClient implements AnalysisClient {
           ? resumeAfter
           : piece.start;
       if (from >= piece.end) continue;
+      const pieceStart = from;
       for (;;) {
         const hitsOutput = await this.#run(
           operation,
-          `/xj ${needle} @e:search.in=io.maps,search.flags=false,search.from=${hex(from)},search.to=${hex(piece.end + patternLength - 1n)},search.maxhits=${String(MAX_BYTE_SEARCH_MATCHES + 1)}`,
+          `/xj ${needle} @e:search.in=io.maps,search.flags=false,search.from=${hex(from)},search.to=${hex(piece.end + patternLength - 1n)},search.maxhits=${String(collectionCap)}`,
           options,
           undefined,
           false,
@@ -3540,6 +3800,8 @@ class Radare2AnalysisClient implements AnalysisClient {
           jsonArray(text).map((hit) => BigInt(entryAddress(hit))),
         );
         if (!addresses.ok) return addresses;
+        let reachedCap = false;
+        let lastExamined: bigint | undefined;
         for (const address of addresses.value) {
           if (address >= piece.end && address < piece.end + patternLength - 1n)
             continue;
@@ -3551,24 +3813,44 @@ class Radare2AnalysisClient implements AnalysisClient {
             continue;
           }
           found.set(address, hitPiece.segment);
+          lastExamined = address;
+          if (found.size >= collectionCap) {
+            reachedCap = true;
+            break;
+          }
         }
-        if (found.size > MAX_BYTE_SEARCH_MATCHES) {
-          oversized = true;
+        if (reachedCap) {
+          examined.push({
+            ...piece,
+            start: pieceStart,
+            end: (lastExamined ?? from) + 1n,
+          });
           break scan;
         }
-        if (found.size > budget) {
-          break scan;
+        if (addresses.value.length < collectionCap) {
+          examined.push({ ...piece, start: pieceStart, end: piece.end });
+          completed.add(piece);
+          break;
         }
-        if (addresses.value.length < MAX_BYTE_SEARCH_MATCHES + 1) break;
         const last = addresses.value[addresses.value.length - 1]!;
-        if (last < from) break;
+        if (last < from) {
+          examined.push({ ...piece, start: pieceStart, end: piece.end });
+          completed.add(piece);
+          break;
+        }
         from = last + 1n;
-        if (from >= piece.end) break;
+        if (from >= piece.end) {
+          examined.push({ ...piece, start: pieceStart, end: piece.end });
+          completed.add(piece);
+          break;
+        }
       }
     }
     if (patternLength >= 2n) {
       for (let index = 0; index < mapped.length - 1; index += 1) {
+        if (found.size >= collectionCap) break;
         const left = mapped[index]!;
+        if (!completed.has(left)) continue;
         let end = left.end;
         let carried = 0n;
         for (let next = index + 1; next < mapped.length; next += 1) {
@@ -3590,6 +3872,7 @@ class Radare2AnalysisClient implements AnalysisClient {
             ? end
             : left.end + patternLength - 1n;
         if (bandEnd <= bandStart) continue;
+        if (resumeAfter !== undefined && left.end - 1n < resumeAfter) continue;
         const bandOutput = await this.#run(
           operation,
           `pxj ${bandEnd - bandStart} @ ${hex(bandStart)}`,
@@ -3610,13 +3893,17 @@ class Radare2AnalysisClient implements AnalysisClient {
         ) {
           const address = bandStart + BigInt(offset);
           if (address >= left.end) break;
+          if (resumeAfter !== undefined && address < resumeAfter) continue;
           if (!patternMatchesAt(data, offset, needle)) continue;
           if (found.has(address)) continue;
           found.set(address, left.segment);
+          if (found.size >= collectionCap) break;
         }
       }
-      if (found.size > MAX_BYTE_SEARCH_MATCHES) oversized = true;
     }
+    const oversized =
+      budget === MAX_BYTE_SEARCH_MATCHES &&
+      found.size > MAX_BYTE_SEARCH_MATCHES;
     if (stray !== undefined)
       return err(
         new AnalysisOutputError(
@@ -3626,7 +3913,7 @@ class Radare2AnalysisClient implements AnalysisClient {
         ),
       );
     const parsed = this.#project(operation, () => {
-      if (oversized && found.size > MAX_BYTE_SEARCH_MATCHES)
+      if (oversized)
         throw new TypeError(
           `byte search returned more than ${String(MAX_BYTE_SEARCH_MATCHES)} matches; narrow the pattern`,
         );
@@ -3650,26 +3937,13 @@ class Radare2AnalysisClient implements AnalysisClient {
         startAddress?.value ?? "",
         endAddress?.value ?? "",
       ]);
-      const blocks = mapped.map((range) => ({
+      const blocks = examined.map((range) => ({
         segment: range.segment,
         start: hex(range.start),
         end: hex(range.end - 1n),
         bytes: Number(range.end - range.start),
       }));
-      const spans = mapped
-        .map((range) => ({ start: range.start, end: range.end }))
-        .sort((left, right) =>
-          left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
-        );
-      let covered = 0;
-      let reached: bigint | undefined;
-      for (const span of spans) {
-        if (reached !== undefined && span.end <= reached) continue;
-        const from =
-          reached !== undefined && span.start < reached ? reached : span.start;
-        covered += Number(span.end - from);
-        reached = span.end;
-      }
+      const covered = blocks.reduce((sum, block) => sum + block.bytes, 0);
       return {
         matches: page,
         searched: {
@@ -4071,7 +4345,7 @@ class Radare2AnalysisClient implements AnalysisClient {
       for (;;) {
         const hitsOutput = await this.#run(
           operation,
-          `/amj ${mnemonic} @e:search.in=io.maps,search.flags=false,search.from=${hex(from)},search.to=${hex(range.end)},search.maxhits=${(budget + 1).toString()}`,
+          `/amj${mode === "literal" ? ` ${mnemonic}` : ""} @e:search.in=io.maps,search.flags=false,search.from=${hex(from)},search.to=${hex(range.end)},search.maxhits=${(budget + 1).toString()}`,
           options,
         );
         if (!hitsOutput.ok) return hitsOutput;
@@ -4533,6 +4807,20 @@ class Radare2AnalysisClient implements AnalysisClient {
           userMessage: "declarations must be non-empty C type definitions.",
         }),
       );
+    const declaredLength = this.#parserLengthConstraint(
+      operation,
+      "declarations",
+      declarations,
+      parameters["declarations_max_utf16"],
+      {
+        parameter: "declarations_max_utf16",
+        unit: "UTF-16 code units",
+        minimum: MINIMUM_GHIDRA_C_TEXT_UTF16,
+        defaultValue: DEFAULT_GHIDRA_TYPE_DECLARATIONS_MAX_UTF16,
+        maximum: MAXIMUM_GHIDRA_TYPE_DECLARATIONS_MAX_UTF16,
+      },
+    );
+    if (!declaredLength.ok) return declaredLength;
     const withoutComments = declarations
       .replace(/\/\*[\s\S]*?\*\//gu, " ")
       .replace(/\/\/[^\n]*/gu, " ");
@@ -4612,25 +4900,16 @@ class Radare2AnalysisClient implements AnalysisClient {
     const session = await this.#session(operation, options.signal);
     if (!session.ok) return session;
     const bound = session.value;
-    const previouslyLoaded = new Map<string, string | undefined>();
-    for (const { name, kinds } of names) {
-      const loaded = await this.#typeLoaded(
-        operation,
-        bound,
-        name,
-        kinds,
-        options,
-      );
-      if (!loaded.ok) return loaded;
-      previouslyLoaded.set(name, describeType(loaded.value));
+    const held: string[] = [];
+    for (const { name } of names) {
+      const probe = await this.#typeNameHeld(operation, bound, name, options);
+      if (!probe.ok) return probe;
+      if (probe.value) held.push(name);
     }
-    const held = names.filter(
-      ({ name }) => previouslyLoaded.get(name) !== undefined,
-    );
     if (held.length > 0)
       return err(
         new AnalysisInputError(operation, {
-          userMessage: `The analysis database already holds ${held.map(({ name }) => name).join(", ")}; define_native_data_types refuses names the database already holds instead of replacing them. Pick distinct names, or close the session that holds them first.`,
+          userMessage: `The analysis database already holds ${held.join(", ")}; define_native_data_types refuses names the database already holds instead of replacing them. Pick distinct names, or close the session that holds them first.`,
         }),
       );
     const staging = await this.#typeHeaderDirectory(operation);
@@ -4644,7 +4923,6 @@ class Radare2AnalysisClient implements AnalysisClient {
         join(directory, "types.h"),
         declarations,
         names,
-        previouslyLoaded,
         options,
       );
     } catch (cause) {
@@ -4735,7 +5013,6 @@ class Radare2AnalysisClient implements AnalysisClient {
       readonly name: string;
       readonly kinds: readonly ("struct" | "union" | "enum")[];
     }>,
-    previouslyLoaded: ReadonlyMap<string, string | undefined>,
     options: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     await writeFile(header, declarations, { mode: 0o600 });
@@ -4781,16 +5058,12 @@ class Radare2AnalysisClient implements AnalysisClient {
       );
       if (!size.ok) return size;
       const sizeBytes = Number.parseInt(size.value.trim(), 10);
-      const before = previouslyLoaded.get(name);
       types.push({
         id: name,
         name,
         kind: current.value.kind,
         size_bytes: Number.isFinite(sizeBytes) ? sizeBytes : null,
-        status:
-          before === undefined || before !== describeType(current.value)
-            ? "defined"
-            : "unchanged",
+        status: "defined",
       });
     }
     return this.#execution(
@@ -4814,6 +5087,44 @@ class Radare2AnalysisClient implements AnalysisClient {
     kinds: readonly ("struct" | "union" | "enum")[],
     options: ExecutionOptions,
   ): Promise<Result<TypeHeld | undefined, AnalysisError>> {
+    const probedKind = await this.#typeNameKind(
+      operation,
+      session,
+      name,
+      options,
+    );
+    if (!probedKind.ok) return probedKind;
+    if (
+      probedKind.value === undefined ||
+      !(kinds as readonly string[]).includes(probedKind.value)
+    )
+      return ok(undefined);
+    const kind = probedKind.value as "struct" | "union" | "enum";
+    return this.#typeDefinition(operation, session, name, kind, options);
+  }
+
+  async #typeNameHeld(
+    operation: AnalysisOperation,
+    session: BoundSession,
+    name: string,
+    options: ExecutionOptions,
+  ): Promise<Result<boolean, AnalysisError>> {
+    const probedKind = await this.#typeNameKind(
+      operation,
+      session,
+      name,
+      options,
+    );
+    if (!probedKind.ok) return probedKind;
+    return ok(probedKind.value !== undefined);
+  }
+
+  async #typeNameKind(
+    operation: AnalysisOperation,
+    session: BoundSession,
+    name: string,
+    options: ExecutionOptions,
+  ): Promise<Result<string | undefined, AnalysisError>> {
     const probedKind = await this.#executeBound(
       operation,
       session,
@@ -4829,9 +5140,18 @@ class Radare2AnalysisClient implements AnalysisClient {
         ),
       );
     const printedKind = probedKind.value.output.trim();
-    if (!(kinds as readonly string[]).includes(printedKind))
+    if (!/^(struct|union|enum|typedef|type|func)$/u.test(printedKind))
       return ok(undefined);
-    const kind = printedKind as "struct" | "union" | "enum";
+    return ok(printedKind);
+  }
+
+  async #typeDefinition(
+    operation: AnalysisOperation,
+    session: BoundSession,
+    name: string,
+    kind: "struct" | "union" | "enum",
+    options: ExecutionOptions,
+  ): Promise<Result<TypeHeld | undefined, AnalysisError>> {
     const command = kind === "enum" ? `te ${name}` : `tsj ${name}`;
     const executed = await this.#executeBound(
       operation,

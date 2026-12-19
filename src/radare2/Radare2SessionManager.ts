@@ -21,7 +21,9 @@ import type {
   AnalysisError,
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
+import { AnalysisError as AnalysisErrorClass } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
@@ -47,9 +49,12 @@ import {
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   resolveProviderExecutable,
+  resolveWindowsProviderExecutableBounded,
   type ProviderExecutableLookupFailure,
 } from "../process/resolveWindowsProviderExecutable.js";
 import { configurableDeadlineGuidance } from "../process/ownedDebuggerSession.js";
+import { retainProcessInspectionCleanup } from "../providers/OwnedCommandCleanup.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 import { FifoQueue } from "../kernel/FifoQueue.js";
 import { RADARE2_COMMAND_REPAIR } from "./Radare2Command.js";
 import { R2_COMMAND_SETTING } from "./SuiteCommand.js";
@@ -71,37 +76,8 @@ const RECENT_STDERR_WINDOW_BYTES = MAX_RECENT_STDERR_BYTES + 4;
 const MAX_FAILURE_FRAME_BYTES = 4096;
 const MAX_REQUEST_LINE_BYTES = 4094;
 
-const runProfileSetenvLine = (key: string, value: string): string =>
-  `setenv=${key}="${value.replace(/[\\"\n\r\t]/gu, (character) => {
-    switch (character) {
-      case "\\":
-        return "\\\\";
-      case '"':
-        return '\\"';
-      case "\n":
-        return "\\n";
-      case "\r":
-        return "\\r";
-      default:
-        return "\\t";
-    }
-  })}"`;
-
-const debugRunProfile = (
-  environment: Readonly<NodeJS.ProcessEnv>,
-  runId: string,
-): string =>
-  [
-    "stdout=/dev/null",
-    "stdin=/dev/null",
-    ...Object.entries(environment)
-      .filter(
-        (entry): entry is [string, string] =>
-          entry[1] !== undefined && entry[0] !== "REA_PROCESS_RUN_ID",
-      )
-      .map(([key, value]) => runProfileSetenvLine(key, value)),
-    runProfileSetenvLine("REA_PROCESS_RUN_ID", runId),
-  ].join("\n");
+const debugRunProfile = (): string =>
+  ["stdout=/dev/null", "stdin=/dev/null"].join("\n");
 
 export const RADARE2_SESSION_PROVIDER_IDENTITY = {
   id: "radare2.session",
@@ -185,7 +161,10 @@ interface Radare2Frame {
 }
 
 type StopOutcome =
-  | { readonly status: "verified-cleanup" }
+  | {
+      readonly status: "verified-cleanup";
+      readonly directoryFailure?: AnalysisError;
+    }
   | { readonly status: "incomplete"; readonly reason: string };
 
 const sessionStopNote = (stopped: StopOutcome, why: string): string =>
@@ -278,6 +257,7 @@ interface Radare2SessionManagerOptions {
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   readonly platform?: NodeJS.Platform;
   readonly resolveExecutable?: typeof resolveProviderExecutable;
+  readonly resolveExecutableBounded?: typeof resolveWindowsProviderExecutableBounded;
   readonly versionCheck?: (
     executable: string,
     signal?: AbortSignal,
@@ -287,7 +267,8 @@ interface Radare2SessionManagerOptions {
 export class Radare2SessionManager {
   readonly #sessions = new Map<string, Radare2Session>();
   readonly #pendingStagedDirectories = new Set<string>();
-  readonly #unsettledCopies = new Set<Promise<unknown>>();
+  readonly #unsettledCopies = new Map<string, Promise<unknown>>();
+  readonly #startupCleanup = new ArtifactResourceScope();
   readonly #activeRetirements = new Set<Promise<StopOutcome>>();
   readonly #retiring = new Map<string, Promise<StopOutcome>>();
   readonly #closedStagedDirectories = new Map<string, string[]>();
@@ -299,6 +280,8 @@ export class Radare2SessionManager {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #commandName: string;
   readonly #resolveExecutable: typeof resolveProviderExecutable;
+  readonly #resolveExecutableBounded: typeof resolveWindowsProviderExecutableBounded;
+  readonly #resolveExecutableInjected: boolean;
   #resolvedCommand: Result<string, ProviderExecutableLookupFailure> | undefined;
   #command: Result<string, ProviderExecutableLookupFailure>;
   readonly #launchCommandDeadline: DebuggerAdmissionLimit;
@@ -327,6 +310,10 @@ export class Radare2SessionManager {
     this.#commandName = environment[R2_COMMAND_SETTING] ?? "radare2";
     this.#resolveExecutable =
       options.resolveExecutable ?? resolveProviderExecutable;
+    this.#resolveExecutableBounded =
+      options.resolveExecutableBounded ??
+      resolveWindowsProviderExecutableBounded;
+    this.#resolveExecutableInjected = options.resolveExecutable !== undefined;
     this.#platform = options.platform ?? HOST_PLATFORM.platform;
     this.#command = ok(this.#commandName);
     const parsedDeadline = parseDebuggerCommandDeadline(this.#environment);
@@ -428,12 +415,19 @@ export class Radare2SessionManager {
     if (signal?.aborted) return err(cancelledBy(startOperation, signal));
     if (input.path.length === 0)
       return err(new AnalysisInputError(startOperation));
-    if (this.#resolvedCommand === undefined)
-      this.#resolvedCommand = this.#resolveExecutable(
-        this.#commandName,
-        this.#environment,
-        this.#platform,
-      );
+    if (this.#resolvedCommand === undefined) {
+      this.#resolvedCommand =
+        !this.#resolveExecutableInjected && this.#platform === "win32"
+          ? await this.#resolveExecutableBounded(
+              this.#commandName,
+              this.#environment,
+            )
+          : this.#resolveExecutable(
+              this.#commandName,
+              this.#environment,
+              this.#platform,
+            );
+    }
     this.#command = this.#resolvedCommand;
     if (!this.#command.ok)
       return err(
@@ -516,7 +510,7 @@ export class Radare2SessionManager {
         | { readonly directory: string; readonly path: string }
         | undefined;
       if (this.#debug && this.#platform !== "win32") {
-        const stagedProfile = await this.#stageDebugProfile(startOperation, id);
+        const stagedProfile = await this.#stageDebugProfile(startOperation);
         if (!stagedProfile.ok) {
           await this.#discardStagedDirectory(targetCopy?.directory);
           return stagedProfile;
@@ -566,12 +560,23 @@ export class Radare2SessionManager {
         if (owned.signal.aborted && this.#closingAll)
           return err(new AnalysisInputError(startOperation));
         if (signal?.aborted) return err(cancelledBy(startOperation, signal));
+        const primary =
+          cause instanceof AnalysisErrorClass
+            ? cause
+            : new AnalysisCapabilityUnavailableError(
+                "radare2",
+                startOperation,
+                cause instanceof Error
+                  ? cause.message
+                  : "Unable to start Radare2",
+                { cause },
+              );
         return err(
-          new AnalysisCapabilityUnavailableError(
-            "radare2",
+          retainProcessInspectionCleanup(
+            cause,
+            primary,
+            this.#startupCleanup,
             startOperation,
-            cause instanceof Error ? cause.message : "Unable to start Radare2",
-            { cause },
           ),
         );
       }
@@ -1001,12 +1006,18 @@ export class Radare2SessionManager {
         );
       }
       let cleanupFailure: string | undefined;
+      let directoryFailure: AnalysisError | undefined;
       let parsedReply: R2Pipe2Reply | undefined;
       let outputTruncated = false;
       let cancellationDuringCleanup: AbortSignal | undefined;
       if (reply.truncated) {
         const stopped = await this.#stopAndRetire(session);
         if (stopped.status === "incomplete") cleanupFailure = stopped.reason;
+        else
+          directoryFailure =
+            stopped.status === "verified-cleanup"
+              ? stopped.directoryFailure
+              : undefined;
         if (signal?.aborted === true) cancellationDuringCleanup = signal;
         outputTruncated = true;
       } else {
@@ -1106,9 +1117,29 @@ export class Radare2SessionManager {
         );
       if (cancellationDuringCleanup !== undefined)
         return err(
-          cancelledBy(operation, cancellationDuringCleanup, {
-            partialObservation: evidence,
-          }),
+          directoryFailure === undefined
+            ? cancelledBy(operation, cancellationDuringCleanup, {
+                partialObservation: evidence,
+              })
+            : analysisErrorWithCleanupDependencies(
+                cancelledBy(operation, cancellationDuringCleanup, {
+                  partialObservation: evidence,
+                }),
+                directoryFailure,
+                operation,
+              ),
+        );
+      if (directoryFailure !== undefined)
+        return err(
+          analysisErrorWithCleanupDependencies(
+            new AnalysisOutputError(
+              operation,
+              "The Radare2 command exceeded the output or frame limit; the owned session was stopped but its staged directory stays tracked for cleanup retries.",
+              { partialObservation: evidence },
+            ),
+            directoryFailure,
+            operation,
+          ),
         );
       return ok({ result, evidence });
     } catch (cause) {
@@ -1129,7 +1160,14 @@ export class Radare2SessionManager {
               cause: cancelledBy(operation, cancellation),
             }),
           );
-        return err(cancelledBy(operation, cancellation));
+        return err(
+          this.#cancelledAfterStop(
+            operation,
+            signal,
+            cancelledBy(operation, cancellation),
+            stopped.directoryFailure,
+          ),
+        );
       }
       if (cause instanceof Radare2CommandTimeoutError) {
         if (!commandSent)
@@ -1193,6 +1231,7 @@ export class Radare2SessionManager {
                 acceptedDeadline,
               ),
             }),
+            stopped.directoryFailure,
           ),
         );
       }
@@ -1258,6 +1297,7 @@ export class Radare2SessionManager {
                   : { partialObservation: partialEvidence }),
               },
             ),
+            stopped.directoryFailure,
           ),
         );
       }
@@ -1423,6 +1463,20 @@ export class Radare2SessionManager {
     }
     const stagedFailure = await this.#pruneStagedDirectories();
     if (stagedFailure !== undefined) failure ??= stagedFailure;
+    if (this.#startupCleanup.hasPending) {
+      try {
+        await this.#startupCleanup.retryCleanup();
+      } catch (cause) {
+        failure ??=
+          cause instanceof AnalysisErrorClass
+            ? cause
+            : new AnalysisOutputError(
+                this.#closeOperation,
+                `A process-ownership inspection cleanup from a failed start could not be released: ${errorMessage(cause)}`,
+                { cause },
+              );
+      }
+    }
     return failure === undefined ? ok(null) : err(failure);
   }
 
@@ -1462,13 +1516,25 @@ export class Radare2SessionManager {
               stopped.reason,
             ),
         );
+      else if (stopped.directoryFailure !== undefined)
+        failures.push(stopped.directoryFailure);
     }
     await Promise.allSettled(this.#activeRetirements);
     const stagedFailure = await this.#pruneStagedDirectories();
-    if (stagedFailure !== undefined)
-      failures.push(
-        new Error("A staged Radare2 session directory could not be removed."),
-      );
+    if (stagedFailure !== undefined) failures.push(stagedFailure);
+    if (this.#startupCleanup.hasPending) {
+      try {
+        await this.#startupCleanup.close();
+      } catch (cause) {
+        failures.push(
+          cause instanceof Error
+            ? cause
+            : new Error(
+                `A process-ownership inspection cleanup from a failed start could not be released: ${String(cause)}`,
+              ),
+        );
+      }
+    }
     if (failures.length > 0)
       throw new AggregateError(
         failures,
@@ -1701,7 +1767,6 @@ export class Radare2SessionManager {
 
   async #stageDebugProfile(
     operation: string,
-    runId: string,
   ): Promise<
     Result<{ readonly directory: string; readonly path: string }, AnalysisError>
   > {
@@ -1709,7 +1774,7 @@ export class Radare2SessionManager {
     try {
       directory = await mkdtemp(join(tmpdir(), "rea-r2-runprofile-"));
       const path = join(directory, "run.rr2");
-      await writeFile(path, debugRunProfile(this.#environment, runId), {
+      await writeFile(path, debugRunProfile(), {
         mode: 0o600,
       });
       return ok({ directory, path });
@@ -1739,6 +1804,7 @@ export class Radare2SessionManager {
     let directory: string | undefined;
     try {
       directory = await mkdtemp(join(tmpdir(), "rea-r2-target-"));
+      const stagedDirectory: string = directory;
       const path = join(directory, basename(sourcePath));
       let detach: () => void = () => undefined;
       let copyCause: unknown;
@@ -1759,12 +1825,11 @@ export class Radare2SessionManager {
         detach(),
       );
       if (raced === "cancelled") {
-        this.#pendingStagedDirectories.add(directory);
-        this.#unsettledCopies.add(
-          copy.finally(() => {
-            this.#unsettledCopies.delete(copy);
-          }),
-        );
+        this.#pendingStagedDirectories.add(stagedDirectory);
+        const tracked: Promise<unknown> = copy.finally(() => {
+          this.#unsettledCopies.delete(stagedDirectory);
+        });
+        this.#unsettledCopies.set(stagedDirectory, tracked);
         return err(cancelledBy(operation, signal));
       }
       if (raced === "failed") throw copyCause;
@@ -1813,9 +1878,17 @@ export class Radare2SessionManager {
             directory !== undefined &&
             this.#pendingStagedDirectories.has(directory),
         );
-        if (failed.length > 0)
+        if (failed.length > 0) {
           this.#closedStagedDirectories.set(session.id, failed);
-        else this.#closedStagedDirectories.delete(session.id);
+          return {
+            status: "verified-cleanup",
+            directoryFailure: this.#stagedDirectoryCleanupFailure(
+              session.id,
+              failed,
+            ),
+          };
+        }
+        this.#closedStagedDirectories.delete(session.id);
       }
       return stopped;
     })();
@@ -1840,10 +1913,13 @@ export class Radare2SessionManager {
   }
 
   async #pruneStagedDirectories(): Promise<AnalysisError | undefined> {
-    await Promise.allSettled(this.#unsettledCopies);
-    this.#unsettledCopies.clear();
-    let failure: AnalysisError | undefined;
+    const retained: string[] = [];
+    const copying: string[] = [];
     for (const directory of [...this.#pendingStagedDirectories]) {
+      if (this.#unsettledCopies.has(directory)) {
+        copying.push(directory);
+        continue;
+      }
       try {
         await rm(directory, { recursive: true, force: true });
         this.#pendingStagedDirectories.delete(directory);
@@ -1852,15 +1928,35 @@ export class Radare2SessionManager {
           if (rest.length === 0) this.#closedStagedDirectories.delete(id);
           else this.#closedStagedDirectories.set(id, rest);
         }
-      } catch (cause) {
-        failure ??= new AnalysisOutputError(
-          this.#closeOperation,
-          `A staged Radare2 session directory could not be removed: ${errorMessage(cause)}`,
-          { cause },
-        );
+      } catch {
+        retained.push(directory);
       }
     }
-    return failure;
+    if (retained.length === 0 && copying.length === 0) return undefined;
+    const resources = [...retained, ...copying];
+    const pendingStagedDirectories = this.#pendingStagedDirectories;
+    const unsettledCopies = this.#unsettledCopies;
+    return new AnalysisOutputError(
+      this.#closeOperation,
+      copying.length > 0
+        ? "A cancelled staged-target copy had not settled before close; the engine is stopped and the directory stays tracked for cleanup retries."
+        : "A staged Radare2 session directory could not be removed after the verified stop; the engine is stopped and the directory stays tracked for cleanup retries.",
+      {
+        cleanup: {
+          reason:
+            "Staged session directories and cancelled copies stay tracked for cleanup retries.",
+          resources,
+        },
+      },
+    ).bindCleanupReleaseClaim({
+      get cleanupReleased(): boolean {
+        return (
+          resources.every(
+            (directory) => !pendingStagedDirectories.has(directory),
+          ) && unsettledCopies.size === 0
+        );
+      },
+    });
   }
 
   async #stopSession(session: Radare2Session): Promise<StopOutcome> {
@@ -1892,7 +1988,14 @@ export class Radare2SessionManager {
     operation: string,
     signal: AbortSignal | undefined,
     original: AnalysisError,
+    directoryFailure?: AnalysisError,
   ): AnalysisError {
+    if (directoryFailure !== undefined)
+      return analysisErrorWithCleanupDependencies(
+        original,
+        directoryFailure,
+        operation,
+      );
     if (signal?.aborted !== true) return original;
     return cancelledBy(
       operation,
@@ -1923,6 +2026,7 @@ export class Radare2SessionManager {
         session.protocolError ?? "Radare2 session protocol failed.",
         { cause },
       ),
+      stopped.directoryFailure,
     );
   }
 

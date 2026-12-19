@@ -22,6 +22,7 @@ import { nativeFunctionAnnotationsSchema } from "../../../src/domain/native/nati
 import { nativeLoadImageSchema } from "../../../src/domain/native/nativeLoadImage.js";
 import { instructionSearchResultSchema } from "../../../src/domain/native/nativeInstructionSearch.js";
 import { Radare2AnalysisProvider } from "../../../src/radare2/Radare2AnalysisProvider.js";
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 
 const targetDirectory = mkdtempSync(join(tmpdir(), "rea-r2-provider-"));
 const targetPath = join(targetDirectory, "fixture");
@@ -238,6 +239,57 @@ describe("Radare2AnalysisProvider", () => {
           ({ operation }) => operation === "annotate_native_function",
         ),
       ).toMatchObject({ effects: { mayWriteFilesystem: true } });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses an unsupported or unrecognized version instead of probing forever",
+    async () => {
+      const directory = await createTestTempDirectory("rea-r2-provider-");
+      const old = join(directory, "old-radare2");
+      await writeFile(
+        old,
+        fakeProviderScript(
+          defaultRespond,
+          `if (process.argv.includes("-version")) { process.stdout.write("radare2 5.9.8 +0\\n"); process.exit(0); }`,
+        ),
+      );
+      await chmod(old, 0o755);
+      const oldProvider = new Radare2AnalysisProvider({
+        REA_R2_COMMAND: old,
+        PATH: process.env.PATH ?? "",
+      });
+      const oldRefused = await oldProvider.resolveAnalysisProfile(target);
+      expect(oldRefused.ok).toBe(false);
+      if (!oldRefused.ok) {
+        expect(oldRefused.error._tag).toBe(
+          "AnalysisCapabilityUnavailableError",
+        );
+        expect(oldRefused.error.message).toContain("upgrade to 6.1.0");
+      }
+
+      const strange = join(directory, "strange-radare2");
+      await writeFile(
+        strange,
+        fakeProviderScript(
+          defaultRespond,
+          `if (process.argv.includes("-version")) { process.stdout.write("not a radare2 banner\\n"); process.exit(0); }`,
+        ),
+      );
+      await chmod(strange, 0o755);
+      const strangeProvider = new Radare2AnalysisProvider({
+        REA_R2_COMMAND: strange,
+        PATH: process.env.PATH ?? "",
+      });
+      const strangeRefused =
+        await strangeProvider.resolveAnalysisProfile(target);
+      expect(strangeRefused.ok).toBe(false);
+      if (!strangeRefused.ok) {
+        expect(strangeRefused.error._tag).toBe(
+          "AnalysisCapabilityUnavailableError",
+        );
+        expect(strangeRefused.error.message).toContain("not a recognized");
+      }
     },
   );
 
@@ -801,7 +853,9 @@ describe("Radare2AnalysisProvider", () => {
       const { client, commands } = await startLoggedFakeClient(`
        if (command.startsWith("to ")) process.exit(1);
        ${defaultRespond}
-        if (command === "tk packet") res = "struct\\n";
+        if (command === "tk packet") res = state.loaded ? "struct\\n" : "";
+        if (command.startsWith("tsj packet"))
+          res = JSON.stringify({ name: "packet", fields: [] });
      `);
       const defined = await client.execute("define_native_data_types", {
         declarations: "struct packet { int len; };",
@@ -812,7 +866,7 @@ describe("Radare2AnalysisProvider", () => {
       expect(defined.error.message).toContain("process exited");
       expect(
         (await commands()).filter((command) => command.startsWith("tsj ")),
-      ).toHaveLength(1);
+      ).toHaveLength(0);
     },
   );
 
@@ -866,7 +920,10 @@ describe("Radare2AnalysisProvider", () => {
       const release = join(root, "release");
       const { client, commands } = await startLoggedFakeClient(`
         let held = false;
-        if (command === "tsj packet") {
+       if (command === "iSSj") process.exit(1);
+       ${defaultRespond}
+        if (command === "tk packet") res = "";
+        else if (command.startsWith("to ")) {
           held = true;
           const timer = setInterval(() => {
             if (!require("node:fs").existsSync(${JSON.stringify(release)})) return;
@@ -874,16 +931,16 @@ describe("Radare2AnalysisProvider", () => {
             process.stdout.write(JSON.stringify({ res: "", error: false, value: 0, code: 0 }) + "\\0");
           }, 10);
         }
-       if (command === "iSSj") process.exit(1);
-       ${defaultRespond}
-        if (command === "tk packet") res = "struct\\n";
        if (held) continue;
       `);
       const defined = client.execute("define_native_data_types", {
         declarations: "struct packet { int len; };",
       });
       await waitFor(async () => {
-        expect(await commands()).toEqual(["tk packet", "tsj packet"]);
+        expect(await commands()).toEqual([
+          "tk packet",
+          expect.stringContaining("to "),
+        ]);
       });
       const retired = client.execute("list_segments", {});
       await writeFile(release, "");
@@ -896,8 +953,11 @@ describe("Radare2AnalysisProvider", () => {
         "could not be verified in that session",
       );
       const log = await commands();
-      expect(log.slice(0, 3)).toEqual(["tk packet", "tsj packet", "iSSj"]);
-      expect(log.some((command) => command.startsWith("to "))).toBe(false);
+      expect(log.slice(0, 3)).toEqual([
+        "tk packet",
+        expect.stringContaining("to "),
+        "iSSj",
+      ]);
     },
   );
 
@@ -1414,9 +1474,14 @@ setTimeout(() => process.exit(0), 2000);
        if (command.startsWith("to ")) {
          res = "";
          state.layout = require("node:fs").readFileSync(command.slice(3), "utf8").includes("width") ? "Y" : "X";
+         state.loaded = true;
        } else if (command.startsWith("tsj packet")) res = JSON.stringify({ name: "packet", format: state.layout ?? "X", fields: [{ name: "len", type: "int", offset: 0, size: 4 }] });
-        if (command === "tk packet") res = "struct\\n";
+        if (command === "tk packet") res = state.loaded ? "struct\\n" : "";
      `);
+      const first = await client.execute("define_native_data_types", {
+        declarations: "struct packet { int len; };",
+      });
+      expect(first.ok).toBe(true);
       const again = client.execute("define_native_data_types", {
         declarations: "struct packet { int len; };",
       });
@@ -1434,7 +1499,7 @@ setTimeout(() => process.exit(0), 2000);
       const order = (await commands())
         .filter((one) => one === "tsj packet" || one.startsWith("to "))
         .map((one) => (one === "tsj packet" ? "tsj" : "to"));
-      expect(order).toEqual(["tsj", "tsj"]);
+      expect(order).toEqual(["to", "tsj"]);
     },
   );
 
@@ -1446,7 +1511,7 @@ setTimeout(() => process.exit(0), 2000);
         ${defaultRespond}
        if (command.startsWith("to ")) { res = ""; loaded = true; }
        else if (command.startsWith("tsj packet")) res = loaded ? '{"name":"packet","fields":[]}' : '{}';
-        if (command === "tk packet") res = "struct\\n";
+        if (command === "tk packet") res = loaded ? "struct\\n" : "";
      `,
         "let loaded = false;",
       );
@@ -1466,7 +1531,7 @@ setTimeout(() => process.exit(0), 2000);
   );
 
   it.skipIf(process.platform === "win32")(
-    "skips a name whose held kind no longer matches the declaration",
+    "refuses a name whose held kind no longer matches the declaration",
     async () => {
       const fields = [
         { name: "a", type: "int", offset: 0, size: 4 },
@@ -1496,9 +1561,11 @@ setTimeout(() => process.exit(0), 2000);
       const second = await client.execute("define_native_data_types", {
         declarations: "struct Item { int a; int b; };",
       });
-      expect(second.ok).toBe(true);
-      if (!second.ok) throw second.error;
-      expect((second.value.result as { types: unknown[] }).types).toEqual([]);
+      expect(second.ok).toBe(false);
+      if (!second.ok)
+        expect(second.error.userMessage).toContain(
+          "The analysis database already holds Item",
+        );
     },
   );
 
@@ -1783,59 +1850,103 @@ setTimeout(() => process.exit(0), 2000);
     },
   );
 
-  it("refuses unimplemented operations and supports executable targets only", async () => {
-    const directory = await createTestTempDirectory("rea-r2-provider-");
-    const script = join(directory, "fake-radare2");
-    await writeFile(script, fakeProviderScript(defaultRespond));
-    await chmod(script, 0o755);
-    const provider = new Radare2AnalysisProvider({
-      REA_R2_COMMAND: script,
-      PATH: process.env.PATH ?? "",
-    });
-    const client = provider.createClient(target);
-    const refused = await client.execute(
-      "not_a_radare2_operation" as never,
-      {},
-    );
-    expect(refused.ok).toBe(false);
-    if (refused.ok) return;
-    expect(refused.error._tag).toBe("AnalysisCapabilityUnavailableError");
+  it.skipIf(process.platform === "win32")(
+    "refuses unimplemented operations and supports executable targets only",
+    async () => {
+      const directory = await createTestTempDirectory("rea-r2-provider-");
+      const script = join(directory, "fake-radare2");
+      await writeFile(script, fakeProviderScript(defaultRespond));
+      await chmod(script, 0o755);
+      const provider = new Radare2AnalysisProvider({
+        REA_R2_COMMAND: script,
+        PATH: process.env.PATH ?? "",
+      });
+      const client = provider.createClient(target);
+      const refused = await client.execute(
+        "not_a_radare2_operation" as never,
+        {},
+      );
+      expect(refused.ok).toBe(false);
+      if (refused.ok) return;
+      expect(refused.error._tag).toBe("AnalysisCapabilityUnavailableError");
 
-    expect(provider.inspectTargetSupport(target)).toMatchObject({
-      status: "supported",
-    });
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/app.asar",
-        sha256: "c".repeat(64),
-        kind: "archive",
-        format: "asar",
-      }),
-    ).toMatchObject({ status: "unsupported", code: "target_kind_unsupported" });
-    const profiled = await provider.resolveAnalysisProfile(target);
-    expect(profiled.ok).toBe(true);
-    if (profiled.ok) {
-      const { profile } = profiled.value;
-      expect(profile).not.toBeNull();
-      if (profile !== null) {
-        expect(profile.provider).toMatchObject({
-          id: "radare2",
-          name: "Radare2",
-          version: expect.stringMatching(/^\d+\.\d+\.\d+/u),
-        });
-        expect(profile.parameters).toMatchObject({
-          target_sha256: target.sha256,
-          format: target.format,
-          architecture: target.architecture,
-        });
-        const reparsed = await provider.resolveAnalysisProfile(target);
-        expect(reparsed.ok).toBe(true);
-        if (reparsed.ok && reparsed.value.profile !== null)
-          expect(reparsed.value.profile).toEqual(profile);
+      expect(provider.inspectTargetSupport(target)).toMatchObject({
+        status: "supported",
+      });
+      expect(
+        provider.inspectTargetSupport({
+          path: "/tmp/app.asar",
+          sha256: "c".repeat(64),
+          kind: "archive",
+          format: "asar",
+        }),
+      ).toMatchObject({
+        status: "unsupported",
+        code: "target_kind_unsupported",
+      });
+      const profiled = await provider.resolveAnalysisProfile(target);
+      expect(profiled.ok).toBe(true);
+      if (profiled.ok) {
+        const { profile } = profiled.value;
+        expect(profile).not.toBeNull();
+        if (profile !== null) {
+          expect(profile.provider).toMatchObject({
+            id: "radare2",
+            name: "Radare2",
+            version: expect.stringMatching(/^\d+\.\d+\.\d+/u),
+          });
+          expect(profile.parameters).toMatchObject({
+            target_sha256: target.sha256,
+            format: target.format,
+            architecture: target.architecture,
+          });
+          const reparsed = await provider.resolveAnalysisProfile(target);
+          expect(reparsed.ok).toBe(true);
+          if (reparsed.ok && reparsed.value.profile !== null)
+            expect(reparsed.value.profile).toEqual(profile);
+        }
       }
-    }
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  });
+      expect(await client.close()).toEqual({ ok: true, value: null });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "stamps the selected profile identity onto every execution result",
+    async () => {
+      const directory = await createTestTempDirectory("rea-r2-provider-");
+      const script = join(directory, "fake-radare2");
+      await writeFile(script, fakeProviderScript(defaultRespond));
+      await chmod(script, 0o755);
+      const provider = new Radare2AnalysisProvider({
+        REA_R2_COMMAND: script,
+        PATH: process.env.PATH ?? "",
+      });
+      const resolved = await provider.resolveAnalysisProfile(target);
+      expect(resolved.ok).toBe(true);
+      if (!resolved.ok || resolved.value.profile === null) return;
+      const profile = resolved.value.profile;
+      const client = provider.createClient(target, profile);
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const health = await client.execute("health", {});
+      expect(health.ok).toBe(true);
+      if (health.ok) expect(health.value.provider).toEqual(profile.provider);
+      const segments = await client.execute("list_segments", {});
+      expect(segments.ok).toBe(true);
+      if (segments.ok)
+        expect(segments.value.provider).toEqual(profile.provider);
+      const unbound = provider.createClient(target);
+      try {
+        const fallback = await unbound.execute("list_segments", {});
+        expect(fallback.ok).toBe(true);
+        if (fallback.ok)
+          expect(fallback.value.provider).toEqual(provider.identity());
+      } finally {
+        await unbound.close();
+      }
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "decodes 64-bit addresses without rounding them through JSON numbers",
@@ -1927,6 +2038,23 @@ setTimeout(() => process.exit(0), 2000);
   );
 
   it.skipIf(process.platform === "win32")(
+    "propagates a failed caller lookup instead of reporting fewer callers",
+    async () => {
+      const client = await startFakeClient(`
+        ${defaultRespond}
+        if (command.startsWith("afij @ 0x2000")) process.exit(1);
+      `);
+      const callers = await client.execute("procedure_callers", {
+        procedure: "main",
+      });
+      expect(callers.ok).toBe(false);
+      if (!callers.ok)
+        expect(callers.error.message).toContain("process exited");
+      expect(await client.close()).toEqual({ ok: true, value: null });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "keeps analysis retryable when aaa reports a failed command",
     async () => {
       const client = await startFakeClient(
@@ -1982,7 +2110,7 @@ setTimeout(() => process.exit(0), 2000);
       const client = await startFakeClient(
         `if (command === "aaa") res = "";
    else if (command.startsWith("to ")) { res = ""; loaded = true; }
-    else if (command === "tk Real") res = "struct\\n";
+    else if (command === "tk Real") res = loaded ? "struct\\n" : "";
    else if (command.startsWith("tsj Real")) res = loaded ? '{"name":"Real","fields":[{"name":"x","type":"int","offset":0,"size":4}]}' : '{}';
     else if (command.startsWith("tsj Ghost")) res = '{}';
     else if (command.startsWith("tss Real")) res = loaded ? "4" : "";
@@ -2474,8 +2602,8 @@ process.exit(3);
       expect(
         (await commands()).filter((one) => one.startsWith("/amj")),
       ).toEqual([
-        "/amj mov @e:search.in=io.maps,search.flags=false,search.from=0x1000,search.to=0x3000,search.maxhits=2",
-        "/amj mov @e:search.in=io.maps,search.flags=false,search.from=0x1004,search.to=0x3000,search.maxhits=2",
+        "/amj @e:search.in=io.maps,search.flags=false,search.from=0x1000,search.to=0x3000,search.maxhits=2",
+        "/amj @e:search.in=io.maps,search.flags=false,search.from=0x1004,search.to=0x3000,search.maxhits=2",
       ]);
 
       const mismatched = await client.execute("search_instructions", {
@@ -2795,6 +2923,45 @@ process.exit(3);
   );
 
   it.skipIf(process.platform === "win32")(
+    "keeps a regex mnemonic out of dispatched engine command text",
+    async () => {
+      const { client, commands } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command.includes("/amj") || command.includes("/atj")) res = JSON.stringify({ cmd: "/atj", arg: "", result: [{ addr: 4096, size: 4, opstr: "mov x0, x1" }] });
+      `);
+
+      const injected = await client.execute("search_instructions", {
+        mnemonic: "mov; f",
+        mode: "regex",
+        limit: 10,
+      });
+      expect(injected.ok).toBe(true);
+      if (!injected.ok) throw injected.error;
+      const dispatched = (await commands()).filter(
+        (one) => one.startsWith("/amj") || one.includes("/atj"),
+      );
+      expect(dispatched.length).toBeGreaterThan(0);
+      for (const one of dispatched) {
+        expect(one).not.toContain("mov; f");
+        expect(one).not.toContain("; f");
+      }
+
+      const alternated = await client.execute("search_instructions", {
+        mnemonic: "mov|nop",
+        mode: "regex",
+        limit: 10,
+      });
+      expect(alternated.ok).toBe(true);
+      if (alternated.ok)
+        expect(
+          (alternated.value.result as { matches: unknown[] }).matches,
+        ).toEqual([
+          expect.objectContaining({ address: "0x1000", mnemonic: "mov" }),
+        ]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "keeps scanning overlapping maps that can hold lower instruction matches",
     async () => {
       const { client, commands } = await startLoggedFakeClient(`
@@ -2951,6 +3118,119 @@ process.exit(3);
       );
     },
   );
+  it.skipIf(process.platform === "win32")(
+    "pages a dense byte search at the caller's limit instead of failing",
+    async () => {
+      const { client } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command.startsWith("/xj")) res = JSON.stringify(Array.from({ length: 1001 }, (_, index) => ({ addr: 4096 + index })));
+      `);
+      const first = await client.execute("search_bytes", {
+        pattern: "90",
+        limit: 1,
+      });
+      expect(first.ok).toBe(true);
+      if (!first.ok) throw first.error;
+      const page = first.value.result as {
+        matches: { address: string }[];
+        complete: boolean;
+        next_cursor: string | null;
+        searched: { bytes: number; blocks: { bytes: number }[] };
+      };
+      expect(page.matches).toHaveLength(1);
+      expect(page.matches[0]?.address).toBe("0x1000");
+      expect(page.complete).toBe(false);
+      expect(page.next_cursor).toMatch(/^[0-9a-f]{64}:0x1001$/u);
+      expect(page.searched.bytes).toBe(
+        page.searched.blocks.reduce((sum, block) => sum + block.bytes, 0),
+      );
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reports only the ranges this byte-search page actually examined",
+    async () => {
+      const { client } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command === "iSSj") res = JSON.stringify([{ name: "LOAD0", vaddr: 4096, vsize: 4096, perm: "-r-x" }, { name: "LOAD1", vaddr: 12288, vsize: 4096, perm: "-r--" }]);
+        else if (command === "omj") res = JSON.stringify([{ from: 4096, to: 8191, name: "fmap.LOAD0" }, { from: 12288, to: 16383, name: "fmap.LOAD1" }]);
+        else if (command.startsWith("/xj")) res = JSON.stringify(command.includes("search.from=0x1000,") ? [{ addr: 4096 }, { addr: 4097 }] : [{ addr: 12288 }]);
+      `);
+      const first = await client.execute("search_bytes", {
+        pattern: "90",
+        limit: 1,
+      });
+      expect(first.ok).toBe(true);
+      if (!first.ok) throw first.error;
+      const page = first.value.result as {
+        matches: { address: string }[];
+        complete: boolean;
+        searched: {
+          bytes: number;
+          blocks: { segment: string; start: string; end: string }[];
+        };
+      };
+      expect(page.matches).toEqual([
+        {
+          address: "0x1000",
+          segment: "LOAD0",
+          file_offset: null,
+          procedure: null,
+        },
+      ]);
+      expect(page.complete).toBe(false);
+      expect(page.searched.blocks).toEqual([
+        { segment: "LOAD0", start: "0x1000", end: "0x1001", bytes: 2 },
+      ]);
+      expect(page.searched.bytes).toBe(2);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not repeat a boundary match already returned before the cursor",
+    async () => {
+      const { client } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command === "iSSj") res = JSON.stringify([{ name: "LOAD0", vaddr: 4096, vsize: 12288, perm: "-r-x" }]);
+        else if (command === "omj") res = JSON.stringify([{ from: 4099, to: 16383, name: "fmap.B" }, { from: 4096, to: 4098, name: "fmap.A" }]);
+        else if (command.startsWith("/xj")) res = JSON.stringify([]);
+        else if (command.startsWith("pxj")) {
+          const at = Number.parseInt(command.split("@ ")[1], 16);
+          res = JSON.stringify(at === 4096 ? [144, 144, 144, 144, 144, 144] : [144, 144, 144, 144, 144, 144]);
+        }
+      `);
+      const first = await client.execute("search_bytes", {
+        pattern: "90909090",
+        limit: 1,
+      });
+      expect(first.ok).toBe(true);
+      if (!first.ok) throw first.error;
+      const page = first.value.result as {
+        matches: { address: string }[];
+        complete: boolean;
+        next_cursor: string | null;
+      };
+      expect(page.matches.map(({ address }) => address)).toEqual(["0x1000"]);
+      expect(page.next_cursor).toMatch(/^[0-9a-f]{64}:0x[0-9a-f]+$/u);
+      expect(page.complete).toBe(false);
+      const second = await client.execute("search_bytes", {
+        pattern: "90909090",
+        limit: 1,
+        cursor: page.next_cursor ?? "",
+      });
+      expect(second.ok).toBe(true);
+      if (!second.ok) throw second.error;
+      const nextPage = second.value.result as {
+        matches: { address: string }[];
+        complete: boolean;
+        next_cursor: string | null;
+      };
+      expect(nextPage.matches.map(({ address }) => address)).not.toContain(
+        "0x1000",
+      );
+    },
+  );
+
   it.skipIf(process.platform === "win32")(
     "finds a byte match that straddles an io map boundary regardless of map order",
     async () => {
@@ -3233,6 +3513,154 @@ process.exit(3);
   );
 
   it.skipIf(process.platform === "win32")(
+    "clears an entry comment when the annotation text is empty",
+    async () => {
+      const { client, commands } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command.startsWith("CCu base64:")) {
+          state.comment = Buffer.from(command.slice("CCu base64:".length).split(" ")[0], "base64").toString("utf8");
+          res = "";
+        } else if (command.startsWith("CC-")) {
+          state.comment = "";
+          res = "";
+        }
+      `);
+      const seeded = await client.execute("annotate_native_function", {
+        procedure: "main",
+        comment: "stale note",
+      });
+      expect(seeded.ok).toBe(true);
+      const cleared = await client.execute("annotate_native_function", {
+        procedure: "main",
+        comment: "",
+      });
+      expect(cleared.ok).toBe(true);
+      if (cleared.ok) {
+        const value = cleared.value.result as unknown as {
+          annotations: { comment: string | null };
+          dossier: { comments: { text: string }[] };
+        };
+        expect(value.annotations.comment).toBeNull();
+        expect(value.dossier.comments).toEqual([]);
+      }
+      const log = await commands();
+      expect(log).toContain("CC- @ 0x1000");
+      const clearAt = log.indexOf("CC- @ 0x1000");
+      const readBackAt = log.findIndex(
+        (one, index) => index > clearAt && one.startsWith("CC."),
+      );
+      expect(readBackAt).toBeGreaterThan(clearAt);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the function name after a signature-only write",
+    async () => {
+      const { client, commands } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command.startsWith("CCu base64:")) {
+          state.comment = Buffer.from(command.slice("CCu base64:".length).split(" ")[0], "base64").toString("utf8");
+          res = "";
+        } else if (command.startsWith("CC-")) {
+          state.comment = "";
+          res = "";
+        }
+      `);
+      const annotated = await client.execute("annotate_native_function", {
+        procedure: "main",
+        signature: "int main(void)",
+      });
+      expect(annotated.ok).toBe(true);
+      if (annotated.ok) {
+        const value = annotated.value.result as unknown as {
+          annotations: { name: string; signature: string };
+        };
+        expect(value.annotations.name).toBe("main");
+        expect(value.annotations.signature).toBe("int main(void)");
+      }
+      expect(
+        (await commands()).filter((one) => one.startsWith("afn ")),
+      ).toEqual(["afn main @ 0x1000"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a signature above the parser bounds before writing anything",
+    async () => {
+      const { client, commands } = await startLoggedFakeClient(`
+        ${defaultRespond}
+        if (command.startsWith("CCu base64:")) {
+          state.comment = Buffer.from(command.slice("CCu base64:".length).split(" ")[0], "base64").toString("utf8");
+          res = "";
+        } else if (command.startsWith("CC-")) {
+          state.comment = "";
+          res = "";
+        }
+      `);
+      const tooLong = await client.execute("annotate_native_function", {
+        procedure: "main",
+        signature: `int f(${Array.from({ length: 600 }, () => "int").join(", ")})`,
+      });
+      expect(tooLong.ok).toBe(false);
+      if (!tooLong.ok) {
+        expect(tooLong.error._tag).toBe("AnalysisResourceConstraintError");
+        const constraint = tooLong.error as AnalysisResourceConstraintError;
+        expect(constraint.limit).toMatchObject({
+          control_kind: "parameter",
+          parameter: "signature_max_utf16",
+          effective_value: 2048,
+          required_value: expect.any(Number),
+        });
+        expect(constraint.message).toContain(
+          "Nothing in this call was applied",
+        );
+      }
+      const tooDeep = await client.execute("annotate_native_function", {
+        procedure: "main",
+        signature: `int f(${Array.from({ length: 10 }, (_, index) => `int${` (`.repeat(index + 1)}`).join("")}${")".repeat(10)} a)`,
+        parenthesis_max_depth: 4,
+      });
+      expect(tooDeep.ok).toBe(false);
+      if (!tooDeep.ok) {
+        expect(tooDeep.error._tag).toBe("AnalysisResourceConstraintError");
+        const constraint = tooDeep.error as AnalysisResourceConstraintError;
+        expect(constraint.limit).toMatchObject({
+          parameter: "parenthesis_max_depth",
+          effective_value: 4,
+        });
+      }
+      expect((await commands().catch(() => "")).length).toBe(0);
+      expect(await client.close()).toEqual({ ok: true, value: null });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses declarations above the parser length bound before loading a header",
+    async () => {
+      const { client, commands } = await startLoggedFakeClient(defaultRespond);
+      const refused = await client.execute("define_native_data_types", {
+        declarations: `struct big { ${Array.from(
+          { length: 300 },
+          (_, index) => `int f${String(index)};`,
+        ).join(" ")} };`,
+        declarations_max_utf16: 256,
+      });
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) {
+        expect(refused.error._tag).toBe("AnalysisResourceConstraintError");
+        const constraint = refused.error as AnalysisResourceConstraintError;
+        expect(constraint.limit).toMatchObject({
+          parameter: "declarations_max_utf16",
+          effective_value: 256,
+        });
+      }
+      const log = await commands().catch(() => "");
+      expect(log.length).toBe(0);
+      expect(await client.close()).toEqual({ ok: true, value: null });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "takes recorded annotations with a session that a later write retired",
     async () => {
       const client = await startFakeClient(`
@@ -3272,8 +3700,8 @@ process.exit(3);
       });
       expect(defined.ok).toBe(false);
       if (!defined.ok)
-        expect(defined.error.message).toContain(
-          "Verifying type packet failed in radare2",
+        expect(defined.error.userMessage).toContain(
+          "The analysis database already holds packet",
         );
       expect(
         (await commands()).some((command) => command.startsWith("to ")),

@@ -406,8 +406,16 @@ export const createServer = (
           cutter: { service: cutter, session },
           gdb: { manager: gdbSessions, session },
           rizinDebug: { manager: rizinDebugSessions, session },
-          radare2: { manager: radare2Sessions, session },
-          radare2Debug: { manager: radare2DebugSessions, session },
+          radare2: {
+            manager: radare2Sessions,
+            session,
+            retention: { recordEvidence, evidenceById },
+          },
+          radare2Debug: {
+            manager: radare2DebugSessions,
+            session,
+            retention: { recordEvidence, evidenceById },
+          },
         },
         { logger: toolLogger, recordEvidence, evidenceById },
       );
