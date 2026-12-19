@@ -23,6 +23,7 @@ import {
   ZipArtifactReader,
   SafeOutputTree,
 } from "../../../src/resources/index.js";
+import * as regularFile from "../../../src/filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { waitFor } from "../../support/testWait.js";
@@ -368,6 +369,51 @@ it("cancels an owned worker and rolls back output", async () => {
     await f.provider.close();
   }
 });
+
+it.each([
+  { stage: "fingerprint", index: 1, deadline: false },
+  { stage: "snapshot", index: 2, deadline: true },
+])(
+  "preserves cancellation while opening the $stage file",
+  async ({ index, deadline }) => {
+    const f = await fixture("process.exit(99);");
+    const controller = new AbortController();
+    const reason = { stage: "file admission" };
+    const timeout = deadline
+      ? vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(controller.signal)
+      : undefined;
+    const open = regularFile.openRegularFile;
+    let attempts = 0;
+    const spy = vi
+      .spyOn(regularFile, "openRegularFile")
+      .mockImplementation((path, options) => {
+        const pending = open(path, options);
+        if (path === f.path && ++attempts === index) controller.abort(reason);
+        return pending;
+      });
+    try {
+      const result = await f.provider.execute(
+        request(f.path, f.output),
+        deadline ? {} : { signal: controller.signal },
+      );
+      expect(attempts).toBe(index);
+      expect(result).toMatchObject({
+        ok: false,
+        error: deadline
+          ? { _tag: "AnalysisTimeoutError", timeoutMs: 600_000 }
+          : { _tag: "AnalysisCancelledError" },
+      });
+      if (result.ok) throw new Error("Expected cancelled admission");
+      if (deadline) expect(result.error.cause).toMatchObject({ cause: reason });
+      else expect(result.error.cause).toBe(reason);
+      await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      spy.mockRestore();
+      timeout?.mockRestore();
+      await f.provider.close();
+    }
+  },
+);
 
 it.each(["cancellation", "deadline"])(
   "rolls back output when %s occurs while commit checks are pending",

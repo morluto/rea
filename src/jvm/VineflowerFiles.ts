@@ -20,6 +20,7 @@ import {
   type RequestField,
   SafeOutputTree,
   translateArtifactFailure,
+  withArtifactRegularFile,
   ZipArtifactReader,
 } from "../resources/index.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -37,12 +38,7 @@ import type {
   JvmOperation,
 } from "../domain/jvm/jvmAnalysis.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
-import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
-import {
-  openRegularFile,
-  RegularFileAdmissionFailure,
-  sameRegularFileState,
-} from "../filesystem/RegularFile.js";
+import { sameRegularFileState } from "../filesystem/RegularFile.js";
 
 const OPERATION = "decompile_jvm_artifact";
 export const JVM_METADATA_BYTES = Math.floor(
@@ -109,74 +105,46 @@ export type JvmSnapshot = {
   readonly snapshot: FileIdentity;
 };
 
-const withRegularFile = async <T>(
-  scope: ArtifactResourceScope,
-  path: string,
-  signal: AbortSignal | undefined,
-  consume: (handle: OwnedFileHandle) => Promise<T>,
-): Promise<T> => {
-  let owner: OwnedFileHandle;
-  try {
-    const source = await openRegularFile(path, { symlinks: "reject", signal });
-    owner = new OwnedFileHandle(source.handle);
-  } catch (cause: unknown) {
-    if (cause instanceof RegularFileAdmissionFailure) {
-      const released = await scope.release({
-        kind: "file-handle",
-        resource: path,
-        handle: cause.owner,
-      });
-      if (released.kind === "failed")
-        throw ArtifactReaderFailure.withCleanup(
-          cause,
-          ArtifactReaderFailure.cleanupObservation(released.cause, path),
-        );
-    }
-    throw cause;
-  }
-  return useResource(
-    scope,
-    { kind: "file-handle", resource: path, handle: owner },
-    () => consume(owner),
-  );
-};
-
 export const fingerprintJvmFile = async (
   scope: ArtifactResourceScope,
   path: string,
   signal?: AbortSignal,
 ) =>
-  withRegularFile(scope, path, signal, async (owner) => {
-    const before = await owner.handle.stat();
-    const header = Buffer.alloc(10);
-    let used = 0;
-    const result = await digestReadableToCompletion(
-      owner.handle.createReadStream({ autoClose: false }),
-      signal,
-      undefined,
-      (chunk) => {
-        if (used < header.length) used += chunk.copy(header, used);
-      },
-    );
-    checkJvmCancellation(signal);
-    if (
-      result.bytes !== before.size ||
-      !sameRegularFileState(before, await owner.handle.stat()) ||
-      !sameRegularFileState(before, await lstat(path))
-    )
-      throw new AnalysisArtifactChangedError(
-        OPERATION,
-        path,
-        `File identity or content changed while reading: ${path}`,
+  withArtifactRegularFile(
+    path,
+    scope,
+    signal,
+    async ({ handle, initial: before }) => {
+      const header = Buffer.alloc(10);
+      let used = 0;
+      const result = await digestReadableToCompletion(
+        handle.createReadStream({ autoClose: false }),
+        signal,
+        undefined,
+        (chunk) => {
+          if (used < header.length) used += chunk.copy(header, used);
+        },
       );
-    return {
-      path,
-      sha256: result.sha256,
-      bytes: result.bytes,
-      prefix: header.subarray(0, used),
-      state: before,
-    };
-  });
+      checkJvmCancellation(signal);
+      if (
+        result.bytes !== before.size ||
+        !sameRegularFileState(before, await handle.stat()) ||
+        !sameRegularFileState(before, await lstat(path))
+      )
+        throw new AnalysisArtifactChangedError(
+          OPERATION,
+          path,
+          `File identity or content changed while reading: ${path}`,
+        );
+      return {
+        path,
+        sha256: result.sha256,
+        bytes: result.bytes,
+        prefix: header.subarray(0, used),
+        state: before,
+      };
+    },
+  );
 
 const validateArchive = async (
   scope: ArtifactResourceScope,
@@ -185,7 +153,7 @@ const validateArchive = async (
   signal?: AbortSignal,
 ): Promise<boolean> => {
   const reader = new ZipArtifactReader(path, "zip", JVM_METADATA_BYTES);
-  return useResource(
+  return useReader(
     scope,
     { kind: "reader", resource: path, reader },
     async () => {
@@ -288,29 +256,34 @@ export const snapshotJvmFile = async (
       "The file header does not match the selected JVM format",
     );
   const relativePath = `${name}${extension}`;
-  await withRegularFile(scope, path, signal, async (owner) => {
-    if (!sameRegularFileState(original.state, await owner.handle.stat()))
-      throw new AnalysisArtifactChangedError(
-        OPERATION,
-        path,
-        "Input changed before snapshot",
+  await withArtifactRegularFile(
+    path,
+    scope,
+    signal,
+    async ({ handle, initial }) => {
+      if (!sameRegularFileState(original.state, initial))
+        throw new AnalysisArtifactChangedError(
+          OPERATION,
+          path,
+          "Input changed before snapshot",
+        );
+      await tree.write(
+        relativePath,
+        handle.createReadStream({ autoClose: false }),
+        original,
+        signal,
       );
-    await tree.write(
-      relativePath,
-      owner.handle.createReadStream({ autoClose: false }),
-      original,
-      signal,
-    );
-    if (
-      !sameRegularFileState(original.state, await owner.handle.stat()) ||
-      !sameRegularFileState(original.state, await lstat(path))
-    )
-      throw new AnalysisArtifactChangedError(
-        OPERATION,
-        path,
-        "Input changed while snapshotting",
-      );
-  });
+      if (
+        !sameRegularFileState(original.state, await handle.stat()) ||
+        !sameRegularFileState(original.state, await lstat(path))
+      )
+        throw new AnalysisArtifactChangedError(
+          OPERATION,
+          path,
+          "Input changed while snapshotting",
+        );
+    },
+  );
   const snapshotPath = join(tree.outputRoot, relativePath);
   await chmod(snapshotPath, 0o400);
   const hasDexEntries =
@@ -374,7 +347,7 @@ export const publishJvmSources = async (
   const sources: JvmDecompilationResult["sources"] = [];
   const budget = new JvmMetadataBudget();
   const paths = new ArtifactPathRegistry();
-  await useResource(
+  await useReader(
     scope,
     { kind: "reader", resource: staging.path, reader },
     async () => {
@@ -467,9 +440,9 @@ export const writeJvmManifest = async (
   };
 };
 
-const useResource = async <T>(
+const useReader = async <T>(
   scope: ArtifactResourceScope,
-  owner: ArtifactResourceOwner,
+  owner: Extract<ArtifactResourceOwner, { kind: "reader" }>,
   consume: () => Promise<T>,
   selectedPath = owner.resource,
 ): Promise<T> => {
@@ -493,11 +466,7 @@ const useResource = async <T>(
     };
   if (outcome.ok) return outcome.value;
   const { cause } = outcome;
-  if (
-    owner.kind === "reader" &&
-    cause instanceof ArtifactReaderFailure &&
-    cause.reason !== "cancelled"
-  )
+  if (cause instanceof ArtifactReaderFailure && cause.reason !== "cancelled")
     throw translateArtifactFailure(OPERATION, selectedPath, cause);
   throw cause;
 };
