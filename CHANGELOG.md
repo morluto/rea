@@ -14,6 +14,8 @@
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.

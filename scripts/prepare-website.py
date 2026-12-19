@@ -1,6 +1,5 @@
 """Prepare downloads, the sitemap and the sharing image for the static website."""
 
-from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
 import json
