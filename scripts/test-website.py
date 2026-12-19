@@ -2919,6 +2919,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
                                     ("figure:chart.svg", "Step"), ("runtime", "Close")})
             self.assertEqual(parse.call_count, 1)
 
+    def test_runtime_paths_resolve_once_per_page_including_versioned_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            assets = site / "assets"
+            assets.mkdir(parents=True)
+            script = assets / "player.js"
+            script.write_text('t("Pause");')
+            (assets / "toolbar.js").write_text('t("Reset");')
+            page = site / "index.html"
+            page.write_text(''.join(f'<script src="assets/player.js?v={i}"></script>' for i in range(10))
+                            + '<script src="assets/toolbar.js"></script>')
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                self.assertEqual(read_runtime(root, page), ["Pause", "Reset"])
+            paths = [call.args[0] for call in resolve.call_args_list]
+            scripts = [path for path in paths if path in (script, assets / "toolbar.js")]
+            self.assertEqual(scripts, [script, assets / "toolbar.js"])
+            self.assertEqual(paths.count(site), 1)
+            page.write_text('<script src="assets/toolbar.js"></script>')
+            self.assertEqual(read_runtime(root, page), ["Reset"])
+
     def test_runtime_discovery_reuses_the_readiness_document(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
