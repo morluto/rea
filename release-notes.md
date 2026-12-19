@@ -237,6 +237,7 @@
 * **ci:** count keyed first matches beside regex parentheses ([#21172](https://github.com/morluto/rea/issues/21172)) ([81f4759](https://github.com/morluto/rea/commit/81f4759b11a28b8a38bbbd71ec9b8a430129e706))
 * **ci:** count keyed first matches with explicit predicate return types ([#21311](https://github.com/morluto/rea/issues/21311)) ([de2d2e5](https://github.com/morluto/rea/commit/de2d2e5f642ac9dce4668a34a854736bef7794d6))
 * **ci:** count named completeness enums in the source guard ([#21367](https://github.com/morluto/rea/issues/21367)) ([4a2309c](https://github.com/morluto/rea/commit/4a2309c0f983f92100ba7a5b4c7a399f714142dd))
+* **ci:** count non-null asserted optional-fact defaults ([#21449](https://github.com/morluto/rea/issues/21449)) ([b3df5cf](https://github.com/morluto/rea/commit/b3df5cf27af955d7f45ac9d9b9524221a07f17f9))
 * **ci:** count optional first-match results in keyed lookup guard ([#21234](https://github.com/morluto/rea/issues/21234)) ([ef4dafd](https://github.com/morluto/rea/commit/ef4dafdf14bcf7bb685043e85d9455931c4f9ddf))
 * **ci:** count parenthesized MCP clients in validation guard ([#21246](https://github.com/morluto/rea/issues/21246)) ([ae4f5a9](https://github.com/morluto/rea/commit/ae4f5a9d1f9f6e96d8561668456abb4adae8ce5a))
 * **ci:** count parenthesized registerTool calls in the guard ([#21442](https://github.com/morluto/rea/issues/21442)) ([336b8c6](https://github.com/morluto/rea/commit/336b8c6fbe05b233a4e093cbdfcbdad3613bca2a))
