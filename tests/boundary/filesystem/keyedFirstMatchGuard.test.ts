@@ -52,6 +52,7 @@ it.each([
   "rows.filter(({ name }) => name === wanted)?.at(0)",
   "rows.find((row): boolean => row.name === wanted)",
   "rows.find((row): row is Row => row.name === wanted)",
+  "rows.find((row): ReturnType<(value: Row) => boolean> => row.name === wanted)",
   "rows.filter((row): boolean => row.name === wanted).at(0)",
   "rows.filter(({ name }): name is string => name === wanted)[0]",
 ])("counts the first-match lookup %j", (source) => {
@@ -80,6 +81,7 @@ it.each([
   "rows.find((row) => wanted === row.name.length)",
   "rows.find((row) => wanted === row.name .length)",
   'const sample = "rows.find((row) => row.name === wanted)";',
+  'const sample = ["rows.find((row): boolean", (row) => row.name === wanted];',
   "rows.find((row) => feature && wanted === row.name)",
   "rows.find((row) => wanted === row.name[0])",
   "rows.find(({ name }) => wanted === name())",

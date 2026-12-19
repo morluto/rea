@@ -1,3 +1,5 @@
+import ts from "typescript6";
+
 import {
   callOpenAfterTypeArguments,
   isMemberAccess,
@@ -5,21 +7,42 @@ import {
 } from "./source-tokens.mjs";
 
 const KEY_FIELDS = ["name", "type", "cmd", "command", "tag"];
-const KEY = `(?:${KEY_FIELDS.join("|")})`;
-const RETURN_TYPE = String.raw`(?:\s*:\s*[^=]+?)?`;
-const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*${RETURN_TYPE}=>`;
-const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*${RETURN_TYPE}=>`;
-const FIND = String.raw`\.find(?:Last)?\(\s*`;
-const FILTER = String.raw`\.filter\(\s*`;
+const LOOKUP_NAMES = new Set(["find", "findLast", "filter"]);
 
-const PATTERNS = [
-  { predicate: PLAIN, member: true },
-  { predicate: DESTRUCTURED, member: false },
-].map(({ predicate, member }) => ({
-  find: new RegExp(FIND + predicate, "gu"),
-  filter: new RegExp(FILTER + predicate, "gu"),
-  member,
-}));
+const predicateBinding = (binding) => {
+  if (ts.isIdentifier(binding)) return { binding: binding.text, member: true };
+  if (!ts.isObjectBindingPattern(binding)) return undefined;
+  const key = binding.elements.find(
+    (element) =>
+      element.propertyName === undefined &&
+      ts.isIdentifier(element.name) &&
+      KEY_FIELDS.includes(element.name.text),
+  );
+  return key === undefined
+    ? undefined
+    : { binding: key.name.text, member: false };
+};
+
+const lookupPredicate = (node, content) => {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression)
+  )
+    return undefined;
+  const name = node.expression.name;
+  if (!LOOKUP_NAMES.has(name.text) || content[name.end] !== "(")
+    return undefined;
+  const predicate = node.arguments[0];
+  if (
+    predicate === undefined ||
+    !ts.isArrowFunction(predicate) ||
+    predicate.parameters.length !== 1
+  )
+    return undefined;
+  const binding = predicateBinding(predicate.parameters[0].name);
+  if (binding === undefined) return undefined;
+  return { ...binding, predicate, name: name.text, open: name.end };
+};
 
 const GROUP_OPEN = new Set(["(", "[", "{"]);
 const GROUP_CLOSE = new Set([")", "]", "}"]);
@@ -75,13 +98,11 @@ const keyOperandEnd = (tokens, start, binding, member) => {
     : undefined;
 };
 
-const comparesKey = (tokens, positions, match, member) => {
-  const arrow = positions.get(match.index + match[0].length - 2);
+const comparesKey = (tokens, arrow, { binding, member }) => {
   if (arrow === undefined || tokens[arrow].text !== "=>") return false;
   const start = arrow + 1;
   const equality = firstEquality(tokens, start);
   if (equality === undefined || equality === start) return false;
-  const binding = match[1];
   if (keyOperandEnd(tokens, start, binding, member) === equality) return true;
   const end = keyOperandEnd(tokens, equality + 1, binding, member);
   if (end === undefined) return false;
@@ -147,15 +168,26 @@ export const countKeyedFirstMatches = (content) => {
   const positions = new Map(tokens.map(({ start }, index) => [start, index]));
   let total = 0;
   let pairs;
-  for (const { find, filter, member } of PATTERNS) {
-    for (const match of content.matchAll(find))
-      if (comparesKey(tokens, positions, match, member)) total += 1;
-    for (const match of content.matchAll(filter)) {
-      if (!comparesKey(tokens, positions, match, member)) continue;
-      pairs ??= parenthesisPairs(tokens);
-      if (indexesFirstResult(content, match.index + ".filter".length, pairs))
-        total += 1;
+  const source = ts.createSourceFile(
+    "lookup.ts",
+    content,
+    ts.ScriptTarget.Latest,
+  );
+  const visit = (node) => {
+    const lookup = lookupPredicate(node, content);
+    if (lookup !== undefined) {
+      const arrow = positions.get(
+        lookup.predicate.equalsGreaterThanToken.getStart(source),
+      );
+      if (comparesKey(tokens, arrow, lookup)) {
+        if (lookup.name === "filter") {
+          pairs ??= parenthesisPairs(tokens);
+          if (indexesFirstResult(content, lookup.open, pairs)) total += 1;
+        } else total += 1;
+      }
     }
-  }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return total;
 };
