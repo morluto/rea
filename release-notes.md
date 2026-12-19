@@ -582,6 +582,7 @@
 * **evidence:** point authentication refusals to the REA process heap ([#19402](https://github.com/morluto/rea/issues/19402)) ([e64c9e8](https://github.com/morluto/rea/commit/e64c9e82661e561761fe55043fd9ab1a2a3fccb2))
 * **evidence:** preserve destinations changed during export ([#19410](https://github.com/morluto/rea/issues/19410)) ([4ee1be9](https://github.com/morluto/rea/commit/4ee1be98fa9f63589b5f864460c7e070c01b8ec7))
 * **evm:** bound retained interface function pages by bytes ([#19089](https://github.com/morluto/rea/issues/19089)) ([4764adb](https://github.com/morluto/rea/commit/4764adb798e986f5f7a67a9cb9ad5ba8ce2dd126))
+* **evtx:** report a cut EVTX signature as truncated ([#21982](https://github.com/morluto/rea/issues/21982)) ([a384d01](https://github.com/morluto/rea/commit/a384d0178cbb2efb24ac4717f8eb78b8635ef067))
 * **evtx:** report a header cut after the EVTX signature as truncated ([#21146](https://github.com/morluto/rea/issues/21146)) ([9f536f2](https://github.com/morluto/rea/commit/9f536f2d9a857ba11869e1b0bffb86492d0259ce))
 * **evtx:** report partial coverage for a dirty or contradictory file header ([#19842](https://github.com/morluto/rea/issues/19842)) ([a6eba7e](https://github.com/morluto/rea/commit/a6eba7ee821fd75a8062bdac9142f180a628c79c))
 * **evtx:** report partial coverage for unexamined chunk bytes ([#19398](https://github.com/morluto/rea/issues/19398)) ([fbedcea](https://github.com/morluto/rea/commit/fbedcea582a9a8e37ebb177916072f4628fe35db))
