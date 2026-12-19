@@ -1,5 +1,6 @@
 import { BinaryReader, bufferView } from "../binaryContainer.js";
 import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
+import { JVM_CLASS_FLAGS } from "../java/jvmAccessFlags.js";
 import { decodeJvmModifiedUtf8 } from "../java/jvmModifiedUtf8.js";
 
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
@@ -288,9 +289,15 @@ export const parseJvmClassMetadata = (
   return {
     kind: "jvm-class",
     internal_name: className(cursor, pool, thisClass),
+    this_class_index: thisClass,
+    super_class_index: superClass,
+    super_internal_name: className(cursor, pool, superClass),
     major_version: version.major,
     minor_version: version.minor,
     access_flags: accessFlags,
+    access_flag_names: JVM_CLASS_FLAGS.filter(
+      ([bit]) => (accessFlags & bit) !== 0,
+    ).map(([, name]) => name),
     constant_pool_slots: poolCount - 1,
     interface_count: interfaces,
     field_count: fields,

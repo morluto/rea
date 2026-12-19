@@ -66,8 +66,13 @@ See [provider setup](#choosing-a-deep-analysis-provider) for other options.
 For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
 
 Use `inspect-artifact` or `inspect_artifact` to identify JVM class files and
-record their SHA-256 digests, internal names, class-file versions, and declaration
-counts. This needs no JDK. Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
+record their SHA-256 digests, internal names, class-file versions, access flags and
+declaration counts. The class and superclass indexes name constant-pool entries.
+A zero `super_class_index` means no superclass was declared. A nonzero index
+with a null `super_internal_name` means the name could not be decoded.
+`access_flag_names` lists recognized bits from the file. REA keeps the raw
+`access_flags` value and does not load the named classes or need a JDK.
+Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
