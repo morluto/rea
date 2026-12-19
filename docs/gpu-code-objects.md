@@ -91,7 +91,9 @@ before its fixed fields is refused as a truncated target failure (`format`
 `cuda-fatbin` or `hip-bundle`, `offset` at the container start, `field: "header"`,
 and `available_bytes`/`required_bytes`). An unsupported CCOB version remains
 `unsupported`; a short Clang bundle directory after a complete header stays
-`malformed`.
+`malformed`. For CUDA fatbins and CCOB v2/v3 with a complete header but a
+short declared payload, `field: "payload"` locates the payload start and the
+byte counts exclude the header.
 
 The declared decoded length bounds decompression. An understated length can
 stop decoding before the codec completes, leaving any subsequent recovery extent

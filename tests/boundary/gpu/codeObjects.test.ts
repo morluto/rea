@@ -3151,3 +3151,36 @@ it("applies max_structure_bytes independently of max_object_bytes and covers PE,
   });
   expect(cubinRecovered.value.objects[0]?.inspection).toBe("complete");
 });
+
+it("separates short GPU container payloads from conflicting declarations", async () => {
+  const cuda = cudaFixture();
+  for (const [container, format, width] of [
+    [cuda, "cuda-fatbin", 16],
+    [ccobFixture(2), "hip-bundle", 24],
+    [ccobFixture(3), "hip-bundle", 32],
+  ] as const) {
+    const cut = container.subarray(0, -2);
+    expect(await inspect(cut, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format,
+          field: "payload",
+          offset: width,
+          extent: {
+            availableBytes: cut.length - width,
+            requiredBytes: container.length - width,
+          },
+        },
+      },
+    });
+  }
+  const invalid = ccobFixture(2);
+  invalid.writeUInt32LE(23, 8);
+  for (const input of [invalid, hipFixture().subarray(0, 38)])
+    expect(await inspect(input, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "malformed" } },
+    });
+});
