@@ -1781,6 +1781,7 @@
 * **json:** skip sorting keys already in canonical order ([#20174](https://github.com/morluto/rea/issues/20174)) ([2c1f16a](https://github.com/morluto/rea/commit/2c1f16afc74fb4e29eb3899ba3127c3409aa0dc6))
 * **json:** skip the exact-number reviver when every JSON number is exact ([#20827](https://github.com/morluto/rea/issues/20827)) ([5727d06](https://github.com/morluto/rea/commit/5727d06c22b7b0ac7b1cadabb943f872e24842a3))
 * **jvm:** reuse verified class identity during inventory ([#20816](https://github.com/morluto/rea/issues/20816)) ([275253a](https://github.com/morluto/rea/commit/275253ac5ce66ff93240fe05085c701e2ff7f27a))
+* **jvm:** summarize source exports with retained Evidence ([#22029](https://github.com/morluto/rea/issues/22029)) ([e04221d](https://github.com/morluto/rea/commit/e04221dd605fd89aba18deaf41762bc7233d1fd6))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
 * **mcp:** count dense reply escapes in a single scan ([#20753](https://github.com/morluto/rea/issues/20753)) ([8e9173d](https://github.com/morluto/rea/commit/8e9173d9a1c4fcb88d8d20654c504bdd4fbe6949))
