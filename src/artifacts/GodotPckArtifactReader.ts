@@ -323,10 +323,24 @@ const readGodotPckHeader = async (
           end,
           "file base",
         );
+  const directoryOffset = version >= 3 ? fixedReader.word(32, 64) : undefined;
+  if (directoryOffset !== undefined && directoryOffset > BigInt(end - start)) {
+    const availableBytes = end - start;
+    throw truncatedArtifact(
+      "godot-pck",
+      `Godot PCK is truncated: directory offset ${String(directoryOffset)} is past the ${String(availableBytes)}-byte pack`,
+      {
+        offset: start,
+        field: "directory",
+        availableBytes,
+        requiredBytes: Number(directoryOffset),
+      },
+    );
+  }
   const directory =
-    version >= 3
-      ? toSafeOffset(fixedReader.word(32, 64), start, end, "directory")
-      : godotPckHeaderEnd(start, version);
+    directoryOffset === undefined
+      ? godotPckHeaderEnd(start, version)
+      : toSafeOffset(directoryOffset, start, end, "directory");
   if (!godotPckDataStartsAfterHeader(start, version, directory))
     throw formatFailure("directory overlaps the pack header");
   const count = new BinaryReader(

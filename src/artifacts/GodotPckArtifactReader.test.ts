@@ -635,6 +635,23 @@ describe("GodotPckArtifactReader", () => {
     },
   );
 
+  it("reports a format 4 pack cut before its directory as truncated", async () => {
+    const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
+    const bytes = pack.subarray(0, 104);
+    await withReader(bytes, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "godot-pck",
+          offset: 0,
+          field: "directory",
+          extent: { availableBytes: 104, requiredBytes: 105 },
+        },
+      });
+    });
+  });
+
   it.each([40, 64, 103])(
     "reports an embedded pack whose header ends at %i bytes as truncated",
     async (packBytes) => {
