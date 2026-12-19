@@ -298,13 +298,14 @@ Without that setting, the library checks skip and local tests download nothing.
 The independent `REA_TEST_JVM_CLASSES` fixture directory supplies the JDK cases.
 Use the Android lane below for DEX.
 
-After the CLI and MCP checks, CI runs a checksum-pinned copy of Vineflower
-1.12.0 from Maven Central with the runner's JDK 21. Each run reads a single
-class from the same fixtures and writes to a fresh directory. It checks when
+After the CLI and MCP checks, CI invokes Vineflower 1.12.0 directly with JDK 21.
+This job and the [source export check](#jvm-source-export) verify the same
+SHA-256 digest of the upstream release. Each run reads one class from the
+fixtures and writes to a fresh directory. It checks when
 the Java 8 `Word` bridge appears and how Kotlin `Pair` displays its getter in
 Kotlin and Java. Both input digests must stay unchanged. The source checks
 compare selected text only. They do not establish that the output compiles or
-preserves behavior. REA does not install or run this tool.
+preserves behavior. REA uses a caller-supplied launcher for source export.
 
 ## Android APK analysis
 
