@@ -37,6 +37,7 @@ import { createXmlPlistSignatureProbe } from "../../../src/domain/apple/appleArc
 import { parseExecutableHeader } from "../../../src/domain/binaryTarget.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { ESP8266_REFUSAL } from "../../../src/domain/firmware/espImage.js";
 import {
   ESP32C3_APP_SEGMENTS,
@@ -1942,7 +1943,43 @@ describe("DOS binary target I/O", () => {
     await writeFile(path, bytes.subarray(0, 27));
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: false,
-      error: { reason: "invalid or truncated DOS MZ header" },
+      error: {
+        reason:
+          "truncated DOS MZ header: 27 bytes available, at least 28 required",
+      },
+    });
+  });
+
+  it("reports an MZ file cut inside its fixed header as truncated in target resolution and inventory", async () => {
+    const directory = await createTestTempDirectory("rea-dos-truncated-");
+    const path = join(directory, "cut.exe");
+    const bytes = Buffer.from("MZ");
+    await writeFile(path, bytes);
+    expect(parseExecutableHeader(bytes, "x64")).toEqual({
+      ok: false,
+      error: "truncated DOS MZ header: 2 bytes available, at least 28 required",
+    });
+    expect(parseExecutableHeader(bytes, "x64", 28)).toEqual({
+      ok: false,
+      error: "invalid or truncated DOS MZ header",
+    });
+    await expect(parseBinaryTarget(path)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        reason:
+          "truncated DOS MZ header: 2 bytes available, at least 28 required",
+      },
+    });
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining(
+        "DOS MZ fixed header requires 28 bytes, but the file is 2 bytes.",
+      ),
+      parseFailure: {
+        kind: "truncated",
+        format: "dos-mz",
+        extent: { availableBytes: 2, requiredBytes: 28 },
+      },
     });
   });
 });
