@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
-import { toolContract } from "./toolContracts.js";
 import { advertisedInputJsonSchema } from "./toolSchemaMetadata.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import {
@@ -32,7 +31,10 @@ it("preserves attached event uncertainty in the advertised scenario comparison e
 });
 
 it("advertises budgeted web bundle detail and recovery fields", () => {
-  const contract = toolContract("analyze_web_bundle");
+  const contract = BROWSER_TOOL_CONTRACTS.find(
+    ({ name }) => name === "analyze_web_bundle",
+  );
+  if (!contract) throw new Error("Expected the analyze_web_bundle contract");
   const { properties, required } = advertisedInputJsonSchema(contract);
   expect(isAgentBudgetOperation(contract.name)).toBe(true);
   expect(properties).toMatchObject({
