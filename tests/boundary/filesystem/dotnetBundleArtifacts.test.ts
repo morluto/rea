@@ -83,7 +83,7 @@ it.each([
     cut: 20,
     offset: 13,
     availableBytes: 7,
-    requiredBytes: 79,
+    requiredBytes: 13,
   },
 ])(
   "reports a manifest cut $position as truncated",
@@ -689,6 +689,15 @@ it.each([
     "unknown version",
     () => dotnetBundleFixture(undefined, 7).bytes,
     "unavailable",
+  ],
+  [
+    "entry count within the limit with no room for its manifest rows",
+    () => {
+      const fixture = dotnetBundleFixture();
+      fixture.bytes.writeInt32LE(1_000, fixture.fields.entryCount);
+      return fixture.bytes;
+    },
+    "malformed",
   ],
   [
     "entry count with no room for its manifest rows",
