@@ -77,8 +77,9 @@ Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
 Archive inventories recognize a `jvm-class` from the complete member bytes,
 even when the file has been renamed. The class identity scan covers up to
-16 MiB per member. A larger member can still have a verified SHA-256 while
-its format remains unknown.
+16 MiB per member. If the scan limit prevents identification, the entry
+reports the limit in `limitations` and keeps its observed SHA-256. Use the
+entry's occurrence ID to extract the original bytes for separate inspection.
 
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

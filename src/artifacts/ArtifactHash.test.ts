@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 
-import { javaClassFile } from "../../tests/fixtures/javaClassFile.js";
+import { javaClassFileWithSize } from "../../tests/fixtures/javaClassFile.js";
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../domain/java/jvmClassFile.js";
 import { hashReadable, hashReadableToCompletion } from "./ArtifactHash.js";
 import {
@@ -11,19 +11,8 @@ import {
 } from "./ArtifactClassificationProbe.js";
 
 it("uses the complete member at the JVM identity limit without exposing the class body as a prefix", async () => {
-  const header = javaClassFile(0, true);
-  header.writeUInt16BE(1, header.length - 2);
-  const attribute = Buffer.alloc(6);
-  attribute.writeUInt16BE(5);
-  const length =
-    MAX_JVM_CLASS_IDENTITY_BYTES - header.length - attribute.length;
-  attribute.writeUInt32BE(length, 2);
-  const chunks = [
-    header.subarray(0, 3),
-    header.subarray(3),
-    attribute,
-    Buffer.alloc(length),
-  ];
+  const bytes = javaClassFileWithSize(MAX_JVM_CLASS_IDENTITY_BYTES);
+  const chunks = [bytes.subarray(0, 3), bytes.subarray(3)];
   const exact = await hashReadable(Readable.from(chunks));
   expect(exact.bytes).toBe(MAX_JVM_CLASS_IDENTITY_BYTES);
   expect(exact.prefix).toHaveLength(ARTIFACT_CLASSIFICATION_PREFIX_BYTES);

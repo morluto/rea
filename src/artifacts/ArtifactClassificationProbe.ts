@@ -55,6 +55,7 @@ export interface ArtifactClassificationEvidence {
   readonly xmlPlistSignature: boolean;
   readonly asarHeader: FinalAsarHeaderProbeObservation;
   readonly fatHeader: FatContainerHeader;
+  readonly jvmClassScanLimited?: true;
   readonly fatSliceHeadersByOffset: ReadonlyMap<number, MachoHeaderPrefixFacts>;
   readonly mzWindowsHeaderSignature?: MzWindowsHeaderSignatureEvidence;
   readonly mzWindowsHeaderRecord?: MzWindowsHeaderRecordEvidence;
@@ -408,7 +409,7 @@ export const createArtifactClassificationProbe = (
         jvmMember && blocks.length > 1 && retainedBytes === archiveBytes
           ? Buffer.concat(blocks, retainedBytes)
           : prefix;
-      return finishClassificationEvidence(
+      const evidence = finishClassificationEvidence(
         prefix,
         observedBytes === archiveBytes
           ? suffixBuffer.subarray(0, suffixLength)
@@ -424,6 +425,9 @@ export const createArtifactClassificationProbe = (
         mzWindowsHeaderRecord,
         kubernetesAudit.finish(archiveBytes),
       );
+      return jvmMember && archiveBytes > MAX_JVM_CLASS_IDENTITY_BYTES
+        ? { ...evidence, jvmClassScanLimited: true }
+        : evidence;
     },
   };
 };
