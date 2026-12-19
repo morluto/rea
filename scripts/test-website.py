@@ -1509,6 +1509,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 page = WEBSITE.new_page(root, "blog/fr", "Guide", "Example")
                 self.assertTrue(page.is_file())
 
+    def test_new_english_source_cannot_displace_an_authored_edition(self):
+        for filename in ("index.html", "index.md"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/public"
+                existing = site / "fr/guides/demo" / filename
+                existing.parent.mkdir(parents=True)
+                existing.write_text("Authored edition")
+                templates = root / "website/templates"
+                templates.mkdir(parents=True)
+                (templates / "page.html").write_text("<main>$title</main>")
+                with (
+                    patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                    patch.object(WEBSITE, "shared_blocks", return_value={}),
+                    self.assertRaisesRegex(ValueError, f"fr/guides/demo/{filename}"),
+                ):
+                    WEBSITE.new_page(root, "guides/demo", "Demo", "Guide")
+                self.assertFalse((site / "guides").exists())
+                self.assertEqual(existing.read_text(), "Authored edition")
+
     def test_new_page_rejects_an_existing_markdown_download_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

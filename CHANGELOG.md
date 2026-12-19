@@ -556,6 +556,8 @@
 
 - Catch Markdown download collisions before scaffolding a reading page or exporting its Markdown. [#21571](https://github.com/morluto/rea/pull/21571). Thanks @ShuaixinHuang.
 
+- Reject collisions with translated pages and Markdown downloads before scaffolding an English reading page. [#21592](https://github.com/morluto/rea/pull/21592). Thanks @ShuaixinHuang.
+
 - Translate live website text and labels after HTML exits SVG or MathML content.
 
 - Include visible heading image alternatives and line breaks in guide contents and copy-link labels. [#21565](https://github.com/morluto/rea/pull/21565). Thanks @XiaoBinGan.
