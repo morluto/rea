@@ -448,3 +448,51 @@ await test("contents use a visible heading after a hidden heading in the same se
     "Visible heading",
   );
 });
+
+await test("contents skip closed disclosure headings and keep summary headings", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const sections =
+    ["first", "second", "third"]
+      .map(
+        (id) =>
+          `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
+      )
+      .join("") +
+    '<section class="article-section" id="folded"><details><summary>More</summary><h2>Folded heading</h2></details><h2>Visible heading</h2></section>' +
+    '<section class="article-section" id="summary"><details><summary><h2>Summary heading</h2></summary><p>Body text.</p></details><h2>After details</h2></section>';
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html lang="en"><head><script src="/assets/page.js" defer></script></head><body><main id="main"><article class="article">${sections}</article></main></body></html>`,
+      });
+    if (url.pathname === "/assets/page.js" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.goto(`${origin}/`);
+  await page.locator(".toc a").first().waitFor();
+  assert.deepEqual(await page.locator(".toc a").allTextContents(), [
+    "first",
+    "second",
+    "third",
+    "Visible heading",
+    "Summary heading",
+  ]);
+  assert.equal(await page.locator("#folded details h2 .anchor-btn").count(), 0);
+  assert.equal(await page.locator("#folded > h2 .anchor-btn").count(), 1);
+  assert.equal(
+    await page.locator("#summary summary h2 .anchor-btn").count(),
+    1,
+  );
+  assert.equal(await page.locator("#summary > h2 .anchor-btn").count(), 0);
+});
