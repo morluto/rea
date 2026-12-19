@@ -203,5 +203,48 @@ class OmittedHeadStartChecks(unittest.TestCase):
         self.assertEqual(head.end_start, source.index("</head>"))
 
 
+class DuplicateSharingAttributeChecks(unittest.TestCase):
+    def test_indexing_metadata_uses_the_first_duplicate_attribute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            for ending in (">", " />"):
+                with self.subTest(ending=ending):
+                    page.write_text(
+                        '<html><head><title>Guide</title>'
+                        '<meta name="description" name="robots" content="noindex"'
+                        + ending + '</head><body><main>Guide</main></body></html>',
+                        encoding="utf-8",
+                    )
+                    indexed, = WEBSITE.indexable_pages(site)
+                    self.assertEqual(indexed[0], page)
+                    self.assertEqual(indexed[2].descriptions, ["noindex"])
+                    self.assertFalse(indexed[2].noindex)
+
+    def test_sharing_metadata_uses_the_first_duplicate_attribute(self):
+        source = (
+            '<!doctype html><html lang="en" lang="fr"><head><title>Guide</title>'
+            '<meta property="og:image" property="og:url" '
+            'content="https://rea.tools/assets/first.png" '
+            'content="https://rea.tools/guides/dup/">'
+            '<meta property="og:url" content="https://rea.tools/guides/dup/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+            '</head><body><main><h1>Guide</h1></main></body></html>'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/dup/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(source, encoding="utf-8")
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+        marker = '<script type="application/ld+json">'
+        self.assertEqual(result.count(marker), 1)
+        payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
+        self.assertEqual(payload["inLanguage"], "en")
+        self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
+
+
 if __name__ == "__main__":
     unittest.main()

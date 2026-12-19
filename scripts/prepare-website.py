@@ -171,13 +171,13 @@ class SharingHeadParser(HeadTitleParser):
         self.meta_tags = []
         self.feed(source)
 
-    def handle_starttag(self, tag, attrs):
+    def handle_element_start(self, tag, attrs):
         if (
             tag == "html" and self.lang is None and self.head_end_position is None
             and not self.body_started and not self.template_depth
         ):
             self.lang = dict(attrs).get("lang") or ""
-        super().handle_starttag(tag, attrs)
+        super().handle_element_start(tag, attrs)
 
     def handle_head_tag(self, tag, attrs):
         if tag == "meta":
