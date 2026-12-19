@@ -243,6 +243,17 @@ it("reads DllCharacteristics from the optional header", () => {
   });
 });
 
+it.each([
+  [0x01a2, "sh3"],
+  [0x01a6, "sh4"],
+] as const)("reports SuperH PE machine %s as %s", (machine, architecture) => {
+  expect(readPeImage(pe(machine))).toMatchObject({
+    pe_machine: machine,
+    architecture,
+    bits: 32,
+  });
+});
+
 it.each([0xffff, 0x8664 ^ 0x7b79])(
   "retains raw unknown machine %s without managed override proof",
   (machine) => {

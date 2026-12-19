@@ -68,6 +68,8 @@ const KUNA_ARCHITECTURE_LABELS = {
   hexagon: null,
   xtensa: null,
   "8051": null,
+  sh3: null,
+  sh4: null,
 } as const satisfies Record<BinaryArchitecture, string | null>;
 
 const kunaArchitectureLabels = new Intl.ListFormat("en-GB").format(

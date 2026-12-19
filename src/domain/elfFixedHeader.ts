@@ -5,13 +5,14 @@ import {
 } from "./binaryContainer.js";
 import type {
   BinaryArchitecture,
+  PeOnlyArchitecture,
   RawOnlyArchitecture,
 } from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 
 type ElfArchitecture = Exclude<
   BinaryArchitecture,
-  RawOnlyArchitecture | "arm64_32"
+  RawOnlyArchitecture | PeOnlyArchitecture | "arm64_32"
 >;
 
 export interface ElfHeaderFacts {

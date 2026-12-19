@@ -195,6 +195,32 @@ describe("Hopper provider target support", () => {
   });
 });
 
+describe("Hopper SuperH support", () => {
+  it.each(["sh3", "sh4"] as const)(
+    "declines PE %s with the Ghidra-directed reason",
+    (architecture) => {
+      const config = parseConfig({});
+      if (!config.ok) throw new Error("expected valid configuration");
+      const provider = new HopperProvider(config.value, silentLogger, {});
+      const target = {
+        path: "/tmp/wince.exe",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "pe",
+        architecture,
+        availableArchitectures: [architecture],
+        executableRole: "application",
+        managed: false,
+      } as const satisfies BinaryTarget;
+      expect(provider.inspectTargetSupport(target)).toMatchObject({
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: hopperDeclinedArchitectureReason(architecture),
+      });
+    },
+  );
+});
+
 describe("Hopper Xtensa support", () => {
   it("declines Xtensa with the Ghidra-directed reason", () => {
     const config = parseConfig({});

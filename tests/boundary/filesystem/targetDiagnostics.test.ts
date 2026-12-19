@@ -28,7 +28,7 @@ const RAW_LOAD_PARAMETERS = [
 
 describe("executable format refusal diagnostics", () => {
   it.each([
-    [0x01a6, "0x01a6"],
+    [0x01a8, "0x01a8"],
     [0x0000, "0x0000"],
     [0xffff, "0xffff"],
   ] as const)(

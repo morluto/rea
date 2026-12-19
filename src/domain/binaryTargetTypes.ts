@@ -36,6 +36,8 @@ export const BINARY_ARCHITECTURES = [
   "hexagon",
   "xtensa",
   "8051",
+  "sh3",
+  "sh4",
 ] as const;
 export type BinaryArchitecture = (typeof BINARY_ARCHITECTURES)[number];
 
@@ -96,9 +98,16 @@ export const ELF_METADATA_ARCHITECTURES = [
   "xtensa",
 ] as const satisfies readonly BinaryArchitecture[];
 
+export const PE_ONLY_ARCHITECTURES = [
+  "sh3",
+  "sh4",
+] as const satisfies readonly BinaryArchitecture[];
+export type PeOnlyArchitecture = (typeof PE_ONLY_ARCHITECTURES)[number];
+
 export const HEADER_ARCHITECTURE_EXCLUSIONS = [
   ...ELF_METADATA_ARCHITECTURES,
   ...RAW_ONLY_ARCHITECTURES,
+  ...PE_ONLY_ARCHITECTURES,
   "hexagon",
   "arm64_32",
 ] as const satisfies readonly BinaryArchitecture[];
@@ -397,7 +406,7 @@ export type BinaryTarget =
       readonly executableRole?: never;
       readonly managed?: never;
     })
-  | (ExecutableTarget & {
+  | (ExecutableTarget<HeaderArchitecture | PeOnlyArchitecture> & {
       readonly format: "pe";
       readonly peMachine?: number;
       readonly executableRole:

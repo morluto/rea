@@ -245,6 +245,29 @@ it.each([0x01c0, 0x01c2, 0x01c4, 0xaa64])(
   },
 );
 
+it.each([
+  [0x01a2, "sh3"],
+  [0x01a3, "sh3"],
+  [0x01a4, "sh3"],
+  [0x01a6, "sh4"],
+] as const)(
+  "admits SuperH PE machine %i as %s through file-backed target resolution",
+  async (peMachine, architecture) => {
+    const directory = await createTestTempDirectory("rea-pe-superh-");
+    const path = join(directory, "image.exe");
+    await writeFile(path, pe(peMachine));
+    const target = await parseBinaryTarget(path);
+    expect(target).toMatchObject({
+      ok: true,
+      value: {
+        format: "pe",
+        architecture,
+        peMachine,
+      },
+    });
+  },
+);
+
 it.each([{ cpus: [0x0100000c] }, { cpus: [0x01000007, 0x0100000c] }])(
   "preserves a FAT container's format in the resolved target and Evidence ($cpus)",
   async ({ cpus }) => {

@@ -104,6 +104,23 @@ it("discovers configuration without probing and admits only verified targets", a
     diagnostics: { target_format: "pe", architecture: "arm64" },
   });
   expect(
+    configured.inspectTargetSupport({
+      path: "/tmp/wince.exe",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "pe",
+      architecture: "sh4",
+      availableArchitectures: ["sh4"],
+      executableRole: "application",
+      managed: false,
+    }),
+  ).toMatchObject({
+    status: "unsupported",
+    code: "architecture_unsupported",
+    reason:
+      "REA verified the Kuna provider on x86-64 PE; sh4 PE is not admitted yet.",
+  });
+  expect(
     configured.inspectTargetSupport(executable("mach-o-universal", "arm64")),
   ).toMatchObject({ code: "target_format_unsupported" });
   expect(
