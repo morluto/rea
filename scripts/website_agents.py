@@ -164,16 +164,19 @@ def index_guide(site, edition, path, main, indexes):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
+    title_text = heading_text(title)
+    if not title_text:
+        return ""
     target = edition / "guide-search.json"
     if edition not in indexes and target.exists():
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = [
-        [heading_text(heading), quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
+        [label, quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := heading_text(heading))
     ]
     indexes.setdefault(edition, []).append({
-        "title": heading_text(title), "path": route, "sections": sections,
+        "title": title_text, "path": route, "sections": sections,
     })
     return "../" * len(parts) + "guide-search.json"
 
