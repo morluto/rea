@@ -302,6 +302,9 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append((f"{tag}[form]", attributes["form"]))
             if tag == "label" and attributes.get("for"):
                 self.form_targets.append(("label[for]", attributes["for"]))
+            if tag == "output" and attributes.get("for"):
+                for target in re.findall(r"[^ \t\n\r\f]+", attributes["for"]):
+                    self.form_targets.append(("output[for]", target))
             if tag == "input" and attributes.get("list"):
                 self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
