@@ -68,6 +68,11 @@ class ReadingMarkdown(MarkdownConverter):
             text = escape_separator_lines(text)
         return super().convert_p(el, text, parent_tags)
 
+    def convert_hN(self, n, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
+        return super().convert_hN(n, el, text, parent_tags)
+
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
 
