@@ -239,6 +239,7 @@
 * **ci:** count named completeness enums in the source guard ([#21367](https://github.com/morluto/rea/issues/21367)) ([4a2309c](https://github.com/morluto/rea/commit/4a2309c0f983f92100ba7a5b4c7a399f714142dd))
 * **ci:** count optional first-match results in keyed lookup guard ([#21234](https://github.com/morluto/rea/issues/21234)) ([ef4dafd](https://github.com/morluto/rea/commit/ef4dafdf14bcf7bb685043e85d9455931c4f9ddf))
 * **ci:** count parenthesized MCP clients in validation guard ([#21246](https://github.com/morluto/rea/issues/21246)) ([ae4f5a9](https://github.com/morluto/rea/commit/ae4f5a9d1f9f6e96d8561668456abb4adae8ce5a))
+* **ci:** count parenthesized registerTool calls in the guard ([#21442](https://github.com/morluto/rea/issues/21442)) ([336b8c6](https://github.com/morluto/rea/commit/336b8c6fbe05b233a4e093cbdfcbdad3613bca2a))
 * **ci:** count registerTool calls with parenthesized generic types ([#21187](https://github.com/morluto/rea/issues/21187)) ([8b6d989](https://github.com/morluto/rea/commit/8b6d989005b973b4d5015a02f26563c151ebe088))
 * **ci:** count reversed keyed first-match lookups ([#21271](https://github.com/morluto/rea/issues/21271)) ([754ef85](https://github.com/morluto/rea/commit/754ef857ede0291a1f3ad7d15591927b09af23a0))
 * **ci:** count typed record predicate helpers ([#21352](https://github.com/morluto/rea/issues/21352)) ([9aa93a1](https://github.com/morluto/rea/commit/9aa93a16a3b0400e2d46ac782cf82e3715a10fac))
