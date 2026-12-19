@@ -2945,6 +2945,42 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
 
+    def test_omitted_head_and_body_end_tags_keep_pages_translatable(self):
+        body = '<main><p>Read <em>this</em></p></main>'
+        messages = {
+            ("page:guide", "Read {ph0}this{ph1}"): "Lire {ph0}ceci{ph1}",
+            ("page:guide", "Guide"): "Guide",
+        }
+        translated = '<main><p>Lire <em>ceci</em></p></main>'
+        for source, expected in (
+            (
+                '<html lang="en"><head><title>Guide</title><body>' + body + '</body></html>',
+                '<html lang="en"><head><title>Guide</title><body>' + translated + '</body></html>',
+            ),
+            (
+                '<html lang="en"><head><title>Guide</title></head><body>' + body + '</html>',
+                '<html lang="en"><head><title>Guide</title></head><body>' + translated + '</html>',
+            ),
+            (
+                '<html lang="en"><head><title>Guide</title></head><body>' + body,
+                '<html lang="en"><head><title>Guide</title></head><body>' + translated,
+            ),
+            (
+                '<html lang="en"><head><title>Guide</title></html>',
+                '<html lang="en"><head><title>Guide</title></html>',
+            ),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    [text for _, text, *_ in prose_units(source, "guide")],
+                    ["Read {ph0}this{ph1}", "Guide"] if body in source else ["Guide"],
+                )
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages), expected,
+                )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<main><p><em>One<div>Two</div></main>")
+
     def test_omitted_list_item_end_tags_keep_each_item_translatable(self):
         source = (
             "<main><ul><li>First<li>Second</ul>"
