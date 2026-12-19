@@ -12,7 +12,11 @@ const GPT_REVISION_1_0 = 0x0001_0000;
 const HFS_PLUS_HEADER_OFFSET = 1024;
 const HFS_PLUS_HEADER_BYTES = 4;
 const HFS_SIGNATURE_BYTES = 2;
-const HFS_SIGNATURES = [Buffer.from("H+"), Buffer.from("HX")];
+const HFS_PLUS_VERSION_OFFSET = HFS_PLUS_HEADER_OFFSET + HFS_SIGNATURE_BYTES;
+const HFS_VERSION_BY_SIGNATURE = new Map([
+  ["H+", 4],
+  ["HX", 5],
+]);
 const HFS_PLUS_HEADER_END = HFS_PLUS_HEADER_OFFSET + HFS_PLUS_HEADER_BYTES;
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
 
@@ -40,14 +44,24 @@ const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
   };
 };
 
+const expectedHfsVersion = (prefix: Buffer) =>
+  HFS_VERSION_BY_SIGNATURE.get(
+    prefix.toString("latin1", HFS_PLUS_HEADER_OFFSET, HFS_PLUS_VERSION_OFFSET),
+  );
+
 const hfsPlusHeaderTruncation = (prefix: Buffer, fileSize: number) => {
   const start = HFS_PLUS_HEADER_OFFSET;
-  const signature = prefix.subarray(start, start + HFS_SIGNATURE_BYTES);
   if (
     !Number.isSafeInteger(fileSize) ||
-    fileSize < start + HFS_SIGNATURE_BYTES ||
-    fileSize >= HFS_PLUS_HEADER_END ||
-    !HFS_SIGNATURES.some((candidate) => signature.equals(candidate))
+    fileSize < HFS_PLUS_VERSION_OFFSET ||
+    fileSize >= HFS_PLUS_HEADER_END
+  )
+    return undefined;
+  const expectedVersion = expectedHfsVersion(prefix);
+  const versionHighByte = prefix[HFS_PLUS_VERSION_OFFSET];
+  if (
+    expectedVersion === undefined ||
+    (versionHighByte !== undefined && versionHighByte !== expectedVersion >>> 8)
   )
     return undefined;
   return {
@@ -147,11 +161,9 @@ const hasMbrPartitionTable = (prefix: Buffer): boolean => {
 };
 
 const hasHfsPlusVolumeHeader = (prefix: Buffer): boolean => {
-  if (prefix.length < HFS_PLUS_HEADER_END || prefix[1024] !== 0x48)
-    return false;
-  const version = new BinaryReader(prefix, false, "HFS").u16(1026);
-  return (
-    (prefix[1025] === 0x2b && version === 4) ||
-    (prefix[1025] === 0x58 && version === 5)
+  if (prefix.length < HFS_PLUS_HEADER_END) return false;
+  const version = new BinaryReader(prefix, false, "HFS").u16(
+    HFS_PLUS_VERSION_OFFSET,
   );
+  return expectedHfsVersion(prefix) === version;
 };
