@@ -336,3 +336,32 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
   await page.getByRole("link", { name: "Read here" }).click();
   await page.locator("#entry").waitFor({ timeout: 3000 });
 });
+
+await test("home navigation preserves the tab order of focusable destinations", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#entry">Entry</a>
+    </details>
+    <section id="entry"><h2 tabindex="0">Entry</h2></section>
+    <button>After</button>
+    <script type="module" src="home.js"></script>`,
+  );
+  await page.locator("summary").press("Enter");
+  await page.getByRole("link").press("Enter");
+  await page.locator("h2:focus").waitFor({ timeout: 3000 });
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "After");
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(
+    await page
+      .locator("h2")
+      .evaluate((node) => document.activeElement === node),
+  );
+});
