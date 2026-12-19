@@ -391,6 +391,21 @@ it("recognizes version 1 and refuses other major versions by magic", () => {
   expect(recognizeAndroidSparseImage(Buffer.from("ANDROID!"))).toBeUndefined();
 });
 
+it("reports a sparse signature cut before its last byte as a truncated header", () => {
+  const bytes = Buffer.from("3aff26", "hex");
+  expect(recognizeAndroidSparseImage(bytes)).toEqual({ state: "recognized" });
+  expect(recognizeAndroidSparseImage(bytes, 4)).toBeUndefined();
+  const parsed = parseAndroidSparseImage(bytes);
+  expect(parsed.ok).toBe(false);
+  if (!parsed.ok)
+    expect(parsed.error.failure).toMatchObject({
+      format: "android-sparse-image",
+      kind: "truncated",
+      field: "sparse_header",
+      extent: { availableBytes: 3, requiredBytes: 28 },
+    });
+});
+
 it("reports omitted extension bytes alongside the bounded hex preview", () => {
   const parsed = parseAndroidSparseImage(
     buildAndroidSparseImage({ fileHeaderSize: 95 }),
