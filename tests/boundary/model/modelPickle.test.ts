@@ -1127,7 +1127,7 @@ it("keeps a one-byte non-pickle prefix malformed", async () => {
 });
 
 it.each([1, 2, 3])(
-  "reports a PyTorch checkpoint cut to %i ZIP signature bytes as truncated",
+  "reports a model artifact cut to %i ZIP signature bytes as truncated",
   async (length) => {
     const { result } = await inspect(
       Buffer.from([0x50, 0x4b, 0x03, 0x04]).subarray(0, length),
@@ -1139,7 +1139,7 @@ it.each([1, 2, 3])(
       failure: {
         kind: "truncated",
         format: "model",
-        detail: "PyTorch checkpoint ends inside its four-byte ZIP signature.",
+        detail: "File ends inside the four-byte ZIP local header signature.",
         offset: 0,
         field: "header",
         extent: { availableBytes: length, requiredBytes: 4 },

@@ -80,7 +80,7 @@ const rejectCutZipSignature = (head: Buffer, size: number): void => {
     return;
   throw truncatedInput(
     MODEL_FORMAT,
-    "PyTorch checkpoint ends inside its four-byte ZIP signature.",
+    "File ends inside the four-byte ZIP local header signature.",
     {
       offset: 0,
       field: "header",
