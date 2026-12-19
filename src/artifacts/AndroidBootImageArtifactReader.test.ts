@@ -48,6 +48,29 @@ it("classifies boot and vendor_boot bytes by content, not by suffix", () => {
   );
 });
 
+it.each(["ANDROID", "VNDRBOO"])(
+  "reports a %s signature prefix cut before the final byte as truncated",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(classifyArtifactBytesAtPath("boot.img", bytes)).toEqual({
+      kind: "container",
+      format: "android-boot-image",
+    });
+    const path = await writeCarrier("cut-signature.img", bytes);
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "android-boot-image",
+        detail: "header is truncated: 7 bytes available, at least 8 required",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 7, requiredBytes: 8 },
+      },
+    });
+  },
+);
+
 it("inventories and extracts a v0 image", async () => {
   const kernel = Buffer.from("kernel-bytes");
   const ramdisk = Buffer.from("ramdisk-bytes");

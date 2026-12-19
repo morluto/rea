@@ -103,7 +103,9 @@ function cooldownUntil(response, now) {
   const reset = exhausted
     ? milliseconds(headers.get("x-ratelimit-reset"))
     : undefined;
-  if (success) return reset !== undefined && reset > now ? reset : undefined;
+  const primaryDeadline =
+    reset !== undefined && reset > now ? reset : now + 60_000;
+  if (success) return primaryDeadline;
   const retryMs = milliseconds(retryAfter);
   if (retryMs !== undefined) return Math.max(reset ?? 0, now + retryMs);
   if (retryAfter !== undefined) {
@@ -111,7 +113,7 @@ function cooldownUntil(response, now) {
     if (deadline > now && new Date(deadline).toUTCString() === retryAfter)
       return Math.max(reset ?? 0, deadline);
   }
-  return reset !== undefined && reset > now ? reset : now + 60_000;
+  return primaryDeadline;
 }
 
 export function createGhReportingClient({
@@ -186,7 +188,7 @@ export function createGhReportingClient({
         head${index}: pullRequests(headRefName: $head${index}, states: [OPEN], first: 12) {
           totalCount
           pageInfo { hasNextPage }
-          nodes { number state isDraft headRefName headRefOid headRepository { databaseId } baseRefName }
+          nodes { number state isDraft mergeable headRefName headRefOid headRepository { databaseId } baseRefName }
         }`,
     );
     const query = `query($owner:String!, $name:String!, ${variables.join(", ")}) {

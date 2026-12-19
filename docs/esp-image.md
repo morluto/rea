@@ -33,8 +33,8 @@ headers and `docs/en/security/secure-boot-v2.rst`) and esptool v5.6.0
 
 ## Recognition
 
-The container format is `esp-image`. A file is an ESP image when its bytes
-show all of these; the file name does not matter:
+The container format is `esp-image`. For a complete 24-byte ESP32-family
+header, REA checks the following fields regardless of the file name:
 
 - magic `0xE9` at offset 0 and 1 to 16 segments. A count of 0 is valid but
   loads nothing, and accepting it would admit x86 programs that begin
@@ -44,8 +44,15 @@ show all of these; the file name does not matter:
 - when the file holds the first segment header, a segment length that is a
   multiple of 4.
 
-Later segments, the checksum and the digest are integrity facts. A truncated
-download is still an ESP image, with its integrity reported as unavailable.
+A file of 16 to 23 bytes can identify a truncated ESP32-family header when
+the magic, segment count and flash fields match, the chip ID is known
+and the bytes do not match an ESP8266 first segment. A shorter prefix
+cannot establish that distinction. With 23 qualifying bytes, the reader
+reports a truncated header at offset 0 with 23 bytes available and 24
+required. Obtain the complete image before retrying.
+
+Once the header is complete, a cut inside a segment still yields an
+inventory with unknown coverage and unavailable integrity checks.
 
 | Input                                               | Outcome                                                           |
 | --------------------------------------------------- | ----------------------------------------------------------------- |
@@ -118,6 +125,22 @@ names, kept as stored and not interpreted; releases that reserve it leave it
 `0`. A file can end inside the app descriptor: every field it holds in full
 is kept, a field it cuts off is `null`, and `observed_length` gives the
 descriptor bytes the file holds. The segment's truncation is reported as usual.
+
+## Checking a build ELF
+
+If you have the ELF from the build, inspect that file separately. On MCP,
+call `inspect_artifact` with the ELF's absolute `path`. This keeps the app
+open. On the CLI, run `rea inspect-artifact ./build/app.elf --json`.
+
+Compare the ELF result's `subject.identity.sha256` with the app descriptor's
+`app_elf_sha256`. This field covers the entire ELF. The appended SHA-256
+covers the image through its checksum. A missing, partial or all-zero
+digest leaves the build unknown. If the digests differ, ask for the
+original build ELF before using its symbols.
+
+A match confirms only the declaration. A repacked image can keep it even
+when segment bytes change. Check each segment's load address and bytes
+against the ELF before applying names.
 
 ## Segments
 
@@ -304,8 +327,9 @@ a separate file, which is raw bytes, not an image.
 | Truncation, checksum mismatch, erased or other bytes after the image                 | As for ESP32-family images; there is no signature sector |
 | A segment esptool warns about: above `0x40200000`, below `0x3FFE0000` or over 64 KiB | Limitation that quotes esptool's rule                    |
 | Segment length that is not a multiple of 4                                           | Limitation: esptool does not write such a segment        |
-| Magic `0xEA` (esptool's version 2, which second-stage bootloaders load)              | Refused: unsupported                                     |
-| Another magic, more than 16 segments, or fewer than 8 bytes                          | Refused: malformed                                       |
+| Complete header with magic `0xEA` (esptool's version 2)                              | Refused: unsupported                                     |
+| Fewer than 8 bytes starting with `0xE9`                                              | Refused: truncated header                                |
+| Empty input, another magic or more than 16 segments in a complete header             | Refused: malformed                                       |
 
 REA keeps the caller's choice. An ESP32-family image opened as `esp8266-image`
 is read in this layout, as esptool `--chip esp8266` reads it, and its extended

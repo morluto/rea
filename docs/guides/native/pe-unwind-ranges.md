@@ -62,8 +62,16 @@ findings that the table does not support.
 
 ## Failures
 
-A directory that is not backed by file bytes, a zero RVA with a nonzero size,
-or a file cut inside the table is refused as a malformed target, without
-partial success. A table with more entries than `max_entries` (default 2,097,152,
+If `inspect-pe-unwind-ranges --json` returns `unsupported_target`, check
+`details.failure_kind` before retrying.
+
+- A file cut inside the table so that the declared PE section extends past
+  the file returns `truncated` with `details.format` set to `native-binary`.
+  Retrieve the complete image.
+- A directory not backed by file bytes, or a zero RVA paired with
+  a nonzero size, returns `malformed`. Select a well-formed image.
+
+Neither failure returns partial function ranges. A table with more entries
+than `max_entries` (default 2,097,152,
 at most 16,777,216; CLI `--max-entries`) is refused with `details.limit`, whose
 `required_value` is the declared entry count. The default [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance) is 64 MiB of reads (`max_file_bytes`, ceiling 512 MiB), whatever the file size.

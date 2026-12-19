@@ -118,6 +118,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     ],
   },
   jeb: { cases: ["tests/boundary/cli/jebCli.test.ts"] },
+  jvm: {
+    cases: [
+      "tests/acceptance/jvmCli.test.ts",
+      "tests/boundary/mcp/jvmMcp.test.ts",
+    ],
+  },
   kernelBuildConfig: {
     cases: ["tests/acceptance/kernelBuildConfigCli.test.ts"],
   },

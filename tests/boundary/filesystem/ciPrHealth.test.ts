@@ -717,6 +717,21 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      for (const reset of [[], ["X-RateLimit-Reset: invalid"], ["X-RateLimit-Reset: 99"]]) {
+        now = start;
+        const exhausted = createGhReportingClient({ now: () => now });
+        gh.requests.length = 0;
+        gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", ...reset, "", "[42]"].join("\\r\\n");
+        assert.deepEqual(await exhausted.apiRequest("GET", endpoint, budget), [42]);
+        gh.success = null;
+        now += 59999;
+        await assert.rejects(exhausted.apiRequest("GET", endpoint, budget), /github_api_rate_limited/);
+        assert.equal(gh.requests.length, 1);
+        assert.deepEqual(await exhausted.apiHeadLookup("owner/rea", ["topic"], budget), { data: {} });
+        now += 1;
+        assert.deepEqual(await exhausted.apiRequest("GET", endpoint, budget), { ok: true });
+      }
+      now = start;
       const quota = createGhReportingClient({ now: () => now });
       const last = quota.apiRequest;
       gh.requests.length = 0;
@@ -1150,6 +1165,18 @@ it.each([
     { associatedSha: mergeSha, baseId: "0x47", excluded: true },
   ],
   [
+    "a stale head SHA and no usable PR number",
+    { associatedSha: mergeSha, number: 0, excluded: true },
+  ],
+  [
+    "the current head SHA and no usable PR number",
+    { associatedSha: headSha, number: 0 },
+  ],
+  [
+    "a foreign base and no usable PR number",
+    { baseId: 11, baseRef: "release", number: 0, excluded: true },
+  ],
+  [
     "a known foreign exact run repository",
     { associatedSha: headSha, baseId: "0x47", runHeadId: 999, excluded: true },
   ],
@@ -1163,6 +1190,8 @@ it.each([
     _,
     scenario: {
       associatedSha?: string;
+      number?: number;
+      baseRef?: string;
       baseId?: string | number;
       headId?: string | number;
       runHeadId?: number;
@@ -1171,6 +1200,8 @@ it.each([
   ) => {
     const {
       associatedSha,
+      number = 62,
+      baseRef = "main",
       baseId = 11,
       headId = 73,
       runHeadId = 73,
@@ -1202,9 +1233,9 @@ it.each([
       }),
       pull_requests: [
         {
-          number: 62,
+          number,
           head: { sha: associatedSha, repo: { id: headId } },
-          base: { ref: "main", repo: { id: baseId } },
+          base: { ref: baseRef, repo: { id: baseId } },
         },
       ],
     };
@@ -1228,10 +1259,43 @@ it.each([
 );
 
 it.each([
+  ["the PR head", headSha],
+  ["the synthetic merge head", mergeSha],
+])(
+  "keeps a malformed PR association uncertain for a run on %s",
+  async (_, sha) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        total_count: 1,
+        workflow_runs: [
+          run({
+            id: 77,
+            run_attempt: 1,
+            head_branch: "feature-62",
+            head_sha: sha,
+            status: "completed",
+            conclusion: "failure",
+            created_at: "2026-10-13T22:00:00Z",
+            pull_requests: [null as unknown as { number?: number }],
+          }),
+        ],
+      };
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(true);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_identity_ambiguous",
+      runs: [{ id: 77, identityBasis: "ambiguous_head_identity" }],
+    });
+  },
+);
+
+it.each([
   [100, 1, true, false],
   [100, 1, false, true],
   [1_000, 10, true, false],
-  [1_001, 10, false, false],
 ] as const)(
   "checks a full final page against %i advertised workflow runs (case %#)",
   async (total, pages, complete, duplicate) => {
@@ -1257,6 +1321,89 @@ it.each([
     expect(report.pullRequests[0]?.ci.category).toBe(
       complete ? "completed_success" : "unknown",
     );
+  },
+);
+
+it.each([
+  ["complete", null],
+  ["changed first page", "workflow_run_inventory_incomplete"],
+  ["duplicate runs", "workflow_run_inventory_incomplete"],
+  ["missing count", "workflow_run_page_malformed"],
+  ["foreign row", "workflow_run_page_malformed"],
+] as const)(
+  "splits capped workflow-run searches into bounded time windows (%s)",
+  async (scenario, error) => {
+    const current = run({
+      id: 1,
+      head_sha: mergeSha,
+      head_branch: "feature-62",
+      created_at: "2026-10-13T13:00:00Z",
+      pull_requests: [{ number: 62, head: { sha: headSha, repo: { id: 73 } } }],
+    });
+    const rows = [
+      ...Array.from({ length: 520 }, (_, index) =>
+        run({
+          id: 2_000 - index,
+          head_branch: "other",
+          created_at: "2026-10-13T23:00:00Z",
+        }),
+      ),
+      ...Array.from({ length: 480 }, (_, index) =>
+        run({
+          id: 1_000 - index,
+          head_branch: "other",
+          created_at: "2026-10-13T17:30:00Z",
+        }),
+      ),
+      current,
+    ];
+    const windows = new Set<string>();
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [
+          rawPull(62, { mergeable: true, created_at: "2026-10-13T12:01:00Z" }),
+        ];
+      const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+      const window = query.get("created")!;
+      windows.add(window);
+      const offset = (Number(query.get("page")) - 1) * 100;
+      const [start, end] = window.split("..");
+      const filtered = end
+        ? rows.filter(({ created_at }) => {
+            const time = Date.parse(created_at!);
+            return time >= Date.parse(start!) && time <= Date.parse(end);
+          })
+        : rows.slice(0, 1_000);
+      const page = filtered.slice(offset, offset + 100);
+      if (end && page[0]?.id === 2_000 && scenario === "changed first page")
+        page[0] = { ...page[0], id: 2_001 };
+      if (end && page.at(-1)?.id === 1 && scenario === "duplicate runs")
+        page[page.length - 1] = { ...current, id: 2_000 };
+      if (end && page.at(-1)?.id === 1 && scenario === "foreign row")
+        page[0] = { ...page[0], created_at: "2026-10-13T23:30:00Z" };
+      if (end && page[0]?.id === 1_000 && scenario === "missing count")
+        return { workflow_runs: page };
+      return {
+        total_count: end ? filtered.length : rows.length,
+        workflow_runs: page,
+      };
+    });
+    const complete = error === null;
+    expect([...windows]).toEqual([
+      ">=2026-10-13T12:00:00.000Z",
+      "2026-10-13T17:30:00.001Z..2026-10-13T23:00:00.000Z",
+      "2026-10-13T12:00:00.000Z..2026-10-13T17:30:00.000Z",
+    ]);
+    expect(report.scan).toMatchObject({
+      workflowRunInventoryComplete: complete,
+      workflowRunPages: 12,
+      apiRequests: 13,
+    });
+    expect(report.scan.errors).toEqual(error === null ? [] : [error]);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: complete ? "completed_success" : "unknown",
+      runs: [{ identityBasis: "event_pr_number_and_head_sha" }],
+    });
   },
 );
 
@@ -1363,6 +1510,25 @@ it("quarantines overlapping PR pages while retaining unrelated candidates", asyn
   ]);
 });
 
+it("reserves mergeability lookups for PRs with a verifiable head", async () => {
+  const requests: string[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return [
+        rawPull(1, { head: { ...rawPull(1).head, repo: null } }),
+        ...Array.from({ length: 40 }, (_, i) => rawPull(i + 2)),
+      ];
+    if (endpoint.includes("/actions/")) return { workflow_runs: [] };
+    requests.push(endpoint);
+    const id = Number(endpoint.split("/").at(-1));
+    return rawPull(id, { mergeable: id !== 41 });
+  });
+  expect(report.pullRequests[40]?.ci.category).toBe("merge_conflict");
+  expect(report.pullRequests[0]?.ci.category).toBe("unknown");
+  expect(requests).toHaveLength(40);
+  expect(requests).not.toContain("repos/owner/rea/pulls/1");
+});
+
 it("keeps PR observations with unknown numbers separate", async () => {
   const report = await collectFixtureHealth(async (_method, endpoint) => {
     if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
@@ -1384,4 +1550,76 @@ it("keeps PR observations with unknown numbers separate", async () => {
       ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
     },
   ]);
+});
+
+it("routes shared run evidence once per PR without scanning unrelated associations", async () => {
+  const links = [1, 2, 2].map((number) => ({
+    number,
+    head: { sha: headSha, repo: { id: 73 } },
+  }));
+  let reads = 0;
+  const shared = {
+    ...run({ head_branch: "feature-3" }),
+    get pull_requests() {
+      reads++;
+      return links;
+    },
+  };
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return Array.from({ length: 80 }, (_, i) =>
+        rawPull(i + 1, { mergeable: true }),
+      );
+    return {
+      workflow_runs: [
+        shared,
+        run({
+          id: 78,
+          head_branch: "feature-4",
+          created_at: "2026-10-13T19:00:00Z",
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests.slice(0, 4).map((p) => p.ci.category)).toEqual([
+    "completed_success",
+    "unknown",
+    "missing",
+    "completed_success",
+  ]);
+  expect(report.pullRequests[1]?.ci.runs).toHaveLength(1);
+  expect(reads).toBeLessThan(10);
+});
+
+it("recovers the oldest PR run in a dense burst within the page budget", async () => {
+  const rows = Array.from({ length: 1050 }, (_, index) =>
+    run({
+      id: index + 1,
+      head_branch: index === 1049 ? "feature-62" : "unrelated",
+      created_at: new Date(observedAt - (index + 1) * 1000).toISOString(),
+      pull_requests:
+        index === 1049
+          ? [{ number: 62, head: { sha: headSha, repo: { id: 73 } } }]
+          : [],
+    }),
+  );
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+    const [start, end] = query.get("created")!.split("..");
+    const matching = end
+      ? rows.filter((row) => {
+          const time = Date.parse(row.created_at!);
+          return time >= Date.parse(start!) && time <= Date.parse(end);
+        })
+      : rows;
+    const offset = (Number(query.get("page")) - 1) * 100;
+    return {
+      total_count: matching.length,
+      workflow_runs: matching.slice(offset, offset + 100),
+    };
+  });
+  expect(report.scan.workflowRunInventoryComplete).toBe(true);
+  expect(report.scan.workflowRunPages).toBe(12);
+  expect(report.pullRequests[0]?.ci.category).toBe("completed_success");
 });

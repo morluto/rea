@@ -59,6 +59,22 @@ const compileNestedViews = async (
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
+const expectPartialHierarchyAtObjectBudget = async (bundle: string) => {
+  const result = await analyzeInterfaceBuilderBundle({
+    bundlePath: bundle,
+    targetSha256: "b".repeat(64),
+    limits: { max_objects: 2 },
+  });
+  expect(result.documents[0]?.hierarchy_complete).toBe(false);
+  expect(result.graph.truncated).toBe(true);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "hierarchy:Contents/Resources/Main.nib",
+      status: "partial",
+    }),
+  );
+};
+
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
   { concurrent: false },
@@ -74,9 +90,12 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       );
     });
 
-    it.each([4, 40])(
-      "recovers every serialized superview link for %i nested views",
-      async (depth) => {
+    it.each([
+      { depth: 4, checkObjectBudget: true },
+      { depth: 40, checkObjectBudget: false },
+    ])(
+      "recovers every serialized superview link for $depth nested views",
+      async ({ depth, checkObjectBudget }) => {
         const { bundle, archive } = await compileNestedViews(depth);
         const result = await analyzeInterfaceBuilderBundle({
           bundlePath: bundle,
@@ -114,6 +133,8 @@ describe.skipIf(!xcodeIbtoolAvailable)(
         }
         expect(result.documents[0]?.hierarchy_complete).toBe(true);
         expect(result.graph.truncated).toBe(false);
+        if (checkObjectBudget)
+          await expectPartialHierarchyAtObjectBudget(bundle);
       },
     );
 
@@ -155,6 +176,7 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       ).toBe(true);
       expect(result.documents[0]?.hierarchy_complete).toBe(true);
       expect(result.graph.truncated).toBe(false);
+      await expectPartialHierarchyAtObjectBudget(bundle);
     });
 
     it("does not treat a compiled text field cell as an unplaced view", async () => {
@@ -204,26 +226,6 @@ describe.skipIf(!xcodeIbtoolAvailable)(
         )?.omitted,
       ).toBeGreaterThan(0);
     });
-
-    it.each([false, true])(
-      "reports partial hierarchy at the object budget (window=%s)",
-      async (withWindow) => {
-        const { bundle } = await compileNestedViews(4, withWindow);
-        const result = await analyzeInterfaceBuilderBundle({
-          bundlePath: bundle,
-          targetSha256: "b".repeat(64),
-          limits: { max_objects: 2 },
-        });
-        expect(result.documents[0]?.hierarchy_complete).toBe(false);
-        expect(result.graph.truncated).toBe(true);
-        expect(result.graph.coverage).toContainEqual(
-          expect.objectContaining({
-            facet: "hierarchy:Contents/Resources/Main.nib",
-            status: "partial",
-          }),
-        );
-      },
-    );
 
     it("decodes an Xcode-compiled storyboard NIB and recovers its UI routes", async () => {
       const root = await createTestTempDirectory("rea-ib-compiled-test-");
@@ -304,26 +306,20 @@ describe.skipIf(!xcodeIbtoolAvailable)(
 describe.skipIf(process.platform !== "darwin")(
   "Foundation malformed hierarchy references",
   () => {
-    it.each(interfaceBuilderUidCases)(
-      "filesystem reports %s hierarchy coverage and original bytes",
-      async (selectedCase) => {
+    cliTest.for(interfaceBuilderUidCases)(
+      "filesystem and built CLI report $0 hierarchy coverage and original bytes",
+      async (selectedCase, { cli }) => {
         const fixture = await createInterfaceBuilderUidFixture(selectedCase);
-        const result = await analyzeInterfaceBuilderBundle({
+        const filesystem = await analyzeInterfaceBuilderBundle({
           bundlePath: fixture.app,
           targetSha256: "f".repeat(64),
         });
         expectInterfaceBuilderUidCase(
-          result,
+          filesystem,
           selectedCase,
           fixture.bytes,
           fixture.oracle,
         );
-      },
-    );
-    cliTest.for(interfaceBuilderUidCases)(
-      "built CLI reports $0 hierarchy coverage and original bytes",
-      async (selectedCase, { cli }) => {
-        const fixture = await createInterfaceBuilderUidFixture(selectedCase);
         const output = await cli.run({
           arguments: ["decode-interface-builder", fixture.app, "--json"],
           environment: {

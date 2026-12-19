@@ -162,7 +162,7 @@
     "build:termux:run": "npm run compile:termux && npm run artifacts:skills",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "lint": "npm run lint:comments && node scripts/ci/static-check-report.mjs lint && npm run verify:module-boundaries && node scripts/verify/rea-numeric-limits.mjs && node scripts/verify/fixed-ceilings.mjs",
+    "lint": "npm run lint:comments && node scripts/ci/static-check-report.mjs lint && npm run verify:module-boundaries && node scripts/verify/rea-numeric-limits.mjs && node scripts/verify/fixed-ceilings.mjs && node scripts/verify/named-completeness-enum-guard.mts",
     "lint:comments": "node scripts/lint/new-comments.mjs",
     "lint:details": "npm run lint:comments && oxlint && npm run verify:module-boundaries",
     "lint:fix": "oxlint --fix && npm run lint:comments && npm run verify:module-boundaries",
@@ -227,6 +227,7 @@
     "verify:binary-hardening": "node scripts/verify-binary-hardening.mjs",
     "verify:elf:unwind-ranges": "npm run build:cached && node scripts/verify-elf-unwind-ranges.mjs",
     "verify:flutter": "npm run build:cached && node scripts/verify-flutter.mjs",
+    "verify:jvm": "npm run build:cached && node scripts/verify-jvm.mjs",
     "verify:adb": "npm run build:cached && node scripts/verify-adb.mjs",
     "verify:ghidra": "npm run build:cached && node scripts/verify-real-ghidra.mjs",
     "verify:ghidra:project-coverage": "npm run build:cached && node scripts/verify-real-ghidra-project-coverage.mjs",
@@ -462,6 +463,7 @@
     }
   },
   "devDependencies": {
+    "@babel/traverse": "8.0.10",
     "@electron/asar": "4.3.4",
     "@fast-check/vitest": "0.6.1",
     "@stryker-mutator/core": "10.1.1",

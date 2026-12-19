@@ -64,6 +64,7 @@ export const UNIT_LAYERS = Object.freeze(
       "javascript",
       "java",
       "jeb",
+      "jvm",
       "kuna",
       "model",
       "native",
@@ -330,6 +331,7 @@ export const ENTRY_FILES = Object.freeze(
         "recovery/WakaruProviderIdentity.ts",
         "sourceMaps/SourceMapDecoder.ts",
       ],
+      jvm: ["VineflowerProvider.ts", "VineflowerProviderIdentity.ts"],
       jeb: ["JebMcpConnection.ts", "JebProvider.ts", "JebProviderIdentity.ts"],
       binaryNinjaHeadless: [
         "BinaryNinjaHeadlessProvider.ts",

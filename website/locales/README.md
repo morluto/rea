@@ -107,9 +107,10 @@ or in a reader's browser.
 
 Figure labels and accessibility descriptions are included in the catalogs under
 `figure:<filename>`. Keep labels short enough for the diagram. Interaction text
-is extracted directly from `t("message")` calls in `public/assets/*.js`, with
-source locations in the catalog. Keep named values instead of concatenating
-translated fragments.
+comes from literal `t("message")` calls in JavaScript files under
+`public/assets/`, including nested directories. The scanner skips
+`public/assets/i18n.js`. The catalog records each message's source location.
+Pass named values instead of concatenating translated fragments.
 
 ## Language coverage and initial translations
 
