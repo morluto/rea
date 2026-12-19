@@ -52,6 +52,9 @@ class ReadingMarkdown(MarkdownConverter):
         text = re.sub(r"^([ \t]*)(?=#{1,6}(?:[ \t]|$))", r"\1\\", text, flags=re.MULTILINE)
         text = text.replace("`", r"\`")
         text = re.sub(r"^([ \t]*)(?=~{3,})", r"\1\\", text, flags=re.MULTILINE)
+        if parent_tags.isdisjoint(("h1", "h2", "h3", "h4", "h5", "h6")):
+            text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
+                          lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
         return text.replace("<", "&lt;")
 
     def convert_th(self, el, text, parent_tags):

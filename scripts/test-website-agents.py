@@ -575,6 +575,24 @@ class AgentPublishingChecks(unittest.TestCase):
                     self.assertEqual(list(markdown_references(content)), ["https://rea.tools/next/"])
                     self.assertIn(marker, BeautifulSoup(MarkdownIt().render(content), "html.parser").get_text())
 
+    def test_numeric_examples_remain_paragraphs_alongside_real_lists(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>2. Examples</h2><p>404. Missing</p><p>500. Error</p><p>+ Added</p>'
+                            '<p>- Removed</p><ol><li>Actual step</li></ol></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                self.assertIn("## 2. Examples\n", content)
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([item.text for item in rendered.select("li")], ["Actual step"])
+                self.assertIn("500. Error", [p.text for p in rendered.select("p")])
+
     def test_literal_hash_lines_do_not_create_markdown_headings(self):
         from website_references import parse_markdown, render_markdown
 
