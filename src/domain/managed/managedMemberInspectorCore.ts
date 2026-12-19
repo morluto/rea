@@ -97,6 +97,7 @@ export interface MemberCore {
   readonly genericArity?: number | null;
   readonly identitySha256?: string | null;
   readonly rowResolved?: boolean;
+  readonly genericMethodToken?: string;
 }
 
 export const memberTargetIdentity = (
