@@ -328,6 +328,34 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 5)
 
+    def test_stylesheet_image_set_string_candidates_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "site.css").write_text(
+                '.plain{background-image:image-set(url("missing-first.png") 1x, "present.png" 2x, "wide,missing.png" 3x)}\n'
+                '.typed{background-image:image-set("present.png" type("image/png") 2x)}\n'
+                '.prefixed{background-image:-webkit-image-set("missing-prefixed.png" 1x)}\n'
+                '.quoted::before{content:"image-set(\\"in-string.png\\" 1x)"}\n'
+                '.comment{background-image:image-set("present.png" 1x /* "commented.png" 2x */)}\n',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: missing-first.png",
+                "site.css: missing local target: wide,missing.png",
+                "site.css: missing local target: missing-prefixed.png",
+            ],
+        )
+        self.assertEqual(references, 6)
+
     def test_stylesheet_errors_survive_a_missing_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
