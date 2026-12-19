@@ -342,6 +342,20 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                     self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
                     lookup.assert_not_called()
 
+    def test_release_downloads_require_file_paths_before_asset_lookup(self):
+        release = {"assets": [{"name": "tool.zip", "state": "uploaded"}]}
+        for route in ("latest/download", "download/release/v1"):
+            asset = f"https://github.com/example/project/releases/{route}/tool.zip"
+            for suffix in ("/", "%2F", "/.", "/%2e%2e"):
+                with self.subTest(route=route, suffix=suffix), patch.object(
+                    AUDIT, "github_api", return_value=release
+                ) as lookup:
+                    report = AUDIT.probe_url(asset + suffix + "?download=1")
+                    self.assertEqual(report["status"], "broken")
+                    lookup.assert_not_called()
+            with patch.object(AUDIT, "github_api", return_value=release):
+                self.assertEqual(AUDIT.probe_url(asset + "?download=1")["status"], "ok")
+
     def test_github_tree_routes_require_a_directory(self):
         sha = "a" * 40
         base = f"https://github.com/example/project/tree/{sha}"
