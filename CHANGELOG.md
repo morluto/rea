@@ -981,6 +981,8 @@
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
 
+- Pause GitHub REST reporting when its quota is exhausted and the reset time is unavailable. [#21667](https://github.com/morluto/rea/pull/21667). Thanks @ShuaixinHuang.
+
 - Keep PR CI health reports uncertain when a workflow association supplies a malformed repository ID. [#20612](https://github.com/morluto/rea/issues/20612).
 
 - Publish the reconstruction readiness transcript as `readiness.log` alongside its JSON report.
