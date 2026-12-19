@@ -104,6 +104,7 @@ const knownTypeId = (fullName: string): number => {
 const KNOWN = {
   binding: knownTypeId("System.Windows.Data.Binding"),
   dynamicResource: knownTypeId("System.Windows.DynamicResourceExtension"),
+  relativeSource: knownTypeId("System.Windows.Data.RelativeSource"),
   staticResource: knownTypeId("System.Windows.StaticResourceExtension"),
   templateBinding: knownTypeId("System.Windows.TemplateBindingExtension"),
   staticExtension: knownTypeId("System.Windows.Markup.StaticExtension"),
@@ -353,6 +354,10 @@ export const decodeBaml = (
     number,
     { converter?: string; relative_source?: string }
   >();
+  const extensionChildren = new Map<
+    number,
+    { property: string; value: string }[]
+  >();
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
@@ -447,11 +452,26 @@ export const decodeBaml = (
     frames.push(frame);
     elementFrames.push(frame);
   };
+  const isConverterExtension = (type: string): boolean =>
+    type === typeName(-KNOWN.staticResource) ||
+    type === typeName(-KNOWN.dynamicResource) ||
+    type === typeName(-KNOWN.staticExtension) ||
+    type === typeName(-KNOWN.typeExtension);
+  const isExtensionElement = (element: BamlElement): boolean =>
+    element.property === "Binding.RelativeSource" ||
+    element.property === "Binding.Converter" ||
+    element.role === "key" ||
+    element.role === "static-resource" ||
+    element.type === typeName(-KNOWN.relativeSource) ||
+    isConverterExtension(element.type);
   const extensionText = (element: BamlElement): string => {
     const args = [
       ...element.content,
       ...element.properties.map(
         ({ property, value }) => `${shortName(property)}=${value ?? "?"}`,
+      ),
+      ...(extensionChildren.get(element.index) ?? []).map(
+        ({ property, value }) => `${shortName(property)}=${value}`,
       ),
     ];
     const type = shortName(element.type).replace(/Extension$/u, "");
@@ -471,6 +491,18 @@ export const decodeBaml = (
     const parentElement = elementFrames.at(-1)?.element;
     if (
       parentElement !== undefined &&
+      element.property !== null &&
+      isExtensionElement(parentElement)
+    ) {
+      const children = extensionChildren.get(parentElement.index) ?? [];
+      children.push({
+        property: element.property,
+        value: extensionText(element),
+      });
+      extensionChildren.set(parentElement.index, children);
+    }
+    if (
+      parentElement !== undefined &&
       parentElement.type === typeName(-KNOWN.binding) &&
       (element.property === "Binding.RelativeSource" ||
         element.property === "Binding.Converter")
@@ -479,11 +511,9 @@ export const decodeBaml = (
       if (element.property === "Binding.RelativeSource")
         clauses.relative_source = extensionText(element);
       else
-        clauses.converter =
-          element.type === typeName(-KNOWN.staticResource) ||
-          element.type === typeName(-KNOWN.dynamicResource)
-            ? extensionText(element)
-            : element.type;
+        clauses.converter = isConverterExtension(element.type)
+          ? extensionText(element)
+          : element.type;
       bindingChildClauses.set(parentElement.index, clauses);
     }
     if (element.role === "key") {

@@ -831,3 +831,83 @@ it("preserves validation of legacy BAML documents without event_handlers or rich
   const { event_handlers: _omitted, ...legacy } = decoded;
   expect(bamlDocumentSchema.parse(legacy)).toEqual(legacy);
 });
+
+it("preserves StaticExtension converter members and nested TypeExtension ancestor types", () => {
+  const document = decode(
+    bamlDocument(
+      baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+      baml.typeInfo(0, 1, "App.MainWindow"),
+      baml.attributeInfo(
+        0,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "Converter",
+      ),
+      baml.attributeInfo(
+        1,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "RelativeSource",
+      ),
+      baml.attributeInfo(
+        2,
+        knownType("System.Windows.Markup.StaticExtension"),
+        0,
+        "Member",
+      ),
+      baml.attributeInfo(
+        3,
+        knownType("System.Windows.Data.RelativeSource"),
+        0,
+        "Mode",
+      ),
+      baml.attributeInfo(
+        4,
+        knownType("System.Windows.Data.RelativeSource"),
+        0,
+        "AncestorType",
+      ),
+      baml.attributeInfo(
+        5,
+        knownType("System.Windows.Markup.TypeExtension"),
+        0,
+        "TypeName",
+      ),
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      baml.complexStart(knownProperty("TextBlock.Text")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("Title"),
+      baml.constructorParametersEnd(),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.Markup.StaticExtension")),
+      baml.property(2, "local:Converters.BoolToVis"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.complexStart(1),
+      baml.elementStart(knownType("System.Windows.Data.RelativeSource")),
+      baml.property(3, "FindAncestor"),
+      baml.complexStart(4),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.property(5, "local:MainWindow"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.bindings).toEqual([
+    {
+      element: 1,
+      property: "TextBlock.Text",
+      kind: "Binding",
+      path: "Title",
+      converter: "{x:Static Member=local:Converters.BoolToVis}",
+      relative_source:
+        "{RelativeSource Mode=FindAncestor, AncestorType={x:Type TypeName=local:MainWindow}}",
+    },
+  ]);
+});
