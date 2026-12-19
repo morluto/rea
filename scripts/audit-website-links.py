@@ -230,7 +230,7 @@ class ExternalLinkDiscovery(NamedTuple):
 
 
 def external_links(root):
-    """Collect authored HTTP candidates and record skipped SVG sources."""
+    """Collect authored HTTP candidates and record skipped sources."""
     references = {}
     skipped_sources = []
 
@@ -243,12 +243,25 @@ def external_links(root):
             source_path = source.relative_to(root).as_posix()
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
+    def text_sources(paths):
+        for path in paths:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                skipped_sources.append({
+                    "source": path.relative_to(root).as_posix(),
+                    "status": "unknown",
+                    "reason": f"cannot read source: {error}",
+                })
+                continue
+            yield path, text
+
     public = root / "website/public"
-    for path in sorted(public.rglob("*.html")):
-        for value in html_references(path.read_text(encoding="utf-8"), include_css=True):
+    for path, text in text_sources(sorted(public.rglob("*.html"))):
+        for value in html_references(text, include_css=True):
             add(value, path)
-    for path in sorted(public.rglob("*.css")):
-        for value in css_references(path.read_text(encoding="utf-8")):
+    for path, text in text_sources(sorted(public.rglob("*.css"))):
+        for value in css_references(text):
             add(value, path)
     for path in sorted(public.rglob("*.svg")):
         try:
@@ -264,8 +277,8 @@ def external_links(root):
             add(value, path)
         for value in svg_css_references(document):
             add(value, path)
-    for path in authored_markdown(root):
-        for value in markdown_references(path.read_text(encoding="utf-8")):
+    for path, text in text_sources(authored_markdown(root)):
+        for value in markdown_references(text):
             add(value, path)
     return ExternalLinkDiscovery(references, skipped_sources)
 

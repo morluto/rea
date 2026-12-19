@@ -103,6 +103,29 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 AUDIT.AuthoredReference("website/public/map.svg", "//cdn.example/map.png"),
             })
 
+    def test_audit_keeps_valid_links_after_unreadable_text_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            for name in ("bad.html", "bad.css", "bad.md"):
+                (public / name).write_bytes(b"\xff")
+            (public / "unreadable.html").mkdir()
+            (public / "good.html").write_text('<a href="https://example.org/guide">Guide</a>', encoding="utf-8")
+            (public / "good.css").write_text('@import "https://example.org/site.css";', encoding="utf-8")
+            (public / "good.md").write_text('[Docs](https://example.org/docs)', encoding="utf-8")
+            discovered = AUDIT.external_links(root)
+        self.assertEqual(set(discovered.links), {
+            "https://example.org/guide", "https://example.org/site.css", "https://example.org/docs",
+        })
+        self.assertCountEqual(
+            [item["source"] for item in discovered.skipped_sources],
+            [f"website/public/{name}" for name in ("bad.html", "bad.css", "bad.md", "unreadable.html")],
+        )
+        for item in discovered.skipped_sources:
+            self.assertEqual(item["status"], "unknown")
+            self.assertIn("cannot read", item["reason"])
+
     def test_audit_report_keeps_skipped_svg_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
