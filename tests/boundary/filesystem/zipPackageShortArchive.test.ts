@@ -113,6 +113,42 @@ describe.each(readers)("$name short ZIP framing", (reader) => {
     },
   );
 
+  it.each([
+    ["ZIP64 EOCD record", 4, 56, 6, 6],
+    ["ZIP64 EOCD record", 55, 56, 6, 6],
+    ["ZIP data descriptor", 4, 16, 7, 8],
+    ["ZIP data descriptor", 15, 16, 7, 8],
+  ] as const)(
+    "reports a cut %s of %i bytes as truncated",
+    async (label, size, requiredBytes, third, fourth) => {
+      await expect(
+        refusal(reader, signature(third, fourth, size)),
+      ).resolves.toMatchObject(
+        truncated(
+          reader,
+          `ends inside its ${String(requiredBytes)}-byte ${label}`,
+          size,
+          requiredBytes,
+        ),
+      );
+    },
+  );
+
+  it.each([
+    ["ZIP64 EOCD record", 56, 6, 6],
+    ["ZIP data descriptor", 16, 7, 8],
+    ["ZIP data descriptor", 21, 7, 8],
+  ] as const)(
+    "keeps a %s of %i bytes that holds its fixed fields malformed",
+    async (_label, size, third, fourth) => {
+      const error = await refusal(reader, signature(third, fourth, size));
+      expect(error).toMatchObject({
+        details: { failure_kind: "malformed", format: reader.format },
+      });
+      expect(error.details).not.toHaveProperty("required_bytes");
+    },
+  );
+
   it("keeps a file cut inside the ZIP signature at the four-byte signature", async () => {
     await expect(
       refusal(reader, Buffer.from([0x50, 0x4b, 3])),
