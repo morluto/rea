@@ -1081,3 +1081,32 @@ it("runs each selected file on one shard and still permits developer case filter
     numPendingTests: selectedCases - 1,
   });
 });
+
+it("keeps consumers that resolve fixture paths through ESM and CommonJS helpers", () => {
+  const fixture = "tests/fixtures/value.json";
+  const direct = "tests/boundary/mcp/direct.test.ts";
+  const esm = "tests/boundary/mcp/esm.test.ts";
+  const loader = "tests/boundary/mcp/loader.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/value.json", import.meta.url);',
+    [esm]: 'import "../../fixtures/read.mjs";',
+    "tests/fixtures/read.mjs":
+      'export const file = import.meta.resolve("./value.json");',
+    [loader]: 'import "../../fixtures/read.cjs";',
+    "tests/fixtures/read.cjs":
+      'module.exports = require.resolve("./value.json");',
+    "tests/boundary/mcp/example.test.ts": 'import "../../fixtures/sample.cjs";',
+    "tests/fixtures/sample.cjs": [
+      '// require.resolve("./value.json")',
+      'other.require.resolve("./value.json");',
+      'other.meta.resolve("./value.json");',
+      'require.resolve("./value.json" + suffix);',
+    ].join("\n"),
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    esm,
+    loader,
+  ]);
+});
