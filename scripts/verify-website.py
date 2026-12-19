@@ -285,6 +285,11 @@ class HtmlReferences(PageMetadata):
                 for target in re.findall(r"[^ \t\n\r\f]+", value):
                     self.aria_targets.append((attribute, target))
 
+    def handle_data(self, data):
+        if not self.template_depth and self.cdata_elem == "style":
+            self.style_references.extend(css_references(data))
+        super().handle_data(data)
+
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
         if tag != "link":

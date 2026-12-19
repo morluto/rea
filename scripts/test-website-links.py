@@ -451,5 +451,27 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
         ])
 
 
+class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
+    def test_inline_style_blocks_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<style>@import url("./missing.css");'
+                '.hero { background: url(./missing.png); }</style>'
+                '<p style="background: url(./attribute.png)"></p>'
+                '<template><style>.inert { background: url(./inert.png); }</style></template>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html: missing local target:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: ./missing.css",
+            "index.html: missing local target: ./missing.png",
+            "index.html: missing local target: ./attribute.png",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
