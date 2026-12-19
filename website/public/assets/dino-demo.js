@@ -261,6 +261,7 @@ const updateDemoLabels = Array.from(
   initializeDinoDemo,
 );
 
+let updateSpeedCheckStatus = () => {};
 const speedCheck = document.querySelector("[data-speed-check]");
 if (speedCheck !== null) speedCheck.hidden = false;
 speedCheck?.addEventListener("click", () => {
@@ -273,19 +274,24 @@ speedCheck?.addEventListener("click", () => {
     matches =
       matches && speed === cell.parentElement.children[1].textContent.trim();
   });
-  document.querySelector("[data-speed-check-status]").textContent = matches
-    ? t(
-        "Replayed the recovered rule. All four values match the controlled original-game check when rounded to three decimals.",
-      )
-    : t(
-        "The replay differs from the recorded original-game values. Compare the speed rule and settings above.",
-      );
+  const status = document.querySelector("[data-speed-check-status]");
+  updateSpeedCheckStatus = () => {
+    status.textContent = matches
+      ? t(
+          "Replayed the recovered rule. All four values match the controlled original-game check when rounded to three decimals.",
+        )
+      : t(
+          "The replay differs from the recorded original-game values. Compare the speed rule and settings above.",
+        );
+  };
+  updateSpeedCheckStatus();
 });
 
 import("./i18n.js").then(
   ({ t: translate }) => {
     t = translate;
     for (const update of updateDemoLabels) update?.();
+    updateSpeedCheckStatus();
   },
   (cause) => console.error("Dino demo label translation failed", cause),
 );

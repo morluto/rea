@@ -15,7 +15,7 @@ const body =
   "<output data-dino-speed>6.0</output>" +
   '<input type="range" data-dino-slider min="2" max="18" step="0.1" value="6" />' +
   '<input type="checkbox" data-dino-auto checked /></div>' +
-  '<p data-dino-status role="status">Original rule</p></figure></body></html>';
+  '<p data-dino-status role="status">Original rule</p></figure><button type="button" data-speed-check hidden>Run the speed check</button><table><tr><td data-speed-updates="0"></td><td>6.000</td></tr></table><p data-speed-check-status></p></body></html>';
 
 async function dinoPage(t, translations) {
   const browser = await chromium.launch({
@@ -79,12 +79,18 @@ await test("the dinosaur demo plays while labels are loading", async (t) => {
       contentType: "text/javascript",
       body: `export const t = (message) => ({
         "Pause": "Suspendre",
-        "Running. Space or Jump clears a cactus.": "En cours."
+        "Running. Space or Jump clears a cactus.": "En cours.",
+        "Replayed the recovered rule. All four values match the controlled original-game check when rounded to three decimals.": "Vitesse confirmée."
       }[message] ?? message);`,
     });
   });
   try {
     await page.goto(`${origin}/`);
+    const replay = page.locator("[data-speed-check-status]");
+    await page.locator("[data-speed-check]").click({ timeout: 3000 });
+    await replay
+      .filter({ hasText: "Replayed the recovered rule." })
+      .waitFor({ timeout: 3000 });
     const button = page.locator("[data-dino-start]");
     const status = page.locator("[data-dino-status]");
     await button.click({ timeout: 3000 });
@@ -92,6 +98,13 @@ await test("the dinosaur demo plays while labels are loading", async (t) => {
     gate.resolve();
     await status.filter({ hasText: "En cours." }).waitFor({ timeout: 3000 });
     assert.equal(await button.textContent(), "Suspendre");
+    await replay
+      .filter({ hasText: "Vitesse confirmée." })
+      .waitFor({ timeout: 3000 });
+    assert.equal(
+      await page.locator("[data-speed-updates]").textContent(),
+      "6.000",
+    );
   } finally {
     gate.resolve();
   }
