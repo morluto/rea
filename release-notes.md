@@ -949,6 +949,7 @@
 * **website:** keep self-closing template content inert for translations ([#21141](https://github.com/morluto/rea/issues/21141)) ([122e1a1](https://github.com/morluto/rea/commit/122e1a1d7e73248c925cc9f0d4146ada8fc9bbba))
 * **website:** keep self-closing text tags open in translations ([#21194](https://github.com/morluto/rea/issues/21194)) ([c2af1dc](https://github.com/morluto/rea/commit/c2af1dc3178afc57b5dcf188015a06b9bf196c9e))
 * **website:** keep self-closing title and script tags open ([#21163](https://github.com/morluto/rea/issues/21163)) ([8d54cfe](https://github.com/morluto/rea/commit/8d54cfe8a9cf405fb99a4cc8ff08dc5c68943500))
+* **website:** keep the Aegis demo interactive when translations fail ([#21412](https://github.com/morluto/rea/issues/21412)) ([7e4c89c](https://github.com/morluto/rea/commit/7e4c89ca16ba3e7a2c017b877d973371e4fb3feb))
 * **website:** keep the dinosaur demo playable when translations fail ([#21406](https://github.com/morluto/rea/issues/21406)) ([03f4be1](https://github.com/morluto/rea/commit/03f4be1647997c0c45e09d2f4c467ab2251dd98e))
 * **website:** keep the theme switch usable when translations fail ([#21309](https://github.com/morluto/rea/issues/21309)) ([5097e8c](https://github.com/morluto/rea/commit/5097e8c86638cbcdffe49a5c13ef49dd7242dd9e))
 * **website:** keep the theme switch usable while translations load ([#21275](https://github.com/morluto/rea/issues/21275)) ([5e145ad](https://github.com/morluto/rea/commit/5e145ad9c63e562ec28d72c56d56e00351f3eb7c))
