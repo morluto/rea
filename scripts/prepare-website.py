@@ -17,6 +17,12 @@ from website_agents import prepare_discovery, prepare_markdown
 
 SITEMAP_PATH = "sitemap.xml"
 NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
+DISCOVERY_PATHS = (
+    ".well-known/agent-skills/reverse-engineer-anything.zip",
+    ".well-known/agent-skills/index.json",
+    ".well-known/ai-catalog.json",
+    ".well-known/ard.json",
+)
 
 EXAMPLE_FILES = (
     "package.json",
@@ -268,7 +274,7 @@ def prepare_assets(site):
     from rcssmin import cssmin
     images = {social_image_path(route) for route in SOCIAL_FIGURES}
     images.update(("favicon.ico", "assets/rea-social-card.png"))
-    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *sorted(images)):
+    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images)):
         target = site / name
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Generated output would overwrite {name}")
