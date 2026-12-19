@@ -27,6 +27,8 @@ public class ArchiveFixture {
                 String prefix = release == 8 ? "" : "META-INF/versions/" + release + "/";
                 add(jar, prefix + ENTRY, classes.resolve(ENTRY));
             }
+            jar.putNextEntry(new JarEntry("META-INF/versions/17/" + ENTRY + "/"));
+            jar.closeEntry();
         }
 
         for (String release : new String[]{"8", "11", "17", "21"}) {
