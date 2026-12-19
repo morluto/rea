@@ -1398,6 +1398,7 @@
 * **windows:** trim a shell-link path the way Win32 does ([#10280](https://github.com/morluto/rea/issues/10280)) ([d9342d0](https://github.com/morluto/rea/commit/d9342d0bb87c74a88714c40d1327491f58ef554a))
 * **windows:** verify private file writes during native self-test ([#20331](https://github.com/morluto/rea/issues/20331)) ([322549c](https://github.com/morluto/rea/commit/322549c6d8df883ee4aeb1351d018cb6b93b2802)), refs [#5225](https://github.com/morluto/rea/issues/5225)
 * **workers:** show macOS helper recovery in JavaScript and web analysis ([#19568](https://github.com/morluto/rea/issues/19568)) ([4508f76](https://github.com/morluto/rea/commit/4508f76d3e49867df5f4d82272fbb3790c30ba48))
+* **wxapkg:** report a cut V1MMWX magic as truncated ([#21962](https://github.com/morluto/rea/issues/21962)) ([83ce441](https://github.com/morluto/rea/commit/83ce44185edbf85c1bb8401a3ac4b79dae160f82))
 * **wxapkg:** report a header cut after its magic as truncated ([#21042](https://github.com/morluto/rea/issues/21042)) ([93bf35f](https://github.com/morluto/rea/commit/93bf35f8a670806ae1708fa618b917bcd929b7b3))
 * **yara:** restore caller paths literally in diagnostics ([#20252](https://github.com/morluto/rea/issues/20252)) ([dc9e8a4](https://github.com/morluto/rea/commit/dc9e8a4bc2cd28046b9a2beae7bcb52b19787e65))
 * **yara:** retain long unclassified yr diagnostics without spreading lines ([#20087](https://github.com/morluto/rea/issues/20087)) ([6ec7c46](https://github.com/morluto/rea/commit/6ec7c46960692904117301eaa05303d7bd45ac2c))
