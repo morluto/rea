@@ -13,7 +13,6 @@ export type UnknownRecord = Readonly<Record<string, unknown>>;
 export const recordValue = (value: unknown): UnknownRecord | undefined =>
   isRecord(value) ? value : undefined;
 
-/** Preserve an omitted producer inventory as unknown rather than empty. */
 export const admitRecords = (value: unknown): readonly unknown[] | undefined =>
   Array.isArray(value) ? value : undefined;
 
@@ -31,7 +30,6 @@ export const cdpStringValue = (value: unknown): string | undefined =>
 export const numberValue = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
-/** An omitted resource size is unknown; a supplied invalid size is malformed. */
 export const resourceContentSize = (
   value: unknown,
 ): Result<number | null, { readonly _tag: "InvalidCdpResourceSize" }> => {
@@ -48,7 +46,6 @@ export const isHttpUrl = (value: string | undefined): boolean => {
     const protocol = new URL(value).protocol;
     return protocol === "http:" || protocol === "https:";
   } catch (cause: unknown) {
-    // Non-URL input is not an HTTP URL.
     void cause;
     return false;
   }

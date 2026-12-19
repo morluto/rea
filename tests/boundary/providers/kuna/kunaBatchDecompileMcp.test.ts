@@ -37,7 +37,6 @@ const getEvidenceBundle = SESSION_TOOL_CONTRACTS.find(
   > => contract.name === "get_evidence_bundle",
 );
 
-/** Read the retained batch's items view and check the per-item provider facts. */
 const expectRetainedItems = async (
   call: (
     name: string,
@@ -99,13 +98,10 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       return response;
     };
     await call("open_binary", { path: target });
-    // Waiting for assembly completes the export, so every pseudocode read
-    // below comes from its per-function records.
     await call("procedure_assembly", { procedure: "main" });
 
     const direct = async (procedure: string) =>
       parseEvidence(
-        // One small observation fits the agent result budget unchanged.
         (await call("procedure_pseudo_code", { procedure })).structuredContent,
       );
     const mainDirect = await direct("main");
@@ -130,9 +126,6 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
         })
       ).structuredContent,
     );
-    // The provider's version policy travels with this observation, while its
-    // profile commits only analysis inputs. Composed and retained views must
-    // preserve the same warning for agents reading those results.
     const verificationWarning =
       "Kuna 1.833 is not REA's verified 1.1000 release";
     expect(batch.limitations).toContainEqual(
@@ -170,8 +163,6 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
     expect(result).toMatchObject({ total: 4, succeeded: 1, failed: 3 });
     const [main, failed, imported, unknown] = result.items;
     expect(main).toMatchObject({ address: "main", status: "ok" });
-    // A successful item keeps its own observation's caveats too, so a
-    // repeated selector answered differently stays distinguishable.
     if (mainDirect.limitations.length === 0)
       expect(main).not.toHaveProperty("limitations");
     else expect(main).toMatchObject({ limitations: mainDirect.limitations });
@@ -179,8 +170,6 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       status: "unavailable",
       reason: "no_pseudocode",
     };
-    // The item keeps exactly the facts the provider reported for its own
-    // observation, as the single-function Evidence does.
     expect(failed).toMatchObject({
       address: "broken",
       procedure: { status: "resolved", address: "0x1080", name: "broken" },
@@ -205,7 +194,6 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       error: { code: "invalid_request" },
     });
     expect(unknown).not.toHaveProperty("limitations");
-    // Aggregate caveats remain on the batch Evidence.
     expect(
       batch.limitations.some((limitation) =>
         limitation.endsWith(
@@ -214,10 +202,8 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       ),
     ).toBe(true);
 
-    // The retained items view projects the same per-item facts.
     await expectRetainedItems(call, batch.evidence_id, broken, importSlot);
 
-    // A batch-only bundle keeps the association without another provider read.
     const bundle = evidenceBundleSchema.parse(
       getEvidenceBundle.outputSchema.parse(
         (await call("get_evidence_bundle", {})).structuredContent,

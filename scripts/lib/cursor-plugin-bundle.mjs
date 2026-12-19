@@ -3,10 +3,6 @@ import { dirname, join } from "node:path";
 
 import { ensureGeneratedFile, readNormalizedText } from "./generated-file.mjs";
 
-// Identity fields follow the shared plugin manifest checked for local Cursor
-// publication (name, release version, repository, skill, and icon). The
-// Marketplace checkout has no dist/, so the server is the pinned npm command
-// instead of the bundled launcher.
 const CURSOR_PLUGIN_MANIFEST = ".cursor-plugin/plugin.json";
 const CURSOR_PLUGIN_MCP = "mcp.json";
 const AUTHORED_SKILL_DIRECTORY = ".agents/skills/reverse-engineer-anything";
@@ -25,7 +21,6 @@ const failure = (code, detail) => {
 
 const cursorServerArgs = (version) => ["-y", `rea-agents@${version}`, "mcp"];
 
-/** Relative file inventory for one skill directory, in stable order. */
 const cursorPluginSkillPaths = async (directory, prefix = "") => {
   const paths = [];
   let entries;
@@ -73,11 +68,6 @@ const skillFrontmatter = (content) => {
 
 const isNonemptyString = (value) => typeof value === "string" && value !== "";
 
-/**
- * Structured differences between the Cursor plugin declaration and the
- * package version it must launch. Empty means the manifest, server pin,
- * logo, and skill frontmatter agree.
- */
 export const cursorPluginBundleIssues = ({
   manifest,
   mcp,
@@ -128,8 +118,6 @@ export const cursorPluginBundleIssues = ({
   return issues;
 };
 
-// Only an actual setup invocation follows the update channel; a target or
-// surrounding prose named "setup" does not change an analysis command's pin.
 const SETUP_ARGUMENT = /^[ \t]+setup(?=[ \t\r\n`"';&|()]|$)/u;
 const PACKAGE_NAME_CHARACTER = /[A-Za-z0-9_@./-]/u;
 const pinnedSkillText = (content, packageName, packageVersion) => {
@@ -145,7 +133,6 @@ const pinnedSkillText = (content, packageName, packageVersion) => {
   });
 };
 
-/** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
 export const syncCursorPluginSkill = async ({ root, check }) => {
   const sourceRoot = join(root, AUTHORED_SKILL_DIRECTORY);
   const outputRoot = join(root, CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL);
@@ -161,7 +148,6 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
     const authored = await readNormalizedText(join(sourceRoot, relativePath));
-    // The shipped SKILL.md must name the version this plugin launches.
     const source =
       relativePath === "SKILL.md"
         ? pinnedSkillText(authored, packageJson.name, packageJson.version)
@@ -193,7 +179,6 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
 };
 
-/** Read the committed plugin and report structured contract issues. */
 export const inspectCursorPluginBundle = async (root) => {
   const readJson = async (relativePath) =>
     JSON.parse(await readFile(join(root, relativePath), "utf8"));

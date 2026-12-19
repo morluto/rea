@@ -36,6 +36,7 @@ import {
 } from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
+import { javaClassFileWithDeclarations } from "../../fixtures/javaClassFile.js";
 import {
   minimalContractInput,
   minimalContractResult,
@@ -48,26 +49,7 @@ import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
-/**
- * One call, two adapters: every analysis operation the CLI exposes runs once
- * through the CLI command tree and once through the MCP server, over the same
- * provider and target. Both must deliver the same Evidence, or the
- * same failure.
- *
- * KNOWN_DIFFERENCES records the exact Evidence and failure fields where the
- * adapters still differ. Both adapters must retain the caller’s exact spelling.
- * The macOS PKG cases keep the /./ segment and the suffix the reader needs.
- *
- * Simulated providers use authored results where the JSON Schema cannot
- * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage, UBI and
- * gzip tar fixtures.
- */
-
-/** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
 const KNOWN_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
-  // `runProviderAnalysis` adds the target as `input_path` to the CLI
-  // Evidence parameters, so the CLI Evidence has another identity.
   ...Object.fromEntries(
     [
       "inspect_macho",
@@ -83,6 +65,7 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
       "capture_native_ui_scenario",
       "sample_windows_process",
       "extract_artifact",
+      "inspect_jvm_members",
     ].map((name) => [
       name,
       ["evidence.evidence_id", "evidence.parameters.input_path"],
@@ -102,30 +85,23 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
       ],
     ]),
   ),
-  // The MCP inspection records the delivery detail and its selected path in
-  // Evidence parameters; the CLI records the path as `input_path`.
   inspect_artifact: [
     "evidence.evidence_id",
     "evidence.parameters.detail",
     "evidence.parameters.input_path",
     "evidence.parameters.path",
   ],
-  // `DirectAnalysis` shapes CLI failures in the application layer and adds
-  // an `error: "Analysis failed"` marker MCP does not send.
   trace_native_ui_action: ["failure.error"],
 };
 
-/** Inputs a one-shot CLI call needs that MCP takes from session state. */
 const INPUT_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
-  // MCP may fall back to the current address; a one-shot CLI has none.
   xrefs: { address: "0x1000" },
 };
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" } as const;
 
-/** Valid replies for contracts with relationships absent from JSON Schema. */
 const nativeUiResult = {
   target_sha256: "a".repeat(64),
   initial: {
@@ -334,7 +310,6 @@ const dependencies: DirectAnalysisDependencies = {
   createManagedBinarySession: session,
 };
 
-/** Loaded command modules; each case registers them on its own CLI. */
 const registrations = await Promise.all(
   CLI_REGISTRATION_ORDER.map(async (id) => ({
     registration: CLI_COMMAND_REGISTRATIONS[id],
@@ -342,7 +317,6 @@ const registrations = await Promise.all(
   })),
 );
 
-/** A fresh CLI command tree over the simulated provider. */
 const createCli = (runWith = dependencies) =>
   createCliShell({
     selectedEnvironment: { REA_LOG_LEVEL: "silent" },
@@ -350,7 +324,6 @@ const createCli = (runWith = dependencies) =>
     registrations,
   });
 
-/** The first CLI command that runs each contract (descriptions only). */
 const { commands: descriptions } = registeredContractDescriptions(createCli());
 const commands = new Map<string, ContractCliDescription>();
 for (const description of descriptions)
@@ -374,7 +347,6 @@ const kebab = (key: string): string =>
 const argvText = (value: JsonValue): string =>
   typeof value === "string" ? value : JSON.stringify(value);
 
-/** The argv that spells one contract input for one CLI command. */
 const argvFor = (
   description: ContractCliDescription,
   target: string,
@@ -413,7 +385,6 @@ const argvFor = (
   ];
 };
 
-/** Point an example's absolute paths into this case's own directory. */
 const withFixturePaths = (value: JsonValue, directory: string): JsonValue => {
   if (typeof value === "string")
     return value.startsWith("/tmp/")
@@ -430,7 +401,6 @@ const withFixturePaths = (value: JsonValue, directory: string): JsonValue => {
   );
 };
 
-/** One call's input, with complete detail so both adapters return Evidence. */
 const callInput = (
   contract: (typeof OPERATIONS)[number]["contract"],
   description: ContractCliDescription,
@@ -444,7 +414,6 @@ const callInput = (
   return {
     ...input,
     ...("detail" in input ? { detail: "complete" } : {}),
-    // The CLI target positional supplies a `path` field the contract owns.
     ...(description.sessionTarget !== undefined && "path" in description.fields
       ? { path: target }
       : {}),
@@ -506,7 +475,6 @@ const mcpOutcome = (
   };
 };
 
-/** Leaf JSON paths where two values differ. */
 const differences = (
   left: JsonValue | undefined,
   right: JsonValue | undefined,
@@ -535,6 +503,7 @@ it("covers every recorded difference with an operation the CLI runs", () => {
 });
 
 const fixtureImages = {
+  jvm: javaClassFileWithDeclarations,
   macho: () => minimalMachoImage(64),
   pkg: buildProductArchive,
   vbmeta: sampleAndroidVbmeta,
@@ -563,6 +532,8 @@ type ParityCase = readonly [
 ];
 const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
   const name = operation.contract.name;
+  if (name === "inspect_jvm_members")
+    return [[name, operation, "jvm"]] as const;
   if (name === "inspect_artifact" || name === "extract_artifact") {
     const cases: ParityCase[] = [
       [name, operation, "zip"],
@@ -575,7 +546,10 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
       [`${name} (tar)`, operation, "tar"],
     ];
     if (name === "inspect_artifact")
-      cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
+      cases.push(
+        [`${name} (dtbo-v1)`, operation, "dtbo-v1"],
+        [`${name} (jvm)`, operation, "jvm"],
+      );
     return cases;
   }
   return [[name, operation, "macho"]] as const;
@@ -589,13 +563,11 @@ mcpTest.for(parityCases)(
   ) => {
     const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    // A macOS package requires both XAR magic and the .pkg suffix.
     const filename = carrier === "pkg" ? "fixture.pkg" : "fixture";
     const path = join(directory, filename);
     const realArtifact = carrier !== "macho";
     if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
     else await writeFile(path, fixtureImages[carrier]());
-    // Both adapters select the same file through the same noncanonical spelling.
     const target = `${directory}/./${filename}`;
     const input = {
       ...callInput(contract, description, directory, target),
@@ -615,7 +587,6 @@ mcpTest.for(parityCases)(
       await serveInProcessCli(cli, argvFor(description, target, input)),
       target,
     );
-    // Each adapter writes caller-selected outputs into a fresh location.
     for (const value of Object.values(input)) {
       if (typeof value !== "string" || !isAbsolute(value)) continue;
       const path = resolve(value);
@@ -651,6 +622,20 @@ mcpTest.for(parityCases)(
     if (realArtifact || authoredResults.has(name)) {
       expect(cliResult.outcome, JSON.stringify(cliResult)).toBe("evidence");
       expect(mcpResult.outcome, JSON.stringify(mcpResult)).toBe("evidence");
+    }
+    if (name === "inspect_jvm_members") {
+      expect(cliResult).toMatchObject({
+        outcome: "evidence",
+        evidence: {
+          parameters: { input_path: target },
+          normalized_result: {
+            internal_name: "Hello",
+            table: "methods",
+            coverage: { total: 3 },
+          },
+        },
+      });
+      expect(mcpResult).not.toHaveProperty("evidence.parameters.input_path");
     }
     const found = differences(
       cliResult as unknown as JsonValue,

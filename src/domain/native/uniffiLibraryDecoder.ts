@@ -21,16 +21,13 @@ import {
   type UniffiNamespace,
 } from "./uniffiLibrary.js";
 
-/** One named export and the virtual address it resolves to, if any. */
 export interface UniffiExport {
   readonly name: string;
   readonly address: bigint | null;
 }
 
-/** Read `length` bytes at a virtual address, or fewer at the end of its mapping; null when unmapped. */
 export type UniffiByteRead = (address: bigint, length: number) => Buffer | null;
 
-/** Metadata buffer kind codes this reader decodes (uniffi_meta). */
 const METADATA_FIELDS: Readonly<
   Record<number, { kind: "namespace" | "udl_file"; fields: readonly string[] }>
 > = {
@@ -39,18 +36,13 @@ const METADATA_FIELDS: Readonly<
 };
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
+const FIRST_CRATE_SCOPED_CONTRACT_VERSION = 24;
 
 // The shared native readers name 32-bit x86 `386`.
 const X86 = new Set(["amd64", "x86_64", "x86", "386", "i386", "i686"]);
 const ARM64 = new Set(["arm64", "aarch64"]);
-/** `endbr64` and `endbr32`, which CET builds put before a function body. */
 const ENDBR = [0xfa, 0xfb];
 
-/**
- * A function body that returns one constant, as UniFFI's contract-version
- * and checksum functions compile: `mov eax, imm32` or `mov ax, imm16` then
- * `ret` on x86, `movz w0, #imm16` then `ret` on arm64.
- */
 const constantReturn = (
   bytes: Buffer | null,
   architecture: string,
@@ -93,15 +85,38 @@ const constantReturn = (
   return null;
 };
 
+const legacyUdlOwner = (
+  contracts: ReadonlyMap<string, number | null>,
+  namespace: string | undefined,
+  crate: string | undefined,
+): string | null | undefined => {
+  const version =
+    namespace === undefined ? undefined : contracts.get(namespace);
+  if (
+    version === undefined ||
+    (version === null && crate === namespace) ||
+    (version !== null && version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
+  )
+    return undefined;
+  const crateVersion = crate === undefined ? undefined : contracts.get(crate);
+  if (crateVersion === null) return null;
+  return crateVersion === undefined ||
+    crateVersion < FIRST_CRATE_SCOPED_CONTRACT_VERSION
+    ? namespace
+    : undefined;
+};
+
 /** A uniffi_meta buffer's kind and, for the kinds decoded, its string fields. */
 const metadataBuffer = (
   bytes: Buffer | null,
+  contracts: ReadonlyMap<string, number | null>,
 ): Pick<
   UniffiNamespace["metadata"][number],
   "kind_code" | "kind" | "fields"
 > & {
   /** A buffer that could not be read, or a decoded kind whose fields did not fit. */
   readonly failed: boolean;
+  readonly legacyOwner?: string | null;
 } => {
   if (bytes === null || bytes.length === 0)
     return { kind_code: null, kind: null, fields: {}, failed: true };
@@ -113,6 +128,23 @@ const metadataBuffer = (
   const fields: Record<string, string> = {};
   let at = 1;
   for (const field of known.fields) {
+    if (known.kind === "udl_file" && field === "file_stub") {
+      const { module_path, namespace: file_stub } = fields;
+      const legacyOwner = legacyUdlOwner(contracts, file_stub, module_path);
+      if (
+        legacyOwner !== undefined &&
+        module_path !== undefined &&
+        file_stub !== undefined
+      )
+        return {
+          kind_code: code,
+          kind: known.kind,
+          fields:
+            legacyOwner === null ? { module_path } : { module_path, file_stub },
+          failed: false,
+          legacyOwner,
+        };
+    }
     // Metadata strings are a one-byte length and UTF-8.
     if (at >= bytes.length)
       return { kind_code: code, kind: null, fields: {}, failed: true };
@@ -129,19 +161,12 @@ const metadataBuffer = (
   return { kind_code: code, kind: known.kind, fields, failed: false };
 };
 
-/** A prime modulus for the two polynomial hashes below; products stay safe integers. */
 const HASH_MODULUS = 1_000_000_007;
 const HASH_BASES = [131, 257] as const;
 
-/** Two polynomial hashes of a text span, as one safe-integer key. */
 const hashKey = (first: number, second: number): number =>
   first * 0x200000 + (second % 0x200000);
 
-/**
- * Known words indexed by their hashes, so the words that start a text at a
- * given position are found in one pass over the text: the cost grows with
- * the text's length, and the index holds one entry per word.
- */
 class PrefixIndex {
   readonly #words = new Map<number, string[]>();
 
@@ -163,16 +188,11 @@ class PrefixIndex {
     else if (!bucket.includes(word)) bucket.push(word);
   }
 
-  /**
-   * Up to `limit` stored words that `text` spells from `start` and follows
-   * with an underscore, or ends after when `atEnd` allows; longest first.
-   */
   wordsAt(
     text: string,
     start: number,
     atEnd = false,
     limit = 2,
-    /** Only spans ending here are candidates; checked before any comparison. */
     endsWell: (end: number) => boolean = () => true,
   ): string[] {
     const hits: { readonly end: number; readonly key: number }[] = [];
@@ -189,8 +209,6 @@ class PrefixIndex {
       first = (first * HASH_BASES[0] + code) % HASH_MODULUS;
       second = (second * HASH_BASES[1] + code) % HASH_MODULUS;
     }
-    // Only the longest few matches are confirmed, so a long text with many
-    // short known prefixes is still compared once per reported word.
     const found: string[] = [];
     for (let index = hits.length - 1; index >= 0; index -= 1) {
       const { end, key } = hits[index]!;
@@ -213,19 +231,11 @@ const CALLABLE =
   /^(func|method|constructor|free|clone|init_callback_vtable|init_callback)_(.+)$/u;
 const CHECKSUM = /^(func|method|constructor)_(.+)$/u;
 
-/**
- * Group a library's UniFFI exports by namespace: objects with their
- * constructors and methods, functions, callback interfaces, the contract
- * version and each item's checksum, and the metadata buffers it embeds.
- * Nothing is called: constants are read from function bodies that return
- * only that constant.
- */
 export const decodeUniffiLibrary = (
   exports: readonly UniffiExport[],
   read: UniffiByteRead,
   architecture: string,
   maxTextBytes: number,
-  /** Why the export table itself was read only in part, if it was. */
   exportOmissions: readonly string[] = [],
 ): Pick<UniffiLibrary, "namespaces" | "coverage" | "limitations"> => {
   let textBytes = 0;
@@ -241,17 +251,24 @@ export const decodeUniffiLibrary = (
   const bytesAt = (address: bigint | null, length: number): Buffer | null =>
     address === null ? null : read(address, length);
 
-  // Namespaces come from their contract-version function, else from the
-  // first `_fn_` or `_checksum_` scaffolding name.
   const names = new Set<string>();
   const namespaceIndex = new PrefixIndex();
   const addNamespace = (name: string): void => {
     names.add(name);
     namespaceIndex.add(name);
   };
-  for (const { name } of exports) {
-    const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
-    if (contract?.[1] !== undefined) addNamespace(contract[1]);
+  const contracts = new Map<string, number | null>();
+  let unreadableConstants = 0;
+  for (const { name, address } of exports) {
+    const namespace = /^ffi_(.+)_uniffi_contract_version$/u.exec(name)?.[1];
+    if (namespace === undefined) continue;
+    addNamespace(namespace);
+    const version = constantReturn(
+      bytesAt(address, BODY_WINDOW_BYTES),
+      architecture,
+    );
+    if (version === null) unreadableConstants += 1;
+    contracts.set(namespace, version);
   }
   /**
    * The known namespace `name` starts with after `prefix`: the longest one
@@ -260,8 +277,6 @@ export const decodeUniffiLibrary = (
    */
   const namespaceAfter = (name: string, prefix: string): string | undefined => {
     if (!name.startsWith(prefix)) return undefined;
-    // Every span followed by a scaffolding shape is a candidate, however
-    // many there are; the shape is checked before any word is compared.
     const shaped =
       prefix === "uniffi_"
         ? namespaceIndex.wordsAt(
@@ -287,12 +302,15 @@ export const decodeUniffiLibrary = (
       addNamespace(scaffolding[1]);
   }
   const ordered = [...names];
+  const knownContracts = new Map(
+    ordered.map((name) => [name, contracts.get(name) ?? null]),
+  );
   /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
   const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
   const upperNamespaces = new PrefixIndex(upperNames.keys());
 
   interface Draft {
-    contract: number | null;
+    readonly contract: number | null;
     metadata: UniffiNamespace["metadata"];
     callables: {
       kind: string;
@@ -308,7 +326,7 @@ export const decodeUniffiLibrary = (
     ordered.map((name) => [
       name,
       {
-        contract: null,
+        contract: contracts.get(name) ?? null,
         metadata: [],
         callables: [],
         checksums: new Map(),
@@ -317,10 +335,6 @@ export const decodeUniffiLibrary = (
       },
     ]),
   );
-  /**
-   * A metadata symbol names its namespace right after `UNIFFI_META_`, or
-   * after the NAMESPACE or UDL kind that leads it.
-   */
   const metadataOwner = (symbol: string): string | undefined => {
     const starts = [
       "UNIFFI_META_",
@@ -338,19 +352,30 @@ export const decodeUniffiLibrary = (
   let unreadableMetadata = 0;
   let unsupportedMetadata = 0;
   let unassignedMetadata = 0;
-  let unreadableConstants = 0;
+  let ambiguousMetadata = 0;
   let ambiguousOwners = 0;
 
   for (const { name, address } of exports) {
     if (name.startsWith("UNIFFI_META_")) {
       uniffiExports += 1;
-      const { failed, ...decoded } = metadataBuffer(
+      const { failed, legacyOwner, ...decoded } = metadataBuffer(
         bytesAt(address, METADATA_WINDOW_BYTES),
+        knownContracts,
       );
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
-      const owner =
-        decoded.fields.namespace ?? decoded.fields.name ?? metadataOwner(name);
+      const crate = decoded.fields.crate_name ?? decoded.fields.module_path;
+      const legacyAssignment =
+        legacyOwner !== undefined
+          ? legacyOwner
+          : decoded.kind === "namespace"
+            ? legacyUdlOwner(knownContracts, decoded.fields.name, crate)
+            : undefined;
+      if (legacyAssignment === null) {
+        ambiguousMetadata += 1;
+        continue;
+      }
+      const owner = legacyAssignment ?? crate ?? metadataOwner(name);
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
@@ -365,14 +390,7 @@ export const decodeUniffiLibrary = (
     if (namespace === undefined) continue;
     const draft = drafts.get(namespace)!;
     uniffiExports += 1;
-    if (name === `ffi_${namespace}_uniffi_contract_version`) {
-      draft.contract = constantReturn(
-        bytesAt(address, BODY_WINDOW_BYTES),
-        architecture,
-      );
-      if (draft.contract === null) unreadableConstants += 1;
-      continue;
-    }
+    if (name === `ffi_${namespace}_uniffi_contract_version`) continue;
     if (name.startsWith(`ffi_${namespace}_`)) {
       draft.runtime += 1;
       continue;
@@ -408,8 +426,6 @@ export const decodeUniffiLibrary = (
 
   const namespaces: UniffiNamespace[] = [];
   for (const [name, draft] of drafts) {
-    // Objects are named by their free and clone functions; a method or
-    // constructor belongs to the longest object name its symbol starts with.
     const objectNames = [
       ...new Set(
         draft.callables
@@ -452,8 +468,6 @@ export const decodeUniffiLibrary = (
         functions.push(item);
         continue;
       }
-      // Names alone cannot tell `a_b_c` apart as object `a` method `b_c`
-      // or object `a_b` method `c`; the longest object is chosen and counted.
       const owners = objectIndex.wordsAt(rest, 0);
       if (owners.length > 1) ambiguousOwners += 1;
       const owner = owners[0];
@@ -495,6 +509,13 @@ export const decodeUniffiLibrary = (
       `${String(unreadableConstants)} contract version or checksum function(s) do not compile to a single constant return this reader decodes; their values are null.`,
     );
     coverage.recordOmission("undecoded constants");
+  }
+  if (ambiguousMetadata > 0) {
+    limitations.push(
+      String(ambiguousMetadata) +
+        " UNIFFI_META symbol(s) could belong to either of two namespaces because a competing contract is missing or unreadable. Their metadata is not listed.",
+    );
+    coverage.recordOmission("ambiguous metadata owners");
   }
   if (unassignedMetadata > 0) {
     limitations.push(
@@ -543,10 +564,8 @@ export const decodeUniffiLibrary = (
   };
 };
 
-/** Export issues carried into the report; the rest are counted. */
 const EXPORT_ISSUES_LISTED = 8;
 
-/** Why a partial export table is partial: its issues, then its limitations. */
 const exportOmissions = (table: {
   readonly coverage: { readonly status: string };
   readonly issues: readonly {
@@ -570,10 +589,6 @@ const exportOmissions = (table: {
       : [`export coverage is ${table.coverage.status}`];
 };
 
-/**
- * Read a PE or ELF library's exports and decode its UniFFI interface. Export
- * addresses are mapped to file bytes through the image's own declarations.
- */
 export const readUniffiLibrary = (
   bytes: Buffer,
   artifact: UniffiLibrary["artifact"],
@@ -597,14 +612,10 @@ export const readUniffiLibrary = (
     structureBytes,
     textBytes: limits.max_text_bytes,
   });
-  // One index answers every read, with the zero-filled ranges that make an
-  // overlapping file mapping ambiguous.
   const mappings = createFileMappingIndex(
     imageFileMappings(container),
     container.zero_fills,
   );
-  // A body or metadata buffer may end near its mapping's end: read the
-  // longest mapped prefix. An ambiguous address reads as unknown.
   const read: UniffiByteRead = (address, length) => {
     let mapped: ReturnType<typeof mappings.prefix>;
     try {
@@ -635,7 +646,6 @@ export const readUniffiLibrary = (
       read,
       container.architecture,
       limits.max_text_bytes,
-      // Rows the export reader could not read are missing here too.
       exportOmissions(table),
     ),
   };

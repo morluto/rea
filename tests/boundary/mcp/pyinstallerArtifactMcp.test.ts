@@ -221,7 +221,6 @@ mcpTest.for([false, true])(
       parseEvidence(inspected.structuredContent).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    // The archive has no package reader; its ELF carrier keeps its readers.
     if (!opaque) expectCarrierProbes(inspection.next_probes, "elf");
     expect(
       inspection.substeps[0]?.evidence.normalized_result.coverage.status,

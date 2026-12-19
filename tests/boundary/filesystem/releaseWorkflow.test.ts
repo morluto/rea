@@ -148,7 +148,6 @@ it("validates the proposed PR head before generating and checking release docs",
   for (const step of sequence)
     expect(step["continue-on-error"] ?? false, step.name).toBe(false);
 
-  // Also isolate the phase guard with a PR output that publish normally lacks.
   for (const [phase, created, success] of [
     ["prepare", "true", true],
     ["prepare", "false", true],
@@ -175,7 +174,6 @@ it("validates the proposed PR head before generating and checking release docs",
   }
 });
 
-// Capture the expanded argv without letting either release script run.
 async function releaseNodeArgs(
   step: z.infer<typeof stepSchema>,
   env: NodeJS.ProcessEnv,
@@ -309,7 +307,6 @@ it("gates release validation and manual dispatch by event", async () => {
       [],
     ],
     ["pull_request", true, repository, `topic/${release}`, []],
-    // Keep an otherwise eligible PR to isolate the event-name check.
     ["pull_request_target", true, repository, release, []],
   ] as const) {
     const pull_request = { merged, head: { repo: { full_name }, ref } };
@@ -846,7 +843,6 @@ it.each([
       const expression = (job.if ?? "success()")
         .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/u, "$1")
         .replace(/needs\.([\w-]+)/gu, 'needs["$1"]');
-      // A condition without a status check also requires successful ancestry.
       const condition = /\b(?:always|cancelled|failure|success)\(/u.test(
         expression,
       )
@@ -882,8 +878,6 @@ it.each([
         results.set(id, "skipped");
         continue;
       }
-      // Isolate each prerequisite on the two complete routes. Otherwise a
-      // skipped rehearsal can mask a missing qualification check in authorize-npm.
       if (scenario.stop === undefined) {
         expect(enabled(true), `${id} after cancellation`).toBe(false);
         const passed = dependencies.filter(
@@ -1056,8 +1050,6 @@ it("routes website and documentation checks independently through the central PR
   }
 });
 
-// The rehearsal executes the retained archive on a new read-only runner; the
-// process boundary suite exercises its real installation and protocol checks.
 it("rehearses the qualified archive before npm authority and retains registry verification", async () => {
   const workflow = await readReleaseWorkflow();
   const rehearsal = workflow.jobs.rehearsal;

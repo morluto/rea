@@ -26,7 +26,6 @@ import {
 } from "../../../tests/fixtures/environmentStateWrites.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 
-/** The clock the first served write of a capture of `rows` stamps: one second past the served clock's start. */
 const firstServedClock = (rows: readonly unknown[]): string =>
   bookClock(rows.length + 1);
 
@@ -49,7 +48,6 @@ describe("served path-derived fields", () => {
       const tool = "post_orgs_projects_tasks_by_id_id_2";
       const args = { id: "2", id_2: "4", body: { name: "Elsewhere" } };
       if (ambiguous) {
-        // Equal recorded values establish no choice between the path positions.
         const before = tasks.snapshot();
         expect(tasks.call(tool, args).ok).toBe(false);
         expect(tasks.snapshot()).toBe(before);

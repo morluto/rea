@@ -186,7 +186,6 @@ it.skipIf(process.platform === "win32")(
       else process.env.PATH = originalPath;
     };
 
-    // macOS runs /bin/ps; another ps platform keeps the fixture on PATH.
     stopSampler = startProcessSampler({
       platform: "freebsd",
       resourceScope: createTestProcessCaptureResourceScope(),
@@ -210,7 +209,6 @@ it
   "waits for the %s ownership command to exit after cancellation",
   async (kind) => {
     await expectOwnedCommandToFinishOnAbort(async (signal, directory) => {
-      // macOS runs /bin/ps; FreeBSD keeps the PATH fixture for both commands.
       const host = createSystemProcessOwnershipHost("freebsd", {
         PATH: directory,
       });

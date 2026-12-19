@@ -8,7 +8,6 @@ import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvid
 import { PacketCaptureService } from "../../../src/application/captures/PacketCaptureService.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real kernel-limit verification with a synthetic producer; real TShark has its own verifier.
 it.skipIf(process.platform !== "linux")(
   "enforces both address-space limits before any producer allocation",
   async () => {

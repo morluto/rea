@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-/** MethodDef member-list lookups, each the start of a declaring-type index build. */
 const methodListLookups = vi.hoisted(() => ({ count: 0, budget: Infinity }));
 vi.mock(
   "../domain/managed/managedMemberPointers.js",
@@ -27,7 +26,6 @@ vi.mock(
   },
 );
 
-/** Run `inspect` while more than `budget` MethodDef list lookups fail at once. */
 const withMethodListLookupBudget = <T>(budget: number, inspect: () => T): T => {
   methodListLookups.count = 0;
   methodListLookups.budget = budget;
@@ -73,7 +71,6 @@ describe("managed PE optional-header directory count", () => {
     "retains an unreadable PE32+ directory count at optional size %i",
     (optionalSize) => {
       const { bytes, optional } = resizedOptionalHeader(optionalSize, 0x020b);
-      // The section's first four bytes look like a count that excludes CLI.
       bytes.writeUInt32LE(14, optional + optionalSize);
 
       const layout = readManagedPeLayout(bytes);
@@ -352,8 +349,6 @@ describe("managed artifact inventory", () => {
     expect(result.coverage).toMatchObject({ state: "complete", issues: [] });
   });
 
-  // dotnet/runtime corhdr.h: 32BITREQUIRED and 32BITPREFERRED form one
-  // two-bit field, so neither bit can be read on its own.
   it.each([
     ["neither bit", 0x0000_0001, "anycpu", false],
     ["32BITREQUIRED alone", 0x0000_0003, "x86", true],
@@ -585,9 +580,6 @@ describe("managed artifact coded indexes", () => {
   });
 
   it("resolves local attribute constructors without rescanning TypeDef rows", () => {
-    // The owning type follows every empty type. The method owner index is
-    // built once per layout; rebuilding it per attribute scans every TypeDef
-    // row 16,000 times.
     const bytes = buildManagedPeFixture({
       additionalEmptyTypes: 16_000,
       customAttributeRowCount: 16_000,
@@ -798,7 +790,6 @@ describe("managed implementation classification", () => {
   );
 
   it("classifies crossgen2 ReadyToRun output without ILONLY as modern .NET", () => {
-    // crossgen2 writes IL_LIBRARY | STRONGNAMESIGNED and clears ILONLY.
     const bytes = buildManagedPeFixture({ readyToRun: true, cliFlags: 0xc });
     const result = inspectArtifactFixture(bytes);
 

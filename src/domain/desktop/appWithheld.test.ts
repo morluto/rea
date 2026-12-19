@@ -114,7 +114,6 @@ describe("withheld files", () => {
         ok: false,
         error: expect.stringContaining(CHECKPOINTS[at]?.name ?? ""),
       });
-    // A walk cut short after the window, or a change unconfirmed up to its start, leaves the window whole.
     expect(gapped(4, { truncated: true })).toMatchObject({ ok: true });
     expect(gapped(1, { unconfirmed_changes: 1 })).toMatchObject({ ok: true });
   });

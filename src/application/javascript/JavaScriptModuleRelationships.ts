@@ -85,7 +85,6 @@ type ResolvedModuleTarget = {
     }
 );
 
-/** Create one path-scoped source-module identity for every analyzed source file. */
 export const addJavaScriptSourceModules = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -179,15 +178,12 @@ export const addJavaScriptSourceModules = (
   }
 };
 
-/** Relationship compositions the application graph cannot represent, for disclosure. */
 export interface JavaScriptModuleRelationshipOmissions {
-  /** Import specifiers that resolved back to the importing module itself. */
   readonly selfImports: number;
 }
 
 type RelationshipOmissionCounter = { selfImports: number };
 
-/** Compose bounded CommonJS and ESM binding relationships across artifact files. */
 export function* addJavaScriptModuleRelationshipsSteps(
   context: JavaScriptArtifactGraphContext,
 ): Generator<void, JavaScriptModuleRelationshipOmissions> {
@@ -198,7 +194,6 @@ export function* addJavaScriptModuleRelationshipsSteps(
     if (semantic === null || source === undefined) continue;
     let evidence: ModuleRelationshipEvidence | undefined;
     for (const link of semantic.ir.moduleLinks) {
-      // One module can export thousands of bindings, each with return shapes.
       yield;
       if (link.kind === "type-import") continue;
       evidence ??= moduleRelationshipEvidence(semantic.ir);
@@ -309,10 +304,6 @@ const addImportRelationship = (
   origin: JavaScriptModuleOrigin,
 ): void => {
   const target = resolveModuleTarget(input, origin);
-  // A specifier that resolves back to the importing module itself (a literal
-  // self-import, self-require, or artifact-confined path alias)
-  // cannot become an edge: the application graph forbids self-referential
-  // edges, and emitting one fails result validation for the whole analysis.
   if (target.node.node_id === source.node_id) {
     omissions.selfImports += 1;
     return;
@@ -345,8 +336,6 @@ const resolveModuleTarget = (
     input.link.loaderAuthority === "candidate" ||
     origin.loaderAuthority === "candidate"
   ) {
-    // The syntax retains a possible dependency, but an unproven wrapper
-    // cannot establish the loader or its lookup base.
     resolution = {
       declared_path: specifier,
       resolution_context: "module-specifier",

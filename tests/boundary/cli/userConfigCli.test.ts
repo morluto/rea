@@ -498,8 +498,6 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-// Linux verifies a launcher against authenticated publisher metadata. The macOS
-// fixture can exercise selection with a local executable and no publisher access.
 cliTest.runIf(process.platform === "darwin")(
   "doctor uses the selected client file for Hopper and ILSpy probes",
   async ({ cli }) => {

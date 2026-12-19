@@ -297,8 +297,6 @@ it("does not settle while a trailing observation is already due behind a stalled
   });
 
   const wait = settleProcessCaptureJournal(journal, 20, 200);
-  // Stall the event loop past the quiet window so the settle wake-up and the
-  // trailing observation are both already due when timer callbacks resume.
   const stalledUntil = Date.now() + 40;
   while (Date.now() < stalledUntil) {
     // Deliberately occupy the loop; no timer can run until this returns.
@@ -861,7 +859,6 @@ it("keeps the inspection failure of a delivery that settles after the caller sto
   const delivery = new Promise<never>((_resolve, reject) => {
     rejectDelivery = reject;
   });
-  // The signaller awaits it; this only keeps the early rejection handled.
   delivery.catch(() => undefined);
   const signalRoot = retainRootSignaller(
     4242,

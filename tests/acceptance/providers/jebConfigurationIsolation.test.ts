@@ -12,12 +12,10 @@ import { workspaceCliTest as test } from "../../support/cli/workspaceCliFixture.
 import type { TestWorkspace } from "../../support/workspace/workspaceFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
 const isolatedEnvironment = (workspace: TestWorkspace) => ({
-  // Discovery still needs the host's process-ownership prerequisites, such as ps.
   PATH: process.env.PATH ?? "",
   HOME: workspace.home,
   USERPROFILE: workspace.home,

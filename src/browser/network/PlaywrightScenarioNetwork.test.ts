@@ -907,7 +907,6 @@ it.each([
     });
     const request = new RequestFixture("input");
     const response = new ResponseFixture(request, '{"value":"\\u79c1\\u5bc6"}');
-    // The flattened metadata cannot establish the producer's ordered Content-Type.
     response.headers = () => ({ "content-type": "application/octet-stream" });
     response.headersArray = async () => {
       response.headerReads += 1;
@@ -1038,7 +1037,6 @@ it.each([
   async ({ limit, limits }) => {
     const { collector, events } = harness(selection, undefined, "fixture", {
       ...limits,
-      // Exercise the byte boundary independently of redaction allocation.
       max_network_body_allocation_bytes: 16 * 1024 * 1024,
     });
     const admitted = "x".repeat(limit);
@@ -1105,7 +1103,6 @@ it("reserves redaction expansion before creating replacement copies", async () =
     state: "unavailable",
     reason: "body-allocation-limit",
   });
-  // Ordinary header values can still pass through the byte redactor.
   expect(redact.mock.calls.every(([value]) => value.length < 64 * 1024)).toBe(
     true,
   );

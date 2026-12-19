@@ -23,7 +23,6 @@ const cases = [
   },
 ];
 
-/** Verify compiler-produced nested maps through an actual owned Chrome and public CLI. */
 export async function verifyBrowserNestedSourceMaps(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
@@ -43,7 +42,6 @@ export async function verifyBrowserNestedSourceMaps(
       });
     }
   }
-  // Preserve every affected owner and control even when BEFORE fails.
   process.stdout.write(
     `${JSON.stringify({ nested_source_map_cases: results })}\n`,
   );
@@ -66,8 +64,6 @@ async function verifyCase(executable, entrypoint, scenario) {
   return withVerifierCleanup(async () => {
     try {
       const mapUrl = `${site.origin}/maps/app.js.map`;
-      // This independent existing decoder already composes valid nested offsets.
-      // It is a before-product admission control, not the expected browser oracle.
       const point = traceSourceMap(site.map, mapUrl, site.position);
       assert.equal(point.matches.length, 1);
       assert.equal(
@@ -147,7 +143,6 @@ async function verifyCase(executable, entrypoint, scenario) {
         const mapping = item.mappings[index];
         for (const [key, value] of Object.entries(coordinates))
           assert.deepEqual(mapping[key], value);
-        // This compiler fixture has one source declaration in one wrapped leaf.
         assert.equal(mapping.source_index, 0);
         assert.equal(mapping.declaration_index, 0);
       }

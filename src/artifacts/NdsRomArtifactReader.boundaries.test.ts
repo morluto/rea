@@ -50,6 +50,21 @@ describe("Nintendo DS ROM boundaries", () => {
     });
   });
 
+  it("reports a cartridge header cut before its 0x200-byte extent as truncated", async () => {
+    const rom = ndsRomFixture();
+    for (const size of [0x160, 0x1ff])
+      await expect(read(rom.subarray(0, size))).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nds",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: size, requiredBytes: 0x200 },
+        },
+      });
+  });
+
   it("omits an ARM9 binary that ends past the file", async () => {
     const rom = ndsRomFixture();
     rom.writeUInt32LE(0x10_0000, 0x2c);
@@ -95,7 +110,6 @@ describe("Nintendo DS ROM boundaries", () => {
     const rom = ndsRomFixture();
     rom.writeUInt32LE(0xffff_ffff, 0x44);
     const result = await read(resealNdsHeader(rom));
-    // The tree still resolves; the oversized declaration is reported.
     expect(result.entries.map((entry) => entry.path)).toContain(
       "data/data/a.bin",
     );
@@ -119,7 +133,6 @@ describe("Nintendo DS ROM boundaries", () => {
   it("refuses to walk a subdirectory ID below the directory range", async () => {
     const rom = ndsRomFixture();
     const rootSub = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);
-    // readme.txt entry (11 bytes), then the "data" entry's ID field.
     rom.writeUInt16LE(0x0002, rootSub + 11 + 1 + 4);
     const result = await read(rom);
     expect(result.coverage?.limitations).toContainEqual(
@@ -212,7 +225,6 @@ describe("Nintendo DS ROM boundaries", () => {
         ),
       ).toBe(true);
 
-      // Confirm the shared Windows destination writer accepts every fallback path.
       const winOutput = join(
         await createTestTempDirectory("rea-nds-win32-tree-"),
         "out",
@@ -237,9 +249,6 @@ describe("Nintendo DS ROM boundaries", () => {
 
   it("charges repeated FAT ranges against artifact_limits.expanded_bytes before reading members", async () => {
     const base = ndsRomFixture({ overlays: false });
-    // Append a FAT with 20 distinct file IDs all aliasing the 256-byte ARM9
-    // range (20 * 256 = 5,120 bytes, plus 256 + 128 = 384 bytes for ARM9/ARM7
-    // = 5,504 bytes total) and no FNT so every alias is listed under fat/.
     const aliasCount = 20;
     const fatOffset = base.length;
     const fat = Buffer.alloc(aliasCount * 8);

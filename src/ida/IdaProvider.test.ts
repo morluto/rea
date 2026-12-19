@@ -58,12 +58,10 @@ it.each([
       expect(snapshot.availability.diagnostics).not.toHaveProperty(
         "configuration_remediation",
       );
-      // An unset registration keeps IDA's explanation in the repair itself.
       if (!selected && snapshot.availability.status === "unavailable")
         expect(snapshot.availability.remediation).toBe(
           IDA_NOT_CONFIGURED_REMEDIATION,
         );
-      // Doctor reports the runtime's repair for a selected registration.
       if (selected && snapshot.availability.status === "unavailable") {
         const doctor = await inspectIdaRegistration(path, {
           retain: () => undefined,
@@ -169,8 +167,6 @@ it.each(["missing", "file", "directory", "omitted"] as const)(
           )?.reason,
         ).toContain("direct call edges");
       } else expect(snapshot.availability.status).toBe("available");
-      // Doctor projects the same admission, so it agrees on the outcome,
-      // reason and repair.
       const doctor = await inspectIdaRegistration(registration, {
         retain: () => undefined,
         run: (operation) => operation(),
@@ -255,8 +251,6 @@ describe("IDA provider target support", () => {
     const provider = new IdaProvider(config.value, {});
     const admitted: readonly string[] = ["x86", "x86_64", "arm", "arm64"];
     for (const architecture of BINARY_ARCHITECTURES) {
-      // Admission reads only kind, format and family, so one ELF shape
-      // covers every recognized family, including any added later.
       const support = provider.inspectTargetSupport({
         path: "/tmp/fixture.elf",
         sha256: "a".repeat(64),

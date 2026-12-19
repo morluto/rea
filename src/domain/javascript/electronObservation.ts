@@ -16,7 +16,6 @@ const approvedElectronInput = {
   cdp_endpoint: browserObservationEndpointSchema,
 };
 
-/** Input for listing local file:// page targets from an explicit Electron CDP endpoint. */
 export const listElectronTargetsInputSchema = z.strictObject({
   ...approvedElectronInput,
 });
@@ -24,7 +23,6 @@ export type ListElectronTargetsInput = z.infer<
   typeof listElectronTargetsInputSchema
 >;
 
-/** Input for passive structural inspection of one Electron file page. */
 const inspectElectronPageFacts = {
   ...approvedElectronInput,
   target_id: z.string().min(1),
@@ -52,7 +50,6 @@ const electronTargetSchema = z.object({
     ),
 });
 
-/** Complete local file target inventory from one Electron CDP endpoint. */
 export const electronTargetListSchema = z.object({
   browser: browserVersionSchema,
   targets: z.array(electronTargetSchema),
@@ -68,12 +65,10 @@ const electronScriptFrameClaimsSchema = z.object({
   script_event_frame_id: z.string().exactOptional(),
   execution_context_frame_id: z.string().exactOptional(),
 });
-/** Actual reported claims remain available when their resolved association is unknown. */
 export type ElectronScriptFrameClaims = z.infer<
   typeof electronScriptFrameClaimsSchema
 >;
 
-/** Provider-neutral passive Electron file-page structure and script inventory. */
 export const electronPageInspectionSchema = z.object({
   browser: browserVersionSchema,
   target: electronTargetSchema,
@@ -134,10 +129,8 @@ export type ElectronPageInspection = z.infer<
   typeof electronPageInspectionSchema
 >;
 
-/** Completed Electron facts retained when later request finalization fails. */
 export interface ElectronPagePartialObservation {
   readonly kind: "electron-page-observation";
   readonly inspection: ElectronPageInspection;
-  /** REA's CDP transport closed; target shutdown is never implied. */
   readonly cleanup: "transport-closed" | "incomplete";
 }

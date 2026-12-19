@@ -11,14 +11,12 @@ import {
   extractedArtifactRowSchema,
 } from "../artifactExtractionView.js";
 
-/** Identity, verification and counts of one retained extraction. */
 export const artifactExtractionSummaryViewResultSchema = producerSummarySchema(
   "extract_artifact",
   artifactExtractionSummarySchema,
 );
 const { parent_operation } = artifactExtractionSummaryViewResultSchema.shape;
 
-/** One page of written files, integrity contradictions or residual paths. */
 export const artifactExtractionPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("artifact-extraction"),

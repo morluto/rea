@@ -21,14 +21,12 @@ import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js"
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
 
-/** Whether a tool or a setting names the operation. */
 const knownOperation = (operation: string): boolean =>
   toolContractEntry(operation) !== undefined ||
   analysisSettingIds.some((id) =>
     analysisSettingDefinition(id).operations.includes(operation),
   );
 
-/** One runtime's admitted overrides and operation snapshots; never writes configuration. */
 export class AnalysisSettings {
   readonly #accepted = new AsyncLocalStorage<AnalysisSettingsSnapshot>();
   #current: AnalysisSettingsSnapshot = Object.freeze({
@@ -47,7 +45,6 @@ export class AnalysisSettings {
       ]),
     );
   }
-  /** Provider readers inherit exactly the snapshot accepted by their enclosing operation. */
   readonly read = (): AnalysisSettingsSnapshot =>
     this.#accepted.getStore() ?? this.#current;
   run<Value>(operation: () => Value): Value {
@@ -55,15 +52,12 @@ export class AnalysisSettings {
       runWithAnalysisOperationSnapshot(this.#current, operation),
     );
   }
-  /** Describe the settings an optional tool, operation or provider selects; refuse an operation no tool or setting names. */
   inspect(input: z.infer<typeof inspectAnalysisSettingsInputSchema> = {}) {
     if (input.operation !== undefined && !knownOperation(input.operation))
       return err(
         new AnalysisInputError(
           "inspect_analysis_settings",
           {
-            // The field is a free string in the schema; refuse names that are
-            // neither an advertised tool nor an operation a setting applies to.
             conformsToInputContract: true,
             userMessage: `Unknown operation ${JSON.stringify(input.operation)}.`,
             remediationAction:
@@ -119,7 +113,6 @@ export class AnalysisSettings {
         new AnalysisInputError(
           "update_analysis_settings",
           {
-            // The revision is well formed; the settings changed since it was read.
             conformsToInputContract: true,
             userMessage: `Settings revision conflict: expected ${input.data.expected_revision}, current ${this.#current.revision}.`,
             remediationAction: `Call inspect_analysis_settings to review the current settings, then retry with expected_revision ${this.#current.revision}.`,

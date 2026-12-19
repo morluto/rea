@@ -38,7 +38,7 @@ import {
 import type { CliResultControls } from "./cliResultControls.js";
 import { formatCliCallToAction, type CallToAction } from "./outputEnvelope.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
-import type { OutputFilterPath } from "./outputFilter.js";
+import { resolveOutputFilter, type OutputFilterPath } from "./outputFilter.js";
 import { writeCliJsonLines } from "./jsonLinesOutput.js";
 import {
   ToonOutputCleanupFailure,
@@ -56,25 +56,16 @@ import {
 } from "./jsonOutput.js";
 export { toonOutputCancellationStatus as cliOutputCancellationStatus } from "./toonOutput.js";
 
-/** Result metadata supplied by the command that actually ran. */
 export interface CliResultOutputMetadata {
   readonly command: string;
   readonly duration: string;
-  /** Terminal update notice; selected views and owned envelopes omit it. */
   readonly cta?: CallToAction | undefined;
   readonly renderOutput?: boolean;
-  /** The producer owns a failure document whose complete facts must survive filtering. */
   readonly failure?: boolean;
-  /**
-   * Flags of the per-call controls the result records, by contract field,
-   * collected only when a full-output envelope will show them.
-   */
   readonly cliControls?: CliResultControls | undefined;
-  /** Collects `cliControls` on demand. */
   readonly collectCliControls?: () => CliResultControls | undefined;
 }
 
-/** The full-output envelope's metadata: the CLI's presentation, not the result. */
 const resultMeta = (metadata: CliResultOutputMetadata) => ({
   command: metadata.command,
   duration: metadata.duration,
@@ -84,7 +75,6 @@ const resultMeta = (metadata: CliResultOutputMetadata) => ({
     : { cli_controls: { ...metadata.cliControls } }),
 });
 
-/** CLI-only issue tracker URL appended to human-TTY refusal hints. */
 const CLI_ISSUE_REPORT_URL = "https://github.com/morluto/rea/issues";
 
 const ISSUE_HINT_ERROR_CODES: ReadonlySet<AnalysisErrorProjection["code"]> =
@@ -97,11 +87,6 @@ const shouldAppendIssueReportHint = (
   projection.details?.reason === "file_format_rejected" ||
   projection.details?.constraint === "file_format_rejected";
 
-/**
- * Interactive terminal presentation gate for command-execution failures:
- * activates only when stdout is a TTY and no explicit format, full-output,
- * token, or filter control was requested.
- */
 const isHumanTerminalFailurePresentation = (
   options: ParsedCliOutputArguments,
   destination: Writable,
@@ -113,11 +98,6 @@ const isHumanTerminalFailurePresentation = (
   !options.tokenWindow &&
   options.filterOutput === undefined;
 
-/**
- * Render an `AnalysisErrorProjection` as concise plain text for a human
- * reading an interactive terminal. Never used for piped output, explicit
- * machine formats, or MCP responses.
- */
 const renderHumanAnalysisError = (
   projection: AnalysisErrorProjection,
 ): string => {
@@ -132,12 +112,6 @@ const renderHumanAnalysisError = (
   return `${lines.join("\n")}\n`;
 };
 
-/**
- * Concise human-TTY rendering prints only code, message, and remediation.
- * Bypass it whenever the failure carries preserved local evidence, inline
- * observations, published bundle receipts/errors, or incomplete-cleanup
- * resource records that would otherwise be dropped before exit.
- */
 const hasPreservedFailureEvidence = (
   projection: AnalysisErrorProjection,
 ): boolean => {
@@ -149,7 +123,6 @@ const hasPreservedFailureEvidence = (
     details.completed_observation !== undefined ||
     details.argument_observations !== undefined ||
     details.captured_output !== undefined ||
-    // A bounded failure names the retained record that pages its whole.
     details[FAILURE_DELIVERY] !== undefined ||
     details.cleanup === "incomplete"
   )
@@ -186,22 +159,17 @@ const resolveHumanFailureProjection = (
   return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
-/** Optional executable-owned result surface for one CLI invocation. */
 export interface CliResultOutput {
   readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
   readonly error: AnalysisErrorProjection | undefined;
-  /** Start another completed invocation on a reusable command registry. */
   begin(options: ParsedCliOutputArguments): void;
-  /** Wait for all queued destination writes before its process owner exits. */
   finish(): Promise<void>;
   write(value: unknown, metadata: CliResultOutputMetadata): Promise<boolean>;
-  /** Recover only before any stdout has been written. */
   recoverFormattingFailure(cause: unknown): Promise<boolean>;
 }
 
-/** Own result presentation, streaming writes and formatting recovery. */
 export const createCliResultOutput = (
   initialOptions: ParsedCliOutputArguments,
   destination: Writable,
@@ -257,8 +225,6 @@ export const createCliResultOutput = (
         }
       : failure;
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
-    // A rejected command never reaches write(). Destination failures retain
-    // handled ownership. Only a completed, unwritten result can be replaced.
     const formattingCause =
       cause instanceof ToonOutputCleanupFailure
         ? cause.outputFailure?.cause
@@ -337,8 +303,6 @@ export const createCliResultOutput = (
         : refusal,
     );
     const document = presentationFailureDocument(error, completed.metadata);
-    // Recovery must remain actionable even when a token window/count was
-    // requested. Do not apply those controls to this small typed failure.
     const recoveryFormat =
       format === "csv" || format === "tsv" ? "json" : format;
     const text = formatCliOutput(
@@ -354,26 +318,24 @@ export const createCliResultOutput = (
     completed = undefined;
     const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
     const { value } = outcome;
-    // Only the full-output envelope shows the result's control flags, so the
-    // result is read for them only then.
     const cliControls = options.fullOutput
       ? metadata.collectCliControls?.()
       : undefined;
     const selectedMetadata =
       cliControls === undefined ? metadata : { ...metadata, cliControls };
-    const filterPaths = options.filterPaths?.ok
-      ? options.filterPaths.value
+    const filterSelections = options.filterSelections?.ok
+      ? options.filterSelections.value
       : undefined;
     const operationFailure = metadata.failure
       ? value
-      : format === "jsonl" || options.fullOutput || filterPaths !== undefined
+      : format === "jsonl" ||
+          options.fullOutput ||
+          filterSelections !== undefined
         ? outcome.failurePayload
         : undefined;
-    // These presentations own complete documents. A terminal notice must not
-    // become part of their selected view, retained envelope or token count.
     const ownsDocument =
       operationFailure !== undefined ||
-      (filterPaths !== undefined && filterPaths.length > 0) ||
+      (filterSelections !== undefined && filterSelections.length > 0) ||
       (options.tokenWindow && !options.tokenCount) ||
       (options.fullOutput &&
         (options.tokenCount || selectedMetadata.cliControls !== undefined));
@@ -473,15 +435,9 @@ export const createCliResultOutput = (
         writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
       );
     }
-    const filterPaths = options.filterPaths?.ok
-      ? options.filterPaths.value
+    const filterPaths = options.filterSelections?.ok
+      ? resolveOutputFilter(value, options.filterSelections.value)
       : undefined;
-    // A completed report with a failed verdict, such as an unhealthy doctor
-    // report, is still the command's result: --filter-output selects from it.
-    // The selection then stands in for the report in the full-output envelope.
-    // Whether the outcome failed is decided before selection, so a selection
-    // that omits the health signal, or selects nothing, never turns it into a
-    // success. JSONL frames every classified failure whole.
     const reportSelection =
       reportedFailure !== undefined &&
       filterPaths !== undefined &&
@@ -491,7 +447,6 @@ export const createCliResultOutput = (
       failure?.kind === "completedReport"
         ? applyCliOutputFilter(value, filterPaths)
         : undefined;
-    // An invalid selection is reported as a filter error below instead.
     const failureReported =
       reportedFailure !== undefined && reportSelection?.ok !== false;
     const operationFailure =
@@ -508,8 +463,6 @@ export const createCliResultOutput = (
       !ownsFilteredOutput
     )
       return false;
-    // Suppressed human presentation must never erase
-    // the typed failure that this boundary already owns.
     if (
       !failureReported &&
       metadata.renderOutput === false &&
@@ -647,8 +600,6 @@ export const createCliResultOutput = (
     )
       return refuseUnrepresentableText();
     if (format === "toon") {
-      // Scalar strings can be counted or sliced directly. Structured TOON
-      // documents must be representable before the encoder can produce text.
       const usesRawString =
         typeof selected === "string" &&
         !failureReported &&
@@ -696,7 +647,6 @@ export const createCliResultOutput = (
           options.tokenOffset,
         )
       : undefined;
-    // Bare output keeps null and falls back to an empty object for omitted values.
     const document = options.fullOutput
       ? envelopeFailed
         ? errorDocument
@@ -744,16 +694,11 @@ export const createCliResultOutput = (
       );
     }
     if (ownsSuccessfulTokenWindow) {
-      // Ordinary Markdown windows share rendering/counting's document, including
-      // its missing-selection fallback. Full output windows budget the data
-      // separately from their envelope and retain that policy.
       const formatted = formatCliOutput(
         format === "md" && !options.fullOutput ? document : filtered,
         format,
       );
       const window = formatTokenWindow(formatted, options);
-      // Keep the established empty human/agent presentation. Nonempty text
-      // already belongs to this formatter, even when the whole result fits.
       if (!window.truncated && !options.fullOutput && formatted === "")
         return false;
 
@@ -791,7 +736,6 @@ export const createCliResultOutput = (
       );
       return true;
     }
-    // Once writing starts, a failed destination must not receive another document.
     const formattedText =
       format === "json" ? undefined : formatCliOutput(document, format);
     if (
@@ -933,7 +877,6 @@ const delimitedMetadata = (
   };
 };
 
-/** Apply the parsed output path grammar while merging sibling array selections. */
 type FilterProjection = Result<unknown, string>;
 
 const applyCliOutputFilter = (
@@ -948,8 +891,6 @@ const applyCliOutputFilter = (
         paths.flatMap((path) => {
           const first = path[0];
           if (first === undefined || !("key" in first)) return [path];
-          // Root keys retain implicit per-record traversal, including
-          // numeric keys. Only nested array keys address array positions.
           return expandImplicitArrayPath(value, path);
         }),
       );
@@ -984,7 +925,6 @@ const applyCliOutputFilter = (
   return projectObjectPaths(value, paths);
 };
 
-/** Preserve implicit traversal through every root-array layer before merging slices. */
 const expandImplicitArrayPath = (
   value: unknown,
   path: OutputFilterPath,
@@ -1006,7 +946,6 @@ const expandImplicitArrayPath = (
     : [];
 };
 
-/** Build a fresh object projection; a path ending at a key selects its subtree. */
 const projectObjectPaths = (
   value: unknown,
   paths: readonly OutputFilterPath[],
@@ -1035,7 +974,6 @@ const projectObjectPaths = (
   return ok(Object.fromEntries(result));
 };
 
-/** Keep key-only array projections compatible; mixed projections use source indices. */
 const projectChildPaths = (
   value: unknown,
   paths: readonly OutputFilterPath[],
@@ -1047,7 +985,6 @@ const projectChildPaths = (
     : projectObjectPaths(value, paths);
 };
 
-/** Union sliced rows and explicit array indices, then emit them in source order. */
 const projectArraySlices = (
   source: readonly unknown[],
   paths: readonly OutputFilterPath[],
@@ -1060,8 +997,6 @@ const projectArraySlices = (
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
     if ("key" in segment) {
-      // Canonical own array indices share the same identity as slice positions.
-      // Missing properties contribute nothing, as in key-only projections.
       if (!Object.hasOwn(source, segment.key)) continue;
       const index = Number(segment.key);
       if (
@@ -1085,9 +1020,25 @@ const projectArraySlices = (
     }
     const start = normalizeSliceIndex(segment.start, source.length);
     const end = normalizeSliceIndex(segment.end, source.length);
-    // A single slice is already in source order with one shared projection.
     if (paths.length === 1) {
       slice = { start, end, siblings: [tail] };
+      break;
+    }
+    if (
+      path === paths[0] &&
+      paths.every(
+        ([head]) =>
+          head !== undefined &&
+          "start" in head &&
+          head.start === segment.start &&
+          head.end === segment.end,
+      )
+    ) {
+      slice = {
+        start,
+        end,
+        siblings: paths.map((sibling) => sibling.slice(1)),
+      };
       break;
     }
     for (let index = start; index < end; index += 1)
@@ -1106,7 +1057,6 @@ const projectArraySlices = (
     }
     const projection = projectChildPaths(item, siblings);
     if (!projection.ok) return projection;
-    // Slices have historically retained selected scalar rows as empty objects.
     result.push(projection.value ?? {});
   }
   return ok(result);
@@ -1119,11 +1069,6 @@ const normalizeSliceIndex = (index: number, length: number): number => {
     : Math.min(integer, length);
 };
 
-/**
- * The streaming JSON writer requires JSON values in arrays. Copy only array
- * branches that need normalization so a parent selection never mutates its
- * source value.
- */
 const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
   let result: unknown[] | undefined;
   for (let index = 0; index < source.length; index += 1) {

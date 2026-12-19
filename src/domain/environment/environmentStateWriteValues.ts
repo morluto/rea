@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
+import { isWordCharacter } from "../wordCharacter.js";
 import type { JsonValue } from "../jsonValue.js";
 import { readRecordedDateTime } from "../offsetDateTime.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -11,23 +12,19 @@ export type ClockFormat =
       readonly separator: "T" | " ";
       readonly fraction: number;
       readonly zone: string;
-      /** Fraction digits end at the last non-zero one, and the point goes with them, as Go spells nanoseconds; `fraction` is the most shown. */
       readonly trimmed?: true;
     }
   | { readonly kind: "epoch"; readonly unit: "s" | "ms" };
 
 export interface ClockReading {
   readonly ms: number;
-  /** Nanoseconds after the floored millisecond, so distinct recorded instants stay distinct. */
   readonly subMillisecond: number;
   readonly format: ClockFormat;
-  /** The fraction ends in a zero, which a trimmed spelling never shows, so its width is fixed. */
   readonly fixedWidth: boolean;
 }
 
 const MINUTE_MS = 60_000;
 
-/** Minutes east of UTC that a zone suffix names; none and `Z` are UTC. */
 const zoneMinutes = (zone: string): number | undefined => {
   if (zone === "" || zone === "Z") return 0;
   if (!/^[+-]\d{2}:?\d{2}$/u.test(zone)) return undefined;
@@ -43,7 +40,6 @@ const zoneMinutes = (zone: string): number | undefined => {
 export const isClockZone = (zone: string): boolean =>
   zoneMinutes(zone) !== undefined;
 
-/** Minutes east of UTC a stored format's zone names. */
 export const zoneMinutesForFormat = (zone: string): number => {
   const minutes = zoneMinutes(zone);
   if (minutes === undefined)
@@ -71,7 +67,6 @@ const readIsoClock = (value: string): ClockReading | undefined => {
       fraction: spelling.fractionDigits,
       zone: spelling.zone,
     },
-    // The instant's fraction drops trailing zeros, so a longer spelling ended in one.
     fixedWidth: spelling.fractionDigits > instant.fraction.length,
   };
 };
@@ -108,7 +103,6 @@ const isoText = (
   return `${pad(year, 4)}-${pad(at.getUTCMonth() + 1, 2)}-${pad(at.getUTCDate(), 2)}${separator}${pad(at.getUTCHours(), 2)}:${pad(at.getUTCMinutes(), 2)}:${pad(at.getUTCSeconds(), 2)}${digits === "" ? "" : `.${digits}`}${zone}`;
 };
 
-/** An instant in a recorded format; undefined outside its four-digit ISO year range. Fraction digits past milliseconds are `subMillisecond`'s, else zeros. */
 export const formatClock = (
   ms: number,
   format: ClockFormat,
@@ -130,11 +124,6 @@ export const formatClock = (
   );
 };
 
-/**
- * A clock value spelled in another ISO format: its wall clock in the format's zone, under the format's separator, with
- * the value's own fraction digits padded to the format's width, so no digit is lost; an epoch format is computed from
- * the instant.
- */
 export const respellClock = (
   value: JsonValue,
   format: ClockFormat,
@@ -142,7 +131,6 @@ export const respellClock = (
   const clock = readClock(value);
   if (clock === undefined) return value;
   if (format.kind === "epoch") return formatClock(clock.ms, format) ?? value;
-  // An epoch value's fraction is its milliseconds, without trailing zeros.
   const sourceFraction =
     clock.format.kind === "iso"
       ? clock.format.fraction
@@ -161,10 +149,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 export const isUuid = (value: JsonValue | undefined): value is string =>
   typeof value === "string" && UUID.test(value);
 
-/** Digits a generated integer shows at least, as a time-based id does; counts and codes are shorter. */
 const GENERATED_INTEGER_DIGITS = 10;
 
-/** A large integer's digits, from a safe JSON number or a string of digits without a leading zero. */
 export const generatedIntegerDigits = (
   value: JsonValue | undefined,
 ): string | undefined => {
@@ -181,7 +167,6 @@ export const generatedIntegerDigits = (
     : undefined;
 };
 
-/** A sent array of strings as an application stores it sorted: in code-point order, when that differs from the sent order and shows two distinct strings. */
 export const sortedStrings = (
   sent: JsonValue | undefined,
 ): string[] | undefined => {
@@ -197,13 +182,11 @@ export const sortedStrings = (
     : undefined;
 };
 
-/** The value an echo rule stores for a sent value: as sent, or its strings sorted. */
 export const echoed = (
   rule: { readonly sorted?: true },
   sent: JsonValue,
 ): JsonValue => (rule.sorted === true ? (sortedStrings(sent) ?? sent) : sent);
 
-/** Whether a generated integer retains the exemplar's digit count and JSON kind. */
 export const likeGeneratedInteger = (
   value: JsonValue | undefined,
   exemplar: JsonValue | undefined,
@@ -216,7 +199,6 @@ export const likeGeneratedInteger = (
   );
 };
 
-/** An integer value as a number, from a JSON number or a string of digits. */
 export const integerOf = (value: JsonValue | undefined): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value)
     ? value
@@ -224,25 +206,18 @@ export const integerOf = (value: JsonValue | undefined): number | undefined =>
       ? Number(value)
       : undefined;
 
-/**
- * The next value of a sequence. With nothing taken yet, that is the next held integer, or 1 when
- * the scope holds none. Otherwise it is one past the later of that and the last value taken.
- * A missing side leaves a negative value negative.
- */
 export const nextSequence = (
   held: number | undefined,
   taken: number | undefined,
 ): number =>
   taken === undefined ? (held ?? 1) : Math.max(held ?? taken + 1, taken + 1);
 
-/** The next held integer of a sequence that never goes below its `start`. */
 export const startedSequence = (
   held: number | undefined,
   start: number | undefined,
 ): number | undefined =>
   start === undefined ? held : Math.max(held ?? start, start);
 
-/** An integer spelled as the recorded value spells integers: a number, or a string of digits. */
 export const spelledLike = (exemplar: JsonValue, value: number): JsonValue =>
   maskedCount(exemplar) !== undefined
     ? fillMask(exemplar as string, value)
@@ -252,7 +227,6 @@ export const spelledLike = (exemplar: JsonValue, value: number): JsonValue =>
 
 const MASKED_DIGITS = /^\d{2,}(?:-\d{2,})+$/u;
 
-/** The count `-`-separated digit groups of one width spell, such as an asset number `000-005`; dates, versions and addresses are not counts. */
 const maskedCount = (value: JsonValue | undefined): number | undefined => {
   if (typeof value !== "string" || !MASKED_DIGITS.test(value)) return undefined;
   const groups = value.split("-");
@@ -262,7 +236,6 @@ const maskedCount = (value: JsonValue | undefined): number | undefined => {
   return digits.length <= 15 ? Number(digits) : undefined;
 };
 
-/** A count that outgrew the exemplar's mask, read only when it is spelled as serving spells it, so dates never match. */
 const outgrownMask = (
   value: JsonValue | undefined,
   exemplar: JsonValue | undefined,
@@ -275,14 +248,12 @@ const outgrownMask = (
   return fillMask(exemplar as string, count) === value ? count : undefined;
 };
 
-/** A sequence's number: an integer, digit groups that count, or with the sequence's exemplar a count that outgrew its mask. */
 export const sequenceNumber = (
   value: JsonValue | undefined,
   exemplar?: JsonValue,
 ): number | undefined =>
   integerOf(value) ?? maskedCount(value) ?? outgrownMask(value, exemplar);
 
-/** A number written into a mask's digit positions, zero-padded; digits that outgrow the mask lead it. */
 const fillMask = (mask: string, value: number): string => {
   const padded = String(value).padStart(mask.replace(/\D/gu, "").length, "0");
   let next = padded.length - 1;
@@ -297,8 +268,6 @@ const fillMask = (mask: string, value: number): string => {
   return padded.slice(0, next + 1) + out;
 };
 
-/** Lower case, with every run of other characters joined by one `-` and none at either end. */
-/** How a slug spells `&`: dropped when absent, as Django does, or as the word, as Go's gosimple/slug and JavaScript's slugify do. */
 export type Ampersand = "and";
 
 export const slugOf = (text: string, ampersand?: Ampersand): string =>
@@ -309,16 +278,12 @@ export const slugOf = (text: string, ampersand?: Ampersand): string =>
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-+|-+$/gu, "");
 
-/** A text's slugs, each with the spelling that gives it: also with `&` as the word when the text holds one. */
 export const slugSpellings = (
   text: string,
 ): readonly { readonly slug: string; readonly ampersand?: Ampersand }[] =>
   text.includes("&")
     ? [{ slug: slugOf(text) }, { slug: slugOf(text, "and"), ampersand: "and" }]
     : [{ slug: slugOf(text) }];
-
-const isAlphanumeric = (character: string | undefined): boolean =>
-  character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
 /** Source offsets stay UTF-16, while delimiter classification reads complete code points. */
 const previousCharacter = (text: string, at: number): string | undefined => {
@@ -332,15 +297,12 @@ const nextCharacter = (text: string, at: number): string | undefined => {
   return point === undefined ? undefined : String.fromCodePoint(point);
 };
 
-/** Whether the character before UTF-16 offset `at` is a letter or digit, joining text that starts there to its left. */
 export const joinsBefore = (text: string, at: number): boolean =>
-  isAlphanumeric(previousCharacter(text, at));
+  isWordCharacter(previousCharacter(text, at));
 
-/** Whether the character at UTF-16 offset `at` is a letter or digit, joining text that ends there to its right. */
 export const joinsAfter = (text: string, at: number): boolean =>
-  isAlphanumeric(nextCharacter(text, at));
+  isWordCharacter(nextCharacter(text, at));
 
-/** Start offsets of `token` in `text` where neither neighbour is a letter or digit. */
 export const delimitedOffsets = (text: string, token: string): number[] => {
   const offsets: number[] = [];
   if (token.length === 0) return offsets;
@@ -349,13 +311,11 @@ export const delimitedOffsets = (text: string, token: string): number[] => {
     const delimited =
       !joinsBefore(text, at) && !joinsAfter(text, at + token.length);
     if (delimited) offsets.push(at);
-    // A rejected match may overlap a delimited one, so the search moves on by one character.
     at = text.indexOf(token, at + (delimited ? token.length : 1));
   }
   return offsets;
 };
 
-/** `text` with every delimited occurrence of `token` replaced. */
 export const replaceDelimited = (
   text: string,
   token: string,
@@ -370,7 +330,6 @@ export const replaceDelimited = (
   return result + text.slice(from);
 };
 
-/** Whether any scalar in a JSON value passes the test. */
 export const someJsonScalar = (
   value: JsonValue | undefined,
   test: (scalar: string | number | boolean | null) => boolean,
@@ -378,7 +337,6 @@ export const someJsonScalar = (
   const pending: JsonValue[] = value === undefined ? [] : [value];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (typeof next === "object" && next !== null) {
-      // Push each child separately so wide arrays do not exceed the argument limit.
       for (const child of Array.isArray(next) ? next : Object.values(next))
         pending.push(child);
     } else if (test(next)) return true;
@@ -386,7 +344,6 @@ export const someJsonScalar = (
   return false;
 };
 
-/** Whether any string inside a value holds `token` delimited. */
 export const containsDelimited = (value: JsonValue, token: string): boolean =>
   someJsonScalar(
     value,
@@ -394,14 +351,12 @@ export const containsDelimited = (value: JsonValue, token: string): boolean =>
       typeof scalar === "string" && delimitedOffsets(scalar, token).length > 0,
   );
 
-/** Whether any number inside a value spells `digits`. */
 export const containsNumber = (value: JsonValue, digits: string): boolean =>
   someJsonScalar(
     value,
     (scalar) => typeof scalar === "number" && String(scalar) === digits,
   );
 
-/** SHA-256 bytes of a seed, extended by counter blocks to the requested length. */
 const seededBytes = (seed: string, length: number): Uint8Array => {
   const bytes = new Uint8Array(length);
   for (let block = 0; block * 32 < length; block += 1) {
@@ -416,7 +371,6 @@ const seededBytes = (seed: string, length: number): Uint8Array => {
   return bytes;
 };
 
-/** A version 4 UUID derived from a seed, in the recorded value's letter case. */
 export const seededUuid = (seed: string, exemplar: string): string => {
   const bytes = seededBytes(seed, 16);
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
@@ -432,7 +386,6 @@ const DIGITS = "0123456789";
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
 const UPPER = LOWER.toUpperCase();
 
-/** The characters a token of this spelling draws from: hexadecimal, or the digit and letter cases it uses. */
 const tokenAlphabet = (exemplar: string): string => {
   if (/^[0-9a-f]+$/u.test(exemplar) && /[0-9]/u.test(exemplar))
     return `${DIGITS}abcdef`;
@@ -445,7 +398,6 @@ const tokenAlphabet = (exemplar: string): string => {
   return alphabet === "" ? LOWER : alphabet;
 };
 
-/** A seeded value spelled like the recorded one: a UUID for a UUID or when asked for one, else a token. */
 export const seededLike = (
   seed: string,
   exemplar: JsonValue,
@@ -455,11 +407,9 @@ export const seededLike = (
     ? seededUuid(seed, String(exemplar))
     : seededToken(seed, String(exemplar));
 
-/** A seeded integer with as many digits as the recorded one and none leading zero, as a number when it is one and stays safe. */
 export const seededInteger = (seed: string, exemplar: JsonValue): JsonValue => {
   const length = String(exemplar).length;
   const bytes = seededBytes(seed, length);
-  // A number keeps under the largest safe integer, which a sixteen-digit one starting with 9 can pass.
   const leading = typeof exemplar === "number" && length >= 16 ? 8 : 9;
   const digits = [...bytes]
     .map((byte, index) =>
@@ -469,7 +419,6 @@ export const seededInteger = (seed: string, exemplar: JsonValue): JsonValue => {
   return typeof exemplar === "number" ? Number(digits) : digits;
 };
 
-/** A token as long as the recorded one, from its alphabet, keeping its other characters in place. */
 export const seededToken = (seed: string, exemplar: string): string => {
   const alphabet = tokenAlphabet(exemplar);
   const bytes = seededBytes(seed, exemplar.length);

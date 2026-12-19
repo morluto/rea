@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 
 import { isPathWithinRoot } from "../../domain/localPath.js";
+import { withinRoots } from "../../domain/desktop/appExportUnowned.js";
 import {
   consentFileSchema,
   MAX_WITHHELD_BYTES,
@@ -39,19 +40,15 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 const OPERATION = "export_desktop_application";
-/** Largest retained file read back, as the export reads seeds. */
 const SEED_MAX_BYTES = 1024 * 1024 * 1024;
-/** An empty file's digest: an empty withheld file holds nothing another can copy. */
 const EMPTY_SHA256 = createHash("sha256").digest("hex");
 
-/** What the export asks of withheld state: which files, whether to seed them with the person's consent, and that consent's file. */
 export interface WithheldRequest {
   readonly withhold?: WithholdSelection | undefined;
   readonly seedWithheld?: boolean | undefined;
   readonly consent?: string | undefined;
 }
 
-/** The seeds the bundle ships, the files withheld from them as settings, those seeded with consent instead, and the consent file it ships. */
 export interface WithheldPlan {
   readonly seeds: ReadonlyMap<string, SeedVersion>;
   readonly textSeeds: readonly string[];
@@ -60,7 +57,6 @@ export interface WithheldPlan {
   readonly consent: string | undefined;
 }
 
-/** Read a consent record from one checked descriptor; undefined when omitted. */
 const readConsent = async (path: string | undefined) => {
   if (path === undefined) return undefined;
   let bytes: Buffer;
@@ -87,7 +83,6 @@ const readConsent = async (path: string | undefined) => {
   return consent.data;
 };
 
-/** Refuse a seed file whose bytes equal a withheld file's, as a backup or a copy under another name, naming both and never the bytes. */
 const refuseWithheldCopies = (
   seeds: ReadonlyMap<string, SeedVersion>,
   left: ReadonlySet<string>,
@@ -114,13 +109,6 @@ const refuseWithheldCopies = (
     );
 };
 
-/**
- * Decide what the seed withholds: files changed in the sign-in window and
- * those named, under the owned paths, each becoming a secret setting the
- * deploy takes from the environment, unless the person consented to seed
- * them. Refused for a window it cannot place, a seeded file too large for a
- * setting, or seeding them with no seed_sign_in consent.
- */
 export const planWithheld = async (
   request: WithheldRequest,
   capture: DesktopApplicationCapture,
@@ -160,9 +148,10 @@ export const planWithheld = async (
       "Name each file, or the folder holding it, as the draft's files list them.",
     );
   const consent = await readConsent(request.consent);
-  const seeded = seedFiles
-    .filter((file) => isWithinAny(file, files.value))
-    .sort();
+  const seeded =
+    files.value.length === 0
+      ? []
+      : seedFiles.filter(withinRoots(files.value)).sort();
   const shipped =
     consent === undefined ? undefined : `${JSON.stringify(consent, null, 2)}\n`;
   if (request.seedWithheld === true) {
@@ -185,7 +174,6 @@ export const planWithheld = async (
   };
 };
 
-/** The app's dconf keys a version holds, as `<group>/<key>`, each with its value. */
 const dconfKeys = (
   version: DesktopStatePath["versions"][number] | undefined,
 ): ReadonlyMap<string, string> => {
@@ -205,7 +193,6 @@ const dconfKeys = (
   );
 };
 
-/** Refuse the app's dconf keys that the sign-in window changed and the seed holds other than before it, unless seeded with consent: the class ships dconf keys and cannot withhold them as it does files. */
 export const refuseSignInDconf = (
   request: WithheldRequest,
   state: DesktopApplicationState,
@@ -236,7 +223,6 @@ export const refuseSignInDconf = (
     );
 };
 
-/** Each withheld file's bytes at the seed, refused when one is too large for a setting. */
 const readWithheld = async (
   content: RetainedContent,
   withheld: readonly WithheldFile[],
@@ -265,7 +251,6 @@ const readWithheld = async (
   return bytes;
 };
 
-/** Write the withheld files, by home path, into a new or empty folder outside the bundle; a failed release of a written copy is returned. */
 const writeWithheldCopy = (
   directory: DesktopOutputPlan,
   files: ReadonlyMap<string, Buffer>,
@@ -289,7 +274,6 @@ const writeWithheldCopy = (
     signal,
   );
 
-/** Refuse a copy folder that is the bundle's, inside it or holding it, also through a link, before either is written. */
 const refuseCopyInBundle = (
   copy: DesktopOutputPlan,
   bundle: DesktopOutputPlan,
@@ -305,7 +289,6 @@ const refuseCopyInBundle = (
     );
 };
 
-/** The withheld files read before the bundle is written, so one too large refuses the export first, whether or not a copy is asked for, and a write of them into the request's copy folder after; nothing without one. */
 export const withheldCopy = async (
   request: {
     readonly capture: string;

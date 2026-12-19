@@ -1,10 +1,5 @@
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 
-/**
- * Caller-facing rejection for one decompile-directory argument. With a next
- * step, the argument conforms to the input contract and the refusal is about
- * the selected directory's state, so it names its own recovery.
- */
 export const decompileInputError = (
   path: string,
   message: string,

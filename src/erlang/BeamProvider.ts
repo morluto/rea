@@ -23,7 +23,6 @@ import { parseErlangBeamFromHandle } from "./BeamParser.js";
 
 const OPERATION = "inspect_erlang_beam";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class BeamProvider implements BeamPort {
   readonly identity = ERLANG_BEAM_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -72,7 +71,6 @@ export class BeamProvider implements BeamPort {
   }
 }
 
-/** The per-call count budgets the parser names in its limit. */
 const BEAM_COUNT_BUDGETS = [
   "max_chunks",
   "max_atoms",

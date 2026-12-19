@@ -20,7 +20,6 @@ const sourceRangeSchema = z.strictObject({
   bytes: z.int().nonnegative(),
 });
 
-/** Defaults applied at the owning reader; omitted request fields stay omitted in Evidence. */
 export const GO_ANALYSIS_BUDGET_DEFAULTS = {
   max_input_bytes: 2 * 1024 * 1024 * 1024,
   max_report_bytes: 8 * 1024 * 1024,
@@ -33,7 +32,6 @@ export const GO_ANALYSIS_BUDGET_DEFAULTS = {
   max_string_candidates: 100_000,
 } as const;
 
-/** Actual single-buffer/string representability; work and row counts remain safe integers. */
 export const GO_ANALYSIS_BUDGET_MAXIMA = {
   max_input_bytes: bufferConstants.MAX_LENGTH,
   max_report_bytes: bufferConstants.MAX_STRING_LENGTH,
@@ -134,7 +132,6 @@ export const GO_STRING_BUDGET_KEYS = [
 ] as const;
 export type GoStringBudgetKey = (typeof GO_STRING_BUDGET_KEYS)[number];
 
-/** One distinct printable UTF-8 literal inferred from static (ptr, len) headers. */
 export const goStringLiteralSchema = z.strictObject({
   value: z.string().min(1),
   location: z.strictObject({
@@ -145,7 +142,6 @@ export const goStringLiteralSchema = z.strictObject({
   reference_count: z.int().positive(),
 });
 
-/** Bounded static (ptr, len) string-header inventory, separate from observed build_info. */
 export const goStringLiteralsSchema = z.strictObject({
   evidence_kind: z.literal("inferred"),
   items: z.array(goStringLiteralSchema),
@@ -162,12 +158,10 @@ const moduleIdentitySchema = z.strictObject({
   sum: z.string().nullable(),
 });
 
-/** Module identities retain development versions, local replacements and missing sums verbatim. */
 export const goModuleSchema = moduleIdentitySchema.extend({
   replacement: moduleIdentitySchema.nullable(),
 });
 
-/** Parsed records alongside unrecognized text lines and exact non-UTF-8 line bytes. */
 export const goModuleMetadataSchema = z.strictObject({
   path: z.string().nullable(),
   main: goModuleSchema.nullable(),
@@ -178,7 +172,6 @@ export const goModuleMetadataSchema = z.strictObject({
   complete: z.boolean(),
 });
 
-/** One exact local artifact, independent of any active disassembler target. */
 export const inspectGoBinaryInputSchema = z
   .strictObject({
     path: absoluteLocalPathStringSchema.describe(
@@ -214,7 +207,6 @@ export const inspectGoBinaryInputSchema = z
     }
   });
 
-/** Compiler-written build information and its original file-backed source ranges. */
 export const goBuildInfoSchema = z.strictObject({
   header_offset: z.int().nonnegative(),
   encoding: z.enum(["inline", "pointer"]),
@@ -227,12 +219,10 @@ export const goBuildInfoSchema = z.strictObject({
   module: goModuleMetadataSchema,
 });
 
-/** Complete bounded build-metadata observation; absence does not identify a binary as non-Go. */
 export const goBinarySchema = z
   .strictObject({
     artifact: z.strictObject({
       path: localPathStringSchema,
-      /** Source-host basename, retained for projection on other hosts. Older Evidence may omit it. */
       file_name: localPathStringSchema.exactOptional(),
       sha256: digestSchema,
       bytes: z.int().nonnegative(),
@@ -241,7 +231,6 @@ export const goBinarySchema = z
     architecture: z.string(),
     bits: z.union([z.literal(32), z.literal(64)]),
     byte_order: z.enum(["little", "big"]),
-    /** The universal slice that was read; source ranges stay file offsets inside it. */
     selected_slice: machoTargetSelectionSchema.exactOptional(),
     build_info: goBuildInfoSchema.nullable(),
     string_literals: goStringLiteralsSchema.exactOptional(),

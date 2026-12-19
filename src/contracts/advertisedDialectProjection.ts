@@ -9,21 +9,10 @@ import {
 import { projectPortablePattern } from "./portablePattern.js";
 import { isStringList, mergeAllOf } from "./advertisedAllOf.js";
 
-// The one projection from a self-contained (reference-free) input schema into
-// the portable advertised dialect declared in `advertisedDialect.ts`. Every
-// rewrite is exact or widening: a canonical-valid input always satisfies the
-// projection, and the server still validates the canonical contract. A
-// constraint the dialect cannot express leaves the schema; when an agent needs
-// it to build a valid call, a sentence joins the tool description instead.
-// Codex strips every description inside a schema above 5,000 bytes and Zed
-// drops the root description, so that guidance never lives in the schema.
-
 type Schema = Record<string, unknown>;
 
-/** A schema in the portable dialect, plus guidance for the tool description. */
 export interface AdvertisedDialectProjection {
   readonly schema: Schema;
-  /** The root description, then sentences for constraints the schema omits. */
   readonly guidance: readonly string[];
 }
 
@@ -35,7 +24,6 @@ const literalType = (value: unknown): string | undefined => {
   return undefined;
 };
 
-/** One type covering every literal, or undefined when none does. */
 const literalsType = (values: readonly unknown[]): string | undefined => {
   const types = new Set(values.map(literalType));
   if (types.has(undefined)) return undefined;
@@ -45,7 +33,6 @@ const literalsType = (values: readonly unknown[]): string | undefined => {
     : undefined;
 };
 
-/** Sentences for `dependentRequired` and string-list `dependencies`. */
 export const dependencyGuidance = (
   schema: Readonly<Record<string, unknown>>,
 ): readonly string[] => {
@@ -63,14 +50,8 @@ export const dependencyGuidance = (
   );
 };
 
-/** A default stated in guidance is a scalar or a short literal. */
 const DEFAULT_GUIDANCE_MAX_BYTES = 64;
 
-/**
- * One sentence naming the defaults of root properties, which the portable
- * dialect does not carry. `resolve` follows a property reference when the
- * schema still has them.
- */
 export const defaultGuidance = (
   schema: Readonly<Record<string, unknown>>,
   resolve: (property: unknown) => unknown = (property) => property,
@@ -118,7 +99,6 @@ const distinct = (schemas: readonly unknown[]): unknown[] => {
 const label = (path: string): string =>
   path === "" ? "The input" : `\`${path}\``;
 
-/** Exclusive numeric bounds become inclusive: exact for integers. */
 const inclusiveBounds = (
   source: Schema,
   out: Schema,
@@ -158,10 +138,6 @@ const BOUND_RULES: Readonly<Record<string, string>> = {
   maxItems: "must have at most {} entries",
 };
 
-/**
- * Length and item bounds clients can compile, and the portable pattern. A
- * bound or step the dialect cannot carry is stated through `note`.
- */
 const scalarBounds = (
   source: Schema,
   out: Schema,
@@ -178,25 +154,18 @@ const scalarBounds = (
   if (typeof source.pattern === "string") {
     const projected = projectPortablePattern(source.pattern);
     if (projected.kind !== "unexpressible") out.pattern = projected.pattern;
-    // A wider portable form accepts values the canonical pattern refuses,
-    // such as non-ASCII whitespace for `\S`, so the exact pattern is stated.
     if (projected.kind !== "exact")
       note(`must match the pattern ${source.pattern}`);
   }
   inclusiveBounds(source, out, note);
 };
 
-/** `1`, `1 or 2`, `1, 2 or 3`. */
 const literalList = (values: readonly unknown[]): string => {
   const shown = values.map((value) => JSON.stringify(value));
   const last = shown.pop();
   return shown.length === 0 ? `${last}` : `${shown.join(", ")} or ${last}`;
 };
 
-/**
- * Only non-empty string enums are portable; other literals keep a type, and
- * a literal set the schema no longer carries is stated through `note`.
- */
 const literalKeywords = (
   source: Schema,
   out: Schema,
@@ -299,10 +268,6 @@ const mergeBranchOnEnumProperty = (
   return true;
 };
 
-/**
- * Exact product-union factoring: object branches that agree on every keyword
- * and property except one string-enum discriminator collapse into one branch.
- */
 const factorObjectEnumUnions = (branches: readonly unknown[]): unknown[] => {
   const groups: EnumUnionGroup[] = [];
   branches: for (const branch of branches) {
@@ -322,7 +287,6 @@ const factorObjectEnumUnions = (branches: readonly unknown[]): unknown[] => {
   return groups.map((group) => group.branch);
 };
 
-/** Multi-type lists (`["string", "null"]`, JSON-value lists) become `anyOf` branches per type. */
 const typeListForm = (out: Schema): Schema => {
   if (!isStringList(out.type)) return out;
   const { type, description, items, ...constraints } = out;
@@ -331,14 +295,12 @@ const typeListForm = (out: Schema): Schema => {
     anyOf: Array.from(type as readonly string[], (member) => {
       if (member === "null") return { type: member };
       const branch: Schema = { type: member, ...constraints };
-      // An open item schema cannot imply that the array accepts only object items.
       if (member === "array") branch.items = isRecord(items) ? items : {};
       return branch;
     }),
   };
 };
 
-/** One projection: guidance sentences accumulate while the schema is built. */
 class DialectProjection {
   readonly notes = new Set<string>();
 
@@ -366,17 +328,12 @@ class DialectProjection {
     return typeListForm(out);
   }
 
-  /** Name and count constraints are dropped; an object's own cross-field
-   * rules precede those of its properties. */
   private objectKeywords(source: Schema, out: Schema, path: string): void {
     for (const sentence of dependencyGuidance(source))
       this.notes.add(path === "" ? sentence : `In ${label(path)}: ${sentence}`);
     if (isRecord(source.properties)) {
-      // `fromEntries` defines each name as an own property, so a property
-      // named `__proto__` stays a property rather than setting the prototype.
       const properties: Schema = Object.fromEntries(
         Object.entries(source.properties)
-          // A never-valid property is omitted; closed objects still refuse it.
           .filter(([, child]) => child !== false)
           .map(([name, child]) => [
             name,
@@ -399,7 +356,6 @@ class DialectProjection {
       out.additionalProperties = false;
   }
 
-  /** A tuple advertises the union of its positions. */
   private arrayKeywords(source: Schema, out: Schema, path: string): void {
     const tuple = Array.isArray(source.prefixItems)
       ? source.prefixItems
@@ -407,9 +363,6 @@ class DialectProjection {
         ? source.items
         : undefined;
     if (tuple !== undefined) {
-      // Elements past the positions follow `items` (2020-12) or
-      // `additionalItems` (draft-07), and are unconstrained without either
-      // unless `maxItems` admits none.
       const restSchema = Array.isArray(source.prefixItems)
         ? source.items
         : source.additionalItems;
@@ -426,7 +379,6 @@ class DialectProjection {
       this.notes.add(`${label(path)} entries must be distinct.`);
   }
 
-  /** One element schema accepting every member; any-value members stay open. */
   private elementUnion(members: readonly unknown[], path: string): unknown {
     return members.some(
       (member) =>
@@ -437,7 +389,6 @@ class DialectProjection {
       : this.project({ anyOf: members.filter(isRecord) }, path);
   }
 
-  /** `oneOf` widens to `anyOf`; string-literal unions merge into one enum. */
   private unionKeywords(source: Schema, out: Schema, path: string): void {
     const alternatives = Array.isArray(source.anyOf)
       ? source.anyOf
@@ -462,8 +413,6 @@ class DialectProjection {
     }
     if (branches.length === 1 && isRecord(branches[0])) {
       const branch = branches[0];
-      // As with `allOf`, a closure is scoped to its own properties: once the
-      // parent's properties win, neither closure may reject the branch's.
       const scoped =
         Object.hasOwn(out, "properties") && Object.hasOwn(branch, "properties");
       for (const [key, keyword] of Object.entries(branch))
@@ -476,8 +425,6 @@ class DialectProjection {
     const types = new Set(branches.map(branchType));
     if (out.type === undefined && types.size === 1 && !types.has(undefined))
       out.type = [...types][0];
-    // Clients require `items` on every array. The union of the branch
-    // element schemas restates what the branches already enforce.
     if (
       out.type === "array" &&
       out.items === undefined &&
@@ -489,7 +436,6 @@ class DialectProjection {
       );
   }
 
-  /** Flattened, typed from their parent and deduplicated. */
   private unionBranches(
     branches: readonly unknown[],
     path: string,
@@ -508,8 +454,6 @@ class DialectProjection {
             : branch;
         const projection = new DialectProjection();
         const projected = projection.project(typed, path);
-        // A rule about a value never constrains `null`, so a nullable
-        // value's rules still apply to every non-null alternative.
         if (!isDeepStrictEqual(projected, { type: "null" }))
           branchNotes.push(projection.notes);
         return isRecord(projected) &&
@@ -526,12 +470,10 @@ class DialectProjection {
   }
 }
 
-/** Project one root input schema into the portable advertised dialect. */
 export const projectToAdvertisedDialect = (
   root: Readonly<Record<string, unknown>>,
 ): AdvertisedDialectProjection => {
   const projection = new DialectProjection();
-  // The root description joins the tool description whole, not truncated.
   const { description, ...rest } = root;
   const projected = projection.project(rest, "");
   return {

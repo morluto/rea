@@ -87,7 +87,6 @@ test("names only Kuna's assembly text for navigation refusals in a scoped catalo
           alternatives: ["procedure_assembly"],
         }),
       );
-    // The structured reads stay unavailable and are not offered.
     for (const name of [
       "inspect_native_instruction",
       "read_function_instructions",
@@ -96,7 +95,6 @@ test("names only Kuna's assembly text for navigation refusals in a scoped catalo
         expect.objectContaining({ name, available: false }),
       );
 
-    // The offered follow-up works on the same connection.
     const assembly = await client.callTool({
       name: "procedure_assembly",
       arguments: { procedure: "main" },

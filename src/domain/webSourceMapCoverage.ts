@@ -4,7 +4,6 @@ import {
   type WebSourceMaps,
 } from "./webBundleAnalysis.js";
 
-/** Preserve capture admission facts when map fetching was selected. */
 export const sourceMapsWithCaptureExclusions = (
   sourceMaps: WebSourceMaps,
   exclusions: readonly BrowserExclusion[],

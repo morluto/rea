@@ -70,7 +70,6 @@ fileInspectionTest(
     });
     expect(omitted.normalized_result.coverage.status).toBe("complete");
     expect(omitted.subject?.identity).toMatchObject({ format: "elf" });
-    // The ELF64 fixture places section data after its header and four section headers.
     const infoStart = 64 + 4 * 64;
     const abbrevStart = infoStart + unit.info.length;
     expect(omitted.locations).toEqual([

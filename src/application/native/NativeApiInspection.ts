@@ -5,6 +5,9 @@ import {
   type NativeApiInspectionResult,
 } from "../../domain/native/nativeApiBoundary.js";
 
+export const EMPTY_RECOVERED_PARAMETERS =
+  "No parameters were recovered. Check call sites for arguments.";
+
 const unavailableBoundary = (): NativeApiBoundary => ({
   available: false,
   reason:
@@ -15,7 +18,6 @@ const unavailableBoundary = (): NativeApiBoundary => ({
   ],
 });
 
-/** Project one analyzed-function dossier into inspectable native API substeps. */
 export const projectNativeApiInspection = (
   dossier: FunctionDossier,
 ): NativeApiInspectionResult => {
@@ -48,6 +50,10 @@ export const projectNativeApiInspection = (
         observations: boundary.available
           ? [
               "return and parameter boundary types",
+              ...(boundary.parameter_list?.basis === "recovered" &&
+              boundary.parameters.length === 0
+                ? [EMPTY_RECOVERED_PARAMETERS]
+                : []),
               "confidence and inference evidence",
               "jump-table dispatch, data, and target addresses",
             ]
@@ -98,9 +104,6 @@ const availableResidualUnknowns = (
         `Which source-level case values correspond to every target dispatched at ${table.dispatch_address}?`,
       );
   }
-  // The provider reports that the prototype is open, not where callers put
-  // the extra arguments, so no storage is claimed for them. Only a signature
-  // fixes how many parameters precede them; a recovered list may omit some.
   const list = boundary.parameter_list;
   if (list?.variadic === true)
     unknowns.push(

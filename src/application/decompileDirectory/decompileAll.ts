@@ -75,18 +75,10 @@ const PROFILE_UNAVAILABLE =
   "The provider did not commit an analysis profile, so this export cannot be resumed.";
 const DUPLICATE_ADDRESSES =
   "Duplicate procedure addresses were coalesced to the first matching inventory row.";
-/**
- * How long one provider request for a function may stay pending before the
- * export names it, and how often it repeats while the wait continues. A
- * provider may be unable to bound or interrupt one decompilation, so the wait
- * itself is reported.
- */
 export const FUNCTION_WAIT_REPORT_INTERVAL_MS = 5_000;
-/** Consecutive output_io failures after which an export stops. */
 export const OUTPUT_IO_STREAK_LIMIT = 5;
 const unaddressedRows = (count: number): string =>
   `${count.toString()} inventory row(s) had no address and were not exported.`;
-/** Summarizes every retained record, including those earlier runs wrote. */
 const unknownBodyRecords = (unknown: UnknownBodies): string =>
   `${unknown.count.toString()} exported function record(s) report an unavailable body${
     unknown.sharedReason === undefined
@@ -103,32 +95,18 @@ type InlineFailure = DecompileDirectoryInlineFailure;
 type NamedFailure = Extract<InlineFailure, { readonly name: string | null }>;
 
 interface PublishState {
-  /** Functions this call took on after skipping verified files; bounded by limit. */
   attempted: number;
   written: number;
   failed: number;
-  /** Functions procedure_info classifies as external: not decompiled, no file. */
   external: number;
   skipped: number;
   readonly failures: InlineFailure[];
   inlineFailureBytes: number;
   readonly recentFailures: PublishState["failures"];
-  /**
-   * Functions the next decompile request names as upcoming, itself first. The
-   * request that carries them clears it.
-   */
   readAhead: readonly string[] | undefined;
-  /**
-   * Consecutive output_io failures. A verified file, a write, or any other
-   * outcome ends the run of failures; a recorded external function does not.
-   */
   outputIoStreak: number;
 }
 
-/**
- * The directory outlives the session, so its files, journal and index keep the
- * full text of session limitations a result only references.
- */
 const withInlineSessionLimitations = (
   session: WorkflowAnalysisPort,
 ): WorkflowAnalysisPort => ({
@@ -149,12 +127,6 @@ const withInlineSessionLimitations = (
       }),
 });
 
-/**
- * Write one pseudocode file per selected function and return only a manifest.
- * Files already committed stay in place when a later function fails or the
- * caller cancels, and functions decompiled before that point are committed
- * first.
- */
 export const decompileAll = async (
   sessionAnalysis: WorkflowAnalysisPort,
   input: DecompileDirectoryInput,
@@ -202,7 +174,6 @@ export const decompileAll = async (
   let indexed: Result<void, AnalysisError> | undefined;
   let limitations: readonly string[] = [];
   let closed: Result<void, AnalysisError> | undefined;
-  // The journal handle is closed on every path, including an unexpected throw.
   try {
     published = await publishSelected({
       analysis,
@@ -243,11 +214,6 @@ export const decompileAll = async (
   } finally {
     closed = await session.close();
   }
-  // A publish, index or close failure stays primary: the journal or index
-  // may be incomplete and the caller needs that reason. Cancellation only
-  // replaces success, so an index or close failure after the caller's abort
-  // stopped the publish loop is still reported. A provider's own
-  // cancellation, without a caller abort, is a publish failure like any other.
   const callerStoppedPublish =
     !published.ok &&
     published.error instanceof AnalysisCancelledError &&
@@ -282,9 +248,6 @@ export const decompileAll = async (
       failure.retainPrimaryDiagnostics({ published_output: publishedOutput });
     return err(failure);
   }
-  // Finalization succeeded, so committed files and the index are usable on
-  // resume, but a caller abort that stopped the loop or arrived meanwhile is
-  // not a success. Report it with the caller's own reason.
   if (isAborted(signal)) {
     const failure = cancelledBy("decompile_all", signal);
     if (publishedOutput !== undefined)
@@ -313,10 +276,6 @@ export const decompileAll = async (
       );
 };
 
-/**
- * Functions with no recorded failure go first, so a limited resume reaches
- * new work instead of retrying the same failures every call.
- */
 const attemptOrder = (
   session: DecompileExport,
   procedures: readonly SelectedProcedure[],
@@ -345,8 +304,6 @@ const loadProcedures = async (
   >
 > => {
   const options = executionOptions(signal);
-  // Selected and resumed exports may need only a few bodies. Keep their
-  // per-function reads so verified or excluded functions incur no body work.
   const enrich =
     !input.resume &&
     input.limit === undefined &&
@@ -363,7 +320,6 @@ const loadProcedures = async (
   if (!inventory.ok) return inventory;
   const identity = identityFrom(inventory.value.execution, input.layout);
   if (!identity.ok) return identity;
-  // An empty address cannot name a file or a journal record.
   const addressed = inventory.value.fact.filter(
     (row) => row.address.length > 0,
   );
@@ -448,33 +404,10 @@ interface PublishInput {
   readonly state: PublishState;
 }
 
-/**
- * Functions settled per durable commit. Each function's bytes are synced in
- * staging while later functions are decompiled; a full group then publishes
- * its files in order and appends its journal records with one sync, instead of
- * one journal sync per function. A fixed ceiling rather than a setting: it
- * changes only how often the same durable state is reached. It bounds what a
- * stopped process leaves unrecorded (at most this many functions, which a
- * resume decompiles again), the pseudocode and staging directories held at
- * once, and the file syncs in flight. Larger groups save little more, because
- * the journal sync is already shared by this many functions.
- */
 export const COMMIT_GROUP_SIZE = 8;
 
-/**
- * Time since the previous commit after which the next settled function commits
- * the group, whatever its size. Grouping pays only while functions settle
- * faster than a sync; without this bound a slow provider would leave up to a
- * full group of long decompilations unrecorded when the process stops. With
- * it, a provider that needs this long per function is committed function by
- * function, as it was before grouping, and one extra journal sync per interval
- * costs nothing measurable. The bound is checked when a function settles, so
- * it does not cover functions waiting behind one that is still pending. A
- * fixed ceiling for the same reason as the group size.
- */
 export const COMMIT_GROUP_MAX_OPEN_MS = 1_000;
 
-/** What one attempted function came to, before any journal or count effect. */
 type AttemptOutcome =
   | {
       readonly kind: "external";
@@ -491,7 +424,6 @@ type AttemptOutcome =
       readonly relativePath: string;
       readonly bytes: Buffer;
       readonly legacyDigest: () => string;
-      /** Staging runs while later functions are decompiled. */
       readonly staged: Promise<StagedExportFile>;
       readonly body: FunctionBody;
       readonly caveats: readonly string[];
@@ -500,7 +432,6 @@ type AttemptOutcome =
       >;
       readonly pseudocodeRepresentation?: PseudocodeRepresentation | undefined;
     }
-  /** The export ends here, after everything before it is committed. */
   | { readonly kind: "stopped"; readonly error: AnalysisError };
 
 interface Attempt {
@@ -508,18 +439,12 @@ interface Attempt {
   readonly bodySupport: "unknown" | "unavailable";
 }
 
-/** One function's effect on the journal and counts, applied in visit order. */
 type Pending =
-  /** The recorded file verified; a stale later failure is superseded. */
   | {
       readonly kind: "verified";
       readonly reappend: DecompileDirectoryFunctionRecord | undefined;
     }
   | { readonly kind: "retained_external" }
-  /**
-   * The provider failure an independent retry followed. It joins the group
-   * before the retry is requested, so a retry that throws cannot lose it.
-   */
   | {
       readonly kind: "superseded";
       readonly record: DecompileDirectoryFunctionRecord;
@@ -538,14 +463,8 @@ const publishSelected = async (
   try {
     return await publishGroups(input, group);
   } catch (cause: unknown) {
-    // An unexpected throw, for example from a provider adapter, is not a
-    // reason to drop the functions already decompiled. A throw from the
-    // commit itself left the group empty, so nothing is settled twice.
     const committed = await commitGroup(input, group);
     if (committed.ok) throw cause;
-    // The commit failed on functions before the throw. Before grouping, that
-    // failure stopped the export before the call that threw, so it stays
-    // primary and the throw is retained with it.
     return err(
       cause instanceof AnalysisError
         ? composeFailures(committed.error, [cause])
@@ -564,13 +483,9 @@ const publishGroups = async (
   group: Pending[],
 ): Promise<Result<void, AnalysisError>> => {
   let bodySupport: "unknown" | "unavailable" = "unknown";
-  // Attempts admitted against the limit; state.attempted follows at commit.
   let admitted = 0;
   let committedAt = performance.now();
-  // Index after the last function a read-ahead window already examined.
   let preparedUntil = 0;
-  // Decisions a read-ahead window made for later functions; the loop takes
-  // each one instead of deciding that function again.
   const decided = new Map<number, ProcedureDecision>();
   const stop = (error: AnalysisError): Promise<Result<void, AnalysisError>> => {
     group.push({ kind: "stopped", error });
@@ -587,8 +502,6 @@ const publishGroups = async (
     if (isAborted(input.signal))
       return stop(cancelledBy("decompile_all", input.signal));
     if (decision.kind === "skip") {
-      // The file verified again after a later failure, so the journal and
-      // index report it as written instead of keeping the stale failure.
       const written = input.session.lastWritten(procedure.address);
       group.push({
         kind: "verified",
@@ -639,22 +552,11 @@ const publishGroups = async (
   return commitGroup(input, group);
 };
 
-/**
- * Commit the pending group and empty it. Function files are published in
- * visit order, each already synced in staging, and only then are the group's
- * journal records appended and synced together. A journal record therefore
- * never precedes its file's durable content, and cancellation or a failure
- * commits what was already decompiled before it is reported. The commit does
- * not observe the caller's signal: a group whose publication has started is
- * finished, so no published file is left without its record.
- */
 const commitGroup = async (
   input: PublishInput,
   group: Pending[],
 ): Promise<Result<void, AnalysisError>> => {
   const records: DecompileDirectoryFunctionRecord[] = [];
-  // Every entry's failure, in visit order. The first stops the export; the
-  // rest are kept behind it, with any cleanup they still own.
   const stops: AnalysisError[] = [];
   for (const pending of group.splice(0)) {
     if (stops.length === 0) {
@@ -663,7 +565,6 @@ const commitGroup = async (
     } else await abandon(input, pending, stops);
   }
   const appended = await input.session.append(records);
-  // The journal failed on functions before the stop, so it leads.
   const failures = appended.ok ? stops : [appended.error, ...stops];
   const [primary, ...later] = failures;
   return primary === undefined
@@ -671,11 +572,6 @@ const commitGroup = async (
     : err(composeFailures(primary, later));
 };
 
-/**
- * Leave a function the export stopped before as if it had not been visited:
- * no file, record or count. Its provider observation already ran, though, so
- * a failure it observed, which may still own cleanup, is kept.
- */
 const abandon = async (
   input: PublishInput,
   pending: Pending,
@@ -689,11 +585,6 @@ const abandon = async (
   else if (outcome.kind === "stopped") stops.push(outcome.error);
 };
 
-/**
- * Keep `primary` and retain each later failure behind it as a secondary
- * failure. A later failure that still owns cleanup keeps the result
- * incomplete until that owner releases.
- */
 const composeFailures = (
   primary: AnalysisError,
   later: readonly AnalysisError[],
@@ -711,10 +602,6 @@ const composeFailures = (
   return failure;
 };
 
-/**
- * Apply one pending outcome to the counts and collect its journal records.
- * Returns the error that ends the export at this function, if any.
- */
 const settle = async (
   input: PublishInput,
   pending: Pending,
@@ -732,7 +619,6 @@ const settle = async (
   }
   if (pending.kind === "verified") {
     state.skipped += 1;
-    // A file that reads back and verifies shows the directory works.
     state.outputIoStreak = 0;
     if (pending.reappend !== undefined) records.push(pending.reappend);
     return undefined;
@@ -742,8 +628,6 @@ const settle = async (
   state.attempted += 1;
   if (outcome.kind === "stopped") return outcome.error;
   if (outcome.kind === "external") {
-    // An external function writes no file, so it says nothing about the
-    // directory and leaves the run of output_io failures as it is.
     state.external += 1;
     records.push(outcome.record);
     return undefined;
@@ -792,17 +676,14 @@ const settle = async (
         status: "written",
         relative_path: outcome.relativePath,
         sha256: committed.sha256,
-        // Matching existing bytes prove equality, not who originally wrote them.
         provider_source:
           committed.status === "matched"
             ? { status: "unknown", reason: "existing_file_origin_unknown" }
             : outcome.providerSource,
-        // The original file had no representation metadata to recover.
         ...(committed.status === "matched" && committed.format === "legacy"
           ? {}
           : pseudocodeRepresentationFields(outcome.pseudocodeRepresentation)),
         body: bodyRecord(outcome.body),
-        // The header may truncate; the journal keeps the complete list.
         ...(outcome.caveats.length === 0
           ? {}
           : { limitations: [...outcome.caveats] }),
@@ -813,21 +694,14 @@ const settle = async (
   }
   state.outputIoStreak =
     failureCode === "output_io" ? state.outputIoStreak + 1 : 0;
-  // Repeated write failures mean the directory has stopped accepting files,
-  // for example a full disk. Stop instead of decompiling every remaining
-  // function only to fail its write. Committed files and records are kept.
   return state.outputIoStreak >= OUTPUT_IO_STREAK_LIMIT
     ? outputStoppedAccepting(state)
     : undefined;
 };
 
-/** What this call does with one selected function. */
 type ProcedureDecision =
-  /** Its file reads back and verifies against the journal. */
   | { readonly kind: "skip" }
-  /** The journal records it as external; asking again would spend the limit. */
   | { readonly kind: "external" }
-  /** It consumes the limit: decompile it, or report its file problem. */
   | { readonly kind: "attempt"; readonly existing: "write" | "conflict" | "io" }
   | { readonly kind: "error"; readonly error: AnalysisError };
 
@@ -840,23 +714,11 @@ const decideProcedure = async (
   if (typeof existing === "object")
     return { kind: "error", error: existing.error };
   if (existing === "skip") return { kind: "skip" };
-  // The journal header pins the target, provider and profile, so a
-  // recorded external classification still holds. Asking again would only
-  // spend the limit, and a limit below the external count would leave
-  // functions remaining on every resume.
-  // A conflicting or unreadable file at its reserved path is still reported
-  // rather than hidden by the skip.
   if (existing === "write" && session.record(address)?.status === "external")
     return { kind: "external" };
   return { kind: "attempt", existing };
 };
 
-/**
- * The functions this call will decompile next, starting with the one at
- * `from`. Each later function is decided once, the way the loop decides it,
- * and the decision is kept for the loop. Every attempt, including a file
- * problem that decompiles nothing, counts against the caller's limit.
- */
 const decompileReadAhead = async (
   input: PublishInput,
   from: number,
@@ -866,8 +728,6 @@ const decompileReadAhead = async (
   readonly procedures: readonly string[];
   readonly until: number;
 }> => {
-  // `admitted` counts attempts before this one; state.attempted follows only
-  // when a group commits.
   const attemptsLeft =
     input.limit === undefined
       ? Number.POSITIVE_INFINITY
@@ -888,7 +748,6 @@ const decompileReadAhead = async (
       decision = await decideProcedure(input.session, address, input.signal);
       decided.set(index, decision);
     }
-    // The loop reports the failure when it reaches this function.
     if (decision.kind === "error") break;
     if (decision.kind !== "attempt") continue;
     attempts += 1;
@@ -897,12 +756,6 @@ const decompileReadAhead = async (
   return { procedures, until: index };
 };
 
-/**
- * The planned window from the function this decompile request carries,
- * which a provider reads as its own. A function the window named earlier
- * may send no decompile request, for example when procedure_info classifies
- * it as external, so the window is rebased here rather than when planned.
- */
 const takeReadAhead = (
   state: PublishState,
   address: string,
@@ -914,10 +767,8 @@ const takeReadAhead = (
   return carried.length > 1 ? carried : undefined;
 };
 
-/** The provider requests an export makes for one function. */
 type FunctionRequest = "procedure_info" | "procedure_pseudo_code";
 
-/** Wrap one provider request for the current function in wait reporting. */
 type ProviderWait = <Value>(
   operation: FunctionRequest,
   pending: Promise<Value>,
@@ -928,14 +779,6 @@ const WAITING_FOR: Readonly<Record<FunctionRequest, string>> = {
   procedure_pseudo_code: "decompile",
 };
 
-/**
- * Name the function and the provider request an export is waiting on once it
- * has been pending for a reporting interval, and again each interval until it
- * settles. Only provider requests are timed: journal and file writes are the
- * export's own work, so a slow output volume is never reported as a provider
- * wait. Requests that settle sooner report nothing, so a healthy export stays
- * quiet.
- */
 const reportingProviderWait = async <Value>(
   input: PublishInput,
   procedure: SelectedProcedure,
@@ -953,7 +796,6 @@ const reportingProviderWait = async <Value>(
   const timer = setInterval(() => {
     if (isAborted(input.signal)) return;
     const elapsedSeconds = Math.floor((performance.now() - startedAt) / 1000);
-    // Reporting is observational; its failure cannot change the export.
     void Promise.resolve()
       .then(() =>
         progress.report({
@@ -972,7 +814,6 @@ const reportingProviderWait = async <Value>(
   }
 };
 
-/** One function this call takes on: report a file problem or decompile it. */
 const attemptOne = async (
   input: PublishInput,
   procedure: SelectedProcedure,
@@ -1014,7 +855,6 @@ const attemptOne = async (
   };
 };
 
-/** Ask the provider about one function and start staging its file, if any. */
 const observeOne = async (input: {
   readonly analysis: WorkflowAnalysisPort;
   readonly session: DecompileExport;
@@ -1071,13 +911,7 @@ const observeOne = async (input: {
       record: failureRecord(input.procedure, body.fact, reason, options),
       pseudocodeAbsence,
     });
-  // Caveats of the observations this attempt used. The journal record keeps
-  // the complete list, written or failed, so the bounded Evidence summary and
-  // the length-capped file header never hold the only copy.
   const infoCaveats = body.kind === "body" ? (body.limitations ?? []) : [];
-  // procedure_info classifies the function as external, so this target holds
-  // no code of its own to decompile. The record keeps the provider's body
-  // fact as observed; it is reported as external, not as a failure.
   if (body.kind === "body" && body.external === true)
     return attempt({
       kind: "external",
@@ -1095,7 +929,6 @@ const observeOne = async (input: {
       },
     ),
   );
-  // A provider still owns cleanup even if the caller aborted meanwhile.
   if (!decompiled.ok && decompiled.error.cleanupIncomplete)
     return attempt({ kind: "stopped", error: decompiled.error });
   if (
@@ -1205,9 +1038,6 @@ const observeOne = async (input: {
       decompiled.value.pseudocodeAbsence,
     );
   }
-  // Settled failures are classified and journaled despite a later caller
-  // abort. A valid result still needs an active caller before a new function
-  // file is staged.
   if (isAborted(input.signal))
     return attempt({
       kind: "stopped",
@@ -1246,16 +1076,7 @@ const readBody = async (
       readonly kind: "body";
       readonly fact: FunctionBody;
       readonly support: "unknown" | "unavailable";
-      /**
-       * Caveats of a procedure_info observation for this export's target and
-       * profile. An observation for another target or profile, or with a
-       * validated different entry point, contributes no caveats.
-       */
       readonly limitations?: readonly string[];
-      /**
-       * procedure_info for this export classifies the function as external.
-       * Absent when the classification is unknown or not external.
-       */
       readonly external?: true;
     }
   | {
@@ -1392,7 +1213,6 @@ const TARGET_CHANGED: FailureReason = {
     "The decompiler observation names a different target than this export.",
 };
 
-/** Why a per-function observation cannot join this export, if it cannot. */
 const observationMismatch = (
   identity: ExportIdentity,
   execution: AnalysisExecution,
@@ -1404,21 +1224,17 @@ const observationMismatch = (
     provider.version !== identity.provider.version
   )
     return PROFILE_CHANGED;
-  // A missing profile is unknown, not a match for a committed one.
   if (
     (execution.analysisProfile?.digest ?? null) !==
     identity.analysisProfileDigest
   )
     return PROFILE_CHANGED;
-  // A per-function observation may omit its subject; one that names a
-  // different target is not this export's target.
   const target = execution.subject?.sha256;
   return target === undefined || target === identity.targetSha256
     ? undefined
     : TARGET_CHANGED;
 };
 
-/** Same canonical address; numeric when both parse, otherwise exact text. */
 const sameAddress = (left: string, right: string): boolean => {
   const a = addressCoordinate(left);
   const b = addressCoordinate(right);
@@ -1494,7 +1310,6 @@ const recordFailure = (
     failure,
     DECOMPILE_DIRECTORY_INLINE_FAILURE_BYTES - 2,
   );
-  // An oversized latest row cannot leave an older example labelled as recent.
   if (recent === undefined) state.recentFailures.length = 0;
   else state.recentFailures.push(recent.row);
   while (
@@ -1513,11 +1328,9 @@ const fitInlineFailure = (
 ): { readonly row: InlineFailure; readonly bytes: number } | undefined => {
   const bytes = jsonValueByteLength(failure, budget);
   if (bytes <= budget) return { row: failure, bytes };
-  // Name is display context; address remains the complete lookup identity.
   const { name: _name, ...withoutName } = failure;
   const compactBytes = jsonValueByteLength(withoutName, budget);
   if (compactBytes <= budget) return { row: withoutName, bytes: compactBytes };
-  // The provider's reason is kept in the index record, so it goes next.
   const { pseudocode_absence: _absence, ...minimal } = withoutName;
   const minimalBytes = jsonValueByteLength(minimal, budget);
   return minimalBytes <= budget
@@ -1545,7 +1358,6 @@ const failureRecord = (
   reason: FailureReason,
   options: {
     readonly relativePath?: string;
-    /** Caveats of the observations this attempt used. */
     readonly limitations?: readonly string[];
     readonly providerSource?: DecompileDirectoryFunctionRecord["provider_source"];
     readonly pseudocodeAbsence?: DecompileDirectoryFunctionRecord["pseudocode_absence"];
@@ -1572,7 +1384,6 @@ const failureRecord = (
     : { limitations: [...options.limitations] }),
 });
 
-/** Why a successful pseudocode observation still produced no file. */
 const pseudocodeFailure = (pseudocode: unknown): FailureReason => {
   if (pseudocode === null)
     return {
@@ -1607,7 +1418,6 @@ const unavailableBody = (reason: string): FunctionBody => ({
   reason: reason.length === 0 ? "unavailable" : reason,
 });
 
-/** Preserve the observations and their caveats when a file cannot be reused. */
 const retainedObservation = (
   session: DecompileExport,
   address: string,

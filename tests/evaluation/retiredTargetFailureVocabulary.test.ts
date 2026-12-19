@@ -25,6 +25,34 @@ it.each([
     'readonly kind: "format" | "unsupported";',
   ],
   ["a format kind after a model kind", 'type K = "truncated" | "format";'],
+  [
+    "a Python format reason equality",
+    'if failure.reason == "format": raise LayoutFailure()',
+  ],
+  [
+    "a Python negated format reason comparison",
+    'if failure.reason != "format": raise LayoutFailure()',
+  ],
+  [
+    "a reversed format reason comparison",
+    'if ("format" === failure.reason) {}',
+  ],
+  [
+    "a reversed format reason comparison through an optional chain",
+    'if ("format" !== failure?.reason) {}',
+  ],
+  [
+    "a reversed format reason comparison through an indexed receiver",
+    'if ("format" === failures[0].reason) {}',
+  ],
+  [
+    "a reversed format reason comparison through a call",
+    'if ("format" === getFailure().reason) {}',
+  ],
+  [
+    "a reversed loose format reason comparison",
+    "if ('format' == failure.reason) {}",
+  ],
 ])("rejects %s", (_label, source) => {
   expect(usesRetiredTargetFailureVocabulary(source)).toBe(true);
 });
@@ -34,6 +62,18 @@ it.each([
   ["a field list", 'Pick<ArtifactNode, "format" | "architecture">'],
   ["a CLI option union", 'option: "format" | "filter-output"'],
   ["the model's own fields", '{ kind: "malformed", format: "esp-image" }'],
+  [
+    "a reversed comparison of another field",
+    'if ("format" === failure.kind) {}',
+  ],
+  [
+    "a reversed comparison of another field through a call",
+    'if ("format" === getFailure().kind) {}',
+  ],
+  [
+    "a comparison of another reason value",
+    'if (failure.reason === "malformed") {}',
+  ],
 ])("accepts %s", (_label, source) => {
   expect(usesRetiredTargetFailureVocabulary(source)).toBe(false);
 });

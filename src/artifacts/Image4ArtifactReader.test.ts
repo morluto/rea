@@ -122,6 +122,29 @@ it("extracts an IMG4 manifest and restore info and refuses an encrypted payload"
   }
 });
 
+it("marks coverage unknown when the manifest DGST does not match the payload", async () => {
+  const file = img4(
+    im4p({ type: "ibot", payload: Buffer.from("kernel-bytes") }),
+    im4m({ digest: Buffer.alloc(48, 0xab) }),
+  );
+  const reader = new Image4ArtifactReader(
+    await writeImage("firmware.img4", file),
+  );
+  try {
+    const { coverage } = await readAll(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("marks an LZVN bvxn payload compressed and returns the stored bytes", async () => {
   const payload = Buffer.from("bvxn-stored-bytes");
   const path = await writeImage("kernelcache-lzvn.im4p", im4p({ payload }));

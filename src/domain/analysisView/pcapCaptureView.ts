@@ -216,7 +216,6 @@ const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   }
 };
 
-/** Historical packet facts are paged without reopening the source or rerunning Wireshark. */
 export const projectPcapCaptureView = createReportProjector(
   captureSchema,
   ["summary", "pcap"],

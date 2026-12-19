@@ -6,8 +6,11 @@ import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognit
 
 import { describe, expect, it } from "vitest";
 
+import { parseBinaryTarget } from "../../application/BinaryTargetResolver.js";
+
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
+import { isTruncatedRiffXma2Selection } from "../../domain/mediaAssetFormats.js";
 import {
   MediaAssetArtifactReader,
   type MediaAssetFormat,
@@ -63,6 +66,137 @@ describe("media asset recognition", () => {
     expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
       state: "recognized",
       format,
+    });
+  });
+
+  it("claims a Bink 2 magic-only header and resolves the file as bink2", async () => {
+    const bytes = Buffer.from("KB2", "latin1");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format: "bink2",
+    });
+    const path = await write("magic-only.bin", bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "bink2" },
+    });
+  });
+
+  it("does not claim a Bink 2 header whose revision is out of range", () => {
+    const bytes = Buffer.from("KB2A", "latin1");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "bink2",
+    );
+  });
+
+  it("reports a Bink 2 magic-only header as truncated", async () => {
+    const bytes = Buffer.from("KB2", "latin1");
+    await expect(read("bink2", bytes)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "bink2",
+        offset: 0,
+        extent: { availableBytes: 3, requiredBytes: 44 },
+      },
+    });
+  });
+
+  it("claims an Ogg capture header cut before OpusHead and resolves the file as ogg-opus", async () => {
+    const bytes = Buffer.from("OggS", "latin1");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format: "ogg-opus",
+    });
+    const path = await write("magic-only.ogg", bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "ogg-opus" },
+    });
+  });
+
+  it("reports an Ogg capture header cut before its first page as truncated", async () => {
+    const bytes = Buffer.from("OggS", "latin1");
+    await expect(read("ogg-opus", bytes)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "ogg-opus",
+        offset: 0,
+        extent: { availableBytes: 4, requiredBytes: 27 },
+      },
+    });
+  });
+
+  it("only claims an incomplete Ogg Opus identifier at the measured file end", () => {
+    const bytes = oggOpusFixture();
+    const prefix = bytes.subarray(0, 31);
+    expect(recognizeArtifactFormat(recognitionInput(prefix))?.format).toBe(
+      "ogg-opus",
+    );
+    expect(
+      recognizeArtifactFormat({ prefix, fileSize: bytes.length })?.format,
+    ).not.toBe("ogg-opus");
+  });
+
+  it("does not claim a cut Ogg identifier whose observed bytes are not Opus", () => {
+    const bytes = oggOpusFixture().subarray(0, 31);
+    bytes.write("Vor", 28, "latin1");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "ogg-opus",
+    );
+  });
+
+  it("does not claim a cut Ogg segment table that proves a shorter first packet", () => {
+    const bytes = oggOpusFixture().subarray(0, 28);
+    bytes[26] = 2;
+    bytes[27] = 7;
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "ogg-opus",
+    );
+  });
+
+  it("keeps codec identity unknown for a RIFF prefix without the complete tag", () => {
+    const whole = riffXma2Fixture();
+    for (const length of [4, 8, 12, 16, 20, 21]) {
+      const bytes = whole.subarray(0, length);
+      expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+        "riff-xma2",
+      );
+      expect(isTruncatedRiffXma2Selection("audio.XMA", bytes, length)).toBe(
+        true,
+      );
+      expect(
+        isTruncatedRiffXma2Selection("audio.xma2", bytes, whole.length),
+      ).toBe(false);
+      expect(isTruncatedRiffXma2Selection("audio.wav", bytes, length)).toBe(
+        false,
+      );
+    }
+    const incompatible = Buffer.from(whole.subarray(0, 12));
+    incompatible.write("AVI ", 8, "latin1");
+    expect(
+      isTruncatedRiffXma2Selection(
+        "audio.xma",
+        incompatible,
+        incompatible.length,
+      ),
+    ).toBe(false);
+  });
+
+  it("reports a physically short first RIFF chunk header with its actual extent", async () => {
+    const bytes = riffXma2Fixture().subarray(0, 16);
+    await expect(read("riff-xma2", bytes)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "riff-xma2",
+        offset: 12,
+        field: "fmt chunk header",
+        extent: { availableBytes: 4, requiredBytes: 8 },
+      },
+    });
+    const emptyForm = Buffer.from(bytes);
+    emptyForm.writeUInt32LE(4, 4);
+    await expect(read("riff-xma2", emptyForm)).rejects.toMatchObject({
+      parseFailure: { kind: "malformed", offset: 12 },
     });
   });
 
@@ -141,6 +275,29 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it.each([
+    [opusHeadPacket(0), "zero output channels"],
+    [opusHeadPacket(3), "mono or stereo"],
+    [opusHeadPacket(9, 1, [5, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8]), "eight channels"],
+    [opusHeadPacket(1, 255, [0, 0, 255]), "zero streams"],
+    [opusHeadPacket(1, 255, [1, 2, 0]), "more coupled streams"],
+    [opusHeadPacket(1, 255, [255, 1, 0]), "exceeds 255"],
+    [opusHeadPacket(2, 255, [1, 0, 0, 1]), "output 1 selects index 1"],
+  ] as const)("reports routing %s (%s)", async (head, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, 0n, head, 2),
+        oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({
+      channel_count: head[9],
+      vendor: "enc",
+    });
+  });
+
   it("reports the stream routing declared by a 5.1 OpusHead", async () => {
     const packet = opusHeadPacket(6, 1, [4, 2, 0, 4, 1, 2, 3, 5]);
     const result = await read(
@@ -214,7 +371,6 @@ describe("Ogg Opus headers", () => {
 
   it("reports a cut-off later page as truncated coverage after OpusHead", async () => {
     const whole = oggOpusFixture();
-    // First page is complete; the second page header is cut mid-way.
     const first = 27 + whole[26]! + whole[27]!;
     const result = await read("ogg-opus", whole.subarray(0, first + 10));
     expect(result.metadata).toMatchObject({
@@ -243,6 +399,133 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage[0]?.status).toBe("unknown");
     expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
   });
+
+  it.each([
+    [2, 2, 0, "expected Ogg page sequence 1"],
+    [2, 1, 1, "continued-packet flag"],
+    [2, 1, 2, "Unexpected beginning-of-stream"],
+    [6, 1, 0, "stream ends on OpusHead"],
+    [3, 1, 0, "continuing a previous packet"],
+  ] as const)("stops at %i/%i/%i (%s)", async (flags, seq, next, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, 0n, opusHeadPacket(), flags),
+        oggPage(seq, 0n, opusTagsPacket(Buffer.from("enc")), next),
+        oggPage(3, 960n, Buffer.from([1]), 4),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ vendor: null, pages_read: 1 });
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it.each([
+    [1n, 0n, "OpusHead granule"],
+    [0n, 1n, "OpusTags granule"],
+  ] as const)("reports granules %s and %s (%s)", async (head, tags, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, head, opusHeadPacket(), 2),
+        oggPage(1, tags, opusTagsPacket(Buffer.from("enc")), 0),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ vendor: "enc" });
+  });
+
+  it.each([0, 1, 236])(
+    "requires an isolated OpusHead packet (%i extra bytes)",
+    async (size) => {
+      const head = opusHeadPacket();
+      const extra = Buffer.alloc(size);
+      const page = oggPage(0, 0n, Buffer.concat([head, extra]), 2, {
+        segmentSizes: head.length + size === 255 ? [255] : [head.length, size],
+      });
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          page,
+          oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
+          oggPage(2, 960n, Buffer.from([1]), 4),
+        ]),
+      );
+      expect(result.metadata).toMatchObject({ vendor: null, pages_read: 1 });
+      expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
+
+  it.each([true, false])(
+    "does not cross the OpusTags stream end (split: %s)",
+    async (split) => {
+      const tags = opusTagsPacket(
+        Buffer.from("enc"),
+        split ? [Buffer.alloc(300)] : [],
+      );
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          oggPage(0, 0n, opusHeadPacket(), 2),
+          oggPage(1, split ? -1n : 0n, tags.subarray(0, 255), 4),
+          ...(split ? [oggPage(2, 0n, tags.subarray(255), 1)] : []),
+          oggPage(3, 960n, Buffer.from([1]), 4),
+        ]),
+      );
+      expectCoverageLimitation(result, "stream ends");
+      expect(result.metadata).toMatchObject({
+        vendor: split ? null : "enc",
+        pages_read: 2,
+      });
+      expect([...result.contents.keys()]).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+      ]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
+
+  it.each([
+    [-1n, -1n, undefined],
+    [42n, 0n, 47],
+    [-1n, 0n, 330],
+  ] as const)(
+    "checks granules %s and %s on unfinished OpusTags pages",
+    async (first, middle, invalidOffset) => {
+      const tags = opusTagsPacket(Buffer.alloc(280, 0x41), [
+        Buffer.alloc(260, 0x42),
+      ]);
+      const audio = oggPage(4, 960n, Buffer.from([0xfc, 1, 2]), 4);
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          oggPage(0, 0n, opusHeadPacket(), 2),
+          oggPage(1, first, tags.subarray(0, 255), 0),
+          oggPage(2, middle, tags.subarray(255, 510), 1),
+          oggPage(3, 0n, tags.subarray(510), 1),
+          audio,
+        ]),
+      );
+      if (invalidOffset === undefined)
+        expect(result.coverage[0]?.limitations).toEqual([]);
+      else {
+        expectCoverageLimitation(
+          result,
+          "OpusTags granule position must be -1",
+        );
+        expect(result.coverage[0]?.limitations).toEqual([
+          expect.stringContaining(`offset ${String(invalidOffset)}.`),
+        ]);
+      }
+      expect(result.metadata).toMatchObject({
+        vendor: "A".repeat(280),
+        pages_read: 4,
+      });
+      expect(result.contents.get("audio.bin")).toEqual(audio);
+    },
+  );
 
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
@@ -302,7 +585,7 @@ describe("Ogg Opus headers", () => {
     });
   });
 
-  it("inventories many OpusTags continuation pages by position without reading comment payloads", async () => {
+  it("inventories many OpusTags continuation pages with bounded CRC reads", async () => {
     const tagPages = 48;
     const bytes = oggOpusManyTagsPagesFixture(tagPages);
     expect(bytes.length).toBeGreaterThan(190_000);
@@ -335,8 +618,9 @@ describe("Ogg Opus headers", () => {
     );
     expect(layout.metadata.vendor).toBe("short");
     expect(layout.regions).toHaveLength(tagPages + 3);
-    expect(maxReadLength).toBeLessThanOrEqual(12 + 4096);
-    expect(totalReadBytes).toBeLessThan(16_384);
+    expect(layout.regionsExamined).toBe("complete");
+    expect(maxReadLength).toBeLessThanOrEqual(27 + 255 + 255 * 255);
+    expect(totalReadBytes).toBeLessThanOrEqual(bytes.length);
   });
 
   it("reports truncated when the first Ogg page payload is cut off", async () => {
@@ -393,9 +677,112 @@ describe("Ogg Opus headers", () => {
     const result = await read("ogg-opus", bytes);
     expectCoverageLimitation(result, "beginning-of-stream flag");
   });
+
+  it.each(["head", "tags", "both"] as const)(
+    "reports %s header page CRC32 mismatches with unknown coverage",
+    async (which) => {
+      const head = oggPage(0, 0n, opusHeadPacket(), 2);
+      const tags = oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0);
+      const audio = oggPage(2, 960n, Buffer.from([0xfc, 1, 2]), 4);
+      const bytes = Buffer.concat([head, tags, audio]);
+      if (which !== "tags") bytes.writeUInt32LE(0xdeadbeef, 22);
+      if (which !== "head") bytes.writeUInt32LE(0xdeadbeef, head.length + 22);
+      const result = await read("ogg-opus", bytes);
+      expect(result.metadata).toMatchObject({
+        channel_count: 2,
+        input_sample_rate: 48_000,
+        vendor: "enc",
+        extent_check: "consistent",
+      });
+      expect([...result.contents.keys()]).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+        "audio.bin",
+      ]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expectCoverageLimitation(
+        result,
+        which === "both"
+          ? "2 examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset 0"
+          : `1 examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset ${String(which === "head" ? 0 : head.length)}`,
+      );
+      expect(
+        result.coverage[0]?.limitations.filter((line) =>
+          line.includes("CRC32"),
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("reports CRC32 mismatches on other-stream and spanned OpusTags pages", async () => {
+    const head = oggPage(0, 0n, opusHeadPacket(), 2);
+    const other = oggPage(0, 0n, Buffer.from("other-stream-header"), 2, {
+      serial: 0x9999,
+    });
+    const tags = oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0);
+    const interleaved = Buffer.concat([head, other, tags]);
+    interleaved.writeUInt32LE(0xdeadbeef, head.length + 22);
+    const otherResult = await read("ogg-opus", interleaved);
+    expect(otherResult.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(
+      otherResult,
+      `first at offset ${String(head.length)}`,
+    );
+
+    const spanned = Buffer.from(oggOpusSpannedTagsFixture());
+    const firstTagsEnd = head.length + 27 + 1 + 255;
+    spanned.writeUInt32LE(0xdeadbeef, firstTagsEnd + 22);
+    const spannedResult = await read("ogg-opus", spanned);
+    expect(spannedResult.metadata).toMatchObject({
+      vendor: "A".repeat(280),
+      extent_check: "consistent",
+    });
+    expect(spannedResult.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(
+      spannedResult,
+      `first at offset ${String(firstTagsEnd)}`,
+    );
+  });
+
+  it("checks OpusTags continuation pages beyond the vendor prefix", async () => {
+    const bytes = Buffer.from(oggOpusManyTagsPagesFixture(48));
+    const audioAt = bytes.length - (27 + 1 + 1);
+    const lastTagsAt = bytes.lastIndexOf("OggS", audioAt - 1);
+    bytes[audioAt - 1] = bytes[audioAt - 1]! ^ 0xff;
+    const result = await read("ogg-opus", bytes, { region_count: 52 });
+    expect(result.metadata).toMatchObject({ vendor: "short" });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(result, `first at offset ${String(lastTagsAt)}`);
+  });
+
+  it("does not claim audio page CRC32 verification", async () => {
+    const bytes = Buffer.from(oggOpusFixture());
+    const audioAt = bytes.length - (27 + 1 + 61);
+    bytes.writeUInt32LE(0xdeadbeef, audioAt + 22);
+    const result = await read("ogg-opus", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
 });
 
 describe("RIFF XMA2 headers", () => {
+  it.each([
+    [2, 0, "zero channels"],
+    [4, 0, "zero sample rate"],
+    [18, 0, "zero streams"],
+    [18, 3, "one or two channels"],
+    [2, 3, "one or two channels"],
+    [32, 32_769, "playback starts beyond"],
+    [36, 32_769, "playback ends beyond"],
+  ] as const)("reports fmt[%i] = %i (%s)", async (at, value, reason) => {
+    const bytes = riffXma2Fixture();
+    if (at === 2 || at === 18) bytes.writeUInt16LE(value, 20 + at);
+    else bytes.writeUInt32LE(value, 20 + at);
+    const result = await read("riff-xma2", bytes);
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(result.contents.get("chunks/1.data")).toEqual(bytes.subarray(80));
+  });
+
   it("reports fmt tag 0x166 fields, XMA2 extras and chunk regions", async () => {
     const result = await read("riff-xma2", riffXma2Fixture());
     expect(result.metadata).toMatchObject({
@@ -497,7 +884,6 @@ describe("RIFF XMA2 headers", () => {
 
   it("treats a partial trailing chunk header inside the RIFF form as incomplete", async () => {
     const whole = riffXma2Fixture(64);
-    // Shrink the declared RIFF size so the file ends mid-header after fmt.
     const bytes = Buffer.from(whole.subarray(0, 20 + 52 + 4));
     bytes.writeUInt32LE(bytes.length - 8, 4);
     const result = await read("riff-xma2", bytes);
@@ -576,21 +962,19 @@ describe("RIFF chunk framing", () => {
 
 describe("Bink 2 header offsets", () => {
   it("reads header words at the offsets FFmpeg's Bink demuxer uses", async () => {
-    // Known-answer header written field by field at absolute offsets, so it
-    // does not share the fixture builder's field order.
     const bytes = Buffer.alloc(48 + 3 * 4 + 0x20);
     bytes.write("KB2j", 0, "latin1");
     bytes.writeUInt32LE(bytes.length - 8, 4);
-    bytes.writeUInt32LE(2, 8); // frame count
-    bytes.writeUInt32LE(0x11, 12); // largest frame size
-    bytes.writeUInt32LE(0xdead_beef, 16); // unnamed word
-    bytes.writeUInt32LE(640, 20); // width
-    bytes.writeUInt32LE(360, 24); // height
-    bytes.writeUInt32LE(24_000, 28); // fps numerator
-    bytes.writeUInt32LE(1001, 32); // fps denominator
-    bytes.writeUInt32LE(0x10, 36); // video flags
-    bytes.writeUInt32LE(0, 40); // audio tracks
-    bytes.writeUInt32LE(0xffff_ffff, 44); // revision j extra word
+    bytes.writeUInt32LE(2, 8);
+    bytes.writeUInt32LE(0x11, 12);
+    bytes.writeUInt32LE(0xdead_beef, 16);
+    bytes.writeUInt32LE(640, 20);
+    bytes.writeUInt32LE(360, 24);
+    bytes.writeUInt32LE(24_000, 28);
+    bytes.writeUInt32LE(1001, 32);
+    bytes.writeUInt32LE(0x10, 36);
+    bytes.writeUInt32LE(0, 40);
+    bytes.writeUInt32LE(0xffff_ffff, 44);
     const result = await read("bink2", bytes);
     expect(result.metadata).toMatchObject({
       frame_count: 2,
@@ -657,7 +1041,6 @@ describe("Bink 2 headers", () => {
       { maxDecodedSize: 4096, sampleRate: 48_000, flags: 0x3000, trackId: 7 },
       { maxDecodedSize: 2048, sampleRate: 22_050, flags: 0x1000, trackId: 9 },
     ];
-    // Revision h has no extra word: 44 + 12 * 2 tracks.
     const bytes = bink2Fixture(3, { revision: "h", tracks });
     const result = await read("bink2", bytes);
     expect(result.metadata).toMatchObject({
@@ -734,8 +1117,6 @@ describe("Bink 2 headers", () => {
   });
 
   it("reports truncated when tables do not fit a matching declared size", async () => {
-    // 10 frames need a 44-byte offset table ending at 92; a 64-byte file whose
-    // size field matches still cannot hold that table.
     const bytes = bink2Fixture(10).subarray(0, 64);
     bytes.writeUInt32LE(bytes.length - 8, 4);
     const result = await read("bink2", bytes);
@@ -751,9 +1132,6 @@ describe("Bink 2 headers", () => {
   });
 
   it("does not treat bytes past the declared end as audio track facts", async () => {
-    // Revision j places tracks at 48; one track needs bytes 48..60. A size field
-    // that ends the container at 48 leaves those bytes outside the declaration
-    // even when the physical file still holds them.
     const bytes = bink2Fixture(1, {
       revision: "j",
       tracks: [
@@ -878,6 +1256,23 @@ describe("Vulkan pipeline cache headers", () => {
   });
 });
 
+describe("Vulkan pipeline cache signature cuts", () => {
+  it("recognizes a header cut before its last signature byte as truncated", async () => {
+    const cut = Buffer.from([0x20, 0, 0, 0, 1, 0, 0]);
+    expect(
+      recognizeArtifactFormat({ prefix: cut, fileSize: cut.length }),
+    ).toMatchObject({ state: "recognized", format: "vulkan-pipeline-cache" });
+    await expect(read("vulkan-pipeline-cache", cut)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "vulkan-pipeline-cache",
+        offset: 0,
+        extent: { availableBytes: 7, requiredBytes: 32 },
+      },
+    });
+  });
+});
+
 describe("media asset region admission", () => {
   it("refuses an Ogg walk past region_count with a raisable limit", async () => {
     const bytes = oggOpusSpannedTagsFixture();
@@ -946,9 +1341,22 @@ describe("incomplete media asset headers", () => {
 });
 
 describe("Ogg packet boundaries", () => {
+  it("locates the unsupported version after all OpusHead lacing entries", async () => {
+    const packet = opusHeadPacket(255, 255, [1, 0, ...Buffer.alloc(255)]);
+    packet[8] = 16;
+    const page = oggPage(0, 0n, packet, 2, {
+      segmentSizes: [255, packet.length - 255],
+    });
+    await expect(read("ogg-opus", page)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "malformed",
+        format: "ogg-opus",
+        offset: page.indexOf("OpusHead") + 8,
+      },
+    });
+  });
+
   it("does not read OpusHead fields from the next packet on the page", async () => {
-    // Lacing [8, 11]: the first packet is only the 8-byte signature; the
-    // version, channel and rate bytes belong to a second packet.
     const fields = opusHeadPacket().subarray(8);
     const page = oggPage(
       0,
@@ -970,8 +1378,6 @@ describe("Ogg packet boundaries", () => {
   });
 
   it("does not read the OpusTags vendor from the next packet on the page", async () => {
-    // A 12-byte OpusTags packet declares a 4-byte vendor, but the next bytes
-    // on its page are a separate packet.
     const short = opusTagsPacket(Buffer.from("enc!")).subarray(0, 12);
     const other = Buffer.from("enc!\0\0\0\0", "latin1");
     const bytes = Buffer.concat([

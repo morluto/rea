@@ -12,11 +12,6 @@ import { createArtifactExtractionDestination } from "../application/artifacts/Ar
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 
-/**
- * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
- * image, neither of which its bytes establish, is selected with
- * `open_binary`'s format and flash fields.
- */
 const artifactTarget = {
   description: "Application or package path",
   open: {
@@ -49,7 +44,6 @@ const artifactFields = {
   },
 } as const;
 
-/** Inventory and extraction run on the artifact the CLI opens. */
 export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -74,12 +68,32 @@ export const registerInventoryCommands = (
   registerContractCommand(
     cli,
     logger,
+    contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
+    {
+      description:
+        "Read field or method declarations from a standalone JVM class",
+      sessionTarget: { description: "JVM class file" },
+      fields: {
+        table: { description: "Declaration table to read" },
+        name: { description: "Exact JVM member name, case-sensitive" },
+        descriptor: { description: "Exact JVM descriptor, such as (I)V" },
+        offset: {
+          description: "Zero-based offset within matching declarations",
+        },
+        limit: { description: "Maximum declarations to return" },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "extract_artifact"),
     {
       description:
         "Extract all or selected regular artifact contents safely; DMG extraction is unavailable",
       sessionTarget: artifactTarget,
-      jsonText: ["artifact_limits"],
+      jsonText: ["artifact_limits", "jar_class"],
       fields: {
         ...artifactFields,
         occurrence_ids: {
@@ -101,11 +115,6 @@ export const registerInventoryCommands = (
   );
 };
 
-/**
- * Apple bundle resource commands. Each operation runs on the bundle or
- * Mach-O an MCP session holds open, so the CLI opens it as the session
- * target and passes the rest of the contract input.
- */
 export const registerAppleBundleCommands = (
   cli: CliInstance,
   logger: Logger,

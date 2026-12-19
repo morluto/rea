@@ -89,7 +89,6 @@ const mappingSchema = z
   })
   .strict();
 
-/** Strict input for explicit static/runtime hypothesis correlation. */
 export const staticRuntimeCorrelationInputSchema = z
   .object({
     static_comparisons: z.array(evidenceSchema).min(1),
@@ -134,7 +133,6 @@ const correlationItemSchema = z.object({
   limitations: z.array(z.string()),
 });
 
-/** Deterministic static/runtime correlation payload. */
 export const staticRuntimeCorrelationResultSchema = z.object({
   status: z.enum(["correlated", "contradicted", "unknown", "truncated"]),
   summary: z.object({
@@ -159,13 +157,8 @@ type StaticComparison = ParsedComparisonEvidence<
   "compare_artifacts" | "compare_functions"
 >;
 type RuntimeComparison = ParsedComparisonEvidence<"compare_process_captures">;
-/** Exact retained source records, used to classify unreported artifact paths. */
 type SourceEvidenceLookup = (evidenceId: string) => Evidence | undefined;
 
-/**
- * Per-call resolver for an artifact comparison's unreported paths; undefined
- * when its source inventories are unavailable.
- */
 type UnreportedPathResolver = (
   comparison: ArtifactComparisonEvidence,
 ) => UnreportedArtifactPathClassifier | undefined;
@@ -174,17 +167,10 @@ type ArtifactComparisonEvidence = Extract<
   { operation: "compare_artifacts" }
 >;
 
-/** Correlation options that do not change the public input contract. */
 export interface StaticRuntimeCorrelationOptions {
-  /**
-   * Resolve an artifact comparison's source inventories so a selected path it
-   * compared as unchanged, and therefore omitted from `changes`, can be
-   * evaluated. Without it, such a path remains unresolved.
-   */
   readonly sourceEvidence?: SourceEvidenceLookup;
 }
 
-/** Correlate only caller-declared static/runtime hypotheses. */
 export const correlateStaticAndRuntime = (
   input: unknown,
   options: StaticRuntimeCorrelationOptions = {},
@@ -401,11 +387,6 @@ const selectStatic = (
 const INVALID_ARTIFACT_SELECTOR =
   "Artifact selector must resolve exactly one compared artifact path";
 
-/**
- * Artifact comparisons omit unchanged paths from `changes`. Resolve the exact
- * compared inventories so an observed unchanged path keeps its status, while
- * a path neither inventory observed remains invalid caller input.
- */
 const selectUnreportedArtifactPath = (
   comparison: ArtifactComparisonEvidence,
   logicalPath: string,
@@ -439,12 +420,6 @@ const selectUnreportedArtifactPath = (
       };
 };
 
-/**
- * Resolve and validate each artifact comparison's source inventories at most
- * once per correlation call, so many mappings into one comparison share the
- * parsed inventories and path index. A validation failure still fails the
- * whole call on first use.
- */
 const unreportedPathResolver = (
   sourceEvidence: SourceEvidenceLookup | undefined,
 ): UnreportedPathResolver => {

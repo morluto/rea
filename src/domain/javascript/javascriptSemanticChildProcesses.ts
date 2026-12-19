@@ -78,7 +78,6 @@ interface ChildInteractionContext {
   readonly spawnsByBinding: ReadonlyMap<string, readonly SpawnCandidate[]>;
 }
 
-/** Recover explicit asynchronous node:child_process ownership candidates. */
 export const collectJavaScriptSemanticChildProcesses = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -271,9 +270,6 @@ const childInteraction = (
   };
 };
 
-// Node applies SIGTERM when kill() receives no runtime argument or undefined.
-// Array-literal spreads are expanded to find that argument, and immutable
-// aliases resolve to their initializer; anything else leaves the signal unknown.
 const killSignalName = (
   args: t.CallExpression["arguments"],
   state: JavaScriptSemanticAnalysisState,
@@ -292,10 +288,6 @@ const killSignalName = (
     : null;
 };
 
-/**
- * Select the first runtime argument through array-literal spreads. "none"
- * means no argument, and an array hole passes a runtime "undefined".
- */
 const firstRuntimeArgument = (
   args: readonly (t.Node | null)[],
 ): t.Expression | "none" | "undefined" | "unknown" => {
@@ -310,7 +302,6 @@ const firstRuntimeArgument = (
   return "none";
 };
 
-/** Follow const aliases whose only write is one unconditional initializer. */
 const immutableAliasValue = (
   node: t.Expression,
   state: JavaScriptSemanticAnalysisState,
@@ -406,7 +397,6 @@ const resolveChildCandidates = (
       continue;
     }
     visited.add(current);
-    // Spawn-result assignment already admits await as an identity wrapper.
     if (t.isAwaitExpression(current)) {
       pending.push(current.argument);
       continue;
@@ -425,17 +415,12 @@ const resolveChildCandidates = (
     }
     for (const candidate of spawnsByBinding.get(binding.bindingId) ?? [])
       fallback.add(candidate);
-    // An alias captures its source at its initializer read, not at the later
-    // interaction. The shared selector retains all sources across uncertain
-    // control flow, loops and writes in other activations.
     const snapshot = semanticBindingAtRead(binding, current, state);
     const selected = snapshot.binding;
     const initializers = [
       ...selected.initializers,
       ...selected.referenceInitializers,
     ];
-    // Defaults and other reference sources do not exclude a caller-supplied
-    // value, even when they are the binding's only retained source.
     if (initializers.length !== 1 || selected.referenceInitializers.length > 0)
       complete = false;
     const stable = semanticStableInitializer(binding, state);
@@ -446,9 +431,6 @@ const resolveChildCandidates = (
         complete = false;
         continue;
       }
-      // A lone assignment can still be later or belong to another activation.
-      // Only initialized lexical declarations exclude an earlier undefined value
-      // without a same-body ordering proof.
       if (
         !(stable === initializer && !binding.declarationKinds.has("var")) &&
         snapshot.status !== "ordered"
@@ -457,8 +439,6 @@ const resolveChildCandidates = (
       pending.push(initializer.node);
     }
   }
-  // Preserve historical candidates with explicit uncertainty when the selected
-  // value cannot be established; a binding inventory alone never proves identity.
   if (!complete) for (const candidate of fallback) candidates.add(candidate);
   return {
     candidates: [...candidates],
@@ -477,7 +457,6 @@ const spawnArguments = (
     candidate.method !== "exec" && t.isArrayExpression(second)
       ? second
       : undefined;
-  // exec(command[, options][, callback]) has no argv slot.
   const options = t.isSpreadElement(args[0])
     ? args[0]
     : candidate.method === "exec"
@@ -491,19 +470,12 @@ const spawnArguments = (
       !argv.elements.some((element) => t.isSpreadElement(element))
         ? argv.elements.length
         : null,
-    // Node copies its options before validation. Accessors in that copy may
-    // change later members, so every consumer shares the same parsed facts.
     readOption: staticObjectCopyPropertyReader(options, context.isNullish),
   };
   context.arguments.set(candidate, result);
   return result;
 };
 
-/**
- * Node replaces a falsy `options.env` with a copy of the parent environment, so
- * a nullish, empty-string, zero or `false` value passes the whole environment
- * through instead of supplying one.
- */
 const environmentSupplied = (
   readOption: ChildSpawnArguments["readOption"],
   context: ChildSpawnContext,
@@ -521,13 +493,6 @@ const environmentSupplied = (
   return staticJavaScriptTruthiness(value) !== false;
 };
 
-/**
- * The `stdio` string values Node accepts for `spawn`, `execFile` and `fork`.
- *
- * Measured on Node 24.22.1: `"pipe"`, `"overlapped"`, `"inherit"` and `"ignore"` start a
- * child; `"ipc"`, `"PIPE"`, `"pipe "`, `"pipeline"`, `"stream"` and `"stdio"` all throw
- * `ERR_INVALID_ARG_VALUE` before anything is created. The set is exact and case-sensitive.
- */
 const STREAM_STDIO_MODES = new Set([
   "pipe",
   "overlapped",
@@ -535,20 +500,6 @@ const STREAM_STDIO_MODES = new Set([
   "ignore",
 ] as const);
 
-/**
- * Whether an exact string `stdio` makes the call throw before a child exists.
- *
- * `spawn` passes the string to `getValidStdio`, so every value outside
- * `STREAM_STDIO_MODES` throws. `fork` sends the string through `stdioStringToArray`, which
- * refuses `""` on its own — it does not split the string and it never appends `"ipc"`, so
- * the rejection is that one explicit check rather than an IPC-count rule. Measured on Node
- * 24.22.1: `spawn(..., {stdio: ""})` starts a child while `fork(..., {stdio: ""})` throws
- * `ERR_INVALID_ARG_VALUE`.
- *
- * `exec` and `execFile` are excluded by the caller: async `execFile` does not forward
- * `stdio` to its underlying `spawn` at all, so `execFile(..., {stdio: "bad"})` returns a
- * real child, which `stdioMode` already records as `"default"`.
- */
 const rejectsStdioString = (
   value: string,
   method: JavaScriptSemanticChildProcessSpawn["method"],
@@ -562,7 +513,6 @@ const stdioMode = (
   method: JavaScriptSemanticChildProcessSpawn["method"],
   context: ChildSpawnContext,
 ): string => {
-  // Async exec/execFile do not forward options.stdio to their underlying spawn.
   if (method === "exec" || method === "execFile") return "default";
   if (options === undefined) return "default";
   const expression = unwrapJavaScriptExpression(options).node;
@@ -576,26 +526,15 @@ const stdioMode = (
     return unsetStdioMode(readOption, method, context);
   if (t.isStringLiteral(value)) return value.value;
   if (t.isArrayExpression(value)) return "array";
-  // fork ignores any other known stdio value and falls back to `silent`.
   if (method === "fork" && staticJavaScriptTruthiness(value) !== undefined)
     return unsetStdioMode(readOption, method, context);
   return "dynamic";
 };
 
-/**
- * Whether a `stdio` member is a string Node refuses at the call site.
- *
- * The value is read through the shared literal owner rather than the AST kind, because a
- * no-substitution template literal is the same string to Node: measured on Node 24.22.1,
- * `{stdio: \`ipc\`}` throws `ERR_INVALID_ARG_VALUE` while `{stdio: \`pipe\`}` starts a
- * child. A non-string value is left to `stdioMode`, which already reports it as
- * `"dynamic"`, so this filter only speaks about strings.
- */
 const rejectsStdioLiteral = (
   candidate: SpawnCandidate,
   context: ChildSpawnContext,
 ): boolean => {
-  // Async exec/execFile do not forward options.stdio to their underlying spawn.
   if (candidate.method === "exec" || candidate.method === "execFile")
     return false;
   const { readOption } = spawnArguments(candidate, context);
@@ -606,15 +545,6 @@ const rejectsStdioLiteral = (
   return rejectsStdioString(literal.value, candidate.method);
 };
 
-/**
- * Node's `fork` requires an explicit `stdio` array to carry exactly one IPC
- * channel. An array that provably omits `"ipc"` throws
- * ERR_CHILD_PROCESS_IPC_REQUIRED, and one that names `"ipc"` twice throws
- * ERR_IPC_ONE_PIPE; both throws are synchronous, before any child process
- * exists, so such a call is not a spawn at all. A string `stdio` is normalised
- * with a single `"ipc"` appended, so only the array form can be wrong; a spread
- * or unreadable element may still change the count and is therefore left alone.
- */
 const forkRejectsStdioArray = (
   candidate: SpawnCandidate,
   context: ChildSpawnContext,
@@ -639,7 +569,6 @@ const forkRejectsStdioArray = (
   return ipcCount !== 1;
 };
 
-/** Only proven invalid cwd paths or argv0 strings establish call-site rejection. */
 const rejectsProcessOptionLiteral = (
   candidate: SpawnCandidate,
   context: ChildSpawnContext,
@@ -650,17 +579,12 @@ const rejectsProcessOptionLiteral = (
     if (lookup.status !== "explicit") continue;
     const value = unwrapJavaScriptExpression(lookup.value).node;
     if (context.isNullish(value)) continue;
-    // The value is read through the shared literal owner, so a no-substitution template
-    // literal counts as the string Node receives: measured on Node 24.22.1,
-    // `{cwd: \`/tmp\`}` and `{argv0: \`x\`}` both start a child.
     const literal = readExactJavaScriptLiteral(value);
     if (literal.found) {
       if (typeof literal.value === "string") continue;
       return true;
     }
     if (t.isStringLiteral(value)) continue;
-    // A constructor can return a URL or another accepted path value. Its name
-    // cannot prove that cwd is invalid, including qualified and custom constructors.
     if (member === "cwd" && t.isNewExpression(value)) continue;
     if (
       t.isObjectExpression(value) ||
@@ -678,13 +602,6 @@ const rejectsProcessOptionLiteral = (
   return false;
 };
 
-/**
- * Node validates the options object before creating anything, so a literal
- * primitive or literal array in that slot throws ERR_INVALID_ARG_TYPE
- * synchronously and no child process exists. `spawn` also rejects `null`
- * (`undefined` is its only exemption), while `fork` and `execFile` skip any
- * nullish options, and `exec` spreads its options and validates none of them.
- */
 const rejectsOptionsShape = (
   candidate: SpawnCandidate,
   context: ChildSpawnContext,
@@ -705,9 +622,6 @@ const rejectsOptionsShape = (
   const literal = readExactJavaScriptLiteral(value);
   if (literal.found)
     return !(candidate.method !== "spawn" && literal.value === null);
-  // An unshadowed `NaN` or `Infinity` is a number, and Node's options check
-  // rejects a number the same way it rejects any other primitive. `undefined`
-  // stays the one accepted global.
   if (
     t.isIdentifier(value) &&
     (value.name === "NaN" || value.name === "Infinity") &&
@@ -717,25 +631,6 @@ const rejectsOptionsShape = (
   return isUnpricedPrimitiveLiteral(value);
 };
 
-/**
- * Node validates the command before it normalizes anything else, so a command it
- * refuses throws synchronously and no child process exists.
- *
- * Measured on Node 24.22.1 for spawn, execFile, exec and fork:
- *
- *   a missing command, null, undefined, a number, a boolean,
- *   an object or an array                  -> THREW ERR_INVALID_ARG_TYPE
- *   a string holding a NUL byte            -> THREW ERR_INVALID_ARG_VALUE
- *   ""                                     -> THREW ERR_INVALID_ARG_VALUE, except fork("")
- *                                             which starts a child
- *   " " or any other non-empty string      -> child
- *
- * fork validates its module as a path, not a string: a WHATWG URL, an object
- * with own `href` and `protocol`, a class with static ones, and a Uint8Array
- * all start a child, so an object, class or `new` value stays for fork.
- *
- * Only a command proven by source syntax counts; a spread or computed value stays.
- */
 const rejectsCommand = (
   candidate: SpawnCandidate,
   context: ChildSpawnContext,
@@ -759,11 +654,9 @@ const rejectsCommand = (
       t.isFunctionExpression(value) ||
       t.isRegExpLiteral(value)
     );
-  // `new` always yields an object, which Node's string check refuses.
   return isObjectValuedSyntax(value, context);
 };
 
-/** Syntax whose value is always an object, never a primitive. */
 const isObjectValuedSyntax = (
   value: t.Node,
   context: ChildSpawnContext,
@@ -782,7 +675,6 @@ type ChildOptionValue =
   | { readonly kind: "primitive"; readonly value: unknown }
   | { readonly kind: "bigint" | "object" | "unknown" };
 
-/** Classify an option member only as far as source syntax proves it. */
 const childOptionValue = (
   node: t.Node,
   context: ChildSpawnContext,
@@ -801,8 +693,6 @@ const childOptionValue = (
     isUnshadowedGlobal(value, state, value.name)
   )
     return { kind: "primitive", value: Number(value.name) };
-  // The shared reader refuses a non-finite numeric literal such as `1e400` and a
-  // signed one such as `-0` or `-1e400`; `-0` stays an accepted timeout.
   if (t.isNumericLiteral(value))
     return { kind: "primitive", value: value.value };
   if (
@@ -815,7 +705,6 @@ const childOptionValue = (
         kind: "primitive",
         value: value.operator === "-" ? -operand.value : operand.value,
       };
-    // `-1n` is a BigInt; `+1n` throws before any options object exists.
     if (t.isBigIntLiteral(operand)) return { kind: "bigint" };
   }
   if (t.isBigIntLiteral(value)) return { kind: "bigint" };
@@ -823,7 +712,6 @@ const childOptionValue = (
   return { kind: "unknown" };
 };
 
-/** A value proven to be something other than what `accepts` admits. */
 const provenOtherThan =
   (accepts: (value: unknown) => boolean) =>
   (option: ChildOptionValue): boolean =>
@@ -834,25 +722,6 @@ const provenOtherThan =
 const ALL_SPAWN_METHODS = ["spawn", "execFile", "exec", "fork"] as const;
 const isBoolean = (value: unknown) => typeof value === "boolean";
 
-/**
- * Options Node validates while normalizing a spawn, before any child exists.
- * Measured on Node 24.22.1; each rule applies only to the methods that forward
- * the member to that validation:
- *
- *   timeout: -1 / 1.5 / "1" / true / NaN / Infinity / 0n -> THREW ERR_OUT_OF_RANGE
- *   timeout: 0 / 1e3 / 2 ** 53 / null / undefined       -> child
- *   spawn and fork: detached, windowsHide or windowsVerbatimArguments that is
- *   not a boolean, null or undefined                      -> THREW ERR_INVALID_ARG_TYPE
- *   spawn and fork: serialization other than "json", "advanced" or undefined,
- *   including null                                        -> THREW ERR_INVALID_ARG_VALUE
- *   spawn and execFile: shell that is not a boolean, string, null or
- *   undefined                                             -> THREW ERR_INVALID_ARG_TYPE
- *   execFile and exec: maxBuffer -1 / NaN / "1" / 0n      -> THREW ERR_OUT_OF_RANGE
- *   execFile and exec: maxBuffer 0 / 1.5 / Infinity       -> child
- *
- * execFile does not forward the boolean flags or serialization to its spawn,
- * and exec replaces a non-string shell with the default one.
- */
 const VALIDATED_CHILD_OPTIONS: readonly {
   readonly member: string;
   readonly methods: readonly JavaScriptSemanticChildProcessSpawn["method"][];
@@ -914,7 +783,6 @@ const rejectsValidatedOption = (
   });
 };
 
-/** Select only callback slots whose overload is established by source syntax. */
 const rejectsCallback = (
   candidate: SpawnCandidate,
   context: ChildSpawnContext,
@@ -928,7 +796,6 @@ const rejectsCallback = (
   const third = args[2] && unwrapJavaScriptExpression(args[2]).node;
   let callback: t.Node | undefined;
   if (candidate.method === "exec") {
-    // A function in slot 1 replaces slot 2, even when slot 2 is not callable.
     if (
       second !== undefined &&
       !context.isNullish(second) &&
@@ -943,7 +810,6 @@ const rejectsCallback = (
     context.isArray(second) ||
     context.isNullish(second)
   ) {
-    // With argv present, a third-slot function replaces the fourth callback.
     if (
       third !== undefined &&
       !context.isNullish(third) &&
@@ -973,17 +839,12 @@ const isUnpricedPrimitiveLiteral = (value: t.Node): boolean => {
   if (t.isNumericLiteral(value) || t.isBigIntLiteral(value)) return true;
   if (!t.isUnaryExpression(value)) return false;
   if (value.operator === "void") return false;
-  // `!` and `~` always yield a primitive, whatever their operand.
   if (value.operator === "!" || value.operator === "~") return true;
   if (value.operator !== "+" && value.operator !== "-") return false;
   const argument = unwrapJavaScriptExpression(value.argument).node;
   return t.isNumericLiteral(argument) || t.isBigIntLiteral(argument);
 };
 
-/**
- * Without a string or array `stdio`, Node's `fork` pipes the standard streams
- * when `silent` is truthy and inherits them otherwise.
- */
 const unsetStdioMode = (
   readOption: ChildSpawnArguments["readOption"],
   method: JavaScriptSemanticChildProcessSpawn["method"],

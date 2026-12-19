@@ -19,7 +19,6 @@ const analysis = {
     ),
 };
 
-/** A fake tool on PATH that answers REA's -v probe with `banner`. */
 const writeRizin = async (
   directory: string,
   output: string,
@@ -151,8 +150,6 @@ it("keeps the probe's identification when the command then fails to start", asyn
     await client.connect(clientTransport);
     for (const scenario of [
       {
-        // One argument past macOS's 1 MiB ARG_MAX and Linux's 128 KiB
-        // single-argument limit: the host refuses the launch with E2BIG.
         command: "x".repeat(2 * 1024 * 1024),
         probe: "",
         banner: "rizin 0.9.1 @ linux-x86-64",
@@ -163,14 +160,10 @@ it("keeps the probe's identification when the command then fails to start", asyn
         },
       },
       {
-        // The probe removes the executable, so the launch finds nothing.
-        // PATH holds only the fake tool, so rm is named by its path. The
-        // banner identifies no tool, so the identity is assumed.
         command: "iI",
         probe: '/bin/rm -f "$0"; ',
         banner: "Warning: 123 plugins could not be loaded",
         code: "capability_unavailable",
-        // The launch names the file the lookup found, which it ran.
         diagnostics: {
           boundary: "provider-launch",
           command: executable,
@@ -211,7 +204,6 @@ it("keeps the probe's identification when the command then fails to start", asyn
           },
         },
       });
-      // Nothing describes command output that was never produced.
       expect(error.details).not.toHaveProperty("partial_observation");
       expect(error.details).not.toHaveProperty("captured_output");
     }

@@ -10,7 +10,6 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { HopperStartError } from "../hopper/HopperErrors.js";
-// Unix socket paths have a short platform limit; the canonical system temp path can exceed it.
 const createTestTempDirectory = async (prefix: string): Promise<string> => {
   const directory = await mkdtemp(join("/tmp", prefix));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -81,7 +80,6 @@ const { acquireOwnedLease } = await import("./OwnedLease.js");
 const { HopperApplicationLauncher } =
   await import("../hopper/BridgeLauncher.js");
 
-/** Leave the production lease's real socket path bound by an exited process. */
 const leaveStaleHopperSocket = async (directory: string): Promise<string> => {
   const reservation = await acquireLinuxHopperApplicationLease({
     directory,

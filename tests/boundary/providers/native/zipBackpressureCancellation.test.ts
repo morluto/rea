@@ -36,7 +36,6 @@ it("cancels a ZIP read while its consumer is applying backpressure", async () =>
         reason: "cancelled",
       });
     } finally {
-      // Resume an old adapter's stalled producer so a failing regression owns cleanup too.
       stream.resume();
       stream.destroy();
     }

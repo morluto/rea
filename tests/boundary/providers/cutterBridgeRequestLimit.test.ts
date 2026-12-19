@@ -262,7 +262,6 @@ it("returns the matching session when the other ceiling descriptor is stale", as
   });
   await writeDescriptor(directory, other, await closedPort(), TOKEN);
   const client = clientFor(directory, "8192");
-  // The stale session's failed probe stays visible beside the found session.
   const limitations = cutterDiscoveryLimitations("sessions_found", {
     unreadable: 0,
     unanswered: 1,
@@ -542,8 +541,6 @@ it("accepts the frame ceiling and reports omitted output for one byte over", asy
     command: "over",
     json: false,
   });
-  // The command was sent, so its completion is unknown; the limit that
-  // omitted the response is the failure's own setting fact.
   expect(oversize).toMatchObject({
     ok: false,
     error: {

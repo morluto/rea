@@ -1,4 +1,3 @@
-/** Share a close attempt and allow another attempt after rejection. */
 export class RetryableClose {
   #attempt: Promise<void> | undefined;
 

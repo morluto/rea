@@ -17,16 +17,13 @@ import {
   type ProcessCaptureTruncationDetails,
 } from "./processCaptureCoverage.js";
 
-/** Normalized raw PTY chunk, preserving transport-level output differences. */
 export interface TerminalFrame {
   readonly sequence: number;
   readonly at_ms: number;
   readonly data: string;
-  /** Pre-normalization PTY projection, omitted when it equals `data`; sensitive captures redact it. */
   readonly raw_data?: string | undefined;
 }
 
-/** Terminal state after control/resize parsing; sensitive captures use redacted PTY input. */
 export interface RenderedTerminalFrame {
   readonly sequence: number;
   readonly at_ms: number;
@@ -39,7 +36,6 @@ export interface RenderedTerminalFrame {
   readonly serialized_state: string;
 }
 
-/** Scheduled interaction; new private facts are paired, legacy records remain valid. */
 const interactionEventSchema = z
   .object({
     sequence: z.int().nonnegative(),
@@ -65,22 +61,18 @@ const interactionEventSchema = z
   });
 export type InteractionEvent = Readonly<z.infer<typeof interactionEventSchema>>;
 
-/** Observed finalization attempts after a deadline fired. */
 export interface ProcessCaptureFinalization {
   readonly requested_ms: number;
   readonly elapsed_ms: number | null;
-  /** Code the PTY reported for an exit not caused by a signal; otherwise null. */
   readonly exit_code: number | null;
   readonly signals: readonly {
     readonly signal: "SIGTERM" | "SIGKILL";
     readonly sent_at_ms: number;
     readonly delivery: "signaled" | "gone" | "identity-changed" | "unverified";
-    /** Why delivery could not be verified; present only for unverified attempts. */
     readonly reason?: string | undefined;
   }[];
 }
 
-/** One filesystem state used for before/after comparison. */
 interface FileStateIdentity {
   readonly path: string;
   readonly mode: number;
@@ -98,7 +90,6 @@ export type FileState = FileStateIdentity &
         readonly type: "symlink";
         readonly sha256: null;
         readonly symlink_target: string | null;
-        /** Exact stored target bytes; decoded text is only a display projection. */
         readonly symlink_target_hex: string;
       }
     | {
@@ -108,11 +99,9 @@ export type FileState = FileStateIdentity &
       }
   );
 
-/** Complete metadata returned for one root-aliased filesystem checkpoint. */
 export interface ProcessFilesystemSnapshot {
   readonly files: readonly FileState[];
   readonly truncated: boolean;
-  /** Physical root enumeration exhausted; unfollowed symlink scopes remain unknown. */
   readonly completeRoots: readonly string[];
   readonly coverage: FilesystemCoverage;
 }
@@ -146,7 +135,6 @@ type FileEffect = FileEffectIdentity &
       }
   );
 
-/** A sampled owned-process observation; sampling cannot prove syscall completeness. */
 export interface ProcessSample {
   readonly at_ms: number;
   readonly pid: number;
@@ -156,7 +144,6 @@ export interface ProcessSample {
   readonly session_id: number | null;
 }
 
-/** Initial or final filesystem snapshot selected for observation. */
 export interface FilesystemCheckpoint {
   readonly name: string;
   readonly at_ms: number;
@@ -165,7 +152,6 @@ export interface FilesystemCheckpoint {
   readonly truncated: boolean;
 }
 
-/** Capture collection whose members participate in global observation order. */
 export const PROCESS_CAPTURE_EVENT_COLLECTIONS = [
   "frames",
   "rendered_frames",
@@ -178,20 +164,17 @@ export const PROCESS_CAPTURE_EVENT_COLLECTIONS = [
 export type ProcessCaptureEventCollection =
   (typeof PROCESS_CAPTURE_EVENT_COLLECTIONS)[number];
 
-/** One reference from global observation order into a capture collection. */
 export interface ProcessCaptureEventJournalEntry {
   readonly capture_order: number;
   readonly collection: ProcessCaptureEventCollection;
   readonly index: number;
 }
 
-/** Shared observation callback used by every process-capture producer. */
 export type RecordProcessCaptureEvent = (
   collection: ProcessCaptureEventCollection,
   index: number,
 ) => void;
 
-/** Observed process-tree settlement and subsequent owned-resource cleanup. */
 export type ProcessSettlement =
   | VerifiedProcessSettlement
   | {
@@ -212,7 +195,6 @@ export type VerifiedProcessSettlement =
       readonly cleanup_outcome: "cleaned" | "failed";
     };
 
-/** The launched root process as the capture observed it. */
 export const processCaptureRootProcessSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("observed"),
@@ -223,12 +205,10 @@ export const processCaptureRootProcessSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unknown"), reason: z.string().min(1) }),
 ]);
 
-/** The launched root process as the capture observed it. */
 export type ProcessCaptureRootProcess =
   | {
       readonly state: "observed";
       readonly pid: number;
-      /** Platform start identity from `src/process`; opaque. */
       readonly start_time: string;
     }
   | { readonly state: "withheld-by-caller" }
@@ -253,19 +233,12 @@ export interface UnverifiedProcessCapture {
     readonly comparison_contract: Readonly<Record<string, unknown>>;
     readonly full_scenario_sha256: string;
     readonly comparison_contract_sha256: string;
-    /** Digest of the selected file sampled before spawn, when readable. */
     readonly selected_executable_sha256: string | null;
-    /** Digest associated with the launch only when path metadata stayed stable across spawn. */
     readonly executable_sha256: string | null;
     readonly executable_identity: {
       readonly state: "path_metadata_unchanged" | "unknown";
       readonly reason: string | null;
     };
-    /**
-     * The launched root process: its PID and the start identity read for it
-     * by the `src/process` identity primitives, withheld when the caller
-     * selected PID normalization, or unknown with the reason.
-     */
     readonly root_process: ProcessCaptureRootProcess;
     readonly normalization_sha256: string;
   };
@@ -282,13 +255,11 @@ export interface UnverifiedProcessCapture {
   readonly settlement: VerifiedProcessSettlement;
   readonly process_samples: readonly ProcessSample[];
   readonly filesystem_checkpoints: readonly FilesystemCheckpoint[];
-  /** Global observation order across independently recorded collections. */
   readonly event_journal: readonly ProcessCaptureEventJournalEntry[];
   readonly files_before: readonly FileState[];
   readonly files_after: readonly FileState[];
   readonly filesystem_effects: readonly FileEffect[];
   readonly truncated: boolean;
-  /** Per-source accounting for the producer's actual capture coverage. */
   readonly truncation_details: ProcessCaptureTruncationDetails;
   readonly limitations: readonly string[];
   readonly residual_unknowns: readonly {
@@ -306,7 +277,6 @@ export interface UnverifiedProcessCapture {
   readonly cleanup: {
     readonly owned_process_group: "verified";
     readonly temporary_root: "removed";
-    /** Unrelated processes whose ownership token the host could not expose. */
     readonly unverified_processes?:
       | readonly UnverifiedCleanupProcess[]
       | undefined;
@@ -319,13 +289,11 @@ const fileStateShape = {
   size: z.int().nonnegative(),
 };
 
-/** An unrelated process left untouched because its ownership is unknown. */
 export interface UnverifiedCleanupProcess {
   readonly pid: number;
   readonly reason: string;
 }
 
-/** A resource cleanup result retained when observations cannot be verified. */
 export interface ProcessCaptureResourceCleanup {
   readonly state: "cleaned" | "failed" | "unverified" | "not_required";
   readonly reason: string | null;
@@ -340,12 +308,10 @@ export interface ProcessCaptureCleanupReport {
   readonly temporary_root: ProcessCaptureResourceCleanup;
 }
 
-/** One observation field that may be unavailable when capture completion fails. */
 export type PartialProcessObservationField<T> =
   | { readonly state: "available"; readonly value: T }
   | { readonly state: "unavailable"; readonly reason: string };
 
-/** Available and unavailable fields when a run never becomes a full capture. */
 export interface IncompleteProcessCaptureObservations {
   readonly target_pid: PartialProcessObservationField<number>;
   readonly frames: PartialProcessObservationField<readonly TerminalFrame[]>;
@@ -381,7 +347,6 @@ export interface IncompleteProcessCaptureObservations {
   readonly manifest: PartialProcessObservationField<
     UnverifiedProcessCapture["manifest"]
   >;
-  /** Facts retained after completion failed; omitted when the failure retained none. */
   readonly residual_unknowns?:
     | UnverifiedProcessCapture["residual_unknowns"]
     | undefined;
@@ -422,7 +387,6 @@ const fileStateSchema = z.discriminatedUnion("type", [
     symlink_target: z.null(),
   }),
 ]);
-/** Canonical checkpoint facts retained even when capture completion fails. */
 export const processFilesystemSnapshotSchema = z.strictObject({
   files: z.array(fileStateSchema),
   truncated: z.boolean(),
@@ -456,7 +420,6 @@ const fileEffectSchema = z.discriminatedUnion("status", [
     reason: z.string().min(1),
   }),
 ]);
-/** Exact serialized shape of a process capture. */
 const processSettlementSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("quiesced"),
@@ -710,7 +673,6 @@ const incompleteCaptureObservationSchema = z.strictObject({
   observations: incompleteProcessCaptureObservationsSchema,
 });
 
-/** Validated, non-comparable process observations attached to execution or cleanup errors. */
 export const partialProcessCaptureObservationSchema = z
   .union([
     completedCaptureObservationSchema.extend(
@@ -856,12 +818,10 @@ export const partialProcessCaptureObservationSchema = z
       });
   });
 
-/** One collected payload: completed capture data or explicit unavailable fields. */
 export type PartialProcessCaptureObservation = z.infer<
   typeof partialProcessCaptureObservationSchema
 >;
 
-/** Exact serialized shape plus all process-capture semantic invariants. */
 export const processCaptureSchema = processCaptureShapeSchema
   .superRefine((capture, context) => {
     if (capture.settlement.cleanup_outcome === "failed")

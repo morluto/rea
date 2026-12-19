@@ -122,7 +122,6 @@ const segmentSchema = z.object({
   initial_permissions: permissionSchema,
   sections: coverage(sectionSchema),
 });
-/** Derived from `name` by the shared Mach-O symbol-name owner. */
 const runtimeNameSchema = z
   .string()
   .nullable()
@@ -130,7 +129,6 @@ const runtimeNameSchema = z
     "Symbol-table `name` without the one leading underscore Darwin adds to language-level symbols (`_main` is `main`, `__ZN3rea3addEii` is `_ZN3rea3addEii`), as LLDB and dlsym name it and observe_native_calls function breakpoints accept; a name without that underscore, such as `-[Class selector]`, is unchanged. Null when `name` is null or nothing remains.",
   );
 const symbolSchema = z.object({
-  /** Exact Mach-O symbol-table name, the source fact. */
   name: z.string(),
   runtime_name: runtimeNameSchema,
   address: hexAddress.nullable(),
@@ -139,13 +137,10 @@ const symbolSchema = z.object({
   source: z.string().nullable(),
 });
 const importSymbolSchema = z.object({
-  /** Resolved symbol identity; null when the textual row has multiple parses. */
   name: z.string().nullable(),
   runtime_name: runtimeNameSchema,
-  /** Exact import text retained when a chained suffix makes identity ambiguous. */
   raw_name: z.string().nullable(),
   name_status: z.enum(["exact", "ambiguous"]),
-  /** Addend is unknown when only the ambiguous text expression is available. */
   addend: hexAddress.nullable(),
   address: hexAddress.nullable(),
   weak: z.boolean().nullable(),
@@ -178,7 +173,6 @@ const buildMetadataSchema = z.object({
 export const inspectMachoSchema = z.object({
   bundle_provenance: bundleExecutableProvenanceSchema.exactOptional(),
   format: z.enum(["mach-o", "mach-o-universal"]),
-  /** Exact lipo slice selected for inspection and its offset in the input container. */
   selected_architecture: z.object({
     name: z
       .string()
@@ -241,7 +235,6 @@ export const inspectSignatureSchema = z.object({
     ),
   timestamp: z.string().nullable(),
   hardened_runtime: z.boolean().nullable(),
-  /** Which slice the facts above describe, and what is known of the others. */
   slices: z.strictObject({
     described: z
       .string()

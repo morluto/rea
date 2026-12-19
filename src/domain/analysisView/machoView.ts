@@ -30,7 +30,6 @@ const MACHO_COLLECTIONS = [
 ] as const;
 type MachoCollection = (typeof MACHO_COLLECTIONS)[number];
 
-/** Original inspect_macho rows; offsets count rows in the retained collection. */
 export const machoViewRequestSchema = z.strictObject({
   kind: z.literal("macho"),
   facet: z.enum([...MACHO_COLLECTIONS, "provenance"]),
@@ -39,11 +38,9 @@ export const machoViewRequestSchema = z.strictObject({
 });
 
 const { shape } = inspectMachoSchema;
-/** Preserve the existing exact page rows using the producer's fields and defaults. */
 const exactRows = <Shape extends z.ZodRawShape>(
   rows: z.ZodArray<z.ZodObject<Shape>>,
 ) => z.array(z.strictObject(rows.element.shape));
-/** Each facet's exact rows, owned by the complete producer contract. */
 export const machoViewRows = {
   entrypoints: exactRows(shape.entrypoints.shape.items),
   architectures: exactRows(shape.architectures.shape.items),
@@ -64,7 +61,6 @@ type MachoPageSelection = {
   };
 }[keyof typeof machoViewRows];
 
-/** The producer's own coverage of the paged collection, not of this page. */
 export const machoViewContextSchema = z.strictObject({
   source_total: z.int().nonnegative().nullable(),
   source_exhaustive: z.boolean(),
@@ -76,7 +72,6 @@ const collectionCountSchema = z.strictObject({
   exhaustive: z.boolean(),
 });
 
-/** Slice identity and per-collection counts without the collections themselves. */
 export const machoSummarySchema = z.strictObject({
   bundle_provenance: shape.bundle_provenance,
   format: shape.format,
@@ -97,7 +92,6 @@ export const machoSummarySchema = z.strictObject({
 
 type MachoReport = z.output<typeof inspectMachoSchema>;
 
-/** Counts replace rows; every collection caveat stays in the limitations. */
 const summarizeMacho = (
   report: MachoReport,
   parentLimitations: readonly string[],
@@ -137,7 +131,6 @@ const summarizeMacho = (
   };
 };
 
-/** Project retained inspect_macho Evidence without rerunning native tools. */
 export const projectMachoView = createReportProjector(
   inspectMachoSchema,
   ["summary", "macho"],
@@ -225,7 +218,6 @@ export const projectMachoView = createReportProjector(
           } as JsonValue,
         },
       );
-    // The selected facet and its rows come from the same retained collection.
     const selection = { view: { ...view }, item } as MachoPageSelection;
     return ok({
       ...common,

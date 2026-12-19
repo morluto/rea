@@ -5,14 +5,6 @@ import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.MemoryBlock;
 import java.math.BigInteger;
 
-/**
- * Seed the declared DOS COM analysis context before default auto-analysis.
- *
- * ComLoader ("Old-style DOS Executable (COM)") maps a 256-byte placeholder at
- * 0000:0000 and the file at 0000:0100. The explicit BinaryLoader fallback maps
- * the file alone at 1000:0100. Both stay on x86:LE:16:Real Mode. Segment
- * registers match the load segment so later instructions use that coordinate.
- */
 public final class ReaGhidraPrepareCom extends GhidraScript {
     private static final String COM_FORMAT = "Old-style DOS Executable (COM)";
     private static final String RAW_FORMAT = "Raw Binary";
@@ -34,7 +26,6 @@ public final class ReaGhidraPrepareCom extends GhidraScript {
         currentProgram.getOptions(Program.PROGRAM_INFO).setBoolean("REA DOS COM prepared", true);
     }
 
-    /** ComLoader's PSP placeholder and file image, with segment registers at 0. */
     private void prepareComLoader(AddressSpace space) throws Exception {
         Address psp = space.getAddress("0000:0000");
         Address entry = space.getAddress("0000:0100");
@@ -51,7 +42,6 @@ public final class ReaGhidraPrepareCom extends GhidraScript {
         seed(entry, psp, code.getEnd(), BigInteger.ZERO);
     }
 
-    /** Explicit raw fallback: file bytes only, at the fixed real-mode segment. */
     private void prepareBinaryLoader(AddressSpace space) throws Exception {
         Address entry = space.getAddress("1000:0100");
         Address start = currentProgram.getMinAddress();

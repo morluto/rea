@@ -7,7 +7,21 @@ import { pathToFileURL } from "node:url";
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
-/** Exercise the packaged updater with real npm and a local release registry fixture. */
+const transientRegistryReply = (error) => {
+  if (!(
+    error instanceof TypeError &&
+    error.cause instanceof Error &&
+    "code" in error.cause
+  ))
+    return;
+  switch (error.cause.code) {
+    case "ECONNRESET":
+      return { status: 502, body: "npm registry connection reset" };
+    case "UND_ERR_CONNECT_TIMEOUT":
+      return { status: 504, body: "npm registry connection timed out" };
+  }
+};
+
 export async function verifyPackageUpdate({
   prefix,
   packageRoot,
@@ -19,6 +33,7 @@ export async function verifyPackageUpdate({
   const metadataPath = join(packageRoot, "package.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
   const archive = await readFile(tarball);
+  const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
   const entry = join(packageRoot, "scripts", "rea.mjs");
   const home = join(workspace, "update-home");
   const homeEnvironment = packageVerifierHomeEnvironment(home);
@@ -31,13 +46,8 @@ export async function verifyPackageUpdate({
   const fixture = new AbortController();
   const server = createServer((request, response) => {
     void serveRegistry(request, response).catch((error) => {
-      // Let npm retry an upstream reset using its registry retry policy.
-      const connectionReset =
-        error instanceof TypeError &&
-        error.cause instanceof Error &&
-        "code" in error.cause &&
-        error.cause.code === "ECONNRESET";
-      if (!connectionReset) {
+      const retry = transientRegistryReply(error);
+      if (retry === undefined) {
         fixtureFailure ??= { cause: error };
         fixture.abort(fixtureFailure.cause);
       }
@@ -45,18 +55,15 @@ export async function verifyPackageUpdate({
         response.destroy();
         return;
       }
-      response.writeHead(connectionReset ? 502 : 500, {
+      response.writeHead(retry?.status ?? 500, {
         "Content-Type": "text/plain; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
       });
-      response.end(
-        connectionReset ? "npm registry connection reset" : String(error),
-      );
+      response.end(retry?.body ?? String(error));
     });
   });
   let registry;
   async function serveRegistry(request, response) {
-    // A leading // belongs to an origin-form HTTP path, not a URL authority.
     const requested = new URL(
       request.url.startsWith("/") ? `${registry}${request.url}` : request.url,
     );
@@ -72,7 +79,7 @@ export async function verifyPackageUpdate({
               ...metadata,
               dist: {
                 tarball: `${registry}/release.tgz`,
-                integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
+                integrity,
               },
             },
           },
@@ -106,8 +113,6 @@ export async function verifyPackageUpdate({
       if (typeof address !== "object" || address === null)
         throw new Error("Registry fixture did not bind");
       registry = `http://127.0.0.1:${address.port}`;
-      // Model an older installed release's identity while retaining the new updater
-      // under test. The registry supplies the unmodified packed target artifact.
       const generatedPath = join(
         packageRoot,
         "dist",
@@ -194,7 +199,6 @@ if (result.status === "failed") process.exitCode = 1;
         maintenance_read_only: true,
       };
     } catch (error) {
-      // The registry owns its failure; command cleanup remains with commands.
       throw fixtureFailure === undefined ? error : fixtureFailure.cause;
     }
   }, [

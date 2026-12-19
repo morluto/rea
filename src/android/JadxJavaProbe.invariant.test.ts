@@ -4,10 +4,6 @@ import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { inspectJadxJava } from "./JadxJavaProbe.js";
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 
-/**
- * runOwnedCommand observes every completed run before it resolves, so a run
- * that resolves unobserved is replaced here to reach the probe's invariant.
- */
 vi.mock("../process/OwnedCommand.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../process/OwnedCommand.js")>()),
   prepareOwnedCommand: async () => undefined,

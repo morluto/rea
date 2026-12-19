@@ -73,11 +73,6 @@ export const registerUtilityCommands = (
   registerReferenceSourceCommand(cli, logger, environment);
 };
 
-/**
- * Passive observation and active scenarios have different input contracts.
- * Only the scenario command accepts steps, so passive observation rejects
- * them as an unknown flag instead of silently dropping them.
- */
 const registerNativeUiCommands = (register: NativeRegistrar): void => {
   const sessionTarget = { description: "Local native executable or app path" };
   const fields = {
@@ -201,7 +196,6 @@ const invalidReferenceSourceExcludePaths = (
   ),
 });
 
-/** Parse caller exclusions before the import opens the selected tree. */
 const parseReferenceSourceExcludePaths = (
   encoded: string | undefined,
 ):
@@ -287,26 +281,26 @@ const registerReferenceSourceCommand = (
       ],
     ),
     run: ({ args, options }) =>
-      logProjected(logger, "import-reference-source", async () => {
-        const excludePaths = parseReferenceSourceExcludePaths(
-          options.excludePaths,
-        );
-        if (!excludePaths.ok) return excludePaths.failure;
-        const config = parseConfig(environment);
-        if (!config.ok)
-          return {
-            error: "Import failed",
-            ...projectAnalysisError(config.error),
-          };
-        const memberMutationAllowance =
-          resolveJavaScriptMemberMutationAllowance(environment);
-        if (!memberMutationAllowance.ok)
-          return {
-            error: "Import failed",
-            ...projectAnalysisError(memberMutationAllowance.error),
-          };
-        return withCommandCancellation((signal) =>
-          runReferenceSourceImport(
+      withCommandCancellation((signal) =>
+        logProjected(logger, "import-reference-source", async () => {
+          const excludePaths = parseReferenceSourceExcludePaths(
+            options.excludePaths,
+          );
+          if (!excludePaths.ok) return excludePaths.failure;
+          const config = parseConfig(environment);
+          if (!config.ok)
+            return {
+              error: "Import failed",
+              ...projectAnalysisError(config.error),
+            };
+          const memberMutationAllowance =
+            resolveJavaScriptMemberMutationAllowance(environment);
+          if (!memberMutationAllowance.ok)
+            return {
+              error: "Import failed",
+              ...projectAnalysisError(memberMutationAllowance.error),
+            };
+          return runReferenceSourceImport(
             {
               root: args.root,
               memberMutationAllowance: memberMutationAllowance.value,
@@ -322,9 +316,9 @@ const registerReferenceSourceCommand = (
             options.detail === "summary"
               ? (options.outlineDepth ?? 2)
               : undefined,
-          ),
-        );
-      }),
+          );
+        }),
+      ),
   });
 };
 

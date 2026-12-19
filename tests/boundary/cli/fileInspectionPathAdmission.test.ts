@@ -3,12 +3,6 @@ import { expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
-/**
- * File-inspection commands whose first positional argument is a caller-selected
- * local path. `localPathAdmissionCli.test.ts` checks empty selections for the same
- * set through a real CLI process. A NUL byte cannot cross an argv boundary, so
- * that half of the contract is verified here with the in-process CLI.
- */
 const fileInspectionCommands = [
   "inspect-sqlite-database",
   "inspect-python-pyc",
@@ -34,7 +28,6 @@ const fileInspectionCommands = [
   "inspect-native-data-type",
 ] as const;
 
-/** The advertised local-path grammar spells NUL as `\x00`. */
 const nulFreePattern = "^[^\\x00]*$";
 
 const serveJson = async (
@@ -69,9 +62,6 @@ it.each(fileInspectionCommands)(
       ]),
     });
 
-    // Admission is specific to invalid paths: a plain relative selection is
-    // not refused on the path field. Some commands require unrelated options,
-    // so only the path field is checked rather than the whole exit code.
     const admitted = await serveJson([command, "missing-sample.bin"]);
     const fieldErrors = (admitted.json.fieldErrors ?? []) as {
       path?: string;

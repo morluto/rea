@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Scan an operator-selected file with operator-selected rules, as over MCP. */
 export const registerYaraCommands = (
   cli: CliInstance,
   logger: Logger,

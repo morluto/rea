@@ -67,8 +67,6 @@ const completeBootloaderSchema = z.object({
   }),
 });
 
-// The compiled stdio fixture checks advertised schemas against their dialect
-// and validates actual tool responses.
 it.each(["compact"] as const)(
   "reads a flash dump at the caller's origin and keeps inputs in its identity (%s)",
   async (profile) => {
@@ -116,7 +114,6 @@ it.each(["compact"] as const)(
         chip: { target: "esp32" },
         partition_table: { flash_address: 0x8000, method: "default" },
       });
-      // The summary view gives each image's summary; complete keeps segments.
       const complete = await call("inspect_artifact", {});
       expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
       const { facts } = completeBootloaderSchema.parse(
@@ -155,14 +152,12 @@ it.each(["compact"] as const)(
       const extracted = await call("extract_artifact", {});
       const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
-      // nvs at flash 0x9000 is file offset 0x8000 in a dump read from 0x1000.
       expect(
         Buffer.compare(
           await readFile(join(result.output_root, "partitions/nvs.bin")),
           dump.subarray(0x9000, 0xd000),
         ),
       ).toBe(0);
-      // Reopening the same bytes with other inputs is a different target.
       const reopened = await call("open_binary", {
         path,
         format: "esp-flash-image",
@@ -187,7 +182,6 @@ it("summarizes a populated app slot and an erased one, and retains their full fa
   const root = await createTestTempDirectory("rea-esp-flash-mcp-apps-");
   const path = join(root, "device.bin");
   const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
-  // ota_1's first sector is erased; an older image's tail lies further in.
   const leftover = { at: 0x3_2000, bytes: pattern(0x200, 3) };
   await writeFile(
     path,
@@ -242,7 +236,6 @@ it("summarizes a populated app slot and an erased one, and retains their full fa
       },
     ],
   });
-  // The descriptor keeps what tells two builds apart, and no more.
   const ota0 = summary.root_format_metadata.apps[1]?.summary;
   expect(ota0?.descriptor).toEqual({
     kind: "app",
@@ -252,11 +245,9 @@ it("summarizes a populated app slot and an erased one, and retains their full fa
     secure_version: 0,
     app_elf_sha256: "ab".repeat(32),
   });
-  // Every load range names whether it is mapped from flash or loaded to RAM.
   expect(
     new Set(ota0?.load_ranges.map(({ classification }) => classification)),
   ).toEqual(new Set(["mapped", "loaded"]));
-  // The summary points at the inventory Evidence, which keeps full facts.
   const complete = await call("inspect_artifact", {});
   const inventory = evidenceResult(complete, artifactInspectionResultSchema)
     .substeps[0]?.evidence;
@@ -272,7 +263,6 @@ it("summarizes a populated app slot and an erased one, and retains their full fa
     facts: { image: { descriptor: { kind: "app", date: expect.any(String) } } },
   });
   expect(full[1]?.facts.segments).toHaveLength(ESP32C3_APP_SEGMENTS.length);
-  // The erased slot's written bytes stay on its entry, with the limitation.
   const entries = artifactInventoryResultSchema.parse(
     inventory?.normalized_result,
   ).occurrences;

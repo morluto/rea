@@ -172,10 +172,10 @@ it.each([
 it("recovers only admitted printable ranges at the default literal length", async () => {
   const parts = [
     Buffer.from("café\t日本語\n"),
-    Buffer.from([0xff, 0xfe, 0x41]), // Malformed UTF-8.
+    Buffer.from([0xff, 0xfe, 0x41]),
     Buffer.from("bad\0str"),
-    Buffer.from([0xc2, 0x85]), // C1 control.
-    Buffer.from([0xef, 0xbf, 0xbf]), // Noncharacter.
+    Buffer.from([0xc2, 0x85]),
+    Buffer.from([0xef, 0xbf, 0xbf]),
     Buffer.alloc(DEFAULT_LITERAL_BYTES, 0x61),
     Buffer.alloc(DEFAULT_LITERAL_BYTES + 1, 0x62),
   ];
@@ -456,8 +456,6 @@ it("bounds rejected-slice caching across thousands of distinct NUL slices withou
     },
     container,
   );
-  // Alternating pages bypass read-ahead. The oldest rejected candidate is
-  // read again after the bounded rejection cache forgets it.
   expect(firstTargetReads).toBe(2);
   expect(recovered).toEqual({
     evidence_kind: "inferred",
@@ -549,8 +547,6 @@ it("indexes 25,000 Mach-O load regions and sections without quadratic stalls and
     sections,
   };
 
-  // Indexing reads each mapping, load region and section once or twice
-  // (100,000 reads here); a per-lookup scan reads 25,000 regions per lookup.
   let tableReads = 0;
   const budget = 8 * count;
   const counted = <T extends object>(table: readonly T[]): readonly T[] =>
@@ -851,8 +847,6 @@ it("charges and reads only the admitted bytes of distant short string candidates
       reference_count: 1,
     })),
   );
-  // Read-only data is also scanned for headers. Charge every intersecting read,
-  // including any page prefetch whose start precedes the actual target.
   expect(payloadBytes).toBeGreaterThanOrEqual(rodata.length);
   expect(payloadBytes).toBeLessThanOrEqual(
     rodata.length + placements.length * 2,

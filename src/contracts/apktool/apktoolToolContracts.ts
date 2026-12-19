@@ -13,7 +13,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** Decode request with its delivery selection, which never reaches Apktool. */
 export const decodeAndroidResourcesRequestSchema =
   apktoolInputSchemas.decode_android_resources
     .extend({
@@ -34,7 +33,6 @@ export const decodeAndroidResourcesRequestSchema =
         });
     });
 
-/** Apktool resource decoding served by a caller-supplied launcher. */
 export const APKTOOL_TOOL_CONTRACTS = [
   {
     name: "inspect_apktool_client",
@@ -65,7 +63,7 @@ export const APKTOOL_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      'Decode APK resources with apktool d --no-src: readable manifest, version/SDK facts, string resources/locales and decoded file count. Uses a temporary workspace removed after projection; smali/source recovery belongs to JADX. Strings default to 2000 valid entries per table; use string_offset/string_limit and table.page.next_offset for later pages, checking target.sha256 across calls. Per-call string budgets can be raised without restart. decode_timeout_ms controls decoding (default 600000 ms), independently of output capture and version probes. locales lists every locale that has a strings.xml table. Omitted detail returns the decode inline when it fits the agent result budget, else retains it and returns counts without strings or manifest text. With detail summary, view {kind: "android-resources", facet: "strings"} pages strings across decoded tables, filtered by locales (null is the default table), names or name_prefixes; facet manifest pages the manifest text. Later pages use inspect_analysis_view with parent_evidence_id.',
+      'Decode APK resources with apktool d --no-src: readable manifest, version/SDK facts, string resources/locales and decoded file count. Uses a temporary workspace removed after projection; smali/source recovery belongs to JADX. Strings default to 2000 valid entries per table; use string_offset/string_limit and table.page.next_offset for later pages, checking target.sha256 across calls. Per-call string budgets can be raised without restart. decode_timeout_ms controls decoding (default 600000 ms), independently of output capture and version probes. locales lists every locale that has a strings.xml table. Omitted detail returns the decode inline when it fits the agent result budget, else retains it and returns counts without strings or manifest text. With detail summary, view {kind: "android-resources", facet: "strings"} pages strings across decoded tables, filtered by locales (null is the default table), names or name_prefixes; facet manifest pages the manifest text. If a retaining session cannot return the summary, it reports resource_constraint with details.reported_limits.agent_budget.next; sessions without retention return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. Later pages use inspect_analysis_view with parent_evidence_id.',
     kind: "apktool-provider",
     inputSchema: decodeAndroidResourcesRequestSchema,
     outputSchema: evidenceResultOf(

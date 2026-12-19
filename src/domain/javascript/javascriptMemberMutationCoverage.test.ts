@@ -280,7 +280,6 @@ const indexedMemberEffects = (source: string) => {
 };
 
 it("records a write reached through two alias routes once", () => {
-  // `c.y = 1` reaches `a.x` through `b` and through the later `c = a.x`.
   const a = indexedMemberEffects(`
     function f(a) {
       var b = a.x;

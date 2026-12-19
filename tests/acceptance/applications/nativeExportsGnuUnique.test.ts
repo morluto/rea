@@ -39,8 +39,6 @@ const oracle = z
     ),
   );
 
-// Keep coverage independent of the rows used to construct the ELF carrier.
-// Missing producer variants or symbols must fail before tests are registered.
 expect(
   oracle.variants.map(({ name, symbols }) => ({
     name,
@@ -73,8 +71,6 @@ for (const variant of oracle.variants) {
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-elf-inline-bindings-");
       const path = join(root, `${variant.name}.so`);
-      // Reframe independently observed symbol facts in a portable carrier. This
-      // does not claim to exercise the compiler's complete ELF layout in CI.
       const bytes = elfExportImage({
         symbols: variant.symbols.map((symbol) => ({
           name: symbol.name,

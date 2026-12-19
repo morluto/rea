@@ -112,8 +112,6 @@ it("keeps an object with an unknown type rather than guessing it", async () => {
 });
 
 it("does not walk objects when the declared header size cannot anchor them", async () => {
-  // 276 is inside the file but not 8-byte aligned, so the object area has no
-  // trustworthy start; a byte-aligned edge reported as a limitation, not a guess.
   const path = await writeJournal(
     "header-size.journal",
     journalBytes({ headerSize: 276, objects: [{ type: 1, size: 64 }] }),
@@ -134,9 +132,6 @@ it("does not walk objects when the declared header size cannot anchor them", asy
 });
 
 it("recognizes a damaged journal through normal inventory", async () => {
-  // Recognition is by signature alone; a header that cannot anchor its object
-  // area still reaches this reader, which reports the header facts it read and
-  // the limitation, instead of falling back to a plain-file occurrence.
   const inventory = await scanJournal(
     "damaged-header.journal",
     journalBytes({ headerSize: 276, objects: [{ type: 1, size: 64 }] }),
@@ -216,8 +211,6 @@ it("refuses to describe objects under incompatible flags it does not know", asyn
   );
   const reader = new SystemdJournalArtifactReader(path);
   try {
-    // The file is complete; only its layout is outside this reader's
-    // coverage, so callers must not be told to obtain a fresh copy.
     await expect(
       reader.entries()[Symbol.asyncIterator]().next(),
     ).rejects.toMatchObject({
@@ -297,23 +290,31 @@ it("refuses a file shorter than the fixed header", async () => {
 });
 
 it("reports a short signed journal as truncated rather than malformed", async () => {
-  // The signature establishes the format before any structure does: 8 bytes
-  // of header in a 40-byte file is truncated input, not bytes of an unknown
-  // shape, and the failure carries that distinction for callers.
-  const path = await writeJournal(
-    "short-signed",
-    Buffer.concat([Buffer.from("LPKSHHRH", "latin1"), Buffer.alloc(32)]),
-  );
-  const reader = new SystemdJournalArtifactReader(path);
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({
-      reason: "truncated",
-      cause: { failure: { kind: "truncated" } },
-    });
-  } finally {
-    await reader.close();
+  for (const available of [8, 40, 207]) {
+    const path = await writeJournal(
+      `short-signed-${String(available)}`,
+      Buffer.concat([
+        Buffer.from("LPKSHHRH", "latin1"),
+        Buffer.alloc(available - 8),
+      ]),
+    );
+    const reader = new SystemdJournalArtifactReader(path);
+    try {
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "systemd-journal",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: available, requiredBytes: 208 },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
   }
 });
 
@@ -331,8 +332,6 @@ it("clamps an inline object window without changing the walked chain", async () 
     "object_headers.length",
     32,
   );
-  // Later headers are paged by re-reading the file; the inline metadata no
-  // longer advertises a continuation of its own.
   expect(inventory.occurrences[0]?.format_metadata).not.toHaveProperty(
     "next_object_header_index",
   );
@@ -354,7 +353,6 @@ it("starts the object-header window at a selected index", async () => {
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "systemd-journal")
       throw new Error("Expected systemd-journal metadata");
-    // The whole chain is still walked and counted; only the window moves.
     expect(metadata.object_count).toBe(40);
     expect(metadata.object_headers).toHaveLength(8);
     expect(metadata.object_headers[0]?.offset).toBe(HEADER_BYTES + 32 * 32);
@@ -393,7 +391,6 @@ it("treats a zero arena size as an empty arena, not an absent one", async () => 
 
 it("reports declared arena bytes the file does not hold", async () => {
   const bytes = journalBytes({ objects: [{ type: 1, size: 64 }] });
-  // The objects and counts agree, but the arena claims 4 KiB more than exists.
   bytes.writeBigUInt64LE(BigInt(bytes.length - HEADER_BYTES + 4096), 96);
   const inventory = await scanJournal("short-arena.journal", bytes);
   expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
@@ -415,7 +412,6 @@ it("reports a journal that shrinks while it is read as changed, not truncated", 
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
       const admitted = await read.call(this, signal);
-      // The decoder now meets EOF inside the header it was admitted for.
       await truncate(path, 40);
       return admitted;
     });

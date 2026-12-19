@@ -13,8 +13,6 @@ const { stackOverflow } = vi.hoisted(() => ({
   },
 }));
 
-// A host stack limit says nothing about the archive bytes, whichever decoder
-// reached it.
 vi.mock("../../domain/propertyListKeys.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   parseXmlPropertyList: stackOverflow,

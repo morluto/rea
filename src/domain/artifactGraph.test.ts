@@ -121,7 +121,6 @@ describe("artifact graph path and provenance fields", () => {
   });
 
   it("reads historical effective_limits without fabricating android_dtbo while resolveArtifactReaderLimits populates it", () => {
-    // Every current group except the later android_dtbo policy.
     const { android_dtbo: _dtbo, ...historicalLimits } =
       resolveArtifactReaderLimits();
     const manifest = {
@@ -179,7 +178,6 @@ describe("artifact graph path and provenance fields", () => {
     expect(artifactReaderLimitsSchema.parse(resolved).android_dtbo).toEqual(
       DEFAULT_ANDROID_DTBO_READER_LIMITS,
     );
-    // The one recorded-limits schema keeps the later group optional.
     expect(artifactReaderLimitsSchema.safeParse(historicalLimits).success).toBe(
       true,
     );

@@ -10,7 +10,6 @@ export function undoUefiX86BranchFilter(bytes: Buffer): void {
   const reader = new BinaryReader(bytes, true, "x86 BCJ stream");
   const lastOpcode = bytes.length - 5;
   let position = 0;
-  // Records nearby nonconverted opcode bytes that may overlap an operand.
   let priorOpcodeMask = 0;
   while (position <= lastOpcode) {
     const searchStart = position;

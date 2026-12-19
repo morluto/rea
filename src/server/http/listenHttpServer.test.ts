@@ -10,10 +10,6 @@ import { listenHttpServer } from "./listenHttpServer.js";
 
 const callerReason = { caller: "stop startup" };
 
-/**
- * A server whose listen fails with `failure` and then sees the caller abort,
- * both before startup observes either.
- */
 const failingServer = (
   failure: unknown,
   controller: AbortController,
@@ -102,7 +98,6 @@ it("cancels a pending listen when another abort listener stops propagation", asy
     expect(closeAllConnectionsSpy).toHaveBeenCalledTimes(1);
     expect(getEventListeners(controller.signal, "abort")).toEqual([]);
   } finally {
-    // Release the fake startup even when an earlier assertion fails.
     server.emit("listening");
     await pending.catch(() => {});
     closeAllConnectionsSpy.mockRestore();

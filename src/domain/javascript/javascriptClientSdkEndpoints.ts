@@ -10,7 +10,6 @@ import type {
 } from "./javascriptClientSdkTypes.js";
 import { supabaseSdkEndpointUrl } from "./javascriptSupabaseSdkEndpointUrl.js";
 
-/** One endpoint shape enriched across chunks/scripts in a bundle. */
 export interface BundleSdkEndpointLike {
   readonly value: string;
   readonly mechanism: string;
@@ -22,17 +21,14 @@ export interface BundleSdkEndpointLike {
   readonly binding_evidence?: JavaScriptSdkBindingEvidence;
 }
 
-/** Per-file or per-script input to bundle-wide client SDK resolution. */
 export interface BundleSdkUnitInput<Endpoint extends BundleSdkEndpointLike> {
   readonly id: string;
-  /** Optional script URL when `id` is an opaque script key (e.g. web bundle analysis). */
   readonly url?: string;
   readonly endpoints: readonly Endpoint[];
   readonly sdkClients: readonly JavaScriptSdkClientSummary[];
   readonly deferredCalls: readonly JavaScriptSdkDeferredCall[];
 }
 
-/** Resolved cross-chunk endpoints for one file/script unit. */
 export interface BundleSdkUnitOutput<Endpoint extends BundleSdkEndpointLike> {
   readonly id: string;
   readonly endpoints: readonly Endpoint[];
@@ -80,10 +76,6 @@ const resolveRelativeUnitId = (
   return undefined;
 };
 
-/**
- * Resolve cross-chunk SDK client exports, bundle-wide literal origins, and
- * deferred calls across all analyzed files or scripts in a bundle.
- */
 export const resolveBundleClientSdkFindings = <
   Endpoint extends BundleSdkEndpointLike,
 >(
@@ -262,7 +254,6 @@ export const resolveBundleClientSdkFindings = <
     >();
     let unresolved = false;
     for (const [visitKey, current] of pending) {
-      // A namespace object is not one of the client values it exports.
       if (current.name === "*") return { nonClient: true };
       const exportsMap = exportedByUnit.get(current.unitId)?.get(profile);
       if (exportsMap !== undefined) {
@@ -282,7 +273,6 @@ export const resolveBundleClientSdkFindings = <
         markersByUnitProfile.get(current.unitId)?.has(profile) === true
       )
         markerUnitId = current.unitId;
-      // ECMAScript ResolveExport priority: explicit local declarations shadow wildcards.
       const localExports = localExportsByUnit.get(current.unitId)?.get(profile);
       const localShadows = localExports?.has(current.name) === true;
       if (localShadows) {
@@ -328,8 +318,6 @@ export const resolveBundleClientSdkFindings = <
         } else unresolved = true;
       }
     }
-    // Resolve identities before selecting a client: distinct exports stay ambiguous
-    // even when they point at the same service; a diamond may reach one binding twice.
     if (unresolved || bindings.size > 1) return { ambiguous: true };
     if (bindings.size === 1) {
       const binding = bindings.values().next().value!;
@@ -444,13 +432,10 @@ export const resolveBundleClientSdkFindings = <
         resolvedImport.ambiguous === true
       )
         continue;
-      // Table `.from(...)` chains require a proven exported client binding across chunks;
-      // `.rpc(...)` also accepts an imported binding from a chunk carrying Supabase runtime markers.
       const isTableChain =
         deferred.mechanism.endsWith(":from") ||
         deferred.mechanism.includes(":from.");
       if (isTableChain && !resolvedImport.matchedClient) continue;
-      // Marker-only imported units do not carry an established client URL, so keep origin unknown.
       const resolvedValue = supabaseSdkEndpointUrl(
         deferred.value,
         resolvedImport.base_url,

@@ -28,7 +28,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Register Electron observation and fuse commands. */
 export const registerElectronCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -238,10 +237,6 @@ const electronEndpoint = {
   description: "Literal-loopback Electron CDP endpoint",
 };
 
-/**
- * Admit the contract input, then observe through a disposable Electron
- * provider whose close the command awaits.
- */
 const observeElectron =
   <Schema extends z.ZodType>(
     environment: Readonly<Record<string, string | undefined>>,

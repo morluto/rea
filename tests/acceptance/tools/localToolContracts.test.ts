@@ -402,8 +402,6 @@ it("rejects OS-invalid local inputs through the real advertised MCP contracts", 
   );
 });
 
-// The MCP server's working directory is not the caller's, so a relative local
-// path would resolve against the wrong directory.
 it.each([
   [
     "extract_firmware",

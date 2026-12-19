@@ -23,24 +23,18 @@ const pendingScenarioCommands = new WeakMap<
   Promise<unknown>
 >();
 
-/** Selected scenario CDP deadline, or today's 20000 ms default when omitted. */
 export const scenarioCommandTimeoutMs = (
   scenario: Pick<BrowserScenario, "command_timeout_ms">,
 ): number => selectedCdpCommandTimeoutMs(scenario.command_timeout_ms);
 
 const playwrightTimedOut = (cause: unknown): cause is Error => {
   if (!(cause instanceof Error) || cause.name !== "TimeoutError") return false;
-  // Check the public producer type without loading Playwright at MCP startup.
   const { errors } = createRequire(import.meta.url)(
     "playwright-core",
   ) as typeof import("playwright-core");
   return cause instanceof errors.TimeoutError;
 };
 
-/**
- * `capture-browser-scenario` accepts only scenario JSON, so recovery names
- * `command_timeout_ms` there and does not advertise a CLI flag.
- */
 const scenarioCommandDeadlineRecovery = (
   timeoutMs: number,
   phase: ScenarioCommandDeadlinePhase,
@@ -60,7 +54,6 @@ const scenarioCommandDeadlineRecovery = (
   };
 };
 
-/** The scenario command still running after this deadline rejection, if any. */
 export const scenarioCommandPending = (
   cause: unknown,
 ): Promise<unknown> | undefined =>
@@ -68,10 +61,6 @@ export const scenarioCommandPending = (
     ? pendingScenarioCommands.get(cause)
     : undefined;
 
-/**
- * Observe a timed-out scenario command through completion.
- * The result stays with its caller; this does not close or detach it.
- */
 export const settleScenarioCommand = async (cause: unknown): Promise<void> => {
   await scenarioCommandPending(cause)?.catch(() => undefined);
 };
@@ -83,7 +72,6 @@ const releasableCommandResult = (
   readonly detach?: () => Promise<unknown>;
 } => typeof value === "object" && value !== null;
 
-/** Close or detach a browser, context, or session that arrives after its deadline. */
 export const releaseLateScenarioCommand = async (
   cause: unknown,
 ): Promise<void> => {
@@ -103,12 +91,6 @@ export const releaseLateScenarioCommand = async (
   if (typeof value.close === "function") await value.close();
 };
 
-/**
- * Bound browser startup, a CDP handshake or a command by the scenario deadline.
- * The underlying operation stays reachable after a timeout so its owner can
- * close the returned handle or restore a mutation that lands late.
- * Playwright's own timeout, when it rejects first, is reported as that deadline.
- */
 export const withScenarioCommandDeadline = async <T>(
   work: () => Promise<T>,
   timeoutMs: number,
@@ -144,8 +126,6 @@ export const withScenarioCommandDeadline = async <T>(
           ? {}
           : { executable_path: launchExecutablePath }),
         ...(method === undefined ? {} : { method }),
-        // Discovered CDP URLs can carry transport userinfo in Playwright's
-        // native message. Preserve that cause without projecting it here.
         ...(cause === undefined || phase !== "launch"
           ? {}
           : { producer_message: cause.message }),

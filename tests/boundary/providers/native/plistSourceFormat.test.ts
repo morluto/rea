@@ -118,7 +118,6 @@ it.for<PlistSourceCase>([
       base64: contents.startsWith("<>") ? "" : DATA.base64,
     },
   })),
-  // `file` reports XML without a declaration as plain text.
   xmlFallbackCase("ASCII text, with no line terminators\n", `﻿ \n${XML}`),
   xmlFallbackCase("ASCII text\n", `<!-- source plist -->\n${XML}`),
   ...[false, true].map((bigEndian) =>
@@ -238,7 +237,6 @@ interface PlistConversionCommand {
   readonly output: Result<string, NativeCommandFailure>;
 }
 
-/** Exercise conversion decisions with a closed command script and caller-selected deadline. */
 const inspectConvertedPlist = async (
   conversions: readonly PlistConversionCommand[],
 ) => {

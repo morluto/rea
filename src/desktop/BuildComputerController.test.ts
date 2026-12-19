@@ -17,7 +17,6 @@ import {
 
 const MIB = 1024 * 1024;
 const EXPECTED_LINUX_SINGLE_ARGUMENT_BYTES = 32 * 4096 - 1;
-/** A computer whose controller lists `files` into a file beside the folder and whose data/get answers them, noting each fetch of a file. */
 const computer = (
   files: ReadonlyMap<string, Buffer>,
   steps: string[],
@@ -193,6 +192,25 @@ describe("controller arguments", () => {
       timed_out: false,
     });
 
+  it("reads the final JSON object after a large controller log", async () => {
+    const log = "progress\r\n".repeat(120000);
+    const read = (last: string) =>
+      runBuildController(
+        {
+          exec: async () => ({
+            ...(await emptyControllerReply()),
+            stdout: log + last + "\r\n \n",
+          }),
+          homeFiles: () => Promise.resolve(new Map()),
+          redacted: (text) => text,
+        },
+        "list",
+        {},
+        { timeoutS: 1 },
+      );
+    await expect(read('{"done":true}')).resolves.toEqual({ done: true });
+    await expect(read("{}\ninvalid")).rejects.toThrow("without answering");
+  });
   it("splits a full start request so each argument fits Linux and the pieces join back", async () => {
     const launchArguments = Array.from({ length: 32 }, () => "a".repeat(4096));
     const payload = {
@@ -290,8 +308,6 @@ describe("controller arguments", () => {
     ).catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
     const refusal = failure as AnalysisResourceConstraintError;
-    // A fixed ceiling and authored prose are exclusive recoveries: the
-    // sentence an agent reads must come from the named allowance.
     expect(refusal.remediationAction).toBeUndefined();
     expect(refusal.fixedAllowance?.limit).toBe(LINUX_ARGUMENT_VECTOR_BYTES);
     expect(refusal.retryable).toBe(false);

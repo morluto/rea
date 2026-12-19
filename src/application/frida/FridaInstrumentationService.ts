@@ -100,10 +100,6 @@ const unreadableScriptFile = async (
   );
 };
 
-/**
- * Reject an unreadable script file before any attach or spawn effect;
- * cancellation before or during the check still wins.
- */
 const rejectBeforeStart = async (
   source: FridaScriptSource,
   signal: AbortSignal | undefined,
@@ -115,7 +111,6 @@ const rejectBeforeStart = async (
     : unreadable;
 };
 
-/** Shared CLI/MCP workflows for Frida's device and instrumentation operations. */
 export class FridaInstrumentationService {
   readonly #provider: FridaInstrumentationPort;
 
@@ -437,7 +432,6 @@ export class FridaInstrumentationService {
     });
   }
 
-  /** Release the failed experiment while retaining its physical and caller outcomes. */
   async #closeFailedInstrumentation(
     sessionId: string,
     primary: AnalysisError,

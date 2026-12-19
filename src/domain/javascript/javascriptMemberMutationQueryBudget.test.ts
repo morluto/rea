@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
 
-// One alias_selections unit admits eight states per query, so these small
-// sources outgrow the budget the way a dense bundle outgrows the default.
 const tightPrecision = { alias_selections: 1 };
 
 const analyze = (body: string, precision?: typeof tightPrecision) => {
@@ -41,14 +39,10 @@ describe("a member-mutation query that outgrows its state budget", () => {
       status: "partial",
       resourceLimits: expect.arrayContaining(["alias-selections"]),
     });
-    // The loop writes shared.x through an alias; it is not the literal 1.
     expect(value?.status).not.toBe("literal");
   });
 
   it("escapes a value stored by a collapsed write", () => {
-    // The store's receiver is reached through more aliases than the budget
-    // admits, so the write is answered as an escape of the whole receiver.
-    // `y` is then reachable through an object whose members are untracked.
     const body = `const y = { v: 1 };
        const x = {};
        ${aliasChain("x", 12)}
@@ -61,9 +55,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
   });
 
   it("escapes a value stored into the receiver of a collapsed escape", () => {
-    // The escape reaches the store's receiver through more aliases than the
-    // budget admits. The collapsed escape names no site, so every value a
-    // store put into that receiver escapes with it.
     const body = `const y = { v: 1 };
        const x = {};
        x.a = y;
@@ -76,9 +67,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
   });
 
   it("covers a dense cluster once for every query that collapses into it", () => {
-    // A hundred calls each pass a member of one cyclic cluster. Their
-    // collapsed escapes name no site, so the cluster is walked once and
-    // later queries stop where an earlier one already covered.
     const source = `export function result(unknown, n) {
       const shared = { x: 1 };
       const a = { v: shared, next: null };
@@ -94,7 +82,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
       return shared.x;
     }`;
     const ir = analyzeJavaScriptSemantics(source, tightPrecision, {
-      // Walking the cluster again for each site needs more than 4,000.
       aliasStates: 3_000,
       source: "request",
     });
@@ -105,8 +92,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
   });
 
   it("follows a long chain of projected aliases without nesting a walk per link", () => {
-    // Each link reads a member of the previous object. A collapsed query
-    // that started a walk per link overflowed the call stack here.
     const links = 1_500;
     const { ir, value } = analyze(
       `const b0 = { v: 1 };

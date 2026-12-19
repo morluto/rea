@@ -17,7 +17,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_imports";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class PeImportsService extends BinaryDiagnosticService<PeImportsPort> {
   inspect(
     rawInput: unknown,
@@ -95,8 +94,6 @@ const validReport = (
   const descriptorsFit = (
     rows: readonly { location: { offset: number; bytes: number } }[],
   ) => rows.every((row) => inside(row.location));
-  // A slot VA is the image base plus its RVA; a report that disagrees
-  // cannot be cited as a provider address.
   const base = report.image_base;
   const vasAgree = (
     rows: readonly { functions: readonly PeImportFunction[] }[],

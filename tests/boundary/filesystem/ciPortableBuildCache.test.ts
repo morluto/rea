@@ -465,8 +465,6 @@ it.skipIf(process.platform === "win32").each([
     const { root, planCommand, stageCommand, execute } =
       await workflowFixture(historyKiB);
     execute(planCommand);
-    // Exercise eviction at build startup, after building, and complete cache
-    // loss. All are cache misses; successful build artifacts remain required.
     execute("npm run --silent seed:prepare");
     const prepared = execute("npm run --silent test:prepare");
     expect(prepared).toContain("2 successful, 2 total");

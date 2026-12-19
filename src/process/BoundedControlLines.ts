@@ -11,11 +11,6 @@ const malformed = err({ _tag: "ControlLineMalformedUtf8" } as const);
 const LF = 0x0a;
 const CR = 0x0d;
 
-/**
- * Frame wire bytes before decoding. The limit excludes LF or CRLF. Report
- * overflow as soon as it is known, then drain to LF before the next frame.
- * The caller owns failure policy and the input iterator's early-return cleanup.
- */
 export async function* readBoundedControlLines(
   chunks: AsyncIterable<Uint8Array>,
   maxBytes: number,
@@ -60,7 +55,6 @@ export async function* readBoundedControlLines(
           fragment.length > 0
             ? fragment[fragment.length - 1]
             : pending?.[pendingBytes - 1];
-        // The byte after the limit can still be CR awaiting LF in the next chunk.
         if (count > maxBytes + (last === CR ? 1 : 0)) {
           pendingBytes = 0;
           oversized = true;

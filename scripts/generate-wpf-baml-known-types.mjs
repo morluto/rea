@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// Generate src/domain/managed/wpfBamlKnownTypes.ts from pinned dotnet/wpf
-// sources.
-//
-//   npm run generate:wpf-baml-known-types
-//
-// BAML names WPF's own types and properties by negative IDs. The IDs are the
-// order of the KnownElements and KnownProperties enums in KnownTypes.cs; the
-// property owners come from Baml2006KnownTypes.cs, which the runtime's
-// Baml2006Reader uses. Each source is fetched at the pinned commit and must
-// match its recorded digest, so a regenerated table is reproducible.
 
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";

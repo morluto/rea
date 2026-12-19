@@ -1,7 +1,6 @@
 import { Writable, type Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 
-/** Borrow a progress destination while owning backpressure and write acknowledgements. */
 export class UpdateCommandProgress {
   readonly #streams: Readable[] = [];
   readonly #sink: Writable;
@@ -29,7 +28,6 @@ export class UpdateCommandProgress {
           settled = true;
           this.#pendingWrites--;
           callback(cause);
-          // A destination can emit its write error after invoking the callback.
           setImmediate(() => this.#releaseDestination());
         };
         try {
@@ -86,8 +84,6 @@ export class UpdateCommandProgress {
   }
 
   #failDestination(cause: Error): void {
-    // physical closure can precede a borrowed writer's acknowledgement. fail our
-    // sink to release backpressure, retaining listeners until late writes settle.
     if (!this.#sink.destroyed && !this.#sink.writableFinished)
       this.#sink.destroy(cause);
   }

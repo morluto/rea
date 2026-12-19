@@ -5,6 +5,7 @@ import { ANALYSIS_VIEW_PROVIDER } from "../domain/investigationProviders.js";
 import { inspectEvidenceBundleCommand } from "../application/EvidenceBundleCommands.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../contracts/analysisViewToolContracts.js";
 import {
+  evidenceProcedureFilterGuidance,
   getEvidenceBundleInputSchema,
   importEvidenceBundleInputSchema,
 } from "../contracts/sessionToolSchemas.js";
@@ -21,7 +22,6 @@ import { withCommandCancellation } from "./commandCancellation.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import { renewRetainedEvidence } from "./cliEvidenceRetention.js";
 
-/** The Evidence files a successful view read: its file source and bundle. */
 const renewReadRetainedEvidence = async (
   document: unknown,
   bundlePath: string | undefined,
@@ -50,7 +50,6 @@ const inspectEvidenceBundleCliInputSchema =
     path: importEvidenceBundleInputSchema.shape.path,
   });
 
-/** Project selected views of completed analysis Evidence through the CLI. */
 export const registerAnalysisViewCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -60,7 +59,7 @@ export const registerAnalysisViewCommands = (
       "Inspect a local Evidence bundle completely, as optionally paged discovery metadata, as a page of selected complete records, or as direct-link and retained-closure membership and direct referrers.",
     args: z.object({
       inputJson: jsonInputArgument(
-        "JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing)",
+        `JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing). ${evidenceProcedureFilterGuidance}`,
         inspectEvidenceBundleCliInputSchema,
       ),
     }),
@@ -101,9 +100,6 @@ export const registerAnalysisViewCommands = (
       description:
         "Project a selected view of completed Evidence JSON for a supported analysis operation. For inventory rows, use --format csv or --format tsv with --filter-output normalized_result.items and --columns logical_path,artifact_id (if those fields are included in the view).",
       document: "Inline workflow JSON or JSON file path",
-      // An evidence-file path is resolved against the operator's working directory.
-      // `view.artifact_path` exists only on format_record_headers pages, so
-      // no other view's semantic `path` selector is resolved as a file.
       callerPaths: [
         ["source", "path"],
         ["view", "artifact_path"],
@@ -137,10 +133,7 @@ export const registerAnalysisViewCommands = (
         operation,
         signal,
       );
-      // Reading a retained record renews its age in the private cache.
       if (result.ok) await renewReadRetainedEvidence(document, bundlePath);
-      // Preserve the inline command's existing error label without copying
-      // the authenticated completed Evidence or its partial observation.
       return result.ok
         ? result.value
         : bundlePath === undefined

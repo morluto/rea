@@ -49,9 +49,20 @@ the file is `incomplete` with a null `location` and is not decoded.
 row per decoded FDE, the sorted starts match including repeats, and each row
 points at a distinct FDE with that start. It is `disagree` otherwise, and
 `unavailable` when the header is absent, unknown, or incomplete. Disagreement
-is a limitation. The decoded FDEs stay in the result. The search table is
-read for at most `max_ranges` rows, and for no more rows than the header bytes
-can hold. When the declared FDE count is larger than either bound, the header
+is a limitation. The decoded FDEs stay in the result. Check agreement even
+when `coverage.status` is `complete`. A fully decoded table can still disagree
+with the FDEs.
+
+For example, suppose two CIEs and two FDEs have a three-row search table
+with a duplicate row. With `--limit 1 --max-ranges 2`, the first page reports
+`page.total: 2`, but only two table rows were read and agreement is
+`unavailable`. Paging to the second range leaves that cap in place. Rerun
+with `--limit 1 --max-ranges 3` to compare all three rows. Coverage can now
+be `complete` while `coverage.eh_frame_hdr_agreement` is `disagree`.
+
+The search table is read for at most `max_ranges` rows, and for no more rows
+than the header bytes can hold. When the declared FDE count is larger than
+either bound, the header
 is `incomplete`, `table_entries` counts only the rows read, the comparison is
 `unavailable`, and a limitation names the cap. A declared count that does not fit
 in 32 bits is not decoded: `fde_count` is null, the header is `incomplete`,
@@ -187,9 +198,12 @@ partial success. One page returns at most 4096 ranges. Symbol lookup stops
 after 65536 entries across `.symtab` and `.dynsym` combined. Reaching that
 cap keeps `coverage.status` at `partial`. Only symbols at decoded FDE
 starts are kept, and a name is decoded only for a returned range. The names
-on one page share a fixed 16 MiB text allowance; a page that exceeds it fails
-with a resource error whose recovery is a smaller `limit`, because
-`max_ranges` and `max_file_bytes` do not raise it.
+on one page share `max_text_bytes` (16 MiB by default, 256 MiB maximum); a
+page that exceeds it fails without partial success with `details.limit` naming
+`max_text_bytes` (omitting `required_value`, because decoding stops at the
+first excess), and you can pass a higher `max_text_bytes`, request a smaller
+`limit`, or page with `offset`. `max_ranges` and `max_file_bytes` do not raise
+it.
 
 Compressed symbol or name tables and symbol-table links that do not name a
 file-backed `SHT_STRTAB` section leave symbol names unknown and coverage

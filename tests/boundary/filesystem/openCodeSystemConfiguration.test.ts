@@ -53,7 +53,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A current user registration beneath a system directory with its own files. */
 const layers = async (system: Record<string, string>) => {
   const home = await createTestTempDirectory("rea-opencode-system-");
   const user = join(home, ".config", "opencode", "opencode.json");
@@ -315,7 +314,6 @@ const preferences = (entry: readonly string[]) => ({
   mcp: { rea: { type: "local", command: [...entry], enabled: true } },
 });
 
-/** OpenCode on macOS with the given managed preference files. */
 const managed = async (files: {
   readonly machine?: Buffer | string;
   readonly user?: Buffer | string;

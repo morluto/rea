@@ -35,8 +35,6 @@ it("retains a failed nested reader through blocked work and scope cleanup", asyn
   vi.spyOn(AsarArtifactReader.prototype, "close").mockImplementation(
     async function (this: AsarArtifactReader) {
       closedReaders.push(this);
-      // Inventory closes its nested reader first. Fail the next, read-phase
-      // reader close after its native handle remains available for scope retry.
       if (this === closedReaders[1] && blockReadPhaseClose) throw closeFailure;
       await originalClose.call(this);
     },

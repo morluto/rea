@@ -43,10 +43,7 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
 
-/** REA-owned metadata boundary for the unmodified pinned jadx-headless-mcp JAR. */
 class ReaJadxBridge {
-  // REA reads this identity from this source (JadxRelease.ts), so it is typed
-  // once. Change BRIDGE_VERSION with any protocol change REA must not mix.
   static final String BRIDGE_NAME = "rea-jadx-bridge";
   static final String BRIDGE_VERSION = "12";
   private static final int DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES = 4096;
@@ -87,7 +84,6 @@ class ReaJadxBridge {
 
   private static CallToolResult json(Object value) { return text(JSON.toJson(value), false); }
 
-  /** Translate the typed load outcome before upstream drops its exception identity. */
   static Object loadResult(Object result) {
     try { ResultKt.throwOnFailure(result); }
     catch (Throwable failure) {
@@ -146,7 +142,6 @@ class ReaJadxBridge {
         Object translated;
         try { translated = loadResult(result); }
         catch (Throwable failure) { translated = ResultKt.createFailure(failure); }
-        // Keep the consumer outside the translation catch, including inline completion.
         continuation.resumeWith(translated);
       }
     };
@@ -210,17 +205,13 @@ class ReaJadxBridge {
     externalInventory = null;
   }
 
-  // One bounded DEX at a time, beside the already admitted analysis JVM. The
-  // response allowance accounts for worst-case JSON escaping before retention.
   private static final int NATIVE_DEX_BYTES = 64 * 1024 * 1024;
   private static final int NATIVE_MANIFEST_BYTES = 8 * 1024 * 1024;
   private static final int NATIVE_SPLIT_TYPES = 64;
   private static final int NATIVE_SPLIT_TYPE_CHARS = 256;
   private static final long NATIVE_TOTAL_DEX_BYTES = 256L * 1024 * 1024;
-  // This JSON is escaped again inside an 8 MiB MCP frame.
   private static final long NATIVE_JSON_BYTES = 4L * 1024 * 1024;
 
-  /** The bundled decoder allocates its declared UTF-16 length before validating bytes. */
   private static final class NativeDex extends DexBackedDexFile {
     private OptionalIndexedSection<String> boundedStrings;
     NativeDex(byte[] bytes) { super(Opcodes.getDefault(), bytes); }
@@ -295,11 +286,6 @@ class ReaJadxBridge {
     }
   }
 
-  /**
-   * Whether the root manifest requires split APKs, which can carry native
-   * libraries outside this APK. Decoded without a loaded session: the binary
-   * XML parser resolves framework attribute names through their resource IDs.
-   */
   static Map<String, Object> manifestSplitRequirements(ZipFile archive, int manifests) {
     if (manifests != 1)
       return Map.of("status", "unknown", "reason", manifests == 0
@@ -320,7 +306,6 @@ class ReaJadxBridge {
     }
   }
 
-  /** Split requirements declared by decoded manifest text, within a fixed report allowance. */
   static Map<String, Object> manifestSplitFacts(String xml) {
     Element root = manifestRoot(xml);
     String android = "http://schemas.android.com/apk/res/android";
@@ -342,7 +327,6 @@ class ReaJadxBridge {
         "split_required", required);
   }
 
-  /** Match Android's standard root multidex carriers, without a basename guess. */
   private static boolean nativeDexEntry(String name) {
     if (name.equals("classes.dex")) return true;
     if (!name.startsWith("classes") || !name.endsWith(".dex") || name.length() <= 11) return false;
@@ -357,7 +341,6 @@ class ReaJadxBridge {
     return readNativeMember(archive, entry, "DEX", NATIVE_DEX_BYTES, "64 MiB");
   }
 
-  /** Read one stored or deflated root member exactly, checked against its CRC32. */
   private static byte[] readNativeMember(ZipFile archive, ZipEntry entry, String label,
       int maximum, String allowance) throws IOException {
     long size = entry.getSize();
@@ -382,7 +365,6 @@ class ReaJadxBridge {
     return bytes;
   }
 
-  /** Raw DEX ownership precedes JADX's duplicate-class selection and aliases. */
   static Map<String, Object> nativeDeclarations(Path apk) {
     record DexZipEntry(ZipEntry entry, int entryIndex) {}
     NativeInventory inventory = new NativeInventory();
@@ -406,9 +388,7 @@ class ReaJadxBridge {
           manifests++;
         }
       }
-      // Before any early return, so every result states whether splits hold code.
       inventory.manifestSplits = manifestSplitRequirements(archive, manifests);
-      // Split facts share the retained JSON allowance; escaping is at most 6x.
       inventory.retainedBytes += 64L + 6L * inventory.manifestSplits.toString().length();
       long totalBytes = 0;
       for (DexZipEntry item : dexEntries) {
@@ -436,7 +416,6 @@ class ReaJadxBridge {
             if (!type.startsWith("L") || !type.endsWith(";"))
               throw new IllegalArgumentException("Class definition has no reference type");
             String className = null;
-            // Passing false retains duplicate encoded method references too.
             for (int pass = 0; pass < 2; pass++) {
               Iterable<? extends DexBackedMethod> group =
                   pass == 0 ? cls.getDirectMethods(false) : cls.getVirtualMethods(false);
@@ -480,14 +459,11 @@ class ReaJadxBridge {
         }
       }
     } catch (IOException failure) {
-      // A failed archive close must fail the operation so the provider retires
-      // its owned JVM; do not cache a result with lost file-resource ownership.
       throw new IllegalArgumentException("APK ZIP native declaration inventory could not finish its reader", failure);
     }
     return inventory.result();
   }
 
-  /** Original archive identity, never a deobfuscated basename or name suffix. */
   private ManifestSnapshot manifest(JadxSession current) {
     if (manifestSession != current || manifestSnapshot == null) {
       ResourceFile selected = null;
@@ -507,13 +483,8 @@ class ReaJadxBridge {
     return manifestSnapshot;
   }
 
-  /** Decode with resource names but without JADX's class alias substitution. */
   static String manifestText(ResourceFile resource) {
     var decompiler = resource.getDecompiler();
-    // BinaryXMLParser resolves android:name against its root's class identities
-    // and replaces raw '$' and relative names with Java-style aliases. A fresh
-    // root owns no classes, while its resource-name table preserves reference
-    // rendering from the loaded target.
     RootNode root = new RootNode(decompiler.getArgs());
     root.getConstValues().setResourcesNames(decompiler.getRoot().getConstValues().getResourcesNames());
     try {
@@ -527,8 +498,6 @@ class ReaJadxBridge {
   private static final ThreadLocal<DocumentBuilderFactory> MANIFEST_XML_FACTORIES =
       ThreadLocal.withInitial(() -> {
         try {
-          // Match REA's existing JDK XML setup: document types are unsupported.
-          // Parse an in-memory string; XInclude and external DTD/schema I/O stay disabled.
           DocumentBuilderFactory factory = DocumentBuilderFactory.newDefaultNSInstance();
           factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
           factory.setXIncludeAware(false);
@@ -540,7 +509,6 @@ class ReaJadxBridge {
         }
       });
 
-  /** One namespace-aware XML owner for the decoded manifest text. */
   static Element manifestRoot(String xml) {
     Element root;
     try {
@@ -555,7 +523,6 @@ class ReaJadxBridge {
     return root;
   }
 
-  /** One parsed XML owner supplies namespace-aware values alongside the exact decoded text. */
   static Map<String, Object> manifestSummary(String xml) {
     Element root = manifestRoot(xml);
     String android = "http://schemas.android.com/apk/res/android";
@@ -594,8 +561,6 @@ class ReaJadxBridge {
         List<JavaClass> rawClasses = decompiler.getClassesWithInners();
         index = new LinkedHashMap<>(rawClasses.size() * 2);
         orderedList = new ArrayList<>(rawClasses.size());
-        // JavaClass.getMethods/getFields/getInnerClasses all load code. Raw nodes do not.
-        // Snapshot every identity before code generation can rewrite aliases or members.
         for (JavaClass cls : rawClasses) {
           ClassNode node = cls.getClassNode();
           List<MethodNode> rawMethods = node.getMethods();
@@ -663,7 +628,6 @@ class ReaJadxBridge {
             fields = new ArrayList<>(orderedFields.size());
             for (int i = 0; i < orderedFields.size(); i++) {
               FieldNode field = orderedFields.get(i);
-              // Raw DEX identity for mapping lookups; the display type can carry generics.
               Map<String, Object> entry = Map.of("name", field.getAlias(),
                   "raw_name", field.getFieldInfo().getName(),
                   "type", field.getType().toString(),
@@ -705,7 +669,6 @@ class ReaJadxBridge {
               "method_count", methods.size(), "field_count", fields.size(),
               "inner_class_count", inner.size(), "inner_classes", inner, "inner_class_raw_names", innerRaw,
               "methods", methodSummaries, "fields", fields);
-          // DEX static values are opt-in, so method and reference lookups keep the member-only reply.
           Map<String, Object> summaryWithValues = summary;
           if (valuedFieldsList != null) {
             Map<String, Object> copy = new LinkedHashMap<>(summary);
@@ -715,8 +678,6 @@ class ReaJadxBridge {
           ClassSnapshot snapshot = new ClassSnapshot(cls, methods, summary, summaryWithValues);
           orderedList.add(snapshot);
           index.computeIfAbsent(cls.getFullName(), ignored -> new ArrayList<>(1)).add(snapshot);
-          // Keep the binary identity supplied by JADX; '$' can also be a literal
-          // name character, so replacing separators would invent lookup aliases.
           if (!cls.getRawName().equals(cls.getFullName()))
             index.computeIfAbsent(cls.getRawName(), ignored -> new ArrayList<>(1)).add(snapshot);
         }
@@ -740,14 +701,11 @@ class ReaJadxBridge {
     return candidates.get(0);
   }
 
-  /** A static final field's class-definition static value; a static initializer can still assign it. */
   private static Map<String, Object> dexStaticValue(FieldNode field) {
     if (!field.getAccessFlags().isStatic() || !field.getAccessFlags().isFinal()) return null;
     EncodedValue encoded = field.get(JadxAttrType.CONSTANT_VALUE);
     if (encoded == null) return null;
     Object value = encoded.getValue();
-    // JADX also attaches the shared null to static finals without a value, so null is never reported.
-    // Wide and floating values keep their Java text instead of a lossy JSON number.
     return switch (encoded.getType()) {
       case ENCODED_BOOLEAN -> Map.of("type", "boolean", "value", value);
       case ENCODED_BYTE -> Map.of("type", "byte", "value", value);
@@ -779,18 +737,12 @@ class ReaJadxBridge {
 
   private JadxSession.SmartCode methodBody(JadxSession current, ClassSnapshot cls,
       MethodSnapshot selected, JavaMethod method) {
-    // Access flags belong to the parsed member, before code generation rewrites it.
-    // These methods have no Java body; source slicing can include unrelated members.
     if (!selected.bodyAbsenceMarkers().isEmpty())
       return new JadxSession.SmartCode("", "java", false, selected.bodyAbsenceMarkers());
-    // Java code generation can fold all or part of <clinit> into field declarations.
-    // Its method text cannot establish coverage, even when a static block remains.
     if (selected.shortId().equals("<clinit>()V"))
       return exactMethodSmali(current, cls, selected, List.of("static_initializer_disassembly"));
     String java = current.getMethodSource(method);
     if (java.startsWith("// ERROR:")) throw new IllegalArgumentException(java);
-    // The upstream placeholder means only that Java code was omitted, including
-    // methods merged into synthetic bridges. Access flags established absence above.
     if (java.isEmpty() || java.equals(
         "// method exists but has no decompiled body (native/abstract)"))
       return exactMethodSmali(current, cls, selected, List.of("java_body_unavailable"));
@@ -817,13 +769,9 @@ class ReaJadxBridge {
     if (!smali.getFound()) {
       String reason = "JADX could not disassemble " + shortId
           + (smali.getNote() == null ? "" : ": " + smali.getNote());
-      // JADX folds caller interruption into the same result as failed generation
-      // and missing blocks, but leaves the interrupt flag set.
       if (Thread.currentThread().isInterrupted()) throw new IllegalArgumentException(reason);
       throw new MethodDisassemblyUnavailable(reason);
     }
-    // Upstream returns every same-name overload, and can return an unterminated
-    // trailing block. Match the full original identity before applying output limits.
     List<String> matches = smali.getBlocks().stream().filter(block -> {
       String header = block.lines().findFirst().orElse("").strip();
       return header.startsWith(".method ") && header.endsWith(" " + shortId);
@@ -836,21 +784,12 @@ class ReaJadxBridge {
     return block;
   }
 
-  // The local transport admits 8 MiB frames. Reserve 1 KiB for the fixed
-  // JSON-RPC/CallToolResult envelope and generated numeric request id, and
-  // account for JSON text being escaped again inside TextContent.
   private static final int MAX_XREF_TEXT_BYTES = 8 * 1024 * 1024 - 1024;
-  // Leave room for the prototype reply, reference reply, retained raw calls,
-  // normalized Evidence and their text/structured MCP copies, not just one frame.
   private static final int MAX_EXTERNAL_XREF_BYTES = MAX_XREF_TEXT_BYTES / 8;
   private static int escapedJsonBytes(Object value) {
     return JSON.toJson(JSON.toJson(value)).getBytes(StandardCharsets.UTF_8).length;
   }
 
-  /**
-   * Exact UTF-8 byte length of a string's characters after Gson htmlSafe=true
-   * serialization wrapped inside an outer Gson JSON string (excluding quotes).
-   */
   static long doubleEscapedStringBytes(String text) {
     long bytes = 0;
     int length = text.length();
@@ -903,7 +842,6 @@ class ReaJadxBridge {
       return true;
     }
     boolean admit(Map<String, Object> site) {
-      // Check a conservative two-layer escape bound before serialization.
       long bound = 256;
       for (Object value : site.values())
         if (value instanceof String text) bound += 12L * text.length();
@@ -929,7 +867,6 @@ class ReaJadxBridge {
     }
   }
 
-  /** Decode raw invoke identity once at the shared bridge boundary, without generating source. */
   private static void visitInvokes(MethodNode node, InvokeVisitor visitor) {
     checkNativeInterrupted();
     ICodeReader code = node.getCodeReader();
@@ -944,7 +881,6 @@ class ReaJadxBridge {
     });
   }
 
-  /** Raw DEX invokes within one JADX using method; offsets are code units from its code start. */
   private static DirectInvokes directInvokes(JavaMethod source, MethodInfo target, InvokeBudget budget) {
     return directInvokes(source.getMethodNode(), target, budget);
   }
@@ -963,7 +899,6 @@ class ReaJadxBridge {
     boolean[] exhaustive = {true};
     String dexEntry = node.getInputFileName();
     String sourceRawMethodId = node.getMethodInfo().getRawFullId();
-    // 5 ASCII keys/quotes/colons (96) + 3 value quote pairs (12) + braces/commas (6) + 1 separator = 115.
     long fixedBytes = 115L + doubleEscapedStringBytes(dexEntry) + doubleEscapedStringBytes(sourceRawMethodId);
     visitDirectInvokes(node, target, (referenced, offset, index, opcode) -> {
       String opcodeName = opcode.name();
@@ -1002,7 +937,6 @@ class ReaJadxBridge {
     List<ArgType> argTypes = info.getArgumentsTypes();
     for (ArgType type : argTypes) signatureCharacters += displayTypeCharacters(type);
     long descriptorCharacters = info.getShortId().length() - (long) name.length();
-    // Use parsed type facts and the existing short-id length before copying/joining strings.
     if (!budget.fitsText(2L * name.length() + descriptorCharacters + signatureCharacters))
       throw new ReferenceLimit("method_inventory");
     String descriptor = info.getShortId().substring(name.length());
@@ -1025,7 +959,6 @@ class ReaJadxBridge {
     return summary;
   }
 
-  /** Only directly referenced prototypes, not invented definitions or an external classpath. */
   private List<ExternalMethod> externalMethods(JsonObject args) {
     String className = string(args, "class_name");
     String methodName = string(args, "method_name");
@@ -1033,7 +966,6 @@ class ReaJadxBridge {
     if (externalInventory != null && externalInventory.session() == current
         && externalInventory.className().equals(className) && externalInventory.methodName().equals(methodName))
       return externalInventory.methods();
-    // Retain only the latest bounded selection, never results from a replaced APK/session.
     externalInventory = null;
     SortedMap<String, ExternalMethod> methods = new TreeMap<>();
     Map<String, List<ExternalCallerTarget>> callersByShortId = new HashMap<>();
@@ -1114,7 +1046,6 @@ class ReaJadxBridge {
     callers.add(new ExternalCaller(candidate.methodNode(), row));
   }
 
-  /** Reserve the complete using-node inventory before optional instruction positions. */
   private List<ExternalCaller> externalCallers(ExternalInventory inventory, MethodInfo target, InvokeBudget budget) {
     Map<String, List<ExternalCallerTarget>> indexedCallers = inventory.callersByShortId();
     if (indexedCallers != null) {
@@ -1250,7 +1181,6 @@ class ReaJadxBridge {
       target += "." + selectedMethod.name();
       uses = method(cls, selectedMethod).getUseIn();
     }
-    // REA consumes all references without materializing source line information.
     MethodInfo targetInfo = selectedMethod == null ? null : method(cls, selectedMethod).getMethodNode().getMethodInfo();
     List<Map<String, Object>> items = uses.stream().map(node -> {
       Map<String, Object> item = new LinkedHashMap<>(current.describeUsage(node, false));
@@ -1284,7 +1214,6 @@ class ReaJadxBridge {
     return json(result);
   }
 
-  /** Shared input guidance for the bridge's exact-selection tools. */
   private static final kotlinx.serialization.json.JsonObject CLASS_NAME_PROPERTY =
       property("string", "Exact class name.");
   private static final kotlinx.serialization.json.JsonObject METHOD_NAME_PROPERTY =
@@ -1354,8 +1283,6 @@ class ReaJadxBridge {
       registerBridgeTool(server, bridge, name,
           new ToolSchema(null, new kotlinx.serialization.json.JsonObject(Map.of()), List.of(), null), description);
     }
-    // REA owns these input schemas: it pages inventories and selects overloads
-    // itself, so the pinned engine's shape cannot describe what it accepts.
     for (String name : reimplementedTools) {
       server.removeTool(name);
       Map<String, kotlinx.serialization.json.JsonElement> properties = new LinkedHashMap<>();
@@ -1419,7 +1346,6 @@ class ReaJadxBridge {
       try {
         if (connection != null) {
           ServerSession connected = connection;
-          // Unsubscribe the connection before the SDK joins its notification service.
           BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
               (scope, continuation) -> connected.close(continuation));
         }

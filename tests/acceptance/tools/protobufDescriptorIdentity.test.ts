@@ -25,7 +25,6 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// Two occurrences of first=1, second=3, then child { value=4 }.
 const body = Buffer.from("0801080210031a020804", "hex");
 const descriptorDefinition = () =>
   create(FileDescriptorSetSchema, {

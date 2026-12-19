@@ -50,7 +50,6 @@ const runtimeDependencies = (
   registerShutdown: (handler) => registerSignalShutdown(() => handler()),
 });
 
-/** Replace stdio with the streamable HTTP listener; signals alone end it, never stdin. */
 const httpRuntimeDependencies = (
   endpoint: McpHttpEndpoint,
   latch: SignalLatch,
@@ -62,7 +61,6 @@ const httpRuntimeDependencies = (
     transport: "http",
     setExitCode: exit.set,
     serve: async (factory, options) => {
-      // Loaded here so the default stdio entry never loads the HTTP listener.
       const { serveStreamableHttp } =
         await import("./server/http/serveStreamableHttp.js");
       const { RequestTrackingMcpServer } =
@@ -85,8 +83,6 @@ const httpRuntimeDependencies = (
         exit.signal(exitStatus);
         request();
       });
-      // A signal that arrived during startup is honoured now that the lifecycle owner exists;
-      // its status outlives the entry's own `0`, which startup returns right after this.
       const pending = latch.release();
       if (pending !== undefined) {
         exit.signal(pending);
@@ -97,7 +93,6 @@ const httpRuntimeDependencies = (
   };
 };
 
-/** Start discovery without constructing unused analysis validators. */
 export const run = async (
   dependencies: RuntimeDependencies = runtimeDependencies(),
 ): Promise<number> => {
@@ -110,11 +105,7 @@ export const run = async (
     dependencies.writeStderr(`${projectAnalysisError(config.error).message}\n`);
     return 1;
   }
-  // The deferred server serves build-recorded output advertisements for
-  // both profiles (omitted, or compact when recorded at build time).
   const recordedOutputCatalog = true;
-  // Progressive discovery needs scoped identity before the first analysis.
-  // Ordinary tool listings can defer that identity to the canonical runtime.
   const scopedProgressiveCatalog =
     config.value.mcpToolFamilies !== undefined &&
     config.value.mcpToolCatalogProfile === "hot-cold";
@@ -135,7 +126,6 @@ export const run = async (
   );
 };
 
-/** Only the production entrypoints read the account's configuration file. */
 const runWithUserConfiguration = async (
   dependencies: RuntimeDependencies,
 ): Promise<number> => {
@@ -151,7 +141,6 @@ const runWithUserConfiguration = async (
   return run({ ...dependencies, env: configuration.value.environment });
 };
 
-/** Run the executable boundary without exposing an unexpected startup cause. */
 export const runEntrypoint = async (
   start?: () => Promise<number>,
   writeStderr: (text: string) => void = (text) => process.stderr.write(text),
@@ -176,7 +165,6 @@ export const runEntrypoint = async (
   }
 };
 
-/** Process streams the dispatcher entries write to. */
 export interface EntrypointIo {
   readonly writeStdout: (text: string) => void;
   readonly writeStderr: (text: string) => void;
@@ -191,7 +179,6 @@ const processIo: EntrypointIo = {
   },
 };
 
-/** Validate the selected HTTP command, resolve MCP_HOST/MCP_PORT, then serve over HTTP. */
 export const runMcpHttpEntrypoint = async (
   command: McpHttpCommand,
   io: EntrypointIo = processIo,
@@ -224,7 +211,6 @@ export const runMcpHttpEntrypoint = async (
     io.setExitCode(1);
     return;
   }
-  // Latched before any asynchronous startup so a signal cannot end the process without cleanup.
   const latch = latchSignalShutdown();
   const exit = createExitStatus(io.setExitCode);
   try {

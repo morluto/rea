@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-// The native decoder displays strict UTF-8 and retains invalid bytes as null text.
 const textOf = (expected) => {
   const value = Buffer.from(expected.base64, "base64");
   return isUtf8(value) ? value.toString("utf8") : null;
@@ -65,8 +64,6 @@ export function assertHeaders(record, side, headers) {
 }
 
 export function assertEndpointHeaders(actual, expected) {
-  // The proxy rebuilds pseudo fields from its HTTP state. Compare their values
-  // by name while retaining the exact order and duplicates of regular headers.
   const partition = (headers) => {
     const pseudo = new Map();
     const regular = [];
@@ -90,7 +87,6 @@ export function requireHttp3(record) {
 }
 
 export function verifyProducerConnections(record, producer) {
-  // Native UUIDs must be retained as UUIDs; the producer exports no stream mapping.
   for (const side of ["client_conn", "server_conn"])
     for (const key of ["id", "tls_version", "timestamp_tls_setup", "error"])
       assert.equal(

@@ -67,8 +67,6 @@ it.each([
     expect(writeSpanCheck([write], chronology)(earlier, later)).toBe(possible);
     expect(cuts.get("/api/items")).toBe(possible ? write : undefined);
     if (end === undefined) {
-      // A possible explanation prevents an independence proof; it does not prove
-      // that the write completed, or that it caused the observed difference.
       expect(chronology.completedBefore(write, earlier)).toBe(false);
     }
   },

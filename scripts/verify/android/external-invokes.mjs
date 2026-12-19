@@ -258,7 +258,6 @@ const checkSiteBudget = (value, digest) => {
   return evidence;
 };
 
-/** Optional instruction positions cannot displace the complete caller inventory. */
 const verifySiteBudget = async (options, path, control) => {
   const digest = await sha256File(path);
   const first = checkSiteBudget(await cli(options, path, 0), digest);
@@ -329,7 +328,6 @@ const verifySiteBudget = async (options, path, control) => {
   );
 };
 
-/** Extend the existing real Android lane with reference-only targets, never target execution. */
 export const verifyAndroidExternalReferences = async (options) => {
   const {
     java,
@@ -340,8 +338,6 @@ export const verifyAndroidExternalReferences = async (options) => {
     environment,
     jvmArguments = [],
   } = options;
-  // The metadata verifier owns compiler selection and compiles both regressions
-  // into this exact classes directory before invoking this consumer.
   const result = await execute(
     java,
     [

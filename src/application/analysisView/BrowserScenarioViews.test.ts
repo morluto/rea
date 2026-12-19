@@ -29,7 +29,6 @@ const tree = (text: string) => ({
   },
 });
 
-/** Three steps: navigate to /quiz, capture its tree, then fail on a missing control. */
 const quizCapture = (
   thirdStep: "failed" | "completed" = "failed",
 ): BrowserScenarioCapture => {
@@ -161,7 +160,6 @@ describe("browser scenario analysis views", () => {
       summary.summary as Record<string, unknown> & {
         steps: Record<string, unknown>[];
       };
-    // before_url repeats only across a discontinuity; not_requested sections are omitted.
     expect(steps[0]).toHaveProperty("before_url");
     expect(steps[1]).not.toHaveProperty("before_url");
     expect(steps[2]).not.toHaveProperty("before_url");
@@ -420,7 +418,6 @@ describe("browser scenario retained boundaries", () => {
       offset: 0,
       limit: 1,
     };
-    // Parse defaults at the public boundary rather than supplying a manually normalized request.
     const page = await inspectAnalysisView({
       source: { kind: "inline", evidence: scenarioCaptureEvidence(capture) },
       view: request,

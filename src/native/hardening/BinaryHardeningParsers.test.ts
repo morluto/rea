@@ -187,8 +187,6 @@ it("rejects truncated, duplicate and over-budget ELF tables", () => {
   expect(() =>
     readElfHardening(elfHardeningFixture({ duplicateStack: true })),
   ).toThrow(expect.objectContaining({ kind: "malformed" }));
-  // A file-backed PT_DYNAMIC of 65,537 entries exceeds the entry allowance,
-  // which counts entries, not bytes.
   const fixture = elfHardeningFixture();
   const wide = Buffer.concat([fixture, Buffer.alloc(65_537 * 16)]);
   const programs = Number(wide.readBigUInt64LE(32));
@@ -319,7 +317,6 @@ it("reports PE DllCharacteristics, GuardFlags and directory presence", async () 
   expect(findRow(unmappedImage.rows, "cfg_instrumented").state).toBe("unknown");
   expect(findRow(unmappedImage.rows, "dynamic_base").state).toBe("enabled");
   expect(findRow(unmappedImage.rows, "guard_cf").state).toBe("enabled");
-  // A zero TLS RVA declares no TLS directory, so GuardFlags stays readable.
   const halfTls = peHardeningImage({ malformed: "tls-half" });
   const halfTlsImage = await readPeHardening(halfTls, peArtifact(halfTls));
   expect(findRow(halfTlsImage.rows, "cfg_instrumented").state).toBe("enabled");
@@ -487,7 +484,6 @@ it("keeps Mach-O siblings when one slice is big-endian, mismatched or malformed"
   expect(findRow(hugeRaised?.rows ?? [], "stack_protector").note).not.toContain(
     "max_table_entries",
   );
-  // The fixture ends with one string-table NUL after its symbol array.
   const truncatedSymbols = hugeSlice.subarray(0, -2);
   const truncatedStrings = hugeSlice.subarray(0, -1);
   for (const truncated of [truncatedSymbols, truncatedStrings])
@@ -510,7 +506,6 @@ it("keeps Mach-O siblings when one slice is big-endian, mismatched or malformed"
   await expect(
     readMachoHardening(machoHardeningFixture({ brokenStrx: true })),
   ).rejects.toMatchObject({ kind: "malformed" });
-  // Symbol order must not decide whether a damaged table is admitted.
   await expect(
     readMachoHardening(
       machoHardeningFixture({ stackChk: true, trailingBrokenStrx: true }),
@@ -663,8 +658,6 @@ it.each([0, 1, 2])(
     const noteAt = Number(bytes.readBigUInt64LE(sectionAt + 24));
     const noteBytes = Number(bytes.readBigUInt64LE(sectionAt + 32)) / 3;
     const coveredAt = noteAt + sectionNote * noteBytes;
-    // The section aliases just a build-id; CET remains in the segment's
-    // uncovered prefix and/or suffix.
     bytes.writeUInt32LE(3, coveredAt + 8);
     bytes.writeBigUInt64LE(BigInt(coveredAt), sectionAt + 24);
     bytes.writeBigUInt64LE(BigInt(noteBytes), sectionAt + 32);
@@ -674,7 +667,6 @@ it.each([0, 1, 2])(
       note: expect.stringContaining("uncovered bytes"),
     });
     expect(findRow(image.rows, "nx").state).toBe("enabled");
-    // Without the alias, all segment notes are available to the walker.
     bytes.writeUInt32LE(1, sectionAt + 4);
     expect(findRow(readElfHardening(bytes).rows, "cet_ibt_shstk").state).toBe(
       "enabled",
@@ -710,8 +702,6 @@ it("keeps same-span note tables with different alignments unknown", () => {
   expect(findRow(readElfHardening(bytes).rows, "cet_ibt_shstk").state).toBe(
     "enabled",
   );
-  // Matching endpoints with a 4-aligned section and an 8-aligned segment do
-  // not show that both frame the same notes.
   bytes.writeBigUInt64LE(4n, sectionAt + 48);
   const image = readElfHardening(bytes);
   expect(findRow(image.rows, "cet_ibt_shstk")).toMatchObject({
@@ -743,8 +733,6 @@ it("keeps a PT_NOTE that frames a note inside a section descriptor unknown", () 
   const innerAt = Number(original.readBigUInt64LE(programAt + 8));
   const innerBytes = Number(original.readBigUInt64LE(programAt + 32));
   const inner = original.subarray(innerAt, innerAt + innerBytes);
-  // A non-GNU note whose descriptor is a complete GNU property note. The
-  // section walks only the outer note; the segment names the inner one.
   const outer = Buffer.alloc(16);
   outer.writeUInt32LE(4, 0);
   outer.writeUInt32LE(innerBytes, 4);
@@ -762,7 +750,6 @@ it("keeps a PT_NOTE that frames a note inside a section descriptor unknown", () 
     note: expect.stringContaining("inside another note table"),
   });
   expect(findRow(image.rows, "nx").state).toBe("enabled");
-  // A segment on the section's own boundaries walks the same notes once.
   bytes.writeBigUInt64LE(BigInt(outerAt), programAt + 8);
   bytes.writeBigUInt64LE(BigInt(16 + innerBytes), programAt + 32);
   expect(findRow(readElfHardening(bytes).rows, "cet_ibt_shstk").state).toBe(
@@ -783,7 +770,6 @@ it.each([true, false])(
     const phoff = Number(bytes.readBigUInt64LE(32));
     bytes.writeBigUInt64LE(BigInt(bytes.length), phoff + 32);
     bytes.writeBigUInt64LE(BigInt(bytes.length), phoff + 40);
-    // One bloom word and an empty bucket; symoffset is not a symbol count.
     bytes.writeUInt32LE(1, original.length);
     bytes.writeUInt32LE(1, original.length + 4);
     bytes.writeUInt32LE(1, original.length + 8);
@@ -801,7 +787,7 @@ it.each([true, false])(
           bytes.writeBigUInt64LE(0x6ffffef5n, entry);
           bytes.writeBigUInt64LE(BigInt(original.length), entry + 8);
         } else if (tag === 4n && !withSysv) {
-          bytes.writeBigUInt64LE(21n, entry); // DT_DEBUG, no count information.
+          bytes.writeBigUInt64LE(21n, entry);
           bytes.writeBigUInt64LE(0n, entry + 8);
         }
       }
@@ -816,7 +802,6 @@ it.each([true, false])(
       fortify: withSysv ? "enabled" : "unknown",
     });
     if (withSysv) {
-      // A nonempty GNU chain still supplies an exact count that must agree.
       bytes.writeUInt32LE(1, original.length + 24);
       bytes.writeUInt32LE(1, original.length + 28);
       expect(() => readElfHardening(bytes)).toThrow(/different symbol counts/u);
@@ -885,8 +870,6 @@ it("reads sectionless GNU hash buckets with many non-owning load declarations", 
   expect(findRow(readElfHardening(bytes).rows, "stack_protector").state).toBe(
     "enabled",
   );
-  // Retaining the mapping must still reject an ambiguous table owner: this
-  // load maps the table's addresses from other file bytes.
   const extraAt = phoff + oldPhnum * 56;
   bytes.writeBigUInt64LE(0n, extraAt + 8);
   bytes.writeBigUInt64LE(BigInt(hashAt), extraAt + 16);
@@ -926,7 +909,6 @@ it.each([
     expect(findRow(readElfHardening(bytes).rows, "stack_protector").state).toBe(
       "enabled",
     );
-    // The extra load starts inside the table and maps it from other bytes.
     const extraAt = phoff + phnum * 56;
     bytes.writeUInt32LE(1, extraAt);
     bytes.writeBigUInt64LE(0n, extraAt + 8);
@@ -934,8 +916,6 @@ it.each([
     bytes.writeBigUInt64LE(16n, extraAt + 32);
     bytes.writeBigUInt64LE(16n, extraAt + 40);
     expect(() => readElfHardening(bytes)).toThrow(message);
-    // The same load with the owner's translation names the same bytes, so the
-    // table keeps one interpretation.
     let translation: bigint | null = null;
     for (let index = 0; index < phnum; index += 1) {
       const at = phoff + index * 56;
@@ -952,7 +932,6 @@ it.each([
     expect(findRow(readElfHardening(bytes).rows, "stack_protector").state).toBe(
       "enabled",
     );
-    // A zero-filled tail of that equivalent load still remaps the table.
     bytes.writeBigUInt64LE(0n, extraAt + 32);
     expect(() => readElfHardening(bytes)).toThrow(message);
   },
@@ -987,7 +966,6 @@ it.each([
       if (bytes.readBigUInt64LE(at) !== BigInt(sourceTag)) continue;
       const source = Number(bytes.readBigUInt64LE(at + 8));
       if (tag === 0x6ffffef5) {
-        // One bloom word, one bucket and one terminated chain for symbol 1.
         [1, 1, 1, 0, 0, 0, 1, 1].forEach((word, index) =>
           bytes.writeUInt32LE(word, original.length + index * 4),
         );
@@ -1217,7 +1195,6 @@ it.each(["pt-note", "pt-gnu-property", "section"] as const)(
       bytes,
       carrier === "pt-gnu-property" ? 0x6474e553 : 4,
     );
-    // This 12-byte alias exposes the compression header as invalid note framing.
     const offsetField = carrier === "section" ? section + 64 + 24 : program + 8;
     bytes.writeBigUInt64LE(alias, offsetField);
     if (carrier === "section") {
@@ -1242,12 +1219,6 @@ it.each(["pt-note", "pt-gnu-property", "section"] as const)(
   },
 );
 
-/**
- * Count the array elements an operation walks, through iteration and the
- * element-visiting array methods. Throws once past `allowed`, so a quadratic
- * walk stops at the bound instead of running on. The methods are patched
- * directly: a spy's own bookkeeping iterates arrays and would count itself.
- */
 const countArrayVisits = <T>(
   allowed: number,
   run: () => T,
@@ -1298,9 +1269,6 @@ const countArrayVisits = <T>(
 };
 
 it("admits a hostile section table without rescanning every span", () => {
-  // Each section header is walked a fixed number of times while sections are
-  // parsed, sorted and indexed. Rescanning the note spans for every span
-  // walks sections^2 elements.
   const sections = 65_000;
   const bytes = elfHardeningFixture({ disjointNoteSections: sections });
   const allowed = 64 * sections;
@@ -1463,7 +1431,6 @@ it("keeps a parsed fat slice when another slice is empty or past EOF", async () 
   );
 });
 
-/** Locate the 64-bit little-endian program header of a given type. */
 const elfProgramAt = (bytes: Buffer, type: number): number => {
   const phoff = Number(bytes.readBigUInt64LE(32));
   for (let index = 0; index < bytes.readUInt16LE(56); index += 1) {
@@ -1497,7 +1464,6 @@ const DT_HASH = 4n;
 const DT_GNU_HASH = 0x6ffffef5n;
 const DT_SYMTAB = 6n;
 
-/** Grow the image so its only PT_LOAD maps `extra`, returning where it landed. */
 const appendMapped = (
   image: Buffer,
   extra: Buffer,
@@ -1509,7 +1475,6 @@ const appendMapped = (
   return { bytes, at: image.length };
 };
 
-/** Replace DT_HASH with a DT_GNU_HASH whose only bucket is empty. */
 const withEmptyGnuHash = (image: Buffer): Buffer => {
   const words = Buffer.alloc(32);
   [1, 1, 1, 0, 0, 0, 0, 0].forEach((word, index) =>
@@ -1580,7 +1545,6 @@ it.each([
 });
 
 it("reads imports from DT_SYMTAB when section metadata names other symbols", () => {
-  // The section names a protector the dynamic table does not declare.
   const donor = elfHardeningFixture({ stackChk: true, fortify: true });
   const donorSymbols = elfSectionAt(donor, SHT_DYNSYM);
   const donorStrings = elfSectionAt(donor, SHT_STRTAB);
@@ -1607,7 +1571,6 @@ it("reads imports from DT_SYMTAB when section metadata names other symbols", () 
   const rows = readElfHardening(bytes).rows;
   expect(findRow(rows, "stack_protector").state).toBe("unknown");
   expect(findRow(rows, "fortify").state).toBe("unknown");
-  // The reverse lie cannot hide a declared import.
   const declared = elfHardeningFixture({ stackChk: true });
   declared.writeBigUInt64LE(0n, elfSectionAt(declared, SHT_DYNSYM) + 32);
   expect(
@@ -1673,8 +1636,6 @@ it("sizes an empty DT_GNU_HASH table only from an agreeing SHT_DYNSYM", () => {
       state: "unknown",
       note: expect.stringContaining("DT_GNU_HASH"),
     });
-  // A loader-owned hash count needs no section fallback, so compressed section
-  // declarations cannot hide imports named by DT_SYMTAB and DT_STRTAB.
   const hashed = elfHardeningFixture({ stackChk: true });
   for (const type of [SHT_DYNSYM, SHT_STRTAB])
     hashed.writeBigUInt64LE(0x800n, elfSectionAt(hashed, type) + 8);
@@ -1701,7 +1662,6 @@ it.each([32, 64] as const)(
         "stack_protector",
       ).state,
     ).toBe("enabled");
-    // N_STAB takes precedence over ordinary N_TYPE and N_EXT interpretation.
     bytes.writeUInt8(0x21, symbolAt + 4);
     const image = (await readMachoHardening(bytes))[0];
     expect(findRow(image?.rows ?? [], "stack_protector").state).toBe("unknown");
@@ -1952,7 +1912,6 @@ it.each([
   );
   const message = "Mach-O section payload is outside the file";
   if (spec.flags === 1) {
-    // Zero-fill sections own no file bytes, so their offset is not a range.
     const image = (await readMachoHardening(bytes))[0];
     expect(image?.status, label).toBe("parsed");
     return;
@@ -1973,7 +1932,6 @@ it.each([
 });
 
 it("measures a segment file range against its slice, not the container", async () => {
-  // In a fat file this range lands inside the container but past its own slice.
   const slice = machoHardeningFixture();
   const bad = machoHardeningFixture({
     extraCommands: [
@@ -2060,7 +2018,6 @@ it("locates the __restrict section that makes dyld restrict an image", async () 
 
 it("bounds the ELF dynamic table by max_structure_bytes", () => {
   const fixture = elfHardeningFixture({ sections: false });
-  // Pad the image so PT_DYNAMIC can declare zero entries after its DT_NULL.
   const bytes = Buffer.concat([fixture, Buffer.alloc(1024)]);
   const phoff = Number(bytes.readBigUInt64LE(32));
   const phnum = bytes.readUInt16LE(56);
@@ -2087,7 +2044,6 @@ it("bounds the ELF dynamic table by max_structure_bytes", () => {
     }),
   );
   expect(readElfHardening(bytes, undefined, dynamicSize).format).toBe("elf");
-  // A partial row stays a malformed target, not a budget refusal.
   const partial = Buffer.from(bytes);
   for (let index = 0; index < phnum; index++) {
     const at = phoff + index * 56;

@@ -20,14 +20,10 @@ const PROVIDER = createFixtureProviderIdentity();
 type Coverage = boolean | undefined;
 
 interface Behavior {
-  /** What the provider reports for the references of each match address. */
   readonly coverage?: Readonly<Record<string, Coverage>>;
   readonly limitations?: readonly string[];
-  /** Also report the first string match as a procedure match. */
   readonly duplicateProcedure?: boolean;
-  /** Return no reference rows for this address while preserving cap metadata. */
   readonly emptyXrefsOf?: string;
-  /** Fail the references read of this address. */
   readonly failXrefsOf?: string;
   readonly calls?: string[];
 }
@@ -39,10 +35,6 @@ const containing = (address: string) => ({
   reason: "not_in_procedure",
 });
 
-/**
- * A provider with two string matches (0x10 and 0x11), each referenced from
- * one address (0x20 and 0x21).
- */
 const provider = (behavior: Behavior = {}): AnalysisOperationPort => ({
   execute: async (name, arguments_) => {
     const address = String(arguments_.address);
@@ -601,7 +593,6 @@ it("preserves string search qualifications in trace matches without fabricating 
 it("retains each same-address string encoding and reuses the address reference observation", async () => {
   const calls: string[] = [];
   const baseline = provider({ calls });
-  // Kuna's canonical inventory identity includes the encoding at each address.
   const rows = ["ascii", "utf8", "utf16"].map((encoding) => ({
     address: "0x10",
     value: "hello",

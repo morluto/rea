@@ -42,7 +42,6 @@ it("retains exact selected map bytes and completed reads across failures", async
   onTestFinished(() => reader.close());
   const rejected = await load(invalid);
   if (rejected.ok) throw new Error("Accepted invalid UTF-8");
-  // Invalid UTF-8 is the selected map's fault, not the request's.
   expect(projectAnalysisError(rejected.error)).toMatchObject({
     code: "unsupported_target",
     retryable: false,

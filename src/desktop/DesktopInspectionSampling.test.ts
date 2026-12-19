@@ -60,7 +60,6 @@ type Route =
   | "children"
   | "cancelledStat";
 
-/** Actual procfs reader and file owner; only the selected path and native command port are recorded. */
 const samplingFiles = async (route: Route, cancel: () => void) => {
   const root = await createTestTempDirectory("desktop-sampling-owner-");
   const paths = new Map<number, string>();

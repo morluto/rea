@@ -12,7 +12,6 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 
-/** The walked state of every path under the root. */
 const walked = async (root: string) => {
   const { entries } = await walkHomeState([root], [], 100);
   return (path: string): DesktopPathState => {
@@ -82,7 +81,6 @@ it("shares a failed publication and refunds its reservation once", async () => {
     throw new Error("both callers must observe the publication failure");
   expect(second.reason).toBe(first.reason);
   expect(content.bytes).toBe(4);
-  // The failed publication's eight bytes are available again.
   await expect(content.retainBytes(Buffer.from("abcdefgh"))).resolves.toEqual({
     kind: "retained",
     sha256: sha256("abcdefgh"),
@@ -225,7 +223,6 @@ describe("DesktopContentStore", () => {
     await mkdir(join(root, "files"));
     await writeFile(join(root, "files/notes.txt"), "abcdef");
     const state = await walked(join(root, "files"));
-    // A read would find the file changed; the budget refuses it first.
     await writeFile(join(root, "files/notes.txt"), "abc");
     const content = await store(root, 1024, 4);
 

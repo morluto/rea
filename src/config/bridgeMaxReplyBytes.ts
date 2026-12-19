@@ -14,18 +14,6 @@ import {
 
 export const BRIDGE_MAX_REPLY_BYTES_SETTING = "REA_BRIDGE_MAX_REPLY_BYTES";
 
-/**
- * Largest Hopper or Ghidra reply line REA reads, in UTF-8 bytes before the LF.
- *
- * Measured 2026-11-14 over the fake-bridge client tests (ghidraClient,
- * ghidraTransport, ghidraInventoryMcp, ghidraReopen, hopperClient.progress,
- * hopperRegexFailure, hopperBridgeRequestLimit): 287 reply lines. Apart from
- * two deliberate stress replies, the largest was a 1466-byte handshake. The
- * stress replies are a 16 MiB Hopper echo and the largest inventory reply, a
- * 67109019-byte Ghidra `list_strings` page holding one 64 MiB string. The
- * 256 MiB default keeps four times that headroom while bounding what a
- * misbehaving bridge can make REA retain.
- */
 export interface BridgeMaxReplyBytes {
   readonly maximumBytes: number;
   readonly source: "default" | "setting" | "runtime";
@@ -36,14 +24,6 @@ export const DEFAULT_BRIDGE_MAX_REPLY: BridgeMaxReplyBytes = {
   source: "default",
 };
 
-/**
- * Copy the effective ceiling when a request is admitted. Socket reads run
- * outside the request's async context, where a runtime override is not
- * visible, so each request carries the value it admitted and the reader
- * enforces it only while that request is the one on the wire. A runtime view
- * refuses a malformed launch seed once no override covers it (for example
- * after the override is reset), so admission returns that refusal.
- */
 export const admitBridgeReplyLimit = (
   limit: BridgeMaxReplyBytes,
 ): Result<BridgeMaxReplyBytes, ConfigurationError> =>
@@ -52,19 +32,16 @@ export const admitBridgeReplyLimit = (
     source: limit.source,
   }));
 
-/** Bridges whose replies the shared JSON-line reader bounds. */
 export type BridgeReplyPeer = "Hopper" | "Ghidra";
 
 const bridgeMaxReplyBytesConstraint = `${BRIDGE_MAX_REPLY_BYTES_SETTING} must be a positive decimal integer from ${String(MINIMUM_BRIDGE_MAX_REPLY_BYTES)} to ${String(MAXIMUM_BRIDGE_MAX_REPLY_BYTES)} bytes; the default is ${String(DEFAULT_BRIDGE_MAX_REPLY_BYTES)} bytes (256 MiB). A value below ${String(MINIMUM_BRIDGE_MAX_REPLY_BYTES)} bytes cannot carry a bridge handshake or a full inventory page, and a larger value cannot be decoded as one string.`;
 
-/** Optional decimal byte count for the Hopper and Ghidra reply line ceiling. */
 export const bridgeMaxReplyBytesSchema = positiveDecimalIntegerSchema(
   MINIMUM_BRIDGE_MAX_REPLY_BYTES,
   MAXIMUM_BRIDGE_MAX_REPLY_BYTES,
   bridgeMaxReplyBytesConstraint,
 );
 
-/** Refuse one reply line that exceeds the effective ceiling; nothing past it was kept. */
 export const bridgeReplyOversizeError = (
   peer: BridgeReplyPeer,
   limit: BridgeMaxReplyBytes,

@@ -152,7 +152,7 @@ it("masks only the verified direct type metadata tag and keeps other tags unsupp
 
 it("treats a zero pointer loaded through a nullable indirect field as null", () => {
   const bytes = Buffer.alloc(0x80);
-  bytes.writeInt32LE(-0x23, 0x24); // odd-tagged displacement to cell address 0
+  bytes.writeInt32LE(-0x23, 0x24);
   const { relative, result } = relativeFixture(readers(bytes));
 
   expect(relative(0x24n, "conformanceProtocol")).toEqual({ kind: "null" });
@@ -230,8 +230,6 @@ it("retains unsafe target addresses as partial decode facts", () => {
 it.each([
   malformedInput("macho", "indirect pointer cell is unreadable"),
   new Error("reader invariant failed"),
-  // Host failures say nothing about the metadata, so they are not partial
-  // decode reasons.
   new RangeError("Maximum call stack size exceeded"),
   new RangeError("Invalid string length"),
 ])(

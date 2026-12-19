@@ -291,7 +291,6 @@ it("answers a cold request from one function, then serves the finished export", 
   });
   expect(cold.limitations.at(-1)).toContain("single-function `kuna decompile`");
 
-  // Assembly waits for the export, which then serves every later request.
   const assembly = await run(client, "procedure_assembly", {
     procedure: "0x1000",
   });
@@ -309,7 +308,6 @@ it("answers a cold request from one function, then serves the finished export", 
     },
     project_export: { state: "ready" },
   });
-  // The recorded span is exactly the function's block in the cached .c.
   const source = warm.rawResult as {
     source: { directory: string; byte_offset: number; byte_length: number };
   };
@@ -325,7 +323,6 @@ it("answers a cold request from one function, then serves the finished export", 
   expect(await exportsOf(kuna)).toHaveLength(1);
   expect(await client.close()).toEqual({ ok: true, value: null });
 
-  // A new session over a warm cache never takes the single-function path.
   const again = open();
   expect(
     await run(again, "procedure_pseudo_code", { procedure: "parse" }),
@@ -565,7 +562,6 @@ it("rejects oversized cached text before buffering while retaining its full expo
           resource: "capacity",
           reportedLimits: { limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
         });
-        // A fixed ceiling is not occupied capacity: waiting cannot admit it.
         expect(projectAnalysisError(result.error)).toMatchObject({
           retryable: false,
           remediation: {
@@ -803,7 +799,6 @@ it("stops waiting for the export when the caller cancels, without abandoning it"
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
   });
-  // The session's export continues and serves the next request.
   expect(
     (await run(client, "procedure_assembly", { procedure: "main" })).rawResult,
   ).toMatchObject({ source: { kind: "project-export" } });
@@ -1071,7 +1066,6 @@ it("keeps reporting a failed close and succeeds once a retry proves the stop", a
       ok: false,
       error: { diagnostics: { reason: "decompile stop unproven" } },
     });
-    // A retry that still cannot prove the stop keeps failing.
     expect((await client.close()).ok).toBe(false);
 
     unproven.release();
@@ -1103,7 +1097,6 @@ it("reports an abandoned export's unproven cleanup from close", async () => {
   expect(await client.close()).toEqual({ ok: true, value: null });
 });
 
-// Root ignores the read-only export directory, so the cleanup failure this case needs never happens.
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "retries the abandoned export's file cleanup before reporting close success",
   async () => {
@@ -1114,7 +1107,6 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         ...spawned,
         cleanup: async () => {
           const stopped = await cleanupOwnedProcessGroup(spawned.ownership);
-          // The child is stopped, but its private input cannot yet be removed.
           await chmod(options.cwd ?? "", 0o500);
           return stopped;
         },
@@ -1182,7 +1174,6 @@ it("recovers when another server evicts the export this session adopted", async 
     join(cacheRoot, "trash", "elsewhere"),
   );
 
-  // Pseudocode falls back while the export rebuilds; assembly waits for it.
   const pseudocode = await run(client, "procedure_pseudo_code", {
     procedure: "parse",
   });
@@ -1204,8 +1195,6 @@ it.each([
     environment: { REA_KUNA_PROJECT_TIMEOUT_MS: "300" },
     cause: "AnalysisTimeoutError",
     next: "To retry, set kuna.project_timeout_ms above 300 ms with update_analysis_settings. It can be changed at runtime. The launch seed is REA_KUNA_PROJECT_TIMEOUT_MS. Then reopen the target so the export runs again.",
-    // The whole export can expire during preparation, before a child exists.
-    // Command-output presence is covered at the command owner below that boundary.
     details: { timeout_ms: 300 },
   },
   {
@@ -1231,7 +1220,6 @@ it.each([
     },
   },
   {
-    // A fixed output buffer is no setting, so no restart is suggested.
     name: "fixed output buffer",
     behavior: { project: "noisy" } as const,
     environment: {},
@@ -1266,8 +1254,6 @@ it.each([
         expect(result.error.userMessage?.endsWith(next)).toBe(true);
         const failure = result.error.cause as AnalysisError;
         expect(failure._tag).toBe(cause);
-        // Callers see only the top-level projection; the export failure's own
-        // projected code and details travel whole inside it.
         const exported = projectAnalysisError(failure);
         const projected = projectAnalysisError(result.error);
         expect(projected).toMatchObject({
@@ -1382,7 +1368,6 @@ it("leaves no private copy behind when workspace setup fails", async () => {
   process.env.TMPDIR = runtime;
   try {
     const client = open();
-    // A vanished target makes the copy itself throw mid-setup.
     await rename(target.path, `${target.path}.moved`);
 
     expect(

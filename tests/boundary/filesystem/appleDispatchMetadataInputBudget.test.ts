@@ -65,7 +65,6 @@ it("records the default budget and the caller-selected budget it read under", as
     source: "caller",
     retained_bytes: bytes.length,
   });
-  // The budget changes admission only, never the decoded metadata.
   expect(exact.result).toEqual((await inspect(target)).result);
 });
 
@@ -103,7 +102,6 @@ it("names the observed size, effective budget, its source and the budget to sele
 });
 
 it("refuses files above the default without opt-in and points past the maximum to a deep provider", async () => {
-  // Sparse files: admission is decided from the stat size before any read.
   const bytes = machoWithPropertyAttributes("Tq,N");
   for (const [size, source, action] of [
     [

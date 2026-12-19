@@ -5,13 +5,11 @@ import type {
   MachoSlice,
 } from "./dylibResolution.js";
 
-/** Both lazy encodings load on first use and are not process-launch dependencies. */
 export const isLazyLoadCommand = (
   command: MachoDependency["command"],
 ): boolean =>
   command === "LC_LAZY_LOAD_DYLIB" || command === "LC_LAZY_LOAD_DYLIB_INFO";
 
-/** One traced process root with the exact slice it was traced from. */
 export interface TracedRootSlice {
   readonly image: string;
   readonly slice: MachoSlice;
@@ -43,8 +41,6 @@ export const deriveFindings = (
         explanation: `The modeled dyld search checks ${earlier.join(", ")} before ${edge.resolution.image ?? edge.install_name}. A compatible Mach-O placed at an earlier modeled path could take precedence over that fallback, subject to unmodeled search inputs and code-signing library validation; library validation is not evaluated here (see inspect_signature).${edge.loader_conditional ? " This dependency-expansion chain is conditional; this search applies only if that chain is used." : ""}${edge.resolution.status === "conditional" ? " Unmodeled environment overrides or earlier unknown candidates may take precedence; placing an image at this rpath does not establish which image dyld will load." : ""}`,
       });
   });
-  // Capability-bit variants can share an architecture name, so each
-  // finding uses the slice its root was traced from, not a name lookup.
   for (const { image, slice } of roots) {
     const { architecture } = slice;
     const environment = slice.dyld_environment;
@@ -74,7 +70,6 @@ const unresolvedFinding = (edge: Edge, index: number): Finding => {
     edge,
     dependencyPhrase(edge, lazy),
   );
-  // Consequences depend on the expansion chain, not just the image loading.
   const when = edge.loader_conditional
     ? `. The dependency-expansion chain for ${edge.loader} is conditional; if that chain is used, `
     : "; ";
@@ -97,7 +92,6 @@ const unresolvedFinding = (edge: Edge, index: number): Finding => {
       };
 };
 
-/** Use the resolver's physical-candidate facts without rechecking source paths. */
 const missingCandidateExplanation = (
   edge: Edge,
   dependency: string,
@@ -113,7 +107,6 @@ const missingCandidateExplanation = (
   return `No usable candidate for ${dependency} exists in the analyzed root; found ${descriptions.join(", ")}`;
 };
 
-/** Explain a found candidate from the resolver's outcome, not by reopening it. */
 const candidateRejection = (
   outcome: Edge["candidates"][number]["outcome"],
 ): string => {
@@ -143,7 +136,6 @@ const candidateRejection = (
   }
 };
 
-/** Name the dependency the way the finding's consequence treats it. */
 const dependencyPhrase = (edge: Edge, lazy: boolean): string => {
   if (lazy && edge.weak)
     return `lazily loaded weak dependency ${edge.install_name}`;
@@ -152,10 +144,6 @@ const dependencyPhrase = (edge: Edge, lazy: boolean): string => {
   return edge.install_name;
 };
 
-/**
- * A may-be-missing lazy image is optional. Every other lazy image fails
- * when first use cannot find it.
- */
 const lazyConsequence = (weak: boolean): string =>
   weak
     ? "dyld loads it on first use and continues if it is absent."

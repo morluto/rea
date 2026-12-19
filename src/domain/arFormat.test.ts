@@ -56,6 +56,30 @@ it("keeps unsigned ar fields separate from signed modification times", () => {
   expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
 });
 
+it.each([0xa0, 0x0d, 0x09])(
+  "rejects non-space padding byte %i in ar member sizes",
+  (byte) => {
+    const bytes = header("x.o/");
+    bytes[49] = byte;
+    expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
+  },
+);
+
+it("keeps invalid optional numeric fields unknown and accepts space-padded values", () => {
+  const bytes = header("x.o/");
+  bytes.write(" -1", 16);
+  bytes.write("42", 28);
+  bytes[30] = 0xa0;
+  bytes.write(" 7", 34);
+  bytes.write("100644", 40);
+  bytes[46] = 0x0d;
+  bytes.write(" 000004", 48);
+  expect(readArHeader(bytes)).toMatchObject({
+    ok: true,
+    value: { mtime: -1, uid: null, gid: 7, mode: null, size: 4 },
+  });
+});
+
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
@@ -95,7 +119,6 @@ it("resolves NUL-terminated Microsoft names only at entry starts", () => {
     ok: false,
     error: { kind: "limit", required: 10 },
   });
-  // A GNU table keeps its "/\n" delimiter even when a NUL appears in a name.
   expect(new ArNameTable(Buffer.from("a\0b.o/\n")).resolve(0, 64)).toEqual(
     expectedName("a\0b.o"),
   );
@@ -113,7 +136,6 @@ it("reads NUL-terminated names before llvm-lib's newline pad", () => {
     ok: false,
     error: { kind: "reference" },
   });
-  // GNU tables that MinGW and llvm-dlltool pad with a second "\n" stay GNU.
   expect(
     new ArNameTable(Buffer.from("x.o/\nlonger-name.o/\n\n")).resolve(5, 64),
   ).toEqual(expectedName("longer-name.o"));

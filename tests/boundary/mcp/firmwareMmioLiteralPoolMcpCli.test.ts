@@ -115,9 +115,9 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
     const fwPath = join(dir, "stm32_view.bin");
     const bundlePath = join(dir, "bundle.json");
     const image = Buffer.alloc(28, 0x00);
-    image.writeUInt16LE(0x4802, 0x00); // loads 0x0c -> 0xe000ef00 (NVIC STIR)
-    image.writeUInt16LE(0x4903, 0x02); // loads 0x10 -> 0x4001080c (GPIOA)
-    image.writeUInt16LE(0x4a03, 0x04); // loads 0x14 -> 0xe000edd0 (SAU)
+    image.writeUInt16LE(0x4802, 0x00);
+    image.writeUInt16LE(0x4903, 0x02);
+    image.writeUInt16LE(0x4a03, 0x04);
     for (let p = 0x06; p < 0x0c; p += 2) image.writeUInt16LE(0xbf00, p);
     image.writeUInt32LE(0xe000_ef00, 0x0c);
     image.writeUInt32LE(0x4001_080c, 0x10);
@@ -186,7 +186,6 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
       { source_index: 2, address: "0xe000edd0" },
     ]);
 
-    // CLI summary + evidence bundle retains all 3 accesses, and bad base-address returns invalid_request:
     let cliExit = 0;
     let cliOut = "";
     await createCli({}).serve(

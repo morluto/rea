@@ -77,7 +77,6 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
         },
       ]),
     );
-    // Minified receivers stay inferred with binding evidence retained.
     for (const obs of observations) {
       expect(obs.evidence.state).toBe("inferred");
       expect(obs.properties.binding_evidence).toMatchObject({
@@ -89,7 +88,6 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
       });
     }
 
-    // trace_application_feature with a string seed naming the edge function matches instead of no-match.
     const traced = traceApplicationFeature({
       sourceEvidenceId: analyzed.value.evidence_id,
       graph,
@@ -105,7 +103,6 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
     expect(traced.coverage.status).not.toBe("no-match");
     expect(traced.seed_matches.length).toBeGreaterThan(0);
 
-    // compare_static_and_observed_endpoints matches observed /rest/v1/rpc/... and /functions/v1/... groups.
     const accumulator = new WebNetworkApiSurfaceAccumulator(undefined, false, {
       operation: "compare_static_and_observed_endpoints",
     });
@@ -154,7 +151,6 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
       ),
     ).toBe(true);
 
-    // analyze_web_bundle pipeline on the same two live chunks discovers all 4 endpoints.
     const inspection = createWebPageInspection([
       {
         scriptKey: `scr_${"1".repeat(64)}`,
@@ -231,7 +227,6 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
       if (!added.ok) throw added.error;
     }
 
-    // Without caller origin, both stay origin-required.
     const withoutOrigin = compareStaticObservedEndpoints({
       applicationEvidenceId: analyzed.value.evidence_id,
       captureEvidenceId: `ev_${"c".repeat(64)}`,
@@ -247,7 +242,6 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
       ),
     ).toBe(true);
 
-    // With caller origin, both match.
     const withOrigin = compareStaticObservedEndpoints({
       applicationEvidenceId: analyzed.value.evidence_id,
       captureEvidenceId: `ev_${"c".repeat(64)}`,

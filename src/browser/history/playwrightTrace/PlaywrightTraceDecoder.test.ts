@@ -357,7 +357,6 @@ it("bounds JSON node expansion even when many tokens fit inside a small physical
     if (result.ok) throw new Error("Expected node admission refusal");
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     expect(projectAnalysisError(result.error).details).toMatchObject({
-      // Parser nodes are facts_bytes / 256, so that field recovers them.
       limit: {
         parameter: "trace_limits.facts_bytes",
         effective_value: 32 * 1024 * 1024,
@@ -397,7 +396,6 @@ it("distinguishes ambiguous and missing archive resource references", async () =
       const local = bytes.readUInt32LE(cursor + 42);
       expect(bytes.readUInt32LE(local)).toBe(0x04034b50);
       expect(bytes.readUInt16LE(local + 26)).toBe(length);
-      // Both headers agree; CRC covers the unchanged data, not member names.
       Buffer.from(first).copy(bytes, cursor + 46);
       Buffer.from(first).copy(bytes, local + 30);
       changed++;
@@ -452,7 +450,6 @@ it("distinguishes ambiguous and missing archive resource references", async () =
 it("names the ZIP decoder window for a large-window recorder stream", async () => {
   const root = await createTestTempDirectory("rea-trace-zstd-");
   const path = join(root, "trace.zip");
-  // Window descriptor 0x90 declares 256 MiB, above the ZIP reader's window.
   const { content, compressed } = zstandardWindowFrameFixture(0x90);
   await writeFile(
     path,
@@ -471,7 +468,6 @@ it("names the ZIP decoder window for a large-window recorder stream", async () =
       allowance: "The ZIP Zstandard decoder window allowance",
       limit: 2 ** 27,
     });
-    // The recovery is the reader's ceiling through the refusal formatter.
     expect(projected.remediation.action).toBe(
       analysisRefusalRemediation({
         kind: "fixed_ceiling",
@@ -565,8 +561,6 @@ it("projects a deep network record under the raised trace_limits.nesting_depth",
   const base = await playwrightTraceFixture();
   const [first] = base.network.split("\n").filter(Boolean);
   const record = JSON.parse(first!) as { snapshot: Record<string, unknown> };
-  // An extension nested past the 64-level default, inside an otherwise
-  // ordinary resource snapshot.
   let deep: unknown = 0;
   for (let level = 0; level < 66; level++) deep = [deep];
   record.snapshot._deep = deep;

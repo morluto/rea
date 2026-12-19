@@ -34,8 +34,6 @@ it("accepts a Unity LZMA block that still carries an end marker", async () => {
 });
 
 it("decodes a stream from an independent encoder that ends in a marker", async () => {
-  // liblzma, not lzma-purejs, produced these bytes, so a shared encoder bug
-  // cannot make this round-trip pass.
   const decoded = await decodeUnityLzmaBlock(
     LIBLZMA_UNITY_BLOCK,
     LIBLZMA_UNITY_PLAIN.length,
@@ -45,8 +43,6 @@ it("decodes a stream from an independent encoder that ends in a marker", async (
 });
 
 it("decodes a small block whose dictionary exceeds the output budget", async () => {
-  // A dictionary sizes the decoder window, not the output. 256 MiB on a
-  // 64-byte block is valid LZMA and needs no more than a 4 KiB window.
   const plain = Buffer.from("small block, large dictionary ".repeat(2));
   const encoded = Buffer.from(encodeUnityLzma(plain));
   encoded.writeUInt32LE(256 * 1024 * 1024, 1);
@@ -60,7 +56,6 @@ it.each([
 ])(
   "decodes LZMA1 literal bits beyond the LZMA2 lc + lp limit (%o)",
   async (bits) => {
-    // The LZMA specification admits lc 0-8, lp 0-4 and pb 0-4 for LZMA1.
     const plain = Buffer.from("literal context bits ".repeat(12));
     const decoded = await decodeUnityLzmaBlock(
       encodeUnityLzma(plain, bits),
@@ -94,7 +89,6 @@ it("refuses a truncated Unity LZMA header", async () => {
 it("refuses Unity LZMA properties outside the decoder range", async () => {
   await expect(
     decodeUnityLzmaBlock(
-      // 225 is the first value past (pb * 5 + lp) * 9 + lc with all maxima.
       Buffer.from([225, 0, 0, 0x80, 0, 0, 1, 2, 3, 4]),
       1,
       1,
@@ -115,8 +109,6 @@ it("refuses a decode whose declared length exceeds the budget", async () => {
 });
 
 it("reports a stream that exceeds its declared size as malformed, not over budget", async () => {
-  // A nonempty stream with a zero declaration overruns during decode; that is
-  // a size mismatch. Declarations above maximumBytes are refused separately.
   await expect(
     decodeUnityLzmaBlock(encodeUnityLzma(Buffer.from("overrun")), 0, 64),
   ).rejects.toMatchObject({ kind: "malformed" });
@@ -146,7 +138,6 @@ it("preserves timer-driven cancellation during Unity LZMA decode", async () => {
 it.each(["cancellation", "completion"] as const)(
   "settles a decode only after its worker has exited (%s)",
   async (ending) => {
-    // The decode owns the worker and its memory until termination completes.
     let exited = false;
     const terminate = Worker.prototype.terminate;
     const spy = vi

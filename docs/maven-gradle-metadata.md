@@ -52,8 +52,15 @@ end-of-line handling, as Maven's reader applies it: CRLF and lone CR read as LF.
 POM coordinates, `modelVersion`, parent fields, dependency fields, and
 property values use Maven's trimming rules, retaining non-ASCII characters at
 their edges. Coordinate, `modelVersion`, parent, dependency and property values
-can contain text and CDATA. REA reports nested elements inside those values as
-malformed input.
+can contain text and CDATA. For example,
+`<version>1<![CDATA[2]]></version>` yields `coordinates.version` of `"12"`.
+A nested element such as `<version>1<ignored/>2</version>` makes the POM
+malformed even though the XML is well formed.
+`inspect-maven-gradle-metadata --json` returns `unsupported_target`
+with `details.failure_kind` set to
+`malformed`. The `file-snapshot-hash` in `details.partial_observation`
+identifies the rejected file by path, byte count and SHA-256.
+
 When a parent is declared, omitted project group/version fields point to the
 parent as possible sources. An omitted project `artifactId` is a missing child
 coordinate: [only group/version coordinates may be inherited](https://maven.apache.org/pom.html#Maven_Coordinates).
@@ -130,6 +137,24 @@ to an unfamiliar format version may still be unreported.
 each dependency's scope, type, classifier, and optional, plus missing
 coordinates that a parent would normally supply and other missing coordinates. These are explicit
 unknowns, not guesses.
+
+### Locating an unresolved Gradle version
+
+For an `unresolved` entry with `owner: "variant"`, `index` counts rows from
+zero across all variants, including rows with fully specified versions.
+Walk `gradle.variants` in order. For each variant, take the next
+`dependency_count` rows from `dependencies`, then the next `constraint_count`
+rows from `dependency_management`.
+
+For example, suppose `api` declares one dependency and one constraint, and
+`runtime` declares one dependency. A missing version at index 2 belongs to
+the second dependency.
+
+| `index` | Variant   | Report row                 |
+| ------- | --------- | -------------------------- |
+| 0       | `api`     | `dependencies[0]`          |
+| 1       | `api`     | `dependency_management[0]` |
+| 2       | `runtime` | `dependencies[1]`          |
 
 ## Limits and failures
 

@@ -10,11 +10,6 @@ import {
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
-/**
- * Validate a physical extent before callers apply independent capacity
- * limits. A structure `format` declares past `end` is a truncated target;
- * a range REA computed that is not a byte range at all is a REA defect.
- */
 export const assertArtifactFileRange = (
   format: string,
   position: number,
@@ -38,7 +33,6 @@ export const assertArtifactFileRange = (
     });
 };
 
-/** Positional exact reads preserve short-read, cancellation and I/O semantics. */
 export const readArtifactFileBytes = async (
   format: string,
   handle: Pick<FileHandle, "read">,
@@ -46,9 +40,14 @@ export const readArtifactFileBytes = async (
   length: number,
   end: number,
   signal?: AbortSignal,
+  destination?: Buffer,
 ): Promise<Buffer> => {
   assertArtifactFileRange(format, position, length, end);
-  const buffer = Buffer.alloc(length);
+  if (destination !== undefined && destination.length !== length)
+    throw invariantViolation(
+      `Artifact read destination has ${String(destination.length)} bytes for a ${String(length)}-byte range`,
+    );
+  const buffer = destination ?? Buffer.alloc(length);
   let consumed = 0;
   while (consumed < length) {
     assertArtifactReadActive(signal);
@@ -59,8 +58,6 @@ export const readArtifactFileBytes = async (
       position + consumed,
     );
     assertArtifactReadActive(signal);
-    // The range was checked against the measured end, so a short read means
-    // the file changed underneath the read.
     if (bytesRead === 0)
       throw new ArtifactReaderFailure(
         "integrity",
@@ -72,7 +69,6 @@ export const readArtifactFileBytes = async (
   return buffer;
 };
 
-/** Bind preparation reads to the carrier's measured extent. */
 export const createExactArtifactRead =
   (
     format: string,
@@ -80,10 +76,17 @@ export const createExactArtifactRead =
     end: number,
     signal?: AbortSignal,
   ) =>
-  (offset: number, length: number): Promise<Buffer> =>
-    readArtifactFileBytes(format, handle, offset, length, end, signal);
+  (offset: number, length: number, destination?: Buffer): Promise<Buffer> =>
+    readArtifactFileBytes(
+      format,
+      handle,
+      offset,
+      length,
+      end,
+      signal,
+      destination,
+    );
 
-/** Clip layout reads to the admitted extent, retaining exact-read integrity checks within it. */
 export const createBoundedArtifactRead =
   (
     format: string,
@@ -103,7 +106,6 @@ export const createBoundedArtifactRead =
           signal,
         );
 
-/** Admit positional reads over a file with an optional already-read prefix. */
 export const artifactFileByteSource = (
   handle: Pick<FileHandle, "read">,
   size: number,
@@ -126,7 +128,6 @@ export const artifactFileByteSource = (
     ),
 });
 
-/** Read a declared range without losing short-read or cancellation evidence. */
 export const readExactArtifactSource = async (
   format: string,
   source: ByteSource,

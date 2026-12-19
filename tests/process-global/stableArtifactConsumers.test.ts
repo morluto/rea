@@ -1660,8 +1660,6 @@ it.each(
         )
         .catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(ArtifactFileCleanupFailure);
-      // Inject a real completed-close failure at the provider's acquisition
-      // boundary, after the owner has recorded its outcome and cancellation.
       run = vi
         .spyOn(ArtifactResourceScope.prototype, "run")
         .mockImplementationOnce(async () => {

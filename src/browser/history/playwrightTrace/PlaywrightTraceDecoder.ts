@@ -85,7 +85,6 @@ const readStreams = async (
   }
 };
 
-/** One invocation owns its verified identity and completed facts across finalization. */
 class TraceArchiveRead {
   inventory: TraceInventory | undefined;
   identity: FileSnapshotPartialObservation | undefined;
@@ -248,7 +247,6 @@ class TraceArchiveRead {
   }
 }
 
-/** Offline decoder; failed cleanup stays with the caller's shared scope. */
 export class PlaywrightTraceDecoder implements PlaywrightTracePort {
   #running = false;
   constructor(
@@ -273,7 +271,6 @@ export class PlaywrightTraceDecoder implements PlaywrightTracePort {
           { maximum_concurrent_trace_imports: 1 },
           {
             retryable: true,
-            // An occupied admission: the slot frees when the import ends.
             measuredExhaustion: true,
             remediationAction:
               "Wait for the active import to finish, then retry. Queries against retained Evidence do not need another import.",

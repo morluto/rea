@@ -223,7 +223,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
     expect(
       analysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
     ).toEqual([]);
-    // Uncorroborated rpc stays deferred and is dropped when the bundle has no Supabase SDK.
     const resolved = resolveBundleClientSdkFindings([
       {
         id: "app.js",
@@ -469,7 +468,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       foreignAnalysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
     ).toEqual([]);
 
-    // Local alias imports such as @/integrations/supabase/client are not treated as foreign packages.
     const aliasSource = `
       import { supabase } from "@/integrations/supabase/client";
       supabase.from("items").select("*").eq("id", itemId);
@@ -501,7 +499,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       ]),
     );
 
-    // Uncorroborated builder.from("rows").select("*") and unimported local.rpc("ping") stay unpromoted even in a bundle with Supabase.
     const sbChunk = analyzeJavaScriptStaticSource(`
       import { createClient } from "@supabase/supabase-js";
       export const sb = createClient("https://proj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
@@ -531,7 +528,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
   });
 
   it("supports namespace factory chains, re-exported clients, marker-only runtimes, bounded alias chains, and overrides leaked literal origins", () => {
-    // Namespace factory call chains: sdk.createClient(...).from(...).select(...) and .rpc(...)
     const namespaceFound = sdkEndpoints(`
       import * as sdk from "@supabase/supabase-js";
       sdk.createClient("https://nsproj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b").from("notes").select("*");
@@ -552,7 +548,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       ]),
     );
 
-    // Deep alias chains stay bounded without overflowing the call stack.
     const chainLines = ['const a0 = "https://deepproj.supabase.co";'];
     for (let i = 1; i <= 250; i += 1)
       chainLines.push(`const a${i} = a${i - 1};`);
@@ -563,7 +558,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
     );
     expect(() => sdkEndpoints(chainLines.join("\n"))).not.toThrow();
 
-    // Cross-chunk re-exports, marker-only runtime RPCs, and consumer literal origin override.
     const clientChunk = analyzeJavaScriptStaticSource(`
       import { createClient } from "@supabase/supabase-js";
       export const db = createClient("https://reexport.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
@@ -662,7 +656,6 @@ describe("supabase-js client SDK static endpoint detection", () => {
       }),
     });
 
-    // Local exports shadow `export * from "./client.js"`, and marker-only units do not borrow unrelated bundle origins.
     const shadowedBarrel = analyzeJavaScriptStaticSource(`
       export * from "./client.js";
       export const db = { from: () => ({ select: () => [] }) };

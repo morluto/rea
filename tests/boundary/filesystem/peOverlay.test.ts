@@ -106,7 +106,6 @@ describe("PE overlay stable filesystem boundary", () => {
     expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 
-  // Avoid reserving the file on filesystems without sparse truncation.
   it.skipIf(process.platform === "win32")(
     "reports when a file exceeds the max_file_bytes ceiling",
     async () => {

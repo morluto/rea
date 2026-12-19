@@ -2,22 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * A listener must be a function, and Node throws `ERR_INVALID_ARG_TYPE` before
- * anything is registered or removed when it is not.
- *
- * Measured on Node 24.22.1:
- *
- *   emitter.on(1)                    -> THREW ERR_INVALID_ARG_TYPE
- *   emitter.on("x", 1)               -> THREW ERR_INVALID_ARG_TYPE
- *   emitter.on("x", null)            -> THREW ERR_INVALID_ARG_TYPE
- *   emitter.on("x", true)            -> THREW ERR_INVALID_ARG_TYPE
- *   emitter.on("x", {} / [])         -> THREW ERR_INVALID_ARG_TYPE
- *   emitter.once / addListener /
- *   prependListener / prependOnceListener / off / removeListener, same
- *   emitter.on("x", () => {})        -> ok
- *   emitter.on("x", function () {})  -> ok
- */
 const eventsFor = (call: string) =>
   analyzeJavaScriptSemantics(
     `import { EventEmitter } from "node:events";\nconst e = new EventEmitter();\nfunction g(fn, args) { ${call}; }`,
@@ -74,36 +58,18 @@ it.each([
   ]);
 });
 
-/**
- * `emit` passes its remaining arguments to listeners that already exist, so it
- * does not validate them the way a registration does.
- */
 it("keeps an emit with a literal payload", () => {
   expect(eventsFor(`e.emit("x", 1)`)).toEqual([
     { kind: "dispatch", method: "emit", eventName: "x" },
   ]);
 });
 
-/** `removeAllListeners` takes only an optional event name, never a listener. */
 it("keeps removeAllListeners with a literal event name", () => {
   expect(eventsFor(`e.removeAllListeners("x")`)).toEqual([
     { kind: "remove", method: "removeAllListeners", eventName: "x" },
   ]);
 });
 
-/**
- * Two review findings.
- *
- * Babel stores `1e999` as a `NumericLiteral` holding `Infinity`, which the
- * exact-value reader refuses to price, so the non-finite value was missed:
- *
- *   e.on("x", 1e999)  -> THREW ERR_INVALID_ARG_TYPE
- *
- * A leading spread shifts the runtime argument positions, so argument 1 is not
- * provably the listener:
- *
- *   e.on(...["x", fn], 1)  -> registers fn; the trailing 1 is ignored
- */
 it.each([
   ["an overflowing numeric listener", `e.on("x", 1e999)`],
   ["another overflowing numeric listener", `e.on("x", 1e400)`],

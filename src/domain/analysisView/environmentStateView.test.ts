@@ -127,7 +127,6 @@ it("extracts the state the Grafana-shaped capture's reads observed", () => {
     shape: "recorded",
     reason: "no-init-recording",
   });
-  // The one team member listed proves no suffix-named identity, so the list is a document of its path.
   expect(
     state.documents.map((document) => [document.tool, document.path]),
   ).toEqual([
@@ -476,7 +475,6 @@ it("leaves a document recorded when rendering it exceeds the body limit", () => 
   );
   expect(viewOf(small, "get_config")).toMatchObject({ shape: "document" });
   expect(small.documents[0]?.value).toEqual({ values: [1000] });
-  // 60,000 `1e3` tokens are 240,012 recorded bytes and 300,012 once rendered as `1000`.
   const values = Array.from({ length: 60_000 }, () => "1e3").join(",");
   const body = `{"values":[${values}]}`;
   expect(Buffer.byteLength(body, "utf8")).toBe(240_012);
@@ -539,9 +537,7 @@ it("infers a suffix-named identity only when no identity name identifies the lis
       id_basis,
     ]),
   ).toEqual([
-    // Both identify the grants; the earlier key in item order wins.
     ["/api/grants", "userId", "field-name"],
-    // The empty first recording constrains no field.
     ["/api/members", "memberId", "field-name"],
     ["/api/memberships", "orgId", "field-name"],
     ["/api/projects", "id", "field-name"],
@@ -559,7 +555,6 @@ it("infers a suffix-named identity only when no identity name identifies the lis
       .filter((entity) => entity.type === "/api/memberships")
       .map((entity) => entity.id),
   ).toEqual(["7", "8"]);
-  // One listed item shows no field distinct, so its foreign keys identify nothing.
   expect(viewOf(state, "get_comments")).toMatchObject({ shape: "document" });
 });
 
@@ -820,7 +815,6 @@ it("counts the line shapes it builds against the budget as it builds them", () =
   lineShapes(entities, (bytes) => {
     retained += bytes;
   });
-  // Each of the hundred observations keeps its entity's key and the names of its members.
   expect(retained).toBeGreaterThan(100 * Object.keys(members).join(",").length);
 });
 
@@ -847,7 +841,6 @@ it("leaves every line checked rather than compare more lines than the variant pa
       return shape;
     }),
   ).toEqual([]);
-  // Comparing every pair would look each line's shape up thousands of times.
   expect(looked).toBeLessThan(10 * lines.length);
 });
 
@@ -924,11 +917,9 @@ it("leaves every line checked when comparing many mostly empty lines would excee
   expect(
     variantLines(lines, (record) => (record.ordinal === 0 ? shown : empty)),
   ).toEqual([]);
-  // Comparing every pair would read each line's query thousands of times.
   expect(reads).toBeLessThan(10 * lines.length);
 });
 
-/** Item lines reading each of `items` items plainly, then each again with `?expand=shelf`; each shape's entities count the walks over them. */
 const expandedItemLines = (items: number) => {
   let walks = 0;
   const lines: StateRecordFacts[] = Array.from(
@@ -975,7 +966,6 @@ const expandedItemLines = (items: number) => {
 it("compares lines through the entities they show, so items read plainly and expanded are not compared pair by pair", () => {
   const { lines, shapeOf, walks } = expandedItemLines(1000);
   expect(variantLines(lines, shapeOf)).toEqual(lines.slice(1000));
-  // Comparing every pair would walk each line's entities thousands of times.
   expect(walks()).toBeLessThan(10 * lines.length);
 });
 
@@ -1012,7 +1002,6 @@ it("reads each base line's query a fixed number of times however many variants i
     checkpoint: () => () => undefined,
   });
   expect(split?.plan.projected).toHaveLength(items);
-  // Keying each variant against the base lines anew reads every base line's query once per variant.
   expect(reads).toBeLessThan(10 * items);
 });
 
@@ -1022,11 +1011,9 @@ it("counts what it holds to compare lines by the entities they show against the 
   variantLines(lines, shapeOf, (bytes) => {
     retained += bytes;
   });
-  // An entry for each entity each line shows.
   expect(retained).toBeGreaterThanOrEqual(lines.length * ENTRY_BYTES);
 });
 
-/** The smallest allowance, to a KiB, a capture's state projects within. */
 const allowance = (parent: AnalysisViewParent): number => {
   const fits = (bytes: number): boolean =>
     projectAnalysisView(
@@ -1045,7 +1032,6 @@ const allowance = (parent: AnalysisViewParent): number => {
 
 it("counts the member names of later item lines against the budget before keeping them", () => {
   const reads = 20;
-  // Each later read of an item names members its initial reads never did, `width` characters long.
   const capture = (width: number) =>
     captureOf([
       ["GET", "/api/items/1", { id: 1, name: "One" }],
@@ -1072,7 +1058,6 @@ it("counts the member names of later item lines against the budget before keepin
 
 it("counts each change of a line's membership across a write against the budget", () => {
   const tags = 64;
-  // Each tag's list is read three times across two writes; the third read shows the first book again or keeps the second.
   const capture = (third: number) =>
     captureOf([
       ...Array.from({ length: tags }, (_, tag): TimedCaptureRow => [
@@ -1093,7 +1078,6 @@ it("counts each change of a line's membership across a write against the budget"
         [{ id: third }],
       ]),
     ]);
-  // Both captures keep the same entities and observations; only the second change of each line differs.
   expect(allowance(capture(1)) - allowance(capture(2))).toBeGreaterThanOrEqual(
     tags * 256,
   );
@@ -1177,7 +1161,6 @@ it("releases a planning pass a rewrite cut discards before extracting the state 
     views,
   });
   const shelf = Array.from({ length: 400 }, (_, index) => recipe(index + 1, 1));
-  // Logging a view bumps the counter only when `views` changes, which cuts the type's reads at the log.
   const capture = (views: number) =>
     captureOf([
       ["GET", "/api/recipes", shelf],
@@ -1200,7 +1183,6 @@ it("ends every type's state at a write whose URL was redacted, and says so", () 
   const result = structuredClone(parent.normalizedResult) as {
     records: { reported: { request: { url: string | null } } }[];
   };
-  // A scenario keeps a redacted URL as null, so the write's target is unknown.
   result.records[1]!.reported.request.url = null;
   const state = stateOf({ ...parent, normalizedResult: result });
   expect(state.types).toMatchObject([{ init_before_ordinal: 1 }]);
@@ -1269,7 +1251,6 @@ it("does not take a later recording that is itself an entity as the list", () =>
       ],
     ]),
   );
-  // Without one list across its recordings, the read is held as a document, not entities.
   expect(state.views).toContainEqual(
     expect.objectContaining({ tool: "get_items", shape: "document" }),
   );
@@ -1562,7 +1543,6 @@ it.each([
         ["GET", "/api/search", [...after]],
       ]),
     );
-    // An empty initial list proves no identity, so it is held as a document.
     expect(state.types.map((type) => type.init_before_ordinal)).toEqual(
       before.length > 0 ? [1] : [],
     );
@@ -1714,7 +1694,6 @@ it("reads only item totals and next-page markers as signs of a partial list", ()
     stateOf(captureOf([["GET", "/api/items", body]])).views.map((view) =>
       view.shape === "list" ? [view.membership, view.counters] : view.shape,
     );
-  // Page and id numbers are not item totals, so a complete page stays whole.
   expect(
     membership({
       page: 1,
@@ -1758,7 +1737,6 @@ it("reads a sparse list once per candidate field when inferring identity", () =>
       ),
   );
   expect(identityCandidates([wide, ...sparse])).toEqual([]);
-  // Each identity name and suffix field stops at the first sparse item.
   expect(reads).toBeLessThanOrEqual(fields + 20);
 });
 
@@ -1776,7 +1754,6 @@ it("keeps a document out of the state when its value changed across a write unde
     shape: "recorded",
     reason: "fields-differ",
   });
-  // A value the write left unchanged is still one initial state.
   const unchanged = stateOf(
     captureOf([
       ["GET", "/api/me", { credits: 10, plan: "free" }],
@@ -2069,7 +2046,6 @@ it.each([
     const request = ownedJsonObjectSchema.parse(reported.request);
     if (url !== undefined) request.url = url;
     reported.startedDateTime = `2026-10-20T09:00:01.${"1230".repeat(2000)}Z`;
-    // The budget admits the original capture, but not a separate timing expansion.
     const result = projectAnalysisView(
       captureParent(analysisViewCaptureEvidence(capture)),
       { kind: "environment-state", template_rules: [...ALL_RULES] },

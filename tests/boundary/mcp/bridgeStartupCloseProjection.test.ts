@@ -283,7 +283,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
     expect(warm.isError).not.toBe(true);
     if (rawClient === undefined) throw new Error("Expected GhidraClient");
 
-    // Hold a failing close in flight while a concurrent start() waits on it.
     const closing = rawClient.close();
     await closeGate.reached(closing, "Ghidra failing close");
     const waitingStart = rawClient.start();
@@ -294,8 +293,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
     if (closedRaw.ok || waitedRaw.ok)
       throw new Error("Expected failed close and blocked start");
 
-    // 1. start() waiting on an in-flight failed close returns a new
-    // "Ghidra cleanup remains incomplete" session error (primary_error + cleanup_error).
     expect(waitedRaw.error).toMatchObject({
       kind: "process",
       message: "Ghidra cleanup remains incomplete",
@@ -335,8 +332,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       });
     }
 
-    // 2. After a failed close settles while resources remain owned, a later
-    // start() hits #hasOwnedResources() ("Ghidra client is already started").
     const mcpAfterFailedClose = await mcp.callTool({
       name: "list_strings",
       arguments: {},
@@ -384,7 +379,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       });
     }
 
-    // 3. Public MCP and CLI projections for failed close_binary, then retry.
     const mcpClose = await mcp.callTool({
       name: "close_binary",
       arguments: {},
@@ -554,7 +548,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
     });
     const { session, mcp } = await createHopperSessionHarness(client);
 
-    // 1. Startup timeout with incomplete cleanup through real MCP and CLI.
     const mcpTimeout = await mcp.callTool({
       name: "list_strings",
       arguments: {},
@@ -627,8 +620,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       );
     }
 
-    // 2. start() waiting on an in-flight failed close returns the exact failed
-    // close Result (preserving Hopper's direct ProviderCleanupError and recovery).
     let gateOnce = true;
     launcher.beforeCleanup = async () => {
       if (!gateOnce) return;
@@ -684,7 +675,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       "retry close_binary",
     );
 
-    // 3. Real MCP close_binary failure projection (includes retry_cleanup recovery).
     const mcpClose = await mcp.callTool({
       name: "close_binary",
       arguments: {},
@@ -708,7 +698,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       },
     });
 
-    // 4. Pre-aborted startup wait projection through CLI and MCP.
     const abortController = new AbortController();
     abortController.abort("caller cancelled hopper startup");
     const abortedStart = await client.start(abortController.signal);
@@ -734,7 +723,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       }
     }
 
-    // 5. Cleanup retry succeeds through real MCP close_binary.
     launcher.allowCleanup = true;
     const mcpRetriedClose = await mcp.callTool({
       name: "close_binary",
@@ -742,7 +730,6 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
     });
     expect(mcpRetriedClose.isError).not.toBe(true);
 
-    // 6. Owner close during startup projects HopperBridgeProtocolError distinctly.
     const launchGate = phaseGate();
     launcher.beforeLaunch = async () => {
       await launchGate.hold();

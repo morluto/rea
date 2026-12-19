@@ -39,11 +39,6 @@ import {
 } from "../environment/environmentStateWriteValues.js";
 import type { WriteBody, WriteResponse } from "./environmentStateWriteRules.js";
 
-/**
- * Whether serving can answer a bulk call with this response for any ids: no body, one that names
- * none of them and counts nothing it wrote, or an array with one element per named entity, each
- * showing its id where the first does.
- */
 export const bulkResponseFits = (
   response: WriteResponse,
   body: JsonValue | undefined,
@@ -74,7 +69,6 @@ export const bulkResponseFits = (
   );
 };
 
-/** Classify a complete bulk response by corresponding element, without changing its source pointers. */
 const bulkResponseShape = (
   ordinal: number,
   body: JsonValue | undefined,
@@ -104,7 +98,6 @@ const bulkResponseShape = (
   return responseShapeOf(ordinal, body, empty, { idField, id: named[0]!.id });
 };
 
-/** The members a bulk delete sends besides the ids and each element's `identity` member, alike for every entity it names; undefined when they differ. */
 const deleteOptions = (
   named: readonly NamedEntity[],
   identity: string | null,
@@ -117,7 +110,6 @@ const deleteOptions = (
   return rest.every((options) => same(options, first)) ? first : undefined;
 };
 
-/** A bulk delete's body: every member its exemplar sent besides the ids, required and accepted only with the value sent. */
 const deleteBody = (
   options: JsonObject,
   identity: string | null,
@@ -129,19 +121,16 @@ const deleteBody = (
   kinds: [],
 });
 
-/** The members besides the ids a built bulk delete takes, as its body pins them. */
 const pinnedOptions = (body: WriteBody | null): JsonObject =>
   Object.fromEntries(
     (body?.fixed ?? []).map(({ member, sent }) => [member, sent]),
   );
 
-/** Apply a recorded bulk call to each entity its body names; one it names without holding leaves the call unmodelled there. */
 export const applyBulk = (
   context: EffectContext,
   draft: WriteDraft,
   step: WriteStep,
 ): EffectResult[] => {
-  // Serving refuses another query before interpreting the request body.
   if (!step.pinned) return [UNKNOWN];
   const type = draft.plan.target!;
   const { address } = draft.plan;
@@ -157,7 +146,6 @@ export const applyBulk = (
   const deleted = draft.plan.effect === "delete";
   const identity = address?.by === "elements" ? context.idField(type) : null;
   const options = deleted ? deleteOptions(named, identity) : undefined;
-  // Serving deletes only with the members its exemplar sent besides the ids; a call sending others may do something else.
   if (
     deleted &&
     (options === undefined ||
@@ -174,7 +162,6 @@ export const applyBulk = (
   const targets = named.map(({ id }) =>
     bodyTarget(context.state, type, collection, id),
   );
-  // Keep the response's one parsed lease while its rows are interpreted. Nested reads retain its scratch charge.
   return context.io.withBody(step.record.ordinal, (recorded) => {
     const empty = context.io.emptyResponse(step.record.ordinal);
     const response = bulkResponseShape(
@@ -234,7 +221,6 @@ export const applyBulk = (
         planned.shape === response.shape &&
         planned.pointer === response.pointer &&
         bulkResponseFits(planned, recorded, named);
-      // Replay renders as serving does: optional and later-only fields stay out for entities without them.
       const render = (exemplar: JsonValue | undefined) =>
         writtenBulkResponse(
           planned,

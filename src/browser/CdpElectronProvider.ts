@@ -57,14 +57,11 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-/** Passive Electron provider for local file pages exposed by loopback CDP. */
 export class CdpElectronProvider implements ElectronObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
-  /** This provider's ASAR descriptors; shutdown retries only its own. */
   readonly #files = new ElectronFileScope();
   readonly #asarHeaderAdmission: AsarHeaderAdmission;
 
-  /** The admission comes from the composition root's environment; default otherwise. */
   constructor(
     asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
   ) {

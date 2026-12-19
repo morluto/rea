@@ -64,6 +64,5 @@ it("projects the budget onto a reader's wall clock without moving it", () => {
   vi.advanceTimersByTime(400);
   expect(deadline.wallClockEpochMs(epoch)).toBe(epoch + 600);
   vi.advanceTimersByTime(700);
-  // An expired budget projects to the reader's present, never into the past.
   expect(deadline.wallClockEpochMs(epoch)).toBe(epoch);
 });

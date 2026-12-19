@@ -70,8 +70,6 @@ it("reopens a payload member after a cancelled stream", async () => {
   }
 });
 
-// The lifecycle cases open the first entry, so their image starts with a
-// heap-backed member rather than a TOC directory record.
 artifactReaderLifecycleCases({
   image: () => buildComponentPackage(),
   createReader: (path, admitted) => new MacosPkgArtifactReader(path, admitted),

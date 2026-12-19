@@ -316,8 +316,6 @@ it("rejects relative paths through in-memory MCP handlers", async () => {
   }
 });
 
-// advertisedDialect.test.ts proves no schema profile advertises the
-// surrogate escape; this case proves the handlers still refuse such paths.
 it("rejects unpaired surrogates through in-memory MCP handlers", async () => {
   const firmwareCalls: string[] = [];
   const { client, close } = await createMcp(firmwareCalls);
@@ -359,7 +357,6 @@ it("rejects unpaired surrogates through in-memory MCP handlers", async () => {
       ]),
     );
 
-    // Disassembly symbols share the rule and its correction shape.
     const symbol = await client.callTool({
       name: "inspect_with_objdump",
       arguments: {

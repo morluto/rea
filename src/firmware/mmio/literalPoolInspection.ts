@@ -43,7 +43,6 @@ const drainCooperativeSteps = async <T>(
   }
 };
 
-/** Disassemble ARM Thumb/A32 and Xtensa literal-pool loads over the whole file. */
 export const inspectLiteralPools = async (
   input: InspectFirmwareMmioInput & {
     readonly architecture: FirmwareLiteralPoolArchitecture;

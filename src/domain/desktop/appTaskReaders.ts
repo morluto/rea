@@ -5,7 +5,6 @@ import { READER_TIMEOUT_S, type DesktopTaskReader } from "./appTask.js";
 import { PYTHON_EXACT_JSON_NUMBER } from "./pythonExactJsonNumber.js";
 import type { TaskFileView } from "./appTaskChecks.js";
 
-/** A runner command's outcome, as computer-exec answers it or a run on this host gives it. */
 export interface ReaderCommandResult {
   readonly exit_code: number | null;
   readonly stdout: string;
@@ -13,15 +12,8 @@ export interface ReaderCommandResult {
   readonly timed_out: boolean;
 }
 
-/** How long past a reader's own timeout its runner and the exec route may take to answer. */
 export const READER_RUNNER_SLACK_S = 30;
 
-/**
- * REA's reader runner, one source for the witness, the export and the
- * exported verifier: it runs a reader on a private copy of its file in a
- * fresh home, without the display or the computer's control token, and
- * answers with one JSON line.
- */
 export const PYTHON_READER_RUNNER = String.raw`"""REA's reader runner: one task reader, an app's own headless command, run on a private copy of a file.
 
 It joins its JSON argument chunks and prints one JSON line: {"view": ...}, {"absent": true} when the file is not there, or
@@ -218,7 +210,6 @@ if __name__ == "__main__":
     sys.exit(main(json.loads("".join(sys.argv[1:]))))
 `;
 
-/** Remove only the remote folder whose ownership marker matches the caller's lease. */
 export const PYTHON_READER_CLEANUP = String.raw`
 import json, os, shutil, sys
 lease = json.loads(sys.argv[1])
@@ -238,11 +229,6 @@ export interface ReaderLease {
   readonly token: string;
 }
 
-/**
- * The command that runs a reader through the runner: on `path`, or on its
- * file in the home when none is given, in a folder under `work` when given,
- * which the caller then removes.
- */
 export const readerCommand = (
   reader: DesktopTaskReader,
   path: string | undefined,
@@ -256,7 +242,6 @@ export const readerCommand = (
   ...readerArgumentChunks(reader, path, work, lease),
 ];
 
-/** The runner's one argument for a reader, as JSON. */
 export const readerArguments = (
   reader: DesktopTaskReader,
   path: string | undefined,
@@ -276,7 +261,6 @@ export const readerArguments = (
     ...(lease === undefined ? {} : { lease }),
   });
 
-/** Keep every argument below Linux's 128 KiB per-string limit, including four-byte UTF-8 characters. */
 const readerArgumentChunks = (
   reader: DesktopTaskReader,
   path: string | undefined,
@@ -290,7 +274,6 @@ const readerArgumentChunks = (
   return chunks;
 };
 
-/** The seconds a reader may run. */
 export const readerTimeout = (reader: DesktopTaskReader): number =>
   reader.timeout_s ?? READER_TIMEOUT_S.default;
 
@@ -312,13 +295,9 @@ const answerSchema = z.union([
   }),
 ]);
 
-/**
- * The view a runner's answer gives, its last line on stdout: undefined when
- * the file is absent, a view with the reader's error when it failed. Throws
- * when the output holds no answer of the runner's.
- */
 export const readerAnswerView = (stdout: string): TaskFileView | undefined => {
-  const last = stdout.trim().split("\n").at(-1) ?? "";
+  const output = stdout.trim();
+  const last = output.slice(output.lastIndexOf("\n") + 1);
   let parsed: unknown;
   try {
     parsed = JSON.parse(last);
@@ -336,7 +315,6 @@ export const readerAnswerView = (stdout: string): TaskFileView | undefined => {
   return data.view;
 };
 
-/** The verifier's runs of the task's readers through the computer's computer-exec, as the witness runs them. */
 export const PYTHON_READER_VIEWS = String.raw`
 
 # agentenv loads a fresh verifier module for every execution. Keep abandoned
@@ -493,7 +471,6 @@ def _reader_answer(name, answer):
     raise RuntimeError(f"REA's reader runner did not answer for {name}; it printed: {stdout[-512:]}")
 `;
 
-/** The verifier's reader constants: the route, the runner's source once, then each reader's argument and timeout. */
 export const renderReaderConstants = (
   readers: readonly DesktopTaskReader[],
 ): string => `#: The computer route the readers run through, and how long past a reader's own timeout its runner may take.

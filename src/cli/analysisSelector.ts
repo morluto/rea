@@ -2,7 +2,6 @@ import { nativeAddressInputSchema } from "../domain/native/nativeAddress.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Each separately emitted args/options schema must expose the selector choice. */
 export const requiredSelectorGuidance = (alternatives: string): string =>
   `Supply at least one of ${alternatives}.`;
 
@@ -10,25 +9,14 @@ export const addressOrProcedureGuidance = requiredSelectorGuidance(
   "the positional address or --procedure",
 );
 
-/** Agreement details belong on the command, rather than every schema field. */
 export const equalSelectorGuidance =
   "Equal values are accepted; conflicts fail.";
 
-/** Data type selectors stay optional in the options schema; exactly one is required. */
 export const dataTypeSelectorGuidance =
   "Supply exactly one of --type or --address.";
 
-/**
- * How two spellings of one selector agree: `text` only when identical,
- * `native` also when both are the same native address.
- */
 export type CliSelectorKind = "text" | "native";
 
-/**
- * Select the value of a selector the caller may give positionally or
- * through its named option, preserving the named spelling. Equal values
- * agree; different values, or neither when `required`, are refused.
- */
 export const selectCliAnalysisSelector = (
   positional: string | undefined,
   named: string | undefined,

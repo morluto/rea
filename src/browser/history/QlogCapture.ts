@@ -26,7 +26,6 @@ type Projection = Pick<
 type Trace = QlogCaptureFacts["traces"][number];
 type Stream = Trace["streams"][number];
 
-/** Inspect the selected aioquic JSON profile without authenticating its producer or interpreting other qlog layouts. */
 export const decodeQlogCapture = (
   text: string,
   sensitiveValues: readonly string[],
@@ -97,7 +96,6 @@ export const decodeQlogCapture = (
         ...stream.reported_final_sizes,
         ...stream.covered_ranges.flatMap((r) => [r.start, r.end]),
       ];
-      // A stream can have more contributions than call arguments allow.
       if (numericValues.some(excluded))
         for (const contribution of stream.contributions)
           fact.incomplete_fact_records.push(contribution.record_ordinal);
@@ -183,8 +181,6 @@ const validateTrace = (
         "qlog events must be objects with name, finite numeric time and object data.",
         eventPointer,
       );
-    // Validate interpretable fields on ORIGINAL values even when a declaration
-    // subsequently hides them. Missing fields remain meaningful unknowns.
     if (event.name === "recovery:packet_lost")
       unsigned(event.data.packet_number, `${eventPointer}/data/packet_number`);
     if (packetEvent(event.name) && Array.isArray(event.data.frames)) {
@@ -225,21 +221,16 @@ const collectTransportFacts = (
     fact: Trace;
     streams: Map<string, Stream>;
     excluded: (value: string) => boolean;
-    /** Validated source event name, before declarations are applied. */
     name: string;
   },
 ): void => {
   const { fact, streams, excluded, name } = state;
-  // Unknown event payloads carry no facts under this interpretation profile.
-  // Their omission cannot make the transport-fact inventory incomplete.
   if (name !== "recovery:packet_lost" && !packetEvent(name)) return;
   if (!object(projection.reported) || !object(projection.reported.data)) {
     fact.incomplete_fact_records.push(ordinal);
     return;
   }
   const visible = projection.reported;
-  // Facts are selected by event name, so a declaration that hides the name
-  // of a loss or packet event omits its facts like any other hidden field.
   if (visible.name !== name) {
     fact.incomplete_fact_records.push(ordinal);
     return;
@@ -379,7 +370,6 @@ const invalid = (message: string, pointer: string): never => {
   throw new CaptureFormatError("malformed", message, pointer);
 };
 
-/** Canonicalize JSON integer notation exactly, checking expansion before allocation. */
 const unsigned = (value: unknown, pointer: string): bigint | null => {
   if (value === undefined || value === null) return null;
   const literal =
@@ -416,7 +406,6 @@ const unsigned = (value: unknown, pointer: string): bigint | null => {
 const QLOG_HTTP_HEADER_VALUE_RE = /^\/data\/frame\/headers\/\d+\/value$/u;
 const QLOG_TRANSPORT_URL_HEADERS = new Set(["location", "referer", "origin"]);
 
-/** Preserve JSON values/lexemes and structurally exclude only transport credentials and declared values. */
 const project = (
   value: unknown,
   sensitiveValues: readonly string[],

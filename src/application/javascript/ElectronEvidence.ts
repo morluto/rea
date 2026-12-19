@@ -14,7 +14,6 @@ import type {
   ListElectronTargetsInput,
 } from "../../domain/javascript/electronObservation.js";
 
-/** Own JSON source and the facts admitted by the named Electron output contract. */
 export interface ElectronEvidenceReport {
   readonly source: JsonValue;
   readonly facts: ElectronTargetList | ElectronPageInspection;
@@ -22,7 +21,6 @@ export interface ElectronEvidenceReport {
 
 type ElectronOperation = "list_electron_targets" | "inspect_electron_page";
 
-/** Create Evidence for one Electron observation. */
 export const createElectronEvidence = (
   operation: ElectronOperation,
   input: ListElectronTargetsInput | InspectElectronPageInput,

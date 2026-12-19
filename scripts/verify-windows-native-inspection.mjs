@@ -24,7 +24,6 @@ const root = resolve(process.argv[2] ?? ".");
 const artifact = resolve(
   process.argv[3] ?? ".cache/windows-native-inspection-fixture",
 );
-// Windows children write beneath the root; a private root's DELETE handle would block them.
 const fixture = await VerifierFixture.open({
   prefix: "rea-inspection-conformance-",
   private: false,
@@ -43,6 +42,19 @@ import {join} from 'node:path';
 import {systemWindowsNativeAuthority} from ${JSON.stringify(loader)};
 const temp=process.env.TEMP;
 const mode=process.argv[2];
+if (mode === 'write-denied') {
+  const refused = systemWindowsNativeAuthority();
+  assert.equal(refused.available, false);
+  assert.equal(refused.failureStage, 'self-test');
+  assert.equal(refused.retryable, true);
+  assert.match(refused.reason, /Write private file failed.*Win32 5/s);
+  assert.deepEqual(readdirSync(temp), []);
+  const recovered = systemWindowsNativeAuthority();
+  assert.equal(recovered.available, true);
+  assert.equal(systemWindowsNativeAuthority(), recovered);
+  assert.deepEqual(readdirSync(temp), []);
+  console.log(JSON.stringify({mode, refusedWrite: true, recovered: true}));
+} else {
 const creation=mode.startsWith('create-');
 const native=creation?createRequire(import.meta.url)(${JSON.stringify(join(workspace, "native", "windows", "build", "rea-windows-x64.node"))}):null;
 if(creation){
@@ -86,10 +98,17 @@ if(mode==='retry'){
  assert.equal(statSync(path,{bigint:true}).ino,replacement.ino);
 }
 console.log(JSON.stringify({mode,firstFailed:true,retainedOwner:true,name,renamed,device:identity.dev.toString(),inode:identity.ino.toString(),replacementInode:replacement.ino.toString()}));
+}
 `;
   const fixture = join(workspace, "probe.mjs");
   await writeFile(fixture, source);
-  for (const mode of ["retry", "teardown", "create-retry", "create-teardown"]) {
+  for (const mode of [
+    "retry",
+    "teardown",
+    "create-retry",
+    "create-teardown",
+    "write-denied",
+  ]) {
     const temp = join(workspace, mode);
     await mkdir(temp);
     const child = spawnSync(process.execPath, [fixture, mode], {
@@ -103,6 +122,9 @@ console.log(JSON.stringify({mode,firstFailed:true,retainedOwner:true,name,rename
         ...(mode.startsWith("create-")
           ? { REA_NATIVE_CREATION_FAILURE: "1" }
           : {}),
+        ...(mode === "write-denied"
+          ? { REA_NATIVE_INSPECTION_WRITE_FAILURE: "1" }
+          : {}),
       },
     });
     if (child.error !== undefined) throw child.error;
@@ -114,6 +136,12 @@ console.log(JSON.stringify({mode,firstFailed:true,retainedOwner:true,name,rename
     );
     const observed = JSON.parse(child.stdout);
     assert.equal(observed.mode, mode);
+    if (mode === "write-denied") {
+      assert.equal(observed.refusedWrite, true);
+      assert.equal(observed.recovered, true);
+      assert.deepEqual(await readdir(temp), []);
+      continue;
+    }
     assert.equal(observed.firstFailed, true);
     assert.equal(observed.retainedOwner, true);
     await assert.rejects(access(observed.renamed), { code: "ENOENT" });
@@ -130,6 +158,6 @@ console.log(JSON.stringify({mode,firstFailed:true,retainedOwner:true,name,rename
     );
   }
   process.stdout.write(
-    `${JSON.stringify({ ok: true, inspectionPostCreateValidationFailure: true, runtimeCreatePostCreateValidationFailure: true, controlledRollbackDispositionFailure: true, retainedOwner: true, renamedOwnerCleansChildren: true, unrelatedReplacementPreserved: true, retryRecoversByInspectionAndCreation: true, successfulAdmissionCached: true, environmentTeardownCleansProbeAndCreation: true, issue1701HostCauseReproduced: false })}\n`,
+    `${JSON.stringify({ ok: true, inspectionPostCreateValidationFailure: true, runtimeCreatePostCreateValidationFailure: true, controlledRollbackDispositionFailure: true, inspectionWriteRefusalRecovers: true, retainedOwner: true, renamedOwnerCleansChildren: true, unrelatedReplacementPreserved: true, retryRecoversByInspectionAndCreation: true, successfulAdmissionCached: true, environmentTeardownCleansProbeAndCreation: true, issue1701HostCauseReproduced: false })}\n`,
   );
 });

@@ -9,7 +9,6 @@ import {
   occurrenceIdForLocation,
 } from "../domain/artifactIdentity.js";
 
-/** Common raw inventory for catalog examples with only a root occurrence. */
 export const rootArtifactInventoryExample = (
   sha: string,
   format: "file" | "apk" | "ipa" | "directory" | "hap",

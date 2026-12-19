@@ -21,7 +21,6 @@ export const BUN_FIXTURE_TRAILER = Buffer.from("\n---- Bun! ----\n");
 export const BUN_FIXTURE_GRAPH_SUFFIX_BYTES =
   OFFSETS_BYTES + BUN_FIXTURE_TRAILER.length;
 
-/** Observe actual read bytes without taking ownership of the file handle. */
 export const observeBunFixtureReads = (
   handle: FileHandle,
   onRead: (bytesRead: number) => void,
@@ -39,7 +38,6 @@ export const observeBunFixtureReads = (
   });
 };
 
-/** Exercise the same two-stage probe and payload read as the artifact reader. */
 export const locateBunGraphFixture = async (
   source: ByteSource,
 ): Promise<BunStandaloneRecognition> => {
@@ -60,11 +58,9 @@ export interface BunFixtureModule {
   readonly moduleFormat?: number;
   readonly side?: number;
   readonly contentsPointer?: BunStringPointer;
-  /** Point this module's bytecode into another module's stored bytecode, from `skip` to its end (a Bun linked bytecode payload). */
   readonly bytecodeWithin?: { readonly module: number; readonly skip: number };
 }
 
-/** Build the graph payload: data, Offsets, and the Bun trailer. No length prefix. */
 export const bunModuleGraphPayload = (input: {
   readonly revision?: BunLayoutRevision;
   readonly modules?: readonly BunFixtureModule[];
@@ -147,7 +143,6 @@ export const bunModuleGraphPayload = (input: {
   return Buffer.concat([data, offsets, BUN_FIXTURE_TRAILER]);
 };
 
-/** Length prefix used by current Mach-O, PE, and ELF section writers. */
 export const bunPrefixedPayload = (payload: Buffer): Buffer => {
   const prefix = Buffer.alloc(8);
   prefix.writeBigUInt64LE(BigInt(payload.length), 0);
@@ -218,11 +213,9 @@ export const peBunSection = (section: Buffer): Buffer => {
 
 export const elfPrefix = (): Buffer => minimalElfImage();
 
-/** ELF64 with e_shoff 0 so only an exact EOF trailer can carry the graph. */
 export const elfAppendedBunPayload = (payload: Buffer): Buffer =>
   Buffer.concat([elfPrefix(), payload]);
 
-/** ELF64 whose `.bun` section holds the length-prefixed graph. */
 export const elfBunSection = (section: Buffer, nameOffset = 11): Buffer => {
   const shstr = Buffer.alloc(nameOffset + 5);
   shstr.write("\0.shstrtab\0");

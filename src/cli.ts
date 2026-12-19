@@ -57,6 +57,7 @@ import * as pcapModule from "./cli/pcapCommands.js";
 import * as flutterModule from "./cli/flutterCommands.js";
 import * as fridaModule from "./cli/fridaCommands.js";
 import * as apktoolModule from "./cli/apktoolCommands.js";
+import * as jvmModule from "./cli/jvmCommands.js";
 import * as jebModule from "./cli/jebCommands.js";
 import * as adbModule from "./cli/adbCommands.js";
 import * as browserModule from "./cli/browserCommands.js";
@@ -131,6 +132,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   flutter: flutterModule,
   frida: fridaModule,
   apktool: apktoolModule,
+  jvm: jvmModule,
   jeb: jebModule,
   adb: adbModule,
   browser: browserModule,
@@ -159,12 +161,6 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   nativeFunctionMatching: nativeFunctionMatchingModule,
 };
 
-/**
- * Build the complete one-shot Incur CLI without starting Hopper at import time.
- * Analysis commands acquire and close their own sessions; bare `mcp` and
- * `--mcp` are intercepted by the executable dispatcher before this module loads.
- * One-shot commands load only their own registrars; see `cliLoader.ts`.
- */
 export const createCli = (
   selectedEnvironment: Readonly<
     Record<string, string | undefined>
@@ -187,8 +183,6 @@ export const createCli = (
     })),
   });
 
-// Direct execution needs a visible failure pointing to the dispatcher. Imports
-// only expose the registry. A normal exit lets piped stderr drain completely.
 if (isDirectEntrypoint(CURRENT_ENTRYPOINT_PATH, import.meta.url)) {
   process.stderr.write(
     "dist/cli.js is the command registry, not the CLI entry point. Run `rea` (scripts/rea.mjs) instead.\n",

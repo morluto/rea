@@ -25,7 +25,6 @@ const targetFields = {
   },
 } as const;
 
-/** Register public equivalents of the two modular website runtime tools. */
 export const registerWebRuntimeCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -52,7 +51,6 @@ export const registerWebRuntimeCommands = (
         run: async () => {
           const admitted = admittedContractInput(context);
           if (!admitted.ok) return admitted;
-          // Delivery fields select the reply; the observation takes the rest.
           const { detail: _detail, ...input } = admitted.value;
           return service.observe(input, {
             signal,

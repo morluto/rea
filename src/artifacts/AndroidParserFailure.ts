@@ -4,7 +4,6 @@ import {
   artifactParseFailure,
 } from "../resources/index.js";
 
-/** Project fixed parser limits without replacing the parser's reported maximum or cause. */
 export const androidParserFailure =
   (
     limits: ReadonlyMap<

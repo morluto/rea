@@ -20,14 +20,12 @@ const PYZ_MAGIC = Buffer.from("PYZ\0");
 const PYZ_HEADER_BYTES = 12;
 const PYZ_ENTRY_ROLES = ["module", "package", "data", "namespace"] as const;
 
-/** One PYZ table entry. Type codes follow the archive's module, package, data, and namespace values. */
 export interface PyzEntry {
   readonly index: number;
   readonly name: string;
   readonly typeCode: number;
   readonly offset: number;
   readonly length: number;
-  /** PYZ compresses every nonempty payload, independently of its logical module type. */
   readonly compressionFlag: 0 | 1;
   readonly role: (typeof PYZ_ENTRY_ROLES)[number];
 }
@@ -48,7 +46,6 @@ export type PyzArchive =
       readonly limitation: string;
     };
 
-/** Bound the transient marshal table allocation independently of image expansion. */
 const MAX_PYZ_TABLE_BYTES = 16 * 1024 * 1024;
 
 const malformedPyz = (message: string) =>
@@ -58,17 +55,22 @@ interface PyzHeaderFacts {
   readonly pythonMagic: Buffer;
   readonly pythonVersion: string | undefined;
   readonly tocOffset: number;
-  /** Null means the declaration lies outside this image, not an empty table. */
   readonly tableBytes: number | null;
 }
 
-/** Called only after the exact fixed-header read has succeeded. */
 const readPyzHeaderFacts = (
   header: Buffer,
   size: number,
 ): Result<PyzHeaderFacts, PyInstallerFailure> => {
-  if (!header.subarray(0, 4).equals(PYZ_MAGIC))
+  if (!header.subarray(0, PYZ_MAGIC.length).equals(PYZ_MAGIC))
     return malformedPyz("PYZ archive magic does not match");
+  if (header.length < PYZ_HEADER_BYTES)
+    return err(
+      pyInstallerFailure(
+        "truncated",
+        `PYZ header needs ${String(PYZ_HEADER_BYTES)} bytes; the archive has ${String(size)} bytes`,
+      ),
+    );
   const pythonMagic = Buffer.from(header.subarray(4, 8));
   const tocOffset = new BinaryReader(header, false, "pyz").u32(8);
   return ok({
@@ -82,7 +84,6 @@ const readPyzHeaderFacts = (
   });
 };
 
-/** Parse only the header and table in memory; hash the complete file range in chunks. */
 export const readPyzArchive = async (
   handle: FileHandle,
   start: number,
@@ -90,12 +91,12 @@ export const readPyzArchive = async (
   signal?: AbortSignal,
   measuredEnd?: number,
 ): Promise<Result<PyzArchive, PyInstallerFailure>> => {
-  if (size < PYZ_HEADER_BYTES)
+  if (size < PYZ_MAGIC.length)
     return malformedPyz("PYZ archive magic does not match");
   const headerRead = await readPyInstallerBytes(handle, {
     ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position: start,
-    length: PYZ_HEADER_BYTES,
+    length: size < PYZ_HEADER_BYTES ? PYZ_MAGIC.length : PYZ_HEADER_BYTES,
     label: "PYZ header",
     signal,
   });
@@ -182,12 +183,6 @@ const parsePyzParts = (
   });
 };
 
-/**
- * Marshal back-references let one stored row appear many times, so a small
- * table can name far more bytes than it holds. Inline one-byte Unicode names
- * can double in UTF-8; UTF-8 marshal names do not expand. Allow that decoding
- * expansion while bounding the total names repeated by back-references.
- */
 const pyzEntries = (
   value: MarshalValue,
   payloadEnd: number,

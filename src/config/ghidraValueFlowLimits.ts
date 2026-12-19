@@ -4,7 +4,6 @@ import {
 } from "../domain/analysisResourceLimits.js";
 import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
-/** Launch and runtime values use the same Java counter representability bound. */
 export const ghidraValueFlowCountSchema = positiveDecimalIntegerSchema(
   1,
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,

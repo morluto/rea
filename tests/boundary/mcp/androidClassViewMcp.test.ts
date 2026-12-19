@@ -22,7 +22,6 @@ const engine = {
   heap_limit_mib: null,
 };
 
-/** A class with `count` methods: two constructors, a seek overload set, and one-offs. */
 const inspected = (count: number) => {
   const methods = Array.from({ length: count }, (_, index) => {
     const name =
@@ -67,7 +66,6 @@ const connect = async (count: number) => {
   };
   const { client } = await createApplicationMcpHarness({
     serverOptions: { androidAnalysis: provider },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call } = await listedEvidenceCaller(client);

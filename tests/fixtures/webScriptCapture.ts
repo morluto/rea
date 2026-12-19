@@ -7,7 +7,6 @@ import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../src/domain/browse
 import { browserScenarioEventSchema } from "../../src/domain/browserScenarioCaptureValues.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 
-/** Source-owned script capture with independently authored bytes. */
 export const scriptScenarioFixture = (
   scripts = [
     {
@@ -127,7 +126,6 @@ export const scriptScenarioFixture = (
   });
 };
 
-/** Complete Evidence envelope for authentication and file-boundary tests. */
 export const scriptCaptureEvidenceFixture = () =>
   createEvidence(
     unknownTarget("not-observed"),

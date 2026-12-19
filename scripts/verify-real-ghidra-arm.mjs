@@ -26,7 +26,10 @@ import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { BinaryReader } from "../dist/domain/binaryContainer.js";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
-import { buildArmFixture } from "../tests/conformance/ghidra/arm-fixture.mjs";
+import {
+  buildArmCompatibilityFixtures,
+  buildArmFixture,
+} from "../tests/conformance/ghidra/arm-fixture.mjs";
 import {
   requireMcpToolError,
   requireMcpOperationResult,
@@ -43,7 +46,6 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 
-// Optional cross-target lane. No tool acquisition and no target execution.
 if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "ARM verification requires a supported Linux/macOS Ghidra host",
@@ -61,7 +63,6 @@ if (installation.status !== "available")
   throw new Error(
     `Ghidra prerequisite unavailable: ${JSON.stringify(installation)}`,
   );
-// A caller-selected objcopy is exclusive; defaults are tried only without one.
 const selectedObjcopy = process.env.REA_ARM_OBJCOPY;
 const objcopyCandidates =
   selectedObjcopy === undefined
@@ -71,7 +72,6 @@ const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-arm-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
 });
 const workspace = workspaceFixture.path;
@@ -99,8 +99,6 @@ try {
       if (process.env[setting] !== undefined)
         env[setting] = process.env[setting];
     }
-    // One owner for the compiler, readers, objcopy and the CLI; closed before the
-    // lineage check so no launched child outlives the run unobserved.
     const commands = await createVerifierCommands();
     workspaceFixture.releaseAfter(() => commands.close());
     commandInterruption = bindVerifierCommandInterruption(commands);
@@ -292,11 +290,9 @@ try {
         await connections.closeConnection(connection);
     }
 
-    // Typed refusals for shapes the verified lane does not cover: a legacy EABI
-    // version (field zeroed to 0x04000000) and a BE8 mixed-endian declaration.
     const refusals = [];
     for (const [label, mask, set] of [
-      ["legacy-eabi", 0xff000000, 0x04000000],
+      ["eabi3", 0xff000000, 0x03000000],
       ["be8", 0x00800000, 0x00800000],
     ]) {
       const original = await readFile(fixture.path);
@@ -328,7 +324,7 @@ try {
         );
         const error = requireMcpToolError(rejected);
         const text = JSON.stringify(error);
-        assert.match(text, label === "legacy-eabi" ? /EABI5/u : /BE8/u);
+        assert.match(text, label === "eabi3" ? /EABI5/u : /BE8/u);
         refusals.push({ variant: label, error });
       } finally {
         if (connection !== undefined)
@@ -336,15 +332,8 @@ try {
       }
     }
 
-    // Typed refusals for ISA declarations the verified lane does not cover: a
-    // real armv8-a build (attributes declare v8) and the same v7 fixture with
-    // its .ARM.attributes removed, so neither a newer ISA nor an absent
-    // declaration can slip into the v7-pinned lane.
     const compiler = process.env.REA_ARM_CLANG ?? "clang";
     const v8Path = join(workspace, "arm-v8a.elf");
-    // Built from the same conformance sources as the fixture: pure assembly
-    // records no float convention, and the lane's other gates must stay green
-    // so the refusal can only come from the declared ISA.
     await execute(
       compiler,
       [
@@ -368,8 +357,6 @@ try {
       { timeout: 60000 },
     );
     const r5Path = join(workspace, "arm-r5.elf");
-    // cortex-r5 declares Tag_CPU_arch v7 with the Realtime profile, so the
-    // arch enum alone matches the lane while the variant does not.
     await execute(
       compiler,
       [
@@ -408,8 +395,6 @@ try {
     );
     const noAttributesPath = join(workspace, "arm-v7-noattributes.elf");
     await writeFile(noAttributesPath, await readFile(fixture.path));
-    // Candidate selection is proven by this operation, not by --version: GNU
-    // objcopy on Fedora answers --version and then cannot parse ARM input.
     const stripped = await removeArmAttributes(
       objcopyCandidates,
       execute,
@@ -494,7 +479,6 @@ try {
       }
     }
 
-    // Same public operation through CLI, not a private injected provider.
     const cli = await execute(
       process.execPath,
       [
@@ -522,6 +506,56 @@ try {
       fixture.sha256,
       "Analysis modified the source executable",
     );
+    const compatibility = [];
+    for (const variant of await buildArmCompatibilityFixtures(workspace, {
+      exec: execute,
+    })) {
+      const resolved = await parseBinaryTarget(variant.path);
+      if (!resolved.ok) throw resolved.error;
+      assert.equal(resolved.value.architecture, "arm");
+      assert.equal(resolved.value.arm?.type, variant.type);
+      assert.equal(resolved.value.arm?.flags, variant.flags);
+      assert.equal(
+        resolved.value.arm?.hasInterpreter === true,
+        variant.hasInterpreter,
+      );
+      const analyzed = await execute(
+        process.execPath,
+        [
+          entrypoint,
+          ...(await completeEvidenceCliArguments([
+            "function",
+            variant.path,
+            "rea_arm_compatibility",
+            "--provider",
+            "ghidra",
+            "--json",
+          ])),
+        ],
+        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      const evidence = parseEvidence(JSON.parse(analyzed.stdout));
+      assert.equal(evidence.subject?.identity.sha256, resolved.value.sha256);
+      assert.equal(
+        evidence.analysis_profile?.parameters.arm_support_lane,
+        "elf32-le-header-selected",
+      );
+      assert.equal(
+        evidence.analysis_profile?.parameters.language_id,
+        "auto-from-header",
+      );
+      const dossier = functionDossierSchema.parse(evidence.normalized_result);
+      assert.match(dossier.pseudocode, /\* 3\b/u);
+      assert.match(dossier.pseudocode, /\+ 7\b/u);
+      assert.equal(
+        createHash("sha256")
+          .update(await readFile(variant.path))
+          .digest("hex"),
+        resolved.value.sha256,
+        "Analysis modified the source executable",
+      );
+      compatibility.push({ ...variant, sha256: resolved.value.sha256 });
+    }
     reports.push({
       ...fixture,
       independent_reader: independent,
@@ -531,11 +565,13 @@ try {
         "attributes-declared Tag_CPU_arch v7 admission",
         "pinned ARM:LE:32:v7 language checked after import",
         "ARM and Thumb-2 probe encodings",
-        "typed refusals for legacy EABI, BE8, v8-A, Realtime profile, and absent attributes",
+        "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
+        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],
       refusals,
+      compatibility,
       status: "passed",
     });
   };

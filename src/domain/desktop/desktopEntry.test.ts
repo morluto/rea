@@ -188,9 +188,6 @@ describe("formatDesktopExec", () => {
     const program = "/opt/app\\dir\\";
     const quoted = 'say "hi"\\';
     const argv = [program, "--title", quoted, "%U"];
-    // Command quoting doubles each backslash; the value layer doubles them
-    // again, which is the form gio accepts. One fewer level leaves a trailing
-    // backslash that escapes the closing quote.
     const escaped = String.raw`Exec="/opt/app\\\\dir\\\\" --title "say \\"hi\\"\\\\" %U`;
     const text = `[Desktop Entry]\nType=Application\nName=App\n${escaped}\n`;
 

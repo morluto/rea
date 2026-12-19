@@ -289,7 +289,6 @@ describe("release exposure ASAR header admission", () => {
     prefix.writeUInt32LE(headerBytes - 4, 8);
     prefix.writeUInt32LE(json.length, 12);
     await writeFile(archive, Buffer.concat([prefix, json]));
-    // Declare the extent without allocating a header-sized buffer.
     await truncate(archive, headerBytes + 8);
     const service = createReleaseExposureService({});
     try {

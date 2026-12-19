@@ -167,7 +167,6 @@ it.runIf(!unsupportedHost)(
     const result = await provider.inspect({ path, encoding: "hex" });
     if (result.ok) throw new Error("Expected compounded lifecycle failure");
     expect(result.error.cleanupIncomplete).toBe(true);
-    // Inspect the retained error chain without diffing a megabyte of stdout.
     const cleanup = z
       .object({
         reason: z.string(),

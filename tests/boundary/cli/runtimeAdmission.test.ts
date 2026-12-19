@@ -39,13 +39,6 @@ describe("satisfiesNodeRange", () => {
 });
 
 describe("the published engines range", () => {
-  /**
-   * The admission grammar admits only `^major.minor.patch` and `>=major.minor.patch`
-   * clauses. Any other clause is treated as unsatisfied, so a range edit such as
-   * `~24.22.1` would refuse every release — including `--version` and `doctor` —
-   * before a single command could explain itself. Guard the invariant by reading
-   * the range the package actually ships rather than a fixture.
-   */
   it("stays inside the grammar the dispatcher can evaluate", async () => {
     const packageJson = JSON.parse(
       await readFile(new URL("../../../package.json", import.meta.url), "utf8"),

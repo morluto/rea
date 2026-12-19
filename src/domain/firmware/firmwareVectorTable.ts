@@ -12,14 +12,6 @@ import {
 } from "../parameterBudget.js";
 import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
-/**
- * Supported firmware vector/trap table architectures:
- * - ARM M-profile variants (`armv6-m`..`armv8.1-m.main`): 32-bit LE pointer table
- * - Classic ARM A/R-profile (`arm-a-r`): 8-slot 32-bit LE A32 instruction table
- * - RISC-V (`riscv`): `mtvec` 32-bit/16-bit LE jump/trap instruction slots
- * - Atmel AVR (`avr`): 16-bit LE `RJMP`/`JMP`/`RETI` flash vector slots
- * - Motorola 68000 (`m68k`): 32-bit BE exception pointer table
- */
 export const FIRMWARE_VECTOR_ARCHITECTURES = [
   ...ARCHITECTURE_VARIANT_NAMES,
   "arm-a-r",
@@ -35,7 +27,6 @@ export type FirmwareVectorArchitecture = z.infer<
   typeof firmwareVectorArchitectureSchema
 >;
 
-/** The spelling every address and 32-bit word in this report uses: lowercase hex of the unsigned 32-bit value. */
 export const hex32 = hex32Literal;
 
 export const DEFAULT_VECTOR_TABLE_MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -142,7 +133,6 @@ export const vectorEntryNameBasisSchema = z.enum([
   "observed_slot",
 ]);
 
-/** Project profile names without changing architectural slot identity. */
 export const svdInterruptNameFacts = (svd: SvdIrqLookupEntry | undefined) =>
   svd !== undefined && svd.primaryName !== null
     ? {
@@ -304,11 +294,6 @@ export const firmwareVectorTableSchema = z.strictObject({
   base_address: z.string(),
   vector_table_offset: z.number().int().min(0),
   vector_table_address: z.string(),
-  /**
-   * Whether the table address meets the architecture's minimum vector-base
-   * alignment (128 bytes for ARMv7-M/ARMv8-M VTOR; 32 bytes for ARMv7-A/R VBAR).
-   * Null for ARMv6-M, RISC-V, AVR, and M68K.
-   */
   vtor_aligned: z.boolean().nullable(),
   examined_entries: z.number().int().min(0),
   table_file_range: z.strictObject({
@@ -326,22 +311,16 @@ export const firmwareVectorTableSchema = z.strictObject({
   riscv_table_shape: z
     .enum(["vectored_jumps", "single_entry_or_inline", "empty_or_unrecognized"])
     .nullable(),
-  /** Slot width in bytes observed for AVR vector tables (2 for RJMP, 4 for JMP/padded RJMP); null otherwise. */
   avr_slot_bytes: z.union([z.literal(2), z.literal(4)]).nullable(),
   arm_entries: z.array(armVectorEntrySchema),
-  /** ARM M-profile slots with status `active`; counted once by the producer. */
   active_arm_entry_count: z.number().int().min(0),
   arm_ar_slots: z.array(armArVectorSlotSchema),
-  /** ARM A/R-profile slots that decode to a handler address; counted once by the producer. */
   recognized_arm_ar_slot_count: z.number().int().min(0),
   riscv_slots: z.array(riscvTrapSlotSchema),
-  /** RISC-V slots that decode to a jump target; counted once by the producer. */
   recognized_riscv_slot_count: z.number().int().min(0),
   avr_slots: z.array(avrVectorSlotSchema),
-  /** AVR slots that decode to a non-wrapped jump target; counted once by the producer. */
   recognized_avr_slot_count: z.number().int().min(0),
   m68k_entries: z.array(m68kVectorEntrySchema),
-  /** M68K vector entries with status `active`; counted once by the producer. */
   active_m68k_entry_count: z.number().int().min(0),
   shared_handler_groups: z.array(sharedHandlerGroupSchema),
   svd_interrupts: svdInterruptSummarySchema,
@@ -380,13 +359,11 @@ const legacyFirmwareVectorTableSchema = firmwareVectorTableSchema
     active_m68k_entry_count: 0,
   }));
 
-/** Accepts both current reports and pre-expansion ARM M-profile / RISC-V saved Evidence without rewriting authenticated contents. */
 export const savedFirmwareVectorTableSchema = z.union([
   firmwareVectorTableSchema,
   legacyFirmwareVectorTableSchema,
 ]);
 
-/** Whether a report's stored slot counts match its slots. */
 export const vectorTableCountsMatch = (
   report: FirmwareVectorTable,
 ): boolean => {

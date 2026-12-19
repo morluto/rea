@@ -21,7 +21,6 @@ import { jsonValueSchema } from "../domain/jsonValue.js";
 const OPERATION = "capture_browser_scenario" as const;
 const PROVIDER_ID = "rea-playwright-browser-scenario";
 
-/** Execute one controlled browser scenario using its explicit request scope. */
 export const captureBrowserScenario = async (
   provider: BrowserScenarioCapturePort | undefined,
   scenario: BrowserScenario,
@@ -56,7 +55,6 @@ export const captureBrowserScenario = async (
         partial.kind === "browser-scenario-observation"
       ) {
         const report = browserScenarioCaptureSchema.safeParse(partial.capture);
-        // Every cleanup primary may become the selected error after release.
         if (
           report.success &&
           report.data.steps.every(({ status }) => status === "completed")

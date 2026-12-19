@@ -8,12 +8,10 @@ const units = (text: string): string[] =>
   [...text].map((c) => (c.codePointAt(0) ?? 0).toString(16).padStart(4, "0"));
 
 describe("ZIP entry names as apksig decodes them", () => {
-  // Expected code points from OpenJDK 25's new String(bytes, UTF_8).
   it.each([
     ["64ff", ["0064", "fffd"]],
     ["c080", ["fffd", "fffd"]],
     ["e08080", ["fffd", "fffd", "fffd"]],
-    // Encoded surrogates: one replacement for Java, three for WHATWG.
     ["eda080", ["fffd"]],
     ["edbfbf", ["fffd"]],
     ["eda0", ["fffd"]],
@@ -30,7 +28,6 @@ describe("ZIP entry names as apksig decodes them", () => {
     ["f09080c0", ["fffd", "fffd"]],
     ["f09f9880", ["1f600"]],
     ["636166c3a9", ["0063", "0061", "0066", "00e9"]],
-    // Java keeps a leading byte-order mark as U+FEFF.
     ["efbbbf41", ["feff", "0041"]],
     ["efbbbfefbbbf", ["feff", "feff"]],
   ])("decodes %s as Java does", (stored, expected) => {

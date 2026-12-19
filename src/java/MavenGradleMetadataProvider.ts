@@ -29,12 +29,6 @@ import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailu
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
-/** Portable parser over one bounded, identity-checked POM or module-metadata file. */
-/**
- * Satisfies the application's MavenGradleMetadataPort structurally;
- * composition checks the fit, so this provider does not import the
- * application layer.
- */
 export class MavenGradleMetadataProvider {
   readonly identity = MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();

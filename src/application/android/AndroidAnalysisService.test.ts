@@ -59,7 +59,6 @@ it.each(["omitted", "null", "explicit"] as const)(
   async (subjectKind) => {
     const root = await createTestTempDirectory("rea-android-evidence-");
     const path = join(root, "selected.apk");
-    // Empty ZIP: target admission observes the artifact without an Android engine.
     await writeFile(
       path,
       Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]),

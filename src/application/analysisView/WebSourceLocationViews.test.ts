@@ -92,7 +92,6 @@ it("keeps all alternatives in summary and continues a byte-limited match page", 
     "view.max_bytes",
   );
   const single = await readView(parent, { ...view, limit: 1 });
-  // Leave room for the coverage fields while keeping the second row over budget.
   const maxBytes = Buffer.byteLength(JSON.stringify(single)) + 64;
   const first = await readView(parent, { ...view, max_bytes: maxBytes });
   expect(first).toMatchObject({

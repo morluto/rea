@@ -57,7 +57,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** Keep provider lifecycle tests focused on capture behavior, not fuse parsing. */
 const enabledFuseImage = async (): Promise<ElectronFuseImage> => ({
   sha256: "0".repeat(64),
   bytes: 0,
@@ -478,7 +477,6 @@ it("passes required Windows runtime variables without inheriting unrelated value
 let ownership: PersistentOwnedProcessGroup;
 
 beforeEach(() => {
-  // Fake applications have no hook to announce a refused lock.
   vi.spyOn(electronActions, "watchSingleInstanceLockRefusal").mockReturnValue(
     new AbortController().signal,
   );
@@ -634,8 +632,6 @@ it("signals a Windows Electron tree only after lineage is verified", async () =>
 });
 
 it("retains the partial capture without taskkill when Windows lineage is unavailable", async () => {
-  // Exercise the Windows decision branch; this is not native Windows coverage.
-  // The injected unavailable observation keeps this independent of host PID reuse.
   vi.spyOn(
     ownershipObservation,
     "observeOwnedProcessLineage",
@@ -709,7 +705,6 @@ it("retains the partial capture without taskkill when Windows lineage is unavail
 });
 
 it("retains the initial snapshot when the final state read fails", async () => {
-  // The fake application PID has no real process lineage to inspect or clean up.
   stubVerifiedElectronCleanup();
   const initialState = {
     windows: [],
@@ -818,8 +813,6 @@ it.each(["initial", "final"] as const)(
         action: expect.stringContaining("Close the running application"),
       },
     });
-    // A refusal first seen in the final snapshot keeps that snapshot, which
-    // holds the blocked lock request and the action effects.
     expect(result.error.partialObservation).toMatchObject({
       kind: "electron-active-observation",
       capture: {
@@ -852,7 +845,6 @@ it("stops pending actions when the lock is refused while they wait", async () =>
   vi.spyOn(electronActions, "readFinalApplicationState").mockResolvedValueOnce(
     state(true),
   );
-  // The refused path never opens the window the action waits for.
   const refusal = new AbortController();
   vi.spyOn(electronActions, "watchSingleInstanceLockRefusal").mockReturnValue(
     refusal.signal,
@@ -887,7 +879,6 @@ it("stops pending actions when the lock is refused while they wait", async () =>
     refusal.abort();
     result = await capture;
   } finally {
-    // A failed wait still stops and joins the capture before mocks restore.
     await provider.close();
     await capture;
   }
@@ -961,7 +952,6 @@ const stubVerifiedElectronCleanup = () => {
   ];
 };
 
-/** Run a capture whose test doubles abort `controller` at a chosen phase. */
 const captureWithController = async (
   controller: AbortController,
   application: Record<string, unknown>,
@@ -1168,7 +1158,6 @@ it("observes an initial state read started after cancellation and rejected by cl
     const closed = new Promise<never>((_, reject) => {
       rejectReads = reject;
     });
-    // Plain functions keep spy bookkeeping from observing the abandoned read.
     const application = {
       process: () => ({ pid: 424242 }),
       evaluate: () => {
@@ -1267,7 +1256,6 @@ it("reports an expired final state grace period as the caller's cancellation", a
       electronVersion: "44.0.0",
       hookSnapshot: emptyHookSnapshot(),
     });
-    // The real final read reaches these evaluations, which never settle.
     const evaluate = vi.fn(() => {
       queueMicrotask(() => controller.abort(reason));
       return new Promise<never>(() => undefined);

@@ -54,10 +54,9 @@ type UnindexedEvent = BrowserScenarioEvent extends infer Event
 interface EventCaptureOptions {
   readonly page: Page;
   readonly context?: BrowserContext;
-  /** A fresh launch context is wholly owned; connected contexts can contain other tabs. */
   readonly ownsContext?: boolean;
-  /** Discover popups for storage coverage even when no event family is selected. */
   readonly trackPopupDiscovery?: boolean;
+  readonly onPopupDiscovered?: (page: Page) => void;
   readonly enabled: ReadonlySet<EventName>;
   readonly secrets: BrowserScenarioSecrets;
   readonly network?: BrowserNetworkContentSelection;
@@ -65,8 +64,6 @@ interface EventCaptureOptions {
   readonly signal?: AbortSignal;
 }
 
-// Conservative allocation accounting includes UTF-16 storage and worst-case
-// JSON escaping. Check before schema cloning; never serialize to measure.
 const MAX_LISTENER_OWNERS = 2048;
 const allocationCost = (value: unknown, remaining: number): number => {
   if (typeof value === "string") return value.length * 8 + 2;
@@ -94,7 +91,6 @@ type TextEvent = Exclude<
   { readonly transaction_id: string }
 >;
 
-/** Count parsed text without allocating another serialization or copying bodies. */
 const eventTextUnits = (value: unknown): number => {
   if (typeof value === "string") return value.length;
   if (value === null || typeof value !== "object") return 0;
@@ -106,10 +102,8 @@ const eventTextUnits = (value: unknown): number => {
 };
 
 type EventKind = BrowserScenarioEvent["kind"];
-/** Arrival-ordered Playwright event capture with current-step attribution. */
 export class PlaywrightScenarioEvents {
   private readonly items: BrowserScenarioEvent[] = [];
-  /** Keep only the observed redaction mode for retained bodies, outside Evidence. */
   private readonly networkBodyRedaction = new WeakMap<
     BrowserScenarioEvent,
     NetworkBodyRedaction
@@ -134,8 +128,13 @@ export class PlaywrightScenarioEvents {
   private readonly limits: BrowserScenarioCaptureLimits;
   private readonly ownsContext: boolean;
   private readonly observePopups: boolean;
+  private readonly onPopupDiscovered: ((page: Page) => void) | undefined;
   private discoveredPopup = false;
   private pages = new WeakSet<Page>();
+  private readonly consoleDeliveries = new WeakMap<
+    ConsoleMessage,
+    { page: number; context: number }
+  >();
   private readonly incompleteFamilies = new Set<EventName>();
   private readonly network: PlaywrightScenarioNetwork | undefined;
   private stopNetwork: (() => void) | undefined;
@@ -161,12 +160,28 @@ export class PlaywrightScenarioEvents {
     this.ownsContext = options.ownsContext === true;
     this.observePopups =
       this.enabled.size > 0 || options.trackPopupDiscovery === true;
+    this.onPopupDiscovered = options.onPopupDiscovered;
     this.pages.add(options.page);
     if (this.ownsContext && this.observePopups) {
       const context = options.context ?? options.page.context();
       const onPage = (page: Page) => this.popup(page);
       context.on("page", onPage);
       this.retainListener(context, () => context.off("page", onPage));
+    }
+    if (this.ownsContext && this.enabled.has("console")) {
+      const context =
+        options.context ??
+        (typeof options.page.context === "function"
+          ? options.page.context()
+          : undefined);
+      if (context !== undefined) {
+        const onContextConsole = (message: ConsoleMessage) =>
+          this.console(message, "context");
+        context.on("console", onContextConsole);
+        this.retainListener(context, () =>
+          context.off("console", onContextConsole),
+        );
+      }
     }
     if (this.enabled.has("network")) {
       const context = options.context ?? options.page.context();
@@ -187,8 +202,6 @@ export class PlaywrightScenarioEvents {
         try {
           return this.pages.has(request.frame().page());
         } catch (cause: unknown) {
-          // Initial popup navigations can lack a frame. Never guess ownership
-          // from a URL in a shared context; connect captures are attach-limited.
           void cause;
           return false;
         }
@@ -223,7 +236,6 @@ export class PlaywrightScenarioEvents {
     this.stepIndex = index;
   }
 
-  /** Manual page fetch can conceal a redirect response from Playwright. */
   opaqueRequestRedirect(): void {
     if (!this.sealed && this.enabled.has("network"))
       this.opaqueRedirectObserved = true;
@@ -237,12 +249,10 @@ export class PlaywrightScenarioEvents {
     return this.sequence;
   }
 
-  /** Selected event content and its final privacy projection have both settled. */
   captureFinalized(): boolean {
     return this.finalizationCompleted;
   }
 
-  /** Drain selected network content and freeze the result before browser teardown. */
   async finish(): Promise<void> {
     this.stopNetwork?.();
     this.stopNetwork = undefined;
@@ -260,12 +270,10 @@ export class PlaywrightScenarioEvents {
     this.finalizationCompleted = true;
   }
 
-  /** Page discovery cannot establish what ran before a popup’s first script. */
   hasDiscoveredPopup(): boolean {
     return this.discoveredPopup;
   }
 
-  /** Report selected popup event families with unrecoverable pre-discovery gaps. */
   limitations(): readonly string[] {
     const popupGaps = [...this.incompleteFamilies].map(
       (family) =>
@@ -332,7 +340,6 @@ export class PlaywrightScenarioEvents {
     };
   }
 
-  /** Apply final known secrets to retained event text independently of source readiness. */
   private async finalizeEventPrivacy(): Promise<void> {
     if (this.eventPrivacyFinalized) return;
     const sources = this.network?.sourcePrivacy() ?? new Map<string, boolean>();
@@ -633,7 +640,6 @@ export class PlaywrightScenarioEvents {
     return this.admitProducerText(kind, values, false).status === "retained";
   }
 
-  /** Admit conservative output cost before running redaction or cloning. */
   private admitProducerText(
     kind: EventKind,
     values: Iterable<string>,
@@ -783,7 +789,8 @@ export class PlaywrightScenarioEvents {
     }
 
     if (this.enabled.has("console")) {
-      const onConsole = (message: ConsoleMessage) => this.console(message);
+      const onConsole = (message: ConsoleMessage) =>
+        this.console(message, "page");
       page.on("console", onConsole);
       this.retainListener(page, () => page.off("console", onConsole));
     }
@@ -823,8 +830,6 @@ export class PlaywrightScenarioEvents {
       page.on("worker", onWorker);
       this.retainListener(page, () => page.off("worker", onWorker));
     }
-    // Descendant discovery is also needed to assess storage coverage.
-    // Popup lifecycle records remain gated on their own selector below.
     if (this.observePopups) {
       const onPopup = (popup: Page) => this.popup(popup);
       page.on("popup", onPopup);
@@ -841,7 +846,18 @@ export class PlaywrightScenarioEvents {
     return this.secrets.sanitizeUrl(value);
   }
 
-  private console(message: ConsoleMessage): void {
+  private console(message: ConsoleMessage, source: "page" | "context"): void {
+    let counts = this.consoleDeliveries.get(message);
+    if (counts === undefined) {
+      counts = { page: 0, context: 0 };
+      this.consoleDeliveries.set(message, counts);
+    }
+    const duplicate =
+      source === "page"
+        ? counts.page < counts.context
+        : counts.context < counts.page;
+    counts[source] += 1;
+    if (duplicate) return;
     const rawText = message.text();
     const location = message.location();
     if (!this.admitText("console", rawText, location.url, message.type()))
@@ -939,6 +955,7 @@ export class PlaywrightScenarioEvents {
   private popup(page: Page): void {
     if (this.pages.has(page)) return;
     this.discoveredPopup = true;
+    this.onPopupDiscovered?.(page);
     if (this.enabled.size === 0 || !this.admitOwner("popup-opened")) return;
     this.pages.add(page);
     for (const family of [

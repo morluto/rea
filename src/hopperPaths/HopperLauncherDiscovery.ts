@@ -14,33 +14,16 @@ import {
   macHopperCanonicalLauncherCandidates,
 } from "./MacHopperPaths.js";
 
-/**
- * Where automatic Hopper discovery looks on one platform. The Hopper provider
- * and doctor both read it, so doctor checks the same candidates, in the same
- * order, as CLI/MCP startup.
- */
 export interface HopperLauncherDiscovery {
-  /** Fixed launcher paths, probed in order. */
   readonly candidates: readonly string[];
-  /** Discovery must stop here if an earlier candidate did not resolve. */
   readonly stopsAtUnresolvedHome?: true;
-  /**
-   * Whether renamed `Hopper*.app` bundles are probed after the fixed paths.
-   * Doctor also reports the Homebrew cask application only when this is set.
-   */
   readonly probesMacApplicationBundles: boolean;
-  /** Launcher selected when no candidate is executable. */
   readonly fallback: string;
 }
 
-/** Hopper runs only on macOS and Linux; every other host has no Hopper provider. */
 export const hopperHostSupported = (platform: NodeJS.Platform): boolean =>
   platform === "darwin" || platform === "linux";
 
-/**
- * Plain-language advice for a host `hopperHostSupported` rejects: why Hopper
- * is unavailable, and the native providers people can set up instead.
- */
 export const unsupportedHopperHostAdvice = (host: HostPlatform) => ({
   reason: `Hopper does not run on ${host.platform === "win32" ? "Windows" : host.platform}, so setup cannot install it.`,
   alternative: windowsNativeHostSupported(host)
@@ -48,7 +31,6 @@ export const unsupportedHopperHostAdvice = (host: HostPlatform) => ({
     : "For native analysis, use REA on a supported Linux, macOS, or Windows x64 computer",
 });
 
-/** Select the automatic Hopper launcher candidates for one platform. */
 export const hopperLauncherDiscovery = (
   platform: NodeJS.Platform,
   homeDirectory: string | undefined,
@@ -78,10 +60,6 @@ export const hopperLauncherDiscovery = (
   };
 };
 
-/**
- * The launcher automatic discovery selects: the first executable candidate,
- * then renamed macOS application bundles, else the platform's fallback.
- */
 export const defaultHopperLauncherPath = (
   platform: NodeJS.Platform,
   homeDirectory: string,
@@ -98,11 +76,6 @@ export const defaultHopperLauncherPath = (
   return discovery.fallback;
 };
 
-/**
- * The launcher the Hopper provider uses: the caller's `HOPPER_LAUNCHER_PATH`
- * spelling unchanged, else the one automatic discovery selects from the
- * caller environment's home.
- */
 export const selectedHopperLauncherPath = (
   configured: string | undefined,
   platform: NodeJS.Platform,

@@ -228,7 +228,6 @@ architecture arm64e
   });
 
   it("normalizes the CPU names lipo prints for i386 slices", () => {
-    // cctools misc/lipo.c print_cputype() spells i386 with I386 names.
     expect(
       parseLipoFixture(`architecture i386
     cputype CPU_TYPE_I386
@@ -277,7 +276,6 @@ architecture arm64e
   });
 
   it("leaves the subtype code unknown when lipo prints no capabilities", () => {
-    // macOS 26 lipo prints this blank line for LIB64 and plain x86_64 slices.
     expect(
       parseLipoFixture(
         "architecture x86_64\n cputype CPU_TYPE_X86_64\n cpusubtype CPU_SUBTYPE_X86_ALL\n capabilities \n offset 16384\n",

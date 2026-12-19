@@ -83,38 +83,25 @@ import { taskReads } from "./DesktopExportReaders.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 const OPERATION = "export_desktop_application";
-/** Largest seed file the export copies; the state view reads only 64 MiB. */
 const SEED_MAX_BYTES = 1024 * 1024 * 1024;
 
-/** What the caller asked to export, after CLI parsing. */
 export interface DesktopExportRequest extends WithheldRequest {
   readonly viewPolicy?: DesktopViewPolicyInput | undefined;
   readonly capture: string;
   readonly directory: string;
   readonly name: string | undefined;
-  /** Task files to validate and add, each checked at its own end. */
   readonly tasks: readonly string[];
-  /** `NAME=CHECKPOINT` for each task checked at a checkpoint other than the end checkpoint. */
   readonly taskEnds?: readonly string[] | undefined;
-  /** Where the computer downloads the captured package file from, for an application installed from one. */
   readonly packageUrl?: string | undefined;
-  /** Packages installed beside the application, such as a runtime piece a build request named. */
   readonly extraPackages?: readonly string[] | undefined;
-  /** A JSON file naming the AppImage or tarball a build computer unpacked the application from. */
   readonly downloadInstall?: string | undefined;
-  /** The folder a build computer keeps a screenshot of each checkpoint in, a screen judge's examples. */
   readonly screens?: string | undefined;
-  /** The checkpoint the seed is taken at; the baseline when omitted. */
   readonly seedCheckpoint?: string | undefined;
-  /** The checkpoint a task's end state is read at unless it names its own; the last when omitted. */
   readonly endCheckpoint?: string | undefined;
-  /** The seed was made for the task, as in a build computer, rather than taken from the user's own data. */
   readonly syntheticSeed?: boolean | undefined;
-  /** A new or empty folder, outside the bundle, the withheld files are copied into. */
   readonly withheldCopy?: string | undefined;
 }
 
-/** What the export wrote. */
 export interface DesktopExportResult {
   readonly directory: string;
   readonly environment: string;
@@ -123,23 +110,17 @@ export interface DesktopExportResult {
   readonly paths: readonly string[];
   readonly seed_files: readonly string[];
   readonly unseeded_files: readonly string[];
-  /** Seed files rewritten to remove the capture host's name and user. */
   readonly scrubbed_files: readonly string[];
-  /** gzip seed files compressed again only to clear their headers, their documents as captured. */
   readonly recompressed_files: readonly string[];
-  /** Seed files that still hold them, in bytes the export does not rewrite or in their name. */
   readonly unscrubbed_files: readonly string[];
   readonly dconf_groups: number;
   readonly files: readonly string[];
   readonly limitations: readonly string[];
   readonly tasks: readonly TaskSummary[];
-  /** Files withheld from the seed, each a secret setting a deploy takes from its environment variable. */
   readonly withheld_files: readonly WithheldFile[];
-  /** Withheld files seeded all the same, with the person's consent. */
   readonly consented_files: readonly string[];
 }
 
-/** The application's dconf groups at the seed, as a dconf key file with the identity scrubbed from its strings. */
 const seedDconf = (
   state: DesktopApplicationState,
   seed: number,
@@ -158,7 +139,6 @@ const seedDconf = (
 };
 
 type StatePath = DesktopApplicationState["paths"][number];
-/** Files under the owned paths that existed at the seed without retained bytes, in the state view or omitted. */
 const unseededFiles = (
   capture: DesktopApplicationCapture,
   homePath: (path: string) => string | null,
@@ -184,11 +164,9 @@ const unseededFiles = (
   return [...new Set([...listed, ...omitted])].sort();
 };
 
-/** The bundle as decided, with each seed's digest and what it withholds. */
 interface PlannedExport {
   readonly plan: DesktopAppExportPlan;
   readonly seeds: ReadonlyMap<string, SeedVersion>;
-  /** Every file present at the seed, withheld ones included, and the consent file the bundle ships. */
   readonly held: {
     readonly captured: ReadonlyMap<string, SeedVersion>;
     readonly consent: string | undefined;
@@ -200,7 +178,6 @@ interface PlannedExport {
   readonly dconf: { readonly groups: number; readonly holdsIdentity: boolean };
 }
 
-/** Decide the bundle from the capture and its state view at the seed, with each seed's digest and what it withholds. */
 const planExport = async (
   request: DesktopExportRequest,
   capture: DesktopApplicationCapture,
@@ -303,7 +280,6 @@ const planExport = async (
   };
 };
 
-/** The bundle's generated files, the class module flagged when its dconf keys hold the identity, and its README, made once the seeds' scrub is known. */
 const bundleText = (
   plan: DesktopAppExportPlan,
   admitted: AdmittedTasks | undefined,
@@ -340,14 +316,12 @@ const bundleText = (
   };
 };
 
-/** What the scrub reports before it runs. */
 const NO_SCRUB: SeedScrubReport = {
   scrubbed: [],
   recompressed: [],
   unscrubbed: [],
 };
 
-/** State readers plus the host task reader needed by exportDesktopApplication. */
 export interface DesktopExportReaders extends DesktopStateReaders {
   readonly taskReader: DesktopTaskReaderRunner;
 }
@@ -475,7 +449,6 @@ const runExport = async (
   };
 };
 
-/** Compose the already-published outputs after their complete Evidence exists. */
 const publishedExportFailure = (
   request: DesktopExportRequest,
   evidence: Evidence,
@@ -581,7 +554,6 @@ const publishedExportFailure = (
   return combined;
 };
 
-/** Export one capture folder as an agentenv computer app bundle, reported as Evidence. */
 export const exportDesktopApplication = async (
   request: DesktopExportRequest,
   readers: DesktopExportReaders,

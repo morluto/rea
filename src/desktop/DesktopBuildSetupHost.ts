@@ -47,7 +47,6 @@ const PACK = { timeout: 30 * 60_000, maxBuffer: 16 * 1024 * 1024 } as const;
 const INSTALL = { timeout: 10 * 60_000, maxBuffer: 4 * 1024 * 1024 } as const;
 const ARCHIVE = "REA_BUILD_COMPUTER_REA_ARCHIVE";
 
-/** What setup's fact readers share: the caller's environment and registration reader. */
 interface SetupContext {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
@@ -70,7 +69,6 @@ const failureReason = (cause: unknown): string => {
   return stderr === "" ? message : `${message}: ${stderr.slice(-2000)}`;
 };
 
-/** Setup's desktop build effects on this host. */
 export const systemDesktopBuildSetupHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -251,7 +249,6 @@ const readSetupFacts = async (
   };
 };
 
-/** Each build setting as an absolute path: the caller's selection, else its default. */
 const absoluteSettings = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   archive: string,
@@ -279,11 +276,6 @@ const absoluteSettings = async (
   return settings;
 };
 
-/**
- * Per client, the build settings its registration records with a value of its
- * own: an archive REA packed for another version is setup's, not the user's,
- * whether or not it is still on disk.
- */
 const recordedSettings = async (
   { environment, platform, registrations }: SetupContext,
   clientIds: readonly string[],
@@ -296,7 +288,6 @@ const recordedSettings = async (
     value !== settings[ARCHIVE] &&
     dirname(resolve(value)) === directory &&
     /^rea-.+\.tar\.xz$/u.test(basename(value));
-  // Every name is compared, so a runner not installed yet still reads as unrecorded.
   const compared = {
     ...Object.fromEntries(BUILD_COMPUTER_SETTINGS.map((name) => [name, ""])),
     ...settings,

@@ -6,10 +6,6 @@ import { expectImportCycles } from "../../../tests/fixtures/importCycles.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
-/**
- * Cycles that already existed outside the analysis-view hub. Membership is
- * exact so a new edge cannot hide inside the allow-list.
- */
 const allowedCycles = [
   [
     "environmentStateListQuery.ts",

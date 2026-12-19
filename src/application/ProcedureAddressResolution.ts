@@ -22,7 +22,6 @@ type AnalysisCall = (
   signal?: AbortSignal,
 ) => Promise<Result<JsonValue, AnalysisError>>;
 
-/** Resolve a caller selector to an observed provider procedure identity. */
 export const resolveProcedureAddress = async (
   call: AnalysisCall,
   procedure: string,
@@ -189,11 +188,6 @@ const remapInputErrorOptions = (
   };
 };
 
-/**
- * Reattribute an input refusal produced by delegated `procedure_address` lookup
- * to the caller-facing operation and selector field. Provider output errors,
- * cancellations, and unrelated failures stay unchanged so their owner stays visible.
- */
 export const remapProcedureAddressError = (
   error: AnalysisError,
   operation: string,
@@ -223,7 +217,6 @@ export const remapProcedureAddressError = (
   );
 };
 
-/** Validate the provider-owned canonical identity without changing its source value. */
 export const parseProcedureAddress = (
   value: JsonValue,
 ): Result<string, AnalysisError> =>

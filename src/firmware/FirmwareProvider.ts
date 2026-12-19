@@ -133,7 +133,6 @@ const limitations = [
   "The actual launcher executable is hashed. Interpreter, shared libraries and installed Python package dependencies are not independently attested; source revision remains unknown for caller-supplied builds.",
 ] as const;
 
-/** Unblob's safe-link handling rewrites absolute targets inside its output. */
 const UNBLOB_LINK_TARGET_LIMITATION =
   "Symlink link_target values are read from Unblob's extracted tree, not from the firmware's filesystem metadata. Unblob rewrites absolute targets relative to the extraction root, so a relative link_target may have been stored as an absolute path in the image.";
 
@@ -145,7 +144,6 @@ const publishedSymlinks = (result: unknown): boolean => {
   );
 };
 
-/** Queued bring-your-own firmware adapters with private snapshots and owned cleanup. */
 export class FirmwareProvider implements FirmwareAnalysisPort {
   #tail: Promise<void> = Promise.resolve();
   #closed = false;
@@ -157,11 +155,9 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: FirmwareLauncher,
-    /** The host the engines run on; selects the supported-host gate and environment rules. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Inspect regions or explicitly extract selected bytes without changing the source. */
   async execute(
     request: FirmwareRequest,
     options?: ExecutionOptions,
@@ -173,7 +169,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     this.#tail = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Cancel the caller promptly without letting a later request bypass its predecessor.
     const waited = await waitForAbortable(predecessor, options?.signal);
     if (waited instanceof AbortedWait) {
       void predecessor.then(release);
@@ -193,7 +188,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     }
   }
 
-  /** Retry every retained owner, reporting failures without discarding other roots. */
   close(): Promise<void> {
     this.#closed = true;
     return (this.#closing ??= this.#close().finally(() => {
@@ -310,8 +304,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
         await pending.rootLease.release();
         this.#pendingCleanup.delete(path);
       } catch (cause: unknown) {
-        // A verified stopped process cannot use this root. Keep ownership for
-        // later removal without blocking a new operation's disjoint workspace.
         failures.push(
           bindWorkspaceFailure(
             pending,
@@ -334,7 +326,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     request: FirmwareRequest,
     options?: ExecutionOptions,
   ): Promise<Outcome> {
-    // Capture configuration after queue admission; later operations may select updates.
     const environment = snapshotEnvironment(
       this.environment,
       this.host.platform,
@@ -662,7 +653,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
   }
 }
 
-/** Keep a completed extraction beside cleanup failure, or skip removal when ownership is uncertain. */
 const finishFirmwareWorkspace = async (
   root: { readonly path: string; close(): Promise<void> } | undefined,
   outcome: Outcome,

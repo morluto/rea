@@ -59,7 +59,6 @@ describe("target failure projection", () => {
         code,
         category,
         retry_class,
-        // `retryable` keeps its contract meaning: the unchanged request may succeed.
         retryable: retry_class === "same_call",
         remediation: {
           action: targetFailureRecovery("inspect_elf_notes", failure),
@@ -75,7 +74,6 @@ describe("target failure projection", () => {
       });
       expect(projected).not.toHaveProperty("recovery");
       expect(projected).not.toHaveProperty("retry");
-      // The generated catalogue row states the same retry contract.
       expect(
         analysisErrorCatalogue().find(
           (row) =>
@@ -88,7 +86,6 @@ describe("target failure projection", () => {
         retry: projected.retry_class,
         retryableByDefault: projected.retryable,
       });
-      // Every kind's projection satisfies the schema CLI and MCP advertise.
       expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(
         true,
       );
@@ -125,7 +122,6 @@ describe("target failure projection", () => {
       const { code } = TARGET_FAILURE_CONTRACT[kind];
       actions.set(code, (actions.get(code) ?? new Set()).add(kind));
     }
-    // Only the four target refusals share a code; `failure_kind` says which.
     expect(
       [...actions.values()]
         .filter((kinds) => kinds.size > 1)

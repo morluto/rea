@@ -297,7 +297,6 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
       "higher-level owner still retains a descriptor",
     );
     expect(delegateCalls).toBe(1);
-    // A retained supervisor is not permission to bypass its dependent owner.
     await expect(runtime.start(startOptions())).rejects.toThrow(
       "higher-level owner still retains a descriptor",
     );
@@ -429,3 +428,28 @@ it("allows concurrent start() to wait for cohort cleanup retry without failing a
     await runtime.close();
   }
 });
+
+it.each(["close", "stop"] as const)(
+  "shares cleanup when supervisor stop synchronously calls runtime %s",
+  async (operation) => {
+    const runtime = new OwnedWorkerRuntime(runtimeOptions());
+    try {
+      await runtime.start(startOptions());
+      const supervisor = runtime.supervisor;
+      if (!supervisor) throw new Error("Missing worker");
+      const stop = supervisor.stop.bind(supervisor);
+      let nested: Promise<unknown> | undefined;
+      const spy = vi.spyOn(supervisor, "stop").mockImplementationOnce(() => {
+        nested = runtime[operation]();
+        return stop();
+      });
+      const outer = runtime[operation]();
+      await outer;
+      await nested;
+      expect(nested).toBe(outer);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime.close();
+    }
+  },
+);

@@ -32,7 +32,6 @@ import {
 
 const OPERATION = "inspect_elf_debug_link";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class ElfDebugLinkService extends BinaryDiagnosticService<ElfDebugLinkPort> {
   async inspect(
     rawInput: unknown,
@@ -80,7 +79,6 @@ const nameLiterals = (name: ElfDebugLink["debuglink"]["filename"]): boolean =>
   name === null ||
   (name.encoding === "latin1" && name.trust === "observed-untrusted");
 
-/** Validate the shared link states before handling format-specific malformed fields. */
 const commonLinkConsistency = (
   section: ElfDebugLink["debuglink"] | ElfDebugLink["debugaltlink"],
   identifier: string | null,
@@ -193,7 +191,6 @@ const buildIdConsistent = (buildId: ElfDebugLink["build_id"]): boolean => {
       buildId.reason === null
     );
   if (buildId.status === "unknown")
-    // Unsupported storage and oversized notes can coexist with readable IDs.
     return (
       buildId.hex === null &&
       (buildId.reason === "build_id_exceeds_limit" ||
@@ -221,7 +218,6 @@ const checkStatusAgrees = (
   return reason !== null;
 };
 
-/** An unreadable candidate keeps the image linkage and compares nothing. */
 const unreadableAgrees = (
   report: ElfDebugLink,
   verification: NonNullable<ElfDebugLink["verification"]>,
@@ -346,8 +342,6 @@ const candidateAgrees = (
   if (headerMissing !== (candidate.byte_order === null)) return false;
   const notElf =
     candidate.debug_info === "not_elf" && candidate.symtab === "not_elf";
-  // ELF magic with an unusable fixed header: no format, sections unknown.
-  // The build-id reason names the candidate only when the binary has one.
   const malformedHeader =
     headerMissing &&
     MALFORMED_CANDIDATE_BUILD_ID_REASONS.has(buildIdReason ?? "") &&
@@ -508,8 +502,6 @@ const validReport = (
   )
     return false;
   if (candidate === null) return !codes.has("candidate_prefix_only");
-  // A candidate above max_file_bytes was streamed whole for CRC32 and SHA-256
-  // but only its ELF header was decoded.
   const streamed = candidate.bytes > input.max_file_bytes;
   if (
     streamed !== codes.has("candidate_prefix_only") ||

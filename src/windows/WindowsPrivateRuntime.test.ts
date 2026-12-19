@@ -232,7 +232,6 @@ describe("Windows private runtime transient write", () => {
           ),
         });
         expect(operations).toEqual(["runtime_create"]);
-        // Earlier artifacts retain their durable descriptor/cleanup controls.
         runtime.writeFile("descriptor.json", "fixture");
         expect(operations).toEqual(["runtime_create", "runtime_write"]);
       } finally {

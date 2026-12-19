@@ -28,7 +28,6 @@ import {
 
 const OPERATION = INSPECT_YARA_MATCHES_OPERATION;
 
-/** Shared caller validation, limit resolution and Evidence provenance for CLI/MCP. */
 export class YaraMatchesService extends ArtifactProviderService<YaraMatchesPort> {
   constructor(
     provider: YaraMatchesPort,

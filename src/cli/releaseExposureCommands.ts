@@ -13,7 +13,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Report what static analysis recovers from one shipped artifact. */
 export const registerReleaseExposureCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -58,7 +57,6 @@ export const registerReleaseExposureCommands = (
         const report = releaseExposureReportSchema.safeParse(
           outcome.value.normalized_result,
         );
-        // The severity gate changes the exit code of a completed audit only.
         if (report.success && exposureMeetsFailOn(report.data, failOn))
           process.exitCode = 3;
       }

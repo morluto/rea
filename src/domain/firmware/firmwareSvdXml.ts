@@ -14,7 +14,6 @@ export interface SvdParseOptions {
   readonly maxExpandedChars?: number;
 }
 
-/** Read the CMSIS-SVD device element under the caller's XML node limit. */
 export const readSvdDeviceElement = (
   xml: string,
   maximumNodes: number,
@@ -44,7 +43,6 @@ export const readSvdDeviceElement = (
     : ok(root);
 };
 
-/** Select the peripheral declarations and effective expansion allowance. */
 export const readSvdPeripherals = (xml: string, options?: SvdParseOptions) => {
   const maxXmlNodes =
     options?.maxXmlNodes ??
@@ -60,7 +58,6 @@ export const readSvdPeripherals = (xml: string, options?: SvdParseOptions) => {
   });
 };
 
-/** Charge materialized CMSIS-SVD metadata against the expansion allowance. */
 export const createSvdExpansionCharge = (
   maximum: number,
   detail: () => string,

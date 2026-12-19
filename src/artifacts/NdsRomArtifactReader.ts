@@ -1,5 +1,6 @@
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
+  NDS_BANNER_MAX_BYTES,
   NDS_DIRECTORY_DEPTH_LIMIT,
   NDS_HEADER_BYTES,
   NDS_MAX_FAT_BYTES,
@@ -24,11 +25,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Nintendo DS cartridge ROM: the ARM9 and ARM7 binaries, overlay files and
- * the NitroROM filesystem listed as stored byte ranges. Nothing is decrypted,
- * decompressed or executed.
- */
 export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> {
   override readonly format = "nds" as const;
 
@@ -77,6 +73,16 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
           metadata.arm7_overlay_table,
           NDS_MAX_OVERLAY_TABLE_BYTES,
         ),
+        banner:
+          metadata.banner_offset > 0 && metadata.banner_offset < fileSize
+            ? await read(
+                metadata.banner_offset,
+                Math.min(
+                  NDS_BANNER_MAX_BYTES,
+                  fileSize - metadata.banner_offset,
+                ),
+              )
+            : undefined,
       };
       this.assertOpen(signal);
       layout = parseNdsLayout(
@@ -119,9 +125,6 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
       }
       throw cause;
     }
-    // Distinct FAT IDs may share one carrier range; every listed member is
-    // hashed and extractable separately, so admit aggregate readable bytes
-    // before building entries or reading member content.
     return budgetedPositionalEntries(
       layout,
       this.format,

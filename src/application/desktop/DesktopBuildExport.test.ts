@@ -88,7 +88,6 @@ it.each([4, 8])(
     expect(passed?.timeout_s).toBeGreaterThanOrEqual(
       1800 + 2 * count * (300 + 30),
     );
-    // The computer-exec/v1 protocol accepts no single call over 3,600 s.
     expect(routeTimeout).toBeLessThanOrEqual(3600);
   },
 );

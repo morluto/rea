@@ -30,8 +30,6 @@ describe("ELF note stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    // The refusal names the per-call control that stopped it, so a caller
-    // can raise it without parsing the remediation text.
     expect(projectAnalysisError(tooSmall.error).details).toMatchObject({
       limit: {
         control_kind: "parameter",
@@ -58,7 +56,6 @@ describe("ELF note stable filesystem boundary", () => {
         applies_at: "next_call",
       },
     });
-    // Both controls admit the same file once raised.
     expect((await service.inspect({ path, max_entries: 256 })).ok).toBe(true);
     const cancelled = await service.inspect(
       { path },

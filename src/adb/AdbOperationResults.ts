@@ -23,7 +23,6 @@ export type AdbProviderIdentity = {
   version: string | null;
 };
 
-/** Slice a parsed listing by optional caller-selected offset and limit. */
 export const pageListingItems = <T>(
   items: readonly T[],
   paging: {
@@ -49,11 +48,6 @@ export const pageListingItems = <T>(
   };
 };
 
-/**
- * Build a parsed-listing execution whose `unparsed_lines`, coverage, and
- * truncation limitation all derive from the parser's unrecognized-line facts,
- * so the limitation can never describe a field the result does not carry.
- */
 export const parsedListingExecution = (
   result: Readonly<Record<string, unknown>>,
   unparsed: AdbUnparsedLines,

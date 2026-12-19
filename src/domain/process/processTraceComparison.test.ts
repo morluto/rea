@@ -144,9 +144,6 @@ describe("generic capture trace comparison", () => {
   });
 
   it("compares a declared identifier the comparison result can represent", () => {
-    // The specification owns the trace identifier vocabulary and the result
-    // echoes those identifiers verbatim, so both must accept the same values
-    // rather than handing the caller a raw schema error for its own input.
     const eventId = `e${"0".repeat(64)}`;
     const specification = finiteTraceSpecification(
       [

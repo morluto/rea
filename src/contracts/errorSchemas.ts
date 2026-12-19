@@ -4,7 +4,6 @@ import { isRecord } from "../kernel/isRecord.js";
 import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
-/** CLI label and input diagnostics surrounding the strict canonical error projection. */
 export const analysisCliErrorEnvelopeSchema = z
   .object({
     error: z.string().min(1),
@@ -31,14 +30,12 @@ export const analysisCliErrorEnvelopeSchema = z
     }
   });
 
-/** The fields a CLI error envelope adds around its canonical projection. */
 export interface CliErrorEnvelopeFields {
   readonly error: string;
   readonly input_path?: string;
   readonly input_reason?: "invalid-json" | "read-failed" | "too-large";
 }
 
-/** Read a serialized failure once, retaining any CLI-only envelope fields. */
 export const readCliErrorDocument = (
   value: unknown,
 ):
@@ -54,7 +51,6 @@ export const readCliErrorDocument = (
       : undefined;
   if (!analysisCliErrorEnvelopeSchema.safeParse(value).success)
     return undefined;
-  // The original value, not the parsed copy, keeps the caller's own facts.
   const {
     error,
     input_path: inputPath,

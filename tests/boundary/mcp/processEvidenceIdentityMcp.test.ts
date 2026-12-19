@@ -212,7 +212,6 @@ type IdentityChange = Partial<
   >
 >;
 
-// Use the public Evidence builder so each admission control has a valid digest.
 const rehashedComparison = (
   base: Evidence,
   change: IdentityChange,

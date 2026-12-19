@@ -1,16 +1,3 @@
-/**
- * Successful bridge replies the fake Ghidra serves. Each must satisfy the
- * contract REA applies to the real Java bridge: the handshake
- * (src/ghidra/GhidraSessionValues.ts), inventory and naming results
- * (src/ghidra/GhidraInventoryValues.ts) and the shutdown acknowledgement.
- * tests/boundary/providers/ghidra/fakeGhidraReplyContracts.test.ts checks
- * every reply here, so contract drift fails there instead of surfacing as an
- * unreadable reply in the workflows that run against the fake.
- */
-
-// One owner for the fixture's memory blocks. Each reply uses the production
-// bridge's end convention: list_segments reports an exclusive end, byte-search
-// coverage an inclusive one, and address_to_file_offset tests containment.
 const TEXT_BLOCK = {
   name: ".text",
   start: 0x1000n,
@@ -26,7 +13,6 @@ const BSS_BLOCK = {
 const FIXTURE_BLOCKS = [TEXT_BLOCK, BSS_BLOCK];
 const hex = (value) => `0x${value.toString(16)}`;
 
-/** Methods the bridge drops from a read-only (loopback TCP) handshake. */
 const MUTATING_METHODS = [
   "annotate_native_function",
   "define_native_data_types",
@@ -34,7 +20,6 @@ const MUTATING_METHODS = [
   "set_addresses_names",
 ];
 
-/** Every method the fake's handshake advertises on a writable bridge. */
 export const FAKE_GHIDRA_CAPABILITIES = Object.freeze([
   "read_binary_inventory_summary",
   "ping",
@@ -72,7 +57,6 @@ export const FAKE_GHIDRA_CAPABILITIES = Object.freeze([
   "xrefs",
 ]);
 
-/** The ping result that proves the selected Program's session identity. */
 export const fakeGhidraSessionInfo = ({
   runId,
   providerVersion,
@@ -87,7 +71,6 @@ export const fakeGhidraSessionInfo = ({
   profile_digest: profileDigest,
   provider: { id: "ghidra", version: providerVersion },
   read_only: existingProject || transport !== "unix-socket",
-  // A saved Program's original analysis completeness stays unknown.
   analysis_complete: existingProject ? null : !timedOut,
   ...(existingProject ? { existing_project: true } : {}),
   analysis_timed_out: timedOut,
@@ -106,13 +89,11 @@ export const fakeGhidraSessionInfo = ({
   },
 });
 
-/** The bridge's acknowledgement that its loop ended with an ephemeral project. */
 export const FAKE_GHIDRA_SHUTDOWN_ACK = Object.freeze({
   shutdown: true,
   project_ephemeral: true,
 });
 
-/** A single-address edit that the bridge applied. */
 export const fakeGhidraAddressNameReply = (params = {}) => ({
   results: {
     [typeof params.address === "string" ? params.address : "0x1000"]: true,
@@ -121,7 +102,6 @@ export const fakeGhidraAddressNameReply = (params = {}) => ({
   conflicts: [],
 });
 
-/** The address_to_file_offset reply or remote error for one address. */
 export const fakeGhidraFileOffsetReply = (address) => {
   const digits = /^(?:0[xX])?([0-9a-fA-F]+)$/u.exec(address)?.[1];
   const failure = (code, message) => ({ ok: false, error: { code, message } });
@@ -185,7 +165,6 @@ const segmentItem = () => ({
   sections: [],
 });
 
-/** The bridge's canonical identity for the fixture's one function. */
 const procedureIdentity = () => ({
   address: "0x1000",
   name: "fixture_main",
@@ -205,7 +184,6 @@ const procedureIdentity = () => ({
   },
 });
 
-/** One list_strings item in the bridge's string-observation shape. */
 export const fakeGhidraStringItem = (address, value) => ({
   address,
   value,
@@ -257,10 +235,6 @@ const searchBytesReply = (params) => {
   };
 };
 
-/**
- * Two fixture instructions in fixture_main: mov eax, 0x2a at 0x1000 and
- * cpuid at 0x1005. A one-match page continues at the second instruction.
- */
 const FIXTURE_INSTRUCTIONS = [
   {
     address: "0x1000",
@@ -290,7 +264,6 @@ const searchInstructionsReply = (params) => {
     : paged
       ? FIXTURE_INSTRUCTIONS.slice(0, 1)
       : FIXTURE_INSTRUCTIONS;
-  // The provider client always sends the effective budget.
   const maxInstructions =
     typeof params.max_instructions === "number"
       ? params.max_instructions
@@ -320,11 +293,6 @@ const searchInstructionsReply = (params) => {
   };
 };
 
-/**
- * Inventory reply factories keyed by bridge method. The keys are the single
- * list of inventory methods the fake answers, so the contract test covers
- * every reply. A factory may read the request's params.
- */
 export const FAKE_GHIDRA_INVENTORY_REPLIES = Object.freeze({
   read_binary_inventory_summary: () => ({
     document: "fixture",
@@ -355,7 +323,6 @@ export const fakeGhidraInventoryReply = (method, params = {}) =>
     ? FAKE_GHIDRA_INVENTORY_REPLIES[method](params)
     : undefined;
 
-/** Every inventory method fakeGhidraInventoryReply answers. */
 export const FAKE_GHIDRA_INVENTORY_METHODS = Object.freeze(
   Object.keys(FAKE_GHIDRA_INVENTORY_REPLIES),
 );

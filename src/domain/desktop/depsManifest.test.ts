@@ -220,6 +220,19 @@ describe("depsManifest streaming bounds and syntax", () => {
     });
   });
 
+  it("credits the previous runtime target when checking its replacement", () => {
+    const json =
+      '{"runtimeTarget":{"name":"v1"},"runtimeTarget":{"name":"\\uD83D\\uDE00x"},"targets":{}}';
+    expect(parseDotnetDepsJson(json, 6)).toMatchObject({
+      ok: true,
+      value: { manifest: { runtime_target: "😀x" } },
+    });
+    expect(parseDotnetDepsJson(json, 5)).toMatchObject({
+      ok: false,
+      error: { kind: "limit" },
+    });
+  });
+
   it("replaces duplicate target, library, section, and asset keys with final values", () => {
     const duplicateJson =
       '{"targets":{".NETCoreApp,Version=v8.0":{"SecPkg/1.0":{"runtime":{"Old.dll":{}},"runtime":{"Same.dll":{},"Same.dll":{},"New.dll":{}}},"DupPkg/1.0":{"runtime":{"FirstPkg.dll":{}}},"DupPkg/1.0":{"runtime":{"UpdatedPkg.dll":{}}}},"OtherTarget":{"A/1":{"runtime":{"Stale.dll":{}}}},"OtherTarget":{"B/1":{"runtime":{"Kept.dll":{}}}}}}';

@@ -5,10 +5,8 @@ volatile int rea_c_global = 7;
 #define REA_LONG_CHUNK "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 #define REA_LONG_256 REA_LONG_CHUNK REA_LONG_CHUNK REA_LONG_CHUNK REA_LONG_CHUNK
 #define REA_LONG_1024 REA_LONG_256 REA_LONG_256 REA_LONG_256 REA_LONG_256
-/* Keep the full-size literal even when a loader does not type it as a string. */
 __attribute__((used)) const char rea_long_literal[] =
     "REA_LONG_LITERAL_" REA_LONG_1024 REA_LONG_1024 REA_LONG_1024 REA_LONG_1024 "needle";
-/* Verified Hopper loaders recognize this extent and split it into native objects. */
 __attribute__((used)) const char rea_fragmented_literal[] =
     "REA_FRAGMENTED_LITERAL_" REA_LONG_256 REA_LONG_256 "fragment_tail";
 __attribute__((used)) const char rea_utf8_literal[] = "REA_UTF8_é_😀";
@@ -36,7 +34,6 @@ __attribute__((noinline, used)) int rea_branch(int value) {
 
 __attribute__((noinline, used)) int rea_entry(void) {
   puts("REA_C_ENTRY");
-  /* Give the native locals oracle explicit stack storage. */
   volatile int input = 5;
   return rea_branch(input);
 }

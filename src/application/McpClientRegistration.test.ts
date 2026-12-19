@@ -265,14 +265,12 @@ it("selects Goose, Zed and Cline extension native settings paths for their platf
       environment: { XDG_CONFIG_HOME: "/custom" },
       expected: "/custom/zed/settings.json",
     },
-    // Zed's dirs::config_dir ignores a relative XDG_CONFIG_HOME.
     {
       agent: "zed",
       platform: "linux" as const,
       environment: { XDG_CONFIG_HOME: "relative" },
       expected: "/home/user/.config/zed/settings.json",
     },
-    // The Cline extension stores settings in VS Code's selected user data.
     {
       agent: "cline",
       platform: "linux" as const,
@@ -350,7 +348,6 @@ it("refuses global Junie registration when known configuration disables or obscu
   expect(await register({})).toMatchObject({ ok: true });
   await writeFile(config, JSON.stringify({ "mcp-default-locations": "no" }));
   expect(await register({})).toMatchObject({ ok: false });
-  // Junie reads strict JSON, so a document it cannot load decides nothing.
   for (const source of [
     '{ // comment\n "mcp-default-locations": true }',
     '{ "mcp-default-locations": true, }',
@@ -381,8 +378,6 @@ it("selects an absolute JUNIE_HOME and refuses a relative one before writing", a
   expect(absolute.value[0]?.configPath).toBe(
     join(selectedHome, "mcp", "mcp.json"),
   );
-  // Junie resolves a relative home against its own working directory, which
-  // REA cannot know; resolving it against `cwd` would write the wrong file.
   const relative = await select("selected-junie");
   expect(relative).toMatchObject({
     ok: false,
@@ -544,7 +539,6 @@ describe("Registration cancellation and mixed outcomes", () => {
       _tag: "AnalysisCancelledError",
       diagnostics: { configured: true },
     });
-    // Callers that warn about written settings still see this write.
     expect(mcpClientRegistrationWritten(result)).toBe(true);
     expect(
       mcpClientRegistrationWritten(
@@ -781,7 +775,6 @@ describe("Client registration publication recovery", () => {
           throw new Error("fixture first staging cleanup denied");
         return originalClose.call(this);
       });
-    // Observe forbidden nested admission without leaving a self-waiting test.
     const originalRun = resources.run.bind(resources);
     let activeAdmission = false;
     let nestedAdmissions = 0;

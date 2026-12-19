@@ -3,7 +3,6 @@ import { lstat } from "node:fs/promises";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { sameRegularFileState } from "./RegularFile.js";
 
-/** Check the selected entry at its name without following a replacement symlink. */
 export const publicationPathMatchesSelection = async (
   path: string,
   selected: Stats | undefined,

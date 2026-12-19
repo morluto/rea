@@ -15,10 +15,6 @@ const SKIPPABLE_GLUE_LEAVES = new Set([
   "Super",
 ]);
 
-/**
- * Only the path before the first query/fragment delimiter determines the suffix.
- * Returns the delimiter offset (or `value.length`) when `.wasm` matches, else `-1`.
- */
 const findWasmReferenceEnd = (value: string): number => {
   if (value.length < 5) return -1;
   const query = value.indexOf("?");
@@ -76,16 +72,11 @@ const indexCandidates = (
   return index;
 };
 
-/** Associate visible literals with selected candidates without asserting data flow or URL identity. */
 export const associateWasmGlue = (
   source: string,
   path: string,
   candidates: readonly string[],
 ) => {
-  // Babel requires a hashbang at offset zero. Removing only its preceding BOM
-  // leaves reference coordinates intact: all code starts on a later line.
-  // The selected filename selects the JavaScript grammar for .js glue; the
-  // unnamed-source fallback would misread valid JavaScript conditionals.
   const file = parseJavaScriptSource(
     source.startsWith("\uFEFF#!") ? source.slice(1) : source,
     path,
@@ -111,8 +102,6 @@ export const associateWasmGlue = (
       return SKIPPABLE_GLUE_LEAVES.has(node.type);
     },
     enter(node) {
-      // Babel retains the source spelling in DirectiveLiteral.value, while
-      // extra.expressionValue is the same cooked value used by StringLiteral.
       const value = literalNodeValue(node);
       if (value === undefined || value === null || node.loc == null) return;
       const delimiterEnd = findWasmReferenceEnd(value);
@@ -123,8 +112,6 @@ export const associateWasmGlue = (
         !hasDelimiter &&
         value.charCodeAt(0) !== 0x2f &&
         !SCHEME_OR_PROTOCOL_RE.test(value);
-      // Compare through the caller-path owner so `.` spellings match and a
-      // symlink followed by `..` is never collapsed onto a sibling.
       let exact: readonly string[] | undefined;
       if (local && candidates.length > 0) {
         glueDir ??= dirname(path);

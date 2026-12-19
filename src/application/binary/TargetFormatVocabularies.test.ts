@@ -18,11 +18,6 @@ import type {
 } from "../../domain/targetFormats.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 
-/**
- * One admitted target per format. A format added to `BinaryTarget` fails
- * compilation here until it has a fixture, and the cases below then require
- * every vocabulary that persists or projects targets to accept it.
- */
 type TargetFixtures = {
   readonly [Format in TargetFormat]: BinaryTarget & {
     readonly format: Format;
@@ -70,7 +65,6 @@ const TARGETS: TargetFixtures = {
   },
   "dos-mz": singleArchitectureTarget("dos-mz", "x86"),
   "dos-com": singleArchitectureTarget("dos-com", "x86"),
-  // A raw-only family: detected formats must not admit it.
   "raw-binary": {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
@@ -96,6 +90,9 @@ const TARGETS: TargetFixtures = {
     databaseEngine: "hopper",
   },
   zip: { ...archive, format: "zip" },
+  jar: { ...archive, format: "jar" },
+  war: { ...archive, format: "war" },
+  ear: { ...archive, format: "ear" },
   ipa: { ...archive, format: "ipa" },
   apk: { ...archive, format: "apk" },
   msix: { ...archive, format: "msix" },
@@ -134,6 +131,7 @@ const TARGETS: TargetFixtures = {
   iso9660: { ...archive, format: "iso9660" },
   "qualcomm-mbn": { ...archive, format: "qualcomm-mbn" },
   "apple-img4": { ...archive, format: "apple-img4" },
+  "apple-pef": { ...archive, format: "apple-pef" },
   "mql-program": { ...archive, format: "mql-program" },
   "android-ota-payload": { ...archive, format: "android-ota-payload" },
   "android-vbmeta": { ...archive, format: "android-vbmeta" },
@@ -157,6 +155,7 @@ const TARGETS: TargetFixtures = {
     espFlash: { selected: true, flashOffset: null, partitionTableOffset: null },
   },
   fit: { ...archive, format: "fit" },
+  "windows-prefetch": { ...archive, format: "windows-prefetch" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
@@ -171,6 +170,22 @@ const TARGETS: TargetFixtures = {
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
+  "jvm-class": {
+    ...artifact,
+    format: "jvm-class",
+    jvmClass: {
+      kind: "jvm-class",
+      internal_name: "Fixture",
+      major_version: 52,
+      minor_version: 0,
+      access_flags: 0x21,
+      constant_pool_slots: 4,
+      interface_count: 0,
+      field_count: 0,
+      method_count: 0,
+      attribute_count: 0,
+    },
+  },
   baml: { ...artifact, format: "baml" },
   devicetree: { ...artifact, format: "devicetree" },
   "esp-nvs": { ...artifact, format: "esp-nvs" },
@@ -228,8 +243,6 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // ESP flash dumps and ESP8266 images are the caller-selected formats
-      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
         kind:

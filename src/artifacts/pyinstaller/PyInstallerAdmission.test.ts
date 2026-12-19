@@ -327,7 +327,6 @@ it("does not cache an incomplete tail read as an absent cookie and can retry", a
       });
     try {
       await expect(probes.pyInstaller()).rejects.toMatchObject({
-        // The tail lies inside the measured size: the file changed.
         reason: "integrity",
         integrityCheck: "read-coverage",
       });

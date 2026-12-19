@@ -87,7 +87,6 @@ const native = <
   } satisfies ToolContract<Name, typeof strictInputSchema, typeof outputSchema>;
 };
 
-/** Ordered single-line symbols; `swift-demangle` ends each result with LF. */
 export const swiftSymbolsSchema = z.array(
   z
     .string()
@@ -96,7 +95,6 @@ export const swiftSymbolsSchema = z.array(
     .regex(/^[^\x00]*$/u, "Swift symbols cannot contain NUL."),
 );
 
-/** Cross-platform native desktop window observation and scenario contracts. */
 export const NATIVE_UI_TOOL_CONTRACTS = [
   native(
     "observe_native_ui",
@@ -126,11 +124,9 @@ export const NATIVE_UI_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** macOS-only native binary and runtime tool contracts. */
 export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "observe_native_calls",
-    // The owned process can change files, show UI and use the network.
     toolEffects({
       mutatesSession: true,
       writesFilesystem: true,
@@ -146,14 +142,9 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "inspect_macho",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Inspect Mach-O slices, load commands, linkage, build metadata, segments/sections and permissions without launching Hopper. Returns command provenance and explicit coverage; segment and section file offsets are slice-relative, so add selected_architecture.container_file_offset for an input-file offset. detail summary retains complete Evidence for inspect_analysis_view kind macho rather than delivering large symbol lists inline. native_command_timeout_ms bounds each Xcode command, independently of output admission.",
+    "Inspect Mach-O slices, load commands, linkage, build metadata, segments/sections and permissions without launching Hopper. Returns command provenance and explicit coverage; segment and section file offsets are slice-relative, so add selected_architecture.container_file_offset for an input-file offset. Omitted detail returns complete Evidence inline when it fits the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. For larger CLI results, delivery includes a summary when it fits. Page a saved result with delivery.next or follow delivery.rerun when no copy was saved. Other MCP sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. detail summary retains complete Evidence for inspect_analysis_view kind macho rather than delivering large symbol lists inline. native_command_timeout_ms bounds each Xcode command, independently of output admission.",
     z.object({
-      detail: analysisDetailSchema
-        .unwrap()
-        .optional()
-        .describe(
-          "Omitted or complete returns the complete inspection Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for macho pages.",
-        ),
+      detail: analysisDetailSchema,
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
     { evidenceParameters: "omit-detail" },
@@ -198,7 +189,6 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Windows-only read-only runtime process sampling contracts. */
 export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   native(
     "sample_windows_process",
@@ -208,7 +198,6 @@ export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Provider-neutral native operations in public catalog order. */
 export const NATIVE_TOOL_CONTRACTS = [
   ...NATIVE_UI_TOOL_CONTRACTS,
   ...NATIVE_WINDOWS_TOOL_CONTRACTS,

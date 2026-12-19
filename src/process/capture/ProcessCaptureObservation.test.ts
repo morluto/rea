@@ -468,7 +468,6 @@ describe("readLinuxOpenFiles", () => {
           maxActive = Math.max(maxActive, active);
           try {
             const index = Number(descriptor);
-            // Resolve even descriptors slower than odd ones to verify order preservation.
             await new Promise((resolve) =>
               setTimeout(resolve, index % 2 === 0 ? 4 : 1),
             );

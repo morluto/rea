@@ -584,7 +584,6 @@ describe("doctor", () => {
             ? {}
             : { configuredHopperPath }),
           macosVersion: () => Promise.resolve(undefined),
-          // Even an executable launcher cannot run: the provider refuses win32.
           executable: () => Promise.resolve(true),
         }),
       );
@@ -1681,7 +1680,6 @@ describe("doctor macOS Hopper Python readiness", () => {
         { providers: ["hopper"] },
       );
 
-      // The probe would fall back to another HOME or developer directory.
       expect(calls).toBe(0);
       expect(result.healthy).toBe(false);
       expect(result.scope_checks).toContainEqual(
@@ -1724,7 +1722,6 @@ describe("doctor macOS Hopper Python readiness", () => {
 });
 
 describe("doctor Hopper discovery matches runtime selection", () => {
-  // Model launchers with runtime's POSIX joins; filesystem work stays native.
   const launchers = (home: string) => ({
     macSystem: MAC_HOPPER_SYSTEM_LAUNCHER,
     renamed: posix.join(
@@ -1746,7 +1743,6 @@ describe("doctor Hopper discovery matches runtime selection", () => {
   ])(
     "on %s with %j executable, selects %s",
     async (platform, executable, expected) => {
-      // Runtime enumerates renamed bundles from disk; doctor reads its host scan.
       const home = await createTestTempDirectory("rea-doctor-hopper-");
       await mkdir(join(home, "Applications/Hopper 5.app"), { recursive: true });
       const paths = launchers(home);
@@ -1780,8 +1776,6 @@ describe("doctor Hopper discovery matches runtime selection", () => {
       expect(result.hopperPath).toBe(
         expected === undefined ? undefined : paths[expected],
       );
-      // Hopper has no automatic launcher on other platforms; runtime's fixed
-      // fallback there is never probed.
       if (platform === "win32") expect(probed).toEqual([]);
       else
         expect(result.hopperPath).toBe(

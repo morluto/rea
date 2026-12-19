@@ -51,7 +51,7 @@ it.each([
 describe("sectionRelocations partial-write coverage", () => {
   it("keeps coverage incomplete when a partial-mapping relocation lies outside wanted VA bounds", async () => {
     const bytes = Buffer.alloc(64);
-    bytes.writeBigUInt64LE(0x2000n, 0); // r_offset outside wanted [0x100, 0x108)
+    bytes.writeBigUInt64LE(0x2000n, 0);
     bytes.writeBigUInt64LE(8n, 8); // R_X86_64_RELATIVE
     bytes.writeBigInt64LE(0x100n, 16);
     const notes = new InitializerNotes();

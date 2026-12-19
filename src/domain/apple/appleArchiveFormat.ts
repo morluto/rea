@@ -1,18 +1,24 @@
-const BINARY_PLIST_MAGIC = [0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30];
+const BINARY_PLIST_PREFIX = [0x62, 0x70, 0x6c, 0x69, 0x73, 0x74];
+export const BINARY_PLIST_HEADER_BYTES = 8;
 const NIB_ARCHIVE_MAGIC = [
   0x4e, 0x49, 0x42, 0x41, 0x72, 0x63, 0x68, 0x69, 0x76, 0x65,
 ];
 
-/** Shared format-probe bound; this does not bound the plist document itself. */
 export const MAX_XML_PLIST_PROBE_BYTES = 1024 * 1024;
 
-/** Recognize the binary plist version supported by the decoder, without validating its body. */
+export const hasBinaryPlistHeaderPrefix = (bytes: Uint8Array): boolean =>
+  BINARY_PLIST_PREFIX.every((byte, index) => bytes[index] === byte) &&
+  (bytes.length < 7 || bytes[6] === 0x30) &&
+  (bytes.length < BINARY_PLIST_HEADER_BYTES ||
+    bytes[7] === 0x30 ||
+    bytes[7] === 0x31);
+
 export const hasBinaryPlistSignature = (bytes: Uint8Array): boolean =>
-  BINARY_PLIST_MAGIC.every((byte, index) => bytes[index] === byte);
+  bytes.length >= BINARY_PLIST_HEADER_BYTES &&
+  hasBinaryPlistHeaderPrefix(bytes);
 
 export type XmlPlistProbeState = "pending" | "matched" | "rejected";
 
-/** Incremental, bounded XML signature scanner. Consumed prolog text is discarded. */
 export const createXmlPlistSignatureProbe = (): {
   write(bytes: Uint8Array): XmlPlistProbeState;
   readonly state: XmlPlistProbeState;
@@ -64,10 +70,7 @@ export const createXmlPlistSignatureProbe = (): {
       }
       const text = preview.decode(selected, { stream: true });
       const result = scanner(text);
-      // A rejected prolog stays rejected whatever the bytes decode to.
       if (result.state === "rejected") return (state = "rejected");
-      // Validate only through the observed signature. Invalid document bytes
-      // after that signature cannot undo the format observation.
       const through =
         result.state === "matched"
           ? bomBytes +
@@ -182,6 +185,11 @@ const isXmlWhitespace = (character: string): boolean =>
   character === "\r" ||
   character === "\n";
 
-/** Recognize the serialized signature without claiming a valid NIB object table. */
 export const hasNibArchiveSignature = (bytes: Uint8Array): boolean =>
   NIB_ARCHIVE_MAGIC.every((byte, index) => bytes[index] === byte);
+
+export const hasNibArchiveMagicPrefix = (bytes: Uint8Array): boolean =>
+  bytes.length > 0 &&
+  NIB_ARCHIVE_MAGIC.every(
+    (byte, index) => index >= bytes.length || bytes[index] === byte,
+  );

@@ -195,7 +195,6 @@ it.each(["thin", "fat32"] as const)(
       hostArchitecture: "arm64",
     });
     if (!selected.ok) throw selected.error;
-    // Remove the target file after admission to prove override resolution does not re-open it.
     await rm(path);
     const options = {
       launcherPath,

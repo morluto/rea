@@ -27,10 +27,6 @@ export type WebResourceReconciliation =
   | { readonly status: "ambiguous"; readonly candidate_resource_keys: string[] }
   | { readonly status: "unmatched"; readonly reason: "no_exact_sanitized_url" };
 
-/**
- * Comparison identity excludes optional size evidence while preserving the
- * source inventory key.
- */
 export const webResourceComparisonIdentity = (
   resource: WebInventoryResourceInput,
 ): string =>
@@ -47,7 +43,6 @@ export const webResourceComparisonIdentity = (
 const resourceKey = (resource: WebInventoryResourceInput): string =>
   `res_${digestCanonicalValue(resource, "Web inventory")}`;
 
-/** Assign deterministic identities to a bounded resource inventory. */
 export const stableWebResources = (
   resources: readonly WebInventoryResourceInput[],
 ): StableWebResource[] => {
@@ -58,7 +53,6 @@ export const stableWebResources = (
   return uniqueSortedBy(keyed, ({ resource_key }) => resource_key);
 };
 
-/** Index one capture's observations without merging duplicate raw URLs. */
 export const createCapturedWebScriptReconciler = (
   rawResources: readonly (WebInventoryResourceInput & {
     readonly rawUrl: string;
@@ -69,7 +63,6 @@ export const createCapturedWebScriptReconciler = (
     readonly rawUrl: string;
   },
 ) => WebResourceReconciliation) => {
-  // null means multiple observations, even when their public facts deduplicate.
   const rawByUrl = new Map<string, (typeof rawResources)[number] | null>();
   for (const resource of rawResources)
     rawByUrl.set(
@@ -98,7 +91,6 @@ export const createCapturedWebScriptReconciler = (
   };
 };
 
-/** Stable script identity excludes target IDs, CDP script IDs, and timestamps. */
 export const stableWebScriptKey = (script: WebInventoryScriptInput): string =>
   `scr_${digestCanonicalValue(
     {

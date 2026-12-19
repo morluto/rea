@@ -24,7 +24,6 @@ const environmentIdentity = (value: JsonValue): EnvironmentListIdentity => ({
       : undefined,
 });
 
-/** Compare one scalar identifier list using the call's proven collection ownership. */
 export const compareIdentifierList = (
   live: readonly JsonValue[],
   env: readonly JsonValue[],
@@ -75,8 +74,6 @@ export const compareIdentifierList = (
   let assigned = new Set<number>();
   const replacements = new Map<number, number>();
   const envIdentities = env.map(environmentIdentity);
-  // Preserve complete lists that already agree in position, including
-  // literal references whose collection was not established.
   if (
     live.length === env.length &&
     identities.every(
@@ -110,8 +107,6 @@ export const compareIdentifierList = (
       return;
     }
   };
-  // Protect values that have only a literal match before taking optional
-  // raw matches for mapped references with unresolved collection ownership.
   for (const [index, { mapped, literal }] of identities.entries())
     if (mapped === undefined) pair(index, literal);
   for (const [index, { mapped }] of identities.entries()) pair(index, mapped);
@@ -147,9 +142,6 @@ export const compareIdentifierList = (
     }
   }
 
-  // On equal-length lists, matching every item in order requires each item
-  // to match at its original index. The positional check above already
-  // ruled that out, so a complete pairing establishes a reorder.
   if (live.length === env.length && survivors.size === live.length)
     return { survivors, replacements, hasMapping, reordered: true };
 
@@ -169,14 +161,10 @@ export const compareIdentifierList = (
       if (replacement < env.length) replacements.set(index, replacement++);
       continue;
     }
-    // Identical environment entries can always exchange their positions, so
-    // a reversal between those occurrences cannot require the residual proof.
     if (available.get(envIdentities[right]!.literal)!.indices.length === 1) {
       possibleInversion ||= right < furthest;
       furthest = Math.max(furthest, right);
     }
-    // With no competing occurrence on either side, the match is forced.
-    // For overlapping choices, the residual graph can prove more.
     if (
       keysOf(identity).some((key) =>
         available.get(key)?.indices.some((candidate) => candidate !== right),

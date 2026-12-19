@@ -107,7 +107,6 @@ it("does not gate health or name unaffected providers", async () => {
 
 it.each([
   ["/custom/Hopper", { HOPPER_LAUNCHER_PATH: "/custom/Hopper" }],
-  // A default location is found again without this terminal's environment.
   [undefined, {}],
 ])(
   "includes Hopper only for an explicit available path (%s)",
@@ -151,7 +150,6 @@ it("compares a caller selection as setup spells it", async () => {
   });
   const statuses = await system.clientRegistrations?.(["claude_code"], {
     GHIDRA_INSTALL_DIR: "/opt/ghidra",
-    // The provider's observed home; setup records the caller's spelling.
     JAVA_HOME: "/observed/jdk",
   });
   await system.close?.();
@@ -200,7 +198,6 @@ it.each([
   ["a launcher", { HOPPER_LAUNCHER_PATH: "/private/custom/hopper" }, true],
   ["an unrelated setting", { JAVA_HOME: "/opt/jdk" }, undefined],
   ["no environment", undefined, undefined],
-  // An unreadable environment establishes nothing about its settings.
   ["a malformed environment", { HOPPER_LAUNCHER_PATH: 7 }, undefined],
 ])(
   "reports whether a Claude Desktop registration records %s without its value",

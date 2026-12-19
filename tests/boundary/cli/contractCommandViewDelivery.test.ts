@@ -14,11 +14,6 @@ import type { CliInstance } from "../../../src/cli/types.js";
 const viewSchema = z.strictObject({ page: z.number().int() }).optional();
 const detailSchema = z.enum(["complete", "summary"]).default("complete");
 
-/**
- * Probe commands for each shape that takes `--view`: argv fields, argv fields
- * whose view selects summary delivery, and one JSON document. Each handler
- * counts as opening its target.
- */
 const harness = () => {
   const cli = createCommandCli();
   const opened: string[] = [];
@@ -124,7 +119,6 @@ const harness = () => {
     const parse = (key: "args" | "options", value: unknown) =>
       registered[key]!.parse(value);
     const run = commandPayload(registered);
-    // A refused command sets the shared worker's exit status; restore it.
     const exitCode = process.exitCode;
     try {
       return await run({
@@ -145,8 +139,6 @@ const viewRefusal = {
 
 const view = JSON.stringify({ page: 1 });
 
-// An omitted --detail with a view selects the summary that view pages, so
-// the refusal names the bundle that summary delivery still needs.
 it.each([
   ["argv", { path: "/missing" }],
   ["document", { inputJson: '{"capture":"c"}' }],
@@ -198,11 +190,8 @@ it.each([
   expect(opened).toEqual([command]);
 });
 
-// A JSON input may name a file or stdin; reading it must not delay the
-// refusal of options the invocation can never use.
 it.each([
   [{ view: "{" }, { path: ["view"], reason: "invalid_format" }],
-  // A view selects summary delivery, which still needs a bundle.
   [{ view }, { path: ["evidence_output"], reason: "invalid_value" }],
   [
     { view, detail: "complete" },

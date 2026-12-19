@@ -32,7 +32,6 @@ const KNOWN_HTTP_METHODS = new Set([
   "OPTIONS",
 ]);
 
-/** Interpret only method-bearing API spellings; fetch options and XHR methods stay unknown. */
 const methodFor = (
   mechanism: unknown,
   declaredMethod?: unknown,
@@ -59,7 +58,6 @@ const methodFor = (
     : { method: method.toUpperCase(), method_basis: "callee-spelling" };
 };
 
-/** Keep recorded spelling; targets requiring URL normalization stay unknown instead of acquiring a different identity. */
 const targetFor = (
   value: unknown,
   origin: string | undefined,
@@ -74,7 +72,6 @@ const targetFor = (
   if (value.startsWith("/") && !value.startsWith("//")) {
     const path = value.split(/[?#]/u, 1)[0]!;
     if (origin === undefined) return { ...unknown("origin-required"), path };
-    // Use the same recorded URL owner as HAR, rather than URL.pathname's normalization.
     const parsed = parseRecordedTransportUrl(`${origin}${path}`);
     if (
       parsed.path !== path ||
@@ -132,7 +129,6 @@ interface ObservedIndex {
 }
 type Node = JavaScriptApplicationGraph["nodes"][number];
 
-/** Each route owns its methods and ambiguity; a group is never guessed from display text. */
 const indexObservedGroups = (
   input: ComparisonInput,
 ): Result<ObservedIndex, AnalysisError> => {
@@ -339,7 +335,6 @@ const summarize = (
   return summary;
 };
 
-/** Join admitted observations in indexed work; retain one concrete witness per pairing. */
 export const compareStaticObservedEndpoints = (
   input: ComparisonInput,
 ): Result<

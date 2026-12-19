@@ -44,13 +44,11 @@ import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 
-// Share schema compilation, not sessions or their retained Evidence.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 const connectSazMcp = () =>
   connectLocalToolsMcp({}, undefined, {}, schemaValidation);
 
-// Synthetic member fixtures based on Telerik's SAZ layout; not a real-producer golden.
 const compressedBody = gzipSync(Buffer.from("stored compressed body"));
 const members = (): [string, Buffer][] => [
   [
@@ -374,7 +372,6 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     sha256: createHash("sha256").update(body).digest("hex"),
   });
 
-  // Repeated declarations with one media-type essence agree; distinct essences conflict.
   const visible = await inspect([
     "--record",
     "0",
@@ -391,7 +388,6 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     ]);
     expect(record(ordinal)?.limitations).toEqual([]);
   }
-  // The first raw declaration, including its SAZ leading space, remains the reported value.
   expect(record(4)?.protobuf?.[0]?.content_type).toBe(" application/grpc");
   expect(record(1)?.protobuf).toBeUndefined();
   expect(record(1)?.limitations).toEqual([unknown]);
@@ -940,8 +936,6 @@ it("excludes explicit literals from XML, HTTP byte views, member coordinates and
     sha256: null,
     content_base64: null,
   });
-  // The Evidence ID hashes the already redacted record. Its hexadecimal
-  // spelling can contain the short session ID by coincidence.
   const { evidence_id, ...redactedRecord } = result;
   expect(JSON.stringify(redactedRecord)).not.toContain("0042");
 
@@ -1103,7 +1097,6 @@ it.each([
   );
   if (variant === "encrypted")
     expect(failure.message).toContain("export an unencrypted copy");
-  // Expanded size is a caller-correctable input bound, not a decoder failure.
   if (variant === "expanded-limit") {
     const error = failure;
     expect(error.code).toBe("invalid_request");
@@ -1124,7 +1117,6 @@ it.each([
     });
     expect(response.isError).toBe(true);
     const mcpFailure = parseMcpToolError(response);
-    // The CLI names the capture by its argument, otherwise as MCP does.
     const cliError = issuesByContractField(error, {
       capturePath: "capture_path",
     }) as typeof error;
@@ -1153,7 +1145,6 @@ it.each([
 });
 
 it("names the ZIP decoder window instead of the expanded-input budget for a large-window member", async () => {
-  // Window descriptor 0x90 declares 256 MiB, above the ZIP reader's window.
   const { content, compressed } = zstandardWindowFrameFixture(0x90);
   const path = await fixture(
     zstandardZipFixture(content, { compressed, name: "raw/1_c.txt" }),
@@ -1174,7 +1165,6 @@ it("names the ZIP decoder window instead of the expanded-input budget for a larg
         narrowing: ZIP_ZSTANDARD_WINDOW_CEILING.narrowing,
       },
     },
-    // The recovery is the reader's ceiling through the refusal formatter.
     remediation: {
       action: analysisRefusalRemediation({
         kind: "fixed_ceiling",

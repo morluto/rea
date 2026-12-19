@@ -111,7 +111,6 @@ it("stops and joins the real supervised command when the caller cancels", async 
     expect(owner.cleanupResources).toEqual([]);
   } finally {
     controller.abort(cancellation);
-    // Only open the guest's normal exit path after observing the cancellation.
     try {
       await writeFile(release, "");
     } finally {

@@ -25,11 +25,6 @@ import { parseAsarListingAdmission } from "../config/asarListingAdmission.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 
-/**
- * Resolve the admission from a composition root's selected environment; an
- * invalid setting is refused, not ignored. Callers without an environment use
- * the default.
- */
 export const resolveAsarHeaderAdmission = (
   environment: Readonly<Record<string, string | undefined>>,
 ): AsarHeaderAdmission => {
@@ -53,7 +48,6 @@ const byteAllowance = (bytes: number): string => {
     : `${String(bytes)} bytes`;
 };
 
-/** User-visible recovery for the effective ASAR header/index admission budget. */
 export const asarHeaderAdmissionRecovery = (
   admission: AsarHeaderAdmission,
 ): string =>
@@ -66,7 +60,6 @@ export const asarHeaderAdmissionRecovery = (
     "Repeating the unchanged request fails the same way.",
   ].join(" ");
 
-/** Refuse an ASAR whose header/index exceeds the effective admission budget. */
 export const asarHeaderAdmissionFailure = (
   admission: AsarHeaderAdmission,
   requiredBytes?: number,
@@ -79,7 +72,6 @@ export const asarHeaderAdmissionFailure = (
     },
   });
 
-/** Absolute archive prefix required to inspect a header under this admission. */
 const asarHeaderProbeBytes = (admission: AsarHeaderAdmission): number =>
   admission.maximumBytes + 8;
 
@@ -101,8 +93,7 @@ export type AsarHeaderProbeObservation =
       readonly scannedJsonBytes: number;
     }
   | {
-      /** The declared JSON begins with an object token; this does not validate JSON. */
-      readonly state: "matched";
+      readonly state: "matched" | "truncated";
       readonly extents: AsarHeaderProbeExtents;
       readonly signatureOffset: number;
       readonly scannedJsonBytes: number;
@@ -130,7 +121,6 @@ export type FinalAsarHeaderProbeObservation = Exclude<
   { readonly state: "pending" }
 >;
 
-/** Why a fixed two-Pickle prefix does not establish ASAR header extents. */
 const ASAR_EXTENT_REFUSALS = {
   truncated: () =>
     truncatedArtifact("asar", "Truncated ASAR Pickle extent prefix", {
@@ -150,12 +140,6 @@ const ASAR_EXTENT_REFUSALS = {
 } as const satisfies Record<string, () => ArtifactReaderFailure>;
 type AsarExtentRefusal = keyof typeof ASAR_EXTENT_REFUSALS;
 
-/**
- * Parse the fixed two-Pickle prefix and optionally check it against the actual
- * observed archive size. This establishes byte extents only; JSON validity and
- * the ASAR header schema belong to the decoder at the interpretation boundary.
- * Refusals are plain tags: the signature probe refuses most streams it sees.
- */
 const parseAsarHeaderExtents = (
   prefix: Uint8Array,
   archiveBytes?: number,
@@ -186,10 +170,6 @@ const parseAsarHeaderExtents = (
   return ok({ headerBytes, jsonBytes });
 };
 
-/**
- * Bounded ASAR signature probe. It retains only the 16-byte fixed prefix and
- * scans the declared JSON bytes until the first non-JSON-whitespace byte.
- */
 export interface AsarHeaderSignatureProbe {
   readonly admission: AsarHeaderAdmission;
   readonly limit: number;
@@ -215,7 +195,6 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
     return this.#observation();
   }
 
-  /** Consume sequential archive bytes without retaining JSON or member data. */
   write(input: Uint8Array): AsarHeaderProbeObservation {
     if (this.#stop.state === "finalized") return this.#stop.observation;
     const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
@@ -275,18 +254,18 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
     return this.#observation();
   }
 
-  /** Finalize against the actual byte count; a signature alone is not validity. */
   finish(archiveBytes: number): FinalAsarHeaderProbeObservation {
     if (this.#stop.state === "finalized") return this.#stop.observation;
     if (this.#fixedBytes < this.#fixed.length) {
       this.#stop = { state: "rejected", reason: "invalid-pickle-extents" };
     } else if (this.#extents !== undefined) {
-      if (
-        !Number.isSafeInteger(archiveBytes) ||
-        archiveBytes < 8 ||
-        this.#extents.headerBytes > archiveBytes - 8
-      ) {
+      if (!Number.isSafeInteger(archiveBytes) || archiveBytes < 8) {
         this.#stop = { state: "rejected", reason: "archive-too-short" };
+      } else if (this.#extents.headerBytes > archiveBytes - 8) {
+        this.#stop =
+          this.#stop.state === "matched"
+            ? { ...this.#stop, state: "truncated" }
+            : { state: "rejected", reason: "archive-too-short" };
       } else if (
         this.#extents.headerBytes > this.admission.maximumBytes &&
         this.#stop.state === "matched"
@@ -343,8 +322,9 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
           admission: this.admission,
         };
       case "matched":
+      case "truncated":
         return {
-          state: "matched",
+          state: this.#stop.state,
           extents:
             archiveBytes === undefined
               ? this.#stop.extents
@@ -386,7 +366,7 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
 type ProbeStop =
   | { readonly state: "pending" }
   | {
-      readonly state: "matched";
+      readonly state: "matched" | "truncated";
       readonly signatureOffset: number;
       readonly extents: Omit<AsarHeaderExtents, "archiveBytes">;
     }
@@ -406,7 +386,6 @@ type ProbeStop =
 const isJsonWhitespace = (value: number): boolean =>
   value === 0x20 || value === 0x09 || value === 0x0a || value === 0x0d;
 
-/** Admit Pickle extents before an upstream decoder allocates them. */
 export const admitAsarHeader = async (
   handle: Pick<FileHandle, "read"> & { stat(): Promise<Stats> },
   signal?: AbortSignal,
@@ -449,7 +428,6 @@ export const createAsarHeaderSignatureProbe = (
   admission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
 ): AsarHeaderSignatureProbe => new AsarHeaderSignatureProbeImpl(admission);
 
-/** Decode only admitted JSON bytes from the same owned descriptor as its extents. */
 export const readAsarHeader = async (
   handle: Pick<FileHandle, "read">,
   extents: AsarHeaderExtents,
@@ -460,8 +438,6 @@ export const readAsarHeader = async (
   );
   assertArtifactReadActive(signal);
   if (bytes.length !== extents.jsonBytes)
-    // The extents were checked against the measured size, so a short read
-    // means the file changed underneath the read.
     throw new ArtifactReaderFailure(
       "integrity",
       "ASAR JSON header read ended before its admitted extent",

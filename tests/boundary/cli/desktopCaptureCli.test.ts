@@ -76,7 +76,6 @@ cliTest.skipIf(process.platform !== "linux")(
       join(bundle, "envs/notes/notes_app.py"),
       "utf8",
     );
-    // Read the emitted Launch literal without importing agentenv or executing app hooks.
     const raw: unknown = JSON.parse(
       execFileSync(
         "python3",
@@ -194,7 +193,6 @@ it("installs the packages each --extra-package names beside the app, and refuses
 });
 
 it("names a dconf database that changed by the seed but could not be read, so the seed holds none of its settings", async () => {
-  // As GnuCash's "Show tips at startup", unticked before seed in a computer without dconf-cli.
   const database = `${HOME}/.config/dconf/user`;
   const tips = "GVariant show-tips=false";
   const recorded = seedEndCapture();
@@ -243,7 +241,6 @@ it("names a dconf database that changed by the seed but could not be read, so th
     ).limitations.filter((line) => line.includes("~/.config/dconf/user"));
 
   const unread = await exportAt("bundle", "seed");
-  // At baseline the database did not exist yet, so nothing was lost.
   const before = await exportAt("baseline", "baseline");
 
   expect(unread).toEqual([

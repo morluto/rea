@@ -14,7 +14,6 @@ import {
 import type { CliInstance } from "../../../src/cli/types.js";
 import { absoluteLocalPathStringSchema } from "../../../src/domain/localPath.js";
 
-/** Two synthetic contracts routed by whether the target names an archive. */
 const harness = () => {
   const calls: { route: string; cliOptions: unknown; input: unknown }[] = [];
   const cli = createCommandCli();
@@ -70,7 +69,6 @@ const harness = () => {
   const execute = commandPayload(registered);
   const parse = (key: "args" | "options", value: unknown) =>
     registered[key]!.parse(value);
-  // A refused command sets the shared worker's exit status; restore it.
   const invoke = async (
     path: string,
     options: Record<string, unknown> = {},
@@ -135,7 +133,6 @@ it("advertises each option's default without supplying it to routing", async () 
     report: { default: "text" },
   });
   expect(schema.properties.mode).not.toHaveProperty("description");
-  // A given option routes the input even when it spells the default.
   const refused = await invoke("/x/program", { report: "text" });
   expect(calls).toEqual([]);
   expect(refused).toMatchObject({

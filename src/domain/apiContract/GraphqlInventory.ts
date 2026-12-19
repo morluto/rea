@@ -13,7 +13,6 @@ import {
   type GraphqlSource,
 } from "./graphqlContract.js";
 
-/** Positions come from the parser's tokens; do not rescan the source per fact. */
 export const graphqlSource = (
   artifact: ApiContractArtifact,
   role: GraphqlSource["role"],
@@ -32,7 +31,6 @@ export const graphqlSource = (
   };
 };
 
-/** One read owns compact declarations, bindings, indices and their resource charge. */
 export class GraphqlInventory {
   readonly types: GraphqlContract["types"] = [];
   readonly fields: GraphqlContract["fields"] = [];
