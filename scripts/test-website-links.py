@@ -366,6 +366,26 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing notes.html",
         ])
 
+    def test_comma_separated_refresh_preserves_punctuation_in_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content="0, url=missing;v=1.html">'
+                '<meta http-equiv="refresh" content="5 , release,notes.html">'
+                '<meta http-equiv="refresh" content="0; url=semi,colon.html">'
+                '<meta http-equiv="refresh" content="bad, url=ignored.html">',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html: missing local target:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing;v=1.html",
+            "index.html: missing local target: release,notes.html",
+            "index.html: missing local target: semi,colon.html",
+        ])
+
     def test_meta_refresh_targets_without_url_prefix_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
