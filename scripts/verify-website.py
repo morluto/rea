@@ -389,6 +389,9 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if page.alternates:
             if page.alternates.get(page_language) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
+            english_url = page_url(site, site / relative)
+            if page_language != "en" and "en" in page.alternates and page.alternates["en"] != english_url:
+                errors.append(f"{label}: hreflang=en must point to {english_url}")
             if "x-default" in page.alternates and page.alternates["x-default"] != page.alternates.get("en"):
                 errors.append(f"{label}: hreflang x-default must match the English edition")
             for language, target in page.alternates.items():

@@ -693,6 +693,27 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         self.assertEqual(references, 5)
 
 
+class WebsiteAlternateRouteChecks(unittest.TestCase):
+    def test_reciprocal_alternates_must_describe_the_same_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            for route in ("guide", "other"):
+                with self.subTest(route=route):
+                    pages = {}
+                    for language, folder in (("en", "guide"), ("fr", f"fr/{route}")):
+                        (site / folder).mkdir(parents=True, exist_ok=True)
+                        page = VERIFY.HtmlReferences()
+                        page.feed(f'<html lang="{language}"><head>'
+                                  '<link rel="alternate" hreflang="en" href="https://rea.tools/guide/">'
+                                  f'<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/{route}/">'
+                                  '</head></html>')
+                        pages[site / folder / "index.html"] = page
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual([error for error in errors if "hreflang" in error], [] if route == "guide" else [
+                        "fr/other/index.html: hreflang=en must point to https://rea.tools/other/",
+                    ])
+
+
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unresolvable_asset_keeps_other_page_diagnostics(self):
         from unittest.mock import patch
