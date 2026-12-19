@@ -55,6 +55,17 @@ class SelfClosingStructureChecks(unittest.TestCase):
         metadata.feed(source)
         self.assertEqual(metadata.body_end_offset(source), source.index("</html>"))
 
+    def test_self_closing_foreign_templates_do_not_hide_breadcrumbs(self):
+        url = "https://rea.tools/guide/"
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
+        for foreign in ("<svg><template/></svg>", "<math><template/></math>", "<svg><g><template/></g></svg>"):
+            with self.subTest(foreign=foreign):
+                data = PREPARE.breadcrumb_list(foreign + visible, url)
+                self.assertIsNotNone(data)
+                self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
+        hidden = '<svg><foreignObject><template/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template></foreignObject></svg>'
+        self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+
 
 if __name__ == "__main__":
     unittest.main()
