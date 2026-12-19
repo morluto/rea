@@ -70,6 +70,23 @@ await test("guide search retries, reuses its index and opens the matching headin
   await input.press("Tab");
   await page.keyboard.press("Enter");
   await page.waitForURL(origin + "/get-started/#choose-agent");
+
+  await t.test(
+    "search remains usable when translations fail to load",
+    async () => {
+      await page.route("**/assets/i18n.js", (route) => route.abort());
+      await page.reload();
+      await input.fill("choose agent", { timeout: 3000 });
+      await links
+        .filter({ hasText: "Choose a coding agent" })
+        .waitFor({ timeout: 3000 });
+      assert.equal(await status.textContent(), "Results (1)");
+      await input.fill("no-such-guide");
+      await status
+        .filter({ hasText: "No matching guides" })
+        .waitFor({ timeout: 3000 });
+    },
+  );
 });
 
 await test("Turkish guide search finds lowercase tool names and keeps Turkish casing", async (t) => {

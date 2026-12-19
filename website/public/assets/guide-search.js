@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+const { t } = await import("./i18n.js").catch(englishFallback);
 
 function initializeGuideSearch() {
   const index = document.querySelector('meta[name="guide-search"]');
@@ -110,5 +110,12 @@ function guideMatcher(query, normalize) {
             acronym.toLowerCase().includes(term.ascii),
           )),
     );
+  };
+}
+
+function englishFallback(cause) {
+  console.error("Guide search translation failed", cause);
+  return {
+    t: (message, { count } = {}) => message.replace("{count}", () => count),
   };
 }
