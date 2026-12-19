@@ -26,6 +26,17 @@ jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
 rea project-apple-application-graph projection-input.json --json
 ```
 
+If you saved the inventory with `--detail summary`, use the parent Evidence
+ID in the CLI reply. The bundle holds the complete inventory. Using the
+summary's own `summary.evidence_id` instead gives `invalid_request`.
+The projection can run after the IPA has moved:
+
+```sh
+rea inspect-artifact Example.ipa --detail summary --evidence_output inventory.json --json > summary.json
+jq '{inventory_evidence: [{kind: "retained-evidence", evidence_id: .summary.normalized_result.parent_evidence_id}]}' summary.json > projection-input.json
+rea project-apple-application-graph projection-input.json --evidence-bundle inventory.json --json
+```
+
 For MCP, call `inspect_artifact` with the package's absolute `path` and
 `detail: "summary"`. On the same connection, replace `ev_...` below with the
 summary's `normalized_result.parent_evidence_id`:
