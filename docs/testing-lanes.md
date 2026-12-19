@@ -501,26 +501,38 @@ Use a license that allows headless Python analysis. Set
 [provider guide](providers/binary-ninja-headless.md). Free and Personal
 cannot run this check. An attached GUI has a separate lifecycle.
 
-Build the repository's C fixture with symbols. On macOS arm64,
-inspect the address of the `bl _rea_branch` instruction in `_rea_entry`
-with the platform disassembler. The address depends on the build.
+Build the repository's C fixture with symbols and get the call instruction's
+address from the host disassembler. It can change on each build. The verifier
+requires exactly one address for the call from `rea_entry` to `rea_branch`.
+
+On macOS arm64 with Xcode Command Line Tools, run the following.
 
 ```sh
 mkdir -p build/conformance
 target=build/conformance/binary-ninja-probe
 clang -O0 -g -fno-inline tests/conformance/c/fixture.c -o "$target"
-xcrun otool -tvV "$target" | sed -n '/^_rea_entry:/,/^_main:/p'
-```
-
-Replace `0x100000660` with the call instruction's address in your listing.
-On Linux, use `objdump -d` to check the corresponding call site and pass
-the symbol names used by that build, typically `rea_entry` and `rea_branch`.
-
-```sh
+site=$(xcrun otool -tvV "$target" | sed -n '/^_rea_entry:/,/^_main:/p' |
+  awk '$2 == "bl" && $3 == "_rea_branch" { print "0x" $1 }')
 npm run verify:binary-ninja:headless -- \
   --target "$target" --procedure _rea_entry --callee _rea_branch \
-  --expected-string REA_C_ENTRY --expected-xref 0x100000660
+  --expected-string REA_C_ENTRY --expected-xref "$site"
 ```
+
+On Linux arm64 or x86-64 with GCC and GNU binutils, use the ELF symbol names.
+
+```sh
+mkdir -p build/conformance
+target=build/conformance/binary-ninja-probe
+cc -O0 -g -fno-inline -fno-pie -no-pie tests/conformance/c/fixture.c -o "$target"
+site=$(LC_ALL=C objdump -d --disassemble=rea_entry --no-show-raw-insn "$target" |
+  awk '$2 ~ /^(bl|callq?)$/ && $NF == "<rea_branch>" { sub(/:$/, "", $1); print "0x" $1 }')
+npm run verify:binary-ninja:headless -- \
+  --target "$target" --procedure rea_entry --callee rea_branch \
+  --expected-string REA_C_ENTRY --expected-xref "$site"
+```
+
+If the disassembler prints no matching call or more than one, inspect its
+listing and pass the call instruction's hexadecimal address explicitly.
 
 The command builds REA and reads the fixture without running it. For JSON
 output alone after the build, use `node scripts/verify-real-binary-ninja-headless.mjs`

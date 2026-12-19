@@ -4,7 +4,7 @@ import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHead
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
 workspaceCliTest.for([
-  ["0x1004", true],
+  ["0x0000000000001004", true],
   ["0x1008", false],
 ] as const)(
   "checks the headless verifier against fixture call site %s",
@@ -44,7 +44,7 @@ workspaceCliTest.for([
           raw_length: fixture.bytes.length,
         },
         procedure: "0x1000",
-        call_site: site,
+        call_site: "0x1004",
         cleanup: "verified",
       });
       return;
