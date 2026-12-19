@@ -32,7 +32,6 @@ import type { AppConfig } from "../config/types.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { idaRegistrationDigest } from "./IdaRegistrationIdentity.js";
 import { isDeepStrictEqual } from "node:util";
-import type { Result } from "../domain/result.js";
 import {
   readIdaConfiguration,
   idaCompatibilityProfile,
@@ -54,7 +53,7 @@ import {
   type IdaAdmission,
 } from "./IdaAdmission.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
+import { ProviderRegistrationCache } from "../providers/ReadProviderRegistration.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const IDA_ARCHITECTURES = {
@@ -79,10 +78,7 @@ const IDA_ARCHITECTURES = {
 export class IdaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
-  readonly #registrationByScope = new WeakMap<
-    ProviderInspectionScope,
-    Promise<Result<IdaConfiguration, ConfigurationError>>
-  >();
+  readonly #registrations = new ProviderRegistrationCache<IdaConfiguration>();
   private readonly environment: NodeJS.ProcessEnv;
   constructor(
     private readonly config: AppConfig,
@@ -391,8 +387,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
       cache_policy: "live",
       registration_digest: idaRegistrationDigest(config.value),
     });
-    if (options?.scope !== undefined)
-      this.#registrationByScope.delete(options.scope);
+    this.#registrations.release(options?.scope);
     const registration = config.value;
     const createClient: AnalysisProviderBoundClientFactory = (
       requestedTarget,
@@ -417,31 +412,16 @@ export class IdaProvider implements AnalysisProviderCandidate {
       "IDA client creation requires the provider-owned selected profile binding.",
     );
   }
-  async #configuration(options?: AnalysisProviderInspectionOptions) {
-    const scope = options?.scope;
-    if (scope?.active === true) {
-      const existing = this.#registrationByScope.get(scope);
-      if (existing !== undefined) return existing;
-    }
-    const signal = options?.signal;
-    const pending =
-      this.config.idaMcpConfigPath === undefined
+  #configuration(options?: AnalysisProviderInspectionOptions) {
+    return this.#registrations.read(options?.scope, () => {
+      const signal = options?.signal;
+      return this.config.idaMcpConfigPath === undefined
         ? Promise.resolve(readIdaConfigurationNotConfigured())
         : readIdaConfiguration(this.config.idaMcpConfigPath, {
             ...(signal === undefined ? {} : { signal }),
             resourceScope: options?.resourceScope ?? this.#inspectionOwner,
           });
-    if (scope?.active === true) {
-      this.#registrationByScope.set(scope, pending);
-      // The read observes the first caller's signal; a cancelled or failed
-      // read must not answer every later caller in this scope.
-      pending.catch(() => {
-        if (this.#registrationByScope.get(scope) === pending)
-          this.#registrationByScope.delete(scope);
-      });
-    }
-    const registration = await pending;
-    return registration;
+    });
   }
   #regexLimitation(): string {
     return launchRegexMatchingLimitation(
