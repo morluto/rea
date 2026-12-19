@@ -82,6 +82,24 @@ describe("MetaTrader program header", () => {
     expect(limitations).toEqual([]);
   });
 
+  it.each([
+    ["ex4", 2399, 0xffffffff, true],
+    ["ex4", 2425, 1797456954, true],
+    ["ex4", 2425, 0, false],
+    ["ex5", 6275, 1797456954, false],
+  ] as const)(
+    "reports the raw word at 0xa0 only for nonzero EX4 values (%s build %i, value %i)",
+    (container, build, value, present) => {
+      const bytes = mqlProgram({ container, build });
+      bytes.writeUInt32LE(value, 0xa0);
+      const { metadata } = layoutOf(bytes);
+      expect(metadata.build).toBe(build);
+      expect(
+        metadata.unknown_header_fields.filter((field) => field.offset === 0xa0),
+      ).toEqual(present ? [{ offset: 0xa0, width: 4, value }] : []);
+    },
+  );
+
   it("reads an EX4 library, which EX5 does not name", () => {
     const ex4 = layoutOf(
       mqlProgram({ container: "ex4", programType: 3, version: "" }),
