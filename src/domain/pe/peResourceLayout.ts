@@ -9,6 +9,7 @@ import {
   readPeResourceDirectoryFacts,
   readPeResourceEntryFacts,
   readPeResourceNameFacts,
+  type PeResourceIdentityDeclaration,
 } from "./peResourceTreeFacts.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -197,6 +198,21 @@ const openPeResourceTree = async (
   }
 };
 
+const readResourceName = async (
+  tree: PeResourceTree,
+  nameAt: number,
+  expectedUnits?: number,
+): Promise<Buffer | "unreadable" | undefined> => {
+  const length = await tree.relative(nameAt, PE_RESOURCE_NAME_PREFIX_BYTES);
+  if (length === undefined) return "unreadable";
+  const { utf16Units, payloadBytes } = readPeResourceNameFacts(length);
+  const payloadAt = nameAt + PE_RESOURCE_NAME_PREFIX_BYTES;
+  if (!tree.contains(payloadAt, payloadBytes)) return "unreadable";
+  if (expectedUnits !== undefined && utf16Units !== expectedUnits)
+    return undefined;
+  return (await tree.relative(payloadAt, payloadBytes)) ?? "unreadable";
+};
+
 interface NamedResourceWalk {
   unresolved?: DirectoryFailure;
 }
@@ -235,22 +251,13 @@ async function* namedResourceTargets(
         names.subarray(entry, entry + PE_RESOURCE_ENTRY_BYTES),
       );
       if (identity.kind !== "name") continue;
-      const nameAt = identity.offset;
-      const length = await tree.relative(nameAt, PE_RESOURCE_NAME_PREFIX_BYTES);
-      if (length === undefined) {
-        walk.unresolved = "unreadable";
-        continue;
-      }
-      const { utf16Units, payloadBytes } = readPeResourceNameFacts(length);
-      const payloadAt = nameAt + PE_RESOURCE_NAME_PREFIX_BYTES;
-      if (!tree.contains(payloadAt, payloadBytes)) {
-        walk.unresolved = "unreadable";
-        continue;
-      }
-      if (utf16Units !== name.length) continue;
-      const candidate = await tree.relative(payloadAt, payloadBytes);
-      if (candidate === undefined) walk.unresolved = "unreadable";
-      else if (candidate.equals(expected)) yield target;
+      const candidate = await readResourceName(
+        tree,
+        identity.offset,
+        name.length,
+      );
+      if (candidate === "unreadable") walk.unresolved = "unreadable";
+      else if (candidate?.equals(expected) === true) yield target;
     }
   }
 }
@@ -318,4 +325,105 @@ export const locatePeResourcePayloads = async (
     throw walk.unresolved;
   }
   return found;
+};
+
+export type PeResourceEntryKey =
+  | { readonly kind: "id"; readonly id: number }
+  | { readonly kind: "name"; readonly name: string };
+
+export interface PeResourceTypeEntry {
+  readonly key: PeResourceEntryKey;
+  readonly payloads: readonly (PeResourcePayloadRange & {
+    readonly language: PeResourceEntryKey;
+  })[];
+}
+
+export const listPeResourceTypeEntries = async (
+  prefix: Buffer,
+  fileSize: number,
+  read: PeRangeReader,
+  typeId: number,
+  maxEntries: number,
+): Promise<readonly PeResourceTypeEntry[]> => {
+  const layout = await readPeResourceLayoutAt(prefix, fileSize, read);
+  if (layout.rva === 0) return [];
+  if (layout.size < PE_RESOURCE_DIRECTORY_BYTES)
+    return peFailure(
+      `PE resource root at RVA 0x${layout.rva.toString(16)} has ${String(layout.size)} file-backed bytes; a resource directory needs ${String(PE_RESOURCE_DIRECTORY_BYTES)}.`,
+    );
+  const tree = new PeResourceTree(
+    layout,
+    layout.map(layout.rva, layout.size),
+    read,
+    maxEntries,
+  );
+  const directory = async (at: number): Promise<Buffer> => {
+    const rows = await tree.directory(at);
+    if (rows.ok) return rows.value;
+    if (rows.error === "unreadable")
+      return peFailure(
+        `PE resource directory at +${String(at)} is unreadable.`,
+      );
+    throw rows.error;
+  };
+  const key = async (
+    identity: PeResourceIdentityDeclaration,
+  ): Promise<PeResourceEntryKey> => {
+    if (identity.kind === "id") return identity;
+    const name = await readResourceName(tree, identity.offset);
+    if (name === "unreadable" || name === undefined)
+      return peFailure(
+        `PE resource name at +${String(identity.offset)} is unreadable.`,
+      );
+    return { kind: "name", name: name.toString("utf16le") };
+  };
+  const rows = (bytes: Buffer) =>
+    Array.from({ length: bytes.length / PE_RESOURCE_ENTRY_BYTES }, (_, index) =>
+      readPeResourceEntryFacts(
+        bytes.subarray(
+          index * PE_RESOURCE_ENTRY_BYTES,
+          (index + 1) * PE_RESOURCE_ENTRY_BYTES,
+        ),
+      ),
+    );
+  const entries: PeResourceTypeEntry[] = [];
+  for (const type of rows(await directory(0))) {
+    if (type.identity.kind !== "id" || type.identity.id !== typeId) continue;
+    if (type.target.kind !== "directory")
+      return peFailure(
+        `PE resource type ${String(typeId)} is not a directory.`,
+      );
+    for (const entry of rows(await directory(type.target.offset))) {
+      const entryKey = await key(entry.identity);
+      if (entry.target.kind !== "directory")
+        return peFailure(
+          `PE resource type ${String(typeId)} entry is not a language directory.`,
+        );
+      const payloads: (PeResourcePayloadRange & {
+        language: PeResourceEntryKey;
+      })[] = [];
+      for (const language of rows(await directory(entry.target.offset))) {
+        if (language.target.kind !== "data")
+          return peFailure(
+            `PE resource type ${String(typeId)} language entry is a directory.`,
+          );
+        const data = await tree.relative(
+          language.target.offset,
+          PE_RESOURCE_DATA_ENTRY_BYTES,
+        );
+        if (data === undefined)
+          return peFailure(
+            `PE resource type ${String(typeId)} data entry is truncated.`,
+          );
+        const { rva, size } = readPeResourceDataEntryFacts(data);
+        payloads.push({
+          language: await key(language.identity),
+          offset: layout.map(rva, size),
+          bytes: size,
+        });
+      }
+      entries.push({ key: entryKey, payloads });
+    }
+  }
+  return entries;
 };

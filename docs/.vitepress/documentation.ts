@@ -95,6 +95,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Delphi and C++Builder executables",
+        "/delphi-binaries",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Offline binary diagnostics",
         "/binary-diagnostics",
         "guides/native/",
