@@ -48,7 +48,10 @@ import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { ZIP_SIGNATURES, hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipSignatureShortfall,
+} from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -736,21 +739,6 @@ interface InventoriedMember {
   readonly encrypted: boolean;
 }
 
-const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
-
-const zipSignatureShortfall = (
-  bytes: Uint8Array,
-): { availableBytes: number; requiredBytes: number } | undefined =>
-  bytes.length === 0 ||
-  bytes.length >= ZIP_SIGNATURE_BYTES ||
-  !ZIP_SIGNATURES.some((signature) =>
-    signature
-      .slice(0, bytes.length)
-      .every((byte, index) => byte === bytes[index]),
-  )
-    ? undefined
-    : { availableBytes: bytes.length, requiredBytes: ZIP_SIGNATURE_BYTES };
-
 export const parseVsixPackage = async (
   bytes: Uint8Array,
   artifact: { path: string; sha256: string; bytes: number },
@@ -763,7 +751,7 @@ export const parseVsixPackage = async (
       "Selected artifact length disagrees with the retained bytes.",
     );
   if (!hasZipSignature(bytes)) {
-    const shortfall = zipSignatureShortfall(bytes);
+    const shortfall = zipSignatureShortfall(bytes, artifact.bytes);
     if (shortfall !== undefined)
       throw truncatedInput(
         VSIX_PACKAGE_FORMAT,
