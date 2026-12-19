@@ -1186,6 +1186,7 @@
 * **website:** validate redirect inputs before creating alias pages ([#21078](https://github.com/morluto/rea/issues/21078)) ([26b39c9](https://github.com/morluto/rea/commit/26b39c94d019b5b3d25a3e531b00d181bab2e9be))
 * **website:** verify and localize object data references ([#21250](https://github.com/morluto/rea/issues/21250)) ([8356d0c](https://github.com/morluto/rea/commit/8356d0c5ddbf5225bdc5e1fc78be7e841f68f478))
 * **website:** verify current-branch raw GitHub downloads offline ([#21006](https://github.com/morluto/rea/issues/21006)) ([fd512a4](https://github.com/morluto/rea/commit/fd512a42c9dc1e8d96ccb9538ac2a1517c75f130))
+* **website:** verify external sprite symbols used by inline SVG icons ([#21624](https://github.com/morluto/rea/issues/21624)) ([2c6a13e](https://github.com/morluto/rea/commit/2c6a13eedc489fbaf7e5c461d5b7547a562ef945))
 * **website:** verify external SVG sprite fragments in use references ([#21584](https://github.com/morluto/rea/issues/21584)) ([6997ac1](https://github.com/morluto/rea/commit/6997ac1603cf841be1e3a7816e1556617de59500))
 * **website:** verify links and IDs inside SVG text elements ([#21219](https://github.com/morluto/rea/issues/21219)) ([75a9d17](https://github.com/morluto/rea/commit/75a9d172654ae394099015502d2fdfbad79648e3))
 * **website:** verify local assets in HTML style attributes ([#21463](https://github.com/morluto/rea/issues/21463)) ([5769599](https://github.com/morluto/rea/commit/57695997fd9bac90813adf45df40a943e2d49cda))
