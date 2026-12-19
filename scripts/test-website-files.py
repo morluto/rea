@@ -505,6 +505,19 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 7)
 
+    def test_svg_use_requires_a_local_symbol_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<use href="#cafe%C3%A9"/><use xlink:href="#gone"/><use href="#missing"/>'
+                '<use href="#ok" xlink:href="#ignored"/><symbol id="cafeé"/><path id="ok"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+                "sprite.svg: missing SVG fragment: #gone",
+                "sprite.svg: missing SVG fragment: #missing",
+            ])
+
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

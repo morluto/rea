@@ -524,6 +524,11 @@ def check_site(site):
         root_element = document.getroot()
         check_local_references(path, label, svg_references(root_element), document_links=True)
         check_local_references(path, label, svg_css_references(root_element))
+        identifiers = {element.get("id") for element in root_element.iter() if "id" in element.attrib}
+        for use in root_element.iter("{http://www.w3.org/2000/svg}use"):
+            href = use.get("href", use.get("{http://www.w3.org/1999/xlink}href", "")).strip()
+            if href.startswith("#") and unquote(href[1:]) not in identifiers:
+                errors.append(f"{label}: missing SVG fragment: {href}")
     indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
