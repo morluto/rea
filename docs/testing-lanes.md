@@ -1123,6 +1123,24 @@ separate Apple-artifact and real-provider lanes. Actual Hopper, Ghidra, IDA,
 browser and managed-tool claims require their corresponding verification lanes.
 Runner labels follow the [GitHub hosted-runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
+### Termux Android JVM class inspection
+
+Select `verify_jvm` in **Actions → Real Termux browser verification →
+Run workflow**. This uses the same Android 11 x86_64 emulator and verified
+Termux APK as the browser check. The Linux runner builds REA's JavaScript and
+compiles the repository's `Probe.java` for Java 8 and 21 with annotation
+processing disabled. Termux uses its own supported Android Node build, the
+pinned npm version and the locked runtime dependencies. The JVM check
+skips Chromium and the desktop bundler on Android.
+
+The Termux app verifies the class digests. It compares the compiled CLI
+registry in the app process with a separate stdio MCP server. Both must
+report the original `relay` bytes and digest, and the same symbolic
+`java/io/PrintStream.println` reference. The verifier checks its tag and
+indices against the original constant pool. It never loads the classes.
+This checks the emulator only. The standalone CLI launcher, physical
+devices and DEX require separate verification.
+
 ### Termux Android browser smoke test
 
 The **Real Termux browser verification** workflow is manual-only while its
