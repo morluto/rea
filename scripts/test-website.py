@@ -3582,6 +3582,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("runtime", "Save"), keys)
             self.assertIn("Save", read_runtime(root))
 
+    def test_runtime_literal_can_describe_a_translation_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/help.js"
+            script.parent.mkdir(parents=True)
+            label = 'Use t("Read") or t(label) in the example'
+            source = f't({json.dumps(label)});\nt("Next");'
+            script.write_text(source)
+            entries = [(text, line) for path, text, _, line in website_i18n.runtime_units(root)
+                       if path == "assets/help.js"]
+            self.assertEqual(entries, [(label, 1), ("Next", 2)])
+            script.write_text(source + "\nt(dynamicLabel);")
+            with self.assertRaisesRegex(ValueError, "one literal message"):
+                read_runtime(root)
+
     def test_spaced_runtime_calls_are_extracted_and_validated(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

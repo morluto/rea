@@ -599,8 +599,9 @@ def runtime_units(root):
             continue
         source = path.read_text(encoding="utf-8")
         call_start = r"\bt\s*\("
-        calls = list(re.finditer(call_start + r'\s*("(?:[^"\\]|\\.)*")(?=\s*[,)])', source))
-        if len(calls) != len(re.findall(call_start, source)):
+        # Consume the complete literal before looking for another call start.
+        calls = list(re.finditer(call_start + r'(?:\s*("(?:[^"\\]|\\.)*")(?=\s*[,)]))?', source))
+        if any(call[1] is None for call in calls):
             raise ValueError(f'{path.relative_to(site).as_posix()}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
         for call in calls:
