@@ -208,7 +208,8 @@ function initializeDinoDemo(demo) {
       if (!event.repeat) jump();
     }
   });
-  canvas.addEventListener("pointerdown", () => {
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
     canvas.focus();
     jump();
   });

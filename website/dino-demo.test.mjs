@@ -179,3 +179,57 @@ await test("modified keys stay available while the dinosaur canvas has focus", a
   assert.equal(results.plain.defaultPrevented, true);
   assert.equal(results.plain.label, "Pause");
 });
+
+await test("non-primary pointer buttons leave the dinosaur demo alone", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const results = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-dino-demo] canvas");
+    const start = document.querySelector("[data-dino-start]");
+    const status = document.querySelector("[data-dino-status]");
+    const before = status.textContent;
+    const pressed = (button) =>
+      canvas.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          button,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const nonPrimary = [1, 2].map((button) => {
+      pressed(button);
+      const result = {
+        button,
+        label: start.textContent,
+        statusUnchanged: status.textContent === before,
+      };
+      document.querySelector("[data-dino-reset]").click();
+      return result;
+    });
+    pressed(0);
+    return { nonPrimary, primaryLabel: start.textContent };
+  });
+  for (const result of results.nonPrimary) {
+    assert.equal(
+      result.label,
+      "Play",
+      `button ${result.button} does not start the game`,
+    );
+    assert.equal(
+      result.statusUnchanged,
+      true,
+      `button ${result.button} keeps the status`,
+    );
+  }
+  assert.equal(
+    results.primaryLabel,
+    "Pause",
+    "the primary button still starts the game",
+  );
+});
