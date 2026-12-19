@@ -51,9 +51,11 @@ fingerprint and the same known architecture. Extents are never guessed from the
 next entry, and relocations are not normalized. A larger mapped read can serve
 several observed bodies; only needed ranges need to be captured.
 
-If a selected read returns `evidence_integrity_mismatch`, use `details.side`
-and `details.evidence_id` to locate the observation. Compare
-`requested_address` and `reported_address` before choosing a replacement:
+If a selected read returns `evidence_integrity_mismatch` with `details.reason`
+set to `requested_address_unverified` or `address_space_unverified`, use
+`details.side` and `details.evidence_id` to locate the observation. Compare
+`details.requested_address` and `details.reported_address` before choosing a
+replacement:
 
 - `requested_address_unverified` means the request cannot be parsed as a
   coordinate. For example, a request for `30` does not establish that the
