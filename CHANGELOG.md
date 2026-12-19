@@ -1140,6 +1140,8 @@
 
 - Verify that desktop seed archive entries can be scanned before exporting a bundle with declared secrets. [#15242](https://github.com/morluto/rea/pull/15242). Thanks @Adolanium.
 
+- Let the Termux Android check verify Java 8 and 21 method bytes and symbolic references through the compiled CLI and stdio MCP without loading target classes.
+
 - Count overlapping desktop checkpoint paths once and honor cancellation during file-only checkpoints. [#19814](https://github.com/morluto/rea/pull/19814). Thanks @ShuaixinHuang.
 
 - Avoid hashing temporary occurrence keys and retain only referenced parent IDs during artifact inventory.
