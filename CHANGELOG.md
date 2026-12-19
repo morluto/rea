@@ -16,6 +16,8 @@
 
 - Reduce repeated property-key encoding overhead when computing canonical Evidence digests.
 
+- Start headless Binary Ninja function queries without listing every detected string first. Bound health checks that need the string count with the configured startup timeout. [#1551](https://github.com/morluto/rea/issues/1551).
+
 - Reuse matching row key order when hashing and saving Evidence and snapshots.
 
 - Show the category each Gradle dependency requests, including platform and enforced-platform, alongside its containing variant. [#15818](https://github.com/morluto/rea/pull/15818). Thanks @WoWHellgarve-HolyDeeW.
@@ -99,8 +101,6 @@
 ### Changes
 
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
-
-- Start headless Binary Ninja function queries without listing every detected string first. Bound health checks that need the string count with the configured startup timeout. [#1551](https://github.com/morluto/rea/issues/1551).
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
