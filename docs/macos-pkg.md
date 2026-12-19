@@ -25,8 +25,8 @@ preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionStri
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
 
-`Scripts` and `Payload` members that are gzip-compressed odc cpio (`070707`)
-are expanded into nested occurrences (path, mode, uid/gid, size, symlink
+`Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
+(`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink
 target). `preinstall` and `postinstall` presence is explicit. Script bytes are
 not executed. `pbzx` (xz-chunked) payloads keep the stored `Payload` member
 and record a typed unsupported-compression refusal; Distribution, PackageInfo
@@ -73,13 +73,20 @@ cpio headers become named refusals on the root metadata rather than silent
 zeros. Counts above the fixed TOC and cpio allowances fail as a capacity
 limit.
 
+If a raw `Payload` ends partway through the odc magic (for example, `07070`),
+the reader keeps the stored member and reports `unknown` coverage. Check
+`format_metadata.refusals` on the root for `cpio-malformed` with the message
+`cpio odc header is truncated`. A mismatched prefix such as `07071` instead
+produces `unsupported-compression`.
+
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,
 reports `unknown` coverage, and names the first non-zero offset in the decoded
 cpio stream.
 
-Extraction writes stored XAR files and expanded gzip-cpio members into the
-existing contained output tree. pbzx payload contents are not decoded.
+Extraction writes stored XAR files and expanded members from raw or
+gzip-compressed odc cpio into the existing contained output tree. pbzx payload
+contents are not decoded.
 
 ## Delivery
 
