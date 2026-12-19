@@ -48,7 +48,9 @@ The bridge then:
 4. answers one request at a time over newline-delimited JSON on stdin/stdout, with Binary Ninja's own log redirected to stderr;
 5. closes the view on REA's close request and exits.
 
-A cancelled request, an elapsed startup deadline or a protocol fault stops the interpreter; the next request starts a fresh load and analysis. A failed startup can be retried without reusing a failed interpreter.
+Function queries skip the full string inventory. The first health check counts strings if an inventory has not supplied the count yet. When that check opens a file, it shares one deadline with startup and analysis. On an open view each health check has the timeout set when the interpreter started. Use `update_analysis_settings` with `binary-ninja-headless.startup_timeout_ms` to change it for the next interpreter.
+
+Cancellation, a startup or health timeout, or a protocol fault stops the interpreter. The next request starts a fresh load and analysis.
 
 ## Target admission
 

@@ -100,7 +100,7 @@
 
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
-- Start headless Binary Ninja function queries without listing every detected string first. [#1551](https://github.com/morluto/rea/issues/1551).
+- Start headless Binary Ninja function queries without listing every detected string first. Bound health checks that need the string count with the configured startup timeout. [#1551](https://github.com/morluto/rea/issues/1551).
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 

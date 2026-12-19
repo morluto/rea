@@ -239,6 +239,10 @@ const handle = (request) => {
     send({ id, ok: false, error: { code, message, details } });
   switch (op) {
     case "health":
+      if (mode === "hang-health") {
+        process.stderr.write("health requested\n");
+        return undefined;
+      }
       return reply({
         open: open && mode !== "health-closed",
         core_version: mode === "health-core" ? "changed" : ready.core_version,
