@@ -142,6 +142,8 @@
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
 
+- Keep the selected showcase tab when a queued rotation finishes just after a manual choice. [#21741](https://github.com/morluto/rea/pull/21741). Thanks @2SinceJuly.
+
 - Keep the dinosaur demo playable while labels load or when they fail. [#21406](https://github.com/morluto/rea/pull/21406). Thanks @XiaoBinGan.
 
 - Update the website theme color when its metadata name uses mixed case. [#21562](https://github.com/morluto/rea/pull/21562). Thanks @2SinceJuly.
