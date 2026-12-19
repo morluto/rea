@@ -11,7 +11,7 @@ import {
   hasTruncatedAndroidDtboMagic,
 } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
-import { hasImage4Prefix } from "./apple/image4.js";
+import { hasImage4Prefix, image4TruncatedMagicPrefix } from "./apple/image4.js";
 import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
   hasDfuSePrefix,
@@ -228,7 +228,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     "wxapkg",
     (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgMagic(prefix),
   ),
-  when("apple-img4", hasImage4Prefix),
+  ({ prefix, fileSize }) =>
+    hasImage4Prefix(prefix) ||
+    image4TruncatedMagicPrefix(prefix, fileSize) !== undefined
+      ? { state: "recognized", format: "apple-img4" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
       ? { state: "recognized", format: "apple-pef" }
