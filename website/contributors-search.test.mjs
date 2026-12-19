@@ -7,7 +7,7 @@ const origin = "https://rea.tools";
 const body =
   '<!doctype html><html lang="en"><head><script type="module" src="/assets/contributors.js"></script>' +
   '<script type="application/json" id="website-messages">{"Contributors: {count}":"[{count}]"}</script></head><body>' +
-  '<div data-contributors-search hidden><input id="contributor-search"></div>' +
+  '<div data-contributors-search hidden><input id="contributor-search" type="search"></div>' +
   '<p data-contributors-status role="status"></p>' +
   '<ul><li data-contributor="alice">alice</li><li data-contributor="bob">bob</li></ul>' +
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
@@ -89,4 +89,30 @@ await test("translations refresh the displayed count after loading", async (t) =
   releaseTranslations();
   await status.filter({ hasText: "[1]" }).waitFor({ timeout: 5000 });
   assert.equal(await status.textContent(), "[1]");
+});
+
+await test("Escape cancels contributor search composition without clearing the committed query", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.goto(`${origin}/`);
+  const input = page.locator("#contributor-search");
+  await input.fill("ali");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.imeSetComposition", {
+    text: "ce",
+    selectionStart: 2,
+    selectionEnd: 2,
+  });
+  assert.equal(await input.inputValue(), "alice");
+  await input.press("Escape");
+  await session.send("Input.imeSetComposition", {
+    text: "",
+    selectionStart: 0,
+    selectionEnd: 0,
+  });
+  await session.detach();
+  assert.equal(await input.inputValue(), "ali");
+  assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
+  await input.press("Escape");
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await page.locator("[data-contributor]:visible").count(), 2);
 });
