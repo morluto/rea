@@ -32,6 +32,8 @@
 
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
+- Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
+
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
 - Report incomplete final Intel HEX and S-record lines as truncated when they end before the declared byte count.
