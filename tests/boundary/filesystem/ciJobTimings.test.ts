@@ -167,6 +167,28 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
   ]);
 });
 
+it.each([
+  ["a carriage return", "Lane\rBreak"],
+  ["a CRLF line break", "Lane\r\nBreak"],
+])("keeps %s in a job name out of the summary table", async (_, name) => {
+  const fixture = await completedJobFixture(name, {
+    conclusion: "success",
+    created_at: "2026-10-13T00:00:00Z",
+    started_at: "2026-10-13T00:00:10Z",
+    completed_at: "2026-10-13T00:00:20Z",
+  });
+  await runReporter(fixture);
+  const summary = await readFile(fixture.summary, "utf8");
+  expect(summary).toContain(
+    "| Lane Break | completed | success | 10 |  | 10 |  |",
+  );
+  expect(summary).not.toMatch(/[\r]/u);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0].name).toBe(name);
+});
+
 const workflowSteps = z.object({
   jobs: z.record(
     z.string(),
