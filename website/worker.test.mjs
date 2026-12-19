@@ -468,7 +468,13 @@ await test("a failed Markdown lookup preserves the page and its validators", asy
 await test("a failed Markdown metadata probe releases the conditional response", async () => {
   const env = assets();
   const fetch = env.ASSETS.fetch;
-  const candidate = new Response("precondition failed", { status: 412 });
+  let canceled = false;
+  const body = new ReadableStream({
+    cancel() {
+      canceled = true;
+    },
+  });
+  const candidate = new Response(body, { status: 412 });
   env.ASSETS.fetch = async (request) => {
     if (!request.url.endsWith(".md")) return fetch(request);
     if (request.method === "HEAD") throw new Error("metadata unavailable");
@@ -480,7 +486,7 @@ await test("a failed Markdown metadata probe releases the conditional response",
     }),
     env,
   );
-  assert.equal(candidate.bodyUsed, true);
+  assert.equal(canceled, true);
   assert.equal(await response.text(), "<h1>Guide</h1>");
 });
 
