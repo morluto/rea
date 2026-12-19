@@ -24,6 +24,7 @@ public class ArchiveFixture {
         disabled.getMainAttributes().putValue("Multi-Release", "false");
         try (var jar = new JarOutputStream(Files.newOutputStream(library), manifest);
              var plain = new JarOutputStream(Files.newOutputStream(inactive), disabled)) {
+            var outputs = java.util.List.of(jar, plain);
             for (int release : new int[]{8, 11, 21}) {
                 String version = Integer.toString(release);
                 Path classes = Files.createDirectory(root.resolve(version));
@@ -31,13 +32,15 @@ public class ArchiveFixture {
                     "-proc:none", "--release", version, "-d", classes.toString(), source.toString());
                 if (status != 0) throw new IllegalStateException("javac failed for " + release);
                 String prefix = release == 8 ? "" : "META-INF/versions/" + release + "/";
-                for (var output : java.util.List.of(jar, plain)) {
+                for (var output : outputs) {
                     add(output, prefix + ENTRY, classes.resolve(ENTRY));
                     if (release == 8) add(output, COMPANION, classes.resolve(COMPANION));
                 }
             }
-            jar.putNextEntry(new JarEntry("META-INF/versions/17/" + ENTRY + "/"));
-            jar.closeEntry();
+            for (var output : outputs) {
+                output.putNextEntry(new JarEntry("META-INF/versions/17/" + ENTRY + "/"));
+                output.closeEntry();
+            }
         }
 
         for (String release : new String[]{"8", "11", "17", "21"}) {
