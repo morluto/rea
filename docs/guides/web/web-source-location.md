@@ -254,7 +254,8 @@ For example, a valid 10 MiB selected local map can be retried with:
 ```
 
 Keep the original manifest/map/point selection in that retry. The CLI spelling
-is `--source-map-bytes 8388608`; the other local flags are
+is `--source-map-bytes 16777216` for the same 16 MiB allowance.
+The other local flags are
 `--source-map-output-bytes`, `--source-map-decoded-rows`,
 `--source-map-decoded-segments`, `--source-map-decoded-records`,
 `--source-map-section-depth` and `--source-map-codec-heap-mib`.

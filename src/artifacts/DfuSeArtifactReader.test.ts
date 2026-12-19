@@ -291,6 +291,33 @@ it.each([5, 6, 26])(
   },
 );
 
+it.each([27, 30, 100, 280])(
+  "reports a DfuSe image cut before its declared extent at %i bytes as truncated",
+  async (availableBytes) => {
+    const directory = await createTestTempDirectory("rea-dfuse-cut-");
+    const path = join(directory, "firmware");
+    const bytes = dfuseFile(FIRMWARE);
+    await writeFile(path, bytes.subarray(0, availableBytes));
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "dfuse" },
+    });
+    await expect(
+      readArtifactEntries(new DfuSeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "dfuse",
+        extent: {
+          availableBytes,
+          requiredBytes: bytes.readUInt32LE(6),
+        },
+      },
+    });
+  },
+);
+
 it("keeps a short DfuSe file with a wrong version outside automatic recognition", async () => {
   const path = await writeImage(
     "invalid.dfu",

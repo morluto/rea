@@ -1,4 +1,4 @@
-import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
+import { ArtifactTraversalTerminalFailure } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import { Transform, type Readable } from "node:stream";
@@ -248,7 +248,7 @@ export abstract class PositionalArtifactReader<
     }
     this.assertOpen(signal);
     if (prepared.terminalFailure !== undefined)
-      throw new ArtifactTraversalLimitFailure(prepared.terminalFailure);
+      throw new ArtifactTraversalTerminalFailure(prepared.terminalFailure);
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {

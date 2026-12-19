@@ -111,15 +111,15 @@ const evaluate = (path, platform, resolving = new Set()) => {
   const { node } = path;
   if (!node) return UNKNOWN;
   const visit = (child) => evaluate(child, platform, resolving);
+  if (isExpressionWrapper(path)) return visit(path.get("expression"));
   switch (node.type) {
+    case "TemplateLiteral":
+      return node.expressions.length === 0
+        ? node.quasis[0].value.cooked
+        : UNKNOWN;
     case "StringLiteral":
     case "BooleanLiteral":
       return node.value;
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSNonNullExpression":
-    case "ParenthesizedExpression":
-      return visit(path.get("expression"));
     case "Identifier": {
       const init = constantInitializer(path);
       if (init === undefined || resolving.has(init.node)) return UNKNOWN;

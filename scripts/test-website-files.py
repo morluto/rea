@@ -328,6 +328,34 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 5)
 
+    def test_stylesheet_image_set_string_candidates_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "site.css").write_text(
+                '.plain{background-image:image-set(url("missing-first.png") 1x, "present.png" 2x, "wide,missing.png" 3x)}\n'
+                '.typed{background-image:image-set("present.png" type("image/png") 2x)}\n'
+                '.prefixed{background-image:-webkit-image-set("missing-prefixed.png" 1x)}\n'
+                '.quoted::before{content:"image-set(\\"in-string.png\\" 1x)"}\n'
+                '.comment{background-image:image-set("present.png" 1x /* "commented.png" 2x */)}\n',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: missing-first.png",
+                "site.css: missing local target: wide,missing.png",
+                "site.css: missing local target: missing-prefixed.png",
+            ],
+        )
+        self.assertEqual(references, 6)
+
     def test_stylesheet_errors_survive_a_missing_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -336,6 +364,79 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         self.assertEqual(references, 1)
         self.assertIn("site.css: missing local target: missing.png", errors)
         self.assertTrue(any("index.html is missing" in error for error in errors))
+
+
+class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
+    def test_svg_asset_href_and_xlink_targets_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "assets").mkdir()
+            (site / "assets/present.png").touch()
+            (site / "assets/diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:meta="urn:example:metadata">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<image href="present.png" meta:href="not-a-reference.svg"/>'
+                '<image href="missing.png"/>'
+                '<use href="#local"/>'
+                '<use xlink:href="missing-symbol.svg#icon"/>'
+                '<a href="missing-page.html">Missing page</a>'
+                '<a href="../index.html#missing">Missing fragment</a>'
+                '<a href="https://example.org/remote.svg">Remote</a>'
+                '<image href="data:image/png;base64,AAAA"/>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><a href="#missing">Missing fragment</a></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("assets/diagram.svg:")],
+            [
+                "assets/diagram.svg: missing local target: missing.png",
+                "assets/diagram.svg: missing local target: missing-symbol.svg#icon",
+                "assets/diagram.svg: missing local target: missing-page.html",
+                "assets/diagram.svg: missing HTML fragment: ../index.html#missing",
+            ],
+        )
+        self.assertIn("index.html: missing HTML fragment: #missing", errors)
+        self.assertEqual(references, 7)
+
+    def test_svg_stylesheet_content_reports_missing_local_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<style>/* url("commented.png") */'
+                '.present{background:url("present.png")}'
+                '.missing{background:url("missing.png")}'
+                '@import "missing.css";'
+                '.paint{fill:url("#paint")}</style>'
+                '<style><![CDATA[.cdata{background:url("missing-cdata.png")}]]></style>'
+                '<linearGradient id="paint"/></svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing.png",
+                "diagram.svg: missing local target: missing.css",
+                "diagram.svg: missing local target: missing-cdata.png",
+            ],
+        )
+        self.assertEqual(references, 5)
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):

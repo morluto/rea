@@ -24,9 +24,9 @@ _FRONT_MATTER = re.compile(
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
 
 
-def _css_component_urls(tokens):
+def _css_component_urls(tokens, *, image_set=False):
     for token in tokens:
-        if token.type == "url" and token.value:
+        if (token.type == "url" or (image_set and token.type == "string")) and token.value:
             yield token.value
         elif token.type == "function":
             if token.lower_name == "url":
@@ -34,13 +34,15 @@ def _css_component_urls(tokens):
                 if len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
                     yield arguments[0].value
             else:
-                yield from _css_component_urls(token.arguments)
+                yield from _css_component_urls(
+                    token.arguments, image_set=token.lower_name in ("image-set", "-webkit-image-set")
+                )
         elif token.type in ("{} block", "[] block", "() block"):
             yield from _css_component_urls(token.content)
 
 
 def css_references(source):
-    """Yield decoded CSS url() tokens and string @import destinations."""
+    """Yield decoded CSS URL references in source order."""
     for rule in parse_stylesheet(source, skip_comments=True, skip_whitespace=True):
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
@@ -111,29 +113,39 @@ def srcset_references(tag, value):
         yield reference
 
 
-def refresh_references(tag, attrs):
-    """Yield the URL carried by an HTML meta refresh directive."""
-    if tag != "meta":
-        return
-    attributes = dict(attrs)
-    if (attributes.get("http-equiv") or "").strip().lower() != "refresh":
-        return
-    content = attributes.get("content") or ""
+def refresh_target(tag, attrs):
+    if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
+        return None
+    content = attrs.get("content") or ""
     delay, separator, target = content.partition(";")
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
     if not separator or not re.fullmatch(delay_pattern, delay):
-        return
+        return None
     match = re.match(r"\s*url\s*=\s*", target, re.IGNORECASE)
     if match is None:
-        return
-    value = target[match.end():].lstrip(" \t\n\f\r")
-    if value[:1] in ("'", '"'):
-        end = value.find(value[0], 1)
+        return None
+    start = match.end()
+    while start < len(target) and target[start] in " \t\n\f\r":
+        start += 1
+    if start >= len(target):
+        return None
+    end = len(target)
+    if target[start] in ("'", '"'):
+        end = target.find(target[start], start + 1)
         if end == -1:
-            return
-        value = value[1:end]
-    if value:
-        yield value
+            return None
+        start += 1
+    if start == end:
+        return None
+    offset = len(content) - len(target)
+    return offset + start, offset + end, target[start:end]
+
+
+def refresh_references(tag, attrs):
+    """Yield the URL carried by an HTML meta refresh directive."""
+    target = refresh_target(tag, dict(attrs))
+    if target is not None:
+        yield target[2]
 
 
 class _ReferenceParser(HeadTitleParser):
@@ -186,6 +198,14 @@ def markdown_references(source):
 
 def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
+
+
+def svg_references(root):
+    """Yield URL-bearing href and src attributes from a parsed SVG document."""
+    for element in root.iter():
+        for name, value in element.attrib.items():
+            if name in ("href", "{http://www.w3.org/1999/xlink}href", "src") and value:
+                yield value
 
 
 def html_named_anchors(source):

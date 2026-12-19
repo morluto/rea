@@ -10,6 +10,7 @@ import {
   MANUAL_VERIFIERS,
   AUTOMATIC_VERIFIERS,
   CI_LANES,
+  PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
 } from "./scopes.mjs";
 import {
@@ -50,8 +51,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
-  "scripts/ci/pr-ci-health.d.mts",
-  "scripts/ci/pr-ci-health.mjs",
+  ...PR_CI_HEALTH_INPUTS,
   "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",

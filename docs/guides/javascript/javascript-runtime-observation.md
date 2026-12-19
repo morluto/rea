@@ -200,13 +200,22 @@ from the current session. For the static layer, a retained
 `inspect_analysis_view` summary of `analyze_javascript_application` also
 resolves to its complete parent.
 
-`analyze_javascript_application` is an agent-budget operation: with `detail`
-omitted, complete Evidence is returned inline only when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and a larger graph returns a retained summary. Request `detail: "complete"`
-when the graph must travel inline, or reference the complete parent named by
-the summary's `normalized_result.parent_evidence_id`. To send a retained static
-and runtime pair, replace both example IDs below with the IDs from your session.
+In an MCP session that retains Evidence and offers `inspect_analysis_view`,
+`analyze_javascript_application` with `detail` omitted returns the complete
+graph inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For a larger graph, use the summary's `normalized_result.parent_evidence_id`
+as the static layer's `analysis.evidence_id` below. Request `detail: "complete"`
+to send the graph inline, subject to the MCP transport limit.
+
+If the summary and delivery metadata exceed the budget or the summary cannot
+be retained, MCP returns `resource_constraint`. Use
+`details.reported_limits.agent_budget.evidence_id` when present. It identifies
+the retained complete graph, so you can reconcile it in the same session
+without running static analysis again. To inspect that graph first, pass
+`details.reported_limits.agent_budget.next.arguments` to `inspect_analysis_view`.
+
+Replace both example IDs below with the static and runtime IDs from your session.
 
 ```json
 {

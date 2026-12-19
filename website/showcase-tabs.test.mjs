@@ -72,6 +72,30 @@ await test("showcase arrow keys move visually left and right in each edition", a
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
+      for (const [key, modifier] of [
+        ["ArrowLeft", "altKey"],
+        ["ArrowRight", "metaKey"],
+        ["Home", "ctrlKey"],
+        ["End", "shiftKey"],
+      ]) {
+        const allowed = await start.evaluate(
+          (tab, { key, modifier }) =>
+            tab.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key,
+                [modifier]: true,
+                bubbles: true,
+                cancelable: true,
+              }),
+            ),
+          { key, modifier },
+        );
+        assert.ok(
+          allowed,
+          `${modifier}+${key} remains available to the browser`,
+        );
+        assert.equal(await start.getAttribute("aria-selected"), "true");
+      }
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],
@@ -143,6 +167,57 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
     await hovered.mouse.move(0, 0);
     assert.deepEqual(await progressAnimations(hovered), ["running"]);
   });
+});
+
+await test("showcase rotation pauses while the page is hidden", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  await setMotion(page, "no-preference");
+  assert.deepEqual(await progressAnimations(page), ["running"]);
+  await page.evaluate(() => {
+    window.setHidden = (hidden) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  });
+  const progress = page.locator(".showcase-progress");
+  const observed = await progress.evaluate(async (element) => {
+    const animation = element.getAnimations()[0];
+    await animation.ready;
+    animation.currentTime = 2000;
+    window.setHidden(true);
+    await animation.ready;
+    const pausedAt = animation.currentTime;
+    const stateWhenHidden = animation.playState;
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    const afterFrames = animation.currentTime;
+
+    window.setHidden(false);
+    const resumed = element.getAnimations()[0];
+    return {
+      stateWhenHidden,
+      pausedAt,
+      afterFrames,
+      sameAnimation: resumed === animation,
+      resumedAt: resumed.currentTime,
+      stateWhenShown: resumed.playState,
+    };
+  });
+  assert.equal(observed.stateWhenHidden, "paused");
+  assert.ok(observed.pausedAt >= 2000);
+  assert.equal(observed.afterFrames, observed.pausedAt);
+  assert.equal(observed.sameAnimation, true);
+  assert.ok(observed.resumedAt >= observed.pausedAt);
+  assert.equal(observed.stateWhenShown, "running");
 });
 
 await test("hero video follows reduced motion changes after loading", async (t) => {

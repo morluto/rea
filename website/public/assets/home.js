@@ -185,7 +185,7 @@ function initializeShowcaseTabs() {
 
   const play = () => {
     stop();
-    if (still.matches || stoppedForInteraction) return;
+    if (still.matches || stoppedForInteraction || document.hidden) return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -203,6 +203,8 @@ function initializeShowcaseTabs() {
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
       const target = {
         ArrowRight: current + rightStep,
@@ -216,13 +218,26 @@ function initializeShowcaseTabs() {
       select(target, true);
     });
   });
-  root.addEventListener("pointerenter", () => animation?.pause());
-  root.addEventListener("pointerleave", () => animation?.play());
+  const pause = () => animation?.pause();
+  const resume = () => {
+    if (!document.hidden && !root.matches(":hover")) animation?.play();
+  };
+  const syncVisibility = () => {
+    if (document.hidden) {
+      pause();
+      return;
+    }
+    if (animation === null) play();
+    else resume();
+  };
+  root.addEventListener("pointerenter", pause);
+  root.addEventListener("pointerleave", resume);
   root.addEventListener("focusin", stopForInteraction);
   still.addEventListener("change", () => {
     if (still.matches) stop();
     else play();
   });
+  document.addEventListener("visibilitychange", syncVisibility);
   tablist.hidden = false;
   play();
 }

@@ -2088,6 +2088,37 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "leaves the website"):
                 website_i18n.rewrite_edition_tags(root, page, '<a href="../outside">Bad</a>', {"code": "fr"})
 
+    def test_localized_meta_refresh_targets_shared_assets(self):
+        from website_i18n import rewrite_edition_tags
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            page.parent.mkdir(parents=True)
+            (site / "downloads").mkdir()
+            (site / "downloads/guide.pdf").touch()
+            source = (
+                '<meta http-equiv="refresh" content="5; URL=../downloads/guide.pdf">'
+                '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
+                '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
+                '<meta http-equiv="refresh" content="5">'
+                '<meta name="description" content="5; URL=../downloads/guide.pdf">'
+                '<meta property="og:description" content="5; URL=../downloads/guide.pdf">'
+            )
+            metadata = WEBSITE.PageMetadata()
+            metadata.feed('<meta name="description" content="Localized description">')
+            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"}, metadata=metadata)
+        self.assertEqual(
+            output,
+            '<meta http-equiv="refresh" content="5; URL=../../downloads/guide.pdf">'
+            '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
+            '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
+            '<meta http-equiv="refresh" content="5">'
+            '<meta name="description" content="5; URL=../downloads/guide.pdf">'
+            '<meta property="og:description" content="Localized description">',
+        )
+
     def test_attribute_catalog_is_reproducible_across_hash_seeds(self):
         import os
 
@@ -2888,6 +2919,49 @@ class WebsiteTranslationChecks(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
+
+    def test_omitted_list_item_end_tags_keep_each_item_translatable(self):
+        source = (
+            "<main><ul><li>First<li>Second</ul>"
+            "<ul><li>Parent<ul><li>Child</ul><li>Next</ul>"
+            "<ol><li>Read <em>this</em><li>Next</ol></main>"
+        )
+        units = [
+            "First", "Second", "Parent", "Child", "Next",
+            "Read {ph0}this{ph1}", "Next",
+        ]
+        translations = {
+            "First": "Premier", "Second": "Deuxième", "Parent": "Parent",
+            "Child": "Enfant", "Next": "Suivant",
+            "Read {ph0}this{ph1}": "Lire {ph0}ceci{ph1}",
+        }
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")], units,
+        )
+        messages = {("page:guide", text): translations[text] for text in dict.fromkeys(units)}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><ul><li>Premier<li>Deuxième</ul>"
+            "<ul><li>Parent<ul><li>Enfant</ul><li>Suivant</ul>"
+            "<ol><li>Lire <em>ceci</em><li>Suivant</ol></main>",
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<ul><li><em>One<li>Two</ul>")
+
+    def test_omitted_paragraphs_close_with_implicit_list_items(self):
+        source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")],
+            ["First paragraph", "Second paragraph"],
+        )
+        messages = {
+            ("page:guide", "First paragraph"): "Premier paragraphe",
+            ("page:guide", "Second paragraph"): "Deuxième paragraphe",
+        }
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<ul><li><p>Premier paragraphe<li><p>Deuxième paragraphe</ul>",
+        )
 
     def test_foreign_self_closing_tags_keep_their_own_scope(self):
         source = "<main><p>Hello</p><svg><path/><title/></svg></main>"

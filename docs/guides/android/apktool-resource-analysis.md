@@ -121,12 +121,16 @@ and response transport capacity still apply.
 
 A decode carries the full manifest text and every returned string, so it grows
 with the app. On VLC 3.7.2 the default MCP result was 180,996 bytes: 1,531
-strings and 69,295 code units of manifest text. An MCP call that omits `detail`
-returns the decode inline when its Evidence fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Otherwise the decode is retained, and the call returns a summary with metadata,
-locales, the decoded file count, each selected table's counts and page, and the
-manifest length. `detail: "complete"` returns everything inline.
+strings and 69,295 code units of manifest text. `decode_android_resources` is
+an [agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+An MCP call that omits `detail` returns the decode inline when its Evidence fits
+the agent result budget. Otherwise the decode is retained, and the call returns
+a summary with metadata, locales, the decoded file count, each selected table's
+counts and page, and the manifest length. If that summary exceeds the budget or
+cannot be retained, MCP returns `resource_constraint`; follow
+`details.reported_limits.agent_budget.next` to page the retained decode.
+Sessions without retention return complete Evidence within the transport limit.
+`detail: "complete"` returns everything inline within that limit.
 
 With `detail: "summary"`, `view` returns one page instead of the summary, and
 `inspect_analysis_view` reads later pages of the retained decode:
