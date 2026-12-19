@@ -1,4 +1,5 @@
 import {
+  callReceiverEnd,
   isMemberAccess,
   opensCallArguments,
   tokenize,
@@ -61,8 +62,9 @@ export const completedAbortReclassificationCount = (content) => {
       const open = pairs.get(end);
       if (open === undefined || open > end)
         return tokens[end]?.kind === "id" ? end : undefined;
-      if (!opensCallArguments(tokens, open)) return open;
-      end = open - (isMemberAccess(tokens[open - 1]) ? 2 : 1);
+      const receiver = callReceiverEnd(tokens, open);
+      if (receiver === undefined) return open;
+      end = receiver;
     }
   };
 

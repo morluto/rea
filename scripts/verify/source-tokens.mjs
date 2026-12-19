@@ -152,12 +152,16 @@ const commentEnd = (source, at) => {
   return end === -1 ? source.length : end + 2;
 };
 
-export const opensCallArguments = (tokens, open) => {
-  const previous = tokens[open - 1];
-  if (previous?.kind === "punct" && previous.text === "?.") return true;
+export const callReceiverEnd = (tokens, open) => {
   const end = beforeTypeArguments(tokens, open - 1);
-  return end !== undefined && !regexAllowedAfter(tokens[end]);
+  if (end === undefined) return undefined;
+  const previous = tokens[end];
+  if (previous?.kind === "punct" && previous.text === "?.") return end - 1;
+  return regexAllowedAfter(previous) ? undefined : end;
 };
+
+export const opensCallArguments = (tokens, open) =>
+  callReceiverEnd(tokens, open) !== undefined;
 
 export const isMemberAccess = (token) =>
   token?.kind === "punct" && (token.text === "." || token.text === "?.");
