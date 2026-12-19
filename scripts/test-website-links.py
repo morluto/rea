@@ -169,10 +169,14 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "present.html").touch()
+            (site / "release notes.html").touch()
+            (site / "missing").touch()
             (site / "index.html").write_text(
                 '<meta http-equiv="refresh" content="0; url=present.html">'
                 '<meta http-equiv="Refresh" content="0; URL=\'missing-quoted.html\'">'
                 '<meta http-equiv="refresh" content="0;url=missing.html">'
+                '<meta http-equiv="refresh" content="0; url=release notes.html">'
+                '<meta http-equiv="refresh" content="0; url=missing notes.html">'
                 '<meta http-equiv="refresh" content="5">'
                 '<template><meta http-equiv="refresh" content="0; url=inert.html"></template>',
                 encoding="utf-8",
@@ -184,6 +188,7 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
         self.assertEqual(errors, [
             "index.html: missing local target: missing-quoted.html",
             "index.html: missing local target: missing.html",
+            "index.html: missing local target: missing notes.html",
         ])
 
     def test_meta_refresh_in_markdown_is_a_repository_reference(self):

@@ -102,8 +102,6 @@ def refresh_references(tag, attrs):
         if end == -1:
             return
         value = value[1:end]
-    else:
-        value = value.split(maxsplit=1)[0] if value else ""
     if value:
         yield value
 
