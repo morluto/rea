@@ -234,6 +234,8 @@
 
 - Copy a guide section as Markdown with its source link. [#19628](https://github.com/morluto/rea/pull/19628). Thanks @mvanhorn.
 
+- Keep section copy feedback tied to the latest clipboard attempt. [#21495](https://github.com/morluto/rea/pull/21495). Thanks @2SinceJuly.
+
 - Report Ghidra parameter-list provenance and variadic prototypes, preserving fixed-parameter storage and unknown recovered prefixes. [#14931](https://github.com/morluto/rea/pull/14931). Thanks @RishTheFish21 and @kaoru0822-kitauji.
 
 - Report static CarPlay scene declarations from Apple property lists and CarPlay capability declarations from inspected signature entitlements. [#19381](https://github.com/morluto/rea/pull/19381). Thanks @laichm1219-design.
