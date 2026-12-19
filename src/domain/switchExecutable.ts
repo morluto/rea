@@ -81,11 +81,20 @@ const ascii = (bytes: Buffer, offset: number, magic: string): boolean =>
   bytes.length >= offset + magic.length &&
   bytes.toString("latin1", offset, offset + magic.length) === magic;
 
+const magicOrCutBeforeLastByte = (
+  bytes: Buffer,
+  offset: number,
+  magic: string,
+): boolean =>
+  ascii(bytes, offset, magic) ||
+  (bytes.length === offset + magic.length - 1 &&
+    ascii(bytes, offset, magic.slice(0, -1)));
+
 export const hasNsoMagic = (prefix: Buffer): boolean =>
-  ascii(prefix, 0, "NSO0");
+  magicOrCutBeforeLastByte(prefix, 0, "NSO0");
 
 export const hasNroMagic = (prefix: Buffer): boolean =>
-  ascii(prefix, NRO_MAGIC_OFFSET, "NRO0");
+  magicOrCutBeforeLastByte(prefix, NRO_MAGIC_OFFSET, "NRO0");
 
 const readSwitchHeader = (
   bytes: Buffer,
