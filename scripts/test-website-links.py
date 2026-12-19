@@ -282,6 +282,24 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
 
+    def test_github_raw_routes_share_contents_checks(self):
+        sha = "a" * 40
+        for base in ("https://github.com/example/project/raw", "https://raw.githubusercontent.com/example/project"):
+            with self.subTest(base=base):
+                url = f"{base}/{sha}/sample%20file.txt"
+                for response, status in (
+                    ({"type": "file"}, "ok"),
+                    ([], "broken"),
+                    ({"type": "file", "submodule_git_url": "https://github.com/example/library"}, "broken"),
+                ):
+                    with patch.object(AUDIT, "github_api", return_value=response) as lookup:
+                        self.assertEqual(AUDIT.probe_url(url)["status"], status)
+                        lookup.assert_called_once_with(f"repos/example/project/contents/sample%20file.txt?ref={sha}")
+                with patch.object(AUDIT, "github_api") as lookup:
+                    self.assertEqual(AUDIT.probe_url(f"{base}/{sha}")["status"], "broken")
+                    self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
+                    lookup.assert_not_called()
+
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"
