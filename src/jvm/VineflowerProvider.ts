@@ -72,6 +72,17 @@ import {
 import { VINEFLOWER_PROVIDER_IDENTITY } from "./VineflowerProviderIdentity.js";
 import { recordJvmSourceExport } from "./VineflowerEvidence.js";
 
+const JAVA_VIEW_OPTIONS = [
+  "--include-runtime=current",
+  "--include-classpath=0",
+  "--kt-enable=0",
+  "--remove-synthetic=0",
+  "--decompile-inner=0",
+  "--skip-extra-files=1",
+  "--bytecode-source-mapping=1",
+  "--log-level=warn",
+] as const;
+
 type Resources = {
   operation: JvmOperation;
   scope: ArtifactResourceScope;
@@ -324,11 +335,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
     }
     const arguments_ = [
       archiveOutput ? "--file" : "--folder",
-      "--remove-synthetic=0",
-      "--decompile-inner=0",
-      "--skip-extra-files=1",
-      "--bytecode-source-mapping=1",
-      "--log-level=warn",
+      ...JAVA_VIEW_OPTIONS,
       ...(input.class_prefix === undefined
         ? []
         : [`--only=${input.class_prefix}`]),
@@ -369,6 +376,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         dependencies: dependencies.map((dependency) => dependency.original),
         classPrefix: input.class_prefix ?? null,
         format: archiveOutput ? "zip" : "file",
+        hasDexEntries: target.hasDexEntries,
         run,
         sources,
       },

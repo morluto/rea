@@ -9,7 +9,7 @@ import { writeJvmManifest } from "./VineflowerFiles.js";
 import { VINEFLOWER_PROVIDER_IDENTITY } from "./VineflowerProviderIdentity.js";
 
 const LIMITATIONS = [
-  "Java source is derived from JVM bytecode; original source text, names, comments, and build configuration are not recovered.",
+  "The Java view is inferred from JVM bytecode. Original source text, names, comments and build configuration may be missing.",
   "The source inventory covers emitted .java files only. Exit status and file count do not establish complete class or method reconstruction; review diagnostics and source-level decompiler failure comments.",
   "Generated sources were not compiled or executed. Runtime equivalence is unknown; no target bytecode is executed by REA.",
   "Dependency resolution uses the explicitly selected classpath and the local decompiler runtime. Missing dependencies can limit reconstruction.",
@@ -20,6 +20,7 @@ type SourceExport = Pick<
   "client" | "target" | "dependencies" | "sources"
 > & {
   readonly classPrefix: string | null;
+  readonly hasDexEntries: boolean;
   readonly format: "file" | "zip";
   readonly run: ProviderProcessSnapshot;
 };
@@ -32,6 +33,7 @@ export const recordJvmSourceExport = async (
     dependencies,
     sources,
     classPrefix,
+    hasDexEntries,
     format,
     run,
   }: SourceExport,
@@ -50,10 +52,16 @@ export const recordJvmSourceExport = async (
       truncated: run.diagnosticTruncated === true,
     },
     source_inventory_complete: true,
+    source_confidence: "inferred" as const,
     compilation_status: "not_attempted" as const,
     runtime_equivalence: "unknown" as const,
     limitations: [
       ...LIMITATIONS,
+      ...(hasDexEntries
+        ? [
+            "The archive also lists .dex entries. This export covers JVM classes only. Use the Android tools with JADX for DEX.",
+          ]
+        : []),
       ...(sources.length === 0
         ? ["Vineflower emitted no Java source files for this selection."]
         : []),

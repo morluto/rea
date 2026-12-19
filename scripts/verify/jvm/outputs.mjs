@@ -16,6 +16,7 @@ export async function verifyOutput(result, scenario, output) {
     assert.equal(dependency.sha256, await digest(dependency.path));
     assert.equal(dependency.bytes, (await readFile(dependency.path)).length);
   }
+  assert.equal(result.source_confidence, "inferred");
   assert.equal(result.compilation_status, "not_attempted");
   assert.equal(result.runtime_equivalence, "unknown");
   assert.equal(result.source_inventory_complete, true);
@@ -109,6 +110,7 @@ export function semanticResult(result) {
       bytes,
     })),
     source_inventory_complete: result.source_inventory_complete,
+    source_confidence: result.source_confidence,
     compilation_status: result.compilation_status,
     runtime_equivalence: result.runtime_equivalence,
     limitations: result.limitations,

@@ -75,6 +75,7 @@ export const jvmResultSchemas = {
       .describe(
         "All emitted Java source files were inventoried; not a claim that all input classes or methods were decompiled",
       ),
+    source_confidence: z.literal("inferred"),
     compilation_status: z.literal("not_attempted"),
     runtime_equivalence: z.literal("unknown"),
     limitations: z.array(z.string()),

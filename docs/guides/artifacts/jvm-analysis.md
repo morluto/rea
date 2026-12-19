@@ -12,6 +12,13 @@ For example, `META-INF/versions/17/example/Worker.class` can differ from
 An archive prefix can also select nested classes and other names with
 the same prefix. For DEX, use the [Android workflow](../android/android-analysis.md).
 
+The export requests Java syntax even for Kotlin classes. Vineflower can
+render the same bytecode as Kotlin by default. Compare overloads, bridge
+methods and generated members against the original class. A mixed archive
+can also contain `.dex` entries. The manifest flags those entries as outside
+the Java view. An archive with `.dex` entries and no direct `.class` entry
+requires a different selection or the Android workflow.
+
 ## Configure the launcher
 
 | Selection           | Value                                                                                                                                                 |
@@ -70,16 +77,17 @@ Equivalent MCP input:
 
 ## Evidence and durable outputs
 
-| Field                       | Meaning                                                                          |
-| --------------------------- | -------------------------------------------------------------------------------- |
-| `client`                    | Executable, `environment` or `path` selection, and engine version                |
-| `target`, `dependencies`    | Caller-selected paths, byte counts, and SHA-256 digests                          |
-| `sources`                   | Absolute and relative paths, byte count and SHA-256 for each emitted Java file   |
-| `manifest`                  | Durable JSON manifest path, byte count, and SHA-256                              |
-| `diagnostics`               | Provider stdout/stderr, exit code, and truncation status                         |
-| `source_inventory_complete` | Completeness of the emitted-source inventory, not input-class or method coverage |
-| `compilation_status`        | `not_attempted`                                                                  |
-| `runtime_equivalence`       | `unknown`                                                                        |
+| Field                       | Meaning                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------- |
+| `client`                    | Executable, `environment` or `path` selection, and engine version                     |
+| `target`, `dependencies`    | Caller-selected paths, byte counts, and SHA-256 digests                               |
+| `sources`                   | Absolute and relative paths, byte count and SHA-256 for each emitted Java file        |
+| `manifest`                  | Durable JSON manifest path, byte count, and SHA-256                                   |
+| `diagnostics`               | Provider stdout/stderr, exit code, and truncation status                              |
+| `source_inventory_complete` | Completeness of the emitted-source inventory, not input-class or method coverage      |
+| `source_confidence`         | `inferred` for the Java view. The export Evidence records the derived file inventory. |
+| `compilation_status`        | `not_attempted`                                                                       |
+| `runtime_equivalence`       | `unknown`                                                                             |
 
 - Java files live under `OUTPUT_DIRECTORY/sources/`; `OUTPUT_DIRECTORY/manifest.json` contains the decompilation facts except its own digest descriptor. Both remain after the command or MCP session ends.
 - MCP retains the complete Evidence in the session bundle; use `get_evidence_bundle` or `export_evidence_bundle` to preserve it separately.

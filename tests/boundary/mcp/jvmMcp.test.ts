@@ -61,6 +61,7 @@ const fixtureExecution = (request: JvmRequest) => {
             truncated: false,
           },
           source_inventory_complete: true,
+          source_confidence: "inferred",
           compilation_status: "not_attempted",
           runtime_equivalence: "unknown",
           limitations: [
@@ -179,6 +180,7 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
       });
       expect(evidence.normalized_result).toMatchObject({
         source_inventory_complete: true,
+        source_confidence: "inferred",
         compilation_status: "not_attempted",
         runtime_equivalence: "unknown",
         class_prefix: input.class_prefix,

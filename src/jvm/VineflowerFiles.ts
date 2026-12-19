@@ -92,6 +92,7 @@ export class JvmMetadataBudget {
 
 type FileIdentity = JvmDecompilationResult["target"];
 export type JvmSnapshot = {
+  readonly hasDexEntries: boolean;
   readonly original: FileIdentity;
   readonly originalState: Stats;
   readonly snapshot: FileIdentity;
@@ -169,26 +170,31 @@ export const fingerprintJvmFile = async (
 const validateArchive = async (
   scope: ArtifactResourceScope,
   path: string,
+  originalPath: string,
   signal?: AbortSignal,
-): Promise<void> => {
+): Promise<boolean> => {
   const reader = new ZipArtifactReader(path, "zip", JVM_METADATA_BYTES);
-  await useResource(
+  return useResource(
     scope,
     { kind: "reader", resource: path, reader },
     async () => {
       const paths = new ArtifactPathRegistry();
       const budget = new JvmMetadataBudget();
+      let hasClassEntries = false;
+      let hasDexEntries = false;
       for await (const entry of reader.entries(signal)) {
         budget.add(entry.path);
         paths.add(normalizeArtifactPath(entry.path), entry.kind);
         if (entry.kind === "symlink" || entry.encrypted)
           throw unsupportedTarget(
             OPERATION,
-            path,
+            originalPath,
             "zip",
             `JVM archive contains an unsupported symlink or encrypted entry: ${entry.path}`,
           );
         if (entry.kind === "file") {
+          hasClassEntries ||= entry.path.endsWith(".class");
+          hasDexEntries ||= entry.path.endsWith(".dex");
           const digest = await digestReadableToCompletion(
             await reader.open(entry, signal),
             signal,
@@ -202,6 +208,14 @@ const validateArchive = async (
             );
         }
       }
+      if (hasDexEntries && !hasClassEntries)
+        throw unsupportedTarget(
+          OPERATION,
+          originalPath,
+          "zip",
+          "The archive lists .dex entries and no direct .class entries. Use the Android tools with JADX for DEX, or select a nested JAR first.",
+        );
+      return hasDexEntries;
     },
   );
 };
@@ -287,9 +301,11 @@ export const snapshotJvmFile = async (
   });
   const snapshotPath = join(tree.outputRoot, relativePath);
   await chmod(snapshotPath, 0o400);
-  if (extension !== ".class")
-    await validateArchive(scope, snapshotPath, signal);
+  const hasDexEntries =
+    extension !== ".class" &&
+    (await validateArchive(scope, snapshotPath, path, signal));
   return {
+    hasDexEntries,
     original: { path, sha256: original.sha256, bytes: original.bytes },
     originalState: original.state,
     snapshot: {

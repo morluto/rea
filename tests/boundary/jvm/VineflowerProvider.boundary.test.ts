@@ -145,7 +145,7 @@ it("preserves case-distinct archive entries until destination admission", async 
 
 it("publishes verified sources and provenance from a copied input", async () => {
   const f = await fixture(
-    `const target = process.argv.at(-2); const output = process.argv.at(-1); if (!target.endsWith('.class') || fs.readFileSync(target).readUInt32BE(0) !== 0xcafebabe) process.exit(3); fs.writeFileSync(path.join(output, 'Probe.java'), 'class Probe {}\\n');`,
+    `const target = process.argv.at(-2); const output = process.argv.at(-1); if (!process.argv.includes('--kt-enable=0') || !process.argv.includes('--include-classpath=0') || !target.endsWith('.class') || fs.readFileSync(target).readUInt32BE(0) !== 0xcafebabe) process.exit(3); fs.writeFileSync(path.join(output, 'Probe.java'), 'class Probe {}\\n');`,
   );
   const before = await readFile(f.path);
   try {
@@ -433,6 +433,40 @@ it.each([
     }
   },
 );
+
+it("routes DEX-only archives to Android and limits mixed-archive claims to JVM classes", async () => {
+  const f = await fixture(
+    "await writeArchive({'p/App.java': 'package p; class App {}'});",
+  );
+  const archive = join(f.root, "server.jar");
+  try {
+    await writeOrderedZip(archive, ["classes.dex", "classes2.dex"]);
+    expect(await f.provider.execute(request(archive, f.output))).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        path: archive,
+        failure: {
+          kind: "unsupported",
+          detail: expect.stringContaining("JADX"),
+        },
+      },
+    });
+    await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+    await writeOrderedZip(archive, ["classes.dex", "p/App.class"]);
+    const result = await f.provider.execute(request(archive, f.output));
+    if (!result.ok) throw result.error;
+    const value = jvmResultSchemas.decompile_jvm_artifact.parse(
+      result.value.result,
+    );
+    expect(value.sources.map((source) => source.relative_path)).toEqual([
+      "sources/p/App.java",
+    ]);
+    expect(value.limitations).toContainEqual(expect.stringContaining("JADX"));
+  } finally {
+    await f.provider.close();
+  }
+});
 
 it("preserves archive entry paths and the selected prefix", async () => {
   const f = await fixture(
