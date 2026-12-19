@@ -204,7 +204,9 @@ function initializeShowcaseTabs() {
   };
 
   const stop = () => {
-    animation?.cancel();
+    if (animation === null) return;
+    animation.onfinish = null;
+    animation.cancel();
     animation = null;
   };
 
