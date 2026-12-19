@@ -225,12 +225,28 @@ it("preserves the changed-file lint selection when passed --help", async () => {
   expect(ci.stdout.trim()).toBe("Typed lint: 0 changed files to check.");
 });
 
-it("leaves duplicate-check help with jscpd", async () => {
-  const root = await fixture();
-  const result = invoke(root, "duplicates", "--help");
-  expect(result.error).toBeUndefined();
-  expect(result.stdout).toMatch(/Usage: jscpd(?:\.exe)?\b/u);
-});
+it.each(["--help", "-h", "--version", "-V"])(
+  "leaves duplicate-check %s with jscpd without failing on a missing report",
+  async (flag) => {
+    const root = await fixture();
+    const native = spawnSync(
+      process.execPath,
+      [join(repository, "node_modules/jscpd/run-jscpd.js"), flag],
+      { cwd: root, encoding: "utf8", timeout: 15_000 },
+    );
+    expect(native.error).toBeUndefined();
+    const result = invoke(root, "duplicates", flag);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(native.status);
+    expect(result.stdout).toBe(native.stdout);
+    expect(result.stderr).toBe(native.stderr);
+    await expect(
+      access(join(root, ".cache/static-checks")),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 it("summarizes warnings without losing their complete diagnostic records", async () => {
   const root = await fixture();
