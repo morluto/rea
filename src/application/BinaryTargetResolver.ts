@@ -106,7 +106,6 @@ import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../domain/firmware/espFlashLocation.js";
-import { espPartitionTableTruncationAt } from "../domain/firmware/espPartitionTable.js";
 import { espFlashSelectionError } from "../domain/firmware/espFlashSelection.js";
 import { zipDeclaresAndroidPackage } from "../domain/zip/androidPackageDirectory.js";
 import {
@@ -433,7 +432,7 @@ const readOpenedBinaryTarget = async (
       selection,
       { explicit: true, ...(signal === undefined ? {} : { signal }) },
     );
-    if (!located.ok)
+    if (!located.ok && typeof located.error === "string")
       return err(
         new BinaryTargetError(
           path,
@@ -901,10 +900,7 @@ const detectArtifactFormat = async (
         {},
         { explicit: false, ...(signal === undefined ? {} : { signal }) },
       );
-      espFlashLayout =
-        located.ok ||
-        (await espPartitionTableTruncationAt(initial.size, readCachedRange)) !==
-          undefined;
+      espFlashLayout = located.ok || typeof located.error !== "string";
     }
     recognition = recognizeArtifactFormat(
       recognitionInput(),

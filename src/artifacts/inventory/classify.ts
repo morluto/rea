@@ -11,7 +11,6 @@ import {
   abortIfNeeded,
   assertArtifactSelectedSource,
   artifactFormatFailure,
-  truncatedArtifact,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -26,7 +25,6 @@ import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../../domain/firmware/espFlashLocation.js";
-import { espPartitionTableTruncationAt } from "../../domain/firmware/espPartitionTable.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
 import { isTruncatedQualcommMbnSelection } from "../../domain/artifactFormatRecognition.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
@@ -452,30 +450,15 @@ const classifyRootFormat = async (
       explicit,
       ...(signal === undefined ? {} : { signal }),
     });
-  const truncatedFlashTable = async (selection: EspFlashSelection) => {
-    const shortfall = await espPartitionTableTruncationAt(
-      archiveBytes,
-      read,
-      selection,
-    );
-    return shortfall === undefined
-      ? undefined
-      : truncatedArtifact(
-          "esp-flash-image",
-          `ESP flash partition table entry at file offset ${String(shortfall.offset)} is truncated`,
-          { ...shortfall, field: "partition_table" },
-        );
-  };
   if (espFlashSelection !== undefined) {
     const selected = await locateFlash(espFlashSelection, true);
     if (!selected.ok)
-      throw (
-        (await truncatedFlashTable(espFlashSelection)) ??
-        new ArtifactReaderFailure(
-          "unavailable",
-          `ESP flash image layout is not recognized: ${selected.error}`,
-        )
-      );
+      throw typeof selected.error === "string"
+        ? new ArtifactReaderFailure(
+            "unavailable",
+            `ESP flash image layout is not recognized: ${selected.error}`,
+          )
+        : artifactFormatFailure(selected.error.failure);
     return {
       admission: { kind: "esp-flash-image", source, location: selected.value },
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
@@ -543,8 +526,8 @@ const classifyRootFormat = async (
       admission: { kind: "esp-flash-image", source, location: flash.value },
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
-  const truncated = await truncatedFlashTable({});
-  if (truncated !== undefined) throw truncated;
+  if (typeof flash.error !== "string")
+    throw artifactFormatFailure(flash.error.failure);
   const headerEvidence = await readRootHeaderEvidence(
     handle,
     evidence,
