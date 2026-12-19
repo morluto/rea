@@ -112,7 +112,8 @@ const processImport = (path) => {
     binding.path.node.importKind === "type"
   )
     return undefined;
-  return binding.path.node.imported.name;
+  const imported = binding.path.node.imported;
+  return imported.type === "Identifier" ? imported.name : imported.value;
 };
 
 const processMemberName = (node) =>

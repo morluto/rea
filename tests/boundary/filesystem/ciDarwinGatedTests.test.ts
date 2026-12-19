@@ -41,6 +41,7 @@ const FIXTURES = {
   "portableEmptySpread.test.ts": `it.each(process.platform === "linux" ? [] : [...[]])("%s", () => {});`,
   "darwinNestedSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const cases = process.platform === "win32" ? [] : ["portable", ...extra]; it.each(cases)("%s", () => {});`,
   "darwinImported.test.ts": `import { platform as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "darwinQuotedImport.test.ts": `import { "platform" as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
   "foreignPlatform.test.ts": `import { platform } from "./other"; it.runIf(platform === "darwin")("other", () => {});`,
   "shadowedPlatform.test.ts": `import { platform } from "node:process"; function register(platform: string) { it.runIf(platform === "darwin")("other", () => {}); }`,
   "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
@@ -78,6 +79,7 @@ const GATED = [
   "darwinNamed.test.ts",
   "darwinNestedSpread.test.ts",
   "darwinPopulatedAlias.test.ts",
+  "darwinQuotedImport.test.ts",
   "darwinReversed.test.ts",
   "darwinRun.test.ts",
   "darwinSharedArray.test.ts",
@@ -303,6 +305,11 @@ it("recognizes Windows x64 gates using named process imports", () => {
   expect(
     isWindowsX64GatedTestSource(
       'import { platform, arch as cpu } from "process"; it.runIf(platform === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { "platform" as host, "arch" as cpu } from "node:process"; it.runIf(host === "win32" && cpu === "x64")("win",()=>{});',
     ),
   ).toBe(true);
   expect(
