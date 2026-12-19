@@ -239,7 +239,7 @@ it("reads Size bytes past a legacy 64-byte PE32 directory", async () => {
   expect(report.load_config?.guard_flags?.raw).toBe(0x500);
 });
 
-it("checks the declared extent and reads at most 512 field bytes", async () => {
+it("checks the declared extent and rereads at most 512 bytes from its start", async () => {
   const bytes = peLoadConfigImage({
     bits: 64,
     tls: false,
@@ -247,10 +247,10 @@ it("checks the declared extent and reads at most 512 field bytes", async () => {
     loadConfigDirectorySize: 600,
   });
   const source = bufferByteSource(bytes);
-  const readLengths: number[] = [];
+  const reads: [offset: number, length: number][] = [];
   const report = await parsePeLoadConfigFromReader(
     async (offset, length) => {
-      readLengths.push(length);
+      reads.push([offset, length]);
       return source.readRange(offset, length);
     },
     readPeImage(bytes),
@@ -262,7 +262,10 @@ it("checks the declared extent and reads at most 512 field bytes", async () => {
     offset: report.load_config?.directory.file_offset,
     bytes: 600,
   });
-  expect(readLengths).toEqual([4, 512]);
+  expect(reads).toEqual([
+    [0x640, 4],
+    [0x640, 512],
+  ]);
 });
 
 it("preserves pointer precision and unknown flag bits", async () => {
