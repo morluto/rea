@@ -567,6 +567,11 @@ def document_attribute_units(document, path):
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
+        if node.namespace == "html" and node.tag == "input":
+            kind = (node.attrs.get("type") or "").lower()
+            # Named submit buttons send their value with the form.
+            if kind in ("button", "reset") or (kind == "submit" and not node.attrs.get("name")):
+                names.add("value")
         if node.namespace == "html" and node.tag in ("option", "optgroup", "track"):
             names.add("label")
         if node.tag == "meta":
