@@ -79,6 +79,39 @@ it("ignores declarations and predicates inside quoted source, comments, and rege
   });
 });
 
+it("counts a block-bodied anonymous function expression as a helper", () => {
+  const source = `const isObject = function (input) {
+  return typeof input === "object" && input !== null && !Array.isArray(input);
+};`;
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 1,
+    inline: 0,
+  });
+});
+
+it("counts named and anonymous function expression helpers together", () => {
+  const source = `const first = function isObject(value) { return ${canonicalCheck}; };
+const second = function (value) { return ${canonicalCheck}; };`;
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 2,
+    inline: 0,
+  });
+});
+
+it("keeps a return after a property call named function in the inline count", () => {
+  const source = `function inspect(value) {
+  callbacks.function(value)
+  { return ${canonicalCheck}; }
+}`;
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 0,
+    inline: 1,
+  });
+});
+
 it("counts standalone checks separately from actual helpers", () => {
   const propertyCheck = canonicalCheck.replaceAll("value", "input.value");
   const source = `const isRecord = value => ${canonicalCheck};
