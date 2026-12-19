@@ -67,9 +67,20 @@ inline Evidence. Page retained inventory with `inspect_analysis_view` kind
 `inventory`, selecting exact paths or IDs, path globs, fields and size order;
 page the written-file list with kind `artifact-extraction`.
 
+## Incomplete members and reader limits
+
 A malformed or truncated member leaves earlier observations available with
 unknown coverage. Blank or malformed permissions remain unknown, including
 whether a member is executable.
+
+A short member header fails inspection even when earlier members were
+readable. Check `details.partial_observation.normalized_result.occurrences`
+for those members. For example, if a complete member ends at byte offset 70
+and only six bytes of the next header remain, `details` reports
+`failure_kind: "truncated"`, `field: "header"`, `offset: 70`,
+`available_bytes: 6` and `required_bytes: 60`. These byte counts describe
+that header alone. Obtain the complete archive before retrying. Raising
+`header_count` cannot supply the missing bytes.
 
 Reader admission uses `artifact_limits.ar`: `header_count` (100,000 by default,
 including symbol and name-table headers), `name_bytes` (4 KiB per extended name),
