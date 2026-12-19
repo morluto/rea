@@ -85,6 +85,29 @@ it.each([8, 32])(
   },
 );
 
+it.each([1, 3])(
+  "reports an MFT stream cut to %i magic bytes as truncated",
+  async (availableBytes) => {
+    const bytes = Buffer.from("FILE", "latin1").subarray(0, availableBytes);
+    const reader = new NtfsMftArtifactReader(await writeMft("$MFT", bytes));
+    try {
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        message: `$MFT stream is truncated: file is ${availableBytes} bytes, shorter than one 42-byte record header`,
+        parseFailure: {
+          kind: "truncated",
+          format: "ntfs-mft",
+          extent: { availableBytes, requiredBytes: 42 },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("reports a $MFT stream's record headers as the root occurrence", async () => {
   const inventory = await scanCanonicalArtifactInventory(
     await writeMft(
