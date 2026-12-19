@@ -230,6 +230,8 @@
 
 ### Fixes
 
+- Preserve the CLI update refusal and its recovery instructions when CSV or TSV is requested. [#21409](https://github.com/morluto/rea/pull/21409). Thanks @Jackzigen.
+
 - Skip portable test report processing after CI setup fails and keep reports from tests that ran.
 
 - Require Windows CI for Windows-only tests registered inside ordinary suites and parameterized suites with a proven Windows case. [#21169](https://github.com/morluto/rea/pull/21169), [#21192](https://github.com/morluto/rea/pull/21192). Thanks @XiaoBinGan.

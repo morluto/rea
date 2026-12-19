@@ -281,16 +281,14 @@ const updateRefusalAnswer = (
       declaredSensitiveValues(global.command),
     ),
   };
-  // csv/tsv delimit row arrays; a refusal is a single document and would fail
-  // delimited formatting, replacing UPDATE_FAILED with a table-input error —
-  // every sibling refusal path degrades these formats to json.
-  const format =
-    controls.format === "csv" || controls.format === "tsv"
-      ? "json"
-      : controls.format;
   return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
-    : documentAnswer(failure, format, false, 1);
+    : documentAnswer(
+        failure,
+        cliFailurePresentation(controls, false).format,
+        false,
+        1,
+      );
 };
 
 const retiredMcpAnswer = (
