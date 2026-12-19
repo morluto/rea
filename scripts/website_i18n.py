@@ -681,9 +681,10 @@ def source_catalog(root):
     return catalog
 
 
-def extract_catalogs(root, check=False, *, inspect_catalog=None):
+def extract_catalogs(root, check=False, *, inspect_catalog=None, inventory=None):
     """Refresh standard catalogs, preserving translations/comments and archiving removed text."""
-    inventory = languages(root)
+    if inventory is None:
+        inventory = languages(root)
     template = source_catalog(root)
     directory = root / "website/locales"
     target = directory / "messages.pot"
@@ -1068,8 +1069,14 @@ def build_translations(root, destination, finalize=None):
     site = root / "website/public"
     if destination.resolve() != (root / "website/_site").resolve():
         raise ValueError("Generated output must be website/_site")
-    template = extract_catalogs(root, check=True)
     inventory = languages(root)
+    catalogs = {}
+
+    def collect_messages(language, template, catalog):
+        messages, _ = checked_catalog(root, language, template, catalog=catalog)
+        catalogs[language["code"]] = messages
+
+    template = extract_catalogs(root, check=True, inspect_catalog=collect_messages, inventory=inventory)
     pages = reading_pages(site)
     editions = inventory[1:]
     figure_paths = sorted((site / "assets/figures").glob("*.svg")) if editions else []
@@ -1080,7 +1087,6 @@ def build_translations(root, destination, finalize=None):
         for route in routes:
             if (site / route).exists():
                 raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
-    catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in editions}
     units = list(runtime_units(root))
     authored = {path: inspect_page_translation(root, path, template, units=units) for path in pages}
     page_languages = {

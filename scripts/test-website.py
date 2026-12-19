@@ -2396,6 +2396,39 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertNotIn("data-offer", links["bg"])
         self.assertNotIn("data-offer", links["de"])
 
+    @staticmethod
+    def inspect_empty_catalogs(root, *, check, inspect_catalog, inventory):
+        """Drive the build callback without extracting prose in rendering-only tests."""
+        for language in inventory[1:]:
+            inspect_catalog(language, [], polib.POFile())
+        return []
+
+    def test_build_reads_each_catalog_once_and_rejects_invalid_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            inventory = [{"code": code} for code in ("en", "de", "fr")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="runtime", msgid="Items: {count}"))
+            output = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+            ):
+                extract_catalogs(root)
+                with patch.object(polib, "pofile", wraps=polib.pofile) as read:
+                    build_translations(root, output)
+                self.assertEqual([call.args[0].parent.name for call in read.call_args_list], ["de", "fr"])
+                marker = output / "previous.txt"
+                marker.write_text("Previous")
+                path = root / "website/locales/fr/messages.po"
+                catalog = polib.pofile(path)
+                catalog[0].msgstr = "Articles"
+                catalog.save(path)
+                with self.assertRaisesRegex(ValueError, "changed placeholders"):
+                    build_translations(root, output)
+                self.assertEqual(marker.read_text(), "Previous")
+
     def test_edition_rendering_reuses_the_build_inventory_and_authored_prose(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2408,7 +2441,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "es", "fr")]
             output = root / "website/_site"
             with (
-                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
                 patch.object(website_i18n, "languages", return_value=inventory) as read,
                 patch.object(website_i18n, "checked_catalog", side_effect=[
                     ({("page:index.html", "Guide"): "Anleitung"}, []),
@@ -2646,7 +2679,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             site = root / "website/_site"
             with (
                 patch.object(website_i18n, "languages", return_value=inventory),
-                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
                 patch.object(website_i18n, "checked_catalog", side_effect=[(translated, []), ({}, [])]),
                 patch.object(website_i18n, "figure_units", wraps=website_i18n.figure_units) as parse,
             ):
@@ -2886,7 +2919,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 destination.mkdir()
                 (destination / "index.html").write_text("Previous")
                 with (
-                    patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                    patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
                     patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
                     patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
                     patch.object(website_i18n, "replace_language_markup", return_value="Home"),
