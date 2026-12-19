@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, sep } from "node:path";
+import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -118,6 +118,158 @@ it("covers the lint inventory and root tool configs in resolved cache inputs", (
     ),
     "knip omits root tool configuration inputs",
   ).toEqual([]);
+});
+
+it.each(["lint", "typed-lint"])(
+  "keeps the last %s diagnostics when Oxlint prints information",
+  async (mode) => {
+    const root = await fixture();
+    await writeFile(join(root, "src/fault.js"), "debugger;\n");
+    const reportPath = join(
+      root,
+      ".cache/static-checks",
+      mode === "lint" ? "oxlint.json" : "typed-oxlint.json",
+    );
+    const checked = invoke(root, mode, "src/fault.js");
+    expect(checked.error).toBeUndefined();
+    expect(checked.status, checked.stderr).toBe(1);
+    const before = await readFile(reportPath, "utf8");
+    expect(before).toContain("eslint(no-debugger)");
+
+    for (const args of [
+      ["--help"],
+      ["-h"],
+      ["--version"],
+      ["-V"],
+      ["-hV"],
+      ["--help=true"],
+      ["--config", "--help"],
+      ["--debug", "files", "src/fault.js"],
+      ["--debug=files", "src/fault.js"],
+      ["--rules"],
+      ["--print-config"],
+      ["--print-config", "--config", "missing-config.json"],
+    ]) {
+      const native = spawnSync(
+        process.execPath,
+        [
+          join(repository, "node_modules/oxlint/bin/oxlint"),
+          ...(mode === "typed-lint" ? ["--type-aware"] : []),
+          ...args,
+        ],
+        { cwd: root, encoding: "utf8", timeout: 15_000 },
+      );
+      expect(native.error).toBeUndefined();
+      expect(native.status).toBe(args.includes("missing-config.json") ? 1 : 0);
+      const result = invoke(root, mode, ...args);
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(native.status);
+      expect(result.stdout).toBe(native.stdout);
+      expect(result.stderr).toBe(native.stderr);
+      expect(await readFile(reportPath, "utf8")).toBe(before);
+    }
+  },
+);
+
+it.each(["lint", "typed-lint"])(
+  "retains diagnostics for %s paths after --",
+  async (mode) => {
+    const root = await fixture();
+    await writeFile(join(root, "src/fault.js"), "debugger;\n");
+    const reportPath = join(
+      root,
+      ".cache/static-checks",
+      mode === "lint" ? "oxlint.json" : "typed-oxlint.json",
+    );
+
+    for (const format of [[], ["--format=json"]]) {
+      const pathArgument = invoke(root, mode, ...format, "--", "src/fault.js");
+      expect(pathArgument.error).toBeUndefined();
+      expect(pathArgument.status, pathArgument.stderr).toBe(1);
+      expect(pathArgument.stderr).toContain("eslint(no-debugger)");
+      expect(pathArgument.stdout).toContain("Full diagnostics:");
+    }
+
+    await writeFile(join(root, "src/fault.js"), "console.log('ok');\n");
+    const pathNamedHelp = invoke(root, mode, "--", "src/fault.js", "--help");
+    expect(pathNamedHelp.error).toBeUndefined();
+    expect(pathNamedHelp.status, pathNamedHelp.stderr).toBe(0);
+    expect(pathNamedHelp.stdout).toContain("Full diagnostics:");
+    expect(await readFile(reportPath, "utf8")).not.toContain(
+      "eslint(no-debugger)",
+    );
+  },
+);
+
+it("does not create a report for an Oxlint information query", async () => {
+  const root = await fixture();
+  const reportDirectory = join(root, ".cache/static-checks");
+  const version = invoke(root, "lint", "--version");
+  expect(version.error).toBeUndefined();
+  expect(version.status, version.stderr).toBe(0);
+  await expect(access(reportDirectory)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("preserves the changed-file lint selection when passed --help", async () => {
+  const root = await fixture();
+  const ci = invokeWithEnvironment(
+    root,
+    "typed-lint-changed",
+    { ...process.env, CI_TYPED_LINT_FILES: "[]" },
+    "--help",
+  );
+  expect(ci.error).toBeUndefined();
+  expect(ci.status, ci.stderr).toBe(0);
+  expect(ci.stdout.trim()).toBe("Typed lint: 0 changed files to check.");
+});
+
+it.each([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--list",
+  "--semantic-models",
+  "--debug",
+])(
+  "leaves duplicate-check %s with jscpd without failing on a missing report",
+  async (flag) => {
+    const root = await fixture();
+    const native = spawnSync(
+      process.execPath,
+      [join(repository, "node_modules/jscpd/run-jscpd.js"), flag],
+      { cwd: root, encoding: "utf8", timeout: 15_000 },
+    );
+    expect(native.error).toBeUndefined();
+    const result = invoke(root, "duplicates", flag);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(native.status);
+    expect(result.stdout).toBe(native.stdout);
+    expect(result.stderr).toBe(native.stderr);
+    await expect(
+      access(join(root, ".cache/static-checks")),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+it("keeps the last duplicate report when querying jscpd", async () => {
+  const root = await fixture();
+  const reportPath = join(root, ".cache/static-checks/jscpd/jscpd-report.json");
+  const scanned = invoke(root, "duplicates");
+  expect(scanned.error).toBeUndefined();
+  expect(scanned.status, scanned.stderr).toBe(0);
+  const before = await readFile(reportPath, "utf8");
+
+  for (const flag of ["--list", "--semantic-models", "--debug"]) {
+    const result = invoke(root, "duplicates", flag);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(reportPath, "utf8")).toBe(before);
+  }
 });
 
 it("summarizes warnings without losing their complete diagnostic records", async () => {
@@ -351,8 +503,48 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-it("preserves the duplication threshold and complete clone locations", async () => {
+it("uses repository paths on the same Windows volume without rewriting foreign paths or POSIX names", async () => {
+  const { duplicateReportPath } =
+    await import("../../../scripts/ci/duplicate-report-path.mjs");
+  expect(duplicateReportPath("C:/repo", "//?/C:/repo/src/same.ts", win32)).toBe(
+    "src/same.ts",
+  );
+  expect(
+    duplicateReportPath(
+      String.raw`\\host\share\repo`,
+      String.raw`\\?\UNC\host\share\repo\tests\same.ts`,
+      win32,
+    ),
+  ).toBe("tests/same.ts");
+  expect(duplicateReportPath("e:/repo", "//?/E:/repo/src/same.ts", win32)).toBe(
+    "src/same.ts",
+  );
+  expect(duplicateReportPath("C:/repo", "//?/D:/other/same.ts", win32)).toBe(
+    "//?/D:/other/same.ts",
+  );
+  expect(
+    duplicateReportPath(
+      String.raw`\\host\share\repo`,
+      "//?/UNC/host/other/same.ts",
+      win32,
+    ),
+  ).toBe("//?/UNC/host/other/same.ts");
+  expect(
+    duplicateReportPath("/repo", String.raw`/repo/src/a\b.ts`, posix),
+  ).toBe(String.raw`src/a\b.ts`);
+});
+
+it.each([
+  { dir: "tests", args: [], status: 1 },
+  {
+    dir: "extra",
+    args: ["--threshold", "100", "--", "extra"],
+    status: 0,
+  },
+  { dir: "--list", args: ["--", "--list"], status: 1 },
+])("checks clone paths for $dir", async ({ dir, args, status }) => {
   const root = await fixture();
+  await mkdir(join(root, dir), { recursive: true });
   const source = [
     "export function calculate(value) {",
     ...Array.from({ length: 34 }, (_, index) => `  value += ${index + 1};`),
@@ -361,11 +553,11 @@ it("preserves the duplication threshold and complete clone locations", async () 
   ].join("\n");
   await Promise.all([
     writeFile(join(root, "src/same.ts"), source),
-    writeFile(join(root, "tests/same.ts"), source),
+    writeFile(join(root, dir, "same.ts"), source),
   ]);
-  const result = invoke(root, "duplicates");
+  const result = invoke(root, "duplicates", ...args);
   expect(result.error).toBeUndefined();
-  expect(result.status).toBe(1);
+  expect(result.status, result.stderr).toBe(status);
   expect(result.stdout).toContain("Duplication:");
   expect(result.stdout.split("\n").length).toBeLessThan(15);
   const report = z
@@ -393,7 +585,7 @@ it("preserves the duplication threshold and complete clone locations", async () 
       report.duplicates[0]?.firstFile.name,
       report.duplicates[0]?.secondFile.name,
     ].sort(),
-  ).toEqual(["src/same.ts", "tests/same.ts"]);
+  ).toEqual(["src/same.ts", `${dir}/same.ts`].sort());
 });
 
 it.each([

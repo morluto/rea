@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/real-jvm-class-identity.yml
+      - scripts/verify/jvm/fetch-vineflower.sh
       - docs/guides/artifacts/jvm-selected-class.md
       - tests/fixtures/jvm/Document.java
       - tests/fixtures/jvm/Probe.java
@@ -44,6 +45,7 @@ jobs:
       EXPECTED_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
       HUSKY: "0"
+      TURBO_TOKEN: ""
       TURBO_CACHE: local:rw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,15 +170,13 @@ jobs:
             work="$(cygpath -u "$work")"
           fi
           mkdir "$work"
+          bash scripts/verify/jvm/fetch-vineflower.sh "$work/vineflower.jar"
           cd "$work"
           word="$classes/8/sample/Word.class"
           document="$classes/8/sample/Document.class"
           cp "$classes/library.jar" "selected library.jar"
           digest=(sha256sum)
           if [[ "$RUNNER_OS" == macOS ]]; then digest=(shasum -a 256); fi
-          curl --fail --silent --show-error --retry 3 --max-time 60 \
-            https://repo.maven.apache.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar -o vineflower.jar
-          echo '1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d  vineflower.jar' | "${digest[@]}" -c -
           "${digest[@]}" "$word" "$pair" "$document" "selected library.jar" > inputs.sha256
           source_view() {
             local output="$1" expected="$2" input="$3"

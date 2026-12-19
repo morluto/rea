@@ -13,6 +13,8 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { PREFETCH_HEADER_READ_BYTES } from "../domain/windows/prefetchFormat.js";
 import { prefetchFixture, writePrefetch } from "./windows/Prefetch.fixture.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeFullBuffer } from "../../tests/fixtures/artifactFormatRecognition.js";
 
 const PARSED_VERSIONS = ["17", "23"] as const;
 
@@ -254,6 +256,27 @@ it("calls a file that ends inside the MAM header truncated, not unsupported", as
   }
 });
 
+it("claims a MAM magic-only capture as Prefetch and resolves the file as Prefetch", async () => {
+  const bytes = Buffer.from("MAM", "latin1");
+  expect(recognizeFullBuffer(bytes)).toMatchObject({
+    state: "recognized",
+    format: "windows-prefetch",
+  });
+  const path = await writePrefetch("MAM-magic-only.pf", bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "windows-prefetch" },
+  });
+});
+
+it("keeps a MAM prefix with another version byte outside Prefetch", () => {
+  const bytes = Buffer.from([0x4d, 0x41, 0x4d, 0x00]);
+  expect(recognizeFullBuffer(bytes)).not.toMatchObject({
+    state: "recognized",
+    format: "windows-prefetch",
+  });
+});
+
 it("does not read a MAM prefix without the container version byte as Prefetch", async () => {
   const bytes = prefetchFixture({ version: "23", compressed: true });
   bytes[3] = 0;
@@ -283,6 +306,7 @@ it("calls a checksum-bearing capture ending inside the MAM header truncated", as
 });
 
 it.each([
+  ["before the version byte", 3],
   ["inside the version byte", 4],
   ["inside the uncompressed-size field", 5],
   ["after the compression byte but inside the size field", 6],

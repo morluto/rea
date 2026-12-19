@@ -47,6 +47,25 @@ const declarationFixture = (
   return Buffer.concat([header, base.subarray(10, -14), ...constants, body]);
 };
 
+export const javaClassFileWithInterfaces = (): Buffer =>
+  declarationFixture(
+    [
+      utf8("sample/Reader"),
+      Buffer.from([7, 0, 5]),
+      utf8("sample/Unused"),
+      Buffer.from([7, 0, 7]),
+      utf8("java/lang/AutoCloseable"),
+      Buffer.from([7, 0, 9]),
+      utf8("[Lsample/Reader;"),
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      Buffer.from([7, 0, 11]),
+      Buffer.from([7, 0, 11]),
+      utf8("sample/Literal"),
+      Buffer.from([8, 0, 16]),
+    ],
+    [0x0421, 1, 3, 2, 10, 6, 0, 0, 0],
+  );
+
 export const javaClassFileWithOverloads = (): Buffer =>
   declarationFixture(
     [utf8("read"), utf8("()I"), utf8("Read"), utf8("(I)I")],

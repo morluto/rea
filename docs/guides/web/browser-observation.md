@@ -29,8 +29,13 @@ authority are validated independently before selection and connection.
   rows, 200 buttons and three libraries, the complete result was 4.6 MB, mostly
   6,423 DOM nodes and 10,614 accessibility nodes; the summary was 12.5 KB.
   Page `dom` (`node_names`), `accessibility` (`roles`), `console` (`types`),
-  `network` (`methods`), `scripts` or `resources` with
+  `network` (`methods`), `scripts`, `resources`, `frames` or `workers` with
   `inspect_analysis_view` view `{"kind":"web-page","collection":...}`.
+  The `scripts` rows contain metadata and omit source text. When
+  `source.included` is true, pass the row's `script_key` with
+  `kind: "web-page"` and `collection: "script-source"` on the same capture.
+  Read `items[0].text` and continue at `coverage.next_offset` until it is
+  `null`. Source offsets and limits count UTF-16 code units.
   To compare a summarized capture, pass
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
@@ -44,7 +49,7 @@ authority are validated independently before selection and connection.
 - `observe_web_session` / `rea observe-web-session` arms an observation window of the requested duration for an external user action and records ordered reload, SPA navigation, redirect, failure, lifecycle, and target-termination metadata.
 - `discover_webmcp_tools` / `rea discover-webmcp-tools` uses the experimental CDP WebMCP domain to return observed in-scope registrations and their complete observed `input_schema` declaration and canonical `input_schema_sha256` digest inline. Declarations are untrusted JSON data, including declared types, required fields, enums, examples and reference URLs. REA does not resolve schema references. An omitted optional `inputSchema` is a valid parameterless registration, represented by null schema and digest. Registrations with the same name and URL in distinct observed frames retain separate identities. `tool_key` includes the observed frame ID; it is not a stable identity across navigation or browser sessions. Same-frame registration updates replace that owner only, and removal leaves other owners intact. Declared `readOnly`, `untrustedContent`, `consequential`, and `autosubmit` annotation hints are reported per registration: `true`/`false` are declared values, `null` means the declaration did not provide the hint in that capture, and a missing `consequential` key means the observed annotation was invalid, so the hint was not recorded. Consult discovery completeness and exclusions to distinguish these cases. Malformed annotation values or registration stacks retain the registration with incomplete coverage and an `invalid_protocol_value` exclusion. Other malformed protocol payloads can fail discovery explicitly. REA never exposes `WebMCP.invokeTool`.
 
-- `compare_web_captures` / `rea compare-web-captures` compares passive captures or exact-step-aligned browser scenarios. Scenario results commit reproducible literal normalization and expose alignment failures plus artifact-level action, screenshot, DOM, accessibility, URL, history, storage, and event differences. Missing or truncated evidence is never treated as equivalence.
+- `compare_web_captures` / `rea compare-web-captures` compares passive captures or exact-step-aligned browser scenarios. Scenario results commit reproducible literal normalization and expose alignment failures plus artifact-level action, screenshot, DOM, accessibility, URL, history, storage, and event differences. Missing or truncated evidence is never treated as equivalence. A passive-capture dimension that changed under incomplete coverage keeps a non-null `reason`, and its `total_changes` is a lower bound rather than an exact total.
 
 For a compact route query, select `detail: "summary"` and a
 `view: {kind: "javascript-routes", collection: "routes", limit: 20}`. The
@@ -152,8 +157,12 @@ reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
 line of text usually form one region; smaller cells split nearby changes
 apart, larger cells join them.
 
-Regions are sorted by box area, largest first. At most `max_regions` (default 32) are returned; `total` and `omitted` count the rest, and a limitation says
-the list was cut.
+Regions are sorted by box area, largest first. `total` counts all detected
+regions, including those returned in `items`. Only `omitted` counts the
+regions left out by `max_regions` (default 32). For example, with three
+regions and `max_regions: 1`, the result reports `total: 3`, `omitted: 2`
+and the largest region in `items`. Raise `max_regions` (CLI `--max-regions`)
+to see more regions without changing how pixels are grouped.
 
 `include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
 same size with changed pixels in red and unchanged pixels as light grey from
