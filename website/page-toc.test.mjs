@@ -98,7 +98,10 @@ await test("a late clipboard result does not replace the latest section link sta
   await page.goto(`${origin}/`);
   await page.locator(".anchor-btn").first().waitFor();
   const writes = await page.evaluate(() => {
-    history.replaceState({ reader: "saved" }, "", location.href);
+    history.replaceState({ reader: "saved" }, "", "?preview=1");
+    const base = document.createElement("base");
+    base.href = "/assets/";
+    document.head.append(base);
     window.pendingWrites = [];
     navigator.clipboard.writeText = (text) =>
       new Promise((resolve, reject) => {
@@ -112,8 +115,8 @@ await test("a late clipboard result does not replace the latest section link sta
     reader: "saved",
   });
   assert.deepEqual(writes, [
-    "https://rea.tools/#first",
-    "https://rea.tools/#second",
+    "https://rea.tools/?preview=1#first",
+    "https://rea.tools/?preview=1#second",
   ]);
 
   await page.evaluate(() => window.pendingWrites[1].resolve());
@@ -132,7 +135,7 @@ await test("a late clipboard result does not replace the latest section link sta
 
   const toast = page.locator(".toast");
   assert.equal(await toast.textContent(), "Link copied");
-  assert.equal(new URL(page.url()).hash, "#second");
+  assert.equal(page.url(), origin + "/?preview=1#second");
 
   await page.evaluate(() => {
     document.querySelector("#first .anchor-btn").click();
@@ -146,7 +149,7 @@ await test("a late clipboard result does not replace the latest section link sta
   );
   await page.evaluate(() => window.pendingWrites[2].resolve());
   assert.equal(await toast.textContent(), "Link added to address bar");
-  assert.equal(new URL(page.url()).hash, "#second");
+  assert.equal(page.url(), origin + "/?preview=1#second");
 });
 
 await test("contents and copy labels keep heading image alternatives and line breaks", async (t) => {

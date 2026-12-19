@@ -110,9 +110,9 @@ function initializeSectionEnhancements(t) {
     labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const url = `${base}${window.location.search}#${section.id}`;
-      window.history.replaceState(window.history.state, "", `#${section.id}`);
+      const url = new URL(`#${section.id}`, window.location.href).href;
+
+      window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
       const revision = ++copyRevision;
       if (navigator.clipboard && navigator.clipboard.writeText) {
