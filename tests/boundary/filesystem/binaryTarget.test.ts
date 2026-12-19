@@ -56,7 +56,7 @@ import {
 import {
   MAX_JVM_CLASS_IDENTITY_BYTES,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "../../../src/domain/apple/jvmClassFile.js";
+} from "../../../src/domain/java/jvmClassFile.js";
 import {
   arArchive,
   CPU,
@@ -95,7 +95,7 @@ it.each([
   [4000, true],
   [9000, true],
 ] as const)(
-  "refuses a JVM class with %i unused constant bytes and CPU lookalike %s without claiming FAT identity",
+  "admits a JVM artifact with %i unused constant bytes and CPU lookalike %s",
   async (constantBytes, fatCpuLookalike) => {
     const directory = await createTestTempDirectory("rea-class-target-");
     const path = join(directory, "input.class");
@@ -107,14 +107,12 @@ it.each([
     await writeFile(path, bytes);
     const resolved = await parseBinaryTarget(path);
     expect(resolved).toMatchObject({
-      ok: false,
-      error: { reason: "unsupported binary format" },
-    });
-    if (resolved.ok) throw new Error("JVM class was admitted as executable");
-    expect(projectAnalysisError(resolved.error)).toMatchObject({
-      code: "target_unavailable",
-      category: "unsupported_target",
-      details: { reason: "unsupported binary format" },
+      ok: true,
+      value: {
+        kind: "artifact",
+        format: "jvm-class",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
     });
   },
 );
@@ -136,15 +134,11 @@ it.each([MAX_JVM_CLASS_IDENTITY_BYTES, MAX_JVM_CLASS_IDENTITY_BYTES + 1])(
     } finally {
       await handle.close();
     }
-    expect(await parseBinaryTarget(path)).toMatchObject({
-      ok: false,
-      error: {
-        reason:
-          size === MAX_JVM_CLASS_IDENTITY_BYTES
-            ? "unsupported binary format"
-            : JVM_CLASS_IDENTITY_LIMIT_REASON,
-      },
-    });
+    expect(await parseBinaryTarget(path)).toMatchObject(
+      size === MAX_JVM_CLASS_IDENTITY_BYTES
+        ? { ok: true, value: { kind: "artifact", format: "jvm-class" } }
+        : { ok: false, error: { reason: JVM_CLASS_IDENTITY_LIMIT_REASON } },
+    );
   },
 );
 

@@ -308,3 +308,24 @@ await test("a second touch on the canvas does not start the demo", async (t) => 
   assert.equal(await start.textContent(), "Pause");
   await touch([]);
 });
+
+await test("canceled keyboard and pointer input leave the demo idle", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  await page.evaluate(() => {
+    for (const type of ["keydown", "pointerdown"]) {
+      document.addEventListener(type, (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    }
+  });
+  await canvas.press("Space");
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Pause");
+});

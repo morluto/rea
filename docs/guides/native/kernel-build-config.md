@@ -104,6 +104,12 @@ own ISIZE trailer gives the inflated length. Kbuild appends a separate 4-byte
 size only for the non-gzip codecs. Any bytes after the gzip member inside the
 payload are not read.
 
+If the file ends with only `H`, `Hd` or `Hdr` starting at `0x202`, REA reports
+`payload.container: "bzimage"` and `payload.status: "truncated"`. The codec,
+offset and size are still unknown. The reader could not search the payload,
+so `config.status` is `incomplete` and `coverage.status` is `unknown`.
+Recover the complete image before checking for an embedded config.
+
 xz, lz4, lzma, zstd, bzip2, and lzo payloads are `unsupported`. The result
 names the codec and `external_decompression` as the next probe. This is an
 external step, not a REA operation: decompress the payload with the matching
@@ -150,7 +156,7 @@ payload codec REA does not inflate:
 | `config_text_invalid`              | a framed `IKCFG_ST` gzip member is not `.config` text                        |
 | `config_gzip_truncated`            | an `IKCFG_ST` gzip candidate has incomplete framing                          |
 | `config_search_exhausted`          | decoy candidates used up the config search budget                            |
-| `payload_truncated`                | the declared bzImage payload or its gzip member ends early                   |
+| `payload_truncated`                | the bzImage setup signature, declared payload or gzip member ends early      |
 | `payload_gzip_invalid`             | the bzImage gzip payload fails to inflate or its trailer                     |
 | `payload_codec_unsupported`        | a compressed payload or whole-file stream was not inflated                   |
 | `unrecognized_payload_codec`       | the bzImage payload starts with no known codec magic                         |

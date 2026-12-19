@@ -28,7 +28,8 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) => text.normalize("NFC").toLocaleLowerCase(locale());
+  const normalize = (text) =>
+    text.normalize("NFC").replaceAll("’", "'").toLocaleLowerCase(locale());
   let revision = 0;
   let request;
   async function loadGuides() {

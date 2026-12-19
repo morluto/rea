@@ -106,7 +106,15 @@ const informationFlags = new Set([
   "--rules",
   "--print-config",
 ]);
-const duplicateInformationFlags = new Set(["--help", "-h", "--version", "-V"]);
+const duplicateInformationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--list",
+  "--semantic-models",
+  "--debug",
+]);
 
 try {
   const lintWithArguments = mode === "lint" || mode === "typed-lint";
@@ -248,7 +256,7 @@ try {
     const result = run("jscpd", "run-jscpd.js", [
       "src/",
       "tests/",
-      ...extraArguments,
+      ...options,
       "--reporters",
       "json",
       "--output",
@@ -256,6 +264,7 @@ try {
       "--no-colors",
       "--no-tips",
       "--absolute",
+      ...paths,
     ]);
     if (result.stdout) process.stdout.write(result.stdout);
     const report = duplicateReport.parse(

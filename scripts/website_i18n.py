@@ -113,7 +113,7 @@ def languages(root):
     for item in data:
         if not isinstance(item, dict) or set(item) != {"code", "name", "readme", "dir"}:
             raise ValueError("Each language needs code, name, readme and dir")
-        if not all(isinstance(value, str) and value for value in item.values()):
+        if not all(isinstance(value, str) and value.strip() for value in item.values()):
             raise ValueError("Language fields must be nonempty strings")
         if not is_language_code(item["code"]) or item["code"] in codes:
             raise ValueError(f"Invalid or duplicate language: {item['code']}")
@@ -965,13 +965,17 @@ class LanguageDocument(Document):
             self.markers.append((marker, start))
 
 
+def is_language_picker(node):
+    return node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+
+
 def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
     pickers = [
         node for node in document.nodes
-        if not node.in_template and node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+        if not node.in_template and is_language_picker(node)
     ]
     if len(pickers) != 1:
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
@@ -994,7 +998,7 @@ def is_language_choice(node):
         return False
     parent = node.parent
     while parent:
-        if parent.tag == "details" and "language-picker" in (parent.attrs.get("class") or "").split():
+        if is_language_picker(parent):
             return True
         parent = parent.parent
     return False
@@ -1037,7 +1041,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
                 continue
             name, property_key = head_meta_keys(node.attrs)
-            if property_key == "og:url":
+            if property_key == "og:url" or name == "twitter:url":
                 replacements.append(attribute_edit(node, "content", canonical))
             elif metadata is not None:
                 if property_key == "og:title" or name == "twitter:title":
@@ -1175,9 +1179,18 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
     notice_lang, notice_dir = (code, language["dir"]) if translated else ("en", "ltr")
+
+    def visible_main(node):
+        if node.tag != "main" or node.namespace != "html" or node.in_template:
+            return False
+        while node:
+            if "hidden" in node.attrs:
+                return False
+            node = node.parent
+        return True
+
     main = next((
-        node for node in Document(source).nodes
-        if node.tag == "main" and not node.in_template and "hidden" not in node.attrs
+        node for node in Document(source).nodes if visible_main(node)
     ), None)
     if main is None:
         raise ValueError(f"{relative}: expected a visible main for the translation notice")
@@ -1188,7 +1201,8 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
     for node in document.nodes:
-        if node.tag not in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern"):
+        if node.tag not in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
+                            "textpath", "mpath"):
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:

@@ -829,3 +829,37 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     "AVB vbmeta overlaps a component at offset 2048",
   );
 });
+
+it("refuses an AVB footer with a major version libavb does not support", () => {
+  const image = buildBootImage({
+    version: 0,
+    kernel: Buffer.alloc(64, 1),
+    ramdisk: Buffer.alloc(0),
+  });
+  const facts = parsed(image);
+  const footerWithMajor = (major: number, minor = 0) => {
+    const bytes = appendAvbFooter(image);
+    bytes.writeUInt32BE(major, bytes.length - 60);
+    bytes.writeUInt32BE(minor, bytes.length - 56);
+    return inspectAvbFooter({
+      fileSize: bytes.length,
+      dataEnd: facts.dataEnd,
+      imageEnd: facts.imageEnd,
+      headerOccupied: facts.headerOccupied,
+      components: facts.components,
+      tail: bytes.subarray(bytes.length - 64),
+    });
+  };
+  expect(footerWithMajor(1, 3)).toMatchObject({
+    ok: true,
+    value: { present: true, versionMajor: 1, versionMinor: 3 },
+  });
+  for (const major of [2, 99]) {
+    const result = footerWithMajor(major);
+    expect(result).toMatchObject({ ok: false, error: { kind: "malformed" } });
+    if (result.ok) return;
+    expect(result.error.message).toContain(
+      `AVB footer version ${major}.0 is not supported`,
+    );
+  }
+});

@@ -98,7 +98,10 @@ await test("a late clipboard result does not replace the latest section link sta
   await page.goto(`${origin}/`);
   await page.locator(".anchor-btn").first().waitFor();
   const writes = await page.evaluate(() => {
-    history.replaceState({ reader: "saved" }, "", location.href);
+    history.replaceState({ reader: "saved" }, "", "?preview=1");
+    const base = document.createElement("base");
+    base.href = "/assets/";
+    document.head.append(base);
     window.pendingWrites = [];
     navigator.clipboard.writeText = (text) =>
       new Promise((resolve, reject) => {
@@ -112,8 +115,8 @@ await test("a late clipboard result does not replace the latest section link sta
     reader: "saved",
   });
   assert.deepEqual(writes, [
-    "https://rea.tools/#first",
-    "https://rea.tools/#second",
+    "https://rea.tools/?preview=1#first",
+    "https://rea.tools/?preview=1#second",
   ]);
 
   await page.evaluate(() => window.pendingWrites[1].resolve());
@@ -132,7 +135,7 @@ await test("a late clipboard result does not replace the latest section link sta
 
   const toast = page.locator(".toast");
   assert.equal(await toast.textContent(), "Link copied");
-  assert.equal(new URL(page.url()).hash, "#second");
+  assert.equal(page.url(), origin + "/?preview=1#second");
 
   await page.evaluate(() => {
     document.querySelector("#first .anchor-btn").click();
@@ -146,7 +149,7 @@ await test("a late clipboard result does not replace the latest section link sta
   );
   await page.evaluate(() => window.pendingWrites[2].resolve());
   assert.equal(await toast.textContent(), "Link added to address bar");
-  assert.equal(new URL(page.url()).hash, "#second");
+  assert.equal(page.url(), origin + "/?preview=1#second");
 });
 
 await test("contents and copy labels keep heading image alternatives and line breaks", async (t) => {
@@ -210,6 +213,14 @@ await test("contents and copy labels keep heading image alternatives and line br
       await page
         .locator('.toc a[href="#quick"][aria-current]')
         .waitFor({ timeout: 3000 });
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      await page.evaluate(() => {
+        location.hash = "#%6Beys";
+      });
+      assert.equal(await page.locator(":target").getAttribute("id"), "keys");
+      await page
+        .locator('.toc a[href="#keys"][aria-current]')
+        .waitFor({ timeout: 2000 });
       assert.equal(await page.evaluate(() => scrollY), 0);
     },
   );
@@ -394,7 +405,7 @@ await test("reading progress adjusts when a disclosure adds content below the re
   );
 });
 
-await test("contents use a visible heading after a hidden heading in the same section", async (t) => {
+await test("contents use each section's own visible heading", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -408,6 +419,7 @@ await test("contents use a visible heading after a hidden heading in the same se
           `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
       )
       .join("") +
+    '<section class="article-section" id="wrapper"><section class="article-section" id="nested"><h2>Nested heading</h2></section></section>' +
     '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><h2>Visible heading</h2></section>';
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -429,8 +441,12 @@ await test("contents use a visible heading after a hidden heading in the same se
     "first",
     "second",
     "third",
+    "Nested heading",
     "Visible heading",
   ]);
+  assert.equal(await page.locator("#nested .anchor-btn").count(), 1);
+  assert.equal(await page.locator('.toc a[href="#wrapper"]').count(), 0);
+  assert.equal(await page.locator('.toc a[href="#nested"]').count(), 1);
   assert.equal(
     await page.locator("#variants h2[hidden] .anchor-btn").count(),
     0,

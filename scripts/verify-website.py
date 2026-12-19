@@ -1,6 +1,7 @@
 """Check website references, search metadata and the sole production publisher."""
 
 from functools import cache
+from lzma import LZMAError
 from os import SEEK_END
 from pathlib import Path
 import json
@@ -16,7 +17,7 @@ from zlib import error as DeflateError
 import yaml
 
 from website_references import html_named_anchors, render_markdown
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
     css_references,
@@ -69,7 +70,7 @@ def markdown_ids(source):
             for child in token.children or ():
                 if child.type == "html_inline":
                     parser.feed(child.content)
-        if token.type != "heading_open" or parser.template_depth:
+        if token.type != "heading_open" or parser.template_depth or parser.cdata_elem is not None:
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")
@@ -159,7 +160,7 @@ def check_repository_links(root):
         source = markdown_source(path)
         if source is not None:
             sources[path] = list(markdown_references(source))
-    for path in sorted((root / "website/public").rglob("*.html")):
+    for path in html_documents(root / "website/public"):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
             continue
@@ -195,7 +196,7 @@ def check_repository_links(root):
                 if repository_kind == "blob" and not repository_path and match["qualifier"] is None:
                     continue
                 target = resolve_target(root / repository_path, label, reference)
-            elif url.scheme or url.netloc or path.suffix == ".html":
+            elif url.scheme or url.netloc or path.suffix.lower() == ".html":
                 continue
             elif url.path.startswith("/"):
                 target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)
@@ -238,10 +239,14 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.textless_ids = {}
         self.aria_targets = []
+        self.owned_ids = set()
+        self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
         self.header_targets = []
+        self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
         self.command_targets = []
@@ -312,6 +317,8 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
+                self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
             if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
@@ -321,8 +328,15 @@ class HtmlReferences(PageMetadata):
                 if tag == "th" and identifier:
                     self.header_ids[identifier] = table
             if tag in ("td", "th") and attributes.get("headers"):
+                seen = set()
                 for target in HTML_IDREF_TOKENS.findall(attributes["headers"]):
-                    self.header_targets.append((tag, target, table))
+                    if target in seen:
+                        self.header_errors.append(f"repeated {tag}[headers] target: {target}")
+                    elif tag == "th" and target == identifier:
+                        self.header_errors.append(f"th[headers] references itself: {target}")
+                    else:
+                        self.header_targets.append((tag, target, table))
+                    seen.add(target)
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
             if "popovertarget" in attributes and (
@@ -346,6 +360,14 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append(("input[list]", attributes["list"] or ""))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
+        if owns := attributes.get("aria-owns"):
+            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
+                if target == identifier:
+                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
+                elif target in self.owned_ids:
+                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
+                else:
+                    self.owned_ids.add(target)
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -631,7 +653,7 @@ def check_site(site):
         if is_use_target and target is not None and url.fragment and (url.path or not url.query):
             sprite_links.append((label, reference, target, unquote(url.fragment)))
 
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is None:
@@ -667,6 +689,7 @@ def check_site(site):
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
+        errors.extend(f"{label}: {error}" for error in page.ownership_errors)
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
@@ -681,6 +704,7 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        errors.extend(f"{label}: {error}" for error in page.header_errors)
         for tag, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
@@ -708,6 +732,8 @@ def check_site(site):
                 errors.append(f"{label}: empty copy target")
             elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
+            elif identifier in page.textless_ids:
+                errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
             check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
@@ -736,6 +762,8 @@ def check_site(site):
             identifier = element.get("id")
             if identifier is None:
                 continue
+            if not HTML_IDREF_TOKENS.fullmatch(identifier):
+                errors.append(f"{label}: invalid SVG ID {identifier!r}")
             if identifier in identifiers:
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
@@ -746,7 +774,8 @@ def check_site(site):
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    indexable, metadata_errors = check_search_metadata(site, pages, unreadable, resolve_target=resolve_target)
+    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
+    indexable, metadata_errors = check_search_metadata(site, search_pages, unreadable, resolve_target=resolve_target)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 
@@ -813,7 +842,7 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (DeflateError, EOFError, OSError, UnicodeDecodeError) as error:
+                except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:

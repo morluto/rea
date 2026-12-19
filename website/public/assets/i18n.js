@@ -19,12 +19,13 @@ function dismissSuggestion() {
 }
 
 function rememberLanguage(code) {
-  dismissSuggestion();
+  const focused = dismissSuggestion();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
     // Without storage the choice lasts for this page only.
   }
+  return focused;
 }
 
 function followLanguage(link) {
@@ -33,7 +34,8 @@ function followLanguage(link) {
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
-    rememberLanguage(link.dataset.language);
+    if (rememberLanguage(link.dataset.language) && event.detail === 0)
+      picker.querySelector("summary")?.focus({ preventScroll: true });
   };
   link.addEventListener("click", choose);
   link.addEventListener("auxclick", (event) => {
@@ -113,7 +115,7 @@ function offerLanguage(link, current) {
 }
 
 function suggestLanguage() {
-  if (picker === null) return;
+  if (picker === null || typeof Intl.Locale !== "function") return;
   let storage;
   try {
     storage = localStorage;
