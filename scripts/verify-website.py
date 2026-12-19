@@ -577,14 +577,18 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
     return len(indexable), errors
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
 def check_guide_index(path, site, errors):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
         return
     try:
-        guides = json.loads(source)
-    except json.JSONDecodeError as error:
+        guides = json.loads(source, parse_constant=reject_json_constant)
+    except ValueError as error:
         errors.append(f"{label}: invalid JSON: {error}")
         return
     if not isinstance(guides, list):

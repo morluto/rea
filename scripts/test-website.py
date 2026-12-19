@@ -2011,7 +2011,11 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for name in ("index.html", "other.html"):
                 (site / name).write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
             index = site / "guide-search.json"
-            for data in ("[", "{}", '[{"title":"Demo","path":"demo/","sections":[["Step"]]}]'):
+            invalid_numbers = [
+                '[{"title":"Demo","path":"demo/","sections":[],"extra":' + value + '}]'
+                for value in ("NaN", "Infinity", "-Infinity")
+            ]
+            for data in ("[", "{}", '[{"title":"Demo","path":"demo/","sections":[["Step"]]}]', *invalid_numbers):
                 with self.subTest(data=data):
                     index.write_text(data)
                     errors = VERIFY.check_site(site)[3]
