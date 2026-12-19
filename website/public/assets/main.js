@@ -134,6 +134,7 @@ async function initializeWebsite() {
 
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    event.currentTarget.getAttribute("target")?.toLowerCase() !== "_blank" &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&

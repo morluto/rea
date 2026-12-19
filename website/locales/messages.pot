@@ -15452,7 +15452,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:230
+#: website/public/assets/main.js:71 website/public/assets/main.js:231
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15472,12 +15472,12 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:221
+#: website/public/assets/main.js:222
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:242
+#: website/public/assets/main.js:243
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
