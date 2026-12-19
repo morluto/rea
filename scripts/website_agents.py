@@ -50,6 +50,8 @@ class ReadingMarkdown(MarkdownConverter):
         text = escape_entity_prefixes(text)
         text = re.sub(r"^([ \t]*)>", r"\1&gt;", text, flags=re.MULTILINE)
         text = re.sub(r"^([ \t]*)(?=#{1,6}(?:[ \t]|$))", r"\1\\", text, flags=re.MULTILINE)
+        text = text.replace("`", r"\`")
+        text = re.sub(r"^([ \t]*)(?=~{3,})", r"\1\\", text, flags=re.MULTILINE)
         return text.replace("<", "&lt;")
 
     def convert_th(self, el, text, parent_tags):
@@ -164,16 +166,19 @@ def index_guide(site, edition, path, main, indexes):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
+    title_text = heading_text(title)
+    if not title_text:
+        return ""
     target = edition / "guide-search.json"
     if edition not in indexes and target.exists():
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = [
-        [heading_text(heading), quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
+        [label, quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := heading_text(heading))
     ]
     indexes.setdefault(edition, []).append({
-        "title": heading_text(title), "path": route, "sections": sections,
+        "title": title_text, "path": route, "sections": sections,
     })
     return "../" * len(parts) + "guide-search.json"
 

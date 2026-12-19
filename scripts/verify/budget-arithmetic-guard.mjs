@@ -5,9 +5,10 @@ const NOT_AN_ALLOWANCE = "not-an-allowance";
 const memberDeclaration =
   /^ {2}(?:(?:private|protected|public|readonly|static|declare)\s+)*(#?\w+)\s*[?!]?\s*[:=]/u;
 const namedAllowance =
-  /this\.#?\w*(?:[Rr]emaining|[Rr]etained|[Uu]sed)\w*\s*[-+]=/gu;
+  /this\.(#?\w*(?:[Rr]emaining|[Rr]etained|[Uu]sed)\w*)\s*(?:[-+]=|=\s*this\.\1\s*[-+](?![-+=]))/gu;
 
-const adjusted = /(?:\+\+|--)this\.(#?\w+)|this\.(#?\w+)\s*(?:[-+]=|\+\+|--)/gu;
+const adjusted =
+  /(?:\+\+|--)this\.(#?\w+)|this\.(#?\w+)\s*(?:[-+]=|\+\+|--)|this\.(#?\w+)\s*=\s*this\.\3\s*[-+](?![-+=])/gu;
 
 const escape = (name) => name.replaceAll("$", "\\$");
 
@@ -41,7 +42,7 @@ const topLevelClass =
 const limitedFields = (scope, exempt) => {
   const limited = new Set();
   for (const match of scope.matchAll(adjusted)) {
-    const name = match[1] ?? match[2];
+    const name = match[1] ?? match[2] ?? match[3];
     if (isNamedAllowance(match[0]) || limited.has(name) || exempt.has(name))
       continue;
     if (comparedWithLimit(scope, name)) limited.add(name);
@@ -71,12 +72,9 @@ const exemptClassFields = (raw) => {
   return exempt;
 };
 
-const fieldOf = (text) => /this\.(#?\w+)/u.exec(text)?.[1];
-
 const namedAllowances = (scope, exempt) =>
-  [...scope.matchAll(namedAllowance)].filter(
-    (match) => !exempt.has(fieldOf(match[0])),
-  ).length;
+  [...scope.matchAll(namedAllowance)].filter((match) => !exempt.has(match[1]))
+    .length;
 
 const NONE = new Set();
 
@@ -96,7 +94,7 @@ export const budgetArithmeticCount = (content, file) => {
     count += namedAllowances(body, fields);
     if (name.endsWith("Budget")) {
       for (const match of body.matchAll(adjusted)) {
-        const field = match[1] ?? match[2];
+        const field = match[1] ?? match[2] ?? match[3];
         if (isNamedAllowance(match[0]) || fields.has(field)) continue;
         if (comparedIn(body, field)) count += 1;
       }

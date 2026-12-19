@@ -504,6 +504,13 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   );
 });
 
+it("keeps a sampled Android sparse magic prefix out of the format", () => {
+  const prefix = mixedAndroidSparseImage().subarray(0, 3);
+  expect(
+    recognizeArtifactFormat({ prefix, fileSize: 4, espFlashLayout: false }),
+  ).toBeUndefined();
+});
+
 it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
   const hermes = hermesBytecodeFixture();
   expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));

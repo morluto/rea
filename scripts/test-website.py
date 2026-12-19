@@ -225,6 +225,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             f"repos/example/project/contents/vendor/library?ref={ref}": {
                 "type": "file", "submodule_git_url": "https://github.com/example/library.git",
             },
+            f"repos/example/project/contents/vendor/typed-library?ref={ref}": {"type": "submodule"},
             "repos/example/project/git/matching-refs/heads/releases": [{"ref": "refs/heads/releases"}],
             "repos/example/project/git/matching-refs/tags/releases": [],
             "repos/example/project/contents/download/packages/tool.zip?ref=releases": {"type": "file"},
@@ -233,8 +234,6 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         cases = (
             (f"https://raw.githubusercontent.com/example/project/{ref}/scripts", "broken"),
             (f"https://github.com/example/project/tree/{ref}/scripts", "ok"),
-            (f"https://raw.githubusercontent.com/example/project/{ref}/vendor/library", "broken"),
-            (f"https://github.com/example/project/tree/{ref}/vendor/library", "ok"),
             ("https://raw.githubusercontent.com/example/project/releases/download/packages/tool.zip", "ok"),
             ("https://github.com/example/project/releases/download/v1/tool.zip", "ok"),
             ("https://github.com/example/project/releases/download/v1/missing.zip", "broken"),
@@ -244,6 +243,20 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             for url, expected in cases:
                 with self.subTest(url=url):
                     self.assertEqual(audit_fixture_url(url)["status"], expected)
+            source_routes = (
+                (f"https://github.com/example/project/blob/{ref}/", "GitHub blob URL"),
+                (f"https://github.com/example/project/tree/{ref}/", "GitHub tree URL"),
+                (f"https://github.com/example/project/raw/{ref}/", "Raw GitHub URL"),
+                (f"https://raw.githubusercontent.com/example/project/{ref}/", "Raw GitHub URL"),
+            )
+            for prefix, label in source_routes:
+                for name in ("library", "typed-library"):
+                    url = prefix + "vendor/" + name
+                    with self.subTest(url=url):
+                        report = audit_fixture_url(url)
+                        self.assertEqual(report["status"], "broken")
+                        self.assertEqual(report["reason"], f"{label} points to a submodule")
+
 
     def test_audit_closes_http_error_responses(self):
         url = "https://example.org/guide"
@@ -648,6 +661,15 @@ class WebsiteSearchChecks(unittest.TestCase):
         visible = f'<p class="breadcrumb"><a href="{href}">Guide</a> / Current</p>'
         data = PREPARE.breadcrumb_list(draft + visible, url)
         self.assertEqual(data["itemListElement"][0]["item"], f"https://rea.tools{href}")
+
+    def test_breadcrumb_current_label_can_follow_a_wrapped_link(self):
+        source = ('<p class="breadcrumb"><a href="/">Home</a> / '
+                  '<span><strong><a href="../">Guides</a></strong></span>'
+                  ' / <span>Quick <em>start</em></span></p><p>Unrelated</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/start/")
+        items = data["itemListElement"]
+        self.assertEqual([item["name"] for item in items], ["Home", "Guides", "Quick start"])
+        self.assertEqual(items[1]["item"], "https://rea.tools/guides/")
 
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
@@ -1300,6 +1322,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             snapshot = WEBSITE.collect_contributors()
         self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
 
+    def test_contributor_profile_matches_login_and_keeps_app_urls(self):
+        snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
+        WEBSITE.checked_contributors(snapshot)
+        person = {**snapshot["contributors"][0], "type": "User", "login": "Reader"}
+        for link in ("https://github.com/other", "https://github.com/reader/project"):
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, "profile"):
+                WEBSITE.checked_contributors({**snapshot, "contributors": [{**person, "html_url": link}]})
+        for login, link in (("Reader", "reader"), ("demo[bot]", "demo%5Bbot%5D")):
+            record = {**person, "login": login, "html_url": "https://github.com/" + link}
+            WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
     def test_contributor_snapshot_rejects_malformed_identity_and_unsafe_links(self):
         original = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         for field, value in (("commits", 0), ("id", True), ("id", 0), ("login", ""), ("type", "unknown"),
@@ -1476,6 +1509,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 page = WEBSITE.new_page(root, "blog/fr", "Guide", "Example")
                 self.assertTrue(page.is_file())
 
+    def test_new_english_source_cannot_displace_an_authored_edition(self):
+        for filename in ("index.html", "index.md"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/public"
+                existing = site / "fr/guides/demo" / filename
+                existing.parent.mkdir(parents=True)
+                existing.write_text("Authored edition")
+                templates = root / "website/templates"
+                templates.mkdir(parents=True)
+                (templates / "page.html").write_text("<main>$title</main>")
+                with (
+                    patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                    patch.object(WEBSITE, "shared_blocks", return_value={}),
+                    self.assertRaisesRegex(ValueError, f"fr/guides/demo/{filename}"),
+                ):
+                    WEBSITE.new_page(root, "guides/demo", "Demo", "Guide")
+                self.assertFalse((site / "guides").exists())
+                self.assertEqual(existing.read_text(), "Authored edition")
+
     def test_new_page_rejects_an_existing_markdown_download_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1568,6 +1621,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for _, message in cases:
                 with self.subTest(message=message):
                     self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
+
+    def test_svg_use_checks_symbols_in_other_local_files_after_parsing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text("<main>Demo</main>")
+            (site / "a.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<use href="z.svg#missing"/><use href="z.svg?v=2#ok%2Did"/>'
+                '<use href="https://rea.tools/z.svg#absent"/>'
+                '<use href="https://example.org/z.svg#other"/><use href="#local"/>'
+                '<g id="local"/></svg>')
+            (site / "z.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><symbol id="ok-id"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "SVG fragment" in e],
+                             ["a.svg: missing SVG fragment: z.svg#missing",
+                              "a.svg: missing SVG fragment: https://rea.tools/z.svg#absent"])
 
     def test_unknown_xml_encodings_do_not_hide_other_artifact_errors(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1676,6 +1745,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(references, 2)
             self.assertEqual(errors.count("index.html: empty poster on <video>"), 3)
             self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_form_associations_resolve_after_later_controls_are_parsed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<label for="query">Search</label><input id="query" list="cities">'
+                '<label for="gone">Missing</label><input list="missing">'
+                '<template><label for="inactive">Hidden</label></template>'
+                '<output for="query other"></output><datalist id="cities"></datalist>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "form association" in e], [
+                "index.html: missing form association label[for]: gone",
+                "index.html: missing form association input[list]: missing",
+            ])
 
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3555,6 +3638,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "<table><caption>Légende</caption><tr><td>Suivant</td></tr></table></main>",
         )
 
+    def test_braille_labels_and_aria_placeholders_are_translated(self):
+        source = (
+            '<div role="textbox" aria-placeholder="Search guides" aria-describedby="help"></div>'
+            '<button aria-braillelabel="Play" aria-brailleroledescription="Media control"></button>'
+            '<div translate="no" aria-placeholder="Original"></div>'
+            '<template><span aria-braillelabel="Example"></span></template>'
+        )
+        messages = {
+            ("page:guide", "Search guides"): "Rechercher des guides",
+            ("page:guide", "Play"): "Lire",
+            ("page:guide", "Media control"): "Commande multimédia",
+        }
+        units = website_i18n.attribute_units(source, "guide")
+        self.assertEqual({unit[:2] for unit in units}, set(messages))
+        self.assertEqual(
+            website_i18n.render_attributes(source, "guide", messages),
+            source.replace("Search guides", "Rechercher des guides")
+            .replace("Play", "Lire").replace("Media control", "Commande multimédia"),
+        )
+
     def test_spoken_control_text_translates_without_changing_machine_values(self):
         source = ('<div role="slider" aria-valuenow="2" aria-valuetext="Two minutes" '
                   'aria-roledescription="Playback position" aria-labelledby="player"></div>'
@@ -3566,6 +3669,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Two minutes", "Deux minutes")
                          .replace("Playback position", "Position de lecture"))
+
+    def test_input_captions_translate_without_rewriting_submitted_values(self):
+        source = ('<input type="BUTTON" value="Preview"><input type="reset" value="Clear">'
+                  '<input type="submit" value="Send"><input type="submit" name="mode" value="Send">'
+                  '<input type="hidden" value="Send"><input value="Clear">'
+                  '<input translate="no" type="button" value="Preview">')
+        messages = {("page:guide", "Preview"): "Aperçu", ("page:guide", "Clear"): "Effacer",
+                    ("page:guide", "Send"): "Envoyer"}
+        self.assertEqual([unit[1] for unit in website_i18n.attribute_units(source, "guide")],
+                         ["Preview", "Clear", "Send"])
+        result = website_i18n.render_attributes(source, "guide", messages)
+        self.assertEqual(result, source.replace("Preview", "Aperçu", 1)
+                         .replace("Clear", "Effacer", 1).replace("Send", "Envoyer", 1))
 
     def test_visible_choice_and_track_labels_translate_without_changing_values(self):
         source = (

@@ -114,10 +114,8 @@ const UNIVERSAL_SEQUENCE = 16;
 const UNIVERSAL_IA5_STRING = 22;
 export const IMAGE4_PREFIX_BYTES = 16;
 
-export const image4PrefixMagic = (
-  prefix: Uint8Array,
-): Image4Magic | undefined => {
-  if (prefix.length < 8 || prefix[0] !== 0x30) return undefined;
+const image4MagicOffset = (prefix: Uint8Array): number | undefined => {
+  if (prefix[0] !== 0x30) return undefined;
   let outer: Asn1BerHeader;
   let inner: Asn1BerHeader;
   try {
@@ -134,15 +132,31 @@ export const image4PrefixMagic = (
     inner.length !== 4
   )
     return undefined;
-  const at = outer.headerLength + inner.headerLength;
-  if (at + 4 > prefix.length) return undefined;
-  const magic = String.fromCharCode(
-    prefix[at] ?? 0,
-    prefix[at + 1] ?? 0,
-    prefix[at + 2] ?? 0,
-    prefix[at + 3] ?? 0,
-  );
+  return outer.headerLength + inner.headerLength;
+};
+
+export const image4PrefixMagic = (
+  prefix: Uint8Array,
+): Image4Magic | undefined => {
+  const offset = image4MagicOffset(prefix);
+  if (offset === undefined || offset + 4 > prefix.length) return undefined;
+  const magic = String.fromCharCode(...prefix.subarray(offset, offset + 4));
   return MAGICS.has(magic) ? (magic as Image4Magic) : undefined;
+};
+
+export const image4TruncatedMagicPrefix = (
+  prefix: Uint8Array,
+  fileSize = prefix.length,
+): { readonly offset: number; readonly availableBytes: number } | undefined => {
+  if (prefix.length !== fileSize) return undefined;
+  const offset = image4MagicOffset(prefix);
+  if (offset === undefined) return undefined;
+  const availableBytes = prefix.length - offset;
+  if (availableBytes < 1 || availableBytes >= 4) return undefined;
+  const observed = String.fromCharCode(...prefix.subarray(offset));
+  for (const magic of MAGICS)
+    if (magic.startsWith(observed)) return { offset, availableBytes };
+  return undefined;
 };
 
 /** @see image4PrefixMagic */
@@ -1721,11 +1735,19 @@ export const inspectImage4 = async (
     "header",
   );
   const magic = image4PrefixMagic(prefix);
-  if (magic === undefined)
+  if (magic === undefined) {
+    const cut = image4TruncatedMagicPrefix(prefix, source.length);
+    if (cut !== undefined)
+      throw truncatedInput(FORMAT, "Image4 magic is incomplete.", {
+        offset: cut.offset,
+        field: "magic",
+        extent: { availableBytes: cut.availableBytes, requiredBytes: 4 },
+      });
     return {
       kind: "unrecognized",
       detail: "Image4 magic is not IM4P, IMG4, or IM4M.",
     };
+  }
   const notes = new Notes();
   const counter = new PropertyCounter();
   const walk = new Walk(source, notes);

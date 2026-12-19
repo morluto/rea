@@ -234,6 +234,7 @@ class HtmlReferences(PageMetadata):
         self.text = []
         self.copy_targets = []
         self.aria_targets = []
+        self.form_targets = []
         self.empty_asset_attributes = []
         self.style_references = []
 
@@ -278,12 +279,21 @@ class HtmlReferences(PageMetadata):
         self.references.extend(refresh_references(tag, attrs))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
+        if tag == "label" and attributes.get("for"):
+            self.form_targets.append(("label[for]", attributes["for"]))
+        if tag == "input" and attributes.get("list"):
+            self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         for attribute in ("aria-labelledby", "aria-describedby"):
             if value := attributes.get(attribute):
                 for target in re.findall(r"[^ \t\n\r\f]+", value):
                     self.aria_targets.append((attribute, target))
+
+    def handle_data(self, data):
+        if not self.template_depth and self.cdata_elem == "style":
+            self.style_references.extend(css_references(data))
+        super().handle_data(data)
 
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
@@ -389,6 +399,9 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if page.alternates:
             if page.alternates.get(page_language) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
+            english_url = page_url(site, site / relative)
+            if page_language != "en" and "en" in page.alternates and page.alternates["en"] != english_url:
+                errors.append(f"{label}: hreflang=en must point to {english_url}")
             if "x-default" in page.alternates and page.alternates["x-default"] != page.alternates.get("en"):
                 errors.append(f"{label}: hreflang x-default must match the English edition")
             for language, target in page.alternates.items():
@@ -526,7 +539,8 @@ def check_site(site):
             return
         if not target.is_file():
             errors.append(f"{label}: missing local target: {reference}")
-        elif document_links and target in pages:
+            return
+        if document_links and target in pages:
             identifiers = browser_fragment_ids(url.fragment)
             if (
                 identifiers
@@ -534,6 +548,7 @@ def check_site(site):
                 and identifiers.isdisjoint(pages[target].named_anchors)
             ):
                 errors.append(f"{label}: missing HTML fragment: {reference}")
+        return target
 
     def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
         for reference in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
@@ -563,6 +578,9 @@ def check_site(site):
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
+        for attribute, target in page.form_targets:
+            if target not in page.ids:
+                errors.append(f"{label}: missing form association {attribute}: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")
@@ -578,6 +596,8 @@ def check_site(site):
         if source is not None:
             check_local_references(path, label, css_references(source))
 
+    svg_ids = {}
+    sprite_links = []
     for path in sorted(site.rglob("*.svg")):
         label = path.relative_to(site).as_posix()
         try:
@@ -587,20 +607,19 @@ def check_site(site):
             continue
         root_element = document.getroot()
         identifiers = {element.get("id") for element in root_element.iter() if "id" in element.attrib}
+        svg_ids[path] = identifiers
         for reference, is_use_target in svg_reference_attributes(root_element):
             checked = checked_reference(reference, label, errors)
             if checked is None:
                 continue
-            check_local_reference(path, label, *checked, document_links=True)
+            target = check_local_reference(path, label, *checked, document_links=True)
             _, url, _ = checked
-            if (
-                is_use_target
-                and url.fragment
-                and not (url.scheme or url.netloc or url.path or url.query)
-                and unquote(url.fragment) not in identifiers
-            ):
-                errors.append(f"{label}: missing SVG fragment: {reference}")
+            if is_use_target and target is not None and url.fragment and (url.path or not url.query):
+                sprite_links.append((label, reference, target, unquote(url.fragment)))
         check_local_references(path, label, svg_css_references(root_element))
+    for label, reference, target, fragment in sprite_links:
+        if target in svg_ids and fragment not in svg_ids[target]:
+            errors.append(f"{label}: missing SVG fragment: {reference}")
     indexable, metadata_errors = check_search_metadata(site, pages, unreadable, resolve_target=resolve_target)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors

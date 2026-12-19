@@ -15367,43 +15367,43 @@ msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:242
-#: website/public/assets/dino-demo.js:247
+#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:246
+#: website/public/assets/dino-demo.js:251
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:222
+#: website/public/assets/dino-demo.js:226
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:225
+#: website/public/assets/dino-demo.js:229
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:236
+#: website/public/assets/dino-demo.js:240
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:237
+#: website/public/assets/dino-demo.js:241
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:283
+#: website/public/assets/dino-demo.js:287
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-game check "
 "when rounded to three decimals."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:286
+#: website/public/assets/dino-demo.js:290
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed rule and "
@@ -15452,7 +15452,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:234
+#: website/public/assets/main.js:71 website/public/assets/main.js:237
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15472,12 +15472,12 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:222
+#: website/public/assets/main.js:225
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:247
+#: website/public/assets/main.js:250
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""

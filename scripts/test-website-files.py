@@ -105,11 +105,12 @@ class WebsitePageTextChecks(unittest.TestCase):
             '<script/>const docs = "https://rea.tools/api/missing/";</script>'
             '<style/>.logo{background:url("https://rea.tools/assets/missing.png")}</style>'
         )
-        for content in (
-            raw_text,
-            '<svg><foreignObject>' + raw_text + '</foreignObject></svg>',
-            '<svg><script/><style/></svg>',
-            '<math><script/><style/></math>',
+        stylesheet_error = "index.html: missing local target: https://rea.tools/assets/missing.png"
+        for content, stylesheet_errors in (
+            (raw_text, [stylesheet_error]),
+            ('<svg><foreignObject>' + raw_text + '</foreignObject></svg>', [stylesheet_error]),
+            ('<svg><script/><style/></svg>', []),
+            ('<math><script/><style/></math>', []),
         ):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
@@ -126,6 +127,7 @@ class WebsitePageTextChecks(unittest.TestCase):
                 ]
                 self.assertEqual(errors, [
                     "index.html: missing local target: https://rea.tools/visible-missing.html",
+                    *stylesheet_errors,
                 ])
 
     def test_script_and_style_source_are_not_visible_page_links(self):
@@ -147,6 +149,7 @@ class WebsitePageTextChecks(unittest.TestCase):
             ]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.png",
         ])
 
 
@@ -691,6 +694,27 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 5)
+
+
+class WebsiteAlternateRouteChecks(unittest.TestCase):
+    def test_reciprocal_alternates_must_describe_the_same_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            for route in ("guide", "other"):
+                with self.subTest(route=route):
+                    pages = {}
+                    for language, folder in (("en", "guide"), ("fr", f"fr/{route}")):
+                        (site / folder).mkdir(parents=True, exist_ok=True)
+                        page = VERIFY.HtmlReferences()
+                        page.feed(f'<html lang="{language}"><head>'
+                                  '<link rel="alternate" hreflang="en" href="https://rea.tools/guide/">'
+                                  f'<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/{route}/">'
+                                  '</head></html>')
+                        pages[site / folder / "index.html"] = page
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual([error for error in errors if "hreflang" in error], [] if route == "guide" else [
+                        "fr/other/index.html: hreflang=en must point to https://rea.tools/other/",
+                    ])
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):

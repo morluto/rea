@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
@@ -97,6 +97,9 @@ def checked_contributors(data):
             url = urlsplit(value)
             if url.scheme != "https" or url.netloc != host or not url.path:
                 raise ValueError(f"Invalid public {key}: {login}")
+            if key == "html_url" and person["type"] == "User":
+                if unquote(url.path).rstrip("/").casefold() != "/" + login.casefold():
+                    raise ValueError(f"Contributor profile does not match login: {login}")
         ids.add(identity)
         logins.add(login.casefold())
     return data
@@ -627,7 +630,7 @@ def new_page(root, route, title, description):
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
-    from website_i18n import languages, reading_pages
+    from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
     if alias in {language["code"].casefold() for language in inventory[1:]}:
         original = site.joinpath(*parts.parts[1:], "index.html")
@@ -639,6 +642,11 @@ def new_page(root, route, title, description):
     if path.exists():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
     available_markdown_sidecar(site, path)
+    for language in inventory[1:]:
+        edition = site / localized_path(path.relative_to(site), language["code"])
+        if edition.exists():
+            raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
+        available_markdown_sidecar(site, edition)
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
