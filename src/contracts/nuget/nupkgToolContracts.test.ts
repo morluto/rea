@@ -1,8 +1,10 @@
 import { expect, it } from "vitest";
 
-import { toolContract } from "../toolContracts.js";
+import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nupkgToolContracts.js";
 
-const description = toolContract("inspect_nuget_nupkg").description;
+const description = NUGET_NUPKG_TOOL_CONTRACTS.find(
+  ({ name }) => name === "inspect_nuget_nupkg",
+)?.description;
 
 it("describes inspect_nuget_nupkg's budgeted delivery and withheld summary recovery", () => {
   expect(description).toContain(
