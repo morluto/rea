@@ -26,7 +26,9 @@ describe("romfs domain parser", () => {
     expect(hasRomfsMagic(valid.subarray(0, 16))).toBe(true);
     expect(hasRomfsMagic(valid.subarray(0, 15))).toBe(true);
     expect(hasRomfsMagic(valid.subarray(0, 8))).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 7))).toBe(false);
+    expect(hasRomfsMagic(valid.subarray(0, 7))).toBe(true);
+    expect(hasRomfsMagic(Buffer.alloc(0))).toBe(false);
+    expect(hasRomfsMagic(Buffer.from("-rom2"))).toBe(false);
     expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"))).toBe(false);
   });
 
