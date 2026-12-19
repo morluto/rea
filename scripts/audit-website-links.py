@@ -64,6 +64,8 @@ def github_contents(repo, parts, source_route, *, requires_directory):
     if not parts:
         return None
     ref = parts[0]
+    if not ref:
+        raise InvalidLink(f"{label} has an empty ref")
     suffix = "/".join(parts)
     if namespace or not re.fullmatch(r"[0-9a-f]{40}", ref):
         scopes = (namespace,) if namespace else ("heads", "tags")
