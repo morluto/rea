@@ -15482,23 +15482,23 @@ msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
 
-#: website/public/assets/page.js:76
+#: website/public/assets/page.js:77
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:88
+#: website/public/assets/page.js:91
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:89 website/public/assets/page.js:92
+#: website/public/assets/page.js:95 website/public/assets/page.js:99
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:109 website/public/assets/page.js:114
+#: website/public/assets/page.js:116 website/public/assets/page.js:121
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
