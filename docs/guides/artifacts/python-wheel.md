@@ -139,6 +139,13 @@ A zero budget skips digest checks. REA still compares usable `RECORD` sizes
 with the ZIP sizes for unencrypted members with supported hashes, so
 `size-mismatch` can appear even when `coverage.verified_bytes` is zero.
 
+When `inspect-python-wheel --json` returns `unsupported_target`, check
+`details.failure_kind`. If the file contains only `PK`, the reader recognizes
+a partial ZIP signature and reports `truncated` with `details.field` set to
+`header`, 2 bytes available and 4 required. Retrieve the complete wheel.
+A file containing only `PKX` returns `unrecognized` because the third byte
+rules out the supported ZIP signatures. Check which file you selected.
+
 Invalid ZIP input, including a member whose data fails its ZIP checksum while
 being hashed, fails without a partial inventory. A missing, duplicated,
 encrypted or non-UTF-8 metadata member succeeds with the inventory and an
