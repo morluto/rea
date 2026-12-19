@@ -24,6 +24,7 @@ import {
   electronFuseName,
   electronFuseState,
   ELECTRON_FUSE_SENTINEL,
+  ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES,
   type ElectronFuseSentinel,
   type ElectronFuseSlice,
 } from "../domain/electron/electronFuses.js";
@@ -47,7 +48,6 @@ export const ELECTRON_FUSE_LIMITS = {
 } as const;
 
 const SENTINEL = Buffer.from(ELECTRON_FUSE_SENTINEL, "ascii");
-const PARTIAL_SENTINEL_MIN_BYTES = 4;
 
 export interface ElectronFuseImage {
   readonly sha256: string;
@@ -341,7 +341,7 @@ const trailingSentinelPrefix = (
   if (sliceEnd !== fileSize) return undefined;
   for (
     let length = Math.min(state.carry.length, SENTINEL.length - 1);
-    length >= PARTIAL_SENTINEL_MIN_BYTES;
+    length >= ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES;
     length -= 1
   ) {
     if (

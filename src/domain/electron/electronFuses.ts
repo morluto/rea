@@ -8,6 +8,8 @@ import {
 
 export const ELECTRON_FUSE_SENTINEL = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
 
+export const ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES = 4;
+
 export const ELECTRON_FUSE_STATE_BYTES = {
   disabled: 0x30,
   enabled: 0x31,
@@ -309,7 +311,14 @@ const validateReportBounds = (
         message: "Slice range extends outside the selected artifact.",
       });
     for (const [sentinelIndex, sentinel] of slice.sentinels.entries())
-      validateSentinel(slice, sentinel, sliceIndex, sentinelIndex, context);
+      validateSentinel(
+        slice,
+        sentinel,
+        size,
+        sliceIndex,
+        sentinelIndex,
+        context,
+      );
   }
   const expected = new Set(
     describeElectronFuseFindings(
@@ -351,10 +360,12 @@ const implicationKey = (fact: ElectronFuseImplication): string =>
 const validateSentinel = (
   slice: ElectronFuseSlice,
   sentinel: ElectronFuseSentinel,
+  fileSize: number,
   sliceIndex: number,
   sentinelIndex: number,
   context: z.RefinementCtx,
 ): void => {
+  const sliceEnd = slice.file_offset + slice.size;
   const sentinelEnd = sentinel.sentinel_offset + ELECTRON_FUSE_SENTINEL.length;
   const wireEnd =
     sentinelEnd +
@@ -362,11 +373,14 @@ const validateSentinel = (
     (sentinel.declared_length === null ? 0 : 1) +
     sentinel.fuses.length;
   const truncatedSentinel =
+    sliceEnd === fileSize &&
+    sliceEnd - sentinel.sentinel_offset >=
+      ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES &&
     !sentinel.complete &&
     sentinel.wire_version === null &&
     sentinel.declared_length === null &&
     sentinel.fuses.length === 0;
-  if (wireEnd > slice.file_offset + slice.size && !truncatedSentinel)
+  if (wireEnd > sliceEnd && !truncatedSentinel)
     context.addIssue({
       code: "custom",
       path: ["slices", sliceIndex, "sentinels", sentinelIndex],
@@ -374,7 +388,7 @@ const validateSentinel = (
     });
   if (
     sentinel.sentinel_offset < slice.file_offset ||
-    (sentinelEnd > slice.file_offset + slice.size && !truncatedSentinel)
+    (sentinelEnd > sliceEnd && !truncatedSentinel)
   )
     context.addIssue({
       code: "custom",
