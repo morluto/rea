@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -201,9 +202,10 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "ar-EG" });
   const origin = "https://rea.tools";
   let requests = 0;
+  let language = "en";
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.href === "https://api.github.com/repos/morluto/rea") {
@@ -217,7 +219,7 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
     if (url.pathname === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: `<!doctype html><html lang="en"><a class="nav-github" href="/">
+        body: `<!doctype html><html lang="${language}"><a class="nav-github" href="/">
           <span class="nav-github-count" hidden></span></a>
           <script src="/main.js"></script></html>`,
       });
@@ -240,4 +242,37 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
   await page.reload();
   await link.waitFor({ timeout: 3000 });
   assert.equal(requests, 1);
+
+  await t.test(
+    "cached stars use the browser locale when the page language is empty",
+    async () => {
+      language = "";
+      await page.reload();
+      await page
+        .getByRole("link", { name: "REA on GitHub (٤٢)" })
+        .waitFor({ timeout: 3000 });
+      assert.equal(await page.locator(".nav-github-count").textContent(), "٤٢");
+      assert.equal(requests, 1);
+    },
+  );
+  await t.test(
+    "the shared header shows cached stars before main.js runs",
+    async () => {
+      const header = await readFile(
+        new URL("./templates/header.html.tmpl", import.meta.url),
+        "utf8",
+      );
+      await page.route(origin + "/", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html lang=""><body>${header}</body></html>`,
+        }),
+      );
+      await page.reload();
+      const count = page.locator(".nav-github-count");
+      assert.ok(await count.isVisible());
+      assert.equal(await count.textContent(), "٤٢");
+      assert.equal(requests, 1);
+    },
+  );
 });

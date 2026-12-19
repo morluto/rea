@@ -5,7 +5,7 @@ async function initializeGitHubStars(t) {
   const key = "rea-github-stars";
   const show = (stars) => {
     const formatted = new Intl.NumberFormat(
-      document.documentElement.lang,
+      document.documentElement.lang || undefined,
     ).format(stars);
     const label = t("REA on GitHub ({count})", { count: formatted });
     count.textContent = formatted;
