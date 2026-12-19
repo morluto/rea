@@ -1,9 +1,40 @@
-const limitName = String.raw`\w*(?:Limit|Budget|Exhausted|Exceeded)\w*`;
-const localLimitClass = new RegExp(
-  String.raw`(?:\bclass\s+${limitName}|\b(?:const|let|var)\s+${limitName}\s*=\s*class(?:\s+[A-Za-z_$][\w$]*)?)\s*(?:<[^{]*?>)?\s*extends\s+(?:Error|BinaryResourceFailure)\b`,
-  "gu",
-);
+import { parse } from "@babel/parser";
+import { traverseFast } from "@babel/types";
 
-/** @param {string} content */
-export const localLimitErrorClassCount = (content) =>
-  content.match(localLimitClass)?.length ?? 0;
+const limitName = /Limit|Budget|Exhausted|Exceeded/u;
+
+const isLimitBase = (node) =>
+  node?.type === "Identifier" &&
+  (node.name === "Error" || node.name === "BinaryResourceFailure");
+
+/** @param {string} source */
+export const localLimitErrorClassCount = (source) => {
+  if (!source.includes("class")) return 0;
+
+  const classes = new Set();
+  const tree = parse(source, {
+    sourceType: "unambiguous",
+    plugins: ["typescript"],
+    attachComment: false,
+  });
+  traverseFast(tree, (node) => {
+    if (
+      (node.type === "ClassDeclaration" || node.type === "ClassExpression") &&
+      node.id &&
+      limitName.test(node.id.name) &&
+      isLimitBase(node.superClass)
+    ) {
+      classes.add(node);
+    }
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id.type === "Identifier" &&
+      limitName.test(node.id.name) &&
+      node.init?.type === "ClassExpression" &&
+      isLimitBase(node.init.superClass)
+    ) {
+      classes.add(node.init);
+    }
+  });
+  return classes.size;
+};

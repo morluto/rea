@@ -70,3 +70,22 @@ it("does not double count a class expression whose own name also identifies it",
     localLimitErrorClassCount("const ProbeFailure = class extends Error {};"),
   ).toBe(0);
 });
+
+it.each([
+  ["typed", "const ProbeLimitFailure: typeof Error = class extends Error {};"],
+  ["grouped", "const first = 0, ProbeLimitFailure = class extends Error {};"],
+])(
+  "counts a class expression in a %s variable declaration",
+  (_kind, source) => {
+    expect(localLimitErrorClassCount(source)).toBe(1);
+  },
+);
+
+it("ignores class text in strings and comments", () => {
+  expect(
+    localLimitErrorClassCount(
+      'const example = "class ProbeLimit extends Error {}";\n' +
+        "// class OtherBudget extends Error {}",
+    ),
+  ).toBe(0);
+});
