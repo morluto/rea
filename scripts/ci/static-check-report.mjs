@@ -86,7 +86,6 @@ const parseChangedLintFiles = () => {
   return files;
 };
 
-// Oxlint owns validation. Only read the options that affect report handling.
 const oxlintOptionTypes = {
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "V" },
