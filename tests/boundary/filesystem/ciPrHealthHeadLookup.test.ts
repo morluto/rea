@@ -453,3 +453,85 @@ it("recovers conflicts beyond 40 details when the open PR listing is partial and
   expect(batches).toEqual([16, 16, 13]);
   expect(details).toEqual([]);
 });
+
+it("prioritizes exact run proof within four head batches during a partial PR listing", async () => {
+  const pulls = Array.from({ length: 100 }, (_, i) => ({
+    ...pull(i + 1, "topic-" + String(i + 1), i >= 66),
+    mergeable: null,
+  }));
+  const runs = [
+    { id: 1001, ref: "topic-1", headSha: otherSha },
+    { id: 1002, ref: "topic-66", headSha: sha },
+  ].map(({ id, ref, headSha }) => ({
+    id,
+    event: "pull_request",
+    head_branch: ref,
+    head_repository: { id: forkId },
+    head_sha: headSha,
+    status: "completed",
+    conclusion: "success",
+    created_at: createdAt,
+    pull_requests: [],
+  }));
+  const batches: string[][] = [];
+  const details: number[] = [];
+  const report = await collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) {
+        if (!endpoint.endsWith("&page=1")) throw new Error("page unavailable");
+        return pulls;
+      }
+      if (endpoint.includes("/runs?"))
+        return { total_count: runs.length, workflow_runs: runs };
+      const number = Number(endpoint.split("/").at(-1));
+      details.push(number);
+      return pull(number, "topic-" + String(number));
+    },
+    apiHeadLookup: async (_repository, refs) => {
+      batches.push([...refs]);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            ...Object.fromEntries(
+              refs.map((ref, index) => [
+                "head" + String(index),
+                connection([
+                  {
+                    ...graphHead(Number(ref.slice("topic-".length)), ref),
+                    mergeable: "MERGEABLE",
+                  },
+                ]),
+              ]),
+            ),
+          },
+        },
+      };
+    },
+  });
+
+  expect(batches.map((batch) => batch.length)).toEqual([16, 16, 16, 16]);
+  expect(batches[0]?.[0]).toBe("topic-66");
+  expect(details).toEqual([64, 65]);
+  expect(report.scan.pullRequestInventoryComplete).toBe(false);
+  expect(report.counts.missing).toBe(0);
+  expect(
+    report.pullRequests.find(({ number }) => number === 66)?.ci,
+  ).toMatchObject({
+    category: "completed_success",
+    runs: [
+      { id: 1002, identityBasis: "event_unique_head_ref_and_repository_id" },
+    ],
+  });
+  expect(
+    report.pullRequests.find(({ number }) => number === 1)?.ci,
+  ).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_identity_ambiguous",
+    runs: [{ id: 1001, identityBasis: "ambiguous_head_identity" }],
+  });
+});
