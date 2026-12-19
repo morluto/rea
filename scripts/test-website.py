@@ -1652,6 +1652,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                                      "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
                         self.assertTrue(any(expected in error for error in errors), errors)
 
+    def test_duplicate_svg_symbols_are_scoped_to_each_asset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text("<main>Guide</main>")
+            (site / "icons.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="play"/><g id="play"/>'
+                '<use href="#play"/><use href="#missing"/></svg>')
+            (site / "other.svg").write_text('<svg><g id="play"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate SVG" in e],
+                             ["icons.svg: duplicate SVG ID 'play'"])
+            self.assertIn("icons.svg: missing SVG fragment: #missing", errors)
+
     def test_unreadable_svg_does_not_hide_other_artifact_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()

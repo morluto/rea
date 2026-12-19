@@ -606,7 +606,14 @@ def check_site(site):
             errors.append(f"{label}: invalid SVG XML: {error}")
             continue
         root_element = document.getroot()
-        identifiers = {element.get("id") for element in root_element.iter() if "id" in element.attrib}
+        identifiers = set()
+        for element in root_element.iter():
+            identifier = element.get("id")
+            if identifier is None:
+                continue
+            if identifier in identifiers:
+                errors.append(f"{label}: duplicate SVG ID {identifier!r}")
+            identifiers.add(identifier)
         svg_ids[path] = identifiers
         for reference, is_use_target in svg_reference_attributes(root_element):
             checked = checked_reference(reference, label, errors)
