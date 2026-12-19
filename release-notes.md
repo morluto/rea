@@ -3014,6 +3014,7 @@
 * **jvm:** verify classes from installed JDK compilers ([#20903](https://github.com/morluto/rea/issues/20903)) ([934046b](https://github.com/morluto/rea/commit/934046b162a62618690b61bf2f191a72614b0075))
 * **jvm:** verify real class files across native host runners ([#20817](https://github.com/morluto/rea/issues/20817)) ([f1fb18e](https://github.com/morluto/rea/commit/f1fb18e21898ce9aab6b9040de6beb5bbde1acf5))
 * **jvm:** verify real Vineflower exports across six host configurations ([#22026](https://github.com/morluto/rea/issues/22026)) ([5af0126](https://github.com/morluto/rea/commit/5af0126131a02291b66a22d89586ddcdc50214fd))
+* **jvm:** verify selected method bytes and references on native hosts ([#20913](https://github.com/morluto/rea/issues/20913)) ([e8fd4ef](https://github.com/morluto/rea/commit/e8fd4eff77217785dce6b7ed368af50ee6bf66e2))
 * **jvm:** verify source summaries against retained exports ([#22043](https://github.com/morluto/rea/issues/22043)) ([6dda2f6](https://github.com/morluto/rea/commit/6dda2f68046cce20281a1763c5037a76ccdb60e3))
 * keep deliberate fixture signals out of systemd-coredump ([#6886](https://github.com/morluto/rea/issues/6886)) ([b9e9851](https://github.com/morluto/rea/commit/b9e98515739e620916820dcd69cc755de0328bae))
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
