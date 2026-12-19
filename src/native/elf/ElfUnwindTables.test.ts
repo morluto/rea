@@ -1442,6 +1442,21 @@ it("bounds the symbol-name text decoded for one page by its own allowance", asyn
       }),
     }),
   );
+  const raised = await parse(bytes, {
+    limit: 300,
+    max_text_bytes: 20 * 1024 * 1024,
+  });
+  expect(raised.ranges).toHaveLength(300);
+  await expect(
+    parse(elfUnwindFixture(), { max_text_bytes: 1 }),
+  ).rejects.toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "limit",
+        limit: { name: "symbol_name_text_bytes", maximum: 1 },
+      }),
+    }),
+  );
 });
 
 it("reads only the selected symbol name when adjacent ranges share string bytes", async () => {
