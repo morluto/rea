@@ -21,6 +21,14 @@ it.each([
     "a backticked option after a pass suggestion",
     '"Retry, or pass `--semantic-precision JSON`."',
   ],
+  [
+    "an escaped backtick option inside a template literal",
+    "`Retry, or use \\`--max-heap-mb\\`.`",
+  ],
+  [
+    "an escaped double quote inside a quoted string",
+    '"Retry, or use \\"--max-heap-mb\\"."',
+  ],
   ["a flag spelled in a backtick binding", "cliFlag: `--max-heap-mb`"],
   ["a flag spelled in a single-quoted binding", "cliFlag: '--max-heap-mb'"],
   [
