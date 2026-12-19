@@ -51,6 +51,23 @@ fingerprint and the same known architecture. Extents are never guessed from the
 next entry, and relocations are not normalized. A larger mapped read can serve
 several observed bodies; only needed ranges need to be captured.
 
+If a selected read returns `evidence_integrity_mismatch` with `details.reason`
+set to `requested_address_unverified` or `address_space_unverified`, use
+`details.side` and `details.evidence_id` to locate the observation. Compare
+`details.requested_address` and `details.reported_address` before choosing a
+replacement:
+
+- `requested_address_unverified` means the request cannot be parsed as a
+  coordinate. For example, a request for `30` does not establish that the
+  caller meant the reported `0x30`.
+- `address_space_unverified` can occur when the offsets agree but only one
+  address names a space, as with `CODE:0x30` and `0x30`.
+
+For these two reasons, verify the intended offset and address space, then
+select a consistent read or omit it if you can compare without the bytes.
+Two different offsets or two conflicting explicit spaces contradict the
+request. REA marks that failure with `retry_class: "never"`.
+
 For a matched function, its `evidence_links` include the selected byte reads
 that covered its body. Request the `function-matches` view with
 `collection: "byte-sources"` to page the selected `read_bytes` source IDs,
@@ -149,9 +166,28 @@ rea match-native-functions request.json \
 ```
 
 Each summary's `normalized_result.parent_evidence_id` names the complete
-inventory in its bundle. Without `--detail summary`, `list-procedures --json`
-prints the complete Evidence, which the request can carry inline as `left` or
+inventory in its bundle. The `list_procedures` inventory is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget):
+with `detail` omitted, `list-procedures --json` prints the complete Evidence
+when it fits the default 32,768-byte agent result budget. A larger inventory
+prints a retained summary with `delivery` metadata instead of the complete
+rows, so the default output is not always a matchable inventory.
+
+For a budgeted CLI result with `delivery.next`, use `delivery.evidence_id`
+as the `retained-evidence` reference and pass the bundle at
+`delivery.next.arguments.source.path` with `--source-bundle`. Follow
+`delivery.next` with `rea inspect-analysis-view` to page that record. If the
+summary also exceeds the budget, the CLI keeps the delivery facts and omits the
+summary. If the CLI could not save the bundle, rerun with
+`--detail summary --evidence_output FILE` for a portable bundle or with
+`--detail complete` to supply the complete Evidence inline as `left` or
 `right`.
+
+MCP applies the same budget when `detail` is omitted and the session can retain
+and page the result. Use `delivery.evidence_id` as a retained reference in that
+session, or request `detail: "complete"` for the full rows. When MCP withholds
+an over-budget summary, the complete inventory stays in the session and the
+error includes its paging request.
 
 `source_bundle` resolves exact references from authenticated local bundles.
 Default summary requires `evidence_output`, retaining full matching Evidence and

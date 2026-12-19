@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/real-jvm-class-identity.yml
       - tests/fixtures/jvm/Probe.java
+      - tests/fixtures/jvm/Word.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
       - src/artifacts/JvmMemberReader.ts
       - src/domain/formatMetadata/jvmClassMetadata.ts
@@ -41,6 +42,7 @@ jobs:
       EXPECTED_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
       HUSKY: "0"
+      TURBO_TOKEN: ""
       TURBO_CACHE: local:rw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,6 +92,12 @@ jobs:
               -d "$root/$release" tests/fixtures/jvm/Probe.java
             "$home/bin/javap" -verbose "$root/$release/fixtures/Probe.class" |
               grep -F "major version: $((release + 44))"
+            if [[ "$release" == 8 ]]; then
+              "${compiler[@]}" -proc:none -g:none -J-Xmx256m -J-XX:ActiveProcessorCount=2 \
+                -d "$root/$release" tests/fixtures/jvm/Word.java
+              "$home/bin/javap" -verbose "$root/$release/sample/Word.class" |
+                grep -F 'ACC_BRIDGE, ACC_SYNTHETIC'
+            fi
           done
           (
             cd "$root"

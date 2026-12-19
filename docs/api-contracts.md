@@ -4,6 +4,15 @@
 (`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
 and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
+For YAML input, pass `--contract-format openapi-yaml` on the CLI or
+`format: "openapi-yaml"` in MCP. The filename extension does not select
+the parser. The CLI's `--format` option controls output, so you can read a
+YAML specification and return JSON:
+
+```sh
+rea inspect-api-contract ./openapi.yaml --contract-format openapi-yaml --detail complete --json
+```
+
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI

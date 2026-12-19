@@ -79,6 +79,14 @@ const inspectedInventory = (raw: unknown) => {
 
 const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
 
+const memberPage = (value: unknown, sha256: string) => {
+  const evidence = parseEvidence(value);
+  expect(evidence.subject).toMatchObject({
+    identity: { format: "jvm-class", sha256 },
+  });
+  return jvmMemberResultSchema.parse(evidence.normalized_result);
+};
+
 const javacReleases = async (root: string) => {
   const releases = (await readdir(root))
     .filter((name) => /^[1-9][0-9]*$/u.test(name))
@@ -204,13 +212,6 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       const bytes = await readFile(path);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       await callOk(call, "open_binary", { path });
-      const page = (value: unknown) => {
-        const evidence = parseEvidence(value);
-        expect(evidence.subject).toMatchObject({
-          identity: { format: "jvm-class", sha256 },
-        });
-        return jvmMemberResultSchema.parse(evidence.normalized_result);
-      };
       const compare = async (
         table: "methods" | "references" | "class_constants",
         filters: Record<string, string | boolean>,
@@ -231,8 +232,8 @@ cliTest.skipIf(realFixtureRoot === undefined)(
           ],
         });
         expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
-        const result = page(reply.structuredContent);
-        expect(page(listed.json)).toEqual(result);
+        const result = memberPage(reply.structuredContent, sha256);
+        expect(memberPage(listed.json, sha256)).toEqual(result);
         expect(result).toMatchObject({
           table,
           internal_name: "fixtures/Probe",
@@ -306,6 +307,73 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       await callOk(call, "close_binary", {});
       expect((await readFile(path)).equals(bytes)).toBe(true);
     }
+  },
+);
+
+cliTest.skipIf(realFixtureRoot === undefined)(
+  "distinguishes a Java 8 bridge method from its typed declaration through CLI and MCP",
+  async ({ cli }) => {
+    const path = join(realFixtureRoot!, "8", "sample", "Word.class");
+    const bytes = await readFile(path);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(bytes.readUInt16BE(6)).toBe(52);
+    const listed = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "methods",
+        "--name",
+        "compareTo",
+        "--include-bytecode",
+        "--json",
+      ],
+    });
+    expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const reply = await callOk(call, "inspect_jvm_members", {
+      table: "methods",
+      name: "compareTo",
+      include_bytecode: true,
+    });
+    const page = memberPage(reply.structuredContent, sha256);
+    expect(memberPage(listed.json, sha256)).toEqual(page);
+    expect(page).toMatchObject({
+      internal_name: "sample/Word",
+      coverage: { total: 2, exhausted: true },
+      filter_coverage: { unresolved: 0 },
+      limitations: [],
+    });
+    if (page.table !== "methods") throw new Error("Expected methods");
+    expect(page.items).toHaveLength(2);
+    for (const [descriptor, flags] of [
+      ["(Lsample/Word;)I", ["public"]],
+      ["(Ljava/lang/Object;)I", ["public", "bridge", "synthetic"]],
+    ] as const) {
+      const method = page.items.find((item) => item.descriptor === descriptor);
+      if (method?.bytecode?.status !== "present")
+        throw new Error(`Missing compareTo${descriptor} bytecode`);
+      expect(method.name).toBe("compareTo");
+      expect(method.access_flag_names).toEqual(flags);
+      const code = method.bytecode;
+      expect(code.byte_offset).toBeGreaterThan(method.byte_offset);
+      expect(code.byte_offset + code.byte_length).toBeLessThanOrEqual(
+        method.byte_offset + method.byte_length,
+      );
+      const original = bytes.subarray(
+        code.byte_offset,
+        code.byte_offset + code.byte_length,
+      );
+      expect(code.bytes_hex).toBe(original.toString("hex"));
+      expect(code.sha256).toBe(
+        createHash("sha256").update(original).digest("hex"),
+      );
+      if (descriptor === "(Ljava/lang/Object;)I")
+        expect(code.bytes_hex).toMatch(/^2a2bc0[0-9a-f]{4}b6[0-9a-f]{4}ac$/u);
+    }
+    await callOk(call, "close_binary", {});
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
 

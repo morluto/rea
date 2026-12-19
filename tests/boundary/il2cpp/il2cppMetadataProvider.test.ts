@@ -374,25 +374,29 @@ it("counts an unclaimed parameter table before allocating any member rows", asyn
 it.each([
   {
     name: "shared-name row lower bound",
-    bytes: () => sharedNameMetadata(65_536, 1_100),
+    fixtureName: () => "A".repeat(65_536),
+    methods: 1_100,
     limit: undefined,
   },
   {
     name: "JSON escaping",
-    bytes: () => sharedNameMetadata(4096, 1, 0x01),
+    fixtureName: () => "\u0001".repeat(4096),
+    methods: 1,
     limit: 8192,
   },
   {
     name: "UTF-8 expansion",
-    bytes: () => sharedNameMetadata(Buffer.from("雪".repeat(4096)), 1),
+    fixtureName: () => "雪".repeat(4096),
+    methods: 1,
     limit: 8192,
   },
 ])(
   "refuses $name before allocating serialized text",
-  async ({ bytes, limit }) => {
+  async ({ fixtureName, methods, limit }) => {
     const root = await createTestTempDirectory("rea-il2cpp-text-budget-");
     const path = join(root, "global-metadata.dat");
-    await writeFile(path, bytes());
+    const methodName = fixtureName();
+    await writeFile(path, sharedNameMetadata(Buffer.from(methodName), methods));
     const stringify = vi.spyOn(JSON, "stringify");
     const result = await inspectMetadata(path, limit);
     expect(result.ok).toBe(false);
@@ -400,9 +404,19 @@ it.each([
       expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
     expect(
       stringify.mock.calls.some(
-        ([value]) =>
-          (typeof value === "string" && value.length >= 4096) ||
-          (typeof value === "object" && value !== null && "methods" in value),
+        ([value]: readonly unknown[]) =>
+          value === methodName ||
+          (typeof value === "object" &&
+            value !== null &&
+            "methods" in value &&
+            Array.isArray(value.methods) &&
+            value.methods.some(
+              (method: unknown) =>
+                typeof method === "object" &&
+                method !== null &&
+                "name" in method &&
+                method.name === methodName,
+            )),
       ),
     ).toBe(false);
   },
@@ -718,6 +732,50 @@ it("retains the exact source when recognized magic has no complete version", asy
         sha256: createHash("sha256").update(bytes).digest("hex"),
       },
       inventory_status: "not-returned-as-complete",
+    },
+  });
+});
+
+it.each([1, 2, 3])(
+  "reports metadata cut after %i byte(s) of the magic as truncated",
+  async (length) => {
+    const root = await createTestTempDirectory("rea-il2cpp-cut-magic-");
+    const path = join(root, "global-metadata.dat");
+    const magic = Buffer.alloc(4);
+    magic.writeUInt32LE(0xfab11baf, 0);
+    await writeFile(path, magic.subarray(0, length));
+    const result = await inspectMetadata(path);
+
+    if (result.ok) throw new Error("Expected truncated metadata magic");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      path,
+      failure: {
+        kind: "truncated",
+        format: "il2cpp-metadata",
+        detail: `truncated-header: the file has ${length} bytes and ends inside the 4-byte IL2CPP global-metadata magic 0xFAB11BAF`,
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file that starts with part of the magic unrecognized", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-near-magic-");
+  const path = join(root, "global-metadata.dat");
+  await writeFile(path, Buffer.from([0xaf, 0x1b, 0xb1, 0x00, 0, 0, 0, 0]));
+  const result = await inspectMetadata(path);
+
+  if (result.ok) throw new Error("Expected unrecognized metadata magic");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    path,
+    failure: {
+      kind: "unsupported",
+      format: "il2cpp-metadata",
+      detail: expect.stringMatching(/^unrecognized-magic: /u),
     },
   });
 });
