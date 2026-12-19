@@ -578,6 +578,8 @@
 
 - Verify local targets of legacy SVG `xlink:href` references in website HTML and Markdown. [#21221](https://github.com/morluto/rea/pull/21221). Thanks @XiaoBinGan.
 
+- Verify local asset and import URLs in website style blocks. [#21603](https://github.com/morluto/rea/pull/21603). Thanks @XiaoBinGan.
+
 - Report a present but empty destination on website link elements. [#21536](https://github.com/morluto/rea/pull/21536). Thanks @XiaoBinGan.
 
 - Ignore Markdown links and images written as literal text inside HTML text elements. [#21561](https://github.com/morluto/rea/pull/21561). Thanks @2SinceJuly.
