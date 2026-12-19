@@ -198,6 +198,14 @@ type ArParse = {
 
 const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
   if (
+    bytes.length === AR_MAGIC.length - 1 &&
+    AR_MAGIC.subarray(0, bytes.length).equals(bytes)
+  )
+    throw new DebPackageFormatFailure(
+      "truncated",
+      `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
+    );
+  if (
     bytes.length < AR_MAGIC.length ||
     !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
   )

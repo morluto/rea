@@ -405,7 +405,7 @@ export const parseEvtxArchive = (
       ),
       limitations: [...limitations],
     });
-  if (!hasEvtxHeader(bytes)) {
+  if (!hasEvtxHeader(bytes, artifact.bytes)) {
     diagnose(
       state,
       null,

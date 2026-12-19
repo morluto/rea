@@ -203,6 +203,11 @@ and `secure_version`), the `checksum` and `appended_sha256` statuses,
 `coverage` and `limitations`. The summary's `inventory_evidence_ids` name the
 Evidence that holds the full facts, every segment included.
 
+To [check a build ELF](esp-image.md#checking-a-build-elf), choose the app
+by partition path and use its `facts.image.descriptor.app_elf_sha256`
+(`summary.descriptor.app_elf_sha256` in the summary). Several slots can
+hold the same build. The digest cannot tell you which slot is running.
+
 With `detail` omitted, the CLI and MCP return complete Evidence inline when it
 fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget),

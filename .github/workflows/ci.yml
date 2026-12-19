@@ -239,15 +239,15 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Validate source architecture before dependency installation
-        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
-        run: node scripts/verify/architecture-guards.mjs
       - name: Cache npm package downloads
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
           save: "true"
       - run: npm ci
+      - name: Validate source architecture
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
+        run: node scripts/verify/architecture-guards.mjs
       - name: Reject new source commentary
         if: github.event_name == 'pull_request'
         env:

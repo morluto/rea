@@ -233,12 +233,127 @@ const controlHead = (tokens) => {
   );
 };
 
-const markToken = (token, tokens, parens, braces) => {
+const isExpressionBeforeFunction = (token, prior) =>
+  token?.opensSubstitution === true ||
+  (token?.kind === "punct" && !/^[;{})\]]$/u.test(token.text)) ||
+  (token?.keyword === true && !/^(?:default|do|else)$/u.test(token.text)) ||
+  (token?.kind === "id" && token.text === "extends" && !isMemberAccess(prior));
+
+const hasLineBreak = (source, left, right) =>
+  /[\n\r\u2028\u2029]/u.test(
+    source.slice(left.start + left.text.length, right.start),
+  );
+
+const startsFunctionExpression = (source, token, tokens) => {
+  let before = tokens.length - 1;
+  const preceding = tokens[before];
+  if (
+    preceding?.kind === "id" &&
+    preceding.text === "async" &&
+    !isMemberAccess(tokens[before - 1]) &&
+    !hasLineBreak(source, preceding, token)
+  )
+    before -= 1;
+  const context = tokens[before];
+  return (
+    isExpressionBeforeFunction(context, tokens[before - 1]) &&
+    (!/^(?:return|yield)$/u.test(context.text) ||
+      !hasLineBreak(source, context, token))
+  );
+};
+
+const markFunctionParameters = (token, state) => {
+  const pending = state.functionParameters;
+  if (pending === undefined) return false;
+  if (token.text === "<") {
+    pending.typeDepth += 1;
+    pending.prefix = "typed";
+    return false;
+  }
+  if (pending.typeDepth > 0) {
+    if (token.text === ">") pending.typeDepth -= 1;
+    return false;
+  }
+  if (token.text === "*" && pending.prefix === "function") {
+    pending.prefix = "generator";
+    return false;
+  }
+  if (token.kind === "id" && /^(?:function|generator)$/u.test(pending.prefix)) {
+    pending.prefix = "name";
+    return false;
+  }
+  state.functionParameters = undefined;
+  return token.text === "(";
+};
+
+const endsType = (token, previous) => {
+  if (token.kind === "id") {
+    if (isMemberAccess(previous)) return true;
+    if (token.text === "is" && previous?.kind === "id") return false;
+    return !/^(?:extends|infer|keyof|readonly|typeof)$/u.test(token.text);
+  }
+  return (
+    token.kind === "number" ||
+    token.kind === "string" ||
+    token.kind === "substitution-end" ||
+    (token.kind === "punct" && /^[)\]}>]$/u.test(token.text))
+  );
+};
+
+const markFunctionReturn = (token, tokens, state) => {
   const previous = tokens.at(-1);
-  if (token.text === "(") parens.push(controlHead(tokens));
-  else if (token.text === ")" && parens.pop() === true)
-    token.controlHead = true;
-  else if (
+  const { parens, braces } = state;
+  if (token.text === ":" && previous?.functionExpressionHead === true)
+    state.functionReturn = {
+      parens: parens.length,
+      braces: braces.length,
+      typeDepth: 0,
+    };
+  const pending = state.functionReturn;
+  if (
+    pending === undefined ||
+    pending.parens !== parens.length ||
+    pending.braces !== braces.length
+  )
+    return false;
+  if (token.text === "<" || token.text === "[") pending.typeDepth += 1;
+  else if (pending.typeDepth > 0 && (token.text === "]" || token.text === ">"))
+    pending.typeDepth -= 1;
+  if (pending.typeDepth !== 0) return false;
+  if (token.text === "{" && endsType(previous, tokens.at(-2))) {
+    state.functionReturn = undefined;
+    return true;
+  }
+  if (/^[;,)=}]$/u.test(token.text)) state.functionReturn = undefined;
+  return false;
+};
+
+const markToken = (source, token, tokens, state) => {
+  const { parens, braces } = state;
+  const previous = tokens.at(-1);
+  const functionParameterOpen = markFunctionParameters(token, state);
+  const typedFunctionBody = markFunctionReturn(token, tokens, state);
+  if (
+    token.kind === "id" &&
+    token.text === "function" &&
+    !isMemberAccess(previous) &&
+    startsFunctionExpression(source, token, tokens)
+  ) {
+    state.functionParameters = { prefix: "function", typeDepth: 0 };
+  }
+  if (token.text === "(") {
+    parens.push(
+      controlHead(tokens)
+        ? "control"
+        : functionParameterOpen
+          ? "function-expression"
+          : "group",
+    );
+  } else if (token.text === ")") {
+    const head = parens.pop();
+    if (head === "control") token.controlHead = true;
+    if (head === "function-expression") token.functionExpressionHead = true;
+  } else if (
     token.kind === "id" &&
     expressionKeywords.has(token.text) &&
     !isMemberAccess(previous)
@@ -246,9 +361,15 @@ const markToken = (token, tokens, parens, braces) => {
     token.keyword = true;
   else if (token.text === "!" && !regexAllowedAfter(previous))
     token.nonNullAssertion = true;
-  if (token.text === "{")
-    braces.push(opensBlock(previous, tokens) ? "block" : "object");
-  else if (token.text === "}" && braces.pop() === "block")
+  if (token.text === "{") {
+    braces.push(
+      previous?.functionExpressionHead === true || typedFunctionBody
+        ? "expression-block"
+        : opensBlock(previous, tokens)
+          ? "block"
+          : "object",
+    );
+  } else if (token.text === "}" && braces.pop() === "block")
     token.closesBlock = true;
 };
 
@@ -259,6 +380,12 @@ const scan = (source, keepTokens) => {
   /** @type {{ text: string, end: number }[]} */
   const comments = [];
   const braces = [];
+  const state = {
+    parens,
+    braces,
+    functionParameters: undefined,
+    functionReturn: undefined,
+  };
   let at = 0;
   while (at < source.length) {
     const char = source[at];
@@ -294,7 +421,7 @@ const scan = (source, keepTokens) => {
         continue;
       }
       at = start + token.text.length;
-      markToken(token, tokens, parens, braces);
+      markToken(source, token, tokens, state);
       tokens.push(token);
       if (!keepTokens && tokens.length > 64) tokens.splice(0, 62);
     }

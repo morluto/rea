@@ -52,8 +52,15 @@ end-of-line handling, as Maven's reader applies it: CRLF and lone CR read as LF.
 POM coordinates, `modelVersion`, parent fields, dependency fields, and
 property values use Maven's trimming rules, retaining non-ASCII characters at
 their edges. Coordinate, `modelVersion`, parent, dependency and property values
-can contain text and CDATA. REA reports nested elements inside those values as
-malformed input.
+can contain text and CDATA. For example,
+`<version>1<![CDATA[2]]></version>` yields `coordinates.version` of `"12"`.
+A nested element such as `<version>1<ignored/>2</version>` makes the POM
+malformed even though the XML is well formed.
+`inspect-maven-gradle-metadata --json` returns `unsupported_target`
+with `details.failure_kind` set to
+`malformed`. The `file-snapshot-hash` in `details.partial_observation`
+identifies the rejected file by path, byte count and SHA-256.
+
 When a parent is declared, omitted project group/version fields point to the
 parent as possible sources. An omitted project `artifactId` is a missing child
 coordinate: [only group/version coordinates may be inherited](https://maven.apache.org/pom.html#Maven_Coordinates).
