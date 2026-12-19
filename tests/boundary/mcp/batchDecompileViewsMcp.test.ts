@@ -1224,7 +1224,6 @@ it("projects compact batch failure diagnostics through MCP without losing observ
     },
   ]);
 
-  // Complete retained diagnostics remain retrievable without repeating analysis.
   expect(explicitComplete.items).toMatchObject([
     {
       index: 0,

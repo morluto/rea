@@ -275,7 +275,6 @@ describe("batchDecompileView compact error diagnostics", () => {
   it("keeps lookup failures independent on successful, unavailable, distinct, and duplicate-selector items", () => {
     const sharedMessage = "Procedure resolution failed for target";
     const { parent } = batchParent([
-      // 0: Lookup failed, decompile succeeded
       {
         address: "fallback_ok",
         procedure: {
@@ -288,7 +287,6 @@ describe("batchDecompileView compact error diagnostics", () => {
         status: "ok",
         pseudocode: "int fallback_ok(void) { return 1; }",
       },
-      // 1: Lookup failed, decompile unavailable
       {
         address: "fallback_unavail",
         procedure: {
@@ -301,7 +299,6 @@ describe("batchDecompileView compact error diagnostics", () => {
         status: "unavailable",
         reason: "no_pseudocode",
       },
-      // 2: Same message text, different refusal candidates (must NOT equate!)
       {
         address: "diff_candidates",
         procedure: {
@@ -319,7 +316,6 @@ describe("batchDecompileView compact error diagnostics", () => {
           candidates: ["0x1000", "0x3000"],
         }),
       },
-      // 3: Same message and actionable fields, different raw diagnostics (must NOT equate!)
       {
         address: "diff_diagnostics",
         procedure: {
@@ -339,7 +335,6 @@ describe("batchDecompileView compact error diagnostics", () => {
           }),
         }),
       },
-      // 4: Same message, different recovery.operation (must NOT equate!)
       {
         address: "diff_recovery",
         procedure: {
@@ -363,7 +358,6 @@ describe("batchDecompileView compact error diagnostics", () => {
           },
         }),
       },
-      // 5: One has details.operation, one omits it (fail closed: must NOT equate!)
       {
         address: "missing_op",
         procedure: {
@@ -375,7 +369,6 @@ describe("batchDecompileView compact error diagnostics", () => {
         status: "error",
         error: ambiguousError(undefined, { selector: "missing_op" }),
       },
-      // 6: details.refusal.operation differs from details.operation (fail closed!)
       {
         address: "mismatched_refusal_op",
         procedure: {
@@ -390,7 +383,6 @@ describe("batchDecompileView compact error diagnostics", () => {
           selector: "mismatched_refusal_op",
         }),
       },
-      // 7: Both errors omit details.operation (e.g. Kuna data-entry refusal: must NOT equate!)
       {
         address: "both_missing_op",
         procedure: {
@@ -400,7 +392,6 @@ describe("batchDecompileView compact error diagnostics", () => {
         status: "error",
         error: ambiguousError(undefined, { selector: "both_missing_op" }),
       },
-      // 8: Both errors share the same mismatched details.refusal.operation (must NOT equate!)
       {
         address: "both_mismatched_refusal_op",
         procedure: {
@@ -416,7 +407,6 @@ describe("batchDecompileView compact error diagnostics", () => {
           refusalOperation: "other_operation",
         }),
       },
-      // 9 & 10: Repeated duplicate selectors with different per-item outcomes
       {
         address: "dup",
         procedure: {
@@ -445,7 +435,6 @@ describe("batchDecompileView compact error diagnostics", () => {
           diagnostics: ghidraDiagnostics(),
         }),
       },
-      // 8: Resolved procedure with name_error carrying verbose diagnostics
       {
         address: "0x405000",
         procedure: {
@@ -670,7 +659,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       where: {},
       include_pseudocode: false,
     };
-    // Multi-row page still halves limit first and preserves error_detail.
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -682,7 +670,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       }),
     ).toEqual({ ...baseView, limit: 1, error_detail: "compact" });
 
-    // Single error row in complete mode steps down to compact diagnostics.
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -693,7 +680,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       }),
     ).toEqual({ ...baseView, error_detail: "compact" });
 
-    // Single ok row with unknown procedure (no inline body) also steps down to compact.
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -702,7 +688,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       }),
     ).toEqual({ ...baseView, error_detail: "compact" });
 
-    // Single ok row with name_error also steps down to compact.
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -717,7 +702,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       }),
     ).toEqual({ ...baseView, error_detail: "compact" });
 
-    // Already compact stops (no infinite loop).
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -728,7 +712,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       }),
     ).toBeUndefined();
 
-    // Switching from compact items with inline pseudocode preserves compact error_detail.
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -746,7 +729,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       error_detail: "compact",
     });
 
-    // Oversized pseudocode page with an error-bearing procedure compacts errors first.
     const pseudocodeView = {
       kind: "batch-decompile" as const,
       collection: "pseudocode" as const,
@@ -762,7 +744,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       }),
     ).toEqual({ ...pseudocodeView, error_detail: "compact" });
 
-    // Once compact (or error-free), pseudocode pages halve limit while preserving error_detail.
     expect(
       smallerBatchDecompileSelection({
         kind: "batch-decompile",
@@ -859,7 +840,6 @@ describe("batchDecompileView compact error diagnostics", () => {
       },
     });
 
-    // Strict schema forbids mixing complete and compact pseudocode items.
     expect(
       analysisViewResultSchema.safeParse({
         ...completeBody,
