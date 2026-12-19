@@ -298,6 +298,20 @@ it.each(["ANDROID", "VNDRBOO"])(
   },
 );
 
+it.each(["ANDROID", "VNDRBOO"])(
+  "requires the complete %s signature when the file extends beyond the observed prefix",
+  (magic) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: Buffer.from(magic),
+        fileSize: 8,
+        espFlashLayout: false,
+      }),
+    ).toBeUndefined();
+    expect(recognize(Buffer.from(magic + "?"))).toBeUndefined();
+  },
+);
+
 it.each(["", "ANDROI", "VNDRBO", "android!", " ANDROID!", " VNDRBOOT"])(
   "does not recognize non-matching Android boot image prefix %j",
   (prefix) => {
