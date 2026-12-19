@@ -110,6 +110,14 @@ class SelfClosingStructureChecks(unittest.TestCase):
         metadata.feed(source)
         self.assertEqual(metadata.body_end_offset(source), source.index("</html>"))
 
+    def test_breadcrumb_urls_trim_edge_spaces_and_encode_filename_spaces(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = ('<p class="breadcrumb"><a href=" ../ ">Guides</a> / '
+                 '<a href="../release notes%20v2/ ">Release notes</a> / Setup</p>')
+        items = PREPARE.breadcrumb_list(trail, url)["itemListElement"]
+        self.assertEqual(items[0]["item"], "https://rea.tools/guides/")
+        self.assertEqual(items[1]["item"], "https://rea.tools/guides/release%20notes%20v2/")
+
     def test_linked_current_breadcrumb_keeps_the_visible_trail(self):
         url = "https://rea.tools/guides/setup/"
         trail = ('<p class="breadcrumb"><a href="../">Guides</a> / '
