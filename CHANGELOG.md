@@ -18,6 +18,8 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Report truncated NSO segments with their file offset and available and required byte counts. [#21392](https://github.com/morluto/rea/pull/21392). Thanks @XiaoBinGan.
+
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
 - Report truncated NRO segments and assets with the required and available byte counts.
