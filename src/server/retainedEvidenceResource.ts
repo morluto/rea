@@ -28,7 +28,7 @@ export const retainedEvidenceUri = (evidenceId: string): string =>
 
 const READ_ENVELOPE_BYTES = 1_024;
 
-const pagingCall = (evidenceId: string) => ({
+export const retainedEvidencePagingCall = (evidenceId: string) => ({
   operation: INSPECT_ANALYSIS_VIEW_OPERATION,
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
@@ -101,7 +101,7 @@ export const readRetainedEvidenceResource = (
         reason: "response-budget",
         constraint,
         result_budget_bytes: budgetBytes,
-        next: pagingCall(evidenceId),
+        next: retainedEvidencePagingCall(evidenceId),
       },
     );
   const text = parts.join("");

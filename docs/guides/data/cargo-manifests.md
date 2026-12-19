@@ -64,15 +64,50 @@ target-specific tables. REA keeps the declarations and records an
 Earlier editions can still use the underscore spellings; an inherited or
 unknown package edition does not establish that the spelling is invalid.
 
+The report always spells the dependency field `default_features`. In
+`Cargo.toml`, use `default-features`. For example, an entry in the package's
+`[dependencies]` table with
+`version = "1"` and only the legacy `default_features = false` yields
+`false` in edition 2021. It yields `null` in edition 2024 or when
+`edition.workspace = true`. Check `diagnostics` at the dependency's
+`source_pointer` to distinguish an unsupported spelling from an unknown
+edition. If both spellings appear, the hyphenated value takes precedence
+even when the legacy key triggers `invalid-dependency-declaration`.
+
+For `[workspace.dependencies]`, REA does not apply the root package's
+edition to this spelling. The same legacy declaration returns `false`
+without an edition warning even when the root package uses edition 2024.
+
 `source_coverage` states what was not examined (`lockfile`, `resolution`,
 `workspace_member_manifests`) and its `status` is `partial` whenever a
 diagnostic was recorded.
 
-## Select a useful answer
+Check `diagnostics` for `unsupported-manifest-form` at `/patch` or `/replace`.
+REA leaves those source overrides out of the inventory and marks coverage
+partial. For example, if `[dependencies]` declares `helper = "1"` and
+`[patch.crates-io]` points `helper` at a Git repository, the dependency row
+still describes the registry declaration. Read the override in the supplied
+`Cargo.toml` before drawing conclusions about the dependency's source.
+
+## Inspect a manifest over MCP
+
+Call `inspect_cargo_manifest` with the absolute local path to the manifest.
+A relative path returns `invalid_request`.
 
 ```json
-{ "path": "/artifacts/Cargo.toml" }
+{
+  "name": "inspect_cargo_manifest",
+  "arguments": { "path": "/artifacts/Cargo.toml" }
+}
 ```
+
+In `normalized_result.dependencies`, use `source_pointer` to distinguish
+declarations with the same name. For example, a single manifest can contain
+both `serde = { workspace = true }` under `[dependencies]` and
+`serde = "1.0.200"` under `[workspace.dependencies]`. The row at
+`/dependencies/serde` has `source: "workspace"` and `requirement: null`.
+The row at `/workspace/dependencies/serde` has `source: "registry"` and
+`requirement: "1.0.200"`. Keep both rows when comparing declarations.
 
 `max_file_bytes` defaults to and is capped at 32 MiB. Retained facts are bounded
 by a separate 32 MiB allowance, so a manifest large enough to parse can still be

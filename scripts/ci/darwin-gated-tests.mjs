@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse } from "@babel/parser";
-import { traverseFast } from "@babel/types";
+import traverse from "@babel/traverse";
 
 import { projectForTest } from "../lib/test-projects.mjs";
-import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
+import {
+  mayGateTestToDarwin,
+  mayGateTestToWindows,
+} from "./darwin-gate-candidates.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
@@ -22,20 +25,31 @@ const UNKNOWN = Symbol("unknown");
 
 const known = (value) => value !== UNKNOWN;
 
-const moduleConstants = (program) => {
-  const constants = new Map();
-  for (const statement of program.body) {
-    const declaration =
-      statement.type === "ExportNamedDeclaration"
-        ? statement.declaration
-        : statement;
-    if (declaration?.type !== "VariableDeclaration") continue;
-    if (declaration.kind !== "const") continue;
-    for (const { id, init } of declaration.declarations)
-      if (id.type === "Identifier" && init) constants.set(id.name, init);
-  }
-  return constants;
+const constantBinding = (path) => {
+  if (!path.isIdentifier()) return undefined;
+  const binding = path.scope.getBinding(path.node.name);
+  if (
+    binding?.kind !== "const" ||
+    !binding.constant ||
+    !binding.path.isVariableDeclarator() ||
+    !binding.path.get("id").isIdentifier()
+  )
+    return undefined;
+  return binding;
 };
+
+const bindingInitializer = (binding) => {
+  const initializer = binding?.path.get("init");
+  return initializer?.node ? initializer : undefined;
+};
+
+const constantInitializer = (path) => bindingInitializer(constantBinding(path));
+
+const isExpressionWrapper = (path) =>
+  path.isTSAsExpression() ||
+  path.isTSSatisfiesExpression() ||
+  path.isTSNonNullExpression() ||
+  path.isParenthesizedExpression();
 
 const directMemberName = (node) =>
   node.type === "MemberExpression" &&
@@ -44,71 +58,146 @@ const directMemberName = (node) =>
     ? node.property.name
     : undefined;
 
-const isProcessPlatform = (node) =>
-  directMemberName(node) === "platform" &&
-  node.object.type === "Identifier" &&
-  node.object.name === "process";
+const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
+const unconditionalSuiteModifiers = new Set(["each", "for"]);
 
-const evaluate = (node, platform, constants, resolving = new Set()) => {
-  const visit = (child) => evaluate(child, platform, constants, resolving);
+const isParameterizedSuite = (callee) =>
+  callee.type === "MemberExpression" &&
+  callee.object.type === "Identifier" &&
+  unconditionalSuiteCallbacks.has(callee.object.name) &&
+  unconditionalSuiteModifiers.has(directMemberName(callee));
+
+const hasReadOnlyArrayReferences = (binding, checked) => {
+  if (checked.has(binding)) return true;
+  checked.add(binding);
+  if (binding.path.parentPath.parentPath.isExportNamedDeclaration())
+    return false;
+  return binding.referencePaths.every((reference) => {
+    while (isExpressionWrapper(reference.parentPath))
+      reference = reference.parentPath;
+    const parent = reference.parentPath;
+    if (reference.key === "init" && parent.isVariableDeclarator()) {
+      const alias = constantBinding(parent.get("id"));
+      return (
+        alias?.path === parent && hasReadOnlyArrayReferences(alias, checked)
+      );
+    }
+    return (
+      (reference.key === "object" &&
+        directMemberName(parent.node) === "includes" &&
+        parent.key === "callee" &&
+        parent.parentPath.isCallExpression()) ||
+      (reference.listKey === "arguments" &&
+        reference.key === 0 &&
+        parent.isCallExpression() &&
+        isParameterizedSuite(parent.node.callee))
+    );
+  });
+};
+
+const readOnlyArrayInitializer = (path) => {
+  const binding = constantBinding(path);
+  return binding && hasReadOnlyArrayReferences(binding, new Set())
+    ? bindingInitializer(binding)
+    : undefined;
+};
+
+const processImport = (path) => {
+  const binding = path.scope.getBinding(path.node.name);
+  if (!binding?.path.isImportSpecifier()) return undefined;
+  const declaration = binding.path.parentPath.node;
+  if (
+    !["node:process", "process"].includes(declaration.source.value) ||
+    declaration.importKind === "type" ||
+    binding.path.node.importKind === "type"
+  )
+    return undefined;
+  const imported = binding.path.node.imported;
+  return imported.type === "Identifier" ? imported.name : imported.value;
+};
+
+const processMemberName = (node) =>
+  node.object.type === "Identifier" && node.object.name === "process"
+    ? directMemberName(node)
+    : undefined;
+
+const evaluate = (path, platform, values = new Map()) => {
+  const { node } = path;
+  if (!node) return UNKNOWN;
+  const visit = (child) => evaluate(child, platform, values);
+  if (isExpressionWrapper(path)) return visit(path.get("expression"));
   switch (node.type) {
+    case "TemplateLiteral":
+      return node.expressions.length === 0
+        ? node.quasis[0].value.cooked
+        : UNKNOWN;
     case "StringLiteral":
     case "BooleanLiteral":
       return node.value;
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSNonNullExpression":
-    case "ParenthesizedExpression":
-      return visit(node.expression);
     case "Identifier": {
-      const init = constants.get(node.name);
-      if (init === undefined || resolving.has(node.name)) return UNKNOWN;
-      resolving.add(node.name);
+      const imported = processImport(path);
+      if (imported === "platform") return platform;
+      if (imported === "arch" && platform === "win32") return "x64";
+      const init = constantInitializer(path);
+      if (init === undefined) return UNKNOWN;
+      if (values.has(init.node)) return values.get(init.node);
+      values.set(init.node, UNKNOWN);
       const value = visit(init);
-      resolving.delete(node.name);
+      values.set(init.node, value);
       return value;
     }
-    case "MemberExpression":
-      return isProcessPlatform(node) ? platform : UNKNOWN;
+    case "MemberExpression": {
+      const member = processMemberName(node);
+      if (member === "platform") return platform;
+      if (member === "arch" && platform === "win32") return "x64";
+      return UNKNOWN;
+    }
     case "UnaryExpression": {
       if (node.operator !== "!") return UNKNOWN;
-      const value = visit(node.argument);
+      const value = visit(path.get("argument"));
       return typeof value === "boolean" ? !value : UNKNOWN;
     }
     case "BinaryExpression": {
       const negated = node.operator === "!==" || node.operator === "!=";
       if (!negated && node.operator !== "===" && node.operator !== "==")
         return UNKNOWN;
-      const left = visit(node.left);
-      const right = visit(node.right);
+      const left = visit(path.get("left"));
+      const right = visit(path.get("right"));
       if (!known(left) || !known(right)) return UNKNOWN;
       return negated ? left !== right : left === right;
     }
+    case "ConditionalExpression": {
+      const condition = visit(path.get("test"));
+      return known(condition)
+        ? visit(path.get(condition ? "consequent" : "alternate"))
+        : UNKNOWN;
+    }
     case "LogicalExpression": {
-      const left = visit(node.left);
-      const right = visit(node.right);
-      if (node.operator === "&&") {
-        if (left === false || right === false) return false;
-        return left === true && right === true ? true : UNKNOWN;
-      }
-      if (node.operator === "||") {
-        if (left === true || right === true) return true;
-        return left === false && right === false ? false : UNKNOWN;
-      }
-      return UNKNOWN;
+      if (node.operator !== "&&" && node.operator !== "||") return UNKNOWN;
+      const shortCircuitValue = node.operator === "||";
+      const left = visit(path.get("left"));
+      if (left === shortCircuitValue) return shortCircuitValue;
+      const right = visit(path.get("right"));
+      if (right === shortCircuitValue) return shortCircuitValue;
+      return left === !shortCircuitValue && right === !shortCircuitValue
+        ? !shortCircuitValue
+        : UNKNOWN;
     }
     case "CallExpression": {
       const { callee } = node;
       if (
         directMemberName(callee) !== "includes" ||
-        callee.object.type !== "ArrayExpression" ||
         node.arguments.length !== 1
       )
         return UNKNOWN;
-      const items = callee.object.elements.map((item) =>
-        item === null ? UNKNOWN : visit(item),
+      const array = arrayLiteralPath(
+        path.get("callee").get("object"),
+        new Set(),
+        readOnlyArrayInitializer,
       );
-      const needle = visit(node.arguments[0]);
+      if (array === undefined) return UNKNOWN;
+      const items = array.get("elements").map(visit);
+      const needle = visit(path.get("arguments")[0]);
       if (!known(needle) || !items.every(known)) return UNKNOWN;
       return items.includes(needle);
     }
@@ -117,46 +206,214 @@ const evaluate = (node, platform, constants, resolving = new Set()) => {
   }
 };
 
-const skipsOn = (gate, platform, constants) => {
-  const value = evaluate(gate.condition, platform, constants);
-  return gate.kind === "skipIf" ? value === true : value === false;
+const skipsOn = (gate, platform) => {
+  const value = evaluate(gate.condition, platform);
+  if (typeof value !== "boolean") return UNKNOWN;
+  return gate.kind === "skipIf" ? value : !value;
 };
 
-const isEmptyArray = (node) =>
-  node.type === "ArrayExpression" && node.elements.length === 0;
+const arrayLiteralPath = (path, aliases, initializer = constantInitializer) => {
+  if (isExpressionWrapper(path))
+    return arrayLiteralPath(path.get("expression"), aliases, initializer);
+  if (aliases !== undefined && path.isIdentifier()) {
+    const init = initializer(path);
+    if (init === undefined || aliases.has(init.node)) return undefined;
+    aliases.add(init.node);
+    return arrayLiteralPath(init, aliases, initializer);
+  }
+  return path.isArrayExpression() ? path : undefined;
+};
+
+const caseArray = (path, aliases) =>
+  arrayLiteralPath(path, aliases)?.node.elements;
+
+const isEmptyArray = (path, aliases, empty = new Set()) => {
+  const array = arrayLiteralPath(path, aliases);
+  if (array === undefined) return false;
+  if (empty.has(array.node)) return true;
+  const result = array
+    .get("elements")
+    .every(
+      (element) =>
+        element.node !== null &&
+        element.isSpreadElement() &&
+        isEmptyArray(
+          element.get("argument"),
+          aliases === undefined ? undefined : new Set(aliases),
+          empty,
+        ),
+    );
+  if (result) empty.add(array.node);
+  return result;
+};
+
+const hasExplicitCases = (path, aliases) =>
+  caseArray(path, aliases)?.some(
+    (item) => item !== null && item.type !== "SpreadElement",
+  ) ?? false;
 
 const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
-export const isDarwinGatedTestSource = (source) => {
-  if (!mayGateTestToDarwin(source)) return false;
-  const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
-  const constants = moduleConstants(tree.program);
-  let gated = false;
-  traverseFast(tree.program, (node) => {
-    if (gated) return;
-    const method = calleeMethod(node);
-    if ((method === "skipIf" || method === "runIf") && node.arguments[0]) {
-      const gate = { kind: method, condition: node.arguments[0] };
-      gated =
-        skipsOn(gate, "linux", constants) &&
-        !skipsOn(gate, "darwin", constants);
-      return;
+const hasWindowsSuiteCases = (path, resolving = new Set()) => {
+  if (isExpressionWrapper(path))
+    return hasWindowsSuiteCases(path.get("expression"), resolving);
+  if (path.isIdentifier()) {
+    const init = readOnlyArrayInitializer(path);
+    if (init === undefined || resolving.has(init.node)) return false;
+    resolving.add(init.node);
+    return hasWindowsSuiteCases(init, resolving);
+  }
+  if (path.isConditionalExpression()) {
+    const condition = evaluate(path.get("test"), "win32");
+    return (
+      typeof condition === "boolean" &&
+      hasWindowsSuiteCases(
+        path.get(condition ? "consequent" : "alternate"),
+        resolving,
+      )
+    );
+  }
+  return hasExplicitCases(path);
+};
+
+const isUnconditionalSuiteCallee = (callee) => {
+  if (callee.isIdentifier())
+    return unconditionalSuiteCallbacks.has(callee.node.name);
+  if (!callee.isCallExpression()) return false;
+  if (!isParameterizedSuite(callee.node.callee)) return false;
+  const [cases] = callee.get("arguments");
+  return cases !== undefined && hasWindowsSuiteCases(cases);
+};
+
+const isUnconditionalSuiteCallback = (path) => {
+  if (!path.isFunction()) return false;
+  const call = path.parentPath;
+  if (!call.isCallExpression()) return false;
+  if (!isUnconditionalSuiteCallee(call.get("callee"))) return false;
+  const [, second, third] = call.get("arguments");
+  if (second === path) return third === undefined || third.isNumericLiteral();
+  if (third !== path || !second.isObjectExpression()) return false;
+  return second.get("properties").every((property) => {
+    if (!property.isObjectProperty() || property.node.computed) return false;
+    const key = property.get("key");
+    const name = key.isIdentifier()
+      ? key.node.name
+      : key.isStringLiteral()
+        ? key.node.value
+        : undefined;
+    return (
+      (name !== "skip" && name !== "todo") ||
+      property.get("value").isBooleanLiteral({ value: false })
+    );
+  });
+};
+
+const isRegisteredOnWindows = (path) => {
+  for (let child = path; child.parentPath !== null; child = child.parentPath) {
+    const parent = child.parentPath;
+    if (parent.isFunction() && !isUnconditionalSuiteCallback(parent))
+      return false;
+    if (
+      (parent.isIfStatement() || parent.isConditionalExpression()) &&
+      child.key !== "test"
+    ) {
+      const condition = evaluate(parent.get("test"), "win32");
+      if (
+        !known(condition) ||
+        Boolean(condition) !== (child.key === "consequent")
+      )
+        return false;
     }
-    if ((method === "for" || method === "each") && node.arguments[0])
-      traverseFast(node.arguments[0], (child) => {
-        if (gated || child.type !== "ConditionalExpression") return;
-        const linux = evaluate(child.test, "linux", constants);
-        const darwin = evaluate(child.test, "darwin", constants);
-        if (typeof linux !== "boolean" || typeof darwin !== "boolean") return;
-        if (linux === darwin) return;
-        const onLinux = linux ? child.consequent : child.alternate;
-        const onDarwin = darwin ? child.consequent : child.alternate;
-        gated = isEmptyArray(onLinux) && !isEmptyArray(onDarwin);
-      });
+    if (parent.isLogicalExpression() && child.key === "right") {
+      const condition = evaluate(parent.get("left"), "win32");
+      if (
+        parent.node.operator === "??" ||
+        !known(condition) ||
+        Boolean(condition) !== (parent.node.operator === "&&")
+      )
+        return false;
+    }
+  }
+  return true;
+};
+
+function* caseConditions(argument) {
+  const pending = new Set([argument]);
+  for (const path of pending) {
+    if (path.isIdentifier()) {
+      const init = constantInitializer(path);
+      if (init) pending.add(init);
+    } else if (isExpressionWrapper(path)) {
+      pending.add(path.get("expression"));
+    } else if (path.isConditionalExpression()) {
+      pending.add(path.get("consequent"));
+      pending.add(path.get("alternate"));
+      yield path;
+    } else if (path.isArrayExpression()) {
+      for (const item of path.get("elements")) {
+        pending.add(item.isSpreadElement() ? item.get("argument") : item);
+      }
+    }
+  }
+}
+
+const hasPlatformGate = (source, target) => {
+  const windows = target === "win32";
+  const excludedHosts = windows ? ["linux", "darwin"] : ["linux"];
+  const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
+  let gated = false;
+  traverse(tree, {
+    CallExpression(path) {
+      if (windows && !isRegisteredOnWindows(path)) return;
+      const method = calleeMethod(path.node);
+      const [argument] = path.get("arguments");
+      if (!argument) return;
+      if (method === "skipIf" || method === "runIf") {
+        const gate = { kind: method, condition: argument };
+        const targetSkip = skipsOn(gate, target);
+        gated =
+          (windows ? targetSkip === false : targetSkip !== true) &&
+          excludedHosts.every((host) => skipsOn(gate, host) === true);
+      } else if (method === "for" || method === "each") {
+        for (const condition of caseConditions(argument)) {
+          const test = condition.get("test");
+          const onTarget = evaluate(test, target);
+          if (typeof onTarget !== "boolean") continue;
+          const availableCases = condition.get(
+            onTarget ? "consequent" : "alternate",
+          );
+          if (
+            (windows
+              ? hasExplicitCases(availableCases, new Set())
+              : !isEmptyArray(availableCases)) &&
+            excludedHosts.every((host) => {
+              const onHost = evaluate(test, host);
+              return (
+                typeof onHost === "boolean" &&
+                isEmptyArray(
+                  condition.get(onHost ? "consequent" : "alternate"),
+                  new Set(),
+                )
+              );
+            })
+          ) {
+            gated = true;
+            break;
+          }
+        }
+      }
+      if (gated) path.stop();
+    },
   });
   return gated;
 };
+
+export const isDarwinGatedTestSource = (source) =>
+  mayGateTestToDarwin(source) && hasPlatformGate(source, "darwin");
+
+export const isWindowsX64GatedTestSource = (source) =>
+  mayGateTestToWindows(source) && hasPlatformGate(source, "win32");
 
 export const darwinGatedTests = (root) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts"], {
@@ -191,10 +448,24 @@ export const darwinGatedTests = (root) => {
 };
 
 const main = () => {
-  if (process.argv[2] === "--confirm-selected") {
+  const command = process.argv[2];
+  if (
+    command === "--confirm-selected" ||
+    command === "--confirm-selected-windows"
+  ) {
     const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
     if (selection.mode !== "selected")
       throw new Error("Expected a selected test inventory");
+    if (command === "--confirm-selected-windows") {
+      const files = selection.files.filter((path) =>
+        isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
+      );
+      const inventory = files.length
+        ? JSON.stringify({ ...selection, files })
+        : "";
+      console.log(`selection=${inventory}`);
+      return;
+    }
     const gated = selection.files.find((path) =>
       isDarwinGatedTestSource(readFileSync(path, "utf8")),
     );
