@@ -107,10 +107,10 @@ const processMemberName = (node) =>
     ? directMemberName(node)
     : undefined;
 
-const evaluate = (path, platform, resolving = new Set()) => {
+const evaluate = (path, platform, values = new Map()) => {
   const { node } = path;
   if (!node) return UNKNOWN;
-  const visit = (child) => evaluate(child, platform, resolving);
+  const visit = (child) => evaluate(child, platform, values);
   if (isExpressionWrapper(path)) return visit(path.get("expression"));
   switch (node.type) {
     case "TemplateLiteral":
@@ -122,10 +122,11 @@ const evaluate = (path, platform, resolving = new Set()) => {
       return node.value;
     case "Identifier": {
       const init = constantInitializer(path);
-      if (init === undefined || resolving.has(init.node)) return UNKNOWN;
-      resolving.add(init.node);
+      if (init === undefined) return UNKNOWN;
+      if (values.has(init.node)) return values.get(init.node);
+      values.set(init.node, UNKNOWN);
       const value = visit(init);
-      resolving.delete(init.node);
+      values.set(init.node, value);
       return value;
     }
     case "MemberExpression": {
