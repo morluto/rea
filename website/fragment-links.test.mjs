@@ -458,7 +458,6 @@ await test("language links honor cancellation and carry the fragment on a middle
   }
 
   const choice = await link.evaluate((node) => {
-    // Suppress navigation after the link's handler has run.
     document.addEventListener("auxclick", (event) => event.preventDefault(), {
       once: true,
     });
