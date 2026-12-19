@@ -1,8 +1,10 @@
 # U-Boot legacy uImage containers
 
 `inspect-artifact` and `extract-artifact` recognize the big-endian
-`0x27051956` legacy uImage signature regardless of filename. They read local
-stored bytes without booting, executing, decompressing or modifying the image.
+`0x27051956` legacy uImage signature regardless of filename. A file that ends
+just before the last signature byte is recognized and reported as a truncated
+header. They read local stored bytes without booting, executing, decompressing
+or modifying the image.
 FIT is a different format; its analysis is outside this reader.
 
 The same domain header/table facts and artifact reader serve CLI and MCP.

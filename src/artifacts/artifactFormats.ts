@@ -723,6 +723,7 @@ const NON_ZIP_FORMATS = {
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
   "python-pyc": described("python-pyc", plain),
+  "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),

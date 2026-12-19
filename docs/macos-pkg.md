@@ -25,8 +25,8 @@ preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionStri
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
 
-`Scripts` and `Payload` members that are gzip-compressed odc cpio (`070707`)
-are expanded into nested occurrences (path, mode, uid/gid, size, symlink
+`Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
+(`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink
 target). `preinstall` and `postinstall` presence is explicit. Script bytes are
 not executed. `pbzx` (xz-chunked) payloads keep the stored `Payload` member
 and record a typed unsupported-compression refusal; Distribution, PackageInfo
@@ -73,13 +73,41 @@ cpio headers become named refusals on the root metadata rather than silent
 zeros. Counts above the fixed TOC and cpio allowances fail as a capacity
 limit.
 
+If a raw `Payload` ends partway through the odc magic (for example, `07070`),
+the reader keeps the stored member and reports `unknown` coverage. Check
+`format_metadata.refusals` on the root for `cpio-malformed` with the message
+`cpio odc header is truncated`. A mismatched prefix such as `07071` instead
+produces `unsupported-compression`. A `Payload` that holds only the first gzip
+magic byte (`1f`) is treated as a cut gzip stream: the refusal is
+`gzip-inflate` with the message
+`gzip payload is truncated before the gzip stream ends`.
+
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,
 reports `unknown` coverage, and names the first non-zero offset in the decoded
 cpio stream.
 
-Extraction writes stored XAR files and expanded gzip-cpio members into the
-existing contained output tree. pbzx payload contents are not decoded.
+Extraction writes stored XAR files and expanded members from raw or
+gzip-compressed odc cpio into the existing contained output tree. pbzx payload
+contents are not decoded.
+
+## Delivery
+
+`inspect_artifact` is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
+when `detail` is omitted. Complete inventory Evidence returns inline when it
+fits the budget. Above it, a retaining MCP session that offers
+`inspect_analysis_view` returns the retained summary in `summary`; if that
+summary cannot be returned, MCP reports `resource_constraint` with
+`details.reported_limits.agent_budget.next` to page the complete record. Other
+MCP sessions return complete Evidence within the transport limit.
+
+On the CLI, an over-budget omitted-detail result prints delivery facts instead
+of the complete inline record. Follow `delivery.next` to page saved Evidence,
+or use `delivery.rerun` when no copy was saved. Explicit `--detail complete`
+prints the complete record inline. Explicit `--detail summary` retains the
+complete Evidence and requires `--evidence_output PATH` so that a later
+`inspect_analysis_view` call can page it through `parent_evidence_id`.
 
 ## Bounded work and retained facts
 

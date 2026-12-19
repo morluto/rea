@@ -132,6 +132,115 @@ it("distinguishes Python and native comments from directives and literal data", 
   ]);
 });
 
+it("preserves Ruby magic comments without exempting prose or inactive directives", async () => {
+  const root = await fixture();
+  const samples = {
+    "header.rb": [
+      "#!/usr/bin/env ruby",
+      "# encoding: utf-8",
+      "# frozen_string_literal: true",
+      "puts 'ok'",
+      "# warn_indent: false",
+      "# shareable_constant_value: literal",
+      "DATA = []",
+    ],
+    "modeline.rb": [
+      "# -*- coding: utf-8; mode: ruby; frozen_string_literal: true -*-",
+      "# shareable_constant_value: experimental_copy",
+      "# shareable_constant_value: experimental_everything",
+      "# shareable_constant_value: none",
+    ],
+    "simple.rb": [
+      "# -*- frozen_string_literal: true -*-",
+      "# warn_indent: true",
+    ],
+    "quoted.rb": [
+      '# frozen-string-literal: "true"',
+      "puts 'ok' # warn_indent: true",
+    ],
+  };
+  for (const [name, lines] of Object.entries(samples))
+    await writeFile(join(root, name), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).resolves.toMatchObject({ stderr: "" });
+
+  await writeFile(
+    join(root, "notes.rb"),
+    [
+      "# -*- frozen_string_literal: true; note -*-",
+      "# warn_indent: true for the next method",
+      "# shareable_constant_value: sometimes",
+      "puts 'ok' # shareable_constant_value: literal",
+      "# frozen_string_literal: true",
+    ].join("\n"),
+  );
+  await workflowGit(root, ["add", "notes.rb"]);
+  await workflowGit(root, ["commit", "-qm", "record Ruby comments"]);
+  const { stdout } = await lint(root, "--audit", "notes.rb");
+  expect(stdout.trim().split("\n")).toEqual([
+    "notes.rb:1:1: standalone",
+    "notes.rb:2:1: standalone",
+    "notes.rb:3:1: standalone",
+    "notes.rb:4:11: inline",
+    "notes.rb:5:1: standalone",
+  ]);
+});
+
+it("checks build and fixture sources while preserving directives, literals and assembly operands", async () => {
+  const root = await fixture();
+  const samples = {
+    "config.toml": ['value = """', "# data", '"""', "count = 1 # note"],
+    "fixture.sol": [
+      "// SPDX-License-Identifier: MIT",
+      'string constant data = "// literal";',
+      "/* note */",
+      "contract Example {} // note",
+    ],
+    "layout.ld": ["SECTIONS { .text : { *(.text) } }", "/* note */"],
+    "probe.S": [
+      "#define VALUE 42",
+      '  .asciz "/* data */"',
+      "  mov r0, #VALUE // note",
+      "  .word 1 /* note */",
+    ],
+    "route.rb": [
+      "# frozen_string_literal: true",
+      'puts "# data" # note',
+      "=begin",
+      "note",
+      "=end",
+    ],
+    "verify.go": [
+      "//go:build linux",
+      "// +build linux",
+      "",
+      "package main",
+      "var s = `// data`",
+      "// note",
+    ],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("probe.S:3:18: new inline"),
+  });
+  await workflowGit(root, ["commit", "-qm", "record fixture sources"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    "config.toml:4:11: inline",
+    "fixture.sol:3:1: standalone",
+    "fixture.sol:4:21: inline",
+    "layout.ld:2:1: standalone",
+    "probe.S:3:18: inline",
+    "probe.S:4:11: inline",
+    "route.rb:2:15: inline",
+    "route.rb:3:1: standalone",
+    "verify.go:6:1: standalone",
+  ]);
+});
+
 it("checks shell, hook and CSS notes without treating script or stylesheet data as prose", async () => {
   const root = await fixture();
   await mkdir(join(root, ".husky"));

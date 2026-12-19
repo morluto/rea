@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
+
+- Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
+
+- Report a macOS package CPIO payload cut inside its odc magic as truncated.
+
+- Report an HFS+ or HFSX volume header cut before its version as truncated.
+
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
 
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
@@ -10,31 +18,63 @@
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
+- Report a NuGet package cut inside its ZIP signature as truncated.
+
+- Include named npm install steps in CI job timing reports. Thanks @Plastic-time.
+
+- Keep duplicate scan reports when paths are passed after jscpd's `--` separator. Thanks @Plastic-time.
+
+- Keep the last lint diagnostics when requesting Oxlint help, version, rules, configuration, or file lists through the lint report script or `npm run lint:typed`. [#21731](https://github.com/morluto/rea/pull/21731). Thanks @Plastic-time.
+
 - Report IL2CPP metadata that ends inside the version 108 header as truncated. [#21452](https://github.com/morluto/rea/pull/21452). Thanks @XiaoBinGan.
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
+
+- Point Ghidra doctor at the installation instead of a new JDK when the installation's Java bounds cannot be read. [#21765](https://github.com/morluto/rea/pull/21765). Thanks @Plastic-time.
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
 - Report a UnityFS file cut just before its signature terminator as truncated with the required byte count. [#21553](https://github.com/morluto/rea/pull/21553). Thanks @XiaoBinGan.
 
+- Tell people to add the REA registration, not refresh it, when doctor finds a client with no REA registration. [#21784](https://github.com/morluto/rea/pull/21784). Thanks @Plastic-time.
+
+- Keep edits to the detailed duplication check and its npm hooks on the code CI lane instead of also starting installed-package runtime checks. Thanks @Plastic-time.
+
 - Keep the full CI test fallback for fixture paths shown only in comments and for dynamic relative import arguments. [#21513](https://github.com/morluto/rea/pull/21513). Thanks @2SinceJuly.
+
+- Read and edit REA user settings saved with a UTF-8 byte order mark, such as files written by Windows PowerShell 5.1 with `Set-Content -Encoding utf8`. [#21794](https://github.com/morluto/rea/pull/21794). Thanks @Plastic-time.
 
 - Trace static Vitest template arguments when selecting affected tests. [#21519](https://github.com/morluto/rea/pull/21519). Thanks @XiaoBinGan.
 
 - Include tests affected by changed dependencies reached through static CommonJS `require()` calls. [#21556](https://github.com/morluto/rea/pull/21556). Thanks @2SinceJuly.
 
+- Report why native Windows cannot run the Kuna provider separately from what to do instead, so doctor no longer repeats the same text as both detail and remediation. [#21800](https://github.com/morluto/rea/pull/21800). Thanks @Plastic-time.
+
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
+
+- Keep existing duplication reports when listing jscpd formats or semantic models, or printing its merged configuration. Thanks @Plastic-time.
+
+- Keep both file names in Windows duplicate-code reports relative to the checkout when they are on its volume. [#21829](https://github.com/morluto/rea/pull/21829). Thanks @Plastic-time.
 
 - Require pending fixed ceilings to name a positive tracking issue number. [#21589](https://github.com/morluto/rea/pull/21589). Thanks @2SinceJuly.
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
 
+- Report a systemd journal cut inside its eight-byte `LPKSHHRH` signature as truncated with its available and required byte counts. Thanks @Plastic-time.
+
 - Report Game Boy ROMs with a recognized logo and an incomplete header as truncated. [#21373](https://github.com/morluto/rea/pull/21373). Thanks @XiaoBinGan.
+
+- Report IL2CPP metadata that ends inside its four-byte magic as truncated. Thanks @Plastic-time.
 
 - Report a Game Boy Advance ROM with a recognized logo and an incomplete header as truncated. [#21441](https://github.com/morluto/rea/pull/21441). Thanks @XiaoBinGan.
 
+- Report a SQLite database cut inside its 16-byte signature as truncated, with the available and required header byte counts. Thanks @Plastic-time.
+
+- Report Kuna as unconfigured in both the doctor inspection and its installation check when `REA_KUNA_COMMAND` is unset on an unsupported host. [#21806](https://github.com/morluto/rea/pull/21806). Thanks @Plastic-time.
+
 - Report a Hermes bytecode file cut before its version is complete as truncated, with the available and required byte counts. [#21426](https://github.com/morluto/rea/pull/21426). Thanks @XiaoBinGan.
+
+- Read an IDA MCP registration saved as UTF-8 with a byte order mark, such as one written by Windows PowerShell 5.1 with `Set-Content -Encoding utf8`. [#21819](https://github.com/morluto/rea/pull/21819). Thanks @Plastic-time.
 
 - Report a Windows shortcut cut after its signature as truncated, with its available and required header byte counts. [#21445](https://github.com/morluto/rea/pull/21445). Thanks @XiaoBinGan.
 
@@ -56,6 +96,8 @@
 
 - Report a model file cut after the pickle protocol marker as truncated. [#21446](https://github.com/morluto/rea/pull/21446). Thanks @XiaoBinGan.
 
+- Report unindexed GGUF bytes before and between declared tensors and mark tensor-range coverage partial when those gaps are present. [#21706](https://github.com/morluto/rea/pull/21706). Thanks @PCTEJA.
+
 - Recognize explicit MCP client validators in parenthesized options, including objects with comparison expressions and trailing commas. [#21581](https://github.com/morluto/rea/pull/21581). Thanks @XiaoBinGan.
 
 - Report truncated NRO segments and assets with the required and available byte counts.
@@ -69,6 +111,8 @@
 - Keep GitHub topics, sponsorship, and marketplace links in the website audit without probing for repositories. [#21616](https://github.com/morluto/rea/pull/21616). Thanks @2SinceJuly.
 
 - Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
+
+- Report a PS-X EXE file that ends inside its eight-byte magic after `PS-X` as a truncated header. Thanks @Plastic-time.
 
 - Report Android boot and vendor boot images with a seven-byte signature cut at EOF as truncated. [#21548](https://github.com/morluto/rea/pull/21548). Thanks @XiaoBinGan.
 
@@ -84,9 +128,13 @@
 
 - Discover indexable website pages once for both the sitemap and Markdown downloads.
 
+- Report a .NET resource set cut inside its four-byte magic as truncated. Thanks @Plastic-time.
+
 - Resolve each runtime script path once per page when collecting website translation messages. [#21559](https://github.com/morluto/rea/pull/21559). Thanks @ShuaixinHuang.
 
 - Translate definition lists with omitted item end tags, including grouped descriptions. [#21403](https://github.com/morluto/rea/pull/21403). Thanks @XiaoBinGan.
+
+- Recognize a BAML file cut inside its MSBAML signature so `inspect_baml` reports it as truncated. Thanks @Plastic-time.
 
 - Report missing form label and datalist target IDs during website verification. [#21586](https://github.com/morluto/rea/pull/21586). Thanks @ShuaixinHuang.
 
@@ -94,11 +142,17 @@
 
 - Place translation fallback notices in the visible main region and report pages where no such region exists. [#21546](https://github.com/morluto/rea/pull/21546). Thanks @ShuaixinHuang.
 
+- Keep headings in hidden sections out of the website contents list and skip their copy-link buttons. [#21714](https://github.com/morluto/rea/pull/21714). Thanks @XiaoBinGan.
+
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
+
+- Report a WebAssembly module cut inside its header as truncated in `inspect_rust_binary`, with the header field and its available and required bytes. Thanks @Plastic-time.
 
 - Require a translated page’s English hreflang link to point to its own route. [#21595](https://github.com/morluto/rea/pull/21595). Thanks @2SinceJuly.
 
 - Reject new website pages whose routes are already generated for a translation. [#21468](https://github.com/morluto/rea/pull/21468). Thanks @ShuaixinHuang.
+
+- Report an APK cut inside its four-byte ZIP signature as truncated. Thanks @Plastic-time.
 
 - Require the default language link in each website translation group to point to its English edition. [#21558](https://github.com/morluto/rea/pull/21558). Thanks @ShuaixinHuang.
 
@@ -107,6 +161,8 @@
 - Translate visible button input captions while preserving named submit values. [#21588](https://github.com/morluto/rea/pull/21588). Thanks @ShuaixinHuang.
 
 - Translate website tables with omitted cell, row, and section end tags. [#21421](https://github.com/morluto/rea/pull/21421). Thanks @XiaoBinGan.
+
+- Report a macOS package Payload that holds only the first gzip magic byte as a truncated gzip stream instead of unsupported compression. Thanks @Plastic-time.
 
 - Translate website selection choices when option and group end tags are omitted. [#21438](https://github.com/morluto/rea/pull/21438). Thanks @XiaoBinGan.
 
@@ -120,11 +176,17 @@
 
 - Preserve the current breadcrumb label when it follows a wrapped navigation link. [#21587](https://github.com/morluto/rea/pull/21587). Thanks @ShuaixinHuang.
 
+- Report a LabVIEW RSRC file cut inside its six-byte magic as a truncated header, with the available and required byte counts. Thanks @Plastic-time.
+
 - Use image alternatives when publishing breadcrumb names for search engines. [#21629](https://github.com/morluto/rea/pull/21629). Thanks @ShuaixinHuang.
 
 - Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
 
+- Report an encrypted WeChat mini-program package that ends just before the last byte of its `V1MMWX` magic as truncated. Thanks @Plastic-time.
+
 - Protect authored favicon and social image paths from generated website output. [#21544](https://github.com/morluto/rea/pull/21544). Thanks @ShuaixinHuang.
+
+- Report a GPU code object file cut inside its CUDA fatbinary, Clang offload bundle or CCOB magic as a truncated header, with the available and required byte counts. Thanks @Plastic-time.
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
@@ -140,19 +202,31 @@
 
 - Preserve translation markers and message scripts when an HTML page omits the opening head tag. [#21493](https://github.com/morluto/rea/pull/21493). Thanks @XiaoBinGan.
 
+- Report an NSO or NRO file that ends just before the last byte of its magic as a truncated header. Thanks @Plastic-time.
+
 - Pause showcase rotation while the page is hidden and resume from the same progress.
+
+- Keep the selected showcase tab when a queued rotation finishes just after a manual choice. [#21741](https://github.com/morluto/rea/pull/21741). Thanks @2SinceJuly.
+
+- Report a uImage file that ends just before the last byte of its signature as a truncated header. Thanks @Plastic-time.
 
 - Keep the dinosaur demo playable while labels load or when they fail. [#21406](https://github.com/morluto/rea/pull/21406). Thanks @XiaoBinGan.
 
 - Update the website theme color when its metadata name uses mixed case. [#21562](https://github.com/morluto/rea/pull/21562). Thanks @2SinceJuly.
 
+- Report a Nintendo 64 ROM that ends just before the last byte of its z64, v64 or n64 magic as a truncated header. Thanks @Plastic-time.
+
 - Keep middle and right pointer presses from triggering the dinosaur demo. [#21521](https://github.com/morluto/rea/pull/21521). Thanks @XiaoBinGan.
+
+- Recognize an Android OTA payload cut inside its four-byte `CrAU` magic and report its header as truncated with the available and required byte counts. Thanks @Plastic-time.
 
 - Keep browser shortcuts available while the dinosaur demo canvas has focus. [#21482](https://github.com/morluto/rea/pull/21482). Thanks @XiaoBinGan.
 
 - Preserve focus and leave the dinosaur demo idle when a modified primary click lands on its canvas. [#21604](https://github.com/morluto/rea/pull/21604). Thanks @XiaoBinGan.
 
 - Keep browser shortcuts available when a showcase tab has focus. [#21365](https://github.com/morluto/rea/pull/21365). Thanks @2SinceJuly.
+
+- Recognize a uClinux bFLT executable cut inside its four-byte `bFLT` magic and report its header as truncated with the available and required byte counts. Thanks @Plastic-time.
 
 - Move keyboard focus to Reset after finishing a calculation in the percentage demo. [#21484](https://github.com/morluto/rea/pull/21484). Thanks @2SinceJuly.
 
@@ -162,13 +236,19 @@
 
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
+- Report a romfs image cut inside its eight-byte `-rom1fs-` magic as truncated with its available and required byte counts. Thanks @Plastic-time.
+
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Keep the website theme switch usable when label translations fail to load.
 
 - Keep the website theme switch usable when a page has no theme-color metadata. [#21501](https://github.com/morluto/rea/pull/21501). Thanks @XiaoBinGan.
 
+- Recognize an Android vbmeta image cut inside its four-byte `AVB0` magic and report its header as truncated with the available and required byte counts. Thanks @Plastic-time.
+
 - Dismiss the website's language suggestion when another tab saves a choice and restore focus when needed. [#21433](https://github.com/morluto/rea/pull/21433). Thanks @2SinceJuly.
+
+- Offer a browser-language suggestion only when the website declares a matching alternate link. [#21745](https://github.com/morluto/rea/pull/21745). Thanks @XiaoBinGan.
 
 - Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
@@ -177,6 +257,8 @@
 - Preserve link and image titles that end in a backslash in Markdown exports. [#21497](https://github.com/morluto/rea/pull/21497). Thanks @ShuaixinHuang.
 
 - Keep contributor search usable while translated result counts load or when translation fails.
+
+- Report a Hermes bytecode file cut inside its eight-byte magic as a truncated header. Thanks @Plastic-time.
 
 - Preserve literal image descriptions in the page and section Markdown exports. [#21473](https://github.com/morluto/rea/pull/21473). Thanks @ShuaixinHuang.
 
@@ -188,15 +270,25 @@
 
 - Keep home showcase and percent controls usable when translations fail to load. [#21383](https://github.com/morluto/rea/pull/21383). Thanks @2SinceJuly.
 
+- Report a Windows shortcut cut inside its 20-byte HeaderSize and CLSID signature as truncated. Thanks @Plastic-time.
+
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
 - Keep heading-link copy feedback tied to the latest clipboard attempt. [#21530](https://github.com/morluto/rea/pull/21530). Thanks @XiaoBinGan.
+
+- Keep feedback from code copy buttons tied to the latest clipboard attempt. [#21722](https://github.com/morluto/rea/pull/21722). Thanks @2SinceJuly.
+
+- Report a model artifact that ends inside the four-byte ZIP local header signature as truncated. Thanks @Plastic-time.
 
 - Update the reading-page contents highlight when a section link is copied. [#21491](https://github.com/morluto/rea/pull/21491). Thanks @XiaoBinGan.
 
 - Preserve HTML validators and ranges when a requested Markdown sidecar is unavailable. [#21430](https://github.com/morluto/rea/pull/21430). Thanks @2SinceJuly.
 
 - Keep the multipart boundary when a Markdown sidecar returns multiple byte ranges. [#21534](https://github.com/morluto/rea/pull/21534). Thanks @2SinceJuly.
+
+- Report a GGUF model file cut inside its four-byte magic as a truncated header. Thanks @Plastic-time.
+
+- Release unused Markdown metadata streams when the website checks conditional or multipart responses. [#21743](https://github.com/morluto/rea/pull/21743). Thanks @2SinceJuly.
 
 - Keep the website page available when an optional Markdown asset lookup fails. [#21459](https://github.com/morluto/rea/pull/21459). Thanks @2SinceJuly.
 
@@ -230,6 +322,8 @@
 
 - Check quoted CSS `image()` sources for missing website assets and external links. [#21690](https://github.com/morluto/rea/pull/21690). Thanks @XiaoBinGan.
 
+- Report missing or invalid HTML popover targets during local website verification. [#21739](https://github.com/morluto/rea/pull/21739). Thanks @2SinceJuly.
+
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
@@ -247,6 +341,8 @@
 - Explain during setup when REA uses a separate tool for deeper analysis of compiled programs. [#21440](https://github.com/morluto/rea/issues/21440). Thanks @Monochrome-debug.
 
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
+
+- Keep local CSS images reachable on translated website pages and require translations for the figures they use. [#21732](https://github.com/morluto/rea/pull/21732). Thanks @XiaoBinGan.
 
 - Match alternate-language tags case-insensitively when verifying website links. [#21494](https://github.com/morluto/rea/pull/21494). Thanks @2SinceJuly.
 
@@ -272,11 +368,15 @@
 
 - Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.
 
+- Catch missing website redirect targets when a meta refresh URL has only an opening quote. [#21749](https://github.com/morluto/rea/pull/21749). Thanks @2SinceJuly.
+
 - Require translated figure labels when an edition redirects to a local figure. [#21499](https://github.com/morluto/rea/pull/21499). Thanks @ShuaixinHuang.
 
 - Preserve shared SVG image paths when publishing localized figures. [#21582](https://github.com/morluto/rea/pull/21582). Thanks @ShuaixinHuang.
 
 - Keep shared SVG sprite links working in translated figures. [#21611](https://github.com/morluto/rea/pull/21611). Thanks @ShuaixinHuang.
+
+- Keep CI summary-formatting changes on portable checks instead of starting unrelated native runtime jobs. Thanks @Plastic-time.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
@@ -296,9 +396,13 @@
 
 - Count parenthesized and typed tool registrations in the source architecture check. [#21442](https://github.com/morluto/rea/pull/21442). Thanks @XiaoBinGan.
 
+- Count limit-named class expressions in typed and grouped declarations in the source architecture check. [#21725](https://github.com/morluto/rea/pull/21725). Thanks @XiaoBinGan.
+
 - Keep firmware vector reads within the architecture’s address space and report coverage for the bytes actually read.
 
 - Keep macOS-gated tests in CI selection when their platform lists use read-only array aliases. [#21140](https://github.com/morluto/rea/pull/21140). Thanks @XiaoBinGan.
+
+- Keep npm test lifecycle hooks in the same CI lanes as their test scripts. [#21734](https://github.com/morluto/rea/pull/21734). Thanks @XiaoBinGan.
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
@@ -319,6 +423,8 @@
 - Reject retired format failure reasons when compared in either operand order, including through indexed and call receivers. [#21538](https://github.com/morluto/rea/pull/21538). Thanks @XiaoBinGan.
 
 ### Features
+
+- Recognize standalone JVM class files in artifact inspection and identify fully examined class members in archive inventories without loading the classes.
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
 
@@ -456,6 +562,10 @@
 
 ### Fixes
 
+- Refuse a request that cannot fit the whole investigation retention allowance, even in an empty investigation, as not retryable (`change_first`), naming smaller requests (such as `semantic_analysis` `structure-only`) or a larger process heap, instead of offering a same-call retry that cannot succeed.
+
+- Explain the investigation retention allowance when it is exhausted: how it is sized from the REA process heap at session start, that `reset_investigation` keeps it and runtime settings such as `delivery.cli_retained_evidence_bytes` do not change it, where `binary_session` reports it, and how a larger heap at the next start raises it.
+
 - Skip portable test report processing after CI setup fails and keep reports from tests that ran.
 
 - Keep changed file names on one line in the CI lane summary while preserving the original paths in structured output. [#21680](https://github.com/morluto/rea/pull/21680). Thanks @XiaoBinGan.
@@ -518,6 +628,8 @@
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
 
+- Distinguish JSON keys containing dots from nested keys in CLI Markdown headings. [#21795](https://github.com/morluto/rea/pull/21795). Thanks @jhuang-tw.
+
 - Report the failing PE certificate table range, its file offset, and its available and required byte counts. [#21197](https://github.com/morluto/rea/pull/21197). Thanks @2SinceJuly.
 
 - Report thin Mach-O files cut before their fixed header as truncated. [#21154](https://github.com/morluto/rea/pull/21154). Thanks @XiaoBinGan.
@@ -569,6 +681,8 @@
 - Reject a contributor snapshot when GitHub commit-page metadata shows missing history. [#21514](https://github.com/morluto/rea/pull/21514). Thanks @ShuaixinHuang.
 
 - Verify main-branch GitHub raw download links against repository files during offline website checks. [#21233](https://github.com/morluto/rea/pull/21233). Thanks @XiaoBinGan.
+
+- Keep directory paths from passing GitHub file link verification. [#21740](https://github.com/morluto/rea/pull/21740). Thanks @2SinceJuly.
 
 - Check raw download links on github.com against GitHub file metadata during external link audits. [#21539](https://github.com/morluto/rea/pull/21539). Thanks @2SinceJuly.
 
@@ -641,6 +755,8 @@
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
 
 - During website verification, report missing IDs referenced by accessible names and descriptions. [#21540](https://github.com/morluto/rea/pull/21540). Thanks @2SinceJuly.
+
+- Report missing element IDs referenced by output controls during website verification. [#21724](https://github.com/morluto/rea/pull/21724). Thanks @XiaoBinGan.
 
 - Report Ogg files cut before a compatible Opus header as truncated using the measured file extent. [#21168](https://github.com/morluto/rea/pull/21168). Thanks @XiaoBinGan.
 
@@ -763,6 +879,8 @@
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
 - Keep malformed header lines and their continuations out of the preceding Python wheel metadata field. [#20480](https://github.com/morluto/rea/pull/20480). Thanks @2SinceJuly.
+
+- Report a Python wheel that ends inside its ZIP signature as truncated, with the available and required byte counts. [#21720](https://github.com/morluto/rea/pull/21720). Thanks @XiaoBinGan.
 
 - Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
 
@@ -893,6 +1011,8 @@
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
 
+- Withhold automatic cleanup retry guidance when closing a checkpoint would discard unsaved edits. [#20739](https://github.com/morluto/rea/pull/20739). Thanks @ShuaixinHuang.
+
 - Keep files in desktop state snapshots when a directory path follows a symlink before `..`. [#20889](https://github.com/morluto/rea/pull/20889). Thanks @mvanhorn.
 
 - Speed up inventory and extraction views that filter paths with a single `*` in a segment.
@@ -900,6 +1020,8 @@
 - Speed up desktop task drafts by reusing selector matches when multiple pointers name the same member. [#20603](https://github.com/morluto/rea/pull/20603). Thanks @2SinceJuly.
 
 - Reuse member pairings within each desktop task draft to avoid repeating the same pairing work. [#20666](https://github.com/morluto/rea/pull/20666). Thanks @2SinceJuly.
+
+- Recognize an EVTX log cut inside its `ElfFile` signature and report its header as truncated. Thanks @Plastic-time.
 
 - Match withheld files against one path index per desktop task draft or export. [#20127](https://github.com/morluto/rea/pull/20127) Thanks @Plastic-time.
 - Reuse line membership for large desktop text checks while preserving the first failing request and incomplete-view results. [#19888](https://github.com/morluto/rea/pull/19888). Thanks @ShuaixinHuang.
@@ -941,6 +1063,8 @@
 - Report incomplete MSBAML headers as truncated and show the available and required byte counts. [#20995](https://github.com/morluto/rea/pull/20995). Thanks @XiaoBinGan.
 
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
+
+- Seed launched browser popups before their first script through coordinated startup ordering, count a popup as covered only once it is instrumented before resuming, scope the initial-document seed exemption to that document, and retain initialization when named blank windows are reused across origins. Retain protocol identities when storage initialization fails. [#19368](https://github.com/morluto/rea/pull/19368). Thanks @imawais004.
 
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
 
@@ -1139,6 +1263,8 @@
 
 - Honor cancellation of queued and active UEFI analysis when another listener stops abort propagation.
 
+- Report unknown UEFI inventory coverage when non-erased bytes lie outside every located firmware volume. [#21703](https://github.com/morluto/rea/pull/21703). Thanks @PCTEJA.
+
 - Give unreadable results and cancelled analysis a separate recovery action. [#4815](https://github.com/morluto/rea/issues/4815), [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
@@ -1198,6 +1324,8 @@
 - Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
+
+- Keep verified CI timing history available when GitHub repeats an artifact across adjacent inventory pages. [#21729](https://github.com/morluto/rea/pull/21729). Thanks @ShuaixinHuang.
 
 - Run affected workflow-policy tests in one shard for pull request title workflow changes.
 
@@ -1283,6 +1411,8 @@
 
 - Preserve the caller’s cancellation reason when a lease owner accepts a connection but does not answer. [#19671](https://github.com/morluto/rea/pull/19671). Thanks @ShuaixinHuang.
 
+- Recognize a LabVIEW RSRC file cut inside its six-byte magic in `inspect_artifact`, so it points to `inspect_labview_artifact` instead of being refused as unsupported. Thanks @Plastic-time.
+
 - Compare an Image4 manifest `DGST` with the digest of the encoded IM4P element and report a mismatch, or a digest length with no known algorithm, as unknown coverage instead of complete. [#20362](https://github.com/morluto/rea/issues/20362).
 
 - Skip Image4 header decoding for prefixes that cannot contain its magic, reducing work when inventorying small archive members.
@@ -1351,6 +1481,8 @@
 
 - Report storage seeding coverage as unknown when browser scenario capture discovers a popup during final cleanup. [#5421](https://github.com/morluto/rea/issues/5421).
 
+- Keep incomplete coverage visible on changed `compare_web_captures` dimensions and report `total_changes` as a lower bound when `reason` is set. [#21701](https://github.com/morluto/rea/pull/21701). Thanks @PCTEJA.
+
 - Speed up combined filters on retained Playwright traces by starting with the smallest available indexed selection.
 
 - Keep caller cancellation from being lost during a capture delay or replaced by a late Playwright result. [#19650](https://github.com/morluto/rea/pull/19650). Thanks @ShuaixinHuang01.
@@ -1378,6 +1510,8 @@
 - Reuse canonical path order to validate duplicate ordinals in artifact inventories.
 
 - Speed up creation detection when captured imports return many IDs and prior reads are available. [#19876](https://github.com/morluto/rea/pull/19876). Thanks @ShuaixinHuang.
+
+- Show how to read retained JavaScript facts with `inspect_analysis_view` and include a runnable package metadata example in MCP summaries when space permits.
 
 - Open typed analysis views directly from a retained summary ID while preserving exact JSON access to the summary. [#19463](https://github.com/morluto/rea/pull/19463). Thanks @ambujone.
 

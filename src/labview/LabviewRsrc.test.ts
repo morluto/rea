@@ -453,7 +453,7 @@ describe("parseLabviewRsrc", () => {
         },
       });
     }
-    expect(parseLabviewRsrc(Buffer.from("RSRC\r"))).toMatchObject({
+    expect(parseLabviewRsrc(Buffer.from("RSRC\r\r"))).toMatchObject({
       ok: false,
       failure: { failure: { kind: "malformed" } },
     });
@@ -677,6 +677,39 @@ describe("LabviewArtifactProvider", () => {
       retry_class: "never",
       details: { failure_kind: "unrecognized", format: "labview" },
     });
+  });
+
+  it.each([1, 2, 3, 4, 5])(
+    "reports an RSRC magic with %i observed bytes at EOF as truncated",
+    async (availableBytes) => {
+      const refusal = await refusalMessage(
+        "cut.vi",
+        Buffer.from("RSRC\r\n".slice(0, availableBytes), "latin1"),
+      );
+      expect(refusal).toMatchObject({
+        code: "unsupported_target",
+        details: {
+          failure_kind: "truncated",
+          format: "labview-rsrc",
+          reason: `RSRC header needs 32 bytes; the container has ${String(availableBytes)}`,
+          offset: 0,
+          field: "header",
+          available_bytes: availableBytes,
+          required_bytes: 32,
+        },
+      });
+    },
+  );
+
+  it("keeps a longer file that diverges inside the RSRC magic unrecognized", async () => {
+    const refusal = await refusalMessage(
+      "diverged.vi",
+      Buffer.concat([Buffer.from("RSRC\r\r", "latin1"), Buffer.alloc(32)]),
+    );
+    expect(refusal).toMatchObject({
+      details: { failure_kind: "unrecognized", format: "labview" },
+    });
+    expect(refusal.details).not.toHaveProperty("available_bytes");
   });
 
   it("reports a declared PE that cannot be admitted as unexamined", async () => {

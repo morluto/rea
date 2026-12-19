@@ -144,6 +144,40 @@ await test("language offers honor alternate tokens and tag casing", async (t) =>
   assert.equal(notices[0]?.children[0].dataset.language, "hi");
 });
 
+for (const [suffix, rel] of [
+  ["nbsp", "external\u00a0AlterNate"],
+  ["em-space", "external\u2003AlterNate"],
+  ["ideographic-space", "external\u3000AlterNate"],
+]) {
+  await test(`a relation separated by ${suffix} is not an alternate token`, async (t) => {
+    const { notices } = setupLanguageTest(t, ["zh-HK", "hi"]);
+    const select = document.querySelectorAll;
+    document.querySelectorAll = (selector) => {
+      if (selector !== "link[hreflang]") return select(selector);
+      return [{ rel, hreflang: "HI" }];
+    };
+    await import(`./public/assets/i18n.js?relation-${suffix}`);
+    assert.equal(notices[0], undefined);
+  });
+}
+
+for (const [suffix, rel] of [
+  ["tab", "external\tAlterNate"],
+  ["newline", "external\nAlterNate"],
+  ["form-feed", "external\fAlterNate"],
+]) {
+  await test(`a relation separated by ASCII ${suffix} still carries alternate`, async (t) => {
+    const { notices } = setupLanguageTest(t, ["hi"]);
+    const select = document.querySelectorAll;
+    document.querySelectorAll = (selector) => {
+      if (selector !== "link[hreflang]") return select(selector);
+      return [{ rel, hreflang: "HI" }];
+    };
+    await import(`./public/assets/i18n.js?relation-${suffix}`);
+    assert.equal(notices[0]?.children[0].dataset.language, "hi");
+  });
+}
+
 await test("only picker choices save a language and carry the current fragment", async (t) => {
   const { links, resource, remember } = setupLanguageTest(t, ["en"]);
   await import("./public/assets/i18n.js?language-tagged-download");
@@ -152,7 +186,7 @@ await test("only picker choices save a language and carry the current fragment",
   assert.equal(remember.mock.callCount(), 0);
 
   const hindi = links.find((link) => link.dataset.language === "hi");
-  hindi.click();
+  hindi.click(new Event("click"));
   assert.equal(hindi.href, "https://rea.example/hi/#source");
   assert.deepEqual(remember.mock.calls[0].arguments, ["rea-language", "hi"]);
 });

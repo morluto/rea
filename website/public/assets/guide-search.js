@@ -28,7 +28,8 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) => text.normalize("NFC").toLocaleLowerCase(locale());
+  const normalize = (text) =>
+    text.normalize("NFC").replaceAll("’", "'").toLocaleLowerCase(locale());
   let revision = 0;
   let request;
   async function loadGuides() {
@@ -86,7 +87,10 @@ function initializeGuideSearch() {
       }
     } catch {
       request = undefined;
-      if (current === revision) setStatus(() => t("Guide search unavailable"));
+      if (current === revision) {
+        clearResults();
+        setStatus(() => t("Guide search unavailable"));
+      }
     }
   }
 

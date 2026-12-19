@@ -1,8 +1,11 @@
 # iNES and NES 2.0 container inspection
 
 REA recognizes iNES from the `NES` + `0x1a` byte signature, independently
-of the file extension. Header byte 7 bits 2–3 equal to `0b10` select NES 2.0;
-other headers are read as classic iNES. Both report the `ines` artifact format.
+of the file extension. Header byte 7 bits 2–3 equal to `0b10` select NES 2.0,
+and bits 2–3 equal to `0b00` are read as classic iNES; both report the `ines`
+artifact format. The remaining values, `0b01` and `0b11`, keep the `ines`
+container identity but are refused as an unsupported iNES header variant at
+byte 7.
 This read-only container inspection uses portable Node.js file reads; it needs
 neither Ghidra nor an emulator.
 

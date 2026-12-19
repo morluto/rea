@@ -190,6 +190,7 @@ export const createRootNode = (input: {
     | null;
   readonly occurrences: readonly ArtifactOccurrence[];
   readonly treeDigest?: DirectoryRootDigest | undefined;
+  readonly observedClassFormat?: "jvm-class" | undefined;
 }): ArtifactNode =>
   createArtifactNode({
     sha256:
@@ -214,7 +215,9 @@ export const createRootNode = (input: {
     size: input.digest?.bytes ?? 0,
     ...(input.digest === null
       ? { format: "directory" as const, architecture: null }
-      : classifyArtifactHeader(input.digest, input.digest.bytes)),
+      : input.observedClassFormat === undefined
+        ? classifyArtifactHeader(input.digest, input.digest.bytes)
+        : { format: input.observedClassFormat, architecture: null }),
     contentState: "materialized",
   });
 
@@ -698,7 +701,8 @@ const classifyFatArtifact = (
     fatHeader.state === "truncated"
   )
     return "unknown";
-  if (fatHeader.state === "not-fat") return null;
+  if (fatHeader.state === "not-fat")
+    return fatHeader.jvmClass === true ? "jvm-class" : null;
   const identity = classifyFatContainerEvidence(
     fatHeader,
     prefix,

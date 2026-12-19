@@ -21,6 +21,7 @@ import {
   parseGitHubTimestamp,
 } from "./github-api.mjs";
 import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
 import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-failures");
@@ -270,14 +271,6 @@ async function compareCandidate({
   const main = await candidate.getEvidence(job.name);
   if (!main?.evidence) return null;
   const { job: mainJob, evidence: mainEvidence } = main;
-  const ancestry = await api.getAncestry(repository, mainRun.head_sha, baseSha);
-  const executionSourcesVerified =
-    (await api.verifyExecutionSource(repository, run, evidence.context)) &&
-    (await api.verifyExecutionSource(
-      repository,
-      mainRun,
-      mainEvidence.context,
-    ));
   return classifyFailureWithBlobLookup(
     {
       repository,
@@ -290,8 +283,25 @@ async function compareCandidate({
       mainJob,
       mainDiagnostics: mainEvidence.diagnostics,
       mainContext: mainEvidence.context,
-      executionSourcesVerified,
-      ancestry,
+      async verifySource() {
+        const ancestry = await api.getAncestry(
+          repository,
+          mainRun.head_sha,
+          baseSha,
+        );
+        const executionSourcesVerified =
+          (await api.verifyExecutionSource(
+            repository,
+            run,
+            evidence.context,
+          )) &&
+          (await api.verifyExecutionSource(
+            repository,
+            mainRun,
+            mainEvidence.context,
+          ));
+        return { executionSourcesVerified, ancestry };
+      },
     },
     () => api.getBlobIdentity(repository, mainRun.head_sha, baseSha, paths),
   );
@@ -712,9 +722,9 @@ async function writeFailureReport(
   if (report.failures.length === 0)
     lines.push("- No eligible failed CI attempts reached analysis.");
   await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  await writeFile(markdownPath, `${lines.join("\n")}\n`, "utf8");
-  if (summaryPath)
-    await appendFile(summaryPath, `${lines.join("\n")}\n`, "utf8");
+  const markdown = `${lines.map(summaryTextLine).join("\n")}\n`;
+  await writeFile(markdownPath, markdown, "utf8");
+  if (summaryPath) await appendFile(summaryPath, markdown, "utf8");
   return { jsonPath, markdownPath };
 }
 

@@ -155,6 +155,16 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
       origin + "/tr/guides/ghidra-ida-ai-agent/#ida",
     );
   }
+  const csv = page.getByRole("link", { name: /^2\. CSV’nin nerede / });
+  for (const query of ["csv'nin", "csv’nin"]) {
+    await input.fill(query);
+    await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5000 });
+    assert.equal(await csv.count(), 1, `search for "${query}"`);
+    assert.equal(
+      await csv.getAttribute("href"),
+      origin + "/tr/first-investigation/#ask",
+    );
+  }
   await input.fill("BİLGİSAYARINIZI");
   await computer.waitFor({ timeout: 5_000 });
   await input.fill("BILGISAYARINIZI");
@@ -192,6 +202,24 @@ await test("guide search displays results for a restored query", async (t) => {
   });
   await page.goto(origin + "/");
   const input = page.getByRole("searchbox");
+  await t.test(
+    "a malformed index leaves no partial results before retry",
+    async () => {
+      await page.route(
+        origin + "/index.json",
+        (route) =>
+          route.fulfill({
+            json: [{ title: "Setup", path: "/setup/", sections: [] }, null],
+          }),
+        { times: 1 },
+      );
+      await input.fill("set", { timeout: 3000 });
+      await page
+        .getByText("Guide search unavailable")
+        .waitFor({ timeout: 3000 });
+      assert.equal(await page.getByRole("link").count(), 0);
+    },
+  );
   await input.fill("setup", { timeout: 3000 });
   await page.getByRole("link", { name: "Setup" }).click({ timeout: 3000 });
   await page.goBack();

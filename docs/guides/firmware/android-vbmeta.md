@@ -138,7 +138,8 @@ rea inspect-artifact ./vbmeta.img --json \
 Block sizes must be multiples of 64. A descriptor's `num_bytes_following` must
 be a multiple of 8, and every range must fit its block before those bytes are
 read. A declared image that ends past the file, or an `AVB0` header cut before
-its 256 bytes, returns `unsupported_target` with `details.failure_kind`
+its 256 bytes, including a file that ends inside the magic, returns
+`unsupported_target` with `details.failure_kind`
 `truncated`, the failing structure's `offset` and `field` (`header` at offset
 0, or `image` at offset 256), and `details.available_bytes` and
 `details.required_bytes`; a structural mismatch uses the same

@@ -5,6 +5,7 @@ import type {
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 
 import type { ToolContract } from "../contracts/toolContractTypes.js";
+import { summaryParentReference } from "../application/EvidenceInputResolver.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { Evidence } from "../domain/evidence.js";
 import { safeParseEvidence } from "../domain/evidenceValidation.js";
@@ -412,7 +413,7 @@ export class ToolResultDelivery {
         contract.returnsTargetContent,
       );
     if (budgeted !== undefined) {
-      const delivered = this.successResult(
+      return this.successResult(
         {
           summary: budgeted.summary,
           delivery: budgeted.delivery,
@@ -427,13 +428,10 @@ export class ToolResultDelivery {
           this.retainedRecoveryTools,
         ),
         undefined,
-        budgeted.link === undefined ? 0 : contentBlockBytes(budgeted.link),
+        budgeted.link,
       );
-      return delivered.isError === true || budgeted.link === undefined
-        ? delivered
-        : { ...delivered, content: [...delivered.content, budgeted.link] };
     }
-    return this.successResult(evidence, contract, () => {
+    const recovery = (): OverflowRecovery => {
       const resolvedViewSource =
         typeof viewSource === "function" ? viewSource() : viewSource;
       const facts: Readonly<Record<string, JsonValue>> = {
@@ -451,7 +449,16 @@ export class ToolResultDelivery {
       return facts.continuation === undefined
         ? contractOverflow(contract, facts)
         : { kind: "stateless", next: CONTINUATION_NEXT_CALL, facts };
-    });
+    };
+    return this.successResult(
+      evidence,
+      contract,
+      recovery,
+      undefined,
+      recorded !== undefined && this.retainedRecoveryTools.page
+        ? retainedSummaryExample(evidence, contract)
+        : undefined,
+    );
   }
 
   toSelectedViewToolResult(
@@ -684,8 +691,10 @@ export class ToolResultDelivery {
       failure: Extract<ToolResultEncoding, { readonly ok: false }>,
       budgetBytes: number,
     ) => Iterable<JsonValue>,
-    reservedBytes = 0,
+    supplement?: ResourceLink | ExampleText,
   ): CallToolResult {
+    const reservedBytes =
+      supplement?.type === "resource_link" ? contentBlockBytes(supplement) : 0;
     const budgetBytes = this.resultBudgetBytes - reservedBytes;
     let encoded = encodeToolResult(
       value,
@@ -707,14 +716,25 @@ export class ToolResultDelivery {
           break;
         }
       }
-    if (encoded.ok)
+    if (encoded.ok) {
+      const content: CallToolResult["content"] = [
+        { type: "text", text: encoded.text },
+      ];
+      if (
+        supplement !== undefined &&
+        (supplement.type === "resource_link" ||
+          encoded.bytes + contentBlockBytes(supplement) <=
+            Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT))
+      )
+        content.push(supplement);
       return {
-        content: [{ type: "text", text: encoded.text }],
+        content,
         structuredContent: value,
         ...(contract.returnsTargetContent
           ? { _meta: TARGET_CONTENT_RESULT_META }
           : {}),
       };
+    }
     const overflow = typeof recovery === "function" ? recovery() : recovery;
     const nextStep = overflowNextStep(overflow, contract);
     const projected = mcpResponseOverflowProjection({
@@ -874,7 +894,35 @@ const withheldSummaryRefusal = (
     },
   );
 
-const contentBlockBytes = (block: ResourceLink): number =>
+type ExampleText = { readonly type: "text"; readonly text: string };
+
+const retainedSummaryExample = (
+  evidence: Evidence,
+  contract: ToolContract,
+): ExampleText | undefined => {
+  if (
+    contract.retainedViewExample === undefined ||
+    currentMcpToolRequest()?.deliverySelection?.isViewReaderEnabled?.() ===
+      false
+  )
+    return undefined;
+  const parent = summaryParentReference(evidence);
+  if (parent?.operation !== contract.name) return undefined;
+  return {
+    type: "text",
+    text: JSON.stringify({
+      example: {
+        name: INSPECT_ANALYSIS_VIEW_OPERATION,
+        arguments: {
+          source: parent.source,
+          view: contract.retainedViewExample,
+        },
+      },
+    }),
+  };
+};
+
+const contentBlockBytes = (block: ResourceLink | ExampleText): number =>
   Buffer.byteLength(JSON.stringify(block)) + 1;
 
 interface BudgetedPartialObservation {
