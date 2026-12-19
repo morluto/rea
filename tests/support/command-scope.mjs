@@ -14,7 +14,11 @@ export class ExperimentCommandCleanupFailure extends Error {
   }
 }
 
-async function settleOwnedResources(owners, preparationOwners) {
+async function settleOwnedResources(
+  owners,
+  preparationOwners,
+  cleanupOutcomes,
+) {
   const failures = [];
   for (const owner of owners) {
     try {
@@ -26,7 +30,11 @@ async function settleOwnedResources(owners, preparationOwners) {
       }
       const stopped = await owner.stop();
       if (stopped.status === "incomplete" || stopped.status === "not-owned")
-        failures.push(new ExperimentCommandCleanupFailure(stopped));
+        failures.push(
+          new ExperimentCommandCleanupFailure(
+            cleanupOutcomes.get(owner) ?? stopped,
+          ),
+        );
       else owners.delete(owner);
     } catch (cause) {
       failures.push(cause);
@@ -35,7 +43,8 @@ async function settleOwnedResources(owners, preparationOwners) {
   if (failures.length) {
     const error = new AggregateError(failures, "Experiment cleanup failed");
     error.cleanupOwners = owners;
-    error.retryCleanup = () => settleOwnedResources(owners, preparationOwners);
+    error.retryCleanup = () =>
+      settleOwnedResources(owners, preparationOwners, cleanupOutcomes);
     throw error;
   }
 }
@@ -60,6 +69,7 @@ export async function withCommands(
       cancellation: { reason: controller.signal.reason },
     });
   const owners = new Set();
+  const cleanupOutcomes = new Map();
   const preparationOwners = new Set();
   const preparationScope = {
     retain: (owner) => {
@@ -106,7 +116,11 @@ export async function withCommands(
       },
       {
         signal: controller.signal,
-        retainCleanup: (owner) => owners.add(owner),
+        retainCleanup: (owner, stopped) => {
+          owners.add(owner);
+          if (stopped?.status === "incomplete")
+            cleanupOutcomes.set(owner, stopped);
+        },
       },
     );
     return {
@@ -148,7 +162,7 @@ export async function withCommands(
       if (!failures.includes(cause)) failures.push(cause);
     let cleanup;
     try {
-      await settleOwnedResources(owners, preparationOwners);
+      await settleOwnedResources(owners, preparationOwners, cleanupOutcomes);
     } catch (cause) {
       cleanup = cause;
     }

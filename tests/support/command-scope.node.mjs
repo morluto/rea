@@ -320,6 +320,57 @@ test("preserves primary and late cancellation while retrying only unresolved cle
   assert.deepEqual(counts, [1, 2, 3]);
 });
 
+test("retains the first incomplete stop facts when cleanup stays unresolved", async () => {
+  const inspectionFailure = new Error("descriptor close failed");
+  const firstResult = {
+    status: "incomplete",
+    reason: "first denial",
+    cleanupResult: { status: "incomplete", detail: "first capture" },
+    inspectionCleanup: {
+      failures: [{ failure: inspectionFailure, cause: new Error("retry") }],
+    },
+  };
+  const owner = {
+    stop: async () => ({ status: "incomplete", reason: "retry denial" }),
+  };
+  const primary = new Error("verification work failed");
+  await assert.rejects(
+    withCommands(
+      async (run) => {
+        await run("controlled-owner", []);
+        throw primary;
+      },
+      {
+        prepareOwnership: async () => {},
+        runCommand: async (_input, _limits, options) => {
+          options.retainCleanup(owner, firstResult);
+          return {
+            stdout: { text: "completed observation" },
+            stderr: { text: "" },
+            exitCode: 0,
+          };
+        },
+      },
+    ),
+    (error) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.cause, primary);
+      const cleanup = error.errors.find(
+        (entry) => entry instanceof ExperimentCommandCleanupFailure,
+      );
+      assert(cleanup instanceof ExperimentCommandCleanupFailure);
+      assert.equal(cleanup.result, firstResult);
+      assert.equal(cleanup.result.reason, "first denial");
+      assert.equal(cleanup.result.cleanupResult.detail, "first capture");
+      assert.equal(
+        cleanup.result.inspectionCleanup.failures[0].failure,
+        inspectionFailure,
+      );
+      return true;
+    },
+  );
+});
+
 test(
   "owns repeated signals through final retained-owner cleanup",
   {
