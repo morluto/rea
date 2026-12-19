@@ -17,7 +17,7 @@ import yaml
 from website_references import html_named_anchors, render_markdown
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
-from website_references import markdown_references, parse_markdown, reference_attributes, split_reference, srcset_references
+from website_references import css_references, markdown_references, parse_markdown, reference_attributes, split_reference, srcset_references
 
 LEGACY_ORIGIN = "morluto.github.io"
 RAW_REPOSITORY_ROUTES = {
@@ -479,6 +479,30 @@ def check_site(site):
                     and identifier not in pages[target].named_anchors
                 ):
                     errors.append(f"{label}: missing HTML fragment: {reference}")
+
+    for path in sorted(site.rglob("*.css")):
+        label = path.relative_to(site).as_posix()
+        source = read_utf8(path, label, errors)
+        if source is None:
+            continue
+        for reference, url in checked_references(css_references(source), label, errors):
+            if url.hostname == "rea.tools":
+                if url.scheme != "https" or url.netloc != "rea.tools":
+                    errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
+                    continue
+                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
+            elif url.scheme or url.netloc:
+                continue
+            elif url.path.startswith("/"):
+                errors.append(f"{label}: use a relative site reference: {reference}")
+                continue
+            else:
+                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
+            references += 1
+            if not target.is_relative_to(site):
+                errors.append(f"{label}: reference leaves the website: {reference}")
+            elif not target.is_file():
+                errors.append(f"{label}: missing local target: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
         try:

@@ -21,6 +21,18 @@ _FRONT_MATTER = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
+CSS_REFERENCE = re.compile(
+    r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@import\s+(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')|url\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^)\s]*))\s*\)""",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def css_references(source):
+    """Yield stylesheet url() and string @import targets outside comments and strings."""
+    for match in CSS_REFERENCE.finditer(source):
+        value = next((group for group in match.groups() if group is not None), None)
+        if value:
+            yield re.sub(r"\\(.)", r"\1", value)
 
 
 def parse_markdown(source):

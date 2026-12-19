@@ -294,6 +294,37 @@ class WebsiteObjectReferenceChecks(unittest.TestCase):
         self.assertIn('<object data="../diagram.svg"></object>', output)
 
 
+class WebsiteStylesheetReferenceChecks(unittest.TestCase):
+    def test_stylesheet_url_and_import_targets_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "assets").mkdir()
+            (site / "present.png").touch()
+            (site / "assets/site.css").write_text(
+                '/* url("../commented.png") */\n'
+                '/* @import "commented.css"; */\n'
+                '.present{background:url("../present.png")}\n'
+                '.missing{background-image:url("../missing.png")}\n'
+                '.string::before{content:"url(\\"../string.png\\")"}\n'
+                '@import url("../missing-import.css");\n',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("assets/site.css:")],
+            [
+                "assets/site.css: missing local target: ../missing.png",
+                "assets/site.css: missing local target: ../missing-import.css",
+            ],
+        )
+        self.assertEqual(references, 3)
+
+
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
