@@ -104,6 +104,7 @@ const informationFlags = new Set([
   "--rules",
   "--print-config",
 ]);
+const duplicateInformationFlags = new Set(["--help", "-h", "--version", "-V"]);
 
 try {
   const lintWithArguments = mode === "lint" || mode === "typed-lint";
@@ -121,7 +122,11 @@ try {
       values.version !== undefined ||
       (typeof values.debug === "string" &&
         values.debug.split(",").includes("files")));
-  if (!informationQuery) await mkdir(reportRoot, { recursive: true });
+  const duplicateInformationQuery =
+    mode === "duplicates" &&
+    options.some((argument) => duplicateInformationFlags.has(argument));
+  if (!informationQuery && !duplicateInformationQuery)
+    await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
@@ -229,6 +234,10 @@ try {
     console.log(
       `Full diagnostics: ${reportPath}${typed ? "" : "; npm run lint:details"}`,
     );
+    process.exitCode = result.status;
+  } else if (duplicateInformationQuery) {
+    const result = run("jscpd", "run-jscpd.js", extraArguments);
+    process.stdout.write(result.stdout);
     process.exitCode = result.status;
   } else if (mode === "duplicates") {
     const output = join(reportRoot, "jscpd");
