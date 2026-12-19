@@ -1041,7 +1041,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
                 continue
             name, property_key = head_meta_keys(node.attrs)
-            if property_key == "og:url":
+            if property_key == "og:url" or name == "twitter:url":
                 replacements.append(attribute_edit(node, "content", canonical))
             elif metadata is not None:
                 if property_key == "og:title" or name == "twitter:title":
