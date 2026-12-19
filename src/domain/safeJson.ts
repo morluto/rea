@@ -1,4 +1,4 @@
-import { decodeStrictUtf8 } from "./strictUtf8.js";
+import { decodeStrictUtf8, type Utf8BomPolicy } from "./strictUtf8.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 export type SafeJsonParseResult =
   | { readonly ok: true; readonly value: unknown }
@@ -7,10 +7,13 @@ export type SafeJsonParseResult =
 const failedParse = (cause: unknown) =>
   ({ ok: false, error: errorMessage(cause), cause }) as const;
 
-export const safeParseUtf8Json = (bytes: Uint8Array): SafeJsonParseResult => {
+export const safeParseUtf8Json = (
+  bytes: Uint8Array,
+  bom: Utf8BomPolicy = "preserve",
+): SafeJsonParseResult => {
   let text: string;
   try {
-    text = decodeStrictUtf8(bytes, "preserve");
+    text = decodeStrictUtf8(bytes, bom);
   } catch (cause: unknown) {
     return failedParse(cause);
   }

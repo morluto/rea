@@ -122,11 +122,13 @@ export const readProviderRegistration = <Value>(
             },
           );
           if (bytes === undefined) return registrationTooLarge();
-          const parsed = safeParseUtf8Json(bytes);
+          const parsed = safeParseUtf8Json(bytes, "strip-signature");
           if (!parsed.ok)
             return err(
               configurationError(
-                `${format.setting} must contain valid UTF-8 JSON.`,
+                parsed.cause instanceof SyntaxError
+                  ? `${format.setting} must point to a readable JSON file. Check its syntax.`
+                  : `${format.setting} must contain valid UTF-8 JSON.`,
               ),
             );
           return ok(parsed.value);
