@@ -22,6 +22,7 @@ it("reports a source-map framing prefix cut before its line terminator as trunca
   });
   expect(() => inspectSourceMap(cut)).toThrow(
     expect.objectContaining({
+      _tag: "ParseFailureError",
       failure: expect.objectContaining(truncated),
     }),
   );

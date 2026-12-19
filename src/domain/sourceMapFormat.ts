@@ -14,11 +14,11 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "./parseFailure.js";
+import type { TruncatedExtent } from "./targetFailure.js";
 import {
   classifySourceMapSection,
   classifySourceMapSections,
-  sourceMapFramingTruncation,
-  sourceMapJsonText,
+  readSourceMapEnvelope,
   isVersion3Map,
 } from "./sourceMapEnvelope.js";
 import type {
@@ -90,17 +90,12 @@ export const SOURCE_MAP_FORMAT = "source-map";
 const malformedSourceMap = (detail: string) =>
   malformedInput(SOURCE_MAP_FORMAT, detail);
 
-const truncatedSourceMapFraming = (
-  text: string,
-): ParseFailureError<"truncated"> | undefined => {
-  const extent = sourceMapFramingTruncation(text);
-  if (extent === undefined) return undefined;
-  return truncatedInput(
+const truncatedSourceMapFraming = (extent: TruncatedExtent) =>
+  truncatedInput(
     SOURCE_MAP_FORMAT,
     "Source map framing prefix ends before its line terminator.",
     { offset: 0, field: "header", extent },
   );
-};
 
 const SECTION_BOUNDARY = "section-boundary";
 
@@ -512,10 +507,9 @@ export const inspectSourceMap = (
   text: string,
   options: SourceMapStructureOptions = {},
 ): ReturnType<typeof inspectSourceMapValue> => {
-  const framing = truncatedSourceMapFraming(text);
-  if (framing !== undefined) throw framing;
-  const jsonText = sourceMapJsonText(text);
-  const value: unknown = JSON.parse(jsonText);
+  const envelope = readSourceMapEnvelope(text);
+  if (!envelope.ok) throw truncatedSourceMapFraming(envelope.error);
+  const value: unknown = JSON.parse(envelope.value);
   return inspectSourceMapValue(value, options);
 };
 
@@ -643,13 +637,14 @@ export const inspectLocalSourceMapDeclarations = (
     invalid_sections: invalid,
   });
   options.check?.();
-  if (sourceMapFramingTruncation(text) !== undefined)
+  const envelope = readSourceMapEnvelope(text);
+  if (!envelope.ok)
     return unreadable(
       "Source map framing prefix is truncated before its line terminator.",
     );
   let value: unknown;
   try {
-    value = JSON.parse(sourceMapJsonText(text));
+    value = JSON.parse(envelope.value);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) throw cause;
     return unreadable("Source map is not valid JSON.");
@@ -707,16 +702,18 @@ export const inspectSourceMapSourceContent = (
       readonly failure: ParseFailureError;
     } => {
   options.check?.();
-  const framing = truncatedSourceMapFraming(text);
-  if (framing !== undefined)
+  const envelope = readSourceMapEnvelope(text);
+  if (!envelope.ok)
     return {
       embedded: false,
       complete: false,
-      failure: new ParseFailureError<ParseFailureKind>(framing.failure),
+      failure: new ParseFailureError<ParseFailureKind>(
+        truncatedSourceMapFraming(envelope.error).failure,
+      ),
     };
   let value: unknown;
   try {
-    value = JSON.parse(sourceMapJsonText(text));
+    value = JSON.parse(envelope.value);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) throw cause;
     return {
