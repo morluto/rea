@@ -16,8 +16,8 @@ from urllib.parse import quote, unquote, urlunsplit
 
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
-from website_references import local_reference, reference_attributes, refresh_target, srcset_attribute, srcset_candidates, srcset_references
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN
+from website_references import local_reference, reference_attributes, refresh_target, split_reference, srcset_attribute, srcset_candidates, srcset_references
 
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
@@ -136,7 +136,7 @@ def language_markup(root, relative, code="en", available=None, suggestions=None,
     Suggestions map a language code to its own offer and dismiss labels; the
     browser-language offer reads them from the selector's translated choices.
     """
-    from website import SITE_ORIGIN, page_route
+    from website import page_route
     if inventory is None:
         inventory = languages(root)
     available = set(available) if available is not None else {item["code"] for item in inventory}
@@ -636,8 +636,14 @@ def document_runtime(root, page, document, units):
     paths = {}
     for node in document.nodes:
         if node.tag == "script" and not node.in_template and node.attrs.get("src"):
-            reference = local_reference(node.attrs["src"])
-            if reference is not None:
+            try:
+                reference = split_reference(node.attrs["src"])
+            except ValueError:
+                continue
+            if reference.scheme or reference.netloc:
+                if f"{reference.scheme}://{reference.netloc}" == SITE_ORIGIN:
+                    paths[site / unquote(reference.path).lstrip("/")] = None
+            elif reference.path:
                 paths[page.parent / unquote(reference.path)] = None
     if not paths:
         return []

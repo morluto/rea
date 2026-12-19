@@ -3287,6 +3287,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page.write_text('<script src="assets/toolbar.js"></script>')
             self.assertEqual(read_runtime(root, page), ["Reset"])
 
+    def test_absolute_site_scripts_contribute_runtime_translation_requirements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            assets = site / "assets"
+            assets.mkdir(parents=True)
+            (assets / "player controls.js").write_text('t("Pause");')
+            (assets / "other.js").write_text('t("Other");')
+            page = site / "guide/index.html"
+            page.parent.mkdir()
+            page.write_text(
+                '<script src="https://rea.tools/assets/player%20controls.js?v=2#start"></script>'
+                '<script src="https://rea.tools.example.org/assets/other.js"></script>'
+                '<template><script src="https://rea.tools/assets/other.js"></script></template>'
+            )
+            self.assertEqual(read_runtime(root, page), ["Pause"])
+            self.assertEqual(required_messages(root, page, []), {("runtime", "Pause")})
+
     def test_runtime_discovery_reuses_the_readiness_document(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
