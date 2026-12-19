@@ -68,22 +68,49 @@ it("reads a regular expression after a generic declaration body", () => {
 });
 
 it("keeps division and comments after a function expression body", () => {
-  for (const expression of [
-    "function() {}",
-    "function named() {}",
-    "async function() {}",
-  ]) {
-    const source = [
-      `const value = ${expression} / 2; // --pool-policy`,
-      'const r = "--pool-policy";',
-    ].join("\n");
-    expect(count(source)).toBe(1);
+  const expressions = [
+    "function() {} / 2",
+    "function named() {} / 2",
+    "async function() {} / 2",
+    "wrap(function() {} / 2)",
+    "(function() {} / 2)",
+    "`value: ${function() {} / 2}`",
+    "function<T>() {} / 2",
+    "function(): number {} / 2",
+    "function<T>(): T | undefined {} / 2",
+    "function(): () => { label: string } {} / 2",
+  ];
+  for (const expression of expressions) {
+    const source = `const value = ${expression}; // result`;
+    const offset = source.indexOf("/ 2");
     const { tokens, comments } = tokenize(source);
-    expect(tokens.some((token) => token.kind === "regex")).toBe(false);
-    expect(
-      tokens.some((token) => token.kind === "punct" && token.text === "/"),
-    ).toBe(true);
-    expect(comments.map(({ text }) => text)).toContain("// --pool-policy");
+    expect(tokens.find(({ start }) => start === offset)).toMatchObject({
+      kind: "punct",
+      text: "/",
+    });
+    expect(comments.map(({ text }) => text)).toEqual(["// result"]);
+    expect(blankComments(source)).toBe(
+      source.replace("// result", " ".repeat(9)),
+    );
+  }
+});
+
+it("keeps function context when blanking comments after earlier tokens", () => {
+  const expression = "const value = function<T>(): T {} / 2;";
+  const note = " // result";
+  for (let i = 24; i < 40; i += 1) {
+    const code = "value; ".repeat(i) + expression;
+    expect(blankComments(code + note)).toBe(code + " ".repeat(note.length));
+  }
+});
+
+it("reads a regular expression after a function declaration", () => {
+  for (const statement of ["notes.of", "notes?.of", "async"]) {
+    const source = `${statement}\nfunction read() {} /label/u.test(name); // result`;
+    const offset = source.indexOf("/label");
+    const { tokens, comments } = tokenize(source);
+    expect(tokens.find(({ start }) => start === offset)?.kind).toBe("regex");
+    expect(comments.map(({ text }) => text)).toEqual(["// result"]);
   }
 });
 
