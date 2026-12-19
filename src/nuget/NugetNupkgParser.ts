@@ -38,7 +38,10 @@ import {
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature, ZIP_SIGNATURES } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipSignatureShortfall,
+} from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
@@ -428,21 +431,6 @@ const findNuspec = (
   return undefined;
 };
 
-const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
-
-const hasTruncatedZipSignaturePrefix = (
-  prefix: Uint8Array,
-  fileSize: number,
-): boolean =>
-  prefix.length === fileSize &&
-  prefix.length > 0 &&
-  prefix.length < ZIP_SIGNATURE_BYTES &&
-  ZIP_SIGNATURES.some((signature) =>
-    signature
-      .slice(0, prefix.length)
-      .every((byte, index) => byte === prefix[index]),
-  );
-
 export const parseNugetNupkg = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -455,17 +443,15 @@ export const parseNugetNupkg = async (
       "Selected artifact length disagrees with the retained bytes.",
     );
   if (!hasZipSignature(source.prefix)) {
-    if (hasTruncatedZipSignaturePrefix(source.prefix, source.size))
+    const extent = zipSignatureShortfall(source.prefix, source.size);
+    if (extent !== undefined)
       throw truncatedInput(
         NUGET_NUPKG_FORMAT,
         "NuGet package ends inside its four-byte ZIP signature.",
         {
           offset: 0,
           field: "header",
-          extent: {
-            availableBytes: source.prefix.length,
-            requiredBytes: ZIP_SIGNATURE_BYTES,
-          },
+          extent,
         },
       );
     throw unrecognizedInput(

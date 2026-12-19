@@ -34,7 +34,10 @@ import {
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature, ZIP_SIGNATURES } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipSignatureShortfall,
+} from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
@@ -180,21 +183,6 @@ const hashMember = async (
   return { digest: hash.digest("base64url"), bytes };
 };
 
-const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
-
-const hasTruncatedZipSignaturePrefix = (
-  prefix: Uint8Array,
-  fileSize: number,
-): boolean =>
-  prefix.length === fileSize &&
-  prefix.length > 0 &&
-  prefix.length < ZIP_SIGNATURE_BYTES &&
-  ZIP_SIGNATURES.some((signature) =>
-    signature
-      .slice(0, prefix.length)
-      .every((byte, index) => byte === prefix[index]),
-  );
-
 export const parsePythonWheel = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -207,17 +195,15 @@ export const parsePythonWheel = async (
       "Selected artifact length disagrees with the retained bytes.",
     );
   if (!hasZipSignature(source.prefix)) {
-    if (hasTruncatedZipSignaturePrefix(source.prefix, source.size))
+    const extent = zipSignatureShortfall(source.prefix, source.size);
+    if (extent !== undefined)
       throw truncatedInput(
         PYTHON_WHEEL_FORMAT,
         "Python wheel ends inside its four-byte ZIP signature.",
         {
           offset: 0,
           field: "header",
-          extent: {
-            availableBytes: source.prefix.length,
-            requiredBytes: ZIP_SIGNATURE_BYTES,
-          },
+          extent,
         },
       );
     throw unrecognizedInput(
