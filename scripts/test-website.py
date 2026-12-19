@@ -1370,7 +1370,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         people = json.loads((ROOT / "website/public/contributors/people.json").read_text())["contributors"][:3]
         a, b, c = ({k: v for k, v in person.items() if k != "commits"} for person in people)
         revision = "a" * 40
-        primary = [{"sha": "first", "author": a}, {"sha": "second", "author": c}]
+        primary = [{"sha": revision, "author": a}, {"sha": "second", "author": c}]
         commits = subprocess.CompletedProcess([], 0, stdout="\n".join(map(json.dumps, primary)))
 
         def page(sha, authors, has_next):
@@ -1378,7 +1378,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             history = {"pageInfo": {"hasNextPage": has_next}, "nodes": [commit]}
             return {"data": {"repository": {"object": {"history": history}}}}
 
-        pages = [page("first", [a, b], True), page("second", [None, b], False)]
+        pages = [page(revision, [a, b], True), page("second", [None, b], False)]
         with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, pages]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
             data = WEBSITE.collect_contributors()
@@ -1386,7 +1386,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual({p["id"]: p["commits"] for p in data["contributors"]}, {
             a["id"]: 1, b["id"]: 2, c["id"]: 1,
         })
-        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, [page("first", [a, b], False)]]), \
+        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, [page(revision, [a, b], False)]]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
             with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
@@ -1415,6 +1415,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(), b"old snapshot")
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
+
+    def test_matching_histories_must_include_the_pinned_revision(self):
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        older = "b" * 40
+        commit = json.dumps({"sha": older, "author": author})
+        authors = {"totalCount": 1, "nodes": [{"user": author}]}
+        history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": older, "authors": authors}]}
+        page = {"data": {"repository": {"object": {"history": history}}}}
+        with (
+            patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": "a" * 40}}, [page]]),
+            patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+            self.assertRaisesRegex(ValueError, "Incomplete GitHub commit history"),
+        ):
+            WEBSITE.collect_contributors()
 
     def test_matching_truncated_histories_cannot_replace_contributor_snapshot(self):
         sha = "a" * 40

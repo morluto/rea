@@ -164,6 +164,8 @@ def collect_contributors():
         if commit["sha"] in primary:
             raise ValueError("Duplicate commit in GitHub commit history")
         primary[commit["sha"]] = commit["author"]
+    if revision not in primary:
+        raise ValueError("Incomplete GitHub commit history: missing pinned revision")
 
     query = """query($revision: GitObjectID!, $endCursor: String) {
       repository(owner: "morluto", name: "rea") {
