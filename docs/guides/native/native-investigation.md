@@ -983,17 +983,18 @@ represent in bytes retains `alignment_exponent` instead.
 With `detail` omitted, `inspect_macho` returns complete Evidence inline when it
 fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Above it, a retaining MCP session that offers `inspect_analysis_view` returns
-the retained summary when it fits and can be retained; if the summary exceeds
-the budget or cannot be retained, the call returns `resource_constraint` with
-`details.reported_limits.agent_budget.next` to page the retained record. For
-larger CLI results, delivery includes a summary when it fits. Page a saved
-result with `delivery.next` or follow `delivery.rerun` when no copy was saved.
+Above the budget, a retaining MCP session that offers `inspect_analysis_view`
+returns the summary when it fits and can be retained. If the summary exceeds
+the budget or cannot be retained, the call returns `resource_constraint`. Use
+`details.reported_limits.agent_budget.next` to page the complete retained
+Evidence. For larger CLI results, delivery includes a summary when it fits.
+Page a saved result with `delivery.next` or follow `delivery.rerun` when no
+copy was saved.
 Other MCP sessions return complete Evidence within the transport limit.
 `detail: "complete"` requests complete inline Evidence within that limit.
 `detail: "summary"` retains the complete Evidence and returns its
-`inspect_analysis_view` summary; use `normalized_result.parent_evidence_id` to
-page the retained facts. On the CLI,
+`inspect_analysis_view` summary. Use `normalized_result.parent_evidence_id`
+to page the retained facts. On the CLI,
 `--detail summary --evidence_output /absolute/path/macho.json` saves the
 complete Evidence bundle.
 
