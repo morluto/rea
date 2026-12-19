@@ -91,6 +91,7 @@ const deadline =
     ? process.env.REA_SHARD_DEADLINE_SECONDS
     : undefined;
 delete process.env.REA_SHARD_DEADLINE_SECONDS;
+delete environment.REA_SHARD_DEADLINE_SECONDS;
 const remaining =
   deadline === undefined ? undefined : Number(deadline) * 1000 - Date.now();
 if (
