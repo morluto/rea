@@ -741,6 +741,12 @@ it("selects static URL template consumers alongside quoted fixture URLs", () => 
     [fixture]: "{}",
     [direct]: 'new URL("../../fixtures/card.json", import.meta.url);',
     [indirect]: 'import "../../fixtures/loader.js";',
+    "tests/boundary/mcp/example.test.ts":
+      'const example = "new URL(`../../fixtures/card.json`, base)";',
+    "tests/boundary/mcp/comment.test.ts":
+      "// new URL(`../../fixtures/card.json`, base)",
+    "tests/boundary/mcp/dynamic.test.ts":
+      "new URL(`../../fixtures/${name}`, base)",
     "tests/fixtures/loader.ts": "new URL(`./card.json`, import.meta.url);",
     "tests/boundary/mcp/unrelated.test.ts":
       "new URL(`../../fixtures/card.json` + suffix, import.meta.url);",
