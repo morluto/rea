@@ -298,6 +298,15 @@ export type EvidenceBundleFailure = {
   readonly cause: EvidenceBundleValidationFailure;
 };
 
+/**
+ * Recovery for a bundle whose records parse but whose assembly REA did not
+ * produce (manifests out of canonical order, duplicate records, or an invalid
+ * unknown graph). Reading the same file again, including through
+ * evidence-export, refuses it identically.
+ */
+const INTEGRITY_RECOVERY =
+  "Use the original REA bundle, export a fresh bundle from the MCP session that still holds these records with export_evidence_bundle, or rerun the original analysis.";
+
 const describeEvidenceBundleFailure = (
   input: unknown,
   cause: EvidenceBundleValidationFailure,
@@ -323,7 +332,7 @@ const describeEvidenceBundleFailure = (
       message:
         cause instanceof z.ZodError
           ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. Supply an unmodified bundle produced by this REA release. ${RECREATE_EVIDENCE_GUIDANCE}`
-          : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. Recreate or re-export the bundle, then try again.`,
+          : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. ${INTEGRITY_RECOVERY}`,
     };
   }
 };

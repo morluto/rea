@@ -2049,6 +2049,8 @@
 
 - Report live terminal capture as unavailable outside Linux and macOS, including when a custom MCP policy enables capture. Saved captures remain comparable.
 
+- Explain how to recover a refused Evidence bundle. Point callers to the original bundle, a fresh export from the session that holds the records, or rerunning the analysis. [#10154](https://github.com/morluto/rea/pull/10154).
+
 - Preserve Windows portable raw stdin and MCP bytes without retaining reads in the calling PowerShell session, and keep verifier child processes under their command owner. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
 - Update the pinned Node and Go setup actions used by CI while retaining verification and cache settings. [#16908](https://github.com/morluto/rea/pull/16908).
