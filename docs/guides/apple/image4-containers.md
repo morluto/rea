@@ -15,6 +15,19 @@ rea inspect-artifact ./kernelcache.im4p --json
 rea extract-artifact ./kernelcache.im4p --json
 ```
 
+## Interpret a cut identifier
+
+If the file ends inside the four-byte IA5String, REA can still recognize
+Image4 from one to three matching identifier bytes. For example, a file
+consisting of `30 27 16 04 49 4d 34` declares a four-byte string but
+contains only `IM4`.
+
+For this capture, `inspect-artifact --json` reports `truncated` with
+`details.field` set to `magic` and `details.offset` set to 4. The three
+available bytes and four required bytes refer to the identifier alone.
+Recover the complete file before deciding whether it contains a payload
+or a manifest. The prefix is shared by `IM4P` and `IM4M`.
+
 ## Payload (IM4P)
 
 Root `format_metadata` has kind `apple-img4`. For an IM4P, `magic` is `IM4P`
