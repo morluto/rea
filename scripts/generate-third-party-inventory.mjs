@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { checkOnly, ensureGeneratedFile } from "./lib/generated-file.mjs";
 
 const check = checkOnly("inventory");
+// CLI source derived from this release still ships after its npm dependency
+// was removed. Keep these identities in sync with licenses/README.md.
+const retainedSourceNotices = ["incur@0.6.1"];
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = JSON.parse(
   await readFile(join(root, "package-lock.json"), "utf8"),
@@ -70,6 +73,7 @@ if (check) {
       throw new Error(`Duplicate runtime notice: ${name}`);
     sections.set(name, body.slice(1));
   }
+  const unmatched = new Set(sections.keys());
   for (const entry of entries) {
     if (entry.dev && entry.path !== "node_modules/rolldown") continue;
     const identity = `${entry.name}@${entry.version}`;
@@ -84,7 +88,16 @@ if (check) {
     ].join("\n");
     if (!section.startsWith(metadata))
       throw new Error(`Runtime notice metadata differs for ${identity}`);
+    // Several lockfile paths may share a single notice. Check every path.
+    unmatched.delete(identity);
   }
+  for (const identity of retainedSourceNotices) {
+    if (!sections.has(identity))
+      throw new Error(`Missing retained source notice: ${identity}`);
+    unmatched.delete(identity);
+  }
+  if (unmatched.size > 0)
+    throw new Error(`Unexpected runtime notice: ${[...unmatched].join(", ")}`);
   if (
     !preamble.includes(
       `Runtime dependency fingerprint (SHA-256): ${runtimeFingerprint}\n`,
