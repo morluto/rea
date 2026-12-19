@@ -17,7 +17,6 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifactFor,
-  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -314,7 +313,10 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
+      return new ArtifactReaderFailure("truncated", failure.message, {
+        cause: failure,
+        parseFailure: failure.failure,
+      });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }

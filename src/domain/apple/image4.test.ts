@@ -561,6 +561,96 @@ it("rejects a truncated container and a high-tag form for a low tag number", asy
   ).rejects.toMatchObject({ failure: { kind: "malformed" } });
 });
 
+it("reports the offset, field and extent of a truncated container or value", async () => {
+  const full = im4p();
+  for (const available of [12, 20, full.length - 1]) {
+    await expect(inspect(full.subarray(0, available))).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 0,
+        field: "value",
+        extent: { availableBytes: available, requiredBytes: full.length },
+      },
+    });
+  }
+  const value = sequence(
+    ia5("IM4P"),
+    sequence(octet(Buffer.alloc(2)), Buffer.from([0x04, 0x05, 0x01])),
+  );
+  await expect(inspect(value)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 14,
+      field: "value",
+      extent: { availableBytes: 3, requiredBytes: 7 },
+    },
+  });
+  await expect(
+    inspect(sequence(ia5("IM4P"), Buffer.from([0x3f, 0x81]))),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 8,
+      field: "header",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+  for (const markerBytes of [0, 1]) {
+    const indefinite = sequence(
+      ia5("IM4P"),
+      Buffer.from([
+        0x30,
+        0x80,
+        0x05,
+        0x00,
+        ...Array<number>(markerBytes).fill(0),
+      ]),
+    );
+    await expect(inspect(indefinite)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 8,
+        field: "value",
+        extent: { availableBytes: 4 + markerBytes, requiredBytes: 6 },
+      },
+    });
+  }
+});
+
+it("reports a short read of an indefinite manifest as a value", async () => {
+  const manifest = Buffer.concat([
+    Buffer.from([0x30, 0x80]),
+    ia5("IM4M"),
+    sequence(octet(Buffer.alloc(20))),
+    Buffer.alloc(2),
+  ]);
+  await expect(
+    inspectImage4({
+      length: manifest.length,
+      read: async (offset, length) =>
+        manifest.subarray(
+          offset,
+          offset + length - (length === manifest.length ? 1 : 0),
+        ),
+    }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 0,
+      field: "value",
+      extent: {
+        availableBytes: manifest.length - 1,
+        requiredBytes: manifest.length,
+      },
+    },
+  });
+});
+
 it("ranges a payload larger than the nested parse without reading it", async () => {
   const payload = Buffer.alloc(IMAGE4_MAX_NESTED_BYTES, 0x5a);
   payload.write("bvx2");

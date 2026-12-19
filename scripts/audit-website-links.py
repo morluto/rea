@@ -14,8 +14,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
 
+import idna
+
 from website import authored_markdown
-from website_references import html_references, markdown_references, split_reference
+from website_references import URL_EDGE_SPACE, html_references, markdown_references, split_reference
 
 
 @lru_cache(maxsize=None)
@@ -83,6 +85,8 @@ def github_target(url):
         raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
     if len(parts) < 2:
         return None
+    if not raw_file and len(parts) == 2 and parts[0] == "apps":
+        return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_file:
         return github_contents(repo, parts[2:], raw_file=True)
@@ -138,6 +142,12 @@ def probe_url(value):
         if url.scheme not in ("http", "https"):
             return None
         host, port = url.hostname, url.port
+        authored_netloc = url.netloc
+        if not host.isascii():
+            host = idna.encode(host, uts46=True).decode("ascii")
+            userinfo, at, _ = authored_netloc.rpartition("@")
+            hostport = host if port is None else f"{host}:{port}"
+            url = url._replace(netloc=f"{userinfo}{at}{hostport}")
     except ValueError as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     if host in ("rea.tools", "localhost", "127.0.0.1", "::1"):
@@ -161,19 +171,42 @@ def probe_url(value):
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
                     return dict(result, status="unknown", reason="Missing GitHub release asset inventory")
-                names = [asset.get("name") if isinstance(asset, dict) else None for asset in assets]
-                if target.release_asset not in names:
+                matches = [
+                    asset for asset in assets
+                    if isinstance(asset, dict) and asset.get("name") == target.release_asset
+                ]
+                if not matches:
+                    names = (asset.get("name") if isinstance(asset, dict) else None for asset in assets)
                     if not all(isinstance(name, str) and name for name in names):
                         return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
                     return dict(result, status="broken", reason="Release asset is missing")
+                if not any(asset.get("state") == "uploaded" for asset in matches):
+                    return dict(result, status="unknown", reason="GitHub release asset upload is unconfirmed")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
+        if url.netloc != authored_netloc or not url.path.isascii() or not url.query.isascii():
+            def encode_match(match):
+                return quote(match[0], safe="")
+
+            empty_query = not url.query and value.partition("#")[0].endswith("?")
+            value = url._replace(
+                path=re.sub(r"[^\x00-\x7f]+", encode_match, url.path),
+                query=re.sub(r"[^\x00-\x7f]+", encode_match, url.query),
+                fragment="",
+            ).geturl()
+            if empty_query:
+                value += "?"
         request = Request(value, headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
         })
         with urlopen(request, timeout=15) as response:
             return dict(result, status="ok", http_status=response.status, final_url=response.url)
     except HTTPError as error:
-        return dict(result, status="broken" if error.code in (404, 410) else "unknown", reason=str(error))
+        reason = str(error)
+        try:
+            error.close()
+        except (HTTPException, OSError) as failure:
+            reason += f"; cannot close response: {failure}"
+        return dict(result, status="broken" if error.code in (404, 410) else "unknown", reason=reason)
     except (InvalidURL, InvalidLink) as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
@@ -188,9 +221,9 @@ def external_links(root):
 
     def add(value, source):
         authored = value
-        trimmed = value.strip()
-        if trimmed.startswith("//") and not trimmed.startswith("///"):
-            value = "https:" + trimmed
+        value = value.strip(URL_EDGE_SPACE)
+        if value.startswith("//") and not value.startswith("///"):
+            value = "https:" + value
         if re.match(r"\s*https?:", value, re.IGNORECASE):
             source_path = source.relative_to(root).as_posix()
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))

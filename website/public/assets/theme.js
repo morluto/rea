@@ -37,7 +37,7 @@
   });
 
   const initializeToggle = async (button) => {
-    const { t } = await import("./i18n.js");
+    let t = (message) => message;
     const updateLabel = () => {
       const label =
         root.dataset.theme === "dark"
@@ -56,6 +56,9 @@
       }
       applyTheme();
     });
+    updateLabel();
+    const { t: translate } = await import("./i18n.js");
+    t = translate;
     updateLabel();
   };
   document.addEventListener("DOMContentLoaded", () => {

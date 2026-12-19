@@ -84,6 +84,54 @@ cliTest(
 );
 
 cliTest(
+  "reports truncated sparse headers and chunks with available and required byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-sparse-cli-short-");
+    const cases = [
+      {
+        name: "header",
+        bytes: mixedAndroidSparseImage().subarray(0, 20),
+        offset: 0,
+        field: "sparse_header",
+        available: 20,
+        required: 28,
+      },
+      {
+        name: "chunk",
+        bytes: mixedAndroidSparseImage().subarray(0, 78),
+        offset: 72,
+        field: "chunk_header",
+        available: 6,
+        required: 12,
+      },
+    ] as const;
+    for (const { name, bytes, offset, field, available, required } of cases) {
+      const source = join(root, `${name}.img`);
+      await writeFile(source, bytes);
+      const reply = await cli.run({
+        arguments: ["inspect-artifact", source, "--json"],
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
+      expect(reply.json).toMatchObject({
+        code: "unsupported_target",
+        category: "unsupported_target",
+        retry_class: "never",
+        details: {
+          operation: "inspect_artifact",
+          path: source,
+          failure_kind: "truncated",
+          format: "android-sparse-image",
+          offset,
+          field,
+          available_bytes: available,
+          required_bytes: required,
+        },
+      });
+    }
+  },
+);
+
+cliTest(
   "rejects an over-budget chunk table and retries with raised --artifact-limits",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-sparse-cli-");

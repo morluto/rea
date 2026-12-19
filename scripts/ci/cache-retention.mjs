@@ -180,6 +180,8 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    if (body.actions_caches.length > PAGE_SIZE)
+      throw new Error("GitHub cache list page exceeds the requested page size");
     const count = body.total_count;
     if (!Number.isSafeInteger(count) || count < 0)
       throw new Error("GitHub cache list has a missing or invalid total_count");

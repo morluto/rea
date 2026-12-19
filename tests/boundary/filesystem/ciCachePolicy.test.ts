@@ -3,13 +3,12 @@ import { createHash } from "node:crypto";
 import {
   access,
   chmod,
-  copyFile,
   mkdir,
   readFile,
   readdir,
   writeFile,
 } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import { runInNewContext } from "node:vm";
 
 import { beforeAll, describe, expect, it } from "vitest";
@@ -224,36 +223,138 @@ const retentionKeyFiles = [
   "tsconfig.json",
 ];
 
+async function stageRetentionInputs(
+  run: string,
+  workspace: string,
+  trustedSha: string,
+  targetSha: string,
+) {
+  const bin = join(workspace, "bin");
+  await mkdir(bin, { recursive: true });
+  const inputs = [
+    {
+      commit: trustedSha,
+      paths: [
+        ".nvmrc",
+        "scripts/ci/cache-retention.mjs",
+        "scripts/ci/github-api.mjs",
+      ],
+      read: (path: string) => readFile(join(repository, path), "utf8"),
+    },
+    {
+      commit: targetSha,
+      paths: retentionKeyFiles,
+      read: (path: string) => Promise.resolve("target-source:" + path + "\n"),
+    },
+  ];
+  const objects = new Map<
+    string,
+    {
+      oid: string;
+      byteSize: number;
+      text: string;
+      isBinary: boolean;
+      isTruncated: boolean;
+    }
+  >();
+  const trees = new Map<
+    string,
+    { entries: { name: string; mode: number; oid: string }[] }
+  >();
+  for (const { commit, paths, read } of inputs) {
+    for (const path of paths) {
+      const text = await read(path);
+      const byteSize = Buffer.byteLength(text);
+      const oid = createHash("sha1")
+        .update("blob " + byteSize + "\0")
+        .update(text)
+        .digest("hex");
+      objects.set(commit + ":" + path, {
+        oid,
+        byteSize,
+        text,
+        isBinary: false,
+        isTruncated: false,
+      });
+      const parent = posix.dirname(path);
+      const key = commit + ":" + (parent === "." ? "" : parent);
+      const tree = trees.get(key) ?? { entries: [] };
+      tree.entries.push({ name: posix.basename(path), mode: 0o100644, oid });
+      trees.set(key, tree);
+    }
+  }
+  const withoutCheckout = join(workspace, "git-objects.json");
+  await writeFile(
+    withoutCheckout,
+    JSON.stringify(Object.fromEntries([...objects, ...trees])),
+  );
+  const mockGh = join(bin, "gh");
+  const executable = [
+    "#!" + process.execPath,
+    'const fs = require("node:fs");',
+    "const [api, endpoint, methodFlag, method, inputFlag, input] = process.argv.slice(2);",
+    'if (api !== "api" || endpoint !== "graphql" || methodFlag !== "--method" || method !== "POST" || inputFlag !== "--input") process.exit(2);',
+    'const { variables } = JSON.parse(fs.readFileSync(input, "utf8"));',
+    'const source = JSON.parse(fs.readFileSync(process.env.FAKE_GH_OBJECTS, "utf8"));',
+    'const selected = Object.fromEntries(Object.entries(variables).filter(([key]) => key !== "owner" && key !== "repo").map(([key, ref]) => {',
+    "  const object = source[ref];",
+    '  if (process.env.FAKE_GH_CORRUPT === ref) object.text += " ";',
+    "  return [key, object];",
+    "}));",
+    "process.stdout.write(JSON.stringify({ data: { repository: selected } }));",
+  ].join("\n");
+  await writeFile(mockGh, executable, { mode: 0o755 });
+  const stage = (corrupt: string) =>
+    execFileSync("/bin/bash", ["-c", run], {
+      cwd: workspace,
+      env: {
+        PATH: bin + delimiter + (process.env.PATH ?? ""),
+        GITHUB_REPOSITORY: "morluto/rea",
+        RUNNER_TEMP: workspace,
+        TRUSTED_SHA: trustedSha,
+        TRIGGER_SHA: targetSha,
+        FAKE_GH_OBJECTS: withoutCheckout,
+        FAKE_GH_CORRUPT: corrupt,
+      },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  expect(() => stage(targetSha + ":tsconfig.json")).toThrow(
+    /did not match its Git object: tsconfig.json/u,
+  );
+  for (const name of ["trusted-retention", "triggering-source"])
+    await expect(access(join(workspace, name))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  stage("");
+}
+
 async function exerciseTrustedRetentionWithLegacyTarget(
+  stagingRun: string,
   retentionRun: unknown,
   retentionEnv: Record<string, string>,
-  trustedSparseCheckout: string,
 ) {
   const runnerWorkspace = await createTestTempDirectory(
-    "rea-ci-retention-trusted-checkout-",
+    "rea-ci-retention-trusted-inputs-",
   );
   const legacyTarget = join(runnerWorkspace, "triggering-source");
   const legacyRoot = join(runnerWorkspace, "legacy-root");
   const trustedSource = join(runnerWorkspace, "trusted-retention");
   const targetSha = "0123456789abcdef0123456789abcdef01234567";
-  await mkdir(legacyTarget, { recursive: true });
+  const trustedSha = "b".repeat(40);
+  await stageRetentionInputs(
+    stagingRun,
+    runnerWorkspace,
+    trustedSha,
+    targetSha,
+  );
   await mkdir(legacyRoot, { recursive: true });
-  for (const name of retentionKeyFiles) {
-    const contents = `target-source:${name}\n`;
-    await writeFile(join(legacyTarget, name), contents);
-    await writeFile(join(legacyRoot, name), contents);
-  }
+  for (const name of retentionKeyFiles)
+    await writeFile(join(legacyRoot, name), "target-source:" + name + "\n");
   const trustedHelperPath = join(
     trustedSource,
     "scripts/ci/cache-retention.mjs",
   );
-  for (const pattern of trustedSparseCheckout.trim().split("\n")) {
-    expect(pattern).toMatch(/^\/(?:\.nvmrc|scripts\/ci\/[\w-]+\.mjs)$/u);
-    const filename = pattern.slice(1);
-    const destination = join(trustedSource, filename);
-    await mkdir(dirname(destination), { recursive: true });
-    await copyFile(join(repository, filename), destination);
-  }
   await expect(access(join(trustedSource, ".nvmrc"))).resolves.toBeUndefined();
   await expect(
     access(join(legacyTarget, "scripts/ci/cache-retention.mjs")),
@@ -759,27 +860,16 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   assertRetentionPolicy(z.string().parse(job?.if));
   const steps = job?.steps ?? [];
   expect(steps.some((step) => step.run === "npm ci")).toBe(false);
-  const checkouts = steps.filter(
-    (step) =>
-      typeof step.uses === "string" &&
-      step.uses.startsWith("actions/checkout@"),
+  const staging = steps.find(
+    (step) => step.name === "Load and verify exact cache retention inputs",
   );
-  const trustedCheckout = checkouts[0];
-  expect(trustedCheckout?.with).toMatchObject({
-    ref: "${{ github.workflow_sha }}",
-    path: "trusted-retention",
-    "persist-credentials": false,
-    "sparse-checkout-cone-mode": false,
+  expect(staging?.env).toEqual({
+    GH_TOKEN: "${{ github.token }}",
+    TRUSTED_SHA: "${{ github.workflow_sha }}",
+    TRIGGER_SHA: "${{ github.event.workflow_run.head_sha }}",
   });
-  const targetCheckout = checkouts[1];
-  expect(targetCheckout?.with).toMatchObject({
-    ref: "${{ github.event.workflow_run.head_sha }}",
-    path: "triggering-source",
-    "persist-credentials": false,
-    "sparse-checkout-cone-mode": false,
-    "sparse-checkout": retentionKeyFiles.map((name) => `/${name}\n`).join(""),
-  });
-  expect(checkouts).toHaveLength(2);
+  const stagingRun = z.string().parse(staging?.run);
+  expect(staging?.["continue-on-error"]).toBeUndefined();
   const setupNode = steps.find(
     (step) =>
       typeof step.uses === "string" &&
@@ -807,14 +897,12 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(retentionEnv.DEDUPE_NPM_DOWNLOADS).toBe("true");
   expect(retentionEnv.GH_TOKEN).toBe("${{ github.token }}");
 
-  const trustedInputs = z
-    .object({ "sparse-checkout": z.string() })
-    .parse(trustedCheckout?.with);
-  await exerciseTrustedRetentionWithLegacyTarget(
-    retention?.run,
-    retentionEnv,
-    trustedInputs["sparse-checkout"],
-  );
+  if (process.platform !== "win32")
+    await exerciseTrustedRetentionWithLegacyTarget(
+      stagingRun,
+      retention?.run,
+      retentionEnv,
+    );
   const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
   if (ci === undefined) throw new Error("Missing CI workflow");
   expect(ci.permissions).toMatchObject({ contents: "read" });
@@ -906,6 +994,28 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
 it("publishes verified Windows artifacts under unique names used by downstream jobs", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const jobs = ci?.workflow.jobs;
+  const portableCache = jobs?.build?.steps?.filter(
+    (step) =>
+      step.name === "Stage current portable build task cache" ||
+      step.with?.name === "rea-build-cache",
+  );
+  expect(portableCache).toHaveLength(2);
+  for (const [selection, expected] of [
+    ["", false],
+    ["selected test inventory", true],
+  ] as const) {
+    const context = {
+      needs: { changes: { outputs: { build_cache: "false", apple: "false" } } },
+      steps: {
+        "apple-tests": { outputs: { apple: "" } },
+        "windows-tests": { outputs: { selection } },
+      },
+    };
+    expect(
+      portableCache?.map((step) => evaluatePolicy(String(step.if), context)),
+    ).toEqual([expected, expected]);
+  }
+
   const producer = jobs?.["windows-native-build"]?.steps ?? [];
   const verifiedAt = producer.findIndex(
     (step) => step.name === "Verify cross-built Windows test fixtures",
@@ -933,20 +1043,27 @@ it("publishes verified Windows artifacts under unique names used by downstream j
     ]),
   );
 
-  for (const [job, packageScope] of [
-    ["package-e2e", "false"],
-    ["windows-curated", "true"],
+  for (const [job, packageScope, candidates] of [
+    ["package-e2e", "false", ""],
+    ["windows-curated", "true", ""],
+    ["windows-curated", "false", "selected test inventory"],
   ] as const) {
     const context = {
       needs: {
-        changes: { outputs: { runtime: "true", package: packageScope } },
+        changes: {
+          outputs: {
+            runtime: "true",
+            package: packageScope,
+            windows_test_candidates: candidates,
+          },
+        },
       },
     };
     const published = uploads
       .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
       .map(({ step }) => step.with?.name);
     const expected =
-      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+      job === "windows-curated" ? [...fixtures] : ["windows-native-controls"];
     expect(published.sort()).toEqual(expected.sort());
     const downloads = jobs?.[job]?.steps?.flatMap((step) => {
       const name = step.with?.name;

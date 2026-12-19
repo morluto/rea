@@ -331,6 +331,54 @@ describe("parseEspNvsPartition", () => {
     expect(elapsedMs).toBeLessThan(2000);
   });
 
+  it("reports first-page truncation only when the available header supports it", async () => {
+    const original = initActivePage(1);
+    const parse = (
+      sliceBytes: Buffer,
+      bytes = sliceBytes.length,
+      partitionBytes?: number,
+    ) =>
+      parseEspNvsPartition({
+        artifact: {
+          path: "short-nvs-page.bin",
+          sha256: "a".repeat(64),
+          bytes,
+        },
+        partitionOffset: 0,
+        ...(partitionBytes === undefined ? {} : { partitionBytes }),
+        sliceBytes,
+      });
+    for (const [availableBytes, requiredBytes, field] of [
+      [20, 32, "page_header"],
+      [31, 32, "page_header"],
+      [64, 4096, "page"],
+    ] as const) {
+      const head = original.subarray(0, availableBytes);
+      expect(hasEspNvsHeader(head, head.length)).toBe(false);
+      const result = await parse(head);
+      expect(result.ok ? null : result.error.failure).toMatchObject({
+        kind: "truncated",
+        format: "esp-nvs",
+        offset: 0,
+        field,
+        extent: { availableBytes, requiredBytes },
+      });
+    }
+    const invalid = Buffer.from(original.subarray(0, 64));
+    invalid[28] = invalid[28]! ^ 1;
+    for (const head of [Buffer.alloc(64), invalid, invalid.subarray(0, 31)]) {
+      const result = await parse(head);
+      expect(result.ok ? null : result.error.kind).toBe("malformed");
+    }
+    const bounded = await parse(original.subarray(0, 64), original.length);
+    expect(bounded.ok ? null : bounded.error.kind).toBe("malformed");
+    const selected = await parse(original.subarray(0, 64), 64, 4096);
+    expect(selected.ok ? null : selected.error.failure).toMatchObject({
+      kind: "malformed",
+      detail: expect.stringContaining("Requested partition_bytes"),
+    });
+  });
+
   it("rejects an explicit partitionBytes selection that extends past the provided slice", async () => {
     const image = Buffer.concat([initActivePage(1), initActivePage(2)]);
     const res = await parseEspNvsPartition({

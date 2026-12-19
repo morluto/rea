@@ -144,3 +144,162 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
     assert.deepEqual(await progressAnimations(hovered), ["running"]);
   });
 });
+
+await test("hero video follows reduced motion changes after loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  const video = page.locator(".home-art video");
+  assert.equal(
+    await video.evaluate((el) => getComputedStyle(el).display),
+    "none",
+  );
+  await page.evaluate(() => {
+    window.heroCalls = [];
+    const video = document.querySelector(".home-art video");
+    let paused = true;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    video.play = () => {
+      paused = false;
+      window.heroCalls.push("play");
+      return Promise.resolve();
+    };
+    video.pause = () => {
+      paused = true;
+      window.heroCalls.push("pause");
+    };
+  });
+  await setMotion(page, "no-preference");
+  assert.equal(
+    await video.evaluate((el) => getComputedStyle(el).display),
+    "block",
+  );
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), ["play"]);
+  await setMotion(page, "reduce");
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), [
+    "play",
+    "pause",
+  ]);
+});
+
+await test("showcase progress grows from the reading edge in right-to-left editions", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  for (const [route, direction] of [
+    ["/", "ltr"],
+    ["/ar/", "rtl"],
+    ["/fa/", "rtl"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      const progress = await page
+        .locator(".showcase-progress")
+        .evaluate((element) => {
+          const [originX] =
+            getComputedStyle(element).transformOrigin.split(" ");
+          return {
+            direction: document.documentElement.dir || "ltr",
+            originX: parseFloat(originX),
+            width: element.offsetWidth,
+          };
+        });
+      assert.equal(progress.direction, direction);
+      assert.ok(progress.width > 0);
+      const expected = direction === "rtl" ? progress.width : 0;
+      assert.ok(
+        Math.abs(progress.originX - expected) < 1,
+        `${route} origin ${progress.originX} should be ${expected}`,
+      );
+    });
+  }
+});
+
+const thoughtTail = (page, pseudo) =>
+  page
+    .locator(".expert-thought")
+    .first()
+    .evaluate((element, pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      return { left: style.left, right: style.right };
+    }, pseudo);
+
+await test("reasoning tails point toward the illustration in narrow home pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+
+  for (const [route, side] of [
+    ["/", "right"],
+    ["/ar/", "left"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+
+      if (side === "left") {
+        assert.equal((await thoughtTail(page, "::before")).right, "38px");
+        assert.equal((await thoughtTail(page, "::after")).right, "47px");
+      }
+
+      await page.setViewportSize({ width: 390, height: 900 });
+      const thought = await page
+        .locator(".expert-thought")
+        .first()
+        .boundingBox();
+      const illustration = await page
+        .locator(".expert-illustration")
+        .boundingBox();
+      assert.ok(thought && illustration);
+      assert.ok(
+        side === "left"
+          ? illustration.x + illustration.width <= thought.x
+          : thought.x + thought.width <= illustration.x,
+        "the illustration is on the side where the bubbles point",
+      );
+      assert.equal((await thoughtTail(page, "::before"))[side], "-18px");
+      assert.equal((await thoughtTail(page, "::after"))[side], "-30px");
+    });
+  }
+});
+
+await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+
+  for (const [route, align] of [
+    ["/", "left"],
+    ["/ar/", "right"],
+    ["/fa/", "right"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      await page.setViewportSize({ width: 390, height: 900 });
+      const gaps = await page
+        .locator(".expert-caption:visible")
+        .first()
+        .evaluate((element) => {
+          element.textContent = "Caption";
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const text = range.getBoundingClientRect();
+          const caption = element.getBoundingClientRect();
+          return {
+            left: text.left - caption.left,
+            right: caption.right - text.right,
+          };
+        });
+      assert.ok(Math.abs(gaps[align]) < 1);
+      assert.ok(gaps[align === "left" ? "right" : "left"] > 10);
+    });
+  }
+});

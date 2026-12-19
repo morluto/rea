@@ -372,16 +372,23 @@ it.each([
   { magic: 0xcefaedfe, bits: 32, headerSize: 28 },
   { magic: 0xcffaedfe, bits: 64, headerSize: 32 },
 ])(
-  "retains thin-header truncation after recognizing magic $magic",
+  "reports a thin header cut before $headerSize bytes as truncated after recognizing magic $magic",
   ({ magic, bits, headerSize }) => {
-    const bytes = Buffer.alloc(4);
-    bytes.writeUInt32BE(magic);
-    expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-      new BinaryFormatFailure(
-        "malformed",
-        `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has 4`,
-      ),
-    );
+    for (const size of [4, 11, 12, headerSize - 1]) {
+      const bytes = Buffer.alloc(size);
+      bytes.writeUInt32BE(magic);
+      expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+        expect.objectContaining({
+          message: `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has ${size}`,
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            field: "header",
+            offset: 0,
+          }),
+        }),
+      );
+    }
   },
 );
 

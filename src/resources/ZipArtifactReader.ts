@@ -4,6 +4,7 @@ import {
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -12,6 +13,7 @@ import {
   malformedArtifact,
   malformedArtifactFor,
   sameArtifactEntry,
+  truncatedArtifact,
   type ArtifactEntry,
   type ArtifactFixedLimit,
   type ArtifactReader,
@@ -153,6 +155,20 @@ class NodeFileReader extends Reader<string> {
     const source = await this.#source.read();
     this.#handle = source.handle;
     this.size = source.initial.size;
+    const shortfall = await zipRecordShortfall(this.size, (offset, length) =>
+      this.readUint8Array(offset, length),
+    );
+    if (shortfall !== undefined)
+      throw truncatedArtifact(
+        "zip",
+        `${shortfall.label} needs ${String(shortfall.requiredBytes)} bytes; the file holds ${String(shortfall.availableBytes)}`,
+        {
+          offset: 0,
+          field: "header",
+          availableBytes: shortfall.availableBytes,
+          requiredBytes: shortfall.requiredBytes,
+        },
+      );
   }
 
   verify(): Promise<StableRegularFileDescriptor> {

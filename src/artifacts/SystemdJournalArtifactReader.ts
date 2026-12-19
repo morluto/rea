@@ -4,7 +4,6 @@ import { systemdJournalMetadataSchema } from "../domain/formatMetadata/androidAn
 import type { RegionDecodeFailure } from "../domain/firmware/regionDecoder.js";
 import {
   createJournalDecoder,
-  hasSystemdJournalHeader,
   type JournalInventory,
 } from "../domain/linux/systemdJournal.js";
 import {
@@ -60,17 +59,8 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
   async #decode(signal?: AbortSignal): Promise<JournalInventory> {
     const { handle, initial } = await this.source.read(signal);
     const decoder = createJournalDecoder(initial.size, this.#objectHeaderStart);
-    const prefix = Buffer.alloc(8);
-    let prefixBytes = 0;
     let failure = decoder.ok ? undefined : decoder.error;
     const write = (chunk: Buffer): void => {
-      if (prefixBytes < prefix.length)
-        prefixBytes += chunk.copy(
-          prefix,
-          prefixBytes,
-          0,
-          prefix.length - prefixBytes,
-        );
       if (decoder.ok && failure === undefined) {
         const written = decoder.value.write(chunk);
         if (!written.ok) failure = written.error;
@@ -78,10 +68,7 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
     };
     const parserFailure = async (cause: RegionDecodeFailure) => {
       await this.source.read(signal);
-      return this.#failure(
-        cause,
-        hasSystemdJournalHeader(prefix.subarray(0, prefixBytes)),
-      );
+      return this.#failure(cause);
     };
     if (this.#pageSha256 !== undefined) {
       await this.source.bindSha256(this.#pageSha256, signal, write);
@@ -103,17 +90,20 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
     return image.value;
   }
 
-  #failure(
-    failure: RegionDecodeFailure,
-    signatureSeen: boolean,
-  ): ArtifactReaderFailure {
+  #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     const cause =
       failure.kind === "unsupported"
         ? unsupportedInput("systemd-journal", failure.message, {
             undecodedContent: true,
           })
-        : signatureSeen
-          ? truncatedInput("systemd-journal", failure.message)
+        : failure.kind === "truncated"
+          ? truncatedInput("systemd-journal", failure.message, {
+              offset: 0,
+              field: "header",
+              ...(failure.extent === undefined
+                ? {}
+                : { extent: failure.extent }),
+            })
           : malformedInput("systemd-journal", failure.message);
     const mapped = artifactParseFailure(cause, undefined);
     if (mapped instanceof ArtifactReaderFailure) return mapped;

@@ -420,7 +420,7 @@ export const parseEvtxArchive = (
       state,
       null,
       null,
-      "invalid-header",
+      "truncated-header",
       "The EVTX file header is truncated before its 128-byte extent.",
     );
     return finish();

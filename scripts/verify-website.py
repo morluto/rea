@@ -10,12 +10,27 @@ import unicodedata
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
+from zlib import error as DeflateError
 
-from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+import yaml
+
+from website_references import html_named_anchors, render_markdown
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
-from website_references import markdown_references, parse_markdown, split_reference
+from website_references import (
+    markdown_references,
+    parse_markdown,
+    reference_attributes,
+    refresh_references,
+    split_reference,
+    srcset_references,
+)
 
 LEGACY_ORIGIN = "morluto.github.io"
+RAW_REPOSITORY_ROUTES = {
+    "raw.githubusercontent.com": "/morluto/rea/",
+    "github.com": "/morluto/rea/raw/",
+}
 PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 SITE_TEXT_URL = re.compile(
     r"https?://(?:rea\.tools|morluto\.github\.io)/[^\s<>\"'`]+", re.IGNORECASE
@@ -33,9 +48,9 @@ def heading_text(tokens):
             yield from heading_text(token.children or ())
 
 
-def markdown_ids(path):
+def markdown_ids(source):
     """Collect GitHub heading anchors and explicit HTML IDs in local Markdown."""
-    tokens = parse_markdown(path.read_text(encoding="utf-8"))
+    tokens = parse_markdown(source)
     parser = HtmlReferences()
     next_suffix = {}
     for index, token in enumerate(tokens):
@@ -45,7 +60,7 @@ def markdown_ids(path):
             for child in token.children or ():
                 if child.type == "html_inline":
                     parser.feed(child.content)
-        if token.type != "heading_open":
+        if token.type != "heading_open" or parser.template_depth:
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")
@@ -55,7 +70,23 @@ def markdown_ids(path):
             next_suffix[slug] += 1
         next_suffix[identifier] = 1
     parser.close()
-    return parser.ids.union(next_suffix)
+    named_anchors = html_named_anchors(render_markdown(tokens)) if parser.has_named_anchors else ()
+    return parser.ids.union(named_anchors, next_suffix)
+
+
+def browser_fragment_id(fragment):
+    """Return an element ID browser navigation can target, excluding top and text directives."""
+    identifier = unquote(fragment.partition(":~:")[0])
+    return identifier if identifier and identifier.lower() != "top" else None
+
+
+def read_utf8(path, label, errors):
+    """Read authored UTF-8 text while reporting failures without stopping verification."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        errors.append(f"{label}: cannot read file ({error})")
+        return None
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
@@ -76,43 +107,82 @@ def check_repository_links(root):
     """Check local links in website Markdown and current-repository source links."""
     root = root.resolve()
     errors = []
-    ids_for = cache(markdown_ids)
+
+    resolve_target = cache(Path.resolve)
+
+    @cache
+    def markdown_source(path):
+        return read_utf8(path, path.relative_to(root).as_posix(), errors)
+
+    @cache
+    def ids_for(path):
+        source = markdown_source(path)
+        return markdown_ids(source) if source is not None else None
+
     sources = {}
     for path in authored_markdown(root):
-        sources[path] = list(markdown_references(path.read_text(encoding="utf-8")))
+        source = markdown_source(path)
+        if source is not None:
+            sources[path] = list(markdown_references(source))
     for path in sorted((root / "website/public").rglob("*.html")):
+        source = read_utf8(path, path.relative_to(root).as_posix(), errors)
+        if source is None:
+            continue
         parser = HtmlReferences()
-        parser.feed(path.read_text(encoding="utf-8"))
+        parser.feed(source)
         sources[path] = parser.references
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url in checked_references(references, label, errors):
+            raw_prefix = RAW_REPOSITORY_ROUTES.get(url.hostname)
+            if raw_prefix is not None and url.path.startswith(raw_prefix):
+                match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
+                if match:
+                    file_path = unquote(match[1] or "")
+                    target = resolve_target(root / file_path)
+                    if not file_path or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
+                        errors.append(f"{label}: missing repository file: {reference}")
+                continue
+            repository_kind = None
             if url.hostname == "github.com":
-                match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
+                match = re.match(r"^/morluto/rea/(blob|tree)/(?:refs/heads/)?main/(.+)$", url.path)
                 if not match:
                     continue
-                target = (root / unquote(match[1])).resolve()
+                repository_kind = match[1]
+                repository_path = unquote(match[2])
+                target = resolve_target(root / repository_path)
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
+            elif url.path.startswith("/"):
+                target = resolve_target(root / unquote(url.path.lstrip("/")))
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                target = resolve_target(path.parent / unquote(url.path)) if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif target.suffix.lower() == ".md" and url.fragment and target.is_file() and unquote(url.fragment) not in ids_for(target):
-                errors.append(f"{label}: missing Markdown fragment: {reference}")
+            elif repository_kind == "blob" and (repository_path.endswith("/") or not target.is_file()):
+                errors.append(f"{label}: missing repository file: {reference}")
+            elif repository_kind == "tree" and not target.is_dir():
+                errors.append(f"{label}: missing repository directory: {reference}")
+            elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
+                identifier = browser_fragment_id(url.fragment)
+                if identifier is None:
+                    continue
+                ids = ids_for(target)
+                if ids is not None and identifier not in ids:
+                    errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
 
-class HtmlReferences(HeadTitleParser):
+class HtmlReferences(PageMetadata):
     """Collect document IDs and references without fetching external URLs."""
 
     def __init__(self):
         super().__init__()
         self.ids = set()
+        self.has_named_anchors = False
+        self.named_anchors = ()
         self.references = []
         self.duplicate_ids = []
-        self.meta = {}
-        self.properties = {}
         self.canonicals = []
         self.lang = None
         self.direction = None
@@ -121,8 +191,13 @@ class HtmlReferences(HeadTitleParser):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.empty_asset_attributes = []
 
     def handle_starttag(self, tag, attrs):
+        inside_template = self.template_depth > 0
+        super().handle_starttag(tag, attrs)
+        if inside_template:
+            return
         attributes = dict(attrs)
         if tag == "html":
             self.lang = attributes.get("lang")
@@ -130,52 +205,53 @@ class HtmlReferences(HeadTitleParser):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
-        super().handle_starttag(tag, attrs)
-        if self.in_head:
-            relations = link_relations(attributes) if tag == "link" else []
-            if "alternate" in relations and attributes.get("hreflang"):
-                language = attributes["hreflang"]
-                if language in self.alternates:
-                    self.duplicate_ids.append("hreflang:" + language)
-                self.alternates[language] = attributes.get("href") or ""
-            if "canonical" in relations:
-                self.canonicals.append(attributes.get("href") or "")
-            if tag == "meta":
-                name, property_key = head_meta_keys(attributes)
-                for key, collection in ((name, self.meta), (property_key, self.properties)):
-                    if key:
-                        collection.setdefault(key, []).append(
-                            attributes.get("content") or ""
-                        )
+        uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
+            tag == "input" and (attributes.get("type") or "").lower() == "image"
+        )
+        for attribute, applies in (("src", uses_src), ("poster", tag == "video")):
+            if applies and attribute in attributes and not (attributes[attribute] or "").strip(" \t\n\r\f"):
+                self.empty_asset_attributes.append((tag, attribute))
+                del attributes[attribute]
+        if tag == "a" and attributes.get("name"):
+            self.has_named_anchors = True
         identifier = attributes.get("id")
         if identifier is not None:
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
             self.ids.add(identifier)
-        for attribute in ("href", "src"):
+        for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
                 self.references.append(reference)
+        self.references.extend(srcset_references(tag, attributes.get("srcset")))
+        self.references.extend(refresh_references(tag, attrs))
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
 
-    def handle_data(self, data):
+    def handle_head_tag(self, tag, attrs):
+        super().handle_head_tag(tag, attrs)
+        if tag != "link":
+            return
+        attributes = dict(attrs)
+        relations = link_relations(attributes)
+        if "alternate" in relations and attributes.get("hreflang"):
+            language = attributes["hreflang"]
+            if language in self.alternates:
+                self.duplicate_ids.append("hreflang:" + language)
+            self.alternates[language] = attributes.get("href") or ""
+        if "canonical" in relations:
+            self.canonicals.append(attributes.get("href") or "")
+
+    def handle_page_text(self, data):
         self.text.append(data)
-        super().handle_data(data)
-
-    def noindex(self):
-        """Recognize directives that exclude this page from Google's index."""
-        directives = ",".join(
-            self.meta.get("robots", []) + self.meta.get("googlebot", [])
-        ).lower()
-        return bool(set(re.split(r"[\s,]+", directives)) & {"noindex", "none"})
 
 
-def check_search_metadata(site, pages):
+def check_search_metadata(site, pages, unreadable=()):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
     resolve_target = cache(Path.resolve)
     indexable = set()
+    unreadable_urls = {page_url(site, path) for path in unreadable}
     titles = set()
     previews = {"assets/rea-social-card.png"}
     for path, page in pages.items():
@@ -186,7 +262,7 @@ def check_search_metadata(site, pages):
         first = path.relative_to(site).parts[0]
         expected_language = first if is_language_code(first) else "en"
         if page.translation_fallback:
-            if page.lang != "en" or not page.noindex():
+            if page.lang != "en" or not page.noindex:
                 errors.append(f"{label}: English translation fallback needs lang=en and noindex")
         elif page.lang != expected_language:
             errors.append(f"{label}: needs lang={expected_language} and exactly one h1")
@@ -194,11 +270,11 @@ def check_search_metadata(site, pages):
             errors.append(f"{label}: needs exactly one h1")
         if expected_language in ("ar", "fa") and not page.translation_fallback and page.direction != "rtl":
             errors.append(f"{label}: needs dir=rtl")
-        if label in NOTES_FIXTURES and not page.noindex():
+        if label in NOTES_FIXTURES and not page.noindex:
             errors.append(
                 f"{label}: example application must have a head noindex directive"
             )
-        if page.noindex():
+        if page.noindex:
             continue
         url = page_url(site, path)
         indexable.add(url)
@@ -266,8 +342,10 @@ def check_search_metadata(site, pages):
                 target_path = resolve_target(site / unquote(parsed.path).lstrip("/"))
                 if target_path.is_dir():
                     target_path /= "index.html"
+                if target_path in unreadable:
+                    continue
                 other = pages.get(target_path)
-                if other is None or other.noindex() or other.alternates != page.alternates:
+                if other is None or other.noindex or other.alternates != page.alternates:
                     errors.append(f"{label}: nonreciprocal or nonindexable hreflang: {target}")
                 elif language != "x-default" and other.lang != language:
                     errors.append(f"{label}: hreflang={language} points to lang={other.lang}")
@@ -286,7 +364,8 @@ def check_search_metadata(site, pages):
             entry.tag != f"{namespace}url" for entry in sitemap
         ):
             errors.append("sitemap.xml: needs a sitemap-protocol urlset")
-        if len(urls) != len(set(urls)) or set(urls) != indexable:
+        listed = set(urls)
+        if len(urls) != len(listed) or not indexable <= listed <= (indexable | unreadable_urls):
             errors.append(
                 "sitemap.xml: must contain each indexable page once, using its rea.tools URL"
             )
@@ -298,11 +377,14 @@ def check_search_metadata(site, pages):
             )
 
     robots_path = site / "robots.txt"
-    if not robots_path.is_file():
-        errors.append("robots.txt: authored crawl rules are missing")
+    if robots_path.is_file():
+        robots = read_utf8(robots_path, "robots.txt", errors)
     else:
+        robots = None
+        errors.append("robots.txt: authored crawl rules are missing")
+    if robots is not None:
         directives = []
-        for line in robots_path.read_text(encoding="utf-8").splitlines():
+        for line in robots.splitlines():
             value = line.split("#", 1)[0].strip()
             if value:
                 key, separator, content = value.partition(":")
@@ -344,13 +426,22 @@ def check_site(site):
     site = site.resolve()
     resolve_absolute = cache(Path.resolve)
     pages = {}
+    unreadable = set()
     errors = []
     references = 0
     for path in sorted(site.rglob("*.html")):
+        label = path.relative_to(site).as_posix()
+        source = read_utf8(path, label, errors)
+        if source is None:
+            unreadable.add(path)
+            continue
         parser = HtmlReferences()
-        parser.feed(path.read_text(encoding="utf-8"))
+        parser.feed(source)
         pages[path] = parser
-    if site / "index.html" not in pages:
+        if parser.has_named_anchors:
+            parser.named_anchors = html_named_anchors(source)
+    index = site / "index.html"
+    if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
     for path, page in pages.items():
@@ -358,6 +449,8 @@ def check_site(site):
         resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
+        for tag, attribute in page.empty_asset_attributes:
+            errors.append(f"{label}: empty {attribute} on <{tag}>")
         for identifier in page.copy_targets:
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
@@ -386,19 +479,21 @@ def check_site(site):
                 continue
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
-            elif (
-                target in pages
-                and url.fragment
-                and unquote(url.fragment) not in pages[target].ids
-            ):
-                errors.append(f"{label}: missing HTML fragment: {reference}")
+            elif target in pages:
+                identifier = browser_fragment_id(url.fragment)
+                if (
+                    identifier is not None
+                    and identifier not in pages[target].ids
+                    and identifier not in pages[target].named_anchors
+                ):
+                    errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
         try:
             ET.parse(path)
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
-    indexable, metadata_errors = check_search_metadata(site, pages)
+    indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 
@@ -407,15 +502,23 @@ def check_publisher(root):
     """Detect a second Pages action that could replace the website."""
     expected = root / ".github/workflows/website-pages.yml"
     workflows = root / ".github/workflows"
-    deploy_action = re.compile(
-        r"^\s*-?\s*uses:\s*['\"]?actions/deploy-pages@", re.MULTILINE
-    )
-    publishers = [
-        path
-        for path in sorted(workflows.iterdir())
-        if path.suffix in (".yml", ".yaml")
-        and deploy_action.search(path.read_text(encoding="utf-8"))
-    ]
+    publishers = []
+    for path in sorted(workflows.iterdir()):
+        if path.suffix not in (".yml", ".yaml"):
+            continue
+        try:
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as error:
+            return [f"Cannot check publisher in {path.relative_to(root)}: {error}"]
+        jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+        if not isinstance(jobs, dict):
+            continue
+        if any(
+            isinstance(step, dict) and str(step.get("uses", "")).strip().lower().startswith("actions/deploy-pages@")
+            for job in jobs.values() if isinstance(job, dict) and isinstance(job.get("steps"), list)
+            for step in job["steps"]
+        ):
+            publishers.append(path)
     if publishers != [expected]:
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
         return [f"Pages must have one publisher, website-pages.yml; found: {actual}"]
@@ -437,9 +540,9 @@ def check_example_archive(site):
         )
     }
     path = site / "examples/notes-example.zip"
-    if not path.is_file():
-        return ["Notes example ZIP is missing; run python3 scripts/prepare-website.py."]
     try:
+        if not path.is_file():
+            return ["Notes example ZIP is missing; run python3 scripts/prepare-website.py."]
         with ZipFile(path) as archive:
             if sorted(archive.namelist()) != sorted(expected):
                 return [
@@ -449,15 +552,24 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
+                except (DeflateError, EOFError, OSError) as error:
+                    archived = None
+                    errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {error}")
-                if not original.is_file():
-                    errors.append(f"Notes example ZIP has missing source: {name}")
-                elif archived is not None and archived != original.read_bytes():
-                    errors.append(f"Notes example ZIP has stale source: {name}")
+                try:
+                    if not original.is_file():
+                        errors.append(f"Notes example ZIP has missing source: {name}")
+                        continue
+                    current = original.read_bytes()
+                except OSError as error:
+                    errors.append(f"Notes example ZIP cannot read source: {name}: {error}")
+                else:
+                    if archived is not None and archived != current:
+                        errors.append(f"Notes example ZIP has stale source: {name}")
             return errors
-    except (BadZipFile, RuntimeError) as error:
+    except (BadZipFile, RuntimeError, OSError) as error:
         return [f"Notes example ZIP cannot be read: {error}"]
 
 

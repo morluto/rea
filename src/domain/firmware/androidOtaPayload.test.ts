@@ -496,7 +496,14 @@ it("refuses a bad magic, truncated header, and a truncated manifest", () => {
   });
   expect(parse(header({ length: 12 }))).toMatchObject({
     ok: false,
-    error: { kind: "truncated" },
+    error: {
+      kind: "truncated",
+      failure: {
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: 24 },
+      },
+    },
   });
   const full = fullAndroidOtaPayload();
   const parsed = parse(full);
@@ -508,7 +515,17 @@ it("refuses a bad magic, truncated header, and a truncated manifest", () => {
   );
   expect(parse(cut)).toMatchObject({
     ok: false,
-    error: { kind: "truncated" },
+    error: {
+      kind: "truncated",
+      failure: {
+        offset: parsed.value.header.manifestOffset,
+        field: "manifest",
+        extent: {
+          availableBytes: Math.min(8, parsed.value.header.manifestSize),
+          requiredBytes: parsed.value.header.manifestSize,
+        },
+      },
+    },
   });
 });
 

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { parse } from "yaml";
 import { z } from "zod";
+import { conditionValue } from "../support/workflowSteps.js";
 
 const WORKFLOW = join(".github", "workflows", "ci.yml");
 
@@ -289,23 +290,54 @@ it("schedules Windows capability, compiler, installed package, and portable chec
     parse(await readFile(WORKFLOW, "utf8")),
   );
   const job = workflow.jobs["windows-curated"];
-  expect(job?.strategy).toMatchObject({
-    "fail-fast": false,
-    matrix: { suite: ["capabilities", "package", "portable", "typecheck"] },
-  });
+  const strategy = z
+    .object({
+      "fail-fast": z.literal(false),
+      matrix: z.object({ suite: z.string() }),
+    })
+    .parse(job?.strategy);
+  for (const [packageLane, suites] of [
+    ["true", ["capabilities", "package", "portable", "typecheck"]],
+    ["false", ["capabilities"]],
+  ] as const) {
+    expect(
+      conditionValue(strategy.matrix.suite, {
+        fromJSON: JSON.parse,
+        needs: { changes: { outputs: { package: packageLane } } },
+      }),
+    ).toEqual(suites);
+  }
   const steps = job?.steps ?? [];
   const conditionOf = (command: string) =>
     steps.find((step) => step.run?.includes(command))?.if;
+  const curatedCapabilities =
+    "matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'";
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
-    "matrix.suite == 'capabilities'",
+    curatedCapabilities,
+  );
+  expect(conditionOf("node scripts/ci/test-group.mjs selected 1/1")).toBe(
+    "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
+  );
+  const portableCommandSteps = steps.filter((step) =>
+    step.run?.includes("tests/process-global/portableCommand.test.ts"),
+  );
+  expect(portableCommandSteps.map((step) => step.if)).toEqual([
+    curatedCapabilities,
+  ]);
+  expect(portableCommandSteps[0]?.name).toBe(
+    "Run curated Windows capability tests",
+  );
+  expect(portableCommandSteps[0]?.run).toMatch(
+    /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
+  );
+  expect(portableCommandSteps[0]?.run).not.toMatch(
+    /(?:^|\s)(?:-t|--testNamePattern|--tagsFilter)(?:[=\s]|$)/u,
   );
   const inspectorSteps = steps.filter(
     (step) =>
       step.run === "node scripts/verify/inspector/runtime-observation.mjs",
   );
-  expect(inspectorSteps.map((step) => step.if)).toEqual([
-    "matrix.suite == 'capabilities'",
-  ]);
+  expect(inspectorSteps.map((step) => step.if)).toEqual([curatedCapabilities]);
   expect(conditionOf("node scripts/verify-windows-package.mjs")).toBe(
     "matrix.suite == 'package'",
   );
@@ -314,7 +346,6 @@ it("schedules Windows capability, compiler, installed package, and portable chec
       .filter((step) => step.if === "matrix.suite == 'portable'")
       .map((step) => step.name),
   ).toEqual([
-    "Verify portable MCP full-duplex stdio",
     "Prepare portable runtime",
     "Verify portable runtime with Windows PowerShell 5.1",
     "Verify portable runtime with PowerShell 7",

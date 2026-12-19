@@ -47,9 +47,16 @@ character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. A payload starting with a SWF signature gets a
 `.swf` suffix and reports the observed signature. Other payloads get `.bin`.
 Extract a selected candidate and inspect it separately to validate its
-structure. Equal payload bytes can share a digest while their occurrences
-remain distinct. Artifact comparison compares SymbolClass names at matching
+structure. Artifact comparison compares SymbolClass names at matching
 logical paths.
+
+Equal payloads with different character IDs can share a digest and still
+have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.
+Reusing ID 7 in a second top-level `DefineBinaryData` tag makes the whole
+inventory fail as malformed, even if the payloads match. For this error,
+check each tag's six-byte header inside the tag body. The first two bytes
+must give a nonzero little-endian ID unique among these tags, and the
+remaining four reserved bytes must be zero.
 
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
@@ -72,8 +79,16 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 
 The reader checks the declared decoded length before inflation. A CWS body
 also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume
-the whole compressed body. On a limit refusal, the result reports the active
-parameter, effective value, and the amount needed at that boundary.
+the whole compressed body.
+
+On a limit refusal, check `details.reader_limit` for the active parameter
+and effective value. For `movie_bytes` and CWS `expanded_bytes`,
+`required_value` gives the bytes needed at that boundary. For `tag_count`,
+`binary_data_count` and `symbol_bytes`, the reader stops before it knows
+the total and omits `required_value`. If `can_increase` is true, raise the
+named limit within its range and retry the complete file. Paging the result
+does not raise the reader limit.
+
 REA reports malformed framing and capacity refusals through the artifact
 error contract. Reading and extracting use local bytes and do not execute
 ActionScript.

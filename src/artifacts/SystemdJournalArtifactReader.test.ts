@@ -290,20 +290,31 @@ it("refuses a file shorter than the fixed header", async () => {
 });
 
 it("reports a short signed journal as truncated rather than malformed", async () => {
-  const path = await writeJournal(
-    "short-signed",
-    Buffer.concat([Buffer.from("LPKSHHRH", "latin1"), Buffer.alloc(32)]),
-  );
-  const reader = new SystemdJournalArtifactReader(path);
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({
-      reason: "truncated",
-      cause: { failure: { kind: "truncated" } },
-    });
-  } finally {
-    await reader.close();
+  for (const available of [8, 40, 207]) {
+    const path = await writeJournal(
+      `short-signed-${String(available)}`,
+      Buffer.concat([
+        Buffer.from("LPKSHHRH", "latin1"),
+        Buffer.alloc(available - 8),
+      ]),
+    );
+    const reader = new SystemdJournalArtifactReader(path);
+    try {
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "systemd-journal",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: available, requiredBytes: 208 },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
   }
 });
 

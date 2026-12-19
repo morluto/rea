@@ -1466,6 +1466,31 @@ it("marks inconsistent live failure inventories partial without losing usable ru
   }
 });
 
+it("keeps a complete live failure inventory complete at the 100-run page limit", async () => {
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const failure = {
+    ...run({ event: "push", head_branch: "main" }),
+    created_at: createdAt,
+  };
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      return endpoint.includes("status=failure")
+        ? {
+            total_count: 100,
+            workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+              ...failure,
+              id: i + 1,
+            })),
+          }
+        : { total_count: 0, workflow_runs: [] };
+    },
+  });
+  const index = await api.listRecentFailures("owner/rea", createdAt);
+  expect(index.runs).toHaveLength(100);
+  expect(index.truncated).toBe(false);
+});
+
 it.each([true, false])(
   "preserves blob checks after unrelated failures (same content: %s)",
   async (sameContent) => {

@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_route, page_url, write_download_member
 
 
 def write_json(path, value):
@@ -21,7 +21,28 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def escape_entity_prefixes(text):
+    return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
+
+
+def escape_markdown_label(text):
+    return re.sub(r"([\\\[\]])", r"\\\1", text)
+
+
 class ReadingMarkdown(MarkdownConverter):
+    def escape(self, text, parent_tags):
+        if text and "a" in parent_tags:
+            text = escape_markdown_label(text)
+        text = super().escape(text, parent_tags)
+        text = escape_entity_prefixes(text)
+        return text.replace("<", "&lt;")
+
+    def convert_th(self, el, text, parent_tags):
+        return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
+
+    def convert_td(self, el, text, parent_tags):
+        return super().convert_td(el, text.replace("|", r"\|"), parent_tags)
+
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
@@ -29,15 +50,20 @@ class ReadingMarkdown(MarkdownConverter):
         return f"\n\n{fence}\n{code}\n{fence}\n\n"
 
 
+def remove_hidden_descendants(node):
+    for hidden in node.select("[hidden]"):
+        if hidden.parent is not None:
+            hidden.decompose()
+
+
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
     converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
+    remove_hidden_descendants(main)
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
-        for hidden in section.select("[hidden]"):
-            hidden.decompose()
         source = canonical + "#" + quote(section["id"], safe="")
         sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
     if not sections:
@@ -113,13 +139,17 @@ def index_guide(site, path, soup, main, indexes):
         return ""
 
     def heading_text(node):
-        if node.find("br"):
+        if node.select_one("br, [hidden]"):
             node = copy(node)
+            remove_hidden_descendants(node)
             for line_break in node.find_all("br"):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
-    route = "/".join(quote(part, safe="") for part in parts) + "/"
+    target = edition / "guide-search.json"
+    if edition not in indexes and target.exists():
+        raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
+    route = page_route(edition, path)
     sections = [
         [heading_text(heading), quote(heading.parent["id"], safe="")]
         for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
@@ -137,29 +167,38 @@ def prepare_markdown(site):
     count = 0
     for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
         soup = BeautifulSoup(source, "html.parser")
+        for template in soup.find_all("template"):
+            if template.parent is not None:
+                template.decompose()
         main = soup.find("main")
         if main is None:
             continue
         for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
+        sidecar = path.with_suffix(".md")
+        if sidecar.exists():
+            raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site)}")
         index = index_guide(site, path, soup, main, indexes)
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
+        for image in main.select("img[alt]"):
+            image["alt"] = escape_markdown_label(image["alt"])
         canonical = page_url(site, path)
         for node in main.select("[href], [src]"):
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
+                    destination = escape_entity_prefixes(destination)
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
-        path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]
-        alternate = page_url(site, path.with_suffix(".md"))
+        alternate = page_url(site, sidecar)
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
             f'<link rel="ard" type="application/json" href="{SITE_ORIGIN}/.well-known/ard.json" />\n'
@@ -169,11 +208,11 @@ def prepare_markdown(site):
         if index:
             links += f'<meta name="guide-search" content="{index}" />\n'
         head_end = metadata.head_end_offset(source)
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            body_end = metadata.body_end_offset(source)
+            source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
-        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
-            payload = section_payload(main, canonical)
-            source = source.replace("</body>", payload + "</body>", 1)
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():

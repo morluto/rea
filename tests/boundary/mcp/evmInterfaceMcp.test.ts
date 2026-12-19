@@ -578,3 +578,84 @@ mcpTest(
     );
   },
 );
+
+it("matches the budgeted delivery contract for over-budget omitted EVM detail", async () => {
+  const base = evmInterfaceFixture();
+  const hex = "60".repeat(20_000);
+  const value = {
+    ...base,
+    artifact: {
+      ...base.artifact,
+      bytes: hex.length,
+      sha256: createHash("sha256").update(hex).digest("hex"),
+    },
+    bytecode: {
+      ...base.bytecode,
+      bytes: hex.length / 2,
+      hex,
+      sha256: createHash("sha256")
+        .update(Buffer.from(hex, "hex"))
+        .digest("hex"),
+    },
+  };
+  const inspect = vi.fn(() =>
+    Promise.resolve(ok(evmInterfaceExecution(value))),
+  );
+  const harness = await createApplicationMcpHarness({
+    serverOptions: { evmInterface: new EvmInterfaceService({ inspect }) },
+    testDelivery: "budgeted",
+  });
+  const definition = (await harness.client.listTools()).tools.find(
+    (tool) => tool.name === "inspect_evm_interface",
+  );
+  expect(definition?.description).toContain(
+    "Omitted detail returns the complete inspection inline within the agent result budget",
+  );
+  expect(definition?.description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
+  );
+  const omitted = await harness.client.callTool({
+    name: "inspect_evm_interface",
+    arguments: { path: base.artifact.path, encoding: "hex" },
+  });
+  expect(omitted.isError).not.toBe(true);
+  const budgeted = omitted.structuredContent as {
+    readonly summary: unknown;
+    readonly delivery: { readonly evidence_id: string };
+  };
+  expect(budgeted.delivery).toMatchObject({
+    kind: "agent-budget-summary",
+    retained: "session",
+    next: {
+      operation: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: budgeted.delivery.evidence_id,
+        },
+      },
+    },
+  });
+  expect(parseEvidence(budgeted.summary).operation).toBe(
+    "inspect_analysis_view",
+  );
+  expect(JSON.stringify(budgeted.summary)).not.toContain(hex);
+  const retained = await harness.client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: budgeted.delivery.evidence_id,
+      },
+      view: { kind: "evm", facet: "bytecode_hex", offset: 0, limit: 8 },
+    },
+  });
+  expect(retained.isError).not.toBe(true);
+  expect(
+    parseEvidence(retained.structuredContent).normalized_result,
+  ).toMatchObject({
+    parent_evidence_id: budgeted.delivery.evidence_id,
+    item: { text: hex.slice(0, 8) },
+  });
+  expect(inspect).toHaveBeenCalledTimes(1);
+});

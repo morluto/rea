@@ -198,7 +198,11 @@ const rejectedReply = (
         ),
       },
     );
-  if (reply.reason === "malformed" || reply.reason === "unrecognized")
+  if (
+    reply.reason === "malformed" ||
+    reply.reason === "unrecognized" ||
+    reply.reason === "truncated"
+  )
     return new AnalysisTargetFailureError(
       operation,
       selectedPath,

@@ -1,12 +1,13 @@
 # Game Boy Advance ROMs
 
 `inspect-artifact` and `extract-artifact` read a Game Boy Advance cartridge
-ROM (`.gba`) offline. The file name does not matter. Recognition needs the
-192-byte header: an ARM `B` at `0x00`, the fixed value `0x96` at `0xB2`, and
-either the boot logo at `0x04..0xA0` or a matching complement check. REA
-compares the logo by SHA-256 digest and does not carry the logo bytes. A
-prefix shorter than the header does not claim the format; a file cut short
-inside the header is refused as truncated with the offset where it ends.
+ROM (`.gba`) offline. The file name does not matter. A complete 192-byte
+header is recognized by an ARM `B` at `0x00`, the fixed value `0x96` at
+`0xB2`, and either the boot logo at `0x04..0xA0` or a matching complement
+check. REA compares the logo by SHA-256 digest and does not carry the logo
+bytes. For a short header, a matching logo or the combination of the ARM
+branch and fixed value is enough to report truncation at the file's end
+offset.
 
 Nothing is executed, decompressed or patched. A logo or complement mismatch
 is reported and left unchanged.

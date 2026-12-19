@@ -151,6 +151,24 @@ describe("tar recognition", () => {
     bytes[0] = (bytes[0] ?? 0) ^ 1;
     expect(recognizeTarPrefix(bytes)).toBeUndefined();
   });
+
+  it.each([
+    { dialect: "ustar", magicEnd: 263 },
+    { dialect: "gnu", magicEnd: 265 },
+  ] as const)(
+    "distinguishes a short $dialect file from a bounded prefix",
+    ({ dialect, magicEnd }) => {
+      const archive = tarFixture([{ name: "a.txt", data: "a", dialect }]);
+      expect(
+        recognizeTarPrefix(archive.subarray(0, magicEnd - 1)),
+      ).toBeUndefined();
+      for (const length of [magicEnd, magicEnd + 1, 320]) {
+        const bytes = archive.subarray(0, length);
+        expect(recognizeTarPrefix(bytes)).toBe("none");
+        expect(recognizeTarPrefix(bytes, archive.length)).toBeUndefined();
+      }
+    },
+  );
 });
 
 describe.each([
@@ -575,6 +593,30 @@ describe("truncated tar", () => {
       parseFailure: { kind: "malformed", format: "tar", offset: 0 },
     });
   });
+
+  it.each([
+    { dialect: "ustar", size: 263 },
+    { dialect: "ustar", size: 264 },
+    { dialect: "gnu", size: 265 },
+    { dialect: "ustar", size: 320 },
+  ] as const)(
+    "reports a first $dialect header cut at $size bytes as truncated",
+    async ({ dialect, size }) => {
+      const bytes = tarFixture([
+        { name: "a.txt", data: "a", dialect },
+      ]).subarray(0, size);
+      await expect(read(bytes)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "tar",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: size, requiredBytes: 512 },
+        },
+      });
+    },
+  );
 });
 
 describe("gzip expansion", () => {

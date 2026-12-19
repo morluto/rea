@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { open, opendir } from "node:fs/promises";
 import { join } from "node:path";
+import { runSettledConcurrent } from "./verify-package-core.mjs";
 
 const MAX_PORTABLE_MANIFEST_BYTES = 8 * 1024 * 1024;
 const MAX_PORTABLE_MANIFEST_FILES = 50_000;
+const MAX_CONCURRENT_PORTABLE_HASHES = 4;
 
 export async function readPortableManifest(path) {
   const file = await open(path, "r");
@@ -163,14 +165,15 @@ export async function verifyPortableInventory(directory, files) {
 
 export async function verifyPortableContents(directory, files) {
   await verifyPortableInventory(directory, files);
-  for (const file of files) {
-    const observed = await hashPortableFile(
-      join(directory, file.path),
-      file.size,
-    );
-    if (observed.sha256 !== file.sha256)
-      throw new Error(
-        `Portable file digest mismatch: ${file.path}; expected ${file.sha256}, observed ${observed.sha256}`,
-      );
-  }
+  await runSettledConcurrent(
+    files,
+    MAX_CONCURRENT_PORTABLE_HASHES,
+    async ({ path, size, sha256 }) => {
+      const observed = await hashPortableFile(join(directory, path), size);
+      if (observed.sha256 !== sha256)
+        throw new Error(
+          `Portable file digest mismatch: ${path}; expected ${sha256}, observed ${observed.sha256}`,
+        );
+    },
+  );
 }

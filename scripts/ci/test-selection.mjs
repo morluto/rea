@@ -6,7 +6,7 @@ import {
 } from "../lib/test-projects.mjs";
 import { SHARED_BOUNDARY } from "./scopes.mjs";
 
-const SELECTION_CAP = 400;
+export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
 const FILES_PER_SHARD = 50;
 const MAX_SHARDS = 8;

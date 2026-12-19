@@ -623,12 +623,23 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. With `detail` omitted, `compare_static_and_observed_endpoints` returns
-complete Evidence inline when it fits the
+flags.
+
+MCP defaults to `detail: "summary"`. It retains the complete comparison and
+returns counts and source coverage instead of the full report; page the
+retained parent through `inspect_analysis_view` kind `endpoint-comparison`
+collections `static-endpoints`, `observed-groups` and `matches`. An explicit
+`view` overrides `detail` and returns that page in the first call.
+`detail: "complete"` returns all facts inline.
+
+On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-When the CLI summarizes a larger result, its `delivery` metadata explains how
-to recover the complete Evidence. An explicit `--detail summary` requires a
-bundle so all facts and their source closure survive process exit.
+Complete Evidence returns inline when it fits. A larger result returns
+`delivery` information for recovering the comparison, with a summary when
+that also fits the budget. Pass
+`--detail complete` to return all facts inline. An explicit `--detail summary`
+or `--view` requires `--evidence_output`. The bundle keeps the comparison and
+its inputs for later `inspect-analysis-view` calls.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \
@@ -1190,6 +1201,13 @@ Record selection takes place after complete decoding, so it cannot bypass
 whole-capture admission. A refusal names the exhausted control; increase that
 control and retry the same unchanged capture after cleanup. No completed capture
 Evidence exists for a refused decode.
+
+The decoder has a separate 30,000 ms deadline from process start through
+exit. If `inspect_web_network_capture` reports `deadlineExpired` for
+`capture_timeout_ms`, it returns no partial capture. To allow more time,
+increase `capture_timeout_ms` (CLI `--capture-timeout-ms`) on the next
+inspection. This leaves the byte and nesting limits and the MCP client's
+own deadline unchanged.
 
 Observed decoder memory exhaustion returns `resource_constraint`, with the
 selected capture, applicable limits and retained process diagnostics. Raising
