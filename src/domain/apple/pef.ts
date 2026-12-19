@@ -216,7 +216,15 @@ export interface PefByteSource {
   read(offset: number, length: number): Promise<Uint8Array>;
 }
 
-const MAGIC_BYTES = [0x4a, 0x6f, 0x79, 0x21, 0x70, 0x65, 0x66, 0x66] as const;
+const PEF_MAGIC_BYTES = [0x4a, 0x6f, 0x79, 0x21] as const;
+const MAGIC_BYTES = [...PEF_MAGIC_BYTES, 0x70, 0x65, 0x66, 0x66] as const;
+
+export const hasApplePefMagicPrefix = (prefix: Uint8Array): boolean => {
+  if (prefix.length < PEF_MAGIC_BYTES.length) return false;
+  for (let index = 0; index < PEF_MAGIC_BYTES.length; index += 1)
+    if (prefix[index] !== PEF_MAGIC_BYTES[index]) return false;
+  return true;
+};
 
 export const hasApplePefMagic = (prefix: Uint8Array): boolean => {
   if (prefix.length < PEF_PREFIX_BYTES) return false;
@@ -787,17 +795,22 @@ const parseLoaderSection = (
 export const inspectApplePef = async (
   source: PefByteSource,
 ): Promise<PefInspection> => {
-  if (source.length < PEF_PREFIX_BYTES)
+  const prefix = await readExact(
+    source,
+    0,
+    Math.min(source.length, PEF_PREFIX_BYTES),
+    "magic",
+  );
+  if (
+    !hasApplePefMagic(prefix) &&
+    !(source.length < PEF_PREFIX_BYTES && hasApplePefMagicPrefix(prefix))
+  )
     return {
       kind: "unrecognized",
-      detail: `File is ${source.length} bytes, shorter than the 8-byte Joy!peff signature.`,
-    };
-
-  const prefix = await readExact(source, 0, PEF_PREFIX_BYTES, "magic");
-  if (!hasApplePefMagic(prefix))
-    return {
-      kind: "unrecognized",
-      detail: "Leading 8 bytes do not match the Joy!peff signature.",
+      detail:
+        source.length < PEF_PREFIX_BYTES
+          ? `File is ${source.length} bytes, shorter than the 8-byte Joy!peff signature.`
+          : "Leading 8 bytes do not match the Joy!peff signature.",
     };
 
   if (source.length < PEF_CONTAINER_HEADER_BYTES)
