@@ -92,6 +92,12 @@ export type ExecutableMetadata =
     }
   | {
       readonly format: "elf";
+      readonly architecture: "loongarch";
+      readonly availableArchitectures: readonly "loongarch"[];
+      readonly loongarch: ElfFamilyMetadata;
+    }
+  | {
+      readonly format: "elf";
       readonly architecture: "hexagon";
       readonly availableArchitectures: readonly "hexagon"[];
     }
@@ -512,6 +518,7 @@ const parseElf = (
     architecture === "mips" ||
     architecture === "riscv" ||
     architecture === "powerpc" ||
+    architecture === "loongarch" ||
     architecture === "arm"
   ) {
     const metadata: ElfFamilyMetadata = {
@@ -520,6 +527,13 @@ const parseElf = (
       type,
       flags,
     };
+    if (architecture === "loongarch")
+      return ok({
+        format: "elf",
+        architecture,
+        availableArchitectures: [architecture],
+        loongarch: metadata,
+      });
     if (architecture === "powerpc")
       return ok({
         format: "elf",
