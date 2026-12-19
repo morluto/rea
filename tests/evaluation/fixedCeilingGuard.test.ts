@@ -50,6 +50,19 @@ it("counts refusals whose only recovery is authored prose", () => {
   expect(fixedCeilingFacts(owned, PATH).authoredOnlyRefusals).toBe(0);
 });
 
+it("counts authored-only refusals behind a type-only expression wrapper", () => {
+  const authored = [
+    'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Raise max_depth." } as const);',
+    'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Raise max_depth." } satisfies object);',
+    'parseLimitConstraint(op, "capacity", cause, ({ remediationAction: "Raise max_depth." })!);',
+    'new AnalysisResourceConstraintError(op, "memory", m, {}, { retryable: false, remediationAction: "Raise." } as const);',
+  ].join("\n");
+  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(4);
+  const listener =
+    'new AnalysisResourceConstraintError(op, "transport", m, {}, { cause, remediationAction: cause.remediationAction, diagnostics: { listener_failure: { kind: failure.kind }, listener_phase: cause.phase } } as const);';
+  expect(fixedCeilingFacts(listener, PATH).authoredOnlyRefusals).toBe(0);
+});
+
 it("distinguishes forwarded listener recovery from authored budget prose", () => {
   const listener =
     'new AnalysisResourceConstraintError(op, "transport", m, {}, { cause, remediationAction: cause.remediationAction, diagnostics: { listener_failure: { kind: failure.kind }, listener_phase: cause.phase } });';
