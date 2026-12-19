@@ -12,17 +12,11 @@ from website import (
     HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
     head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
 )
-from website_agents import prepare_discovery, prepare_markdown
+from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
 
 
 SITEMAP_PATH = "sitemap.xml"
 NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
-DISCOVERY_PATHS = (
-    ".well-known/agent-skills/reverse-engineer-anything.zip",
-    ".well-known/agent-skills/index.json",
-    ".well-known/ai-catalog.json",
-    ".well-known/ard.json",
-)
 
 EXAMPLE_FILES = (
     "package.json",

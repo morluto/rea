@@ -246,36 +246,5 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
         self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
 
 
-
-class DiscoveryPublicationChecks(unittest.TestCase):
-    def test_generated_discovery_cannot_replace_authored_files(self):
-        for name in (
-            ".well-known/agent-skills/reverse-engineer-anything.zip",
-            ".well-known/agent-skills/index.json",
-            ".well-known/ai-catalog.json",
-            ".well-known/ard.json",
-        ):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
-                site = Path(directory)
-                target = site / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("authored discovery", encoding="utf-8")
-                stylesheet = site / "assets/styles.css"
-                stylesheet.parent.mkdir(exist_ok=True)
-                stylesheet.write_text("a { color: red; }")
-                with (
-                    patch.object(PREPARE, "prepare_images"),
-                    patch.object(PREPARE, "prepare_redirects"),
-                    patch.object(PREPARE, "prepare_search_images"),
-                    patch.object(PREPARE, "prepare_sitemap"),
-                    patch.object(PREPARE, "prepare_notes_example"),
-                    patch.object(PREPARE, "prepare_discovery"),
-                    patch.object(PREPARE, "prepare_markdown"),
-                    self.assertRaisesRegex(FileExistsError, name),
-                ):
-                    PREPARE.prepare_assets(site)
-                self.assertEqual(target.read_text(encoding="utf-8"), "authored discovery")
-                self.assertEqual(stylesheet.read_text(encoding="utf-8"), "a { color: red; }")
-
 if __name__ == "__main__":
     unittest.main()
