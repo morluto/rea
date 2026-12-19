@@ -3000,6 +3000,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<dl><dt><em>One<dd>Two</dl>")
 
+    def test_grouped_definition_items_close_at_the_group_boundary(self):
+        source = "<main><dl><div><dt>Term<dd><div><p>Definition</div><p>Tail</div></dl></main>"
+        messages = {("page:guide", "Term"): "Terme", ("page:guide", "Definition"): "Définition", ("page:guide", "Tail"): "Suite"}
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")],
+            ["Term", "Definition", "Tail"],
+        )
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><dl><div><dt>Terme<dd><div><p>Définition</div><p>Suite</div></dl></main>",
+        )
+
     def test_omitted_paragraphs_close_with_implicit_list_items(self):
         source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
         self.assertEqual(

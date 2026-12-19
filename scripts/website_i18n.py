@@ -240,13 +240,19 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
-    def _close_implied_definition_item(self, position):
+    def _close_implied_definition_item(self, position, parent_tag=None):
         for index in range(len(self.stack) - 1, 0, -1):
             open_node = self.stack[index]
-            if open_node.namespace != "html" or open_node.tag in DEFINITION_ITEM_SCOPE_BOUNDARIES:
+            if open_node.namespace != "html" or open_node.tag == parent_tag or open_node.tag in DEFINITION_ITEM_SCOPE_BOUNDARIES:
                 return
             if open_node.tag not in ("dt", "dd"):
                 continue
+            if parent_tag is not None:
+                parent = open_node.parent
+                if open_node.tag != "dd" or parent.tag != parent_tag:
+                    return
+                if parent_tag == "div" and (parent.parent is None or parent.parent.tag != "dl"):
+                    return
             for child in self.stack[index + 1:]:
                 if child.namespace != "html" or child.tag != "p":
                     raise ValueError(f"Unclosed HTML element: {child.tag}")
@@ -312,8 +318,8 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
-        if tag == "dl":
-            self._close_implied_definition_item(self.position())
+        if tag in ("dl", "div") and self.stack[-1].tag != tag:
+            self._close_implied_definition_item(self.position(), parent_tag=tag)
         if tag in LIST_ITEM_PARENTS and (len(self.stack) < 2 or self.stack[-1].tag != tag):
             self._close_implied_list_item(self.position())
         if len(self.stack) < 2 or self.stack[-1].tag != tag:
