@@ -21,7 +21,7 @@ import {
   compareBundles,
   type BundleRecordPair,
 } from "../domain/bundleComparison.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
 import {
   readEvidenceBundle,
   readImmutableEvidenceBundle,
@@ -31,10 +31,18 @@ import {
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
 import {
+  latestUnknownRevisions,
+  renderEvidenceReportMarkdown,
+  type EvidenceReportPresentation,
+} from "./EvidenceReportMarkdown.js";
+import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
   finalizedResult,
   runOwned,
   type RunOwnedOptions,
 } from "../providers/runOwned.js";
+
+const EVIDENCE_REPORT_OPERATION = "evidence_report";
 
 export const importEvidenceBundleCommand = async (
   path: string,
@@ -162,24 +170,33 @@ export const evidenceDeliveryCommitted = (error: AnalysisError): boolean =>
   error.diagnostics?.evidence_bundle !== undefined ||
   (error instanceof EvidenceFileError && error.published !== undefined);
 
-const persistEvidenceBundleCommand = async (
+const persistEvidenceBundleCommand = (
   bundle: EvidenceBundle,
   outputPath: string,
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
   recovery?: EvidencePublicationRecovery,
+): Promise<Result<PublishedEvidenceFile, AnalysisError>> =>
+  publishWithCleanupRetry((resources) =>
+    writeEvidenceBundle(
+      bundle,
+      outputPath,
+      overwrite,
+      resources,
+      signal,
+      operation,
+      recovery,
+    ),
+  );
+
+const publishWithCleanupRetry = async (
+  write: (
+    resources: ArtifactResourceScope,
+  ) => Promise<Result<PublishedEvidenceFile, AnalysisError>>,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  const written = await writeEvidenceBundle(
-    bundle,
-    outputPath,
-    overwrite,
-    resources,
-    signal,
-    operation,
-    recovery,
-  );
+  const written = await write(resources);
   if (written.ok) return written;
 
   await resources.close().catch(() => undefined);
@@ -226,6 +243,67 @@ export const compareEvidenceBundlesCommand = async (input: {
     "compare_bundles",
     input.signal,
   );
+};
+
+export const writeEvidenceReportCommand = async (input: {
+  readonly sourcePath: string;
+  readonly outputPath: string;
+  readonly overwrite: boolean;
+  readonly presentation: (
+    bundlePath: string,
+  ) => Omit<EvidenceReportPresentation, "bundlePath">;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<Result<JsonValue, AnalysisError>> => {
+  const { sourcePath, outputPath, overwrite, signal } = input;
+  const loaded = await withBundleReadResources(
+    (resources) =>
+      readImmutableEvidenceBundle(
+        sourcePath,
+        signal,
+        resources,
+        EVIDENCE_REPORT_OPERATION,
+      ),
+    EVIDENCE_REPORT_OPERATION,
+    signal,
+  );
+  if (!loaded.ok) return loaded;
+  const bundle = loaded.value;
+  const bundlePath = absoluteCallerPath(sourcePath);
+  const report = renderEvidenceReportMarkdown(bundle, {
+    bundlePath,
+    ...input.presentation(bundlePath),
+  });
+  const written = await finalizeBundleWork(
+    () =>
+      publishWithCleanupRetry((resources) =>
+        writeTextParts(
+          [report],
+          outputPath,
+          overwrite
+            ? { except: [bundlePath], role: "the source Evidence bundle" }
+            : false,
+          resources,
+          signal === undefined
+            ? undefined
+            : { signal, operation: EVIDENCE_REPORT_OPERATION },
+        ),
+      ),
+    {
+      providerId: "rea",
+      operation: EVIDENCE_REPORT_OPERATION,
+      signal,
+      close: dispatchQueuedInterrupts,
+      diagnostics: (receipt) => ({ evidence_report: { ...receipt } }),
+    },
+  );
+  return written.ok
+    ? ok({
+        path: written.value.path,
+        bytes: written.value.bytes,
+        records: bundle.records.length,
+        unknowns: latestUnknownRevisions(bundle.unknowns).length,
+      })
+    : written;
 };
 
 export const inspectEvidenceBundleCommand = async (

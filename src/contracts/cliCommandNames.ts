@@ -30,6 +30,7 @@ export const CLI_COMMANDS = Object.freeze({
   inspectEvidenceBundle: "inspect-evidence-bundle",
   evidenceImport: "evidence-import",
   evidenceExport: "evidence-export",
+  evidenceReport: "evidence-report",
   environmentServe: "environment-serve",
   environmentExport: "environment-export",
   environmentCompare: "environment-compare",

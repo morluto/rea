@@ -52,7 +52,7 @@ export interface TextWriteCancellation {
 
 export type TextFileOverwrite =
   | boolean
-  | { readonly exceptOpenTarget: readonly string[] };
+  | { readonly except: readonly string[]; readonly role: string };
 
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
@@ -150,12 +150,12 @@ const writeTextPartsOwned = async (
         );
       if (
         typeof overwrite === "object" &&
-        (await isAnyOf(existing, overwrite.exceptOpenTarget))
+        (await isAnyOf(existing, overwrite.except))
       )
         return err(
           new EvidenceFileError("write", "exists", {
             path: requestedPath,
-            userMessage: `${requestedPath} is the open analysis target; choose another destination.`,
+            userMessage: `${requestedPath} is ${overwrite.role}; choose another destination.`,
           }),
         );
     }
