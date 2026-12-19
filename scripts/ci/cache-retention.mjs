@@ -312,6 +312,11 @@ async function githubRequest(method, endpoint, env) {
 
 async function main() {
   const env = process.env;
+  if (
+    env.CACHE_RETENTION_DRY_RUN !== undefined &&
+    !["true", "false"].includes(env.CACHE_RETENTION_DRY_RUN)
+  )
+    throw new Error("CACHE_RETENTION_DRY_RUN must be true or false");
   const dryRun = env.CACHE_RETENTION_DRY_RUN === "true";
   const report = await retainCaches({
     repository: validateRepository(env.CI_REPOSITORY),
