@@ -713,6 +713,7 @@ it("disposes queued regex worker abort listeners on cancellation and on worker g
   const cancelController = new AbortController();
   const grantController = new AbortController();
   const reason = { caller: "cancelled while queued" };
+  const queuedRuns: Promise<unknown>[] = [];
   try {
     const queuedCancelled = matchRegexValues({
       operation: "search_strings",
@@ -721,6 +722,7 @@ it("disposes queued regex worker abort listeners on cancellation and on worker g
       values: ["storage/read"],
       signal: cancelController.signal,
     });
+    queuedRuns.push(queuedCancelled);
     const queuedGranted = matchRegexValues({
       operation: "search_strings",
       pattern: "storage",
@@ -728,6 +730,7 @@ it("disposes queued regex worker abort listeners on cancellation and on worker g
       values: ["storage/read"],
       signal: grantController.signal,
     });
+    queuedRuns.push(queuedGranted);
     anySpy.mockRestore();
     expect(cancelledQueueSignal).toBeDefined();
     expect(grantedQueueSignal).toBeDefined();
@@ -751,6 +754,7 @@ it("disposes queued regex worker abort listeners on cancellation and on worker g
   } finally {
     anySpy.mockRestore();
     cancelController.abort(reason);
-    await Promise.allSettled(activeRuns);
+    grantController.abort();
+    await Promise.allSettled([...activeRuns, ...queuedRuns]);
   }
 });
