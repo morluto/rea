@@ -389,8 +389,8 @@ logic the bundle holds remains unknown, not absent.
 
 When inspecting a standalone bundle with `inspect-artifact`, the Hermes
 reader also needs the four-byte version after the magic. A file ending
-immediately after the magic fails with a `truncated` header at offset 0,
-with 8 bytes available and 12 required. Obtain the complete bundle before
+inside the magic or immediately after it fails with a `truncated` header at
+offset 0, with the bytes it holds available and 12 required. Obtain the complete bundle before
 retrying. Passing this header check does not validate the bytecode body
 or recover JavaScript source.
 
@@ -727,6 +727,16 @@ with `state: unavailable`; it is not treated as evidence that modules or source
 are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
+
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
+truncated before its line terminator. If a newline follows the prefix
+and the remaining text is just `{`, REA reports invalid JSON instead.
+Retrieve the complete map before drawing conclusions about original
+sources. Both cases leave the map unavailable in the application graph.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.

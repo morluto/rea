@@ -3,8 +3,9 @@
 `inspect-artifact` and `extract-artifact` read a Nintendo DS cartridge ROM
 (`.nds`) offline. The ROM is inventoried as a container. Its root
 `format_metadata` (`kind: "nds"`) holds the cartridge header facts, and each
-CPU binary, overlay file and filesystem file is a member that can be hashed,
-classified and extracted. Nothing is decrypted, decompressed or executed.
+CPU binary, declared banner, overlay file and filesystem file is a member
+that can be hashed, classified and extracted. Nothing is decrypted,
+decompressed or executed.
 
 The format has no magic number. Detection reads the header, so the file name
 does not matter: the stored logo CRC at `0x15C` must be `0xCF56`, the unit
@@ -30,6 +31,7 @@ stored CRC. Both checksums use CRC-16/MODBUS.
 | Path                              | Holds                                                   |
 | --------------------------------- | ------------------------------------------------------- |
 | `arm9.bin`, `arm7.bin`            | The CPU binaries, with RAM and entry addresses          |
+| `banner.bin`                      | The declared icon/title banner, when present            |
 | `overlays/<cpu>/overlay_<id>.bin` | The FAT file an overlay entry names, with its table row |
 | `data/<path>`                     | Files named by the FNT directory tree                   |
 | `fat/<id>.bin`                    | FAT files no name or overlay reached, listed by file ID |
@@ -38,6 +40,12 @@ Each member's `format_metadata` (`kind: "nds-entry"`) gives its role, FAT
 file ID, and for overlays the overlay ID, RAM address, RAM and BSS sizes,
 static initializer range and flags word. An ARM9 binary's trailing
 module-parameter footer, if any, is not part of `arm9.bin`.
+
+A non-zero banner offset declares a banner. Its version word sizes it:
+`0x840`, `0x940` and `0xA40` bytes for versions 1, 2 and 3, and `0x23C0`
+bytes for the DSi banner version `0x103`. The banner is listed as stored
+bytes; its icon and titles are not decoded. A zero banner offset declares
+no banner.
 
 To find extractable overlays, check the paths under `overlays/` and their
 `format_metadata.file_id` values. For example, a single ARM9 overlay row
@@ -58,7 +66,7 @@ layout fields excluded from metadata comparison.
 
 ## Ranges that disagree with the file
 
-Coverage is `complete` only when both stored checksums agree, every table
+Coverage is `complete` only when the stored checksums agree, every table
 was read in full, and every range fits in the file. For cartridge images,
 bytes beyond both the declared capacity and the last declared range also
 make coverage `unknown`. The reader names each problem in a limitation.
@@ -71,6 +79,15 @@ make coverage `unknown`. The reader names each problem in a limitation.
   after the first NUL.
 - A CPU binary or FAT entry that ends past the file is not listed. A range is
   never clipped.
+- A banner that starts or ends past the file, or whose version is not 1, 2, 3
+  or `0x103`, is not listed and leaves coverage `unknown`. Each banner CRC16
+  the version declares is checked; a mismatch is named and also leaves
+  coverage `unknown`, while the banner bytes remain listed. The reported
+  CRC offset is relative to `banner.bin` and locates the stored checksum.
+  For example, in a version `0x103` banner, the CRC at `0x0008` covers
+  bytes from `0x1240` through `0x23BF` inclusive. Add the root
+  `banner_offset` to those offsets to locate the range in the ROM.
+  A mismatch alone cannot identify which byte changed.
 - A table that starts past the file is not read. A table that runs past the
   file is read up to the file end. An empty table is not read, wherever it is
   declared, and is not a limitation.
@@ -126,8 +143,10 @@ rea extract-artifact game.nds --json
 ## Verification scope
 
 A synthetic ROM built from the GBATEK header and NitroROM filesystem
-descriptions covers header facts, both CRC results, one overlay, a two-level
-file tree, an empty overlay table, a FAT entry past the file end, a directory
+descriptions covers header facts, both CRC results, banners of every
+version plus out-of-range, truncated, unknown-version and CRC-mismatching
+banners, one overlay, a two-level file tree, an empty overlay table, a FAT
+entry past the file end, a directory
 loop, an unsafe name, a file ID claimed twice, two overlays that share a
 file ID, and truncated headers. No commercial ROM was used.
 Secure-area encryption, compressed overlays, NitroARC (`NARC`) archives

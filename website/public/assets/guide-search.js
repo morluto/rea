@@ -27,8 +27,9 @@ function initializeGuideSearch() {
   };
   updateLabels();
 
+  const locale = () => document.documentElement.lang || undefined;
   const normalize = (text) =>
-    text.normalize("NFC").toLocaleLowerCase(document.documentElement.lang);
+    text.normalize("NFC").replaceAll("’", "'").toLocaleLowerCase(locale());
   let revision = 0;
   let request;
   async function loadGuides() {
@@ -78,7 +79,7 @@ function initializeGuideSearch() {
         status.className = "sr-only";
         setStatus(() =>
           t("Results ({count})", {
-            count: count.toLocaleString(document.documentElement.lang),
+            count: count.toLocaleString(locale()),
           }),
         );
       } else {
@@ -86,7 +87,10 @@ function initializeGuideSearch() {
       }
     } catch {
       request = undefined;
-      if (current === revision) setStatus(() => t("Guide search unavailable"));
+      if (current === revision) {
+        clearResults();
+        setStatus(() => t("Guide search unavailable"));
+      }
     }
   }
 

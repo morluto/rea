@@ -42,6 +42,10 @@ def escape_markdown_label(text):
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
+def escape_dash_lines(text):
+    return re.sub(r"^([ \t]*)(?=-(?:[ \t]*-){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
+
+
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
         if text and ("\\" in text or "[" in text or "]" in text):
@@ -55,13 +59,33 @@ class ReadingMarkdown(MarkdownConverter):
         if parent_tags.isdisjoint(("h1", "h2", "h3", "h4", "h5", "h6")):
             text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
+            if "p" not in parent_tags:
+                text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
+
+    def convert_p(self, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = escape_dash_lines(text)
+        return super().convert_p(el, text, parent_tags)
+
+    def convert_hN(self, n, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
+        return super().convert_hN(n, el, text, parent_tags)
 
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
 
     def convert_td(self, el, text, parent_tags):
         return super().convert_td(el, text.replace("|", r"\|"), parent_tags)
+
+    def convert_code(self, el, text, parent_tags):
+        if "_noformat" in parent_tags or text == text.strip(" "):
+            return super().convert_code(el, text, parent_tags)
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        delimiter = "`" * (longest + 1)
+        padding = " " if text.strip(" ") else ""
+        return f"{delimiter}{padding}{text}{padding}{delimiter}"
 
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -78,7 +102,7 @@ def remove_hidden_descendants(node):
 
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
-    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-")
     sections = {}
     remove_hidden_descendants(main)
     for section in main.select("section.article-section[id]"):
@@ -173,7 +197,7 @@ def index_guide(site, edition, path, main, indexes):
     if not title_text:
         return ""
     target = edition / "guide-search.json"
-    if edition not in indexes and target.exists():
+    if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = [
@@ -188,7 +212,7 @@ def index_guide(site, edition, path, main, indexes):
 
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
-    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-")
     excluded_tags = {"script", "style", "nav", "button", "svg"}
     flow_classes = {"flow-label", "flow-node", "flow-note"}
 
@@ -210,7 +234,7 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        main = soup.find("main", hidden=False)
+        main = soup.select_one("main:not([hidden], [hidden] *)")
         if main is None:
             continue
         for node in main.find_all(excluded):

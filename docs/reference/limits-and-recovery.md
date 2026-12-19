@@ -149,7 +149,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
 `inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
 `max_pickle_memo_entries`; see [model files](../model-artifacts.md#bounds-and-unsupported-inputs))
-report it too. The per-page symbol-name text allowance of `inspect_elf_unwind_ranges` is a fixed allowance (`details.refusal.kind` `fixed_ceiling`); its `narrowing` asks for a smaller page `limit` or paging with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
+report it too. For `inspect_elf_unwind_ranges`, `max_text_bytes` (default 16 MiB, at most 256 MiB) bounds the symbol-name text decoded for one returned page; refusals report `details.limit` without `required_value` (decoding stops at the first excess), and callers can pass a higher `max_text_bytes`, request a smaller page `limit`, or page with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `recover_protobuf_descriptors` reports `details.limit` for `max_descriptor_bytes`, `max_descriptor_depth`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
@@ -590,7 +590,16 @@ the delivery facts describe how to recover the complete result:
     `REA_CLI_RETAINED_EVIDENCE_BYTES=0` for every run that environment
     reaches. An invalid seed also retains nothing, and settings inspection
     reports it. The MCP server ignores this setting: its session retains
-    over-budget Evidence instead.
+    over-budget Evidence instead. That session retention has its own
+    allowance, one quarter of the V8 heap that the REA process had
+    available when its session started, which `binary_session` reports as
+    `maximum_representation_bytes` beside `retained_representation_bytes`.
+    `reset_investigation` empties the retained records but keeps the
+    allowance; only a larger process heap at the next start
+    (`NODE_OPTIONS=--max-old-space-size=<MiB>`) raises it. A refusal's
+    `requested_delta_bytes` counts the request only until it passes the
+    remaining space, so it is a lower bound. A request that cannot fit even
+    an empty investigation is refused with `retry_class: "change_first"`.
   - **Directory inputs:** if the cache resolves to the input directory or
     a directory inside it, the CLI skips automatic retention so the read
     does not change the input. Use `--detail complete` or choose an

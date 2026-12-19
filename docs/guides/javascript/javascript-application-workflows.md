@@ -101,6 +101,21 @@ complete parent Evidence.
 
 ## Retained file and native facts
 
+Call `analyze_javascript_application` with `detail: "summary"` and omit
+`view`. The producer accepts only `javascript-routes` as a view. Use
+`inspect_analysis_view` for `javascript-facts` and `javascript-fact-groups`.
+
+When the reader is loaded and the response has room, the second MCP text
+block contains a JSON `example`. Pass that object's `name` and `arguments`
+to the MCP client to read root package metadata. Keep `arguments.source`
+and change `arguments.view` to ask a different question. An empty page
+can mean `source_paths` excluded `package.json`. Check the source selection
+before interpreting an empty result.
+
+If the client shows only structured content, use
+`normalized_result.parent_evidence_id` for the complete analysis. The
+top-level `evidence_id` identifies the summary itself.
+
 Read metadata, native inventory and unavailable processing scopes directly from
 retained application observations:
 
