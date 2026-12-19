@@ -51,7 +51,7 @@ larger value on the next `inspect_artifact` or `extract_artifact` call, for
 example `rea inspect-artifact main.nso --artifact-limits '{"expanded_bytes":1073741824}' --json`.
 
 For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
-`observed_sha256` is the digest REA computed. `hash_status` is:
+`observed_sha256` is the digest REA computed. `format_metadata.hash_status` is:
 
 - `match` or `mismatch` when the header's flag asks for a check;
 - `not-checked` when it does not (both digests are still reported);
@@ -85,6 +85,24 @@ ranges also leave coverage `unknown`. The inventory reports that suffix's file
 offset and length while retaining the declared assets. A non-empty asset
 whose start falls inside the ASET header is omitted and named in a
 limitation. Other assets and executable segments remain available.
+
+## Extract an intact segment from a short NRO
+
+Run `rea inspect-artifact main.nro --detail complete --json` and check the
+occurrences in the `inventory_artifact` step. A truncated `assets/icon.jpg`
+can have `hash_status: "unavailable"` while `text.bin` has
+`hash_status: "verified"`. The latter means REA hashed the available text.
+Its `format_metadata.hash_status` remains `not-checked` because the NRO
+supplies no segment digest to compare.
+
+To extract just the text, replace `occ_EXAMPLE` with the `occurrence_id` of
+`text.bin` and choose a fresh output directory. Selecting the truncated
+icon fails with `details.reason: "unavailable"`. Obtain the complete file
+if you need that asset.
+
+```sh
+rea extract-artifact main.nro --occurrence-id occ_EXAMPLE --output-root /absolute/nro-text --json
+```
 
 ## CLI
 
