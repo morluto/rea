@@ -46,7 +46,7 @@ async function initializeGitHubStars(t) {
 }
 
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js");
+  const { t } = await import("./i18n.js").catch(englishLabels);
 
   function initializeCopyButtons() {
     document.querySelectorAll("[data-copy]").forEach((button) => {
@@ -255,3 +255,10 @@ function initializeSectionCopy(t) {
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
+
+function englishLabels(cause) {
+  console.error("Website label translation failed", cause);
+  return {
+    t: (message, { count } = {}) => message.replace("{count}", () => count),
+  };
+}

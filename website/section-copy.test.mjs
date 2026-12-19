@@ -37,6 +37,24 @@ await test("copy one guide section and recover from a denied clipboard write", a
   assert.doesNotMatch(text, /## 3\. Connect REA/);
   assert.ok(text.endsWith(`${origin}/get-started/#choose-agent`));
 
+  await t.test(
+    "section copy works when translation loading fails",
+    async () => {
+      await page.route("**/assets/i18n.js", (route) => route.abort());
+      await page.reload();
+      await button.waitFor();
+      await page.evaluate(() => navigator.clipboard.writeText(""));
+      await button.press("Enter");
+      await page
+        .locator("#choose-agent .section-copy:text-is('Copied')")
+        .waitFor();
+      assert.equal(
+        await page.evaluate(() => navigator.clipboard.readText()),
+        text,
+      );
+    },
+  );
+
   await page.context().clearPermissions();
   const session = await page.context().newCDPSession(page);
   await session.send("Browser.setPermission", {
