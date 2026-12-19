@@ -1572,12 +1572,14 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "a.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg">'
                 '<use href="z.svg#missing"/><use href="z.svg?v=2#ok%2Did"/>'
+                '<use href="https://rea.tools/z.svg#absent"/>'
                 '<use href="https://example.org/z.svg#other"/><use href="#local"/>'
                 '<g id="local"/></svg>')
             (site / "z.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><symbol id="ok-id"/></svg>')
             errors = VERIFY.check_site(site)[3]
             self.assertEqual([e for e in errors if "SVG fragment" in e],
-                             ["a.svg: missing SVG fragment: z.svg#missing"])
+                             ["a.svg: missing SVG fragment: z.svg#missing",
+                              "a.svg: missing SVG fragment: https://rea.tools/z.svg#absent"])
 
     def test_unknown_xml_encodings_do_not_hide_other_artifact_errors(self):
         with tempfile.TemporaryDirectory() as directory:

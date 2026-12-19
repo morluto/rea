@@ -526,7 +526,8 @@ def check_site(site):
             return
         if not target.is_file():
             errors.append(f"{label}: missing local target: {reference}")
-        elif document_links and target in pages:
+            return
+        if document_links and target in pages:
             identifiers = browser_fragment_ids(url.fragment)
             if (
                 identifiers
@@ -534,6 +535,7 @@ def check_site(site):
                 and identifiers.isdisjoint(pages[target].named_anchors)
             ):
                 errors.append(f"{label}: missing HTML fragment: {reference}")
+        return target
 
     def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
         for reference in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
@@ -594,14 +596,10 @@ def check_site(site):
             checked = checked_reference(reference, label, errors)
             if checked is None:
                 continue
-            check_local_reference(path, label, *checked, document_links=True)
+            target = check_local_reference(path, label, *checked, document_links=True)
             _, url, _ = checked
-            if is_use_target and url.fragment and not (url.scheme or url.netloc):
-                if url.path:
-                    target = resolve_target(path.parent / unquote(url.path), label, reference)
-                    sprite_links.append((label, reference, target, unquote(url.fragment)))
-                elif not url.query and unquote(url.fragment) not in identifiers:
-                    errors.append(f"{label}: missing SVG fragment: {reference}")
+            if is_use_target and target is not None and url.fragment and (url.path or not url.query):
+                sprite_links.append((label, reference, target, unquote(url.fragment)))
         check_local_references(path, label, svg_css_references(root_element))
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
