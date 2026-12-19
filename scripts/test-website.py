@@ -671,6 +671,14 @@ class WebsiteSearchChecks(unittest.TestCase):
         self.assertEqual([item["name"] for item in items], ["Home", "Guides", "Quick start"])
         self.assertEqual(items[1]["item"], "https://rea.tools/guides/")
 
+    def test_image_only_breadcrumb_links_retain_their_alternative_names(self):
+        source = ('<p class="breadcrumb"><a href="/"><img alt="Home" src="home.png"></a>'
+                  ' / <a href="../"><img hidden alt="Old"><img alt="Guides"></a>'
+                  ' / <img alt="Setup"><img alt=""></p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/setup/")
+        self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guides", "Setup"])
+        self.assertEqual(data["itemListElement"][0]["item"], "https://rea.tools/")
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span>'
