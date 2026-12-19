@@ -112,6 +112,8 @@
 
 - Keep home navigation open and focus in place when using browser shortcuts. [#21408](https://github.com/morluto/rea/pull/21408). Thanks @XiaoBinGan.
 
+- Close the home navigation overlay when keyboard focus leaves it. [#21432](https://github.com/morluto/rea/pull/21432). Thanks @2SinceJuly.
+
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 
 - Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
