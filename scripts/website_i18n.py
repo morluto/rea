@@ -818,7 +818,11 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
-        if fields(entry.msgid) != fields(entry.msgstr):
+        try:
+            changed = fields(entry.msgid) != fields(entry.msgstr)
+        except ValueError as error:
+            raise ValueError(f"{path}: {entry.msgctxt}: invalid placeholder in {entry.msgid[:100]!r}: {error}") from error
+        if changed:
             raise ValueError(f"{path}: translation changed placeholders: {entry.msgid[:100]}")
         slots = dict(re.findall(r"^\{(ph\d+)\}: (.*)$", source[key].comment, re.MULTILINE))
         if slots:
