@@ -31,10 +31,6 @@ const architectureForMachine = (
       return "arm";
     case 0xaa64:
       return "arm64";
-    case 0x01a2:
-    case 0x01a3:
-    case 0x01a4:
-      return "sh3";
     case 0x01a6:
       return "sh4";
   }

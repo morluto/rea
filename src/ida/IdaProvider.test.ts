@@ -245,30 +245,28 @@ describe("IDA provider target support", () => {
     expect(support.reason).toContain("hexagon");
     expect(support.reason).toContain("Ghidra");
   });
-  it.each(["sh3", "sh4"] as const)(
-    "declines PE %s and points at a Ghidra profile",
-    (architecture) => {
-      const config = parseConfig({});
-      if (!config.ok) throw new Error("expected valid configuration");
-      const provider = new IdaProvider(config.value, {});
-      expect(
-        provider.inspectTargetSupport({
-          path: "/tmp/wince.exe",
-          sha256: "a".repeat(64),
-          kind: "executable",
-          format: "pe",
-          architecture,
-          availableArchitectures: [architecture],
-          executableRole: "application",
-          managed: false,
-        }),
-      ).toMatchObject({
-        status: "unsupported",
-        code: "architecture_unsupported",
-        reason: `REA's IDA adapter has no verified ${architecture} lane. Select a supported Ghidra profile instead.`,
-      });
-    },
-  );
+  it("declines PE sh4 and points at a Ghidra profile", () => {
+    const config = parseConfig({});
+    if (!config.ok) throw new Error("expected valid configuration");
+    const provider = new IdaProvider(config.value, {});
+    expect(
+      provider.inspectTargetSupport({
+        path: "/tmp/wince.exe",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "pe",
+        architecture: "sh4",
+        availableArchitectures: ["sh4"],
+        executableRole: "application",
+        managed: false,
+      }),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "architecture_unsupported",
+      reason:
+        "REA's IDA adapter has no verified sh4 lane. Select a supported Ghidra profile instead.",
+    });
+  });
   it("admits only the families IDA admits today, so new families stay refused", () => {
     const config = parseConfig({});
     if (!config.ok) throw new Error("expected valid configuration");

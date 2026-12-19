@@ -116,7 +116,6 @@ const GHIDRA_ARCHITECTURES = {
   hexagon: true,
   xtensa: true,
   "8051": true,
-  sh3: true,
   sh4: true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 

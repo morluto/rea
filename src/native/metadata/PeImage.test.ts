@@ -243,13 +243,10 @@ it("reads DllCharacteristics from the optional header", () => {
   });
 });
 
-it.each([
-  [0x01a2, "sh3"],
-  [0x01a6, "sh4"],
-] as const)("reports SuperH PE machine %s as %s", (machine, architecture) => {
-  expect(readPeImage(pe(machine))).toMatchObject({
-    pe_machine: machine,
-    architecture,
+it("reports SH4 PE machine 0x01a6 as sh4", () => {
+  expect(readPeImage(pe(0x01a6))).toMatchObject({
+    pe_machine: 0x01a6,
+    architecture: "sh4",
     bits: 32,
   });
 });

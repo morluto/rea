@@ -36,7 +36,6 @@ export const BINARY_ARCHITECTURES = [
   "hexagon",
   "xtensa",
   "8051",
-  "sh3",
   "sh4",
 ] as const;
 export type BinaryArchitecture = (typeof BINARY_ARCHITECTURES)[number];
@@ -99,7 +98,6 @@ export const ELF_METADATA_ARCHITECTURES = [
 ] as const satisfies readonly BinaryArchitecture[];
 
 export const PE_ONLY_ARCHITECTURES = [
-  "sh3",
   "sh4",
 ] as const satisfies readonly BinaryArchitecture[];
 export type PeOnlyArchitecture = (typeof PE_ONLY_ARCHITECTURES)[number];
