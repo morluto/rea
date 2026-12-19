@@ -264,7 +264,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     const {
       header_length,
       tensors_complete,
-      unindexed_trailing_bytes,
+      unindexed_bytes,
       ...parsedWithHashes
     } =
       container === "pickle" || container === "zip"
@@ -277,7 +277,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
               signal,
               retainProgress,
             )),
-            unindexed_trailing_bytes: 0,
+            unindexed_bytes: 0,
           }
         : {
             ...(await this.#readHeader(
@@ -391,7 +391,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             : ("partial" as const),
         tensor_ranges:
           tensors_complete &&
-          unindexed_trailing_bytes === 0 &&
+          unindexed_bytes === 0 &&
           parsed.tensors.every((row) => row.byte_length !== null)
             ? ("complete" as const)
             : ("partial" as const),
@@ -538,7 +538,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           })
         : {
             ...(await readSafetensorsHeader(reader, first)),
-            unindexed_trailing_bytes: 0,
+            unindexed_bytes: 0,
           };
     partial.version = parsed.version;
     partial.byte_order = parsed.byte_order;

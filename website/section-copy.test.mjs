@@ -132,3 +132,66 @@ await test("copy one guide section and recover from a denied clipboard write", a
     },
   );
 });
+
+await test("a stale code copy cannot replace another button's announcement or selection", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const origin = "https://rea.tools/";
+  const page = await browser.newPage();
+  await page.route(origin, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html>
+        <button data-copy="first">First</button><code id="first">one</code>
+        <button data-copy="second">Second</button><code id="second">two</code>
+        <p id="copy-status" role="status"></p>
+        <script src="main.js"></script>`,
+    }),
+  );
+  for (const file of ["main.js", "i18n.js"]) {
+    await page.route(new URL(file, origin).href, (route) =>
+      route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      }),
+    );
+  }
+  await page.goto(origin);
+  await page.evaluate(async (moduleUrl) => {
+    await import(moduleUrl);
+    const first = Promise.withResolvers();
+    window.finishFirst = () => first.reject(new Error("Denied"));
+    navigator.clipboard.writeText = (text) =>
+      text === "one" ? first.promise : Promise.resolve();
+  }, new URL("i18n.js", origin).href);
+  const first = page.locator('[data-copy="first"]');
+  const second = page.locator('[data-copy="second"]');
+  await first.press("Enter");
+  await second.press("Enter");
+  await page.evaluate(() => window.finishFirst());
+  assert.equal(
+    await page.getByRole("status").textContent(),
+    "Code copied to clipboard.",
+  );
+  assert.equal(await page.evaluate(() => getSelection().toString()), "");
+  assert.equal(await first.textContent(), "First");
+  assert.equal(await second.textContent(), "Copied");
+
+  await page.evaluate(() => {
+    const first = Promise.withResolvers();
+    window.finishFirst = first.resolve;
+    navigator.clipboard.writeText = (text) =>
+      text === "one" ? first.promise : Promise.reject(new Error("Denied"));
+  });
+  await first.press("Enter");
+  await second.press("Enter");
+  await page.evaluate(() => window.finishFirst());
+  assert.equal(
+    await page.getByRole("status").textContent(),
+    "Code selected. Use your keyboard to copy it.",
+  );
+  assert.equal(await page.evaluate(() => getSelection().toString()), "two");
+  assert.equal(await first.textContent(), "First");
+  assert.equal(await second.textContent(), "Selected");
+});

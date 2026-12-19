@@ -270,14 +270,6 @@ async function compareCandidate({
   const main = await candidate.getEvidence(job.name);
   if (!main?.evidence) return null;
   const { job: mainJob, evidence: mainEvidence } = main;
-  const ancestry = await api.getAncestry(repository, mainRun.head_sha, baseSha);
-  const executionSourcesVerified =
-    (await api.verifyExecutionSource(repository, run, evidence.context)) &&
-    (await api.verifyExecutionSource(
-      repository,
-      mainRun,
-      mainEvidence.context,
-    ));
   return classifyFailureWithBlobLookup(
     {
       repository,
@@ -290,8 +282,25 @@ async function compareCandidate({
       mainJob,
       mainDiagnostics: mainEvidence.diagnostics,
       mainContext: mainEvidence.context,
-      executionSourcesVerified,
-      ancestry,
+      async verifySource() {
+        const ancestry = await api.getAncestry(
+          repository,
+          mainRun.head_sha,
+          baseSha,
+        );
+        const executionSourcesVerified =
+          (await api.verifyExecutionSource(
+            repository,
+            run,
+            evidence.context,
+          )) &&
+          (await api.verifyExecutionSource(
+            repository,
+            mainRun,
+            mainEvidence.context,
+          ));
+        return { executionSourcesVerified, ancestry };
+      },
     },
     () => api.getBlobIdentity(repository, mainRun.head_sha, baseSha, paths),
   );

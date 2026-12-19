@@ -26,6 +26,7 @@ from website_references import (
     reference_attributes,
     refresh_references,
     split_reference,
+    url_path_requires_directory,
     srcset_attribute,
     srcset_references,
     svg_css_references,
@@ -33,6 +34,7 @@ from website_references import (
 )
 
 LEGACY_ORIGIN = "morluto.github.io"
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
     "raw.githubusercontent.com": "/morluto/rea/",
     "github.com": "/morluto/rea/raw/",
@@ -104,9 +106,7 @@ def checked_reference(reference, label, errors, *, obsolete_hint=""):
     if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
         errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
         return None
-    final_segment = unquote(url.path.rsplit("/", 1)[-1])
-    requires_directory = bool(url.path) and final_segment in ("", ".", "..")
-    return reference, url, requires_directory
+    return reference, url, url_path_requires_directory(url.path)
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
@@ -169,6 +169,8 @@ def check_repository_links(root):
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
             raw_prefix = RAW_REPOSITORY_ROUTES.get(url.hostname)
+            if raw_prefix is not None:
+                url = url._replace(path=re.sub(r"^/(?ai:morluto/rea)/", "/morluto/rea/", url.path))
             if raw_prefix is not None and url.path.startswith(raw_prefix):
                 match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
                 if match:
@@ -176,7 +178,7 @@ def check_repository_links(root):
                     target = resolve_target(root / file_path, label, reference)
                     if target is None:
                         continue
-                    if not file_path or requires_directory or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
+                    if not file_path or requires_directory or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
             repository_kind = None
@@ -202,7 +204,7 @@ def check_repository_links(root):
                 continue
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif repository_kind == "blob" and (requires_directory or repository_path.endswith("/") or not target.is_file()):
+            elif repository_kind == "blob" and (requires_directory or not target.is_file()):
                 errors.append(f"{label}: missing repository file: {reference}")
             elif (repository_kind == "tree" or requires_directory) and not target.is_dir():
                 errors.append(f"{label}: missing repository directory: {reference}")
@@ -236,6 +238,8 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
+        self.popover_targets = []
+        self.popover_ids = set()
         self.form_ids = set()
         self.datalist_ids = set()
         self.non_labelable_ids = set()
@@ -254,8 +258,9 @@ class HtmlReferences(PageMetadata):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
+        input_type = (attributes.get("type") or "").lower()
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
-            tag == "input" and (attributes.get("type") or "").lower() == "image"
+            tag == "input" and input_type == "image"
         )
         candidate_attribute = srcset_attribute(tag, attributes)
         for attribute, applies in (
@@ -277,7 +282,7 @@ class HtmlReferences(PageMetadata):
             elif namespace != "html" or (
                 "-" not in tag
                 and tag not in ("button", "meter", "output", "progress", "select", "textarea")
-                and (tag != "input" or (attributes.get("type") or "").lower() == "hidden")
+                and (tag != "input" or input_type == "hidden")
             ):
                 self.non_labelable_ids.add(identifier)
             self.ids.add(identifier)
@@ -294,6 +299,12 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and "popover" in attributes:
+                self.popover_ids.add(identifier)
+            if "popovertarget" in attributes and (
+                tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
+            ):
+                self.popover_targets.append(attributes["popovertarget"] or "")
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -302,6 +313,9 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append((f"{tag}[form]", attributes["form"]))
             if tag == "label" and attributes.get("for"):
                 self.form_targets.append(("label[for]", attributes["for"]))
+            if tag == "output" and attributes.get("for"):
+                for target in HTML_IDREF_TOKENS.findall(attributes["for"]):
+                    self.form_targets.append(("output[for]", target))
             if tag == "input" and attributes.get("list"):
                 self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
@@ -313,7 +327,7 @@ class HtmlReferences(PageMetadata):
             "aria-details", "aria-errormessage", "aria-flowto",
         ):
             if value := attributes.get(attribute):
-                for target in re.findall(r"[^ \t\n\r\f]+", value):
+                for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
 
     def handle_data(self, data):
@@ -635,6 +649,13 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        for target in page.popover_targets:
+            if not target:
+                errors.append(f"{label}: empty popovertarget")
+            elif target not in page.ids:
+                errors.append(f"{label}: missing popovertarget target: {target}")
+            elif target not in page.popover_ids:
+                errors.append(f"{label}: popovertarget requires a popover element: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")
