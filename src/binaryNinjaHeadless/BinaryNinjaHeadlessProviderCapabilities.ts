@@ -57,8 +57,10 @@ const SEARCH_LIMITATION = `Search checks primary, short, full and raw names. ${S
 
 export const binaryNinjaHeadlessLimitationsFor = (
   operation: string,
+  scope: "observation" | "result" = "observation",
 ): readonly string[] => {
-  const common = BINARY_NINJA_HEADLESS_LIMITATIONS;
+  const common =
+    scope === "observation" ? BINARY_NINJA_HEADLESS_LIMITATIONS : [];
   switch (operation) {
     case "search_procedures":
       return [...common, SEARCH_LIMITATION];

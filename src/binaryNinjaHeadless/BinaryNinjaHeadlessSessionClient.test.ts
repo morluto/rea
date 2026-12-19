@@ -29,6 +29,7 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProcess.js";
 import type { BinaryNinjaHeadlessLauncher } from "./BinaryNinjaHeadlessBridgeProcess.js";
 import type { AvailableBinaryNinjaHeadlessInstallation } from "./BinaryNinjaHeadlessInstallation.js";
+import { BINARY_NINJA_HEADLESS_LIMITATIONS } from "./BinaryNinjaHeadlessProviderCapabilities.js";
 import {
   BINARY_NINJA_BRIDGE_ENVIRONMENT,
   BinaryNinjaHeadlessSessionClient,
@@ -381,6 +382,7 @@ describe("Binary Ninja headless function observations", () => {
         }),
       );
       expect(window.result).toMatchObject({
+        limitations: [expect.stringContaining("disassembly")],
         procedure: {
           address: "0x140001000",
           body: { available: true, non_contiguous: true, total_bytes: 80 },
@@ -422,9 +424,16 @@ describe("Binary Ninja headless function observations", () => {
       );
       const parsed = functionDossierSchema.parse(dossier.result);
       expect(parsed.procedure.signature).toBe("int32_t main()");
-      expect(parsed.limitations).toEqual(
-        expect.arrayContaining([...dossier.limitations]),
+      expect(parsed.limitations).toContainEqual(
+        expect.stringContaining("Pseudo C"),
       );
+      for (const shared of BINARY_NINJA_HEADLESS_LIMITATIONS) {
+        expect(dossier.limitations).toContain(shared);
+        expect(parsed.limitations).not.toContain(shared);
+      }
+      for (const limitation of dossier.limitations)
+        if (!BINARY_NINJA_HEADLESS_LIMITATIONS.includes(limitation))
+          expect(parsed.limitations).toContain(limitation);
       expect(parsed.procedure.locals).toEqual([
         {
           description: "int32_t var_18",
@@ -479,6 +488,10 @@ describe("Binary Ninja headless function observations", () => {
         status: "unknown",
         limited_directions: ["callers", "callees"],
       });
+      if (dossier.relationshipCoverage?.status === "unknown")
+        expect(parsed.limitations).toContain(
+          dossier.relationshipCoverage.reason,
+        );
     } finally {
       expect(await client.close()).toMatchObject({ ok: true });
     }

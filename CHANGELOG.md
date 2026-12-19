@@ -12,6 +12,8 @@
 
 - Reduce hashing overhead for small structured Evidence values while preserving existing digests.
 
+- Keep Binary Ninja headless session caveats on the Evidence record without repeating them inside function dossiers and instruction windows.
+
 - Inspect and extract Linux ROMFS images offline, preserving file identity and recognizing valid images whose data resembles a tar header. [#15138](https://github.com/morluto/rea/pull/15138). Thanks @mvanhorn. Accept verified zero-filled image alignment padding while retaining other coverage failures. Retain malformed hardlink offsets with unknown coverage and keep unrelated entries.
 
 - Reduce repeated property-key encoding overhead when computing canonical Evidence digests.

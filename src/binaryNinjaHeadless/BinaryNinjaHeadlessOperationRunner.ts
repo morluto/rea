@@ -433,7 +433,7 @@ export class BinaryNinjaHeadlessOperationRunner {
               ? result.assembly.map(formatInstruction).join("\n")
               : projectInstructionWindow(
                   result,
-                  binaryNinjaHeadlessLimitationsFor(operation),
+                  binaryNinjaHeadlessLimitationsFor(operation, "result"),
                 ),
         };
       }
@@ -466,7 +466,10 @@ export class BinaryNinjaHeadlessOperationRunner {
           functionDossierFacets,
           bridgeFunctionResultSchema,
         );
-        const limitations = binaryNinjaHeadlessLimitationsFor(operation);
+        const limitations = binaryNinjaHeadlessLimitationsFor(
+          operation,
+          "result",
+        );
         const coverage = combineFunctionRelationshipCoverage(
           callerCoverage(),
           calleeCoverage(result),
