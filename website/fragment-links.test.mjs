@@ -125,15 +125,24 @@ await test("literal fragment targets take precedence over decoded targets", asyn
 });
 
 await test("modified home navigation clicks keep the menu and focus in place", async (t) => {
-  const browser = await chromium.launch({ executablePath: process.env.REA_BROWSER_EXECUTABLE });
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: "reduce" });
   await page.route("https://rea.tools/", (route) =>
-    route.fulfill({ contentType: "text/html", body: `<details data-home-nav open>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<details data-home-nav open>
       <summary><span data-home-nav-current>Entry</span></summary><a href="#entry">Entry</a></details>
-      <section id="entry"><h2>Entry</h2></section><script type="module" src="/assets/home.js"></script>` }));
+      <section id="entry"><h2>Entry</h2></section><script type="module" src="/assets/home.js"></script>`,
+    }),
+  );
   await page.route("https://rea.tools/assets/home.js", (route) =>
-    route.fulfill({ path: fileURLToPath(new URL("public/assets/home.js", import.meta.url)) }));
+    route.fulfill({
+      path: fileURLToPath(new URL("public/assets/home.js", import.meta.url)),
+    }),
+  );
   await page.goto("https://rea.tools/");
   const outcomes = await page.evaluate(async () => {
     const menu = document.querySelector("[data-home-nav]");
@@ -141,23 +150,51 @@ await test("modified home navigation clicks keep the menu and focus in place", a
     const link = menu.querySelector('a[href="#entry"]');
     const summary = menu.querySelector("summary");
     const results = [];
-    const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
+    const settle = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+    const clicks = [
+      ["metaKey", { metaKey: true }],
+      ["ctrlKey", { ctrlKey: true }],
+      ["shiftKey", { shiftKey: true }],
+      ["altKey", { altKey: true }],
+      ["canceled", {}],
+      ["middle", { button: 1 }],
+      ["secondary", { button: 2 }],
+      ["plain", {}],
+    ];
+    for (const [kind, options] of clicks) {
       menu.open = true;
       summary.focus();
-      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true }));
+      if (kind === "canceled") {
+        link.addEventListener("click", (event) => event.preventDefault(), {
+          capture: true,
+          once: true,
+        });
+      }
+      link.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          ...options,
+        }),
+      );
       await settle();
-      results.push({ modifier, open: menu.open, headingFocused: document.activeElement === heading });
+      results.push({
+        kind,
+        open: menu.open,
+        headingFocused: document.activeElement === heading,
+      });
     }
-    menu.open = true;
-    summary.focus();
-    link.click();
-    await settle();
-    results.push({ modifier: "plain", open: menu.open, headingFocused: document.activeElement === heading });
     return results;
   });
   for (const outcome of outcomes) {
-    assert.equal(outcome.open, outcome.modifier !== "plain", outcome.modifier);
-    assert.equal(outcome.headingFocused, outcome.modifier === "plain", outcome.modifier);
+    assert.equal(outcome.open, outcome.kind !== "plain", outcome.kind);
+    assert.equal(
+      outcome.headingFocused,
+      outcome.kind === "plain",
+      outcome.kind,
+    );
   }
 });
