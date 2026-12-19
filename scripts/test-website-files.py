@@ -23,6 +23,27 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_explicit_labels_require_labelable_html_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<label for="panel">Panel</label><div id="panel"></div>'
+                '<label for="secret">Secret</label><input type="HIDDEN" id="secret">'
+                '<label for="drawing">Drawing</label><svg id="drawing"></svg>'
+                '<label for="query">Query</label><input id="query">'
+                '<label for="total">Total</label><output id="total"></output>'
+                '<label for="custom">Custom</label><custom-input id="custom"></custom-input>'
+                '<label for="first-invalid">First invalid</label><div id="first-invalid"></div><input id="first-invalid">'
+                '<label for="first-valid">First valid</label><input id="first-valid"><div id="first-valid"></div>'
+                '<template><label for="panel">Inert</label></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            f"index.html: form association label[for] requires a labelable element: {target}"
+            for target in ("panel", "secret", "drawing", "first-invalid")
+        ])
+
     def test_accessible_names_and_descriptions_require_live_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -37,6 +58,25 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-labelledby target: missing",
             "index.html: missing aria-describedby target: inert",
             "index.html: missing aria-describedby target: named",
+        ])
+
+    def test_remaining_aria_reference_attributes_require_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<input aria-invalid="true" aria-errormessage="error&#9;missing-error">'
+                '<button aria-details="missing-details&#10;details">Details</button>'
+                '<span id="error">Required</span><span id="details">More</span>'
+                '<span id="route&nbsp;hint">Route hint</span>'
+                '<nav aria-flowto="missing-next details&#13;route&nbsp;hint"></nav>'
+                '<template><a aria-details="inert-details">Inert</a></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "aria-" in error], [
+            "index.html: missing aria-errormessage target: missing-error",
+            "index.html: missing aria-details target: missing-details",
+            "index.html: missing aria-flowto target: missing-next",
         ])
 
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
@@ -628,6 +668,22 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 7)
+
+    def test_standalone_svg_requires_an_svg_document_element(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "error.svg").write_text("<html><body>Not found</body></html>")
+            (site / "plain.svg").write_text("<svg/>")
+            (site / "group.svg").write_text('<g xmlns="http://www.w3.org/2000/svg"/>')
+            (site / "valid.svg").write_text(
+                '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:image href="missing.png"/></s:svg>')
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if ".svg:" in error], [
+            "error.svg: expected an svg root in the SVG namespace",
+            "group.svg: expected an svg root in the SVG namespace",
+            "plain.svg: expected an svg root in the SVG namespace",
+            "valid.svg: missing local target: missing.png",
+        ])
 
     def test_svg_use_requires_a_local_symbol_target(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -74,10 +74,16 @@ function initializeHomeNavigation() {
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
-    .map((link) => ({
-      link,
-      target: document.getElementById(link.getAttribute("href").slice(1)),
-    }))
+    .map((link) => {
+      const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
+      let target = document.getElementById(fragment);
+      if (target === null) {
+        try {
+          target = document.getElementById(decodeURIComponent(fragment));
+        } catch {}
+      }
+      return { link, target };
+    })
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
@@ -145,7 +151,8 @@ function initializeHomeNavigation() {
       if (!isPlainClick(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
-      heading.setAttribute("tabindex", "-1");
+      if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
+        heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
         heading.focus({ preventScroll: true }),
       );

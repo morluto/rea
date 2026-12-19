@@ -228,6 +228,19 @@ it.each(["ci.yml", "release.yml"])(
   },
 );
 
+it("keeps carriage returns in job names inside one summary row", async () => {
+  const name = "Build\r# section\r\nTest\nA|B";
+  const fixture = await completedJobFixture(name, { conclusion: "success" });
+  await runReporter(fixture);
+  expect(await readFile(fixture.summary, "utf8")).toContain(
+    "| Build # section Test A\\|B | completed |",
+  );
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0].name).toBe(name);
+});
+
 it("excludes skipped artifact steps even when GitHub supplies timestamps", async () => {
   const at = "2026-10-13T00:00:10Z";
   const fixture = await completedJobFixture("Portable tests", {

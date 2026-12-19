@@ -25,9 +25,9 @@ _FRONT_MATTER = re.compile(
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
 
 
-def _css_component_urls(tokens, *, image_set=False):
+def _css_component_urls(tokens, *, string_urls=False):
     for token in tokens:
-        if (token.type == "url" or (image_set and token.type == "string")) and token.value:
+        if (token.type == "url" or (string_urls and token.type == "string")) and token.value:
             yield token.value
         elif token.type == "function":
             if token.lower_name == "url":
@@ -36,7 +36,7 @@ def _css_component_urls(tokens, *, image_set=False):
                     yield arguments[0].value
             else:
                 yield from _css_component_urls(
-                    token.arguments, image_set=token.lower_name in ("image-set", "-webkit-image-set")
+                    token.arguments, string_urls=token.lower_name in ("image-set", "-webkit-image-set", "image")
                 )
         elif token.type in ("{} block", "[] block", "() block"):
             yield from _css_component_urls(token.content)

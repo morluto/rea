@@ -385,7 +385,7 @@ function display(value) {
 }
 
 function escapeCell(value) {
-  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
+  return value.replaceAll("|", "\\|").replace(/\r?\n|\r/gu, " ");
 }
 
 if (

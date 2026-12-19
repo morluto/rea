@@ -228,6 +228,13 @@ export async function collectJobTimingsBatch({
     ...runs.values(),
   ]);
   selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
+  const scheduledIndex = selected.findIndex(
+    ({ run }) => run.workflow === CI.name && run.event === "schedule",
+  );
+  if (scheduledIndex >= MAX_CONCURRENT_RUNS) {
+    const [scheduled] = selected.splice(scheduledIndex, 1);
+    selected.splice(MAX_CONCURRENT_RUNS - 1, 0, scheduled);
+  }
   manifest.coverage.selectedRuns = selected.length;
   const collectRun = async (run) => {
     const runRecord = {

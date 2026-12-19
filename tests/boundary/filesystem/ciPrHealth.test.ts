@@ -717,6 +717,21 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      for (const reset of [[], ["X-RateLimit-Reset: invalid"], ["X-RateLimit-Reset: 99"]]) {
+        now = start;
+        const exhausted = createGhReportingClient({ now: () => now });
+        gh.requests.length = 0;
+        gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", ...reset, "", "[42]"].join("\\r\\n");
+        assert.deepEqual(await exhausted.apiRequest("GET", endpoint, budget), [42]);
+        gh.success = null;
+        now += 59999;
+        await assert.rejects(exhausted.apiRequest("GET", endpoint, budget), /github_api_rate_limited/);
+        assert.equal(gh.requests.length, 1);
+        assert.deepEqual(await exhausted.apiHeadLookup("owner/rea", ["topic"], budget), { data: {} });
+        now += 1;
+        assert.deepEqual(await exhausted.apiRequest("GET", endpoint, budget), { ok: true });
+      }
+      now = start;
       const quota = createGhReportingClient({ now: () => now });
       const last = quota.apiRequest;
       gh.requests.length = 0;

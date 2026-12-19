@@ -478,3 +478,22 @@ it.each([
     expect(input.artifacts).toEqual([100, matchedRun]);
   },
 );
+
+it("skips main evidence requests when a PR artifact has no diagnostics", async () => {
+  const input = fixture([20, 21, 22, 23, 24], 1);
+  const load = input.api.getStaticEvidence;
+  input.api.getStaticEvidence = async (...args) => {
+    await load(...args);
+    return evidence(args[1], []);
+  };
+  const result = await report(input);
+  expect(result.failures).toMatchObject([
+    {
+      classification: "unknown",
+      reason: "structured_diagnostics_missing_or_invalid",
+    },
+  ]);
+  expect(input.jobs).toEqual([100]);
+  expect(input.artifacts).toEqual([100]);
+  expect(input.paths).toEqual([]);
+});

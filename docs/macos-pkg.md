@@ -54,6 +54,18 @@ and reported as `stapled_ticket` (ticket file offset and length, or `null`
 when there is none); the ticket is not verified. Evidence written before
 tickets were recognized omits `stapled_ticket`.
 
+Check whether inspection reached inventory. For example, if `installer.pkg`
+contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
+`target_unavailable` before opening the package. With all four bytes of
+`xar!`, the same command returns an inventory whose root
+`format_metadata.refusals` includes `truncated-header`. The XAR header
+requires at least 28 bytes.
+
+The inventory reader itself also recognizes a `.pkg` file containing only
+`x`, `xa`, or `xar`. It preserves those bytes in `format_metadata.xar.magic`
+and records `truncated-header` on the root. A longer file beginning with
+`xar` followed by a byte other than `!` does not match.
+
 Malformed or truncated input keeps what was safely read: a short header, a TOC
 that extends past EOF, a zlib inflate failure, an out-of-bounds heap range, a
 declared extracted-size that disagrees with the decoded member, or garbage
