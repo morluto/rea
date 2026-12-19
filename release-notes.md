@@ -992,6 +992,7 @@
 * **website:** localize video poster paths and verify their assets ([#21025](https://github.com/morluto/rea/issues/21025)) ([d3695fe](https://github.com/morluto/rea/commit/d3695feeb1cf914160ee167c2c63d25492029fcd))
 * **website:** locate the language picker by class token and reject ambiguous templates ([#21007](https://github.com/morluto/rea/issues/21007)) ([345116e](https://github.com/morluto/rea/commit/345116e09a5a29d28f9de185169e5d00b3565743))
 * **website:** match lowercase tool acronyms in Turkish guide search ([#20228](https://github.com/morluto/rea/issues/20228)) ([8686596](https://github.com/morluto/rea/commit/86865960f50ea078b79d024e2654c0c196935c81))
+* **website:** match reciprocal hreflang tags case-insensitively ([#21494](https://github.com/morluto/rea/issues/21494)) ([8cb35d7](https://github.com/morluto/rea/commit/8cb35d75d3d189a94f144902970e358e408589f0))
 * **website:** negotiate Markdown for case-varied HTML media types ([#21023](https://github.com/morluto/rea/issues/21023)) ([1230959](https://github.com/morluto/rea/commit/123095945d983e1ba3b0eb962e5ddf4a6c77c8f7))
 * **website:** pause showcase rotation while the page is hidden ([#21337](https://github.com/morluto/rea/issues/21337)) ([bc5830f](https://github.com/morluto/rea/commit/bc5830ff3a8f8f6bc2f491ed6098d27317af460f))
 * **website:** pause the hero video while the page is hidden ([#21067](https://github.com/morluto/rea/issues/21067)) ([f39db4d](https://github.com/morluto/rea/commit/f39db4d8e76972b51749af2591e8ffa2fba3754b))
