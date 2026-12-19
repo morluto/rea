@@ -31,8 +31,13 @@ The production REA server must expose the selected families. Two probes must
 receive the literal selector with both the short and structured `env_vars`
 spellings, and a third must start with the selector absent. Use
 `REA_VERIFY_CODEX_COMMAND` to select a specific executable, including a desktop
-build's bundled CLI. On a registration failure, the verifier prints the path to
-a JSON report with the status response and the last 64 KiB of client stderr.
+build's bundled CLI. If the app-server handshake or catalog checks fail,
+the verifier prints the path to a JSON report. Set
+`REA_VERIFY_CODEX_FAILURE_PATH` to a file in an existing writable directory
+to collect it at a known location. Read `error` and `stderr.text` (the last
+64 KiB of client stderr) when `statusResponse` is `null`: the verifier never
+received a reply to `mcpServerStatus/list`. Earlier failures such as a failed
+client version check or REA setup occur before this reporting step.
 The desktop Work window has its own registration path.
 
 Run `npm run verify:claude-client -- scoped-chat`,
@@ -45,14 +50,21 @@ Claude Code can advertise deferred names in its system reminder. OpenCode V2
 can expose the namespace through its paginated Code Mode search. The receipt
 reports how many schemas the client actually sent inline.
 
-The **Native MCP registration** workflow runs pinned client versions on changes
-to the covered paths and on manual dispatch. Its weekly Linux jobs check the
-current npm releases. Linux pull-request jobs use ARM64 runners. Scheduled and
-manual runs use Linux x64 runners. Linux client jobs run in containers with tracked source
-and no injected GitHub credentials or runner mounts. The OpenCode Windows job
-runs on a hosted Windows runner. It builds and installs the tested revision in
-temporary directories, then saves the call receipt and package provenance. The
-Codex job uploads its registration failure report when available.
+The **Native MCP registration** workflow checks scoped catalogs with pinned
+clients on pull requests touching covered paths and on manual dispatch. Weekly
+catalog checks use the current npm releases. These jobs use Linux ARM64 for
+pull requests and Linux x64 for scheduled and manual runs. They run in containers
+with tracked source and no injected GitHub credentials or runner mounts.
+The Codex job uploads its registration failure report when available.
+
+The OpenCode Windows call uses a pinned client even on weekly runs. A separate
+Linux ARM64 job cross-compiles the Windows runtime controls. On a pull request,
+both jobs check out the PR head. The Windows runner verifies the controls,
+packs REA and installs the tarball in a temporary directory. To check which
+build completed the call, download `opencode-windows-call-proof`. Read the
+last line of `call.jsonl` for the receipt and `provenance.json` for the source
+commit, tarball SHA-256 and client version. The workflow writes provenance
+only after the receipt checks pass, so a failed run can have a call log alone.
 
 ### Check a desktop release
 

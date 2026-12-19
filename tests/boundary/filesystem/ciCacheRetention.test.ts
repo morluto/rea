@@ -414,6 +414,27 @@ describe("retention orchestration", () => {
     expect(listed).toEqual(page);
   });
 
+  it("refuses an oversized cache page without deleting beyond the page cap", async () => {
+    const page = Array.from({ length: 1_001 }, (_, index) =>
+      cache(index + 1, `${prefix}${index + 1}`, "2026-10-20T01:00:00Z"),
+    );
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository,
+        families: [{ prefix }],
+        request: async () => ({
+          total_count: page.length,
+          actions_caches: page,
+        }),
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow(/page exceeds the requested page size/u);
+    expect(deleted).toEqual([]);
+  });
+
   it("deletes nothing when a later list is incomplete", async () => {
     const deleted: number[] = [];
     const requests: string[] = [];

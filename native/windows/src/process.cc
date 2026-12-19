@@ -208,9 +208,6 @@ static napi_value readOutput(napi_env env, Handle& read, bool& ended) {
   constexpr size_t kMaximumReadPerPoll = 1024 * 1024;
   std::array<unsigned char, 65536> chunk;
   std::vector<unsigned char> bytes;
-  // A close-blocked pipe is EOF. Its number may have been reused, so this
-  // poll must not pass it to PeekNamedPipe or ReadFile. process_close still
-  // owns that value.
   if (!read.valid() || read.closeBlocked()) ended = true;
   else {
     while (bytes.size() < kMaximumReadPerPoll) {

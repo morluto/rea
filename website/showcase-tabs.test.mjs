@@ -3,39 +3,72 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
+const origin = "https://rea.tools";
+
+async function openShowcase(browser, route = "/") {
+  const page = await browser.newPage({
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 900 },
+  });
+  const files = new Map([
+    [route, route.slice(1) + "index.html"],
+    ["/assets/home.js", "assets/home.js"],
+    ["/assets/i18n.js", "assets/i18n.js"],
+    ["/assets/styles.css", "assets/styles.css"],
+  ]);
+  await page.route("**/*", (request) => {
+    const url = new URL(request.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? request.fulfill({
+          path: fileURLToPath(new URL("_site/" + file, import.meta.url)),
+        })
+      : request.abort();
+  });
+  await page.goto(origin + route);
+  return page;
+}
+
+async function setMotion(page, reducedMotion) {
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    delete root.dataset.testReducedMotion;
+    matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
+      "change",
+      ({ matches }) => {
+        root.dataset.testReducedMotion = String(matches);
+      },
+      { once: true },
+    );
+  });
+  await page.emulateMedia({ reducedMotion });
+  await page.waitForFunction(
+    (expected) =>
+      document.documentElement.dataset.testReducedMotion === expected,
+    String(reducedMotion === "reduce"),
+  );
+}
+
+const progressAnimations = (page) =>
+  page
+    .locator(".showcase-progress")
+    .evaluate((element) =>
+      element.getAnimations().map((animation) => animation.playState),
+    );
+
 await test("showcase arrow keys move visually left and right in each edition", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const origin = "https://rea.tools";
   for (const [route, right, left] of [
     ["/", "aegis", "hero"],
     ["/ar/", "hero", "aegis"],
     ["/fa/", "hero", "aegis"],
   ]) {
     await t.test(route, async (t) => {
-      const page = await browser.newPage({
-        reducedMotion: "reduce",
-        viewport: { width: 1440, height: 900 },
-      });
+      const page = await openShowcase(browser, route);
       t.after(() => page.close());
-      const files = new Map([
-        [route, route.slice(1) + "index.html"],
-        ["/assets/home.js", "assets/home.js"],
-        ["/assets/i18n.js", "assets/i18n.js"],
-        ["/assets/styles.css", "assets/styles.css"],
-      ]);
-      await page.route("**/*", (request) => {
-        const url = new URL(request.request().url());
-        const file = url.origin === origin && files.get(url.pathname);
-        return file
-          ? request.fulfill({
-              path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
-            })
-          : request.abort();
-      });
-      await page.goto(origin + route);
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
@@ -58,6 +91,215 @@ await test("showcase arrow keys move visually left and right in each edition", a
         );
         await start.click();
       }
+    });
+  }
+});
+
+await test("showcase follows reduced motion changes after loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  assert.deepEqual(await progressAnimations(page), []);
+  await setMotion(page, "no-preference");
+  assert.deepEqual(await progressAnimations(page), ["running"]);
+  const initial = await page
+    .locator('[role="tab"][aria-selected="true"]')
+    .getAttribute("id");
+  const next = await page.locator('[role="tab"]').nth(1).getAttribute("id");
+  await page
+    .locator(".showcase-progress")
+    .evaluate((element) => element.getAnimations()[0].finish());
+  await page.waitForFunction(
+    (id) =>
+      document.getElementById(id).getAttribute("aria-selected") === "true",
+    next,
+  );
+  assert.notEqual(next, initial);
+  await setMotion(page, "reduce");
+  assert.deepEqual(await progressAnimations(page), []);
+
+  await t.test("focus keeps rotation stopped", async (t) => {
+    const focused = await openShowcase(browser);
+    t.after(() => focused.close());
+    const tab = focused.locator("#showcase-tab-hero");
+    await tab.focus();
+    await setMotion(focused, "no-preference");
+    assert.deepEqual(await progressAnimations(focused), []);
+    await tab.blur();
+    await setMotion(focused, "reduce");
+    await setMotion(focused, "no-preference");
+    assert.deepEqual(await progressAnimations(focused), []);
+  });
+
+  await t.test("hover pauses rotation until the pointer leaves", async (t) => {
+    const hovered = await openShowcase(browser);
+    t.after(() => hovered.close());
+    await hovered.locator('[role="tablist"]').hover();
+    await setMotion(hovered, "no-preference");
+    assert.deepEqual(await progressAnimations(hovered), ["paused"]);
+    await hovered.mouse.move(0, 0);
+    assert.deepEqual(await progressAnimations(hovered), ["running"]);
+  });
+});
+
+await test("hero video follows reduced motion changes after loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  const video = page.locator(".home-art video");
+  assert.equal(
+    await video.evaluate((el) => getComputedStyle(el).display),
+    "none",
+  );
+  await page.evaluate(() => {
+    window.heroCalls = [];
+    const video = document.querySelector(".home-art video");
+    let paused = true;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    video.play = () => {
+      paused = false;
+      window.heroCalls.push("play");
+      return Promise.resolve();
+    };
+    video.pause = () => {
+      paused = true;
+      window.heroCalls.push("pause");
+    };
+  });
+  await setMotion(page, "no-preference");
+  assert.equal(
+    await video.evaluate((el) => getComputedStyle(el).display),
+    "block",
+  );
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), ["play"]);
+  await setMotion(page, "reduce");
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), [
+    "play",
+    "pause",
+  ]);
+});
+
+await test("showcase progress grows from the reading edge in right-to-left editions", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  for (const [route, direction] of [
+    ["/", "ltr"],
+    ["/ar/", "rtl"],
+    ["/fa/", "rtl"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      const progress = await page
+        .locator(".showcase-progress")
+        .evaluate((element) => {
+          const [originX] =
+            getComputedStyle(element).transformOrigin.split(" ");
+          return {
+            direction: document.documentElement.dir || "ltr",
+            originX: parseFloat(originX),
+            width: element.offsetWidth,
+          };
+        });
+      assert.equal(progress.direction, direction);
+      assert.ok(progress.width > 0);
+      const expected = direction === "rtl" ? progress.width : 0;
+      assert.ok(
+        Math.abs(progress.originX - expected) < 1,
+        `${route} origin ${progress.originX} should be ${expected}`,
+      );
+    });
+  }
+});
+
+const thoughtTail = (page, pseudo) =>
+  page
+    .locator(".expert-thought")
+    .first()
+    .evaluate((element, pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      return { left: style.left, right: style.right };
+    }, pseudo);
+
+await test("reasoning tails point toward the illustration in narrow home pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+
+  for (const [route, side] of [
+    ["/", "right"],
+    ["/ar/", "left"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+
+      if (side === "left") {
+        assert.equal((await thoughtTail(page, "::before")).right, "38px");
+        assert.equal((await thoughtTail(page, "::after")).right, "47px");
+      }
+
+      await page.setViewportSize({ width: 390, height: 900 });
+      const thought = await page
+        .locator(".expert-thought")
+        .first()
+        .boundingBox();
+      const illustration = await page
+        .locator(".expert-illustration")
+        .boundingBox();
+      assert.ok(thought && illustration);
+      assert.ok(
+        side === "left"
+          ? illustration.x + illustration.width <= thought.x
+          : thought.x + thought.width <= illustration.x,
+        "the illustration is on the side where the bubbles point",
+      );
+      assert.equal((await thoughtTail(page, "::before"))[side], "-18px");
+      assert.equal((await thoughtTail(page, "::after"))[side], "-30px");
+    });
+  }
+});
+
+await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+
+  for (const [route, align] of [
+    ["/", "left"],
+    ["/ar/", "right"],
+    ["/fa/", "right"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      await page.setViewportSize({ width: 390, height: 900 });
+      const gaps = await page
+        .locator(".expert-caption:visible")
+        .first()
+        .evaluate((element) => {
+          element.textContent = "Caption";
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const text = range.getBoundingClientRect();
+          const caption = element.getBoundingClientRect();
+          return {
+            left: text.left - caption.left,
+            right: caption.right - text.right,
+          };
+        });
+      assert.ok(Math.abs(gaps[align]) < 1);
+      assert.ok(gaps[align === "left" ? "right" : "left"] > 10);
     });
   }
 });

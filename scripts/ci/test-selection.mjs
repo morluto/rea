@@ -6,7 +6,7 @@ import {
 } from "../lib/test-projects.mjs";
 import { SHARED_BOUNDARY } from "./scopes.mjs";
 
-const SELECTION_CAP = 400;
+export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
 const FILES_PER_SHARD = 50;
 const MAX_SHARDS = 8;
@@ -346,18 +346,16 @@ export function traceAffectedTests({ files, snapshot }) {
 
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
-    for (let grew = true; grew;) {
-      grew = false;
-      const namedReached = [...reached].filter(isNamedTarget);
+    for (let scanned = 0; scanned < reached.size;) {
+      const namedReached = [...reached].slice(scanned).filter(isNamedTarget);
+      scanned = reached.size;
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
         if (
           imports.get(helper).some((target) => reached.has(target)) ||
           names(helper, namedReached, matches)
-        ) {
+        )
           reached.add(helper);
-          grew = true;
-        }
       }
     }
     return reached;
@@ -439,9 +437,9 @@ export function traceAffectedTests({ files, snapshot }) {
     for (const test of tests) {
       const targets = imports.get(test);
       if (
+        targets.some((target) => changedOwners.has(posix.dirname(target))) &&
         (LAUNCHES_BUILT_RUNTIME.test(sources.get(test) ?? "") ||
-          targets.some((target) => launchers.has(target))) &&
-        targets.some((target) => changedOwners.has(posix.dirname(target)))
+          targets.some((target) => launchers.has(target)))
       )
         select(test, "built");
     }

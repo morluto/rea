@@ -185,9 +185,27 @@ classification of each segment that is mapped, loaded or unclassified),
 builds apart (an app's `project_name`, `version`, `idf_ver`,
 `secure_version` and `app_elf_sha256`; a bootloader's `version`, `idf_ver`
 and `secure_version`), the `checksum` and `appended_sha256` statuses,
-`coverage` and `limitations`. The default complete detail keeps the full
-facts, every segment included, and the summary's `inventory_evidence_ids`
-name the Evidence that holds them.
+`coverage` and `limitations`. The summary's `inventory_evidence_ids` name the
+Evidence that holds the full facts, every segment included.
+
+With `detail` omitted, the CLI and MCP return complete Evidence inline when it
+fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger result can use a retained
+summary when the summary fits and can be retained. MCP budgeted delivery
+requires a session with Evidence retention and paging. `detail: "complete"`
+requests the full facts inline, every segment included, even when they exceed
+the agent result budget. The MCP transport limit still applies.
+
+When the summary itself exceeds the budget or cannot be retained, the CLI
+prints the retention and paging details. MCP returns `resource_constraint`
+with the paging call at `details.reported_limits.agent_budget.next`.
+
+```sh
+rea inspect-artifact /absolute/path/to/flash.bin --json
+rea inspect-artifact /absolute/path/to/flash.bin --detail summary \
+  --evidence_output /absolute/path/to/flash.bundle.json --json
+```
 
 `erased` is the bootloader's view: with no image header at the start of the
 slot, it finds no app there. An erased slot can still hold data further in,

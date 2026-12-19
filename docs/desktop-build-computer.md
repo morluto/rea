@@ -232,7 +232,7 @@ export installs them beside the app too, as it does a `.deb`'s
 [build and witness](desktop-build-witness.md).
 
 The bundle adds REA in a build-only layer: Node.js
-24.22.1, downloaded per architecture and checked against its release checksum,
+24.24.0, downloaded per architecture and checked against its release checksum,
 and REA from `REA_BUILD_COMPUTER_REA_ARCHIVE`, both unpacked into `/opt/rea` by
 a root build step, with `node` and `rea` on `PATH`. It also installs
 `libgtk-3-bin`, for `gtk-launch`, and `dconf-cli`, so the capture reads the

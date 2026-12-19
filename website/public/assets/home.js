@@ -159,6 +159,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
+  let stoppedForInteraction = false;
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
@@ -177,9 +178,14 @@ function initializeShowcaseTabs() {
     animation = null;
   };
 
+  const stopForInteraction = () => {
+    stoppedForInteraction = true;
+    stop();
+  };
+
   const play = () => {
     stop();
-    if (still.matches) return;
+    if (still.matches || stoppedForInteraction) return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -188,11 +194,12 @@ function initializeShowcaseTabs() {
       select(current + 1, false);
       play();
     };
+    if (root.matches(":hover")) animation.pause();
   };
 
   tabs.forEach((tab, index) => {
     tab.addEventListener("click", () => {
-      stop();
+      stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
@@ -205,15 +212,16 @@ function initializeShowcaseTabs() {
       }[event.key];
       if (target === undefined) return;
       event.preventDefault();
-      stop();
+      stopForInteraction();
       select(target, true);
     });
   });
   root.addEventListener("pointerenter", () => animation?.pause());
   root.addEventListener("pointerleave", () => animation?.play());
-  root.addEventListener("focusin", stop);
+  root.addEventListener("focusin", stopForInteraction);
   still.addEventListener("change", () => {
     if (still.matches) stop();
+    else play();
   });
   tablist.hidden = false;
   play();
@@ -224,13 +232,22 @@ function initializeHeroArt() {
   if (art === null) return;
   const video = art.querySelector("video");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const play = () => {
-    if (reduced.matches || getComputedStyle(art).display === "none") return;
+  const syncPlayback = () => {
+    if (
+      reduced.matches ||
+      document.hidden ||
+      getComputedStyle(art).display === "none"
+    ) {
+      if (!video.paused) video.pause();
+      return;
+    }
     if (video.ended || !video.paused) return;
     video.play().catch(() => {});
   };
-  play();
-  window.addEventListener("website-theme-change", play);
+  syncPlayback();
+  reduced.addEventListener("change", syncPlayback);
+  window.addEventListener("website-theme-change", syncPlayback);
+  document.addEventListener("visibilitychange", syncPlayback);
 }
 
 initializeHeroArt();

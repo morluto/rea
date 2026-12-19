@@ -19,8 +19,15 @@ const plan = planChanges(
   },
   gitRepository(),
 );
-const { tier, matrix, reasons, testSelection, testShards, typedLintFiles } =
-  plan;
+const {
+  tier,
+  matrix,
+  reasons,
+  testSelection,
+  testShards,
+  typedLintFiles,
+  windowsTestFiles,
+} = plan;
 // Candidate files are diagnostic only. Keep them out of the active selection
 // output shared by every test job and by the required gate.
 const { shadowFiles, ...activeSelection } = testSelection;
@@ -54,7 +61,25 @@ if (process.env.GITHUB_OUTPUT)
       tier,
       matrix: JSON.stringify(matrix),
       test_selection: JSON.stringify(activeSelection),
-      confirm_apple_tests: plan.confirmAppleTests,
+      windows_test_candidates: windowsTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Affected Windows test candidates",
+            files: windowsTestFiles,
+            shards: 1,
+          })
+        : "",
+      confirm_apple_tests: plan.appleTestFiles.length > 0,
+      apple_test_selection: plan.appleTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Tests that may be gated to macOS",
+            files: plan.appleTestFiles,
+            shards: 1,
+          })
+        : "",
       apple_suites: JSON.stringify(plan.appleSuites),
       advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,

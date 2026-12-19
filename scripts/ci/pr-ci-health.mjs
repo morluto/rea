@@ -175,7 +175,8 @@ async function resolveRunHeadProofs({
   apiHeadLookup,
 }) {
   const runsByHead = new Map();
-  for (const run of runs) {
+  for (const row of runs) {
+    const { run } = row;
     if (
       run.event !== "pull_request" ||
       positiveInteger(run.head_repository?.id) === null ||
@@ -189,7 +190,7 @@ async function resolveRunHeadProofs({
       run.head_sha.toLowerCase(),
     );
     const group = runsByHead.get(key) ?? [];
-    group.push(run);
+    group.push(row);
     runsByHead.set(key, group);
   }
   const byRef = new Map();
@@ -203,7 +204,8 @@ async function resolveRunHeadProofs({
     const matching = runsByHead.get(key) ?? [];
     if (
       !matching.some(
-        (run) => matchExplicitPullAssociation(run, pull) === "absent",
+        ({ run, associations }) =>
+          matchExplicitPullAssociation(run, pull, associations) === "absent",
       )
     )
       continue;
@@ -261,6 +263,11 @@ async function resolveRunHeadProofs({
             match.baseRefName === pull.base.ref
           ) {
             proven.add(pull.number);
+            if (pull.mergeable === undefined) {
+              if (match.mergeable === "MERGEABLE") pull.mergeable = true;
+              else if (match.mergeable === "CONFLICTING")
+                pull.mergeable = false;
+            }
           }
         }
       }
@@ -302,17 +309,47 @@ function classifyPullRequests(snapshot) {
   const identityCounts = countHeadIdentities(
     pulls.items.map(({ pull }) => pull),
   );
+  const byNumber = new Map();
+  const byHead = new Map();
+  const append = (map, key, index) => {
+    const group = map.get(key) ?? [];
+    group.push(index);
+    map.set(key, group);
+  };
+  for (const [index, { run, associations }] of runs.items.entries()) {
+    if (run.event !== "pull_request") continue;
+    if (associations.byNumber.size > 0) {
+      for (const number of associations.byNumber.keys())
+        append(byNumber, number, index);
+    } else if (
+      typeof run.head_branch === "string" &&
+      typeof run.head_repository?.id === "number"
+    ) {
+      append(
+        byHead,
+        headIdentityKey(run.head_repository.id, run.head_branch),
+        index,
+      );
+    }
+  }
   return candidates.map((pull) => {
     const relevant = [];
     const ambiguousRuns = [];
-    for (const run of runs.items) {
-      const match = matchRunToPullRequest({
-        run,
-        pull,
-        identityCounts,
-        inventoryComplete: pulls.complete,
-        headUniquenessProven: provenRunHeads.has(pull.number),
-      });
+    const explicit = byNumber.get(pull.number) ?? [];
+    const fallback =
+      byHead.get(headIdentityKey(pull.head.repositoryId, pull.head.ref)) ?? [];
+    for (const index of [...explicit, ...fallback].sort((a, b) => a - b)) {
+      const { run, associations } = runs.items[index];
+      const match = matchRunWithPullAssociations(
+        {
+          run,
+          pull,
+          identityCounts,
+          inventoryComplete: pulls.complete,
+          headUniquenessProven: provenRunHeads.has(pull.number),
+        },
+        associations,
+      );
       if (match.kind === "match") relevant.push({ run, basis: match.basis });
       if (match.kind === "ambiguous")
         ambiguousRuns.push({ run, basis: "ambiguous_head_identity" });
@@ -480,16 +517,26 @@ export function classifyPrCi({
   return result("missing", "no_pull_request_event_run_for_current_head", []);
 }
 
-export function matchRunToPullRequest({
-  run,
-  pull,
-  identityCounts,
-  inventoryComplete = true,
-  headUniquenessProven = false,
-}) {
+export function matchRunToPullRequest(input) {
+  return matchRunWithPullAssociations(
+    input,
+    parseRunPullAssociations(input.run?.pull_requests),
+  );
+}
+
+function matchRunWithPullAssociations(
+  {
+    run,
+    pull,
+    identityCounts,
+    inventoryComplete = true,
+    headUniquenessProven = false,
+  },
+  associations,
+) {
   if (run?.event !== "pull_request") return { kind: "none" };
   if (!pull.identityValid || !isRecord(run)) return { kind: "none" };
-  const association = matchExplicitPullAssociation(run, pull);
+  const association = matchExplicitPullAssociation(run, pull, associations);
   if (association === "match")
     return { kind: "match", basis: "event_pr_number_and_head_sha" };
   if (association === "ambiguous") return { kind: "ambiguous" };
@@ -507,48 +554,77 @@ export function matchRunToPullRequest({
   return { kind: "none" };
 }
 
-function matchExplicitPullAssociation(run, pull) {
-  const associations = Array.isArray(run.pull_requests)
-    ? run.pull_requests
-    : [];
-  if (associations.length === 0) {
+function parseRunPullAssociations(rawAssociations) {
+  const byNumber = new Map();
+  const unidentified = [];
+  for (const item of Array.isArray(rawAssociations) ? rawAssociations : []) {
+    const number =
+      isRecord(item) && Number.isSafeInteger(item.number) && item.number > 0
+        ? item.number
+        : null;
+    const sha = item?.head?.sha;
+    const association = {
+      headSha: isSha(sha)
+        ? sha.toLowerCase()
+        : typeof sha === "string"
+          ? "malformed"
+          : null,
+      headRepositoryId: parseAssociatedRepositoryId(item?.head?.repo?.id),
+      baseRepositoryId: parseAssociatedRepositoryId(item?.base?.repo?.id),
+      headRef: typeof item?.head?.ref === "string" ? item.head.ref : null,
+      baseRef: typeof item?.base?.ref === "string" ? item.base.ref : null,
+    };
+    if (number === null) {
+      unidentified.push(association);
+    } else {
+      const group = byNumber.get(number) ?? [];
+      group.push(association);
+      byNumber.set(number, group);
+    }
+  }
+  return { byNumber, unidentified };
+}
+
+function conflictsWithPull(association, pull) {
+  const { headSha, headRef, baseRef, headRepositoryId, baseRepositoryId } =
+    association;
+  return (
+    (headSha !== null &&
+      headSha !== "malformed" &&
+      headSha !== pull.head.sha) ||
+    (headRef !== null && headRef !== pull.head.ref) ||
+    (baseRef !== null && baseRef !== pull.base.ref) ||
+    (typeof headRepositoryId === "number" &&
+      headRepositoryId !== pull.head.repositoryId) ||
+    (typeof baseRepositoryId === "number" &&
+      baseRepositoryId !== pull.base.repositoryId)
+  );
+}
+
+function matchExplicitPullAssociation(run, pull, { byNumber, unidentified }) {
+  if (byNumber.size === 0) {
     if (!sameHeadRepositoryAndRef(run, pull)) return "other";
     if (
       parseGitHubTimestamp(run.created_at) <
       parseGitHubTimestamp(pull.createdAt)
     )
       return "other";
-    return "absent";
+    if (unidentified.length === 0) return "absent";
+    return unidentified.some((item) => !conflictsWithPull(item, pull))
+      ? "ambiguous"
+      : "other";
   }
-  const matchingNumber = associations.filter(
-    (item) => item?.number === pull.number,
-  );
-  if (matchingNumber.length === 0) return "other";
-  if (matchingNumber.length > 1) return "ambiguous";
-  const [association] = matchingNumber;
-  const headRepositoryId = parseAssociatedRepositoryId(
-    association.head?.repo?.id,
-  );
-  const baseRepositoryId = parseAssociatedRepositoryId(
-    association.base?.repo?.id,
-  );
-  const baseRef = association.base?.ref;
-  const headRef = association.head?.ref;
-  if (
-    (typeof headRef === "string" && headRef !== pull.head.ref) ||
-    (typeof headRepositoryId === "number" &&
-      headRepositoryId !== pull.head.repositoryId) ||
-    (typeof baseRepositoryId === "number" &&
-      baseRepositoryId !== pull.base.repositoryId) ||
-    (typeof baseRef === "string" && baseRef !== pull.base.ref)
-  )
-    return "other";
+  const matching = byNumber.get(pull.number);
+  if (matching === undefined) return "other";
+  if (matching.length > 1) return "ambiguous";
+  const [association] = matching;
+  if (conflictsWithPull(association, pull)) return "other";
+  const { headSha, headRepositoryId, baseRepositoryId } = association;
   const malformedRepository =
     headRepositoryId === "malformed" || baseRepositoryId === "malformed";
-  const sha = association.head?.sha;
-  if (typeof sha !== "string")
+  if (headSha === null)
     return malformedRepository ? "malformed_repository" : "absent";
-  if (!isSha(sha) || sha.toLowerCase() !== pull.head.sha) return "other";
+  if (headSha === "malformed") return "other";
   const runHeadRepositoryId = positiveInteger(run.head_repository?.id);
   if (headRepositoryId === null || runHeadRepositoryId === null)
     return "ambiguous";
@@ -799,7 +875,10 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
     },
     (rows) => {
       if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
-      return rows;
+      return rows.map((run) => ({
+        run,
+        associations: parseRunPullAssociations(run.pull_requests),
+      }));
     },
     (size) => countError === undefined && size === expected,
   );
@@ -810,7 +889,9 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       error: inventory.error ?? countError,
     };
   if (!inventory.complete || expected === undefined) return inventory;
-  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  const ids = new Set(
+    inventory.items.map(({ run }) => positiveInteger(run.id)),
+  );
   return ids.has(null) || ids.size !== expected
     ? {
         ...inventory,

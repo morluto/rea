@@ -34,9 +34,58 @@ const regexAllowedAfter = (token) =>
     token.nonNullAssertion !== true &&
     !/^(?:[)\]}]|\+\+|--)$/u.test(token.text));
 
-const opensBlock = (previous) =>
+const typeReferenceStart = (tokens, end) => {
+  let index = end;
+  if (tokens[index]?.kind === "punct" && tokens[index].text === ">") {
+    let depth = 0;
+    for (; index >= 0; index -= 1) {
+      const token = tokens[index];
+      if (token.kind !== "punct") continue;
+      if (token.text === ">") depth += 1;
+      else if (token.text === "<") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    if (depth !== 0) return undefined;
+    index -= 1;
+  }
+  if (tokens[index]?.kind !== "id") return undefined;
+  while (
+    tokens[index - 1]?.kind === "punct" &&
+    tokens[index - 1].text === "." &&
+    tokens[index - 2]?.kind === "id"
+  )
+    index -= 2;
+  return index;
+};
+
+const closesDeclarationHeritage = (tokens, end) => {
+  let index = typeReferenceStart(tokens, end);
+  for (;;) {
+    if (index === undefined) return false;
+    const previous = tokens[index - 1];
+    if (
+      previous?.kind === "id" &&
+      (previous.text === "class" || previous.text === "interface")
+    )
+      return true;
+    if (!(
+      (previous?.kind === "id" &&
+        (previous.text === "extends" || previous.text === "implements")) ||
+      (previous?.kind === "punct" && previous.text === ",")
+    ))
+      return false;
+    index = typeReferenceStart(tokens, index - 2);
+  }
+};
+
+const opensBlock = (previous, tokens) =>
   previous === undefined ||
   (previous.kind === "punct" && /^(?:[);{}]|=>)$/u.test(previous.text)) ||
+  (previous.kind === "punct" &&
+    previous.text === ">" &&
+    closesDeclarationHeritage(tokens, tokens.length - 1)) ||
   (previous.kind === "id" &&
     (previous.keyword !== true ||
       previous.text === "do" ||
@@ -88,8 +137,40 @@ const commentEnd = (source, at) => {
   return end === -1 ? source.length : end + 2;
 };
 
-const isMemberAccess = (token) =>
+export const isMemberAccess = (token) =>
   token?.kind === "punct" && (token.text === "." || token.text === "?.");
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} start
+ */
+export const afterTypeArguments = (tokens, start) => {
+  let at = start;
+  if (tokens[at]?.kind === "punct" && tokens[at].text === "<") {
+    let depth = 1;
+    at += 1;
+    while (at < tokens.length && depth > 0) {
+      const token = tokens[at];
+      if (token.kind === "punct") {
+        if (token.text === "<") depth += 1;
+        if (token.text === ">") depth -= 1;
+      }
+      at += 1;
+    }
+  }
+  return at;
+};
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} start
+ */
+export const callOpenAfterTypeArguments = (tokens, start) => {
+  const at = afterTypeArguments(tokens, start);
+  return tokens[at]?.kind === "punct" && tokens[at].text === "("
+    ? at
+    : undefined;
+};
 
 const whitespace = /\s+/uy;
 const isWhitespace = (char) =>
@@ -114,14 +195,21 @@ const wordToken = (source, at) => {
   return undefined;
 };
 
+const controlHead = (tokens) => {
+  const previous = tokens.at(-1);
+  if (previous?.kind !== "id") return false;
+  if (controlKeywords.has(previous.text)) return !isMemberAccess(tokens.at(-2));
+  return (
+    previous.text === "await" &&
+    tokens.at(-2)?.kind === "id" &&
+    tokens.at(-2)?.text === "for" &&
+    !isMemberAccess(tokens.at(-3))
+  );
+};
+
 const markToken = (token, tokens, parens, braces) => {
   const previous = tokens.at(-1);
-  if (token.text === "(")
-    parens.push(
-      previous?.kind === "id" &&
-        controlKeywords.has(previous.text) &&
-        !isMemberAccess(tokens.at(-2)),
-    );
+  if (token.text === "(") parens.push(controlHead(tokens));
   else if (token.text === ")" && parens.pop() === true)
     token.controlHead = true;
   else if (
@@ -133,7 +221,7 @@ const markToken = (token, tokens, parens, braces) => {
   else if (token.text === "!" && !regexAllowedAfter(previous))
     token.nonNullAssertion = true;
   if (token.text === "{")
-    braces.push(opensBlock(previous) ? "block" : "object");
+    braces.push(opensBlock(previous, tokens) ? "block" : "object");
   else if (token.text === "}" && braces.pop() === "block")
     token.closesBlock = true;
 };

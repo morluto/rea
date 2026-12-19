@@ -78,15 +78,58 @@ const memberList = (view: JsonValue | null, pointer: string): JsonValue[] => {
 const sameTag = (item: JsonValue, tag: string): item is XmlMember =>
   isXmlElement(item) && item.name === tag;
 
+interface SiblingLists {
+  readonly all: XmlMember[];
+  without?: {
+    readonly member: Element;
+    readonly siblings: XmlMember[];
+  };
+}
+
+let activeSiblings: WeakMap<object, Map<string, SiblingLists>> | undefined;
+
+export const withSiblingCache = <T>(callback: () => T): T => {
+  const previous = activeSiblings;
+  activeSiblings = new WeakMap();
+  try {
+    return callback();
+  } finally {
+    activeSiblings = previous;
+  }
+};
+
 export const likeMembers = (
   view: JsonValue | null,
   pointer: string,
   tag: string,
   omit?: Element,
-) =>
-  memberList(view, pointer).filter(
-    (item): item is XmlMember => item !== omit && sameTag(item, tag),
-  );
+): XmlMember[] => {
+  const items = memberList(view, pointer);
+  if (activeSiblings === undefined)
+    return items.filter(
+      (item): item is XmlMember => item !== omit && sameTag(item, tag),
+    );
+  let byTag = activeSiblings.get(items);
+  if (byTag === undefined) {
+    byTag = new Map();
+    activeSiblings.set(items, byTag);
+  }
+  let lists = byTag.get(tag);
+  if (lists === undefined) {
+    lists = {
+      all: items.filter((item): item is XmlMember => sameTag(item, tag)),
+    };
+    byTag.set(tag, lists);
+  }
+  if (omit === undefined) return lists.all;
+  if (lists.without?.member !== omit) {
+    lists.without = {
+      member: omit,
+      siblings: lists.all.filter((item) => item !== omit),
+    };
+  }
+  return lists.without.siblings;
+};
 
 const copiesSibling = (
   { ends }: AddedContext,
@@ -96,11 +139,8 @@ const copiesSibling = (
 ) =>
   attributes.length >= MIN_COPIED &&
   [ends.baseline, ends.final].some((view) =>
-    memberList(view, pointer).some(
-      (item) =>
-        item !== element &&
-        sameTag(item, element.name) &&
-        attributes.every(({ key, value }) => item.attributes[key] === value),
+    likeMembers(view, pointer, element.name, element).some((item) =>
+      attributes.every(({ key, value }) => item.attributes[key] === value),
     ),
   );
 
@@ -164,8 +204,6 @@ export const attributeChecks = (
   const likes = likeMembers(ends.final, pointer, element.name, element);
   const everywhere = (key: string, value: string) =>
     likes.every((item) => item.attributes[key] === value);
-  const usual = (key: string, value: string) =>
-    likes.length > 1 && everywhere(key, value) ? 1 : 0;
   const eligible = fields.filter(
     ({ key, value }) =>
       !(nested && everywhere(key, value)) &&
@@ -179,14 +217,20 @@ export const attributeChecks = (
   );
   const at = (key: string) =>
     `${pointer}/attributes/${escapeJsonPointerToken(key)}`;
+  let ranked = rankAttributes(
+    eligible.filter(({ key, value }) => checkFits(context, at(key), value)),
+  );
+  if (!nested && likes.length > 1 && ranked.length > 1) {
+    const distinct: typeof ranked = [];
+    const shared: typeof ranked = [];
+    for (const field of ranked) {
+      const group = everywhere(field.key, field.value) ? shared : distinct;
+      group.push(field);
+    }
+    ranked = distinct.concat(shared);
+  }
   return (
-    rankAttributes(
-      eligible.filter(({ key, value }) => checkFits(context, at(key), value)),
-    )
-      .toSorted(
-        (left, right) =>
-          usual(left.key, left.value) - usual(right.key, right.value),
-      )
+    ranked
       // generation-cap: suggested attribute checks
       .slice(0, MAX_ATTRIBUTE_CHECKS)
       .map(({ key, value }) => valueEqualsCheck(file, at(key), value))

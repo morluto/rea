@@ -97,9 +97,10 @@ const MAM_VERSION = 4;
 const MAM_CHECKSUM_FLAG = 0x80;
 const MAM_CHECKSUM_BYTES = 4;
 const hasMamMagic = (bytes: Uint8Array): boolean =>
-  bytes.length > MAM_MAGIC.length &&
+  bytes.length >= MAM_MAGIC.length &&
   Buffer.from(bytes.subarray(0, MAM_MAGIC.length)).equals(MAM_MAGIC) &&
-  ((bytes[MAM_VERSION_OFFSET] ?? 0) & MAM_ALGORITHM_MASK) === MAM_VERSION;
+  (bytes.length < MAM_VERSION_OFFSET + 1 ||
+    ((bytes[MAM_VERSION_OFFSET] ?? 0) & MAM_ALGORITHM_MASK) === MAM_VERSION);
 
 const mamHeaderBytes = (bytes: Uint8Array): number =>
   MAM_HEADER_BYTES +

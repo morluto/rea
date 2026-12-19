@@ -22,6 +22,7 @@ import {
   unsupportedInput,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 
 export const ANDROID_OTA_MAGIC = "CrAU";
 export const ANDROID_OTA_MAGIC_BYTES = Buffer.from(ANDROID_OTA_MAGIC, "latin1");
@@ -135,8 +136,20 @@ const ANDROID_OTA_FORMAT = "android-ota-payload";
 const malformed = (message: string): AndroidOtaPayloadParseError =>
   malformedInput(ANDROID_OTA_FORMAT, message);
 
-const truncated = (message: string) =>
-  err(truncatedInput(ANDROID_OTA_FORMAT, message));
+const truncated = (
+  message: string,
+  offset: number,
+  field: string,
+  availableBytes: number,
+  requiredBytes: number,
+) =>
+  err(
+    truncatedInput(ANDROID_OTA_FORMAT, message, {
+      offset,
+      field,
+      extent: { availableBytes, requiredBytes },
+    }),
+  );
 
 const unsupportedVersion = (
   majorVersion: bigint,
@@ -289,6 +302,7 @@ export interface AndroidOtaPayload {
   readonly apexInfo: readonly AndroidOtaApexInfo[];
   readonly blobTruncated: boolean;
   readonly unclaimedSuffixBytes: number;
+  readonly unclaimedInteriorBytes: number;
   readonly limitations: readonly string[];
 }
 
@@ -366,6 +380,10 @@ export const parseAndroidOtaHeader = (
   if (bytes.length < ANDROID_OTA_HEADER_V2_BYTES)
     return truncated(
       `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
+      0,
+      "header",
+      bytes.length,
+      ANDROID_OTA_HEADER_V2_BYTES,
     );
   const manifestSize = readUint64At(bytes, 12, false);
   const metadataSignatureSize = readUint32At(bytes, 20, false);
@@ -378,6 +396,10 @@ export const parseAndroidOtaHeader = (
   if (fileSize < manifestEnd)
     return truncated(
       `Android OTA payload manifest is truncated: header declares ${String(size.value)} manifest bytes but the file ends at ${String(fileSize)}`,
+      ANDROID_OTA_HEADER_V2_BYTES,
+      "manifest",
+      Math.max(0, fileSize - ANDROID_OTA_HEADER_V2_BYTES),
+      size.value,
     );
   if (size.value > ANDROID_OTA_MAX_MANIFEST_BYTES)
     return err(
@@ -924,6 +946,10 @@ export const parseAndroidOtaPayload = (
   if (metadata.length < header.manifestSize)
     return truncated(
       `Android OTA payload manifest is truncated: header declares ${String(header.manifestSize)} bytes starting at ${String(header.manifestOffset)}`,
+      header.manifestOffset,
+      "manifest",
+      metadata.length,
+      header.manifestSize,
     );
   const manifest = decodeManifest(metadata.subarray(0, header.manifestSize));
   if (!manifest.ok) return manifest;
@@ -944,6 +970,7 @@ export const parseAndroidOtaPayload = (
   let payloadSignatureRange: AndroidOtaPayload["payloadSignatureRange"] = null;
   let blobTruncated = fileSize < header.blobOffset;
   let declaredBlobEnd = 0;
+  const claimedBlobRanges: { offset: number; size: number }[] = [];
   if (signatureDeclaration !== null) {
     const { blobOffset, size } = signatureDeclaration;
     const offset = header.blobOffset + blobOffset;
@@ -959,6 +986,7 @@ export const parseAndroidOtaPayload = (
           ),
         );
       if (size > 0) payloadSignatureRange = { offset, bytes: size };
+      claimedBlobRanges.push({ offset: blobOffset, size });
       declaredBlobEnd = blobOffset + size;
     }
   }
@@ -981,6 +1009,10 @@ export const parseAndroidOtaPayload = (
         );
       if (end > blobAvailable) blobTruncated = true;
       declaredBlobEnd = Math.max(declaredBlobEnd, end);
+      claimedBlobRanges.push({
+        offset: operation.dataOffset,
+        size: operation.dataLength,
+      });
     }
   }
 
@@ -1061,6 +1093,9 @@ export const parseAndroidOtaPayload = (
   const unclaimedSuffixBytes = blobTruncated
     ? 0
     : blobAvailable - declaredBlobEnd;
+  const interior = blobTruncated
+    ? null
+    : unaccountedBytes(0, declaredBlobEnd, claimedBlobRanges);
   const limitations: string[] = [
     ANDROID_OTA_PAYLOAD_LIMITATIONS.inventoryScope,
     ANDROID_OTA_PAYLOAD_LIMITATIONS.signaturesUnverified,
@@ -1070,6 +1105,10 @@ export const parseAndroidOtaPayload = (
   if (unclaimedSuffixBytes > 0)
     limitations.push(
       `Android OTA payload has ${String(unclaimedSuffixBytes)} byte(s) at offset ${String(fileSize - unclaimedSuffixBytes)} after the declared data and signature; they were not inventoried.`,
+    );
+  if (interior !== null && interior.bytes > 0)
+    limitations.push(
+      `${String(interior.bytes)} byte(s) in ${String(interior.ranges)} range(s), the first at offset ${String(header.blobOffset + interior.firstOffset!)}, inside the Android OTA blob span were not claimed by operations or the payload signature and were not inventoried.`,
     );
   for (const refusal of new Set(
     partitions.flatMap((partition) =>
@@ -1118,6 +1157,7 @@ export const parseAndroidOtaPayload = (
     apexInfo: manifest.value.apex,
     blobTruncated,
     unclaimedSuffixBytes,
+    unclaimedInteriorBytes: interior?.bytes ?? 0,
     limitations,
   });
 };
@@ -1380,6 +1420,10 @@ function* reconstructAndroidOtaPartitionSteps(
       if (raw.length !== operation.dataLength)
         return truncated(
           `operation data for ${partition.name} is truncated: expected ${String(operation.dataLength)} bytes`,
+          operation.dataOffset,
+          "data",
+          raw.length,
+          operation.dataLength,
         );
       if (operation.dataHashHex !== null) {
         const observed = blobHashes.get(raw) ?? sha256Hex(raw);

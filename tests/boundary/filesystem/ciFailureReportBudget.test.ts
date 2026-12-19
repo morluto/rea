@@ -156,7 +156,9 @@ it("reuses five main job/artifact observations across twenty completed PR compar
     "matching-main-diagnostics": 20,
     unknown: 0,
   });
-  expect(input.paths).toHaveLength(100);
+  expect(input.paths).toEqual(
+    Array.from({ length: 20 }, () => [diagnostic.path]),
+  );
   expect(input.jobs).toHaveLength(25);
   expect(input.artifacts).toHaveLength(25);
   for (const id of [20, 21, 22, 23, 24]) {

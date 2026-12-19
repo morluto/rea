@@ -1150,6 +1150,18 @@ it.each([
     { associatedSha: mergeSha, baseId: "0x47", excluded: true },
   ],
   [
+    "a stale head SHA and no usable PR number",
+    { associatedSha: mergeSha, number: 0, excluded: true },
+  ],
+  [
+    "the current head SHA and no usable PR number",
+    { associatedSha: headSha, number: 0 },
+  ],
+  [
+    "a foreign base and no usable PR number",
+    { baseId: 11, baseRef: "release", number: 0, excluded: true },
+  ],
+  [
     "a known foreign exact run repository",
     { associatedSha: headSha, baseId: "0x47", runHeadId: 999, excluded: true },
   ],
@@ -1163,6 +1175,8 @@ it.each([
     _,
     scenario: {
       associatedSha?: string;
+      number?: number;
+      baseRef?: string;
       baseId?: string | number;
       headId?: string | number;
       runHeadId?: number;
@@ -1171,6 +1185,8 @@ it.each([
   ) => {
     const {
       associatedSha,
+      number = 62,
+      baseRef = "main",
       baseId = 11,
       headId = 73,
       runHeadId = 73,
@@ -1202,9 +1218,9 @@ it.each([
       }),
       pull_requests: [
         {
-          number: 62,
+          number,
           head: { sha: associatedSha, repo: { id: headId } },
-          base: { ref: "main", repo: { id: baseId } },
+          base: { ref: baseRef, repo: { id: baseId } },
         },
       ],
     };
@@ -1223,6 +1239,40 @@ it.each([
           ? []
           : [{ id: 77, identityBasis: "ambiguous_head_identity" }]),
       ],
+    });
+  },
+);
+
+it.each([
+  ["the PR head", headSha],
+  ["the synthetic merge head", mergeSha],
+])(
+  "keeps a malformed PR association uncertain for a run on %s",
+  async (_, sha) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        total_count: 1,
+        workflow_runs: [
+          run({
+            id: 77,
+            run_attempt: 1,
+            head_branch: "feature-62",
+            head_sha: sha,
+            status: "completed",
+            conclusion: "failure",
+            created_at: "2026-10-13T22:00:00Z",
+            pull_requests: [null as unknown as { number?: number }],
+          }),
+        ],
+      };
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(true);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_identity_ambiguous",
+      runs: [{ id: 77, identityBasis: "ambiguous_head_identity" }],
     });
   },
 );
@@ -1403,4 +1453,43 @@ it("keeps PR observations with unknown numbers separate", async () => {
       ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
     },
   ]);
+});
+
+it("routes shared run evidence once per PR without scanning unrelated associations", async () => {
+  const links = [1, 2, 2].map((number) => ({
+    number,
+    head: { sha: headSha, repo: { id: 73 } },
+  }));
+  let reads = 0;
+  const shared = {
+    ...run({ head_branch: "feature-3" }),
+    get pull_requests() {
+      reads++;
+      return links;
+    },
+  };
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return Array.from({ length: 80 }, (_, i) =>
+        rawPull(i + 1, { mergeable: true }),
+      );
+    return {
+      workflow_runs: [
+        shared,
+        run({
+          id: 78,
+          head_branch: "feature-4",
+          created_at: "2026-10-13T19:00:00Z",
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests.slice(0, 4).map((p) => p.ci.category)).toEqual([
+    "completed_success",
+    "unknown",
+    "missing",
+    "completed_success",
+  ]);
+  expect(report.pullRequests[1]?.ci.runs).toHaveLength(1);
+  expect(reads).toBeLessThan(10);
 });

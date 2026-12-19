@@ -137,8 +137,11 @@ rea inspect-artifact ./vbmeta.img --json \
 
 Block sizes must be multiples of 64. A descriptor's `num_bytes_following` must
 be a multiple of 8, and every range must fit its block before those bytes are
-read. A declared image that ends past the file returns `unsupported_target`
-with `details.failure_kind` `truncated`; a structural mismatch uses the same
+read. A declared image that ends past the file, or an `AVB0` header cut before
+its 256 bytes, returns `unsupported_target` with `details.failure_kind`
+`truncated`, the failing structure's `offset` and `field` (`header` at offset
+0, or `image` at offset 256), and `details.available_bytes` and
+`details.required_bytes`; a structural mismatch uses the same
 code with `details.failure_kind` `malformed`. These refusals do not produce an empty
 successful inventory. The limitation that names unknown descriptor tags lists
 at most eight; this is a presentation bound, and every descriptor stays in the

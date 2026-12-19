@@ -79,7 +79,14 @@ eight `WIN_CERTIFICATE` entries are examined by default. Malformed PE headers,
 truncated certificate entries, and PKCS#7 that is not structurally signedData
 fail without partial success. A security directory that ends before an entry's
 next eight-byte boundary, or leaves fewer than eight header bytes including
-zeros, is truncated and fails the same way. The
+zeros, is truncated and fails the same way. Truncated refusals report
+`details.offset`, `details.field`, `details.available_bytes` and
+`details.required_bytes`: a certificate table whose declared range leaves the
+file is reported at the table offset with `field: "certificate table"`, a
+short `WIN_CERTIFICATE` header at that entry's start with
+`field: "WIN_CERTIFICATE header"` (8 bytes required), and an incomplete
+eight-byte padding run at the first padding byte with
+`field: "WIN_CERTIFICATE alignment padding"`. The
 [PE format specification](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)
 requires the sum of the rounded entry lengths to equal the directory size.
 The reader checks the next entry's header and rounded extent before applying

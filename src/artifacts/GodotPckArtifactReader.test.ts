@@ -594,6 +594,89 @@ describe("GodotPckArtifactReader", () => {
       await expect(list(reader)).rejects.toMatchObject({ reason });
     });
   });
+
+  it.each([
+    [1, 4, 84],
+    [1, 7, 84],
+    [1, 8, 84],
+    [1, 39, 84],
+    [1, 40, 84],
+    [1, 83, 84],
+    [2, 40, 96],
+    [2, 95, 96],
+    [3, 40, 104],
+    [3, 103, 104],
+    [4, 40, 104],
+    [4, 88, 104],
+    [4, 103, 104],
+  ] as const)(
+    "reports a format %i header cut at offset %i as truncated",
+    async (version, cutAt, requiredBytes) => {
+      const pack =
+        version === 1
+          ? buildGodotPck1([{ path: "a.gd", data: "x" }])
+          : buildGodotPck(version, [{ path: "a.gd", data: "x" }]);
+      const bytes = pack.subarray(0, cutAt);
+      await withReader(bytes, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format: "godot-pck",
+            offset: 0,
+            field: "header",
+            extent: {
+              availableBytes: bytes.length,
+              requiredBytes,
+            },
+          },
+        });
+      });
+    },
+  );
+
+  it.each([40, 64, 103])(
+    "reports an embedded pack whose header ends at %i bytes as truncated",
+    async (packBytes) => {
+      const pack = buildGodotPck(4, members).subarray(0, packBytes);
+      const carrier = Buffer.concat([
+        Buffer.from("old Godot engine"),
+        pack,
+        pckU64(pack.length),
+        Buffer.from("GDPC"),
+      ]);
+      await withReader(carrier, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format: "godot-pck",
+            offset: 16,
+            field: "header",
+            extent: { availableBytes: packBytes, requiredBytes: 104 },
+          },
+        });
+      });
+    },
+  );
+
+  it("keeps an unsupported format version unavailable when its version field is present", async () => {
+    const pack = Buffer.concat([
+      Buffer.from("GDPC"),
+      pckU32(5),
+      Buffer.alloc(120),
+    ]);
+    await withReader(pack, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "unavailable",
+      });
+    });
+    await withReader(pack.subarray(0, 40), async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "unavailable",
+      });
+    });
+  });
 });
 
 describe("GodotPckArtifactReader member streams", () => {

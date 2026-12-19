@@ -137,6 +137,22 @@ describe("DS cartridge header", () => {
     );
   });
 
+  it("reports a cartridge header cut before its 0x200-byte extent as truncated", () => {
+    const rom = ndsRomFixture();
+    for (const size of [0x160, 0x1ff])
+      expect(() => parseNdsHeader(rom.subarray(0, size))).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "nds",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes: size, requiredBytes: 0x200 },
+          }),
+        }),
+      );
+  });
+
   it("refuses an unknown unit code as malformed", () => {
     const rom = ndsRomFixture();
     rom[0x12] = 1;

@@ -248,9 +248,100 @@ it("distinguishes an oversized vendor header from a truncated one", () => {
   });
   expect(failed(image.subarray(0, headerSize - 1))).toMatchObject({
     kind: "truncated",
-    failure: { offset: headerSize - 1 },
+    failure: {
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: headerSize - 1, requiredBytes: headerSize },
+    },
   });
 });
+
+it.each([
+  [8, 44],
+  [44, 1632],
+  [100, 1632],
+  [1631, 1632],
+])(
+  "reports a %i-byte v0 boot header as truncated with its byte extent",
+  (availableBytes, requiredBytes) => {
+    const image = buildBootImage({ version: 0 });
+    expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+      kind: "truncated",
+      failure: {
+        format: "android-boot-image",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  },
+);
+
+it.each([
+  { version: 3 as const, required: 1580 },
+  { version: 4 as const, required: 1584 },
+])(
+  "reports a short v$version boot header with its byte extent",
+  ({ version, required }) => {
+    const image = buildBootImage({ version });
+    for (const availableBytes of [44, required - 1])
+      expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+        kind: "truncated",
+        failure: {
+          format: "android-boot-image",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes, requiredBytes: required },
+        },
+      });
+  },
+);
+
+it("reports a short vendor_boot header with its byte extent", () => {
+  const image = buildVendorBootImage({ version: 4 });
+  for (const [availableBytes, requiredBytes] of [
+    [12, 2128],
+    [2100, 2128],
+  ] as const)
+    expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+      kind: "truncated",
+      failure: {
+        format: "android-boot-image",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+});
+
+it.each([
+  { version: 0 as const, page: 2048, componentStart: 2048 },
+  { version: 3 as const, page: 4096, componentStart: 4096 },
+  { version: 4 as const, page: 4096, componentStart: 4096 },
+])(
+  "reports a v$version image cut inside its components with the component byte extent",
+  ({ version, page, componentStart }) => {
+    const image = buildBootImage({
+      version,
+      kernel: Buffer.alloc(3000, 1),
+      ramdisk: Buffer.alloc(3000, 2),
+    });
+    const dataEnd = page + 4096 + 3000;
+    const cut = dataEnd - 100;
+    expect(failed(image.subarray(0, cut))).toMatchObject({
+      kind: "truncated",
+      failure: {
+        format: "android-boot-image",
+        offset: componentStart,
+        field: "components",
+        extent: {
+          availableBytes: cut - componentStart,
+          requiredBytes: dataEnd - componentStart,
+        },
+      },
+    });
+  },
+);
 
 it("aligns a kernel larger than 2^31 without allocating the image", () => {
   const header = Buffer.alloc(1632);
@@ -447,12 +538,26 @@ it("rejects truncated, overlapping, and out-of-range vendor ramdisk rows", () =>
       input,
     );
   const overlap = Buffer.from(image);
-  const short = rows(image.subarray(0, table.offset + table.size - 1));
+  const shortBytes = image.subarray(
+    table.offset,
+    table.offset + table.size - 1,
+  );
+  const short = parseVendorRamdiskTable(shortBytes, {
+    ...input,
+    tableOffset: table.offset,
+  });
   if (short.ok) throw new Error("Expected a truncated ramdisk table");
   expect(short.error).toMatchObject({
     kind: "truncated",
-    failure: { field: "vendor ramdisk table" },
+    failure: {
+      field: "vendor ramdisk table",
+      offset: table.offset,
+      extent: { availableBytes: shortBytes.length, requiredBytes: table.size },
+    },
   });
+  const unlocated = parseVendorRamdiskTable(shortBytes, input);
+  if (unlocated.ok) throw new Error("Expected a truncated ramdisk table");
+  expect(unlocated.error.failure).not.toHaveProperty("offset");
   overlap.writeUInt32LE(0, table.offset + entrySize + 4);
   const overlapped = rows(overlap);
   expect(overlapped.ok).toBe(false);
@@ -509,7 +614,14 @@ it("applies the vendor ramdisk row-width allowance only to file-backed tables", 
   });
   expect(failed(image.subarray(0, end - 1))).toMatchObject({
     kind: "truncated",
-    failure: { field: "components", offset: end - 1 },
+    failure: {
+      field: "components",
+      offset: 4096,
+      extent: {
+        availableBytes: end - 1 - 4096,
+        requiredBytes: end - 4096,
+      },
+    },
   });
 });
 
@@ -678,7 +790,20 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     value: { present: false, limitations: [] },
   });
   const cut = inspectFooter(facts.dataEnd - 1, null);
-  expect(cut).toMatchObject({ ok: false, error: { kind: "truncated" } });
+  expect(cut).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        offset: facts.headerOccupied,
+        field: "components",
+        extent: {
+          availableBytes: facts.dataEnd - 1 - facts.headerOccupied,
+          requiredBytes: facts.dataEnd - facts.headerOccupied,
+        },
+      },
+    },
+  });
   const signed = appendAvbFooter(image.subarray(0, facts.dataEnd), {
     vbmetaOffset: facts.imageEnd,
     originalImageSize: facts.dataEnd,

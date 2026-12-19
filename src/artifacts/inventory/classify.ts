@@ -10,7 +10,7 @@ import {
   releaseRootArtifact,
   abortIfNeeded,
   assertArtifactSelectedSource,
-  malformedArtifact,
+  artifactFormatFailure,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -26,7 +26,9 @@ import {
   type EspFlashSelection,
 } from "../../domain/firmware/espFlashLocation.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
+import { isTruncatedQualcommMbnSelection } from "../../domain/artifactFormatRecognition.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
+import { isTruncatedRiffXma2Selection } from "../../domain/mediaAssetFormats.js";
 import {
   ArtifactEmbeddedFormatProbes,
   type ArtifactEmbeddedFormatProbeFacts,
@@ -351,10 +353,7 @@ export const hasEmbeddedManagedResources = async (
   probes: ArtifactEmbeddedFormatProbes,
 ): Promise<boolean> => {
   const managed = await probes.managedImage();
-  if (managed.state === "malformed")
-    throw malformedArtifact("dotnet-assembly", managed.reason, {
-      field: "cli-header",
-    });
+  if (managed.state === "invalid") throw artifactFormatFailure(managed.failure);
   return managed.state === "located" && managed.location.resources !== null;
 };
 
@@ -559,11 +558,30 @@ const classifyRootFormat = async (
     malformedPe: content.malformedPe === true,
   };
   if (
+    format === "file" &&
+    isTruncatedQualcommMbnSelection(
+      classificationPath,
+      evidence.prefix,
+      archiveBytes,
+    )
+  )
+    return { admission: "qualcomm-mbn", rootNativeFacts };
+  if (
     (format === "file" || format === "unknown") &&
     !claimsExecutableHeader(evidence.prefix, archiveBytes) &&
     (await hasTrailingZipArchive(archiveBytes, read))
   )
     return { admission: zipRootPackageFormat(lower), rootNativeFacts };
+
+  if (
+    format === "file" &&
+    isTruncatedRiffXma2Selection(
+      classificationPath,
+      evidence.prefix,
+      archiveBytes,
+    )
+  )
+    return { admission: "riff-xma2", rootNativeFacts };
   if (["elf", "pe", "mach-o", "mach-o-universal"].includes(format)) {
     const embeddedProbe = await classifyEmbeddedExecutablePackage(
       embeddedProbes,

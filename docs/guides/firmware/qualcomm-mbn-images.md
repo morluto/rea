@@ -8,6 +8,9 @@ equals the sum of the payload region sizes, and the whole code region lies
 inside the file. Version 3 also checks the signature and certificate-chain
 pointers against the derived layout. Every signature-based format is tried first.
 
+A file named `.mbn` with a known version and a short fixed header reports
+the available and required header byte counts.
+
 REA reads the header offline. It locates the signature and certificate
 chain and reports their sizes; it does not verify signatures, check
 certificates, recompute hashes, or bypass secure boot.

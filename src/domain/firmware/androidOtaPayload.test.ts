@@ -55,6 +55,52 @@ const parse = (bytes: Uint8Array) => {
   );
 };
 
+it.each([
+  ["contiguous", "AAAABBBB", [0, 4], 0, 0, 0],
+  ["prefix", "HIDDENAAAABBBB", [6, 10], 6, 1, 0],
+  ["interior", "AAAAHIDDENBBBB", [0, 10], 6, 1, 4],
+  ["before signature", "AAAABBBBHIDDEN", [0, 4], 6, 1, 8],
+  ["NUL interior", "AAAA\0\0\0\0\0\0BBBB", [0, 10], 6, 1, 4],
+  ["multiple gaps", "xxAAAAYYBBBBzzz", [2, 8], 7, 3, 0],
+  ["reordered", "BBBBAAAA", [4, 0], 0, 0, 0],
+  ["shared", "AAAA", [0, 0], 0, 0, 0],
+  ["overlapping", "AAAAAA", [0, 2], 0, 0, 0],
+] as const)(
+  "accounts for %s operation blob ranges",
+  (_name, raw, offsets, count, ranges, first) => {
+    const parsed = parse(
+      buildAndroidOtaPayload({
+        blockSize: 4,
+        rawBlob: Buffer.from(raw),
+        partitions: [
+          {
+            name: "system",
+            operations: offsets.map((dataOffset, index) => ({
+              type: 0,
+              dataOffset,
+              data: Buffer.from(raw).subarray(dataOffset, dataOffset + 4),
+              dstExtents: [{ startBlock: index, numBlocks: 1 }],
+            })),
+          },
+        ],
+      }),
+    );
+    if (!parsed.ok) throw parsed.error;
+    const notes = parsed.value.limitations.filter((note) =>
+      note.includes("inside the Android OTA blob span"),
+    );
+    expect(notes).toEqual(
+      count === 0
+        ? []
+        : [
+            `${String(count)} byte(s) in ${String(ranges)} range(s), the first at offset ${String(parsed.value.header.blobOffset + first)}, inside the Android OTA blob span were not claimed by operations or the payload signature and were not inventoried.`,
+          ],
+    );
+    if (count > 0) expect(parsed.value.unclaimedInteriorBytes).toBe(count);
+    expect(parsed.value.unclaimedSuffixBytes).toBe(0);
+  },
+);
+
 const reconstructPartition = (
   partition: AndroidOtaPartition,
   blockSize: number,
@@ -68,6 +114,29 @@ const reconstructPartition = (
     async () => {},
     options,
   );
+
+it("does not count unchecked gap bytes when the blob is truncated", () => {
+  const bytes = buildAndroidOtaPayload({
+    blockSize: 4,
+    rawBlob: Buffer.from("HIDDENDATA"),
+    partitions: [
+      {
+        name: "system",
+        operations: [{ type: 0, dataOffset: 6, data: Buffer.from("DATA") }],
+      },
+    ],
+  });
+  const header = parseAndroidOtaHeader(bytes, bytes.length);
+  if (!header.ok) throw header.error;
+  const parsed = parse(bytes.subarray(0, header.value.blobOffset + 2));
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.blobTruncated).toBe(true);
+  expect(
+    parsed.value.limitations.some((note) =>
+      note.includes("inside the Android OTA blob span"),
+    ),
+  ).toBe(false);
+});
 
 const header = (fields: {
   readonly version?: bigint;
@@ -427,7 +496,14 @@ it("refuses a bad magic, truncated header, and a truncated manifest", () => {
   });
   expect(parse(header({ length: 12 }))).toMatchObject({
     ok: false,
-    error: { kind: "truncated" },
+    error: {
+      kind: "truncated",
+      failure: {
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: 24 },
+      },
+    },
   });
   const full = fullAndroidOtaPayload();
   const parsed = parse(full);
@@ -439,7 +515,17 @@ it("refuses a bad magic, truncated header, and a truncated manifest", () => {
   );
   expect(parse(cut)).toMatchObject({
     ok: false,
-    error: { kind: "truncated" },
+    error: {
+      kind: "truncated",
+      failure: {
+        offset: parsed.value.header.manifestOffset,
+        field: "manifest",
+        extent: {
+          availableBytes: Math.min(8, parsed.value.header.manifestSize),
+          requiredBytes: parsed.value.header.manifestSize,
+        },
+      },
+    },
   });
 });
 
