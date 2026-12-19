@@ -1518,7 +1518,9 @@ placeholder start times, skipped jobs, and missing or invalid timestamps remain
 unknown. The reporter targets each selected run and attempt explicitly.
 Summed job elapsed time is parallel work, not workflow wall time, CPU time,
 memory usage, or billing. Step names identify samples, not complete transfer
-costs. Its queue, execution, and failures are independent of the required gate
+costs. A named install step that starts with `npm ci` contributes its whole
+duration, including any later commands in the same step. The timing collector's
+queue, execution, and failures are independent of the required gate
 and publication. CPU time and peak process-family memory are not measured by this API.
 
 The build job saves portable Turbo outputs across runs. Linux real-system lanes
