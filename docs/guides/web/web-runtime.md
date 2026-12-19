@@ -48,7 +48,12 @@ Wait for the actual armed progress event before performing an action. MCP emits 
 Results retain:
 
 - The selected target, frame and document loader identity; local armed/end timestamps and separate backend monotonic coverage timestamps.
-- Every admitted producer function/block range, exclusive end offset and execution count in UTF-16 code units, with verified bounds when exact text is available. Nested/overlapping counts are preserved and must not be summed.
+- Each admitted function or block range has `start_offset` and exclusive
+  `end_offset` in UTF-16 code units. Use these offsets to slice the matching
+  script text. `source_bounds` is `verified` when REA checked the range against
+  captured text and `unknown` when the text was unavailable. The range's
+  `count` records executions. Do not add counts across nested or overlapping
+  ranges.
 - Main-document script inventory, exact session script IDs, resource start coordinates, sourceURL/source-map declarations, producer hash and independently computed UTF-8 text digest.
 - Armed-window requests from the selected main frame and selected origins, complete reported initiator objects (including stack hierarchy/descriptions), derived callsites, exact script-ID associations and unresolved async parent IDs. Source association does not establish UI causality. Callsite and listener `line_number`/`column_number` values are CDP's zero-based lines and UTF-16 columns in the resource named by `url`. With a `script_id`, that is the script's enclosing resource: the script file for an external script, or the HTML document for an inline script. `resource_start` is where the script text starts in that resource. A callsite with an empty `script_id` comes from the request's reported initiator rather than a script call frame, such as markup that the parser read in a document or a module import in a script file. It still locates a position in `url`, but has no session-script association, so it cannot be joined to captured source or `resource_start`. `trace_web_source_location` takes one-based, script-relative lines and zero-based UTF-16 columns.
 
