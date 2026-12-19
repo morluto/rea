@@ -12,13 +12,15 @@ const body =
   '<button type="button" data-dino-start>Play</button>' +
   '<button type="button" data-dino-jump>Jump</button>' +
   '<button type="button" data-dino-reset>Restart</button>' +
-  '<output data-dino-speed>6.0</output>' +
+  "<output data-dino-speed>6.0</output>" +
   '<input type="range" data-dino-slider min="2" max="18" step="0.1" value="6" />' +
   '<input type="checkbox" data-dino-auto checked /></div>' +
   '<p data-dino-status role="status">Original rule</p></figure></body></html>';
 
 async function dinoPage(t, translations) {
-  const browser = await chromium.launch({ executablePath: process.env.REA_BROWSER_EXECUTABLE });
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.route("**/*", (route) => {
@@ -27,7 +29,10 @@ async function dinoPage(t, translations) {
     if (url.pathname === "/")
       return route.fulfill({ contentType: "text/html", body });
     if (url.pathname.startsWith("/assets/dino-"))
-      return route.fulfill({ contentType: "text/javascript", path: fileURLToPath(new URL(`public${url.pathname}`, import.meta.url)) });
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL(`public${url.pathname}`, import.meta.url)),
+      });
     if (url.pathname === "/assets/i18n.js") return translations(route);
     return route.abort();
   });
@@ -64,4 +69,30 @@ await test("the dinosaur demo stays playable when translations fail", async (t) 
     "Paused. Press Play to continue.",
     "the controls keep driving the game without translated labels",
   );
+});
+
+await test("the dinosaur demo plays while labels are loading", async (t) => {
+  const gate = Promise.withResolvers();
+  const page = await dinoPage(t, async (route) => {
+    await gate.promise;
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: `export const t = (message) => ({
+        "Pause": "Suspendre",
+        "Running. Space or Jump clears a cactus.": "En cours."
+      }[message] ?? message);`,
+    });
+  });
+  try {
+    await page.goto(`${origin}/`);
+    const button = page.locator("[data-dino-start]");
+    const status = page.locator("[data-dino-status]");
+    await button.click({ timeout: 3000 });
+    await status.filter({ hasText: "Running." }).waitFor({ timeout: 3000 });
+    gate.resolve();
+    await status.filter({ hasText: "En cours." }).waitFor({ timeout: 3000 });
+    assert.equal(await button.textContent(), "Suspendre");
+  } finally {
+    gate.resolve();
+  }
 });
