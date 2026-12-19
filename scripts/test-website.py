@@ -774,6 +774,20 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertFalse((site / "showcases").exists())
             self.assertFalse((site / "environments").exists())
 
+    def test_missing_image_content_cannot_silently_skip_search_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            source = ('<html lang="en"><head><meta property="OG:IMAGE">'
+                      '<meta property="og:title" content="Guide"></head><body>Guide</body></html>')
+            page.write_text(source)
+            with self.assertRaisesRegex(ValueError, "index.html.*og:image"):
+                PREPARE.prepare_search_images(site)
+            self.assertEqual(page.read_text(), source)
+            page.write_text("<html><head></head><body>Unlisted</body></html>")
+            PREPARE.prepare_search_images(site)
+            self.assertNotIn("application/ld+json", page.read_text())
+
     def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
         from bs4 import BeautifulSoup
 
