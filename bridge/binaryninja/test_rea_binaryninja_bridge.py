@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -257,6 +258,15 @@ def fixture_api(package_file):
             stream.write(stage + "\n")
 
     def view_for(path):
+        if (log.parent / "refuse-load").exists():
+            record("refused")
+            return None
+        hold = log.parent / "hold-load"
+        if hold.exists():
+            record("loading")
+            (log.parent / "loading.pid").write_text(str(os.getpid()), encoding="ascii")
+            while hold.exists():
+                time.sleep(0.02)
         view = FakeView("ELF", Path(path).read_bytes())
         view.platform.name = "linux-x86_64"
         close = view.file.close
