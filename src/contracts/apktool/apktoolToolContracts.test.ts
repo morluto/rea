@@ -24,7 +24,9 @@ it("describes decode_android_resources budgeted delivery and withheld-summary re
 });
 
 it("keeps decode_android_resources summary and resource-view paging documented", () => {
-  expect(description).toContain("returns counts without strings or manifest text");
+  expect(description).toContain(
+    "returns counts without strings or manifest text",
+  );
   expect(description).toContain(
     'view {kind: "android-resources", facet: "strings"} pages strings',
   );
