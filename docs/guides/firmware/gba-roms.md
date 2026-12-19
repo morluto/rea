@@ -32,11 +32,19 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
 - `multiboot_layout` and `multiboot`. A multiboot image is sent over the link
   cable into 256 KiB of work RAM at `0x02000000` and repeats this header with
   extra fields at `0xC0..0xE4`. The layout is `possible` when the file fits
-  in 256 KiB and the word at `0xC0` is an ARM `B`; `multiboot` then holds
-  `ram_entry`, `boot_mode`, `slave_id` and `joybus_entry`. A field the file
+  in 256 KiB and the ARM `B` at `0xC0` has a nonnegative target offset.
+  A branch before offset zero leaves `multiboot_layout` at `not-applicable`.
+  When the layout is possible, `multiboot` holds `ram_entry`, `boot_mode`,
+  `slave_id` and `joybus_entry`. A field the file
   ends before is null, not zero. Nothing in the
   header states how an image is booted, so `possible` is not a claim that it
   is a multiboot image.
+
+Check each `target_offset` against `rom_bytes` before trying to read the
+target instruction. REA calculates the branch destination even when the
+file ends before it. For example, a 196-byte file can contain the branch
+at `0xC0` and report `multiboot_layout: "possible"` with a `ram_entry`
+target of `0xE0`. The instruction at that destination is outside the file.
 
 ## Members
 
