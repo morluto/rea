@@ -386,6 +386,14 @@ it("reports an ESP image cut inside its header as truncated", async () => {
   });
 });
 
+it("keeps a short x86 jump stub out of ESP inventory", async () => {
+  const x86 = Buffer.from([
+    0xe9, 0x06, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3,
+  ]);
+  const inventory = await scanCanonicalArtifactInventory(await writeImage(x86));
+  expect(inventory.manifest.root_format).toBe("file");
+});
+
 it("reports a named ESP8266 image cut inside its header as truncated", async () => {
   const header = Buffer.alloc(7);
   header[0] = 0xe9;

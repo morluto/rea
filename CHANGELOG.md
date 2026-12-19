@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Report an ESP image cut inside its 24-byte fixed header after the magic, segment count, flash mode and flash speed are observed as truncated.
+- Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 

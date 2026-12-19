@@ -73,8 +73,8 @@ describe("ESP image recognition", () => {
     ["a header alone", APP.subarray(0, 24), "esp-image"],
     ["a header cut one byte before its end", APP.subarray(0, 23), "esp-image"],
     [
-      "a header cut after its flash mode and speed",
-      APP.subarray(0, 4),
+      "a header cut after both chip ID and possible ESP8266 segment header",
+      APP.subarray(0, 16),
       "esp-image",
     ],
     ["an ESP8266 v1 image", esp8266Image(), "esp8266"],
@@ -99,6 +99,10 @@ describe("ESP image recognition", () => {
     ["a hash_appended byte of 2", changed(23, 2)],
     ["an unaligned first segment length", changed(28, 0x21)],
     ["fewer than four header bytes", APP.subarray(0, 3)],
+    ["only the shared flash fields", APP.subarray(0, 4)],
+    ["a possibly incomplete ESP8266 segment header", APP.subarray(0, 15)],
+    ["an unknown chip in a short header", changed(13, 0xff).subarray(0, 23)],
+    ["a short ESP8266 image header", esp8266Image().subarray(0, 8)],
     [
       "an x86 jump stub",
       Buffer.from([0xe9, 0x0d, 0x01, 0xb4, 0x09, ...Buffer.alloc(59)]),
