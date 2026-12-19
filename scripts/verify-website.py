@@ -229,6 +229,7 @@ class HtmlReferences(PageMetadata):
         self.named_anchors = ()
         self.references = []
         self.duplicate_ids = []
+        self.invalid_ids = []
         self.canonicals = []
         self.lang = None
         self.direction = None
@@ -282,6 +283,10 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
+        if namespace == "html" and "id" in attributes and (
+            not identifier or re.search(r"[ \t\n\r\f]", identifier)
+        ):
+            self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
@@ -656,6 +661,8 @@ def check_site(site):
                 checked = checked_reference(values[0], label, errors)
                 if checked is None or check_local_reference(path, label, *checked) != expected:
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
+        for identifier in page.invalid_ids:
+            errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:

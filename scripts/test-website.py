@@ -1879,6 +1879,16 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                              "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
                 self.assertTrue(any(expected in error for error in errors), errors)
 
+    def test_html_ids_must_be_nonempty_and_free_of_ascii_whitespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id></div><p id=""></p><p id="two words"></p><i id="a&#9;b"></i>'
+                '<template><p id="not active"></p></template><span id="a&nbsp;b"></span>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
+
     def test_blank_frame_sources_do_not_resolve_to_the_containing_page(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
