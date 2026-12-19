@@ -106,7 +106,15 @@ const informationFlags = new Set([
   "--rules",
   "--print-config",
 ]);
-const duplicateInformationFlags = new Set(["--help", "-h", "--version", "-V"]);
+const duplicateInformationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--list",
+  "--semantic-models",
+  "--debug",
+]);
 
 try {
   const lintWithArguments = mode === "lint" || mode === "typed-lint";
