@@ -148,6 +148,8 @@
 
 - Preserve the current breadcrumb label when it follows a wrapped navigation link. [#21587](https://github.com/morluto/rea/pull/21587). Thanks @ShuaixinHuang.
 
+- Report a LabVIEW RSRC file cut inside its six-byte magic as a truncated header, with the available and required byte counts. Thanks @Plastic-time.
+
 - Use image alternatives when publishing breadcrumb names for search engines. [#21629](https://github.com/morluto/rea/pull/21629). Thanks @ShuaixinHuang.
 
 - Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
