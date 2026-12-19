@@ -51,6 +51,21 @@ fingerprint and the same known architecture. Extents are never guessed from the
 next entry, and relocations are not normalized. A larger mapped read can serve
 several observed bodies; only needed ranges need to be captured.
 
+If a selected read returns `evidence_integrity_mismatch`, use `details.side`
+and `details.evidence_id` to locate the observation. Compare
+`requested_address` and `reported_address` before choosing a replacement:
+
+- `requested_address_unverified` means the request cannot be parsed as a
+  coordinate. For example, a request for `30` does not establish that the
+  caller meant the reported `0x30`.
+- `address_space_unverified` can occur when the offsets agree but only one
+  address names a space, as with `CODE:0x30` and `0x30`.
+
+For these two reasons, verify the intended offset and address space, then
+select a consistent read or omit it if you can compare without the bytes.
+Two different offsets or two conflicting explicit spaces contradict the
+request. REA marks that failure with `retry_class: "never"`.
+
 For a matched function, its `evidence_links` include the selected byte reads
 that covered its body. Request the `function-matches` view with
 `collection: "byte-sources"` to page the selected `read_bytes` source IDs,
