@@ -49,6 +49,9 @@ attachment and configuration restoration across clients.
 npx rea-agents setup
 ```
 
+REA can inspect files on its own. For deeper analysis of compiled programs,
+it uses a separate tool such as [Ghidra](#ghidra).
+
 Choose the agents to configure, review the proposed paths and changes, and
 approve the plan. npm's package-download approval and REA's setup approval are
 separate. Setup asks before changing agent configuration or installing Hopper.
