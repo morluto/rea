@@ -6,8 +6,9 @@ on:
       - .github/workflows/real-jvm-archives.yml
       - tests/fixtures/jvm/ArchiveFixture.java
       - tests/acceptance/applications/jvmArchiveCarriers.test.ts
+      - src/domain/formatMetadata/jarMetadata.ts
       - src/domain/java/jar*.ts
-      - src/resources/zipJarManifest.ts
+      - src/resources/zipJarManifest*.ts
   workflow_dispatch:
 
 permissions:

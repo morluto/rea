@@ -769,23 +769,42 @@ cliTest.skipIf(realArchives === undefined)(
       expect(inventoryFromInspection(active.structuredContent)).toEqual(
         inventory,
       );
-      const selected = inventory.occurrences.find(
-        (row) => row.logical_path === entry,
-      );
-      if (selected === undefined)
-        throw new Error("Missing JDK member " + entry);
+      const outputs = new Map([[entry, expected]]);
+      if (release === 17) {
+        expect(inventory.occurrences).toContainEqual(
+          expect.objectContaining({
+            logical_path: "META-INF/versions/11/example/Version.class",
+          }),
+        );
+        const base = await readFile(fixture("companion.class"));
+        const name = await readFile(fixture("companion.entry"), "utf8");
+        expect(name).toBe("example/Companion.class");
+        expect(base.readUInt16BE(6)).toBe(52);
+        outputs.set(name, base);
+      }
+      const ids = [...outputs.keys()].map((name) => {
+        const selected = inventory.occurrences.find(
+          (row) => row.logical_path === name,
+        );
+        if (selected === undefined)
+          throw new Error("Missing JDK member " + name);
+        return selected.occurrence_id;
+      });
       const selection =
         release === undefined
-          ? { occurrence_ids: [selected.occurrence_id] }
+          ? { occurrence_ids: ids }
           : {
               jar_class: {
-                internal_name: "example/Version",
+                internal_name:
+                  outputs.size === 1
+                    ? "example/Version"
+                    : ["example/Version", "example/Companion"],
                 java_release: release,
               },
             };
       const args =
         selection.jar_class === undefined
-          ? ["--occurrence-id", selected.occurrence_id]
+          ? ["--occurrence-id", ids[0]!]
           : ["--jar-class", JSON.stringify(selection.jar_class)];
       const result = await cli.run({
         arguments: [
@@ -810,18 +829,19 @@ cliTest.skipIf(realArchives === undefined)(
           parseEvidence(raw).normalized_result,
         );
         expect(extracted.containment_verified).toBe(true);
-        expect(extracted.extraction_manifest.selected_occurrence_ids).toEqual([
-          selected.occurrence_id,
-        ]);
-        expect(extracted.artifacts).toEqual([
-          expect.objectContaining({
-            relative_path: entry,
-            sha256: createHash("sha256").update(expected).digest("hex"),
-          }),
-        ]);
-        expect((await readFile(join(output, entry))).equals(expected)).toBe(
-          true,
-        );
+        expect(
+          extracted.extraction_manifest.selected_occurrence_ids.toSorted(),
+        ).toEqual(ids.toSorted());
+        expect(extracted.artifacts).toHaveLength(outputs.size);
+        for (const [name, bytes] of outputs) {
+          expect(extracted.artifacts).toContainEqual(
+            expect.objectContaining({
+              relative_path: name,
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+            }),
+          );
+          expect((await readFile(join(output, name))).equals(bytes)).toBe(true);
+        }
       }
       expect((await readFile(path)).equals(original)).toBe(true);
       return join(cliOutput, entry);
@@ -833,11 +853,8 @@ cliTest.skipIf(realArchives === undefined)(
       "app.war",
       await readFile(fixture("app.war")),
     );
-    await extract(
-      war,
-      "WEB-INF/classes/example/Version.class",
-      await readFile(fixture("8.class")),
-    );
+    const baseClass = await readFile(fixture("8.class"));
+    await extract(war, "WEB-INF/classes/example/Version.class", baseClass);
     const nested = await extract(war, "WEB-INF/lib/library.jar", library);
     for (const release of [8, 11, 17, 21]) {
       const entry = await readFile(fixture(String(release) + ".entry"), "utf8");
@@ -847,5 +864,10 @@ cliTest.skipIf(realArchives === undefined)(
       );
       await extract(nested, entry, expected, release);
     }
+    const inactiveEntry = await readFile(fixture("inactive.entry"), "utf8");
+    const inactiveClass = await readFile(fixture("inactive.class"));
+    expect(inactiveEntry).toBe("example/Version.class");
+    expect(inactiveClass.equals(baseClass)).toBe(true);
+    await extract(fixture("inactive.jar"), inactiveEntry, inactiveClass, 17);
   },
 );
