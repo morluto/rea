@@ -19,7 +19,7 @@ if (search && input && status && empty) {
       if (matches) count += 1;
     }
     status.textContent = t("Contributors: {count}", {
-      count: new Intl.NumberFormat(document.documentElement.lang).format(count),
+      count: count.toLocaleString(document.documentElement.lang || undefined),
     });
     empty.hidden = count !== 0;
   }
