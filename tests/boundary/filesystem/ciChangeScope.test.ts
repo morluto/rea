@@ -942,6 +942,42 @@ it("traces an exact template import alongside an unrelated changed test", async 
 });
 
 it.for([
+  [
+    "src/domain/zipPackageFormat.ts",
+    [
+      "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+      "tests/boundary/filesystem/zipDetection.test.ts",
+    ],
+  ],
+  [
+    "src/resources/ZipArtifactReader.ts",
+    ["tests/boundary/filesystem/artifactZipIntegrity.test.ts"],
+  ],
+  [
+    "src/resources/AsarHeader.ts",
+    ["tests/boundary/filesystem/zipDetection.test.ts"],
+  ],
+] as const)(
+  "keeps container inventory consumers selected when %s changes",
+  async ([input, consumers]) => {
+    const { directory } = await fixture();
+    const producer = "tests/boundary/filesystem/containerProducer.test.ts";
+    const module = input.replace(/\.ts$/u, ".js");
+    await change(directory, [producer], `import "../../../${module}";\n`);
+    const base = await change(directory, [input, ...consumers]);
+    const head = await change(directory, [input], "Container reader update\n");
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      testSelection: {
+        mode: "selected",
+        files: [...consumers, producer].sort(),
+        shards: 1,
+      },
+      testShards: ["1/1"],
+    });
+  },
+);
+
+it.for([
   "src/domain/jsonStringByteLength.ts",
   "src/domain/jsonValueByteLength.ts",
   "src/domain/jsonSerialization.ts",

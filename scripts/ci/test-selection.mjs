@@ -211,6 +211,22 @@ const EXPLICIT_TEST_OWNERS = [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
+  [
+    "src/domain/zipPackageFormat.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+  ],
+  [
+    "src/domain/zipPackageFormat.ts",
+    "tests/boundary/filesystem/zipDetection.test.ts",
+  ],
+  [
+    "src/resources/ZipArtifactReader.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+  ],
+  [
+    "src/resources/AsarHeader.ts",
+    "tests/boundary/filesystem/zipDetection.test.ts",
+  ],
 ];
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
