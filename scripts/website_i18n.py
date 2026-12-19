@@ -900,6 +900,18 @@ def replace_language_markup(source, root, relative, code, available, suggestions
     return apply_edits(source, edits)
 
 
+def is_language_choice(node):
+    """Only links inside the language picker already have edition-specific targets."""
+    if node.tag != "a" or "data-language" not in node.attrs:
+        return False
+    parent = node.parent
+    while parent:
+        if parent.tag == "details" and "language-picker" in (parent.attrs.get("class") or "").split():
+            return True
+        parent = parent.parent
+    return False
+
+
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
@@ -913,7 +925,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     for node in Document(source, track_attribute_spans=True).nodes:
         if node.in_template:
             continue
-        if "data-language" in node.attrs:
+        if is_language_choice(node):
             continue
         if node.tag == "html":
             if metadata is None:
