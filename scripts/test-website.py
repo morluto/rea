@@ -2076,6 +2076,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing aria-activedescendant target: option other",
             ])
 
+    def test_table_headers_reject_self_links_and_duplicate_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th id="a" headers="a">Name</th><th id="b">Date</th></tr>'
+                '<tr><td headers="a b a">Value</td><td headers="b">Today</td></tr></table>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "[headers]" in e], [
+                "index.html: th[headers] references itself: a",
+                "index.html: repeated td[headers] target: a",
+            ])
+
     def test_table_headers_must_belong_to_the_same_table(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
