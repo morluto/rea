@@ -23,6 +23,25 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_explicit_labels_require_labelable_html_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<label for="panel">Panel</label><div id="panel"></div>'
+                '<label for="secret">Secret</label><input type="HIDDEN" id="secret">'
+                '<label for="drawing">Drawing</label><svg id="drawing"></svg>'
+                '<label for="query">Query</label><input id="query">'
+                '<label for="total">Total</label><output id="total"></output>'
+                '<label for="custom">Custom</label><custom-input id="custom"></custom-input>'
+                '<template><label for="panel">Inert</label></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            f"index.html: form association label[for] requires a labelable element: {target}"
+            for target in ("panel", "secret", "drawing")
+        ])
+
     def test_accessible_names_and_descriptions_require_live_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

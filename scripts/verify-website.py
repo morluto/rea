@@ -238,6 +238,7 @@ class HtmlReferences(PageMetadata):
         self.form_targets = []
         self.form_ids = set()
         self.datalist_ids = set()
+        self.labelable_ids = set()
         self.empty_asset_attributes = []
         self.style_references = []
 
@@ -287,6 +288,12 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and (
+                tag in ("button", "meter", "output", "progress", "select", "textarea")
+                or (tag == "input" and (attributes.get("type") or "").lower() != "hidden")
+                or "-" in tag
+            ):
+                self.labelable_ids.add(identifier)
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -619,6 +626,8 @@ def check_site(site):
         for attribute, target in page.form_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing form association {attribute}: {target}")
+            elif attribute == "label[for]" and target not in page.labelable_ids:
+                errors.append(f"{label}: form association {attribute} requires a labelable element: {target}")
             elif attribute.endswith("[form]") and target not in page.form_ids:
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
