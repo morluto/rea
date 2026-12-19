@@ -90,8 +90,8 @@ A truncated file whose header and manifest still fit keeps the partition
 table and records that the blob was truncated. An incomplete signature is
 skipped, with its declared size retained and its count left unknown. Manifest
 and signature size limits apply only when those regions fit in the file. A
-payload cut inside the 24-byte header or before the declared manifest ends
-returns `unsupported_target` with `details.failure_kind` `truncated`,
+payload cut inside the 24-byte header, including one that ends inside the
+`CrAU` magic, or before the declared manifest ends returns `unsupported_target` with `details.failure_kind` `truncated`,
 `details.offset` and `details.field` (`header` at 0, or `manifest` at 24),
 and `details.available_bytes` and `details.required_bytes`. If the manifest
 shows that operation bytes end beyond the payload, inventory reports unknown
