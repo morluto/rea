@@ -45,6 +45,7 @@ const inspectionSchema = z.strictObject({
   processSample: z.literal(true).optional(),
   configPathOwnership: z.literal(true).optional(),
   nativeUi: z.literal(true).optional(),
+  runtimeKeepFiles: z.literal(true).optional(),
 });
 
 type NativeCall = (

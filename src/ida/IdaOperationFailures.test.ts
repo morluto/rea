@@ -72,7 +72,14 @@ it("preserves a rejected headless decompile diagnostic with completed lookup evi
         action: expect.stringContaining("Upgrade the upstream ida-pro-mcp"),
       },
       details: {
-        diagnostics: { reason: safeReason, endpoint: config.url },
+        diagnostics: {
+          reason: safeReason,
+          endpoint: config.url,
+          retained_database: {
+            workspace: dirname(producer.inputPath),
+            idb_path: `${producer.inputPath}.i64`,
+          },
+        },
         partial_observation: {
           provider: { id: "ida" },
           operation: "procedure_pseudo_code",
@@ -102,12 +109,10 @@ it("preserves a rejected headless decompile diagnostic with completed lookup evi
     const database = producer.database;
     expect((await client.close()).ok).toBe(true);
     expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual([
-      { name: "idb_close", args: { database, save: false } },
+      { name: "idb_close", args: { database, save: true } },
     ]);
     expect(producer.closes).toBe(1);
-    await expect(stat(dirname(producer.inputPath))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    expect((await stat(dirname(producer.inputPath))).isDirectory()).toBe(true);
   }
 });
 
@@ -203,13 +208,14 @@ describe("headless IDA tool diagnostics in partial evidence", () => {
         expect(bindingReason).toContain(callerPath);
         expect.soft(details.diagnostics.reason).toBe(safeReason);
       } finally {
+        const database = producer.database;
         expect((await client.close()).ok).toBe(true);
         expect(
           producer.calls.filter(({ name }) => name === "idb_close"),
-        ).toHaveLength(1);
-        await expect(stat(dirname(producer.inputPath))).rejects.toMatchObject({
-          code: "ENOENT",
-        });
+        ).toEqual([{ name: "idb_close", args: { database, save: true } }]);
+        expect((await stat(dirname(producer.inputPath))).isDirectory()).toBe(
+          true,
+        );
       }
     },
   );
@@ -274,9 +280,22 @@ describe("headless IDA partial operation evidence", () => {
             },
           },
         });
+        expect(result.error.diagnostics).toMatchObject({
+          retained_database: {
+            workspace: dirname(producer.inputPath),
+            save: "not_requested",
+          },
+        });
       }
     } finally {
+      const database = producer.database;
       expect((await client.close()).ok).toBe(true);
+      expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual(
+        [{ name: "idb_close", args: { database, save: false } }],
+      );
+      expect((await stat(dirname(producer.inputPath))).isDirectory()).toBe(
+        true,
+      );
     }
   });
 

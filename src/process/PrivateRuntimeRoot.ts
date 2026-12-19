@@ -34,6 +34,9 @@ export const privateRuntimeRootCapability = (
 
 export class PrivateRuntimeRoot {
   #closePromise: Promise<void> | undefined;
+  #keepFilesPromise: Promise<void> | undefined;
+  #keptFiles = false;
+  #keepRequested = false;
 
   private constructor(
     readonly path: string,
@@ -64,6 +67,7 @@ export class PrivateRuntimeRoot {
   }
 
   close(): Promise<void> {
+    if (this.#keepRequested) return this.keepFiles();
     this.#closePromise ??= (
       this.windowsRuntime === undefined
         ? rm(this.path, { recursive: true, force: true })
@@ -73,5 +77,26 @@ export class PrivateRuntimeRoot {
       throw cause;
     });
     return this.#closePromise;
+  }
+
+  keepFiles(): Promise<void> {
+    if (!this.#keepRequested && this.#closePromise !== undefined)
+      return this.#closePromise;
+    this.#keepRequested = true;
+    if (this.#keptFiles && this.#keepFilesPromise !== undefined)
+      return this.#keepFilesPromise;
+    this.#keepFilesPromise ??= (
+      this.windowsRuntime === undefined
+        ? Promise.resolve()
+        : Promise.resolve().then(() => this.windowsRuntime!.keepFiles())
+    )
+      .then(() => {
+        this.#keptFiles = true;
+      })
+      .catch((cause: unknown) => {
+        this.#keepFilesPromise = undefined;
+        throw cause;
+      });
+    return this.#keepFilesPromise;
   }
 }
