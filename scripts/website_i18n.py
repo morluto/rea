@@ -15,10 +15,12 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote, unquote, urlunsplit
 
 import polib
-import tinycss2
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
-from website_references import local_reference, reference_attributes, refresh_target, split_reference, srcset_attribute, srcset_candidates, srcset_references
+from website_references import (
+    declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
+    split_reference, srcset_attribute, srcset_candidates, srcset_references,
+)
 
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
@@ -953,50 +955,6 @@ def is_language_choice(node):
     return False
 
 
-def _css_string(value):
-    quoted = value.replace("\\", "\\\\").replace('"', '\\"')
-    return '"' + quoted.replace("\n", "\\a ").replace("\r", "\\d ").replace("\f", "\\c ") + '"'
-
-
-def edition_style(style, rewrite):
-    """Rebase local CSS references in a style attribute, leaving others untouched."""
-    declarations = tinycss2.parse_declaration_list(style, skip_comments=False, skip_whitespace=False)
-    changed = False
-
-    def visit(tokens, string_urls=False):
-        nonlocal changed
-        for token in tokens:
-            if token.type == "string" and string_urls and token.value:
-                replacement = rewrite(token.value)
-                if replacement != token.value:
-                    changed = True
-                    token.value = replacement
-                    token.representation = _css_string(replacement)
-            elif token.type == "url":
-                replacement = rewrite(token.value)
-                if replacement != token.value:
-                    changed = True
-                    token.value = replacement
-                    token.representation = "url(" + _css_string(replacement) + ")"
-            elif token.type == "function":
-                arguments = [value for value in token.arguments if value.type not in ("comment", "whitespace")]
-                if token.lower_name != "url":
-                    visit(token.arguments, token.lower_name in ("image-set", "-webkit-image-set", "image"))
-                elif len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
-                    replacement = rewrite(arguments[0].value)
-                    if replacement != arguments[0].value:
-                        changed = True
-                        arguments[0].value = replacement
-                        arguments[0].representation = _css_string(replacement)
-            elif token.type in ("{} block", "[] block", "() block"):
-                visit(token.content)
-
-    for declaration in declarations:
-        if declaration.type == "declaration":
-            visit(declaration.value)
-    return tinycss2.serialize(declarations) if changed else style
-
-
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
@@ -1068,7 +1026,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
         if style := node.attrs.get("style"):
-            value = edition_style(style, lambda reference: relative_reference(
+            value = rewrite_declaration_urls(style, lambda reference: relative_reference(
                 reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
             ))
             if value != style:
@@ -1143,6 +1101,7 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        references.extend(declaration_urls(node.attrs.get("style") or ""))
         refresh = refresh_target(node.tag, node.attrs)
         if refresh is not None:
             references.append(refresh[2])

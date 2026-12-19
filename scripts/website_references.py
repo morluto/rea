@@ -5,7 +5,8 @@ from urllib.parse import unquote, urlsplit
 
 import html5lib
 from markdown_it import MarkdownIt
-from tinycss2 import parse_blocks_contents, parse_stylesheet
+from tinycss2 import parse_blocks_contents, parse_component_value_list, parse_stylesheet, serialize
+from tinycss2.serializer import serialize_string_value
 import yaml
 
 from website import HeadTitleParser, link_relations
@@ -25,27 +26,27 @@ _FRONT_MATTER = re.compile(
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
 
 
-def _css_component_urls(tokens, *, string_urls=False):
+def _css_component_url_tokens(tokens, *, string_urls=False):
     for token in tokens:
         if (token.type == "url" or (string_urls and token.type == "string")) and token.value:
-            yield token.value
+            yield token
         elif token.type == "function":
             if token.lower_name == "url":
                 arguments = [value for value in token.arguments if value.type not in ("comment", "whitespace")]
                 if len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
-                    yield arguments[0].value
+                    yield arguments[0]
             else:
-                yield from _css_component_urls(
+                yield from _css_component_url_tokens(
                     token.arguments, string_urls=token.lower_name in ("image-set", "-webkit-image-set", "image")
                 )
         elif token.type in ("{} block", "[] block", "() block"):
-            yield from _css_component_urls(token.content)
+            yield from _css_component_url_tokens(token.content)
 
 
-def _css_rule_urls(rules):
+def _css_rule_url_tokens(rules):
     for rule in rules:
         if rule.type == "declaration":
-            yield from _css_component_urls(rule.value)
+            yield from _css_component_url_tokens(rule.value)
             continue
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
@@ -56,18 +57,19 @@ def _css_rule_urls(rules):
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
             if first is not None:
                 if first.type == "string" and first.value:
-                    yield first.value
+                    yield first
                 elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
-                    yield from _css_component_urls([first])
+                    yield from _css_component_url_tokens([first])
         elif keyword not in CSS_CONDITION_AT_RULES:
-            yield from _css_component_urls(rule.prelude)
+            yield from _css_component_url_tokens(rule.prelude)
         if rule.content is not None:
-            yield from _css_rule_urls(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
+            yield from _css_rule_url_tokens(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
 
 
 def css_references(source):
     """Yield decoded CSS URL references in source order."""
-    yield from _css_rule_urls(parse_stylesheet(source, skip_comments=True, skip_whitespace=True))
+    for token in _css_rule_url_tokens(parse_stylesheet(source, skip_comments=True, skip_whitespace=True)):
+        yield token.value
 
 
 def parse_markdown(source):
@@ -256,11 +258,29 @@ SVG_URL_PRESENTATION_ATTRIBUTES = {
 }
 
 
+def _declaration_url_tokens(components):
+    for item in parse_blocks_contents(components, skip_comments=True, skip_whitespace=True):
+        if item.type == "declaration":
+            yield from _css_component_url_tokens(item.value)
+
+
 def declaration_urls(declaration):
     """Yield CSS url() references from one declaration or presentation value."""
-    for item in parse_blocks_contents(declaration, skip_comments=True, skip_whitespace=True):
-        if item.type == "declaration":
-            yield from _css_component_urls(item.value)
+    for token in _declaration_url_tokens(declaration):
+        yield token.value
+
+
+def rewrite_declaration_urls(declaration, rewrite):
+    components = parse_component_value_list(declaration)
+    changed = False
+    for token in _declaration_url_tokens(components):
+        value = rewrite(token.value)
+        if value != token.value:
+            changed = True
+            token.value = value
+            quoted = '"' + serialize_string_value(value) + '"'
+            token.representation = "url(" + quoted + ")" if token.type == "url" else quoted
+    return serialize(components) if changed else declaration
 
 
 def svg_css_references(root):
@@ -308,6 +328,6 @@ def local_reference(value):
         url = split_reference(value)
     except ValueError:
         return None
-    if url.scheme or url.netloc or not url.path:
+    if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
         return None
     return url
