@@ -683,12 +683,12 @@ def new_page(root, route, title, description):
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
-    if path.exists():
+    if path.exists() or path.is_symlink():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
     available_markdown_sidecar(site, path)
     for language in inventory[1:]:
         edition = site / localized_path(path.relative_to(site), language["code"])
-        if edition.exists():
+        if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
         available_markdown_sidecar(site, edition)
     base = "../" * len(parts.parts) or "./"

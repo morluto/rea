@@ -1699,6 +1699,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertFalse((site / "guides").exists())
                 self.assertEqual(existing.read_text(), "Authored edition")
 
+    def test_new_page_preserves_dangling_html_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            inventory = [{"code": "en"}, {"code": "fr"}]
+            for route in ("demo", "fr/demo"):
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.symlink_to("reserved.html")
+                with patch.object(website_i18n, "languages", return_value=inventory), patch.object(
+                    WEBSITE, "shared_blocks", return_value={}
+                ), self.assertRaisesRegex(ValueError, "demo/index.html"):
+                    WEBSITE.new_page(root, "demo", "Demo", "Guide")
+                self.assertTrue(page.is_symlink())
+                self.assertFalse(page.with_name("reserved.html").exists())
+                page.unlink()
+                self.assertFalse((site / "demo/index.html").exists())
+
     def test_new_page_rejects_an_existing_markdown_download_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
