@@ -12,6 +12,8 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Report a cut ar member header as truncated and keep readable members in the partial inventory.
+
 - Report truncated NRO segments and assets with the required and available byte counts.
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
