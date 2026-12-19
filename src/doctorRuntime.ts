@@ -29,7 +29,7 @@ import {
   kunaSettingAffectsProbe,
 } from "./kuna/KunaDoctor.js";
 import {
-  BINARY_NINJA_DOCTOR_SETTINGS,
+  BINARY_NINJA_HEADLESS_DOCTOR_SETTINGS,
   binaryNinjaHeadlessConfigured,
   inspectBinaryNinjaHeadlessProvider,
 } from "./binaryNinjaHeadless/BinaryNinjaHeadlessDoctor.js";
@@ -242,7 +242,7 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ida: IDA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
-  "binary-ninja-headless": BINARY_NINJA_DOCTOR_SETTINGS,
+  "binary-ninja-headless": BINARY_NINJA_HEADLESS_DOCTOR_SETTINGS,
 };
 
 export const settingAffectsProbe = (
@@ -644,7 +644,7 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
-      const binaryNinja =
+      const binaryNinjaHeadless =
         unresolvedProvider(
           "binary-ninja-headless",
           unresolved,
@@ -700,7 +700,7 @@ export const createSystemDoctorHost = (
               }),
             ),
       ]);
-      return [...inspections, binaryNinja].map((inspection) =>
+      return [...inspections, binaryNinjaHeadless].map((inspection) =>
         providerSettingOrigins(
           inspection,
           inspectionEnvironment,

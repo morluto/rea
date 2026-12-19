@@ -567,18 +567,26 @@ it("shares one parsed IDA registration between timeout-budget and doctor project
   }
 });
 
-test("leaves headless engine availability unknown after checking the installed files", async () => {
+test("checks the headless installation independently of an unresolved GUI registration", async () => {
   expect(DOCTOR_PROVIDER_IDS).toContain("binary-ninja-headless");
   const root = await createTestTempDirectory("rea-binary-ninja-config-");
   const api = join(root, "python", "binaryninja");
   await mkdir(api, { recursive: true });
   await writeFile(join(api, "__init__.py"), "");
-  const host = createSystemDoctorHost({
-    BINARY_NINJA_INSTALL_DIR: root,
-    REA_BINARY_NINJA_PYTHON: process.execPath,
-  });
+  await mkdir(join(root, ".dsh"));
+  await writeFile(
+    join(root, ".dsh/cordis.patch.yml"),
+    [
+      ...dshRegistrationHeader,
+      `          BINARY_NINJA_INSTALL_DIR: ${JSON.stringify(root)}`,
+      `          REA_BINARY_NINJA_PYTHON: ${JSON.stringify(process.execPath)}`,
+      "          REA_BINARY_NINJA_MCP_CONFIG: !!js caller.path",
+      "",
+    ].join("\n"),
+  );
+  const host = createSystemDoctorHost({ HOME: root, USERPROFILE: root });
   try {
-    const inspections = await host.providerInspections?.([]);
+    const inspections = await host.providerInspections?.(["dsh"]);
     const inspection = inspections?.find(
       ({ id }) => id === "binary-ninja-headless",
     );
