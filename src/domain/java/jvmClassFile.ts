@@ -1,6 +1,7 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type {
   JvmBytecode,
+  JvmInterfacePage,
   JvmMemberPage,
   JvmReferencePage,
 } from "./jvmMembers.js";
@@ -428,7 +429,7 @@ const readMemberReferences = (
 
 export const parseJvmClassMetadata = (
   bytes: Uint8Array,
-  page?: JvmMemberPage | JvmReferencePage,
+  page?: JvmMemberPage | JvmReferencePage | JvmInterfacePage,
 ): JvmClassMetadata | null => {
   const cursor = new ClassFileCursor(bytes);
   const version = readClassVersion(cursor);
@@ -455,8 +456,22 @@ export const parseJvmClassMetadata = (
     return null;
   const interfaces = cursor.u2();
   if (interfaces === null) return null;
+  const readName = (index: number) => utf8Constant(cursor, pool, index);
   for (let index = 0; index < interfaces; index += 1) {
-    if (!poolHasTag(pool, cursor.u2(), 7)) return null;
+    const offset = cursor.position;
+    const reference = cursor.u2();
+    if (reference === null || !poolHasTag(pool, reference, 7)) return null;
+    if (page?.table === "interfaces")
+      page.add(
+        {
+          index,
+          byte_offset: offset,
+          byte_length: 2,
+          class_index: reference,
+          name_index: pool.first[reference]!,
+        },
+        readName,
+      );
   }
   const fields = readMembers(
     cursor,
