@@ -265,8 +265,13 @@ export const parseCliArgv = (
       const name = optionName(token.slice(2));
       if (name === undefined) return unknownFlag("--", token.slice(2));
       if (isCount(optionsSchema, name)) {
-        if (!retainedInvalidLiteral.has(name))
-          options[name] = ((options[name] as number | undefined) ?? 0) + 1;
+        if (!retainedInvalidLiteral.has(name)) {
+          // A "--flag=<n>" earlier stored the raw string; coerce before
+          // incrementing or "2" + 1 becomes "21".
+          const prior = options[name];
+          options[name] =
+            (typeof prior === "number" ? prior : Number(prior) || 0) + 1;
+        }
         continue;
       }
       if (isBoolean(optionsSchema, name)) {
@@ -284,8 +289,11 @@ export const parseCliArgv = (
         const name = aliasName.get(short);
         if (name === undefined) return parseFailure(`Unknown flag: -${short}`);
         if (isCount(optionsSchema, name)) {
-          if (!retainedInvalidLiteral.has(name))
-            options[name] = ((options[name] as number | undefined) ?? 0) + 1;
+          if (!retainedInvalidLiteral.has(name)) {
+            const prior = options[name];
+            options[name] =
+              (typeof prior === "number" ? prior : Number(prior) || 0) + 1;
+          }
           continue;
         }
         if (isBoolean(optionsSchema, name)) {

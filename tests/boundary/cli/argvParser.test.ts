@@ -240,3 +240,31 @@ describe("parseCliArgv", () => {
     });
   });
 });
+
+describe("a counted flag mixed with the = form", () => {
+  const counted = {
+    args: z.object({}),
+    options: z.object({
+      verbosity: z.number().default(0).meta({ count: true }),
+    }),
+    alias: { verbosity: "v" },
+  };
+
+  it("does not concatenate the stored string when incrementing", () => {
+    // "--verbosity=2" stores the raw "2"; a later bare -v incremented it as a
+    // string ("2" + 1 === "21"), then coerce produced 21 instead of 3.
+    expect(bound(["--verbosity=2", "-v"], counted).options).toEqual({
+      verbosity: 3,
+    });
+  });
+
+  it("handles repeated short flags after the = form", () => {
+    expect(bound(["--verbosity=1", "-vv"], counted).options).toEqual({
+      verbosity: 3,
+    });
+  });
+
+  it("still counts from zero when only the = form is used", () => {
+    expect(bound(["--verbosity=2"], counted).options).toEqual({ verbosity: 2 });
+  });
+});
