@@ -152,6 +152,16 @@ def refresh_references(tag, attrs):
         yield target[2]
 
 
+def first_attributes(attrs):
+    seen = set()
+    unique = []
+    for name, value in attrs:
+        if name not in seen:
+            seen.add(name)
+            unique.append((name, value))
+    return unique
+
+
 class _ReferenceParser(HeadTitleParser):
     def __init__(self, *, include_css=False):
         super().__init__()
@@ -159,6 +169,7 @@ class _ReferenceParser(HeadTitleParser):
         self.include_css = include_css
 
     def handle_starttag(self, tag, attrs):
+        attrs = first_attributes(attrs)
         super().handle_starttag(tag, attrs)
         if not self.template_depth:
             self.references.extend(
@@ -167,10 +178,8 @@ class _ReferenceParser(HeadTitleParser):
             attributes = dict(attrs)
             self.references.extend(srcset_references(tag, attributes))
             self.references.extend(refresh_references(tag, attrs))
-            if self.include_css:
-                style = next((value for name, value in attrs if name == "style"), None)
-                if style:
-                    self.references.extend(declaration_urls(style))
+            if self.include_css and (style := attributes.get("style")):
+                self.references.extend(declaration_urls(style))
 
     def handle_data(self, data):
         super().handle_data(data)

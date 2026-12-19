@@ -1100,6 +1100,32 @@ it.each([
   });
 });
 
+it("reports a lone pickle protocol marker as a truncated pickle header", async () => {
+  const error = await refusal(Buffer.from([0x80]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      reason: "Pickle PROTO at file offset 0 is truncated",
+      failure_kind: "truncated",
+      format: "model",
+      offset: 0,
+    },
+  });
+});
+
+it("keeps a one-byte non-pickle prefix malformed", async () => {
+  const error = await refusal(Buffer.from([0x7f]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      failure_kind: "malformed",
+      format: "model",
+    },
+  });
+});
+
 it("names the archive record of a malformed opcode inside data.pkl", async () => {
   const error = await refusal(
     pytorchZipFixture({
