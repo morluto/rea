@@ -966,6 +966,16 @@ Each two-byte entry points to a class constant at `class_index`, whose
 `name_index` points to the internal name. Inherited interfaces require
 inspecting the relevant parent classes or interfaces separately.
 
+Use `{"table":"class_constants","name":"[Ljava/lang/String;"}` to find
+class constants for an array of strings. Omit `name` to page through all
+`CONSTANT_Class` entries, including the class itself and repeated names.
+`index` counts those entries from zero in pool order. `class_index` is
+the original one-based pool slot. The three-byte range covers the tag
+and the two-byte `name_index`. Names can be internal names or array
+descriptors. An unused entry can still appear, and a type mentioned
+only in a descriptor can be absent. This table cannot establish the
+classpath or which classes were loaded.
+
 For fields, methods and references, supply `name` or `descriptor` for an
 exact, case-sensitive match, or both to select one signature, for example
 `{"table":"methods","name":"read","descriptor":"(I)V"}`. Offsets and
