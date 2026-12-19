@@ -65,7 +65,7 @@ export const isIntrinsicGlobalReference = (
 export const isUnmodifiedImportMetaProperty = (
   node: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
-  property: "url" | "dirname" | "filename",
+  property: "url" | "dirname" | "filename" | "resolve",
 ): boolean =>
   isImportMetaProperty(node, property) &&
   !ambientPathMayHaveChanged(state, ["import-meta", property]);
