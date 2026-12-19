@@ -300,29 +300,6 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                     self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
                     lookup.assert_not_called()
 
-    def test_github_source_routes_reject_submodules(self):
-        sha = "a" * 40
-        github = "https://github.com/example/project"
-        cases = (
-            (f"{github}/blob/{sha}/dependencies/lib", "GitHub blob URL"),
-            (f"{github}/tree/{sha}/dependencies/lib", "GitHub tree URL"),
-            (f"{github}/raw/{sha}/dependencies/lib", "Raw GitHub URL"),
-            (f"https://raw.githubusercontent.com/example/project/{sha}/dependencies/lib", "Raw GitHub URL"),
-        )
-        responses = (
-            {"type": "submodule"},
-            {"type": "file", "submodule_git_url": "https://github.com/example/library"},
-        )
-        for value, label in cases:
-            for response in responses:
-                with self.subTest(value=value, response=response), patch.object(
-                    AUDIT, "github_api", return_value=response
-                ) as lookup:
-                    report = AUDIT.probe_url(value)
-                    self.assertEqual(report["status"], "broken", report)
-                    self.assertEqual(report["reason"], f"{label} points to a submodule")
-                    lookup.assert_called_once_with(f"repos/example/project/contents/dependencies/lib?ref={sha}")
-
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"

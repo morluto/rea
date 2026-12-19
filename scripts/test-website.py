@@ -225,6 +225,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             f"repos/example/project/contents/vendor/library?ref={ref}": {
                 "type": "file", "submodule_git_url": "https://github.com/example/library.git",
             },
+            f"repos/example/project/contents/vendor/typed-library?ref={ref}": {"type": "submodule"},
             "repos/example/project/git/matching-refs/heads/releases": [{"ref": "refs/heads/releases"}],
             "repos/example/project/git/matching-refs/tags/releases": [],
             "repos/example/project/contents/download/packages/tool.zip?ref=releases": {"type": "file"},
@@ -233,8 +234,6 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         cases = (
             (f"https://raw.githubusercontent.com/example/project/{ref}/scripts", "broken"),
             (f"https://github.com/example/project/tree/{ref}/scripts", "ok"),
-            (f"https://raw.githubusercontent.com/example/project/{ref}/vendor/library", "broken"),
-            (f"https://github.com/example/project/tree/{ref}/vendor/library", "ok"),
             ("https://raw.githubusercontent.com/example/project/releases/download/packages/tool.zip", "ok"),
             ("https://github.com/example/project/releases/download/v1/tool.zip", "ok"),
             ("https://github.com/example/project/releases/download/v1/missing.zip", "broken"),
@@ -244,6 +243,20 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             for url, expected in cases:
                 with self.subTest(url=url):
                     self.assertEqual(audit_fixture_url(url)["status"], expected)
+            source_routes = (
+                (f"https://github.com/example/project/blob/{ref}/", "GitHub blob URL"),
+                (f"https://github.com/example/project/tree/{ref}/", "GitHub tree URL"),
+                (f"https://github.com/example/project/raw/{ref}/", "Raw GitHub URL"),
+                (f"https://raw.githubusercontent.com/example/project/{ref}/", "Raw GitHub URL"),
+            )
+            for prefix, label in source_routes:
+                for name in ("library", "typed-library"):
+                    url = prefix + "vendor/" + name
+                    with self.subTest(url=url):
+                        report = audit_fixture_url(url)
+                        self.assertEqual(report["status"], "broken")
+                        self.assertEqual(report["reason"], f"{label} points to a submodule")
+
 
     def test_audit_closes_http_error_responses(self):
         url = "https://example.org/guide"
