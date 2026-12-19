@@ -286,3 +286,99 @@ export const luaBytecodeChunk = (build: LuaChunkBuild = {}): Buffer => {
   for (const byte of build.trailing ?? []) writer.byte(byte);
   return writer.finish();
 };
+
+export type LuaJitFixtureVersion = "2.0" | "2.1";
+
+const writeUleb128 = (target: number[], value: number): void => {
+  let remaining = value;
+  do {
+    let byte = remaining & 0x7f;
+    remaining = Math.floor(remaining / 128);
+    if (remaining > 0) byte |= 0x80;
+    target.push(byte);
+  } while (remaining > 0);
+};
+
+export interface LuaJitPrototypeBuild {
+  readonly flags?: number;
+  readonly parameters?: number;
+  readonly framesize?: number;
+  readonly upvalues?: number;
+  readonly sizekgc?: number;
+  readonly sizekn?: number;
+  readonly instructions?: readonly number[];
+  readonly uvBytes?: readonly number[];
+  readonly kgcBytes?: readonly number[];
+  readonly knumBytes?: readonly number[];
+  readonly dbgBytes?: readonly number[];
+  readonly sizedbgOverride?: number;
+  readonly firstline?: number;
+  readonly numline?: number;
+}
+
+export interface LuaJitChunkBuild {
+  readonly version?: LuaJitFixtureVersion;
+  readonly flags?: number;
+  readonly source?: string | null;
+  readonly sourceBytes?: readonly number[];
+  readonly prototypes?: readonly LuaJitPrototypeBuild[];
+  readonly trailing?: readonly number[];
+  readonly omitEndSentinel?: boolean;
+}
+
+export const luajitBytecodeChunk = (build: LuaJitChunkBuild = {}): Buffer => {
+  const version = build.version ?? "2.1";
+  const flags = build.flags ?? 0;
+  const bigEndian = (flags & 0x01) !== 0;
+  const stripped = (flags & 0x02) !== 0;
+  const bytes: number[] = [0x1b, 0x4c, 0x4a, version === "2.0" ? 0x01 : 0x02];
+  writeUleb128(bytes, flags);
+  if (!stripped) {
+    const nameBytes =
+      build.sourceBytes ??
+      (build.source === null || build.source === undefined
+        ? []
+        : [...Buffer.from(build.source, "utf8")]);
+    writeUleb128(bytes, nameBytes.length);
+    for (const byte of nameBytes) bytes.push(byte & 0xff);
+  }
+  const prototypes = build.prototypes ?? [{}];
+  for (const proto of prototypes) {
+    const body: number[] = [];
+    const instructions = proto.instructions ?? [0x0000_004b];
+    const upvalues = proto.upvalues ?? 0;
+    const dbgBytes = proto.dbgBytes ?? [];
+    const sizedbg = proto.sizedbgOverride ?? dbgBytes.length;
+    body.push((proto.flags ?? 0) & 0xff);
+    body.push((proto.parameters ?? 0) & 0xff);
+    body.push((proto.framesize ?? 2) & 0xff);
+    body.push(upvalues & 0xff);
+    writeUleb128(body, proto.sizekgc ?? 0);
+    writeUleb128(body, proto.sizekn ?? 0);
+    writeUleb128(body, instructions.length);
+    if (!stripped) {
+      writeUleb128(body, sizedbg);
+      if (sizedbg > 0) {
+        writeUleb128(body, proto.firstline ?? 1);
+        writeUleb128(body, proto.numline ?? 1);
+      }
+    }
+    const word = Buffer.alloc(4);
+    for (const insn of instructions) {
+      if (bigEndian) word.writeUInt32BE(insn >>> 0, 0);
+      else word.writeUInt32LE(insn >>> 0, 0);
+      for (const byte of word) body.push(byte);
+    }
+    const uvBytes =
+      proto.uvBytes ?? Array.from({ length: upvalues * 2 }, () => 0);
+    for (const byte of uvBytes) body.push(byte & 0xff);
+    for (const byte of proto.kgcBytes ?? []) body.push(byte & 0xff);
+    for (const byte of proto.knumBytes ?? []) body.push(byte & 0xff);
+    for (const byte of dbgBytes) body.push(byte & 0xff);
+    writeUleb128(bytes, body.length);
+    for (const byte of body) bytes.push(byte);
+  }
+  if (build.omitEndSentinel !== true) bytes.push(0x00);
+  for (const byte of build.trailing ?? []) bytes.push(byte & 0xff);
+  return Buffer.from(bytes);
+};

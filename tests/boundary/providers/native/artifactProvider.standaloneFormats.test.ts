@@ -14,7 +14,10 @@ import {
   gameBoyRom,
   gbaRom,
 } from "../../../../src/domain/handheldRom.fixture.js";
-import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js";
+import {
+  luaBytecodeChunk,
+  luajitBytecodeChunk,
+} from "../../../../src/domain/luaBytecode.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
@@ -461,6 +464,64 @@ it("inventories a precompiled Lua chunk as lua-bytecode", async () => {
     prototype: 1,
     parent: 0,
     depth: 1,
+    instructions: 1,
+    parameters: 1,
+  });
+});
+
+it("inventories a precompiled LuaJIT 2.1 chunk as lua-bytecode", async () => {
+  const directory = await createTestTempDirectory("rea-luajit-bytecode-");
+  const path = await writeBytes("game.ljc", () =>
+    luajitBytecodeChunk({
+      version: "2.1",
+      flags: 0x08,
+      source: "@game.lua",
+      prototypes: [
+        { instructions: [0x0000_004b], parameters: 1, framesize: 3 },
+        { instructions: [0x0000_0034, 0x0000_004b], framesize: 2 },
+      ],
+    }),
+  )(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("lua-bytecode");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "lua-bytecode",
+    version: "luajit-2.1",
+    format_byte: null,
+    endianness: "little",
+    prototype_count: 2,
+    max_depth: 0,
+    source: "@game.lua",
+    trailing_bytes: 0,
+    luajit: {
+      flags: 0x08,
+      big_endian: false,
+      stripped: false,
+      ffi: false,
+      fr2: true,
+    },
+  });
+  expect(
+    inventory?.occurrences.find(
+      (row) => row.logical_path === "prototypes/0000/code.bin",
+    )?.format_metadata,
+  ).toMatchObject({
+    kind: "lua-bytecode-entry",
+    prototype: 0,
+    parent: null,
+    depth: 0,
     instructions: 1,
     parameters: 1,
   });
