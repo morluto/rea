@@ -80,6 +80,34 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_external_stylesheet_links_share_probes_and_keep_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            assets = public / "assets"
+            assets.mkdir(parents=True)
+            image = "https://cdn.example.org/hero.png"
+            theme = "https://cdn.example.org/theme.css"
+            (public / "index.html").write_text(f'<img src="{image}">', encoding="utf-8")
+            (assets / "site.css").write_text(
+                f'@import "{theme}";'
+                '/* url(https://example.org/comment.png) */'
+                '.banner { background: url(//cdn.example.org/hero.png); }'
+                '.note { content: "https://example.org/text"; mask: url(icon.svg); }',
+                encoding="utf-8",
+            )
+            links = AUDIT.external_links(root)
+        with patch.object(AUDIT, "probe_url", return_value={"status": "broken"}) as probe:
+            reports = {report["url"]: report for report in AUDIT.audit_links(links)}
+        self.assertCountEqual([call.args[0] for call in probe.call_args_list], [image, theme])
+        stylesheet = "website/public/assets/site.css"
+        self.assertEqual(reports[theme]["sources"], [stylesheet])
+        self.assertEqual(reports[image]["sources"], [stylesheet, "website/public/index.html"])
+        self.assertIn(
+            {"source": stylesheet, "url": "//cdn.example.org/hero.png"},
+            reports[image]["authored_references"],
+        )
+
     def test_github_app_pages_are_ui_routes_not_repositories(self):
         for value in (
             "https://github.com/apps/github-actions",
