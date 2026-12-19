@@ -3,15 +3,17 @@ import type { PositionalRead } from "../zipPackageFormat.js";
 
 const UDIF_TRAILER_BYTES = 512;
 const UDIF_TRAILER_SIGNATURE = Buffer.from("koly");
-const GPT_BLOCK_BYTES = 512;
+const RAW_PARTITION_BLOCK_BYTES = 512;
 const GPT_MIN_HEADER_BYTES = 92;
 const GPT_HEADER_SIGNATURE = Buffer.from("EFI PART");
+const APPLE_PARTITION_MAP_DRIVER_SIGNATURE = Buffer.from("ER");
+const APPLE_PARTITION_MAP_ENTRY_SIGNATURE = Buffer.from("PM");
 const GPT_REVISION_1_0 = 0x0001_0000;
 const HFS_PLUS_HEADER_END = 1028;
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
 
-export const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
-  const start = GPT_BLOCK_BYTES;
+const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
+  const start = RAW_PARTITION_BLOCK_BYTES;
   const signatureEnd = start + GPT_HEADER_SIGNATURE.length;
   if (
     !Number.isSafeInteger(fileSize) ||
@@ -28,9 +30,35 @@ export const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
   return {
     offset: start,
     field: "header" as const,
+    label: "GPT header",
     availableBytes: fileSize - start,
     requiredBytes: GPT_MIN_HEADER_BYTES,
   };
+};
+
+const hasApplePartitionMapDriver = (prefix: Buffer): boolean =>
+  prefix
+    .subarray(0, APPLE_PARTITION_MAP_DRIVER_SIGNATURE.length)
+    .equals(APPLE_PARTITION_MAP_DRIVER_SIGNATURE);
+
+export const rawDiskImageHeaderTruncation = (
+  prefix: Buffer,
+  fileSize: number,
+) => {
+  const start = RAW_PARTITION_BLOCK_BYTES;
+  if (
+    fileSize === start + 1 &&
+    hasApplePartitionMapDriver(prefix) &&
+    prefix[start] === APPLE_PARTITION_MAP_ENTRY_SIGNATURE[0]
+  )
+    return {
+      offset: start,
+      field: "header" as const,
+      label: "Apple partition map signature",
+      availableBytes: 1,
+      requiredBytes: APPLE_PARTITION_MAP_ENTRY_SIGNATURE.length,
+    };
+  return gptHeaderTruncation(prefix, fileSize);
 };
 
 export const hasDiskImageSignature = async (
@@ -57,7 +85,7 @@ const hasRawDiskImageSignature = (prefix: Buffer): boolean =>
   hasHfsPlusVolumeHeader(prefix);
 
 const hasGptHeader = (prefix: Buffer): boolean => {
-  const header = prefix.subarray(GPT_BLOCK_BYTES);
+  const header = prefix.subarray(RAW_PARTITION_BLOCK_BYTES);
   if (header.length < GPT_MIN_HEADER_BYTES) return false;
   if (!header.subarray(0, 8).equals(GPT_HEADER_SIGNATURE)) return false;
   const reader = new BinaryReader(header, true, "GPT");
@@ -65,17 +93,19 @@ const hasGptHeader = (prefix: Buffer): boolean => {
   return (
     reader.u32(8) === GPT_REVISION_1_0 &&
     headerSize >= GPT_MIN_HEADER_BYTES &&
-    headerSize <= GPT_BLOCK_BYTES &&
+    headerSize <= RAW_PARTITION_BLOCK_BYTES &&
     headerSize <= header.length
   );
 };
 
 const hasApplePartitionMap = (prefix: Buffer): boolean =>
-  prefix.length >= 514 &&
-  prefix[0] === 0x45 &&
-  prefix[1] === 0x52 &&
-  prefix[512] === 0x50 &&
-  prefix[513] === 0x4d;
+  hasApplePartitionMapDriver(prefix) &&
+  prefix
+    .subarray(
+      RAW_PARTITION_BLOCK_BYTES,
+      RAW_PARTITION_BLOCK_BYTES + APPLE_PARTITION_MAP_ENTRY_SIGNATURE.length,
+    )
+    .equals(APPLE_PARTITION_MAP_ENTRY_SIGNATURE);
 
 const hasMbrPartitionTable = (prefix: Buffer): boolean => {
   if (prefix.length < 512 || prefix[510] !== 0x55 || prefix[511] !== 0xaa)
