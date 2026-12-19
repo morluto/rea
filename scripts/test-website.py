@@ -4260,6 +4260,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             entry = website_i18n.source_catalog(root).find("Resume playback", msgctxt="runtime")
             self.assertEqual(entry.occurrences, [("website/public/assets/player/controls.mjs", "1")])
 
+    def test_runtime_requirements_include_mixed_case_script_extensions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/assets"
+            assets.mkdir(parents=True)
+            (assets / "player.JS").write_text('t("Pause");')
+            (assets / "controls.mJs").write_text('t("Volume");')
+            (assets / "other.JS").write_text('t("Other");')
+            page = assets.parent / "index.html"
+            page.write_text('<script src="assets/player.JS"></script>'
+                            '<script type="module" src="assets/controls.mJs?v=2"></script>')
+            self.assertEqual(required_messages(root, page, []), {
+                ("runtime", "Pause"), ("runtime", "Volume"),
+            })
+
     def test_nested_runtime_scripts_keep_distinct_page_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
