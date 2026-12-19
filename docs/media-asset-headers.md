@@ -82,8 +82,11 @@ does not establish an XMA2 codec.
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
   both demuxers.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
-  `vendorID`, `deviceID` and `pipelineCacheUUID`. Regions are `header.bin`
-  and opaque `opaque.bin`.
+  `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
+  32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,
+  `extent_check` is `consistent` and inventory coverage is complete.
+  `opaque.bin` appears only when bytes follow the header, starting at
+  `opaque_offset` 32.
 
 ## Declared extents that disagree
 
