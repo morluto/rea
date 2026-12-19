@@ -167,6 +167,7 @@ const TARGETS: TargetFixtures = {
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
+  "jvm-class": { ...artifact, format: "jvm-class" },
   baml: { ...artifact, format: "baml" },
   devicetree: { ...artifact, format: "devicetree" },
   "esp-nvs": { ...artifact, format: "esp-nvs" },
