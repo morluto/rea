@@ -34,6 +34,7 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
                 '<input type="IMAGE" popovertarget="missing-image">'
                 '<button popovertarget="ordinary">Ordinary</button><div id="ordinary"></div>'
                 '<button popovertarget>Empty</button>'
+                '<button popovertarget="">Empty value</button><div popover id=""></div>'
                 '<button popovertarget="menu">Menu</button><div popover id="menu"></div>'
                 '<input type="reset" popovertarget="menu">'
                 '<template><div popover id="inert"></div><button popovertarget="ignored"></button></template>'
@@ -48,6 +49,7 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing popovertarget target: missing-reset",
             "index.html: missing popovertarget target: missing-image",
             "index.html: popovertarget requires a popover element: ordinary",
+            "index.html: empty popovertarget",
             "index.html: empty popovertarget",
         ])
 
