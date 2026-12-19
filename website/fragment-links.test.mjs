@@ -236,6 +236,16 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
   await link.press("Tab");
   assert.equal(await page.locator(":focus").textContent(), "After");
   assert.equal(await isOpen(), true);
+
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await menu.locator("a").waitFor({ state: "hidden", timeout: 3000 });
+  assert.equal(await page.locator(":focus").textContent(), "After");
+
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await link.focus({ timeout: 3000 });
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await menu.locator("a").waitFor({ state: "hidden", timeout: 3000 });
+  assert.ok(await summary.evaluate((node) => node === document.activeElement));
 });
 
 await test("new-tab fragment links leave disclosures closed in the current tab", async (t) => {

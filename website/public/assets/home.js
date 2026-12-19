@@ -112,11 +112,14 @@ function initializeHomeNavigation() {
     });
     currentLabel.textContent = current.link.textContent;
   };
+  const summary = menu.querySelector("summary");
   const updateLayout = () => {
     const nextSidebarLayout =
       window.getComputedStyle(menu).position === "fixed";
     if (nextSidebarLayout !== sidebarLayout) {
       sidebarLayout = nextSidebarLayout;
+      if (!sidebarLayout && menu.contains(document.activeElement))
+        summary?.focus({ preventScroll: true });
       menu.open = sidebarLayout;
     }
     updatePosition();
@@ -148,7 +151,6 @@ function initializeHomeNavigation() {
       );
     });
   });
-  const summary = menu.querySelector("summary");
   const dismiss = () => {
     if (sidebarLayout || !menu.open) return false;
     menu.open = false;
