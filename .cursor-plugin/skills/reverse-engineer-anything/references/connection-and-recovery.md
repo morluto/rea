@@ -73,8 +73,8 @@ the task permits. Omit `source_paths` for all sources; `[]` is invalid.
 does not bound the elapsed time for an entire multi-source application.
 Partial-Evidence inspection can avoid recomputation; an unavailable reader is
 not itself a reason to block a corrected static-analysis retry.
-The shorthand `rea analyze <path>` does not expose this timeout flag; use the
-explicit JavaScript command when changing that budget.
+The `rea analyze <path>` shorthand accepts `--analysis-timeout-ms` for a static
+JavaScript ASAR or directory target too.
 
 For invalid arguments, use the connected tool's current input schema, or the
 installed CLI's command help. Refresh the catalog if stale; do not guess fields

@@ -437,6 +437,11 @@ export const documentationSections = [
         "/kubernetes-audit-logs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Linux auditd logs",
+        "/linux-auditd-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
@@ -457,6 +462,11 @@ export const documentationSections = [
         "CycloneDX dependencies",
         "/cyclonedx-view",
         "guides/native/",
+      ),
+      guideAtRoute(
+        "Export Java source with Vineflower",
+        "/jvm-analysis",
+        "guides/artifacts/",
       ),
       guideAtRoute(
         "Maven POM and Gradle module metadata",

@@ -78,13 +78,29 @@ describe("Game Boy ROM reader", () => {
     });
   });
 
-  it("refuses a header cut short with the offset where the file ends", async () => {
+  it("hands a header cut after the logo to the reader and reports it truncated", async () => {
     const rom = gameBoyRom().subarray(0, 0x140);
+    expect(classifyArtifactBytesAtPath("rom.bin", rom)).toEqual({
+      kind: "container",
+      format: "game-boy-rom",
+    });
+    const path = await write(rom, "short.gb");
     await expect(
-      readArtifactEntries(
-        new GameBoyRomArtifactReader(await write(rom, "short.gb")),
-      ),
+      readArtifactEntries(new GameBoyRomArtifactReader(path)),
     ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "game-boy-rom",
+        offset: 0x140,
+        extent: { availableBytes: 0x140, requiredBytes: 0x150 },
+      },
+    });
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "game-boy-rom" },
+    });
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
       reason: "truncated",
       parseFailure: {
         kind: "truncated",
@@ -92,9 +108,6 @@ describe("Game Boy ROM reader", () => {
         offset: 0x140,
       },
     });
-    expect(await parseBinaryTarget(await write(rom, "short.gb"))).toMatchObject(
-      { ok: false, error: { constraint: "file_format_rejected" } },
-    );
   });
 
   it("charges both members against artifact_limits.expanded_bytes", async () => {
@@ -122,6 +135,45 @@ describe("Game Boy ROM reader", () => {
 });
 
 describe("Game Boy Advance ROM reader", () => {
+  it.each([
+    ["logo", false, 0xa0],
+    ["entry with a damaged logo", true, 0xb3],
+  ] as const)(
+    "reports a GBA header cut after the %s as truncated",
+    async (_evidence, breakLogo, available) => {
+      const rom = gbaRom({ breakLogo }).subarray(0, available);
+      expect(classifyArtifactBytesAtPath("rom.bin", rom)).toEqual({
+        kind: "container",
+        format: "gba-rom",
+      });
+      const path = await write(rom, "short.gba");
+      await expect(
+        readArtifactEntries(new GbaRomArtifactReader(path)),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "gba-rom",
+          offset: available,
+          extent: { availableBytes: available, requiredBytes: 0xc0 },
+        },
+      });
+      expect(await parseBinaryTarget(path)).toMatchObject({
+        ok: true,
+        value: { kind: "archive", format: "gba-rom" },
+      });
+      await expect(inventoryArtifact(path)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "gba-rom",
+          offset: available,
+          extent: { availableBytes: available, requiredBytes: 0xc0 },
+        },
+      });
+    },
+  );
+
   it("serves the header and the whole image as stored ranges", async () => {
     const rom = gbaRom();
     const result = await readArtifactEntries(

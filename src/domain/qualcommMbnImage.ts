@@ -110,6 +110,12 @@ export interface QualcommMbnElfInspection {
 export type QualcommMbnInspection =
   | QualcommMbnLegacyInspection
   | QualcommMbnElfInspection
+  | {
+      readonly kind: "truncated";
+      readonly version: MbnVersion;
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
   | { readonly kind: "unrecognized"; readonly detail: string };
 
 export interface QualcommMbnByteSpan {
@@ -301,12 +307,13 @@ const decodeMbnHeader = (
   };
 };
 
-const readLegacyHeader = (bytes: Buffer, fileSize: number) => {
+const readLegacyHeader = (bytes: Buffer, fileSize: number): ParsedHeader => {
   const parsed = decodeMbnHeader(bytes, 0, fileSize, "code");
+  if (parsed.kind === "truncated-version") return parsed;
   return parsed.kind === "header" &&
     !exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
     ? parsed
-    : undefined;
+    : { kind: "rejected" };
 };
 
 const inspectLegacy = (
@@ -314,16 +321,26 @@ const inspectLegacy = (
   fileSize: number,
 ): QualcommMbnInspection => {
   const parsed = readLegacyHeader(bytes, fileSize);
-  return parsed === undefined
-    ? unrecognized("bytes are not a Qualcomm MBN header")
-    : { ...parsed, kind: "legacy" };
+  if (
+    parsed.kind === "truncated-version" &&
+    fileSize < HEADER_BYTES[parsed.version]
+  )
+    return {
+      kind: "truncated",
+      version: parsed.version,
+      availableBytes: fileSize,
+      requiredBytes: HEADER_BYTES[parsed.version],
+    };
+  return parsed.kind === "header"
+    ? { ...parsed, kind: "legacy" }
+    : unrecognized("bytes are not a Qualcomm MBN header");
 };
 
 export const hasQualcommMbnHeader = (
   bytes: Buffer,
   fileSize = bytes.length,
 ): boolean =>
-  !hasElfMagic(bytes) && readLegacyHeader(bytes, fileSize) !== undefined;
+  !hasElfMagic(bytes) && readLegacyHeader(bytes, fileSize).kind === "header";
 
 interface ElfPreface {
   readonly kind: "preface";

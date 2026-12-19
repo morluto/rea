@@ -14,7 +14,9 @@ import {
   SAMPLE_PUBLIC_KEY,
   SAMPLE_PUBLIC_KEY_METADATA,
   androidVbmetaDescriptorCountOverflow,
+  androidVbmetaHeader,
   androidVbmetaRefusals,
+  buildAndroidVbmeta,
   sampleAndroidVbmeta,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
@@ -98,6 +100,61 @@ for (const fixture of androidVbmetaRefusals()) {
     },
   );
 }
+
+cliTest(
+  "reports truncated vbmeta headers and image bodies with byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-android-vbmeta-cli-truncated-",
+    );
+    const header = androidVbmetaHeader().subarray(0, 100);
+    const headerPath = join(root, "header.img");
+    await writeFile(headerPath, header);
+    const headerReply = await cli.run({
+      arguments: ["inspect-artifact", headerPath, "--json"],
+    });
+    expect(headerReply.exitCode, headerReply.stderr).toBe(1);
+    expect(headerReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: headerPath,
+        failure_kind: "truncated",
+        format: "android-vbmeta",
+        offset: 0,
+        field: "header",
+        available_bytes: 100,
+        required_bytes: 256,
+      },
+    });
+    const bodyPath = join(root, "body.img");
+    await writeFile(
+      bodyPath,
+      buildAndroidVbmeta({ hash: Buffer.alloc(64) }).subarray(0, 288),
+    );
+    const bodyReply = await cli.run({
+      arguments: ["inspect-artifact", bodyPath, "--json"],
+    });
+    expect(bodyReply.exitCode, bodyReply.stderr).toBe(1);
+    expect(bodyReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: bodyPath,
+        failure_kind: "truncated",
+        format: "android-vbmeta",
+        offset: 256,
+        field: "image",
+        available_bytes: 32,
+        required_bytes: 64,
+      },
+    });
+  },
+);
 
 cliTest(
   "retains Android vbmeta facts through packaged MCP and matches the compiled CLI",

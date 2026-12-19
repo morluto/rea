@@ -188,6 +188,37 @@ it("rejects invalid JSON, trailing zlib bytes, and an empty section", async () =
   );
 });
 
+it.each([
+  ["its zlib header", (full: Buffer) => full.subarray(0, 2)],
+  ["its compressed data", (full: Buffer) => full.subarray(0, 8)],
+  ["its checksum trailer", (full: Buffer) => full.subarray(0, -1)],
+] as const)(
+  "reports a dependency section cut inside %s as truncated",
+  async (_part, cut) => {
+    const full = deflateSync(
+      Buffer.from(JSON.stringify({ format: 1, packages: [] })),
+    );
+    await expect(readSection(cut(full))).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "rust-auditable",
+        offset: sectionOffset,
+        field: "section",
+      },
+    });
+  },
+);
+
+it("keeps a corrupt dependency zlib stream malformed", async () => {
+  const bytes = Buffer.from(
+    deflateSync(Buffer.from(JSON.stringify({ format: 1, packages: [] }))),
+  );
+  bytes[2] = 0xff;
+  await expect(readSection(bytes)).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "rust-auditable" },
+  });
+});
+
 it("reports the absolute end of a short dependency read", async () => {
   const bytes = deflateSync(Buffer.from('{"packages":[]}'));
   await expect(
