@@ -58,7 +58,7 @@
 
 - Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.
 
-- Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
+- Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.\n\n- Include tests that use Vitest runtime mocks when a mocked module changes. [#21393](https://github.com/morluto/rea/pull/21393). Thanks @XiaoBinGan.
 
 - Reuse verified scheduled qualification receipts from later artifact pages. [#21150](https://github.com/morluto/rea/pull/21150). Thanks @XiaoBinGan.
 

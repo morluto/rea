@@ -12,6 +12,10 @@ export interface SourceComment {
   readonly text: string;
   readonly end: number;
 }
+export function quotedSourceText(
+  source: string,
+  token: SourceToken,
+): string | undefined;
 export function isMemberAccess(token: SourceToken | undefined): boolean;
 export function afterTypeArguments(
   tokens: readonly SourceToken[],
