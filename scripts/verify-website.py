@@ -307,10 +307,11 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
             errors.append(f"{label}: needs exactly one nonempty head title")
         first = path.relative_to(site).parts[0]
         expected_language = first if is_language_code(first) else "en"
+        page_language = (page.lang or "").lower()
         if page.translation_fallback:
-            if page.lang != "en" or not page.noindex:
+            if page_language != "en" or not page.noindex:
                 errors.append(f"{label}: English translation fallback needs lang=en and noindex")
-        elif page.lang != expected_language:
+        elif page_language != expected_language.lower():
             errors.append(f"{label}: needs lang={expected_language} and exactly one h1")
         if page.h1_count != 1:
             errors.append(f"{label}: needs exactly one h1")
@@ -326,7 +327,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         indexable.add(url)
         if page.canonicals != [url]:
             errors.append(f"{label}: needs exactly one head canonical for {url}")
-        title_identity = (page.lang, title)
+        title_identity = (page_language, title)
         if title_identity in titles:
             errors.append(f"{label}: duplicate search title {title!r}")
         titles.add(title_identity)
@@ -374,7 +375,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
             if len(values) != 1 or not values[0].strip():
                 errors.append(f"{label}: needs exactly one nonempty {key}")
         if page.alternates:
-            if page.alternates.get((page.lang or "").lower()) != url:
+            if page.alternates.get(page_language) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
             for language, target in page.alternates.items():
                 try:
