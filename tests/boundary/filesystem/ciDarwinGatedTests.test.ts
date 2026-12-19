@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { isWindowsX64GatedTestSource } from "../../../scripts/ci/darwin-gated-tests.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -274,4 +275,22 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
   );
   expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
   expect(await tests("packaged")).toEqual([artifact]);
+});
+
+it("recognizes Windows gates written as exclusions of the other platforms", () => {
+  for (const condition of [
+    'process.platform !== "linux" && process.platform !== "darwin"',
+    'process.platform !== "darwin" && process.platform !== "linux"',
+    'process.platform === "linux" || process.platform === "darwin" ? false : true',
+  ])
+    expect(
+      isWindowsX64GatedTestSource(
+        `it.runIf(${condition})("windows only", () => {});`,
+      ),
+    ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'const example = "win32";\nit.runIf(true)("portable", () => {});',
+    ),
+  ).toBe(false);
 });
