@@ -1,4 +1,8 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "../kernel/sha256Hex.js";
+import { Budget } from "../domain/budget.js";
+import { BinaryReader } from "../domain/binaryContainer.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import type { Stats } from "node:fs";
 import { chmod, lstat } from "node:fs/promises";
 import { extname, isAbsolute, join } from "node:path";
@@ -21,10 +25,9 @@ import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { hasJvmClassHeader } from "../domain/apple/jvmClassFile.js";
 import {
   AnalysisArtifactChangedError,
-  AnalysisCancelledError,
+  cancelledBy,
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
   unsupportedTarget,
   unrecognizedTarget,
 } from "../domain/analysisErrorCore.js";
@@ -49,8 +52,7 @@ export const checkJvmCancellation = (
   signal?: AbortSignal,
   operation: JvmOperation = OPERATION,
 ): void => {
-  if (signal?.aborted)
-    throw new AnalysisCancelledError(operation, { cause: signal.reason });
+  if (signal?.aborted) throw cancelledBy(operation, signal);
 };
 export const jvmInputFailure = (
   field: RequestField,
@@ -66,16 +68,23 @@ export const jvmInputFailure = (
   ]);
 
 export class JvmMetadataBudget {
-  #used = 0;
+  readonly #budget = new Budget(JVM_METADATA_BYTES);
   add(...values: readonly string[]): void {
-    this.#used +=
+    const amount =
       512 + values.reduce((sum, value) => sum + value.length * 6, 0);
-    if (this.#used > JVM_METADATA_BYTES)
-      throw new AnalysisResourceConstraintError(
+    this.#budget.charge(amount, () =>
+      parseLimitConstraint(
         OPERATION,
         "memory",
-        "JVM inventory exceeds its heap-derived metadata budget",
-        { metadata_bytes: JVM_METADATA_BYTES },
+        decodeLimit(
+          "JVM inventory",
+          "JVM inventory exceeds its heap-derived metadata budget",
+          {
+            name: "metadata_bytes",
+            maximum: this.#budget.maximum,
+            required: this.#budget.used + amount,
+          },
+        ),
         fixedAllowanceOptions(
           "The JVM inventory metadata budget at REA startup",
           "bytes",
@@ -86,7 +95,8 @@ export class JvmMetadataBudget {
               "The allowance is 1/32 of the V8 heap at startup. Set NODE_OPTIONS=--max-old-space-size=<MiB> to a larger Node.js heap and restart REA to raise it, or select a smaller complete artifact. Do not truncate required input bytes.",
           },
         ),
-      );
+      ),
+    );
   }
 }
 
@@ -267,7 +277,7 @@ export const snapshotJvmFile = async (
   const classHeader =
     original.prefix.length >= 10 &&
     hasJvmClassHeader(original.prefix) &&
-    original.prefix.readUInt16BE(8) > 0;
+    new BinaryReader(original.prefix, false, "JVM class").u16(8) > 0;
   if (extension === ".class" ? !classHeader : !hasZipSignature(original.prefix))
     throw unrecognizedTarget(
       OPERATION,
@@ -441,7 +451,7 @@ export const writeJvmManifest = async (
       "relative_path" in file ? String(file.relative_path) : "",
     );
   const bytes = Buffer.from(`${JSON.stringify(details, null, 2)}\n`);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const sha256 = sha256Hex(bytes);
   const file = await tree.write(
     "manifest.json",
     Readable.from([bytes]),

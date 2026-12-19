@@ -1,5 +1,5 @@
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   createAnalysisExecution,
@@ -79,6 +79,7 @@ const fixtureExecution = (request: JvmRequest) => {
   );
 };
 
+// distinct-adapter: An injected provider exposes successful request forwarding and session retention. The public CLI and stdio cases exercise unavailable tools and conflicting destinations.
 it("advertises JVM schemas and preserves caller inputs and source provenance through target-free MCP", async () => {
   const close = vi.fn(async () => {});
   const requests: unknown[] = [];
@@ -104,7 +105,10 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "jvm-boundary", version: "0.0.0" });
+  const client = new Client(
+    { name: "jvm-boundary", version: "0.0.0" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -152,7 +156,6 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
     classpath: ["/targets/dependency.jar"],
     class_prefix: "org/example/",
   };
-  const ajv = new Ajv2020({ strict: false, allErrors: true });
   for (const name of names) {
     const response = await client.callTool({
       name,
@@ -160,12 +163,6 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
     });
     expect(response.isError).not.toBe(true);
     const evidence = parseEvidence(response.structuredContent);
-    const validate = ajv.compile(
-      JSON.parse(
-        JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema),
-      ),
-    );
-    expect(validate(evidence), JSON.stringify(validate.errors)).toBe(true);
     expect(evidence.provider).toEqual({
       id: "vineflower",
       name: "Vineflower",

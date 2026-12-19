@@ -14,6 +14,11 @@ it("explains the effective heap-derived metadata allowance and how to raise it",
   }
   expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
   if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
+  expect(failure.reportedLimits).toMatchObject({
+    boundary: "metadata_bytes",
+    maximum: JVM_METADATA_BYTES,
+    required: 512 + 6 * (Math.floor(JVM_METADATA_BYTES / 6) + 1),
+  });
   const recovery = projectAnalysisError(failure).remediation.action;
   expect(recovery).toContain(String(JVM_METADATA_BYTES));
   expect(recovery).toContain("1/32");

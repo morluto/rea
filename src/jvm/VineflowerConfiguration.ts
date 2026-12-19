@@ -2,10 +2,15 @@ import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, resolve } from "node:path";
+import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "../process/executableSearch.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 
 export const VINEFLOWER_COMMAND_ENV = "REA_VINEFLOWER_COMMAND";
@@ -14,13 +19,33 @@ export type VineflowerCommand = {
   readonly commandSource: "environment" | "path";
 };
 
+function* launcherCandidates(
+  environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+) {
+  if (platform === "win32") {
+    const found = windowsPathCandidates("vineflower.exe", environment);
+    if (found.ok) yield* found.value;
+    return;
+  }
+  for (const candidate of posixPathCandidates(
+    "vineflower",
+    environment.PATH ?? "",
+    {
+      relativeEntries: "resolve",
+    },
+  ))
+    if (candidate.entry !== "") yield candidate;
+}
+
 export const resolveVineflowerCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   operation = "inspect_jvm_decompiler",
 ): Promise<VineflowerCommand> => {
   const configured = environment[VINEFLOWER_COMMAND_ENV];
   if (configured !== undefined && configured.trim() !== "") {
-    if (!isAbsolute(configured))
+    if (!isQualifiedCallerPath(configured, platform))
       throw unavailable(
         operation,
         `${VINEFLOWER_COMMAND_ENV} must name an absolute executable path`,
@@ -38,12 +63,7 @@ export const resolveVineflowerCommand = async (
     }
     return { command: configured, commandSource: "environment" };
   }
-  for (const directory of (environment.PATH ?? "").split(delimiter)) {
-    if (directory === "") continue;
-    const path = resolve(
-      directory,
-      process.platform === "win32" ? "vineflower.exe" : "vineflower",
-    );
+  for (const { path } of launcherCandidates(environment, platform)) {
     try {
       if (!(await stat(path)).isFile()) continue;
       await access(path, constants.X_OK);
@@ -85,16 +105,20 @@ const unavailable = (
     userMessage: reason,
   });
 
-export const inspectVineflowerAvailability = async (
-  environment: Readonly<Record<string, string | undefined>>,
-  closing: boolean,
-  pending: boolean,
-  signal?: AbortSignal,
-): Promise<ProviderAvailability> => {
-  if (signal?.aborted)
-    throw new AnalysisCancelledError("inspect_jvm_decompiler", {
-      cause: signal.reason,
-    });
+export const inspectVineflowerAvailability = async ({
+  environment,
+  platform,
+  closing,
+  pending,
+  signal,
+}: {
+  environment: Readonly<Record<string, string | undefined>>;
+  platform: NodeJS.Platform;
+  closing: boolean;
+  pending: boolean;
+  signal: AbortSignal | undefined;
+}): Promise<ProviderAvailability> => {
+  if (signal?.aborted) throw cancelledBy("inspect_jvm_decompiler", signal);
   if (closing || pending)
     return {
       status: "unavailable",
@@ -108,11 +132,8 @@ export const inspectVineflowerAvailability = async (
       diagnostics: { cleanup_pending: pending },
     };
   try {
-    const selected = await resolveVineflowerCommand(environment);
-    if (signal?.aborted)
-      throw new AnalysisCancelledError("inspect_jvm_decompiler", {
-        cause: signal.reason,
-      });
+    const selected = await resolveVineflowerCommand(environment, platform);
+    if (signal?.aborted) throw cancelledBy("inspect_jvm_decompiler", signal);
     return {
       status: "available",
       code: null,
@@ -135,7 +156,7 @@ export const inspectVineflowerAvailability = async (
       code:
         configured !== undefined &&
         configured.trim() !== "" &&
-        !isAbsolute(configured)
+        !isQualifiedCallerPath(configured, platform)
           ? "not_configured"
           : "executable_missing",
       reason,

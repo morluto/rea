@@ -1,3 +1,4 @@
+import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -12,7 +13,10 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const connect = async (command: string) => {
-  const client = new Client({ name: "jvm-public-failures", version: "1" });
+  const client = new Client(
+    { name: "jvm-public-failures", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [resolve("scripts/rea.mjs"), "mcp"],

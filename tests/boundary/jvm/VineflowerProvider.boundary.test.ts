@@ -1,3 +1,4 @@
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import {
   chmod,
   lstat,
@@ -55,10 +56,24 @@ const request = (path: string, output: string) => ({
 
 it("reports an explicit missing executable without falling back", async () => {
   const root = await createTestTempDirectory("rea-vineflower-missing-");
-  const provider = new VineflowerProvider({
-    environment: { REA_VINEFLOWER_COMMAND: join(root, "absent") },
-  });
+  const file = join(root, "vineflower");
+  await writeFile(file, "available", { mode: 0o700 });
+  const environment = {
+    PATH: root,
+    REA_VINEFLOWER_COMMAND: join(root, "absent"),
+  };
+  const provider = new VineflowerProvider({ environment });
+  const fromPath = new VineflowerProvider({ environment: { PATH: root } });
+  environment.REA_VINEFLOWER_COMMAND = file;
   try {
+    expect(await fromPath.inspectAvailability()).toMatchObject({
+      status: "available",
+      diagnostics: {
+        command: file,
+        command_source: "path",
+        version_probe: "not_attempted",
+      },
+    });
     expect(await provider.inspectAvailability()).toMatchObject({
       status: "unavailable",
       code: "executable_missing",
@@ -80,7 +95,7 @@ it("reports an explicit missing executable without falling back", async () => {
       error: { operation: "decompile_jvm_artifact" },
     });
   } finally {
-    await provider.close();
+    await Promise.all([provider.close(), fromPath.close()]);
   }
 });
 
@@ -772,7 +787,10 @@ it.each(["rollback", "commit-and-rollback"] as const)(
       { kind: "session", session },
       { jvmAnalysis: f.provider },
     );
-    const client = new Client({ name: "jvm-published-cleanup", version: "1" });
+    const client = new Client(
+      { name: "jvm-published-cleanup", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {

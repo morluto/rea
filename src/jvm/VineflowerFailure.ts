@@ -1,5 +1,5 @@
 import {
-  AnalysisCancelledError,
+  cancelledBy,
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -57,12 +57,9 @@ export const vineflowerFailureDialect = (
           capturedProviderOutput(outcome.output.snapshot),
         ),
   recognise: (cause) => processInspectionCancellationError(cause, operation),
-  unclassified: (cause, details) =>
+  unclassified: (cause, { cause: _original, ...details }) =>
     signal?.aborted
-      ? new AnalysisCancelledError(operation, {
-          ...details,
-          cause: signal.reason,
-        })
+      ? cancelledBy(operation, signal, details)
       : new ProviderAdapterError(VINEFLOWER_PROVIDER_IDENTITY.id, operation, {
           ...details,
           cause,

@@ -1,5 +1,6 @@
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
-import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
+import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
+import { providerResultDiagnostics } from "../process/capturedProviderOutput.js";
 import type { SafeOutputTree } from "../resources/index.js";
 import {
   jvmResultSchemas,
@@ -22,7 +23,7 @@ type SourceExport = Pick<
   readonly classPrefix: string | null;
   readonly hasDexEntries: boolean;
   readonly format: "file" | "zip";
-  readonly run: ProviderProcessSnapshot;
+  readonly captured: AnalysisCapturedOutput;
 };
 
 export const recordJvmSourceExport = async (
@@ -35,7 +36,7 @@ export const recordJvmSourceExport = async (
     classPrefix,
     hasDexEntries,
     format,
-    run,
+    captured,
   }: SourceExport,
   signal?: AbortSignal,
 ) => {
@@ -46,10 +47,8 @@ export const recordJvmSourceExport = async (
     class_prefix: classPrefix,
     sources,
     diagnostics: {
-      stdout: run.stdout.text,
-      stderr: run.stderr.text,
-      exit_code: run.exitCode ?? 0,
-      truncated: run.diagnosticTruncated === true,
+      ...providerResultDiagnostics(captured),
+      exit_code: captured.exit_code ?? 0,
     },
     source_inventory_complete: true,
     source_confidence: "inferred" as const,

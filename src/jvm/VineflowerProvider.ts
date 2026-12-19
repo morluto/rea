@@ -55,6 +55,7 @@ import {
 } from "../process/OwnedCommand.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   parseVineflowerVersion,
   resolveVineflowerCommand,
@@ -97,6 +98,7 @@ type Resources = {
 };
 
 export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
+  readonly #platform: NodeJS.Platform;
   readonly #environment: Readonly<Record<string, string | undefined>>;
   #tail: Promise<void> = Promise.resolve();
   #closing = false;
@@ -105,23 +107,26 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
   constructor(
     options: {
       readonly environment?: Readonly<Record<string, string | undefined>>;
+      readonly platform?: NodeJS.Platform;
     } = {},
   ) {
+    this.#platform = options.platform ?? HOST_PLATFORM.platform;
     this.#environment = snapshotEnvironment(
       options.environment ?? process.env,
-      process.platform,
+      this.#platform,
     );
   }
 
   async inspectAvailability(
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
-    return inspectVineflowerAvailability(
-      this.#environment,
-      this.#closing,
-      this.#pending !== undefined,
+    return inspectVineflowerAvailability({
+      environment: this.#environment,
+      platform: this.#platform,
+      closing: this.#closing,
+      pending: this.#pending !== undefined,
       signal,
-    );
+    });
   }
 
   execute(
@@ -171,6 +176,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
       }
       const command = await resolveVineflowerCommand(
         this.#environment,
+        this.#platform,
         request.operation,
       );
       await prepareOwnedCommand(signal);
@@ -377,7 +383,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         classPrefix: input.class_prefix ?? null,
         format: archiveOutput ? "zip" : "file",
         hasDexEntries: target.hasDexEntries,
-        run,
+        captured: resources.capturedOutput,
         sources,
       },
       signal,
