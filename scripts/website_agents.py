@@ -14,6 +14,7 @@ from markdownify import MarkdownConverter
 import yaml
 
 from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_route, page_url, write_download_member
+from website_references import URL_EDGE_SPACE
 
 
 def write_json(path, value):
@@ -199,7 +200,8 @@ def prepare_markdown(site):
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
-                    destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
+                    reference = node[attribute].strip(URL_EDGE_SPACE)
+                    destination = urljoin(canonical, reference).replace(" ", "%20")
                     destination = escape_entity_prefixes(destination)
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
             if node.name in {"a", "img"} and node.get("title"):
