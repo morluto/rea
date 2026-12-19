@@ -65,8 +65,7 @@
     const button = document.querySelector("[data-theme-toggle]");
     if (button === null) return;
     initializeToggle(button).catch((cause) => {
-      button.hidden = true;
-      console.error("Theme toggle initialization failed", cause);
+      console.error("Theme label translation failed", cause);
     });
   });
 })();
