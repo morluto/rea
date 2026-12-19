@@ -243,16 +243,22 @@ def external_links(root):
             source_path = source.relative_to(root).as_posix()
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
+    def skip(path, context, error):
+        detail = str(error)
+        if isinstance(error, OSError) and error.filename is not None:
+            detail = error.strerror or type(error).__name__
+        skipped_sources.append({
+            "source": path.relative_to(root).as_posix(),
+            "status": "unknown",
+            "reason": f"{context}: {detail}",
+        })
+
     def text_sources(paths):
         for path in paths:
             try:
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as error:
-                skipped_sources.append({
-                    "source": path.relative_to(root).as_posix(),
-                    "status": "unknown",
-                    "reason": f"cannot read source: {error}",
-                })
+                skip(path, "cannot read source", error)
                 continue
             yield path, text
 
@@ -267,11 +273,7 @@ def external_links(root):
         try:
             document = ET.parse(path).getroot()
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
-            skipped_sources.append({
-                "source": path.relative_to(root).as_posix(),
-                "status": "unknown",
-                "reason": f"cannot audit SVG: {error}",
-            })
+            skip(path, "cannot audit SVG", error)
             continue
         for value in svg_references(document):
             add(value, path)
