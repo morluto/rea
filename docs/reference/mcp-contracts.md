@@ -2447,9 +2447,11 @@ attachment. Native checksum verification failures still refuse traversal;
 contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
-`source_path` retains the original path within the owning reader when Unicode
-NFC or reader admission changes its spelling; it is source evidence, not an
-output destination. New ASAR file occurrences explicitly record the boolean
+`source_path` retains the original path within the owning reader when
+normalization changes its spelling, including Unicode NFC, a leading `./` or a
+trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+supply the stored file `app/Main.class`. Use `source_path` as source evidence
+and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed
 entry. This field describes archive storage, independently of whether the bytes
 were available or passed integrity verification. Older occurrences may omit it;

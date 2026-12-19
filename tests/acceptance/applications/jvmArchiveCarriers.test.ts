@@ -347,6 +347,7 @@ cliTest(
           ),
         },
         { name: eligible, data: "effective" },
+        { name: "META-INF/versions/9/app/Main.class/" },
         { name: "META-INF/versions/17/app/Main.class", data: "future" },
         { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
       ]),
@@ -357,6 +358,12 @@ cliTest(
       {
         internalName: "app/Main",
         release: 8,
+        entry: "app/Main.class",
+        data: "base",
+      },
+      {
+        internalName: "app/Main",
+        release: 9,
         entry: "app/Main.class",
         data: "base",
       },
