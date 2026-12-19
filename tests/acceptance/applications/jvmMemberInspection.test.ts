@@ -8,6 +8,7 @@ import {
   javaClassFile,
   javaClassFileWithDeclarations,
   javaClassFileWithOverloads,
+  javaClassFileWithCode,
 } from "../../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -217,5 +218,120 @@ cliTest(
       coverage: { total: 1, next_offset: null, exhausted: true },
       filter_coverage: { table_total: 3, unresolved: 0 },
     });
+  },
+);
+
+cliTest(
+  "retrieves selected JVM method bytecode without losing other declarations on failure",
+  async ({ cli }) => {
+    const dir = await createTestTempDirectory("rea-jvm-code-");
+    const path = join(dir, "Hello.class");
+    const bytes = javaClassFileWithCode();
+    await writeFile(path, bytes);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const inspect = async (params: Record<string, unknown>) => {
+      const response = await callOk(call, "inspect_jvm_members", {
+        table: "methods",
+        ...params,
+      });
+      return jvmMemberResultSchema.parse(
+        parseEvidence(response.structuredContent).normalized_result,
+      );
+    };
+    const all = await inspect({ include_bytecode: true });
+    const code = Buffer.from([0x08, 0xac]);
+    expect(all.items).toMatchObject([
+      {
+        name: "broken",
+        bytecode: { status: "unavailable", reason: "malformed-code" },
+      },
+      {
+        name: "value",
+        bytecode: {
+          status: "present",
+          bytes_hex: "08ac",
+          byte_length: 2,
+          max_stack: 1,
+          max_locals: 0,
+          exception_count: 0,
+          attribute_count: 1,
+          sha256: createHash("sha256").update(code).digest("hex"),
+        },
+      },
+      { name: "nativeValue", bytecode: { status: "absent" } },
+      {
+        name: "duplicate",
+        bytecode: { status: "unavailable", reason: "duplicate-code" },
+      },
+    ]);
+    expect(all.limitations).toHaveLength(1);
+    const selected = await inspect({ name: "value", include_bytecode: true });
+    expect(selected.items).toEqual([all.items[1]]);
+    expect(selected.limitations).toEqual([]);
+    const row = selected.items[0]!;
+    if (row.bytecode?.status !== "present")
+      throw new Error("Missing method code");
+    const start = row.bytecode.byte_offset;
+    expect(start).toBe(row.byte_offset + 22);
+    expect(
+      bytes.subarray(start, start + row.bytecode.byte_length).equals(code),
+    ).toBe(true);
+    const ordinary = await inspect({});
+    expect(
+      ordinary.items.every((item) => !Object.hasOwn(item, "bytecode")),
+    ).toBe(true);
+    expect(ordinary.limitations).toEqual([]);
+    const response = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "methods",
+        "--name",
+        "value",
+        "--include-bytecode",
+        "--json",
+      ],
+    });
+    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
+    expect(parseEvidence(response.json).normalized_result).toEqual(selected);
+    expect((await readFile(path)).equals(bytes)).toBe(true);
+    const fields = await call("inspect_jvm_members", {
+      table: "fields",
+      include_bytecode: true,
+    });
+    const rejection = parseMcpToolError(fields).error;
+    const invalidSelection = (field: string) => ({
+      code: "invalid_request",
+      retry_class: "change_first",
+      recovery: {
+        kind: "inspect_input_contract",
+        operation: "inspect_jvm_members",
+      },
+      details: {
+        operation: "inspect_jvm_members",
+        issues: [
+          {
+            path: [field],
+            reason: "invalid_value",
+            message: 'Select table "methods" to include original JVM bytecode.',
+          },
+        ],
+      },
+    });
+    expect(rejection).toMatchObject(invalidSelection("include_bytecode"));
+    const invalid = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "fields",
+        "--include-bytecode",
+        "--json",
+      ],
+    });
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.json).toMatchObject(invalidSelection("includeBytecode"));
   },
 );

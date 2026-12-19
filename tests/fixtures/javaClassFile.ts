@@ -78,3 +78,73 @@ export const javaClassFileWithDeclarations = (): Buffer => {
   ];
   return declarationFixture(constants, structure);
 };
+
+export const javaClassFileWithCode = (): Buffer => {
+  const valid = [7, 0, 22, 1, 0, 0, 2, 0x08ac, 0, 1, 11, 0, 2, 0];
+  const short = [7, 0, 14, 1, 0, 0, 9, 0x08ac, 0, 0];
+  return declarationFixture(
+    [
+      utf8("value"),
+      utf8("()I"),
+      utf8("Code"),
+      utf8("nativeValue"),
+      utf8("broken"),
+      utf8("duplicate"),
+      utf8("LineNumberTable"),
+    ],
+    [
+      0x21,
+      1,
+      3,
+      0,
+      0,
+      4,
+      0x0009,
+      9,
+      6,
+      1,
+      ...short,
+      0x0009,
+      5,
+      6,
+      1,
+      ...valid,
+      0x0109,
+      8,
+      6,
+      0,
+      0x0009,
+      10,
+      6,
+      2,
+      ...valid,
+      ...valid,
+      0,
+    ],
+  );
+};
+
+export const javaClassFileWithSizedCode = (
+  length: number,
+  count = 1,
+): Buffer => {
+  const header = declarationFixture(
+    [
+      utf8("()V"),
+      utf8("Code"),
+      ...Array.from({ length: count }, (_, i) => utf8(`method${i}`)),
+    ],
+    [0x21, 1, 3, 0, 0, count],
+  );
+  const methods = Array.from({ length: count }, (_, i) => {
+    const method = Buffer.alloc(26 + length);
+    [0x0009, 7 + i, 5, 1, 6].forEach((value, index) =>
+      method.writeUInt16BE(value, index * 2),
+    );
+    method.writeUInt32BE(12 + length, 10);
+    method.writeUInt32BE(length, 18);
+    if (length > 0) method[22 + length - 1] = 0xb1;
+    return method;
+  });
+  return Buffer.concat([header, ...methods, Buffer.alloc(2)]);
+};

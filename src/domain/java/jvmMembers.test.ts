@@ -2,11 +2,13 @@ import { expect, it } from "vitest";
 import {
   javaClassFile,
   javaClassFileWithOverloads,
+  javaClassFileWithCode,
+  javaClassFileWithSizedCode,
 } from "../../../tests/fixtures/javaClassFile.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../analysisView/analysisViewErrors.js";
 import { jvmMemberFlagNames } from "./jvmAccessFlags.js";
 import { parseJvmClassMetadata } from "./jvmClassFile.js";
-import { JvmMemberPage } from "./jvmMembers.js";
+import { JvmMemberPage, jvmMemberResultSchema } from "./jvmMembers.js";
 
 it("preserves every declaration when repeated constant-pool text fills a page", () => {
   const base = javaClassFile(65_535).subarray(0, -14);
@@ -96,4 +98,81 @@ it("distinguishes unknown matches from known mismatches and unfiltered text", ()
     filter_coverage: { unresolved: 0 },
     limitations: [expect.stringContaining("Null names")],
   });
+});
+
+const readCode = (bytes: Buffer, offset = 0) => {
+  const identity = parseJvmClassMetadata(bytes);
+  if (identity === null) throw new Error("Expected intact class framing");
+  const page = new JvmMemberPage(
+    { table: "methods", offset, limit: 32, include_bytecode: true },
+    identity,
+  );
+  expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
+  return jvmMemberResultSchema.parse(page.result());
+};
+
+it("reports undecodable attribute names without assuming that Code is absent", () => {
+  const bytes = javaClassFileWithCode();
+  const name = bytes.indexOf("Code");
+  expect(name).toBeGreaterThan(0);
+  bytes[name] = 0;
+  const { items, limitations } = readCode(bytes);
+  expect(items[1]).toMatchObject({
+    name: "value",
+    bytecode: { status: "unavailable", reason: "unreadable-attribute-name" },
+  });
+  expect(items[2]?.bytecode).toEqual({ status: "absent" });
+  expect(limitations).toHaveLength(1);
+});
+
+it("keeps damaged exception tables and nested attributes inside their Code boundary", () => {
+  const source = javaClassFileWithCode();
+  const code = readCode(source).items[1]?.bytecode;
+  if (code?.status !== "present") throw new Error("Expected a complete body");
+  const end = code.byte_offset + code.byte_length;
+  for (const [offset, value] of [
+    [0, 65_535],
+    [2, 0],
+    [4, 1],
+    [8, 6],
+  ] as const) {
+    const bytes = Buffer.from(source);
+    bytes.writeUInt16BE(value, end + offset);
+    const { items } = readCode(bytes);
+    expect(items[1]?.bytecode).toEqual({
+      status: "unavailable",
+      reason: "malformed-code",
+    });
+    expect(items[2]?.bytecode).toEqual({ status: "absent" });
+  }
+});
+
+it("enforces the JVM code_length range even if the enclosing bytes fit", () => {
+  for (const length of [0, 65_536]) {
+    const { items } = readCode(javaClassFileWithSizedCode(length));
+    expect(items[0]?.bytecode).toEqual({
+      status: "unavailable",
+      reason: "malformed-code",
+    });
+  }
+});
+
+it("bounds large method pages after hex encoding and resumes at the first omitted method", () => {
+  const count = 9;
+  const bytes = javaClassFileWithSizedCode(65_535, count);
+  const first = readCode(bytes);
+  expect(first.byte_limited).toBe(true);
+  expect(first.items[0]?.bytecode).toMatchObject({
+    status: "present",
+    byte_length: 65_535,
+  });
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(first.coverage.next_offset).toBe(first.items.length);
+  const second = readCode(bytes, first.coverage.next_offset!);
+  expect(second.coverage.exhausted).toBe(true);
+  expect([...first.items, ...second.items].map((row) => row.index)).toEqual(
+    Array.from({ length: count }, (_, i) => i),
+  );
 });
