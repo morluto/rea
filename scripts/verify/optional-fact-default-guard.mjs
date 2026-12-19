@@ -10,9 +10,13 @@ export const isComparisonOrCountFile = (path) =>
 
 const kind = (token) => (token?.kind === "punct" ? token.text : undefined);
 
-const isPropertyRead = (tokens, end) =>
-  tokens[end]?.kind === "id" &&
-  (kind(tokens[end - 1]) === "." || kind(tokens[end - 1]) === "?.");
+const isPropertyRead = (tokens, end) => {
+  const property = tokens[end]?.nonNullAssertion === true ? end - 1 : end;
+  return (
+    tokens[property]?.kind === "id" &&
+    (kind(tokens[property - 1]) === "." || kind(tokens[property - 1]) === "?.")
+  );
+};
 
 const closers = { ")": "(", "]": "[", "}": "{" };
 
