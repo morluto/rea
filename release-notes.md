@@ -289,6 +289,7 @@
 * **ci:** mark PR inventories incomplete for invalid creation dates ([#19816](https://github.com/morluto/rea/issues/19816)) ([c050ec4](https://github.com/morluto/rea/commit/c050ec42a89a1e767d429cdd71c412b19dae9a03))
 * **ci:** match explicit PR head SHAs regardless of hexadecimal case ([#19427](https://github.com/morluto/rea/issues/19427)) ([4008ac1](https://github.com/morluto/rea/commit/4008ac1aeedaa11820f5d1784bb304beaa5e3e39))
 * **ci:** preserve failure report budget when diagnostics exceed the path limit ([#20808](https://github.com/morluto/rea/issues/20808)) ([0ccdc98](https://github.com/morluto/rea/commit/0ccdc98cd8a23950acc342701eec308c049261e5))
+* **ci:** preserve full test fallback for commented fixture imports ([#21513](https://github.com/morluto/rea/issues/21513)) ([b814545](https://github.com/morluto/rea/commit/b8145451abc74c1c45ab9d817f9b201ad68ad97f))
 * **ci:** preserve later failed runs after malformed creation dates ([#20579](https://github.com/morluto/rea/issues/20579)) ([8664a76](https://github.com/morluto/rea/commit/8664a768ab21c402236350ce522ed97904dd4bfc))
 * **ci:** preserve merge conflict lookups when a fork is unavailable ([#20831](https://github.com/morluto/rea/issues/20831)) ([d74f76e](https://github.com/morluto/rea/commit/d74f76ee9704f4505c577644b8d4fe33d5ac7a66))
 * **ci:** preserve qualification and failure evidence across repository casing ([#19090](https://github.com/morluto/rea/issues/19090)) ([2620326](https://github.com/morluto/rea/commit/2620326dc6142268334f1b9d2d99d4b30cc35a26))
@@ -2297,6 +2298,7 @@
 * **romfs:** clarify dot entry handling ([#19596](https://github.com/morluto/rea/issues/19596)) ([21a2686](https://github.com/morluto/rea/commit/21a2686b982af114d2a0a11e99c4f14bb6056af1))
 * **romfs:** explain when symlink targets are omitted during inventory ([#21436](https://github.com/morluto/rea/issues/21436)) ([654a946](https://github.com/morluto/rea/commit/654a9469851d79815270f5160808fb239e69df3f))
 * **runtime:** state budgeted delivery for Frida session status ([#21000](https://github.com/morluto/rea/issues/21000)) ([75c6522](https://github.com/morluto/rea/commit/75c6522caf085cf2df4180367105ce161534e417))
+* **rust:** distinguish truncated dependency streams from compressed byte limits ([#21528](https://github.com/morluto/rea/issues/21528)) ([473e622](https://github.com/morluto/rea/commit/473e6227950e6001594b05bc77bcd3ad1b61b210))
 * **setup:** bootstrap the pinned contributor toolchain ([#20197](https://github.com/morluto/rea/issues/20197)) ([2e8314f](https://github.com/morluto/rea/commit/2e8314ffa5cf390c3e8667d223a72d45ae75e35e))
 * **setup:** centralize stale npx registration recovery ([#19903](https://github.com/morluto/rea/issues/19903)) ([616ea9d](https://github.com/morluto/rea/commit/616ea9d91272f207ef1a657641632cb4aed1d620))
 * **setup:** clarify skill destinations when client selections differ ([#21286](https://github.com/morluto/rea/issues/21286)) ([09faae9](https://github.com/morluto/rea/commit/09faae9d33da27b516dcdad674f89ebb6304fdcf))
@@ -2347,6 +2349,7 @@
 * **website:** reflect populated website catalogs for ml, ur-Latn, ro and bg ([#20554](https://github.com/morluto/rea/issues/20554)) ([e9353d4](https://github.com/morluto/rea/commit/e9353d494bfe17c6fa5886281557a50c401bcc40))
 * **web:** skip analysis for manifest-only script exports ([#21262](https://github.com/morluto/rea/issues/21262)) ([1c2519f](https://github.com/morluto/rea/commit/1c2519f082ecca40c2b9f439ac3909255ff54118))
 * **web:** state budgeted delivery for source location contract ([#21077](https://github.com/morluto/rea/issues/21077)) ([140fc13](https://github.com/morluto/rea/commit/140fc132ddc6fd17816ba401313b847a8a07e99c))
+* **windows:** distinguish root inventory from shortcut argument coverage ([#21516](https://github.com/morluto/rea/issues/21516)) ([15c2666](https://github.com/morluto/rea/commit/15c2666e9fb3d1b1b716f1181549befe6501e06b))
 * **windows:** explain portable launcher template mismatches ([#21324](https://github.com/morluto/rea/issues/21324)) ([8b90232](https://github.com/morluto/rea/commit/8b9023295026cf74fbaf67970cf34936be566e59))
 * **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
 
