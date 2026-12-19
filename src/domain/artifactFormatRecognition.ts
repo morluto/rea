@@ -406,7 +406,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("windows-shortcut", hasWindowsShortcutHeader),
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
-  when("dotnet-resources", hasDotnetResourcesHeader),
+  ({ prefix, fileSize }) =>
+    hasDotnetResourcesHeader(prefix, fileSize)
+      ? { state: "recognized", format: "dotnet-resources" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasEspNvsHeader(prefix, fileSize)
       ? { state: "recognized", format: "esp-nvs" }
