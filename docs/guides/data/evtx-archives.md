@@ -82,6 +82,13 @@ reuses its oldest chunks, so newer records can sit in earlier slots. In that
 case, use the record identifiers in `chunks[]` to find the newest chunk; the
 ordinal of its first record is the sum of `events` over the chunks before it.
 
+Check `page.returned` before interpreting XML coverage. An `--offset` at or
+beyond `page.total` succeeds with an empty page and `next_offset: null`.
+That page reports `source_coverage.event_xml: "decoded"` and zero
+`events_without_xml` even if every earlier record failed to decode. To check
+the whole log, start at offset 0 and sum `summary.events_without_xml` across
+the pages reached by following `page.next_offset`.
+
 Each page is separate Evidence, because `offset` and `max_records` are part
 of the request.
 
