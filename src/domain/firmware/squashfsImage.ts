@@ -727,10 +727,8 @@ class SquashfsParser {
       }
       if (emitted.length % 32 === 0) await this.#yield();
     }
-    for (const entry of emitted) {
-      if (entry.kind === "directory") continue;
-      entry.linkCount = names.get(entry.inode) ?? 1;
-    }
+    for (const entry of emitted)
+      entry.linkCount = entry.nlink ?? names.get(entry.inode) ?? 1;
     return emitted;
   }
 

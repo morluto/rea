@@ -90,6 +90,10 @@ it("inventories superblock facts, files, directories and symlinks", async () => 
     },
   });
   expect(busybox?.format_metadata).not.toHaveProperty("stored_path_hex");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "etc")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "squashfs-entry", link_count: 3 });
   const init = snapshot.occurrences.find(
     (row) => row.logical_path === "sbin/init",
   );

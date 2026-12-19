@@ -99,7 +99,7 @@ describe.each(["gzip", "zstd", "lz4"] as const)("a %s image", (compressor) => {
         linkCount,
       })),
     ).toEqual([
-      { path: "bin", kind: "directory", mode: 0o755, size: 37, linkCount: 1 },
+      { path: "bin", kind: "directory", mode: 0o755, size: 37, linkCount: 2 },
       {
         path: "bin/busybox",
         kind: "file",
@@ -108,7 +108,7 @@ describe.each(["gzip", "zstd", "lz4"] as const)("a %s image", (compressor) => {
         linkCount: 2,
       },
       { path: "bin/sh", kind: "symlink", mode: 0o777, size: 7, linkCount: 1 },
-      { path: "dev", kind: "directory", mode: 0o755, size: 42, linkCount: 1 },
+      { path: "dev", kind: "directory", mode: 0o755, size: 42, linkCount: 2 },
       {
         path: "dev/console",
         kind: "char-device",
@@ -128,7 +128,7 @@ describe.each(["gzip", "zstd", "lz4"] as const)("a %s image", (compressor) => {
         kind: "directory",
         mode: 0o755,
         size: expect.any(Number),
-        linkCount: 1,
+        linkCount: 3,
       },
       { path: "etc/banner", kind: "file", mode: 0o644, size: 20, linkCount: 1 },
       {
@@ -136,7 +136,7 @@ describe.each(["gzip", "zstd", "lz4"] as const)("a %s image", (compressor) => {
         kind: "directory",
         mode: 0o755,
         size: expect.any(Number),
-        linkCount: 1,
+        linkCount: 2,
       },
       {
         path: "etc/config/empty",
@@ -157,7 +157,7 @@ describe.each(["gzip", "zstd", "lz4"] as const)("a %s image", (compressor) => {
         kind: "directory",
         mode: 0o755,
         size: expect.any(Number),
-        linkCount: 1,
+        linkCount: 2,
       },
       {
         path: "sbin/init",
