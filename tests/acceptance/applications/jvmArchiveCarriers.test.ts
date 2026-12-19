@@ -209,12 +209,13 @@ cliTest(
 );
 
 cliTest(
-  "extracts the effective stored JAR class by Java release through CLI and MCP",
+  "extracts effective stored JAR classes by Java release through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jvm-effective-class-");
     const path = join(root, "releases.jar");
     const eligible = "META-INF/versions/11/app/Main.class";
     const displayed = "other.class";
+    const companion = "app/Main$Options.class";
     await writeFile(
       path,
       zipArchive([
@@ -231,6 +232,7 @@ cliTest(
             displayed,
           ),
         },
+        { name: companion, data: "options" },
         { name: eligible, data: "effective" },
         { name: "META-INF/versions/17/app/Main.class", data: "future" },
         { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
@@ -238,24 +240,30 @@ cliTest(
     );
     const { call } = await connectLocalToolsMcp();
     await callOk(call, "open_binary", { path });
-    for (const { internalName, release, entry, data } of [
+    for (const { internalName, release, files } of [
       {
         internalName: "app/Main",
         release: 8,
-        entry: "app/Main.class",
-        data: "base",
+        files: [{ entry: "app/Main.class", data: "base" }],
       },
       {
         internalName: "app/Main",
         release: 16,
-        entry: eligible,
-        data: "effective",
+        files: [{ entry: eligible, data: "effective" }],
       },
       {
         internalName: "app/Stored",
         release: 17,
-        entry: displayed,
-        data: "stored",
+        files: [{ entry: displayed, data: "stored" }],
+      },
+      {
+        internalName: ["app/Main", "app/Stored", "app/Main$Options"],
+        release: 21,
+        files: [
+          { entry: "META-INF/versions/17/app/Main.class", data: "future" },
+          { entry: companion, data: "options" },
+          { entry: displayed, data: "stored" },
+        ],
       },
     ]) {
       const selection = { internal_name: internalName, java_release: release };
@@ -275,13 +283,17 @@ cliTest(
       const cliResult = artifactExtractionResultSchema.parse(
         parseEvidence(result.json).normalized_result,
       );
-      expect(cliResult.artifacts).toEqual([
-        expect.objectContaining({
-          relative_path: entry,
-          sha256: createHash("sha256").update(data).digest("hex"),
-        }),
-      ]);
-      expect(await readFile(join(output, entry), "utf8")).toBe(data);
+      expect(cliResult.artifacts).toEqual(
+        files.map(({ entry, data }) =>
+          expect.objectContaining({
+            relative_path: entry,
+            sha256: createHash("sha256").update(data).digest("hex"),
+          }),
+        ),
+      );
+      expect(
+        cliResult.extraction_manifest.selected_occurrence_ids,
+      ).toHaveLength(files.length);
       const mcpOutput = join(root, `mcp-${release}`);
       const mcp = await call("extract_artifact", {
         jar_class: selection,
@@ -295,7 +307,9 @@ cliTest(
       expect(mcpResult.extraction_manifest.selected_occurrence_ids).toEqual(
         cliResult.extraction_manifest.selected_occurrence_ids,
       );
-      expect(await readFile(join(mcpOutput, entry), "utf8")).toBe(data);
+      for (const directory of [output, mcpOutput])
+        for (const { entry, data } of files)
+          expect(await readFile(join(directory, entry), "utf8")).toBe(data);
     }
   },
 );
@@ -376,7 +390,19 @@ const override = {
   data: "versioned",
 };
 
-for (const { name, members, reason } of [
+for (const { name, members, reason, names } of [
+  {
+    name: "missing companion",
+    members: [manifest, base, override],
+    names: ["app/Main", "app/Missing"],
+    reason: "app/Missing.class",
+  },
+  {
+    name: "two names selecting the same file",
+    members: [manifest, base, override],
+    names: ["app/Main", "META-INF/versions/11/app/Main"],
+    reason: "same JAR entry",
+  },
   {
     name: "ambiguous manifest",
     members: [
@@ -419,7 +445,7 @@ for (const { name, members, reason } of [
     );
     const path = join(root, "selection.jar");
     const output = join(root, "output");
-    const selection = { internal_name: "app/Main", java_release: 11 };
+    const selection = { internal_name: names ?? "app/Main", java_release: 11 };
     await writeFile(path, zipArchive(members));
     const result = await cli.run({
       arguments: [
@@ -496,6 +522,22 @@ cliTest(
     const { call } = await connectLocalToolsMcp();
     await callOk(call, "open_binary", { path });
     await writeFile(path, "changed after admission");
+    for (const [internal_name, suffix] of [
+      [[], []],
+      [["app/Main", "app/Main"], []],
+      [["app/Main", "app.Missing"], [1]],
+    ] as const) {
+      const response = await call("extract_artifact", {
+        jar_class: { ...selection, internal_name },
+        output_root: output,
+      });
+      expect(parseMcpToolError(response).error).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [{ path: ["jar_class", "internal_name", ...suffix] }],
+        },
+      });
+    }
     for (const internal_name of [
       "",
       "app.Main",

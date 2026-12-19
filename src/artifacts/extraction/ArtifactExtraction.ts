@@ -63,7 +63,7 @@ import {
   unsupportedTarget,
 } from "../../domain/analysisErrorCore.js";
 import {
-  selectJarClassOccurrence,
+  selectJarClassOccurrences,
   type JarClassSelection,
 } from "../../domain/java/jarClassSelection.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
@@ -263,12 +263,12 @@ export const materializeArtifactInventoryInScope = async (
     );
   let selectedIds = input.occurrenceIds;
   if (input.jarClass !== undefined) {
-    const chosen = selectJarClassOccurrence(snapshot, input.jarClass);
+    const chosen = selectJarClassOccurrences(snapshot, input.jarClass);
     if (!chosen.ok)
       throw new ArtifactReaderFailure("unavailable", chosen.error, {
         userMessage: `${chosen.error}. Use inspect-artifact to check the stored paths, then retry with an exact occurrence ID when available.`,
       });
-    selectedIds = [chosen.value];
+    selectedIds = chosen.value;
   }
   const { available, selected: activeOccurrences } =
     selectArtifactExtractionOccurrences(snapshot.occurrences, selectedIds);
