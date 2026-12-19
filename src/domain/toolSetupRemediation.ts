@@ -6,6 +6,7 @@ export const EXTERNAL_TOOL_ABOUT = {
     "Apktool is an open-source tool that unpacks Android apps into their resources and code; setting it up installs Apktool, which needs Java.",
   binwalk:
     "Binwalk is an open-source tool that finds files and code inside firmware images; setting it up installs Binwalk.",
+  capa: "capa is Mandiant's open-source tool that names what a program can do, such as encrypting data or talking to a network; setting it up installs the standalone capa release, which includes its rules.",
   chromium:
     "REA resolves JavaScript modules in a Chromium-based browser such as Google Chrome; setting one up installs that browser.",
   docker:

@@ -101,6 +101,11 @@ export const documentationSections = [
       ),
       guideAtRoute("YARA rule matches", "/yara-matches", "guides/native/"),
       guideAtRoute(
+        "capa capability matches",
+        "/capa-matches",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "ELF separate debug files",
         "/elf-debug-link",
         "guides/native/",
