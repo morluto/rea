@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 const element = (tag, onAppend) => ({
@@ -73,6 +76,7 @@ await test(
 
     await import("./public/assets/page.js");
     await Promise.all(anchorAppends.map(({ promise }) => promise));
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     assert.ok(
       body.children.some((child) => child.className === "scroll-progress"),
@@ -84,3 +88,47 @@ await test(
     assert.ok(errors.some((args) => String(args[0]).includes("translation")));
   },
 );
+
+await test("helpers start before translations", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "rea-page-"));
+  const source = new URL("./public/assets/page.js", import.meta.url);
+  cpSync(source, join(directory, "page.js"));
+  const fake = 'await gate;\nexport const t = () => "translated";\n';
+  writeFileSync(join(directory, "i18n.js"), fake);
+  const { promise: gate, resolve: release } = Promise.withResolvers();
+  globalThis.gate = gate;
+  const heads = ["A", "B"].map((text) => {
+    const heading = Object.assign(element("h2"), { textContent: text });
+    heading.section = { id: text, querySelector: () => heading };
+    return heading;
+  });
+  const sections = heads.map((heading) => heading.section);
+  const body = element("body");
+  const saved = { document: globalThis.document, window: globalThis.window };
+  globalThis.document = {
+    body,
+    documentElement: { scrollHeight: 500, clientHeight: 500 },
+    createElement: element,
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: (selector) =>
+      selector === ".article-section[id]" ? sections : [],
+  };
+  globalThis.window = { addEventListener() {} };
+  t.after(() => {
+    release();
+    Object.assign(globalThis, saved);
+    delete globalThis.gate;
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  await import(join(directory, "page.js"));
+  const labels = () =>
+    heads.map((h) => h.children[0]?.attributes["aria-label"]);
+  const label = (text) => `Copy link to section: ${text}`;
+  assert.equal(body.children[0].className, "scroll-progress");
+  assert.deepEqual(labels(), [label("A"), label("B")]);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(labels(), ["translated", "translated"]);
+});

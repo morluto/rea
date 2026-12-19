@@ -65,11 +65,17 @@ function initializeSectionEnhancements(t) {
     .filter(Boolean);
 
   const announce = createToast();
+  const labelUpdates = [];
+  const relabel = () => labelUpdates.forEach((update) => update());
   headings.forEach(({ section, heading, text }) => {
-    const button = createElement("button", "anchor-btn", {
-      type: "button",
-      "aria-label": t("Copy link to section: {heading}", { heading: text }),
-    });
+    const button = createElement("button", "anchor-btn", { type: "button" });
+    const updateLabel = () =>
+      button.setAttribute(
+        "aria-label",
+        t("Copy link to section: {heading}", { heading: text }),
+      );
+    updateLabel();
+    labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
       const base = `${window.location.origin}${window.location.pathname}`;
@@ -95,13 +101,18 @@ function initializeSectionEnhancements(t) {
     main.querySelector(".contents") !== null ||
     headings.length < 3
   ) {
-    return;
+    return relabel;
   }
 
   const tocLabel = t("On this page");
   const nav = createElement("nav", "toc", { "aria-label": tocLabel });
   const title = createElement("p");
   title.textContent = tocLabel;
+  const updateTocLabel = () => {
+    title.textContent = t("On this page");
+    nav.setAttribute("aria-label", title.textContent);
+  };
+  labelUpdates.push(updateTocLabel);
   const list = createElement("ol");
   const links = new Map();
 
@@ -162,22 +173,25 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
   updateCurrent();
+  return relabel;
 }
 
-async function initializePageEnhancements() {
+function initializePageEnhancements() {
   let t = (message, values = {}) =>
     message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
       Object.hasOwn(values, key) ? String(values[key]) : match,
     );
-  try {
-    ({ t } = await import("./i18n.js"));
-  } catch (cause) {
-    console.error("Page label translation failed", cause);
-  }
   initializeScrollProgress();
-  initializeSectionEnhancements(t);
+  const relabel = initializeSectionEnhancements((message, values) =>
+    t(message, values),
+  );
+  import("./i18n.js").then(
+    ({ t: translate }) => {
+      t = translate;
+      relabel();
+    },
+    (cause) => console.error("Page label translation failed", cause),
+  );
 }
 
-initializePageEnhancements().catch((cause) => {
-  console.error("Page enhancements failed", cause);
-});
+initializePageEnhancements();
