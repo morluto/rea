@@ -18,7 +18,19 @@ isomorphic-git, it was 1.9 MB, nearly all source text. An MCP call that omits
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Otherwise the observation is retained, and the call returns a summary with
 counts: coverage scripts, functions, executed functions, requests, sources and
-captured UTF-16 units. On that page the summary was 7.5 KB. Page it with
+captured UTF-16 units. On that page the summary was 7.5 KB.
+
+When the complete observation and its summary both exceed the agent result
+budget, or the summary cannot be retained, a retaining session returns
+`resource_constraint` and keeps the complete observation. Follow
+`details.reported_limits.agent_budget.next.arguments` to page that record.
+Those arguments select `evidence-json`; the same retained parent also supports
+the web-execution views below. The observation has already run, so repeating
+it resets coverage counters. Sessions without retention or without
+`inspect_analysis_view` return complete Evidence within the transport limit,
+and explicit `detail: "complete"` requests it inline within that limit.
+
+Page the retained observation with
 `inspect_analysis_view` view `{"kind":"web-execution","collection":...}`:
 
 - `functions`: coverage rows, filtered by `script_ids` or `executed_only`;

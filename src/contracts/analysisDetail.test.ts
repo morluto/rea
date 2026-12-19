@@ -279,3 +279,12 @@ it("describes inspect_dart_aot's retained summary and withheld-summary recovery"
     "return a retained summary when it fits and can be retained, or paging instructions",
   );
 });
+
+it("describes observe_web_execution's withheld-summary recovery", () => {
+  const description = toolContract("observe_web_execution").description;
+  expect(description).toContain("resource_constraint");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
+  );
+});
