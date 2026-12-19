@@ -66,6 +66,9 @@ const fakeContext = (options: FakePageOptions = {}) => {
     context: () => contextRef,
   } as unknown as Page;
   const cdp = {
+    once: vi.fn(),
+    on: vi.fn(),
+    off: vi.fn(),
     detach: vi.fn(async () => {}),
     send: vi.fn(async (method: string) => {
       if (method === "Browser.getVersion")
