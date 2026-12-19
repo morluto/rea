@@ -107,6 +107,7 @@
 * **android-sparse-image:** report a signature cut before its last byte as truncated ([#21594](https://github.com/morluto/rea/issues/21594)) ([01814c2](https://github.com/morluto/rea/commit/01814c230d84ce52ee0da727578d27c57f2863e6))
 * **android-sparse:** report truncated header and chunk extents ([#21134](https://github.com/morluto/rea/issues/21134)) ([6435e9f](https://github.com/morluto/rea/commit/6435e9fb7f85b88be0917b16024e86ed6d33c398))
 * **android-super:** report a primary geometry cut after its magic as truncated ([#21308](https://github.com/morluto/rea/issues/21308)) ([7ac8793](https://github.com/morluto/rea/commit/7ac879398b7fce97b4b7a9486b78cc673ce35aae))
+* **android-vbmeta:** report a cut AVB0 magic as truncated ([#21936](https://github.com/morluto/rea/issues/21936)) ([81a1ca4](https://github.com/morluto/rea/commit/81a1ca486be8a26b2a548028a2f57ad45caf43f9))
 * **android-vbmeta:** report truncated header and image extents ([#21147](https://github.com/morluto/rea/issues/21147)) ([1c3de68](https://github.com/morluto/rea/commit/1c3de68fafc26b889ec20586bf7abf05c6bcd27e))
 * **android:** disable JVM perf data for JADX Java launches ([#3772](https://github.com/morluto/rea/issues/3772)) ([ad44193](https://github.com/morluto/rea/commit/ad441936092ed05e3e8e8290e74f96ddccbc6d20))
 * **android:** interrupt JADX session when abort propagation stops ([#19988](https://github.com/morluto/rea/issues/19988)) ([31b3a48](https://github.com/morluto/rea/commit/31b3a48a233989c46aae9afb198f97bd7dbe575e))
