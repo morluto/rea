@@ -248,6 +248,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly gameBoy?: { readonly romBanks: number };
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -511,6 +512,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.elfImageBase === undefined
           ? {}
           : { elfImageBase: this.options.elfImageBase }),
+        ...(this.options.gameBoy === undefined
+          ? {}
+          : { gameBoy: this.options.gameBoy }),
         ...(this.options.gamecubeDol === undefined ||
         gamecubeDolSectionPath === undefined
           ? {}
@@ -847,6 +851,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly gameBoy?: { readonly romBanks: number };
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -935,6 +940,25 @@ export const ghidraHeadlessArguments = (
   const rawBinary = options.rawBinary;
   const existing = options.existingProject;
   const gamecubeDol = options.gamecubeDol;
+  const gameBoy = options.gameBoy;
+  if (
+    gameBoy !== undefined &&
+    (existing !== undefined ||
+      gamecubeDol !== undefined ||
+      options.psp === true ||
+      options.dosMz === true ||
+      options.dosCom !== undefined ||
+      options.mipsSoftFloat === true ||
+      options.elfImageBase !== undefined ||
+      options.riscvLoadPreparation !== undefined ||
+      options.riscvCallingConvention !== undefined ||
+      options.packedProgramPath !== undefined ||
+      rawBinary !== undefined ||
+      override !== undefined)
+  )
+    throw new Error(
+      "Game Boy ROM import cannot be combined with another loader, language override or existing project",
+    );
   validateExistingProjectOptions(options);
   if (
     gamecubeDol !== undefined &&
@@ -1031,81 +1055,94 @@ export const ghidraHeadlessArguments = (
       ? [
           "-import",
           options.packedProgramPath ?? options.targetPath,
-          ...(gamecubeDol !== undefined
+          ...(gameBoy !== undefined
             ? [
                 "-loader",
                 "BinaryLoader",
                 "-loader-baseAddr",
                 "0x0",
+                "-loader-length",
+                "0x4000",
                 "-processor",
-                gamecubeDol.languageId,
-                ...(gamecubeDol.compilerSpecId === undefined
-                  ? []
-                  : ["-cspec", gamecubeDol.compilerSpecId]),
+                "SM83:LE:16:default",
+                "-cspec",
+                "default",
               ]
-            : options.dosMz === true
+            : gamecubeDol !== undefined
               ? [
                   "-loader",
-                  "MzLoader",
+                  "BinaryLoader",
+                  "-loader-baseAddr",
+                  "0x0",
                   "-processor",
-                  "x86:LE:16:Real Mode",
-                  "-cspec",
-                  "default",
+                  gamecubeDol.languageId,
+                  ...(gamecubeDol.compilerSpecId === undefined
+                    ? []
+                    : ["-cspec", gamecubeDol.compilerSpecId]),
                 ]
-              : options.dosCom !== undefined
+              : options.dosMz === true
                 ? [
                     "-loader",
-                    options.dosCom.loader,
-                    ...(options.dosCom.loader === "BinaryLoader"
-                      ? ["-loader-baseAddr", "1000:0100"]
-                      : []),
+                    "MzLoader",
                     "-processor",
                     "x86:LE:16:Real Mode",
                     "-cspec",
                     "default",
                   ]
-                : rawBinary === undefined
-                  ? options.psp === true
-                    ? [
-                        "-loader",
-                        "PspElfLoader",
-                        "-processor",
-                        "Allegrex:LE:32:default",
-                        "-cspec",
-                        "default",
-                      ]
-                    : [
-                        ...(options.elfImageBase === undefined
-                          ? []
-                          : [
-                              "-loader",
-                              "ElfLoader",
-                              "-loader-imagebase",
-                              options.elfImageBase,
-                            ]),
-                        ...(override === undefined
-                          ? []
-                          : [
-                              "-processor",
-                              override.languageId,
-                              ...(override.compilerSpecId === undefined
-                                ? []
-                                : ["-cspec", override.compilerSpecId]),
-                            ]),
-                      ]
-                  : [
+                : options.dosCom !== undefined
+                  ? [
                       "-loader",
-                      "BinaryLoader",
-                      "-loader-baseAddr",
-                      rawBinary.baseAddr,
-                      ...(rawBinary.applyProcessorLabels === false
-                        ? ["-loader-applyLabels", "false"]
+                      options.dosCom.loader,
+                      ...(options.dosCom.loader === "BinaryLoader"
+                        ? ["-loader-baseAddr", "1000:0100"]
                         : []),
                       "-processor",
-                      rawBinary.languageId,
+                      "x86:LE:16:Real Mode",
                       "-cspec",
-                      rawBinary.compilerSpecId,
-                    ]),
+                      "default",
+                    ]
+                  : rawBinary === undefined
+                    ? options.psp === true
+                      ? [
+                          "-loader",
+                          "PspElfLoader",
+                          "-processor",
+                          "Allegrex:LE:32:default",
+                          "-cspec",
+                          "default",
+                        ]
+                      : [
+                          ...(options.elfImageBase === undefined
+                            ? []
+                            : [
+                                "-loader",
+                                "ElfLoader",
+                                "-loader-imagebase",
+                                options.elfImageBase,
+                              ]),
+                          ...(override === undefined
+                            ? []
+                            : [
+                                "-processor",
+                                override.languageId,
+                                ...(override.compilerSpecId === undefined
+                                  ? []
+                                  : ["-cspec", override.compilerSpecId]),
+                              ]),
+                        ]
+                    : [
+                        "-loader",
+                        "BinaryLoader",
+                        "-loader-baseAddr",
+                        rawBinary.baseAddr,
+                        ...(rawBinary.applyProcessorLabels === false
+                          ? ["-loader-applyLabels", "false"]
+                          : []),
+                        "-processor",
+                        rawBinary.languageId,
+                        "-cspec",
+                        rawBinary.compilerSpecId,
+                      ]),
         ]
       : ["-process", existing.programName]),
     ...(existing === undefined
@@ -1145,6 +1182,17 @@ export const ghidraHeadlessArguments = (
           "-preScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.prepareDol),
           gamecubeDol.sectionFilePath,
+        ]),
+    ...(gameBoy === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(
+            bridgeDirectory,
+            GHIDRA_BRIDGE_SOURCES.prepareGameBoy,
+          ),
+          String(gameBoy.romBanks),
+          options.targetPath,
         ]),
     ...(options.riscvLoadPreparation === undefined
       ? []

@@ -4,6 +4,7 @@ export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   extensions: "ReaGhidraExtensions.java",
   prepareCom: "ReaGhidraPrepareCom.java",
   prepareRaw: "ReaGhidraPrepareRaw.java",
+  prepareGameBoy: "ReaGhidraPrepareGameBoy.java",
   prepareDol: "ReaGhidraPrepareDol.java",
   prepareElfLoad: "ReaGhidraPrepareElfLoad.java",
   applySeeds: "ReaGhidraApplySeeds.java",
