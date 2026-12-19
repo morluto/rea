@@ -234,7 +234,7 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
-        self.aria_targets = []
+        self.id_targets = []
         self.form_targets = []
         self.form_ids = set()
         self.datalist_ids = set()
@@ -294,6 +294,10 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if "popovertarget" in attributes and (
+                tag == "button" or (tag == "input" and (attributes.get("type") or "").lower() == "button")
+            ):
+                self.id_targets.append(("popovertarget", attributes["popovertarget"] or ""))
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -307,14 +311,14 @@ class HtmlReferences(PageMetadata):
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         if active := attributes.get("aria-activedescendant"):
-            self.aria_targets.append(("aria-activedescendant", active))
+            self.id_targets.append(("aria-activedescendant", active))
         for attribute in (
             "aria-labelledby", "aria-describedby", "aria-controls", "aria-owns",
             "aria-details", "aria-errormessage", "aria-flowto",
         ):
             if value := attributes.get(attribute):
                 for target in re.findall(r"[^ \t\n\r\f]+", value):
-                    self.aria_targets.append((attribute, target))
+                    self.id_targets.append((attribute, target))
 
     def handle_data(self, data):
         if not self.template_depth and self.cdata_elem == "style":
@@ -623,7 +627,7 @@ def check_site(site):
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
-        for attribute, target in page.aria_targets:
+        for attribute, target in page.id_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
         for attribute, target in page.form_targets:
