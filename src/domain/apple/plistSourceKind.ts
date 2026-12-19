@@ -1,7 +1,6 @@
 import { asRecord } from "../../kernel/isRecord.js";
 import type { JsonValue } from "../jsonValue.js";
 
-/** Projected objects that wrap plist scalars rather than source dictionaries. */
 export type PlistWrappedScalars = WeakSet<object>;
 
 export const createPlistWrappedScalars = (): PlistWrappedScalars =>
@@ -15,7 +14,6 @@ export const markPlistWrappedScalar = <T extends object>(
   return wrapper;
 };
 
-/** A source dictionary in the finished projected value, excluding scalar wrappers. */
 export const plistDictionary = (
   value: unknown,
   wrappedScalars?: PlistWrappedScalars,

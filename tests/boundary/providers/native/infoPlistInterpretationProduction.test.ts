@@ -167,7 +167,6 @@ const nestedArrays = (value: PlistValue, depth: number): PlistValue => {
 
 describe("Info.plist interpretation nesting headroom", () => {
   it("refuses plist nesting beyond the interpretation allowance", () => {
-    // Root dictionary, URL array and entry consume three of the 992 levels.
     const sourceDepth = 993;
     const parseDepth = sourceDepth - 3;
     const value = {
@@ -180,7 +179,6 @@ describe("Info.plist interpretation nesting headroom", () => {
   });
 
   it("keeps an undocumented deep URL subtree inside the result JSON limit", () => {
-    // Root dictionary, URL array and entry consume three of the 992 levels.
     const sourceDepth = 992;
     const parseDepth = sourceDepth - 3;
     const result = binaryObservation({
