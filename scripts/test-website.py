@@ -2482,7 +2482,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
     def test_figure_labels_respect_inherited_translation_exclusions(self):
         source = ('<svg><title>Diagram</title><g translate="NO"><g><text>Protocol</text></g></g>'
                   '<desc data-i18n-skip="">Evidence</desc><text>Results</text></svg>')
-        keys = [key for key, _ in website_i18n.figure_units(source, "demo.svg")]
+        keys = [key for key, _, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
 
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
@@ -2490,21 +2490,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
             root = Path(directory)
             figures = root / "website/public/assets/figures"
             figures.mkdir(parents=True)
-            (figures / "flow.svg").write_text("<svg><text>Start</text></svg>")
+            source = "<svg><text>Start</text><text>End <!-- keep --> here</text></svg>"
+            (figures / "flow.svg").write_text(source)
             inventory = [{"code": code} for code in ("en", "de", "fr")]
             key = ("figure:flow.svg", "Start")
+            commented = ("figure:flow.svg", "End {ph0} here")
+            entry = website_i18n.source_catalog(root).find(commented[1], msgctxt=commented[0])
+            self.assertEqual(entry.comment, "{ph0}: <!-- keep -->")
+            translated = {key: "Los & mehr", commented: "Ende {ph0} hier"}
             site = root / "website/_site"
             with (
                 patch.object(website_i18n, "languages", return_value=inventory),
                 patch.object(website_i18n, "extract_catalogs", return_value=[]),
-                patch.object(website_i18n, "checked_catalog", side_effect=[({key: "Los & mehr"}, []), ({}, [])]),
+                patch.object(website_i18n, "checked_catalog", side_effect=[(translated, []), ({}, [])]),
                 patch.object(website_i18n, "figure_units", wraps=website_i18n.figure_units) as parse,
             ):
                 build_translations(root, site)
             self.assertEqual(parse.call_count, 1)
             localized = site / "assets/localized"
-            self.assertEqual((localized / "de/figures/flow.svg").read_text(), "<svg><text>Los &amp; mehr</text></svg>")
-            self.assertEqual((localized / "fr/figures/flow.svg").read_text(), "<svg><text>Start</text></svg>")
+            self.assertEqual(
+                (localized / "de/figures/flow.svg").read_text(),
+                "<svg><text>Los &amp; mehr</text><text>Ende <!-- keep --> hier</text></svg>",
+            )
+            self.assertEqual((localized / "fr/figures/flow.svg").read_text(), source)
 
     def test_source_change_preserves_review_and_excludes_stale_translation_from_search(self):
         with self.translated_project() as root:
