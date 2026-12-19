@@ -98,6 +98,8 @@
 
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
+- Update the reading-page contents highlight when a section link is copied. [#21491](https://github.com/morluto/rea/pull/21491). Thanks @XiaoBinGan.
+
 - Preserve HTML validators and ranges when a requested Markdown sidecar is unavailable. [#21430](https://github.com/morluto/rea/pull/21430). Thanks @2SinceJuly.
 
 - Keep the website page available when an optional Markdown asset lookup fails. [#21459](https://github.com/morluto/rea/pull/21459). Thanks @2SinceJuly.
