@@ -1922,7 +1922,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 '<label for="query">Search</label><input id="query" list="cities">'
                 '<label for="gone">Missing</label><input list="missing">'
                 '<template><label for="inactive">Hidden</label></template>'
-                '<output for="query other"></output><datalist id="cities"></datalist>')
+                '<output for="query other"></output><datalist id="cities"></datalist><input id="other">')
             errors = VERIFY.check_site(site)[3]
             self.assertEqual([e for e in errors if "form association" in e], [
                 "index.html: missing form association label[for]: gone",
