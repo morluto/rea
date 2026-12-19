@@ -21,8 +21,13 @@ async function initializeGitHubStars(t) {
   } catch {
     // Without storage the count appears once GitHub answers.
   }
-  if (savedStars !== null) show(savedStars.stars);
-  if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
+  if (savedStars !== null) {
+    show(savedStars.stars);
+    if (valid(savedStars.time)) {
+      const age = Date.now() - savedStars.time;
+      if (age >= 0 && age < 3_600_000) return;
+    }
+  }
 
   try {
     const response = await fetch("https://api.github.com/repos/morluto/rea", {

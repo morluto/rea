@@ -52,6 +52,8 @@ function initializeScrollProgress() {
 
   window.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule, { passive: true });
+  if ("ResizeObserver" in window)
+    new ResizeObserver(schedule).observe(document.body);
   update();
 }
 
@@ -102,7 +104,7 @@ function initializeSectionEnhancements(t) {
     button.addEventListener("click", () => {
       const base = `${window.location.origin}${window.location.pathname}`;
       const url = `${base}${window.location.search}#${section.id}`;
-      window.history.replaceState(null, "", `#${section.id}`);
+      window.history.replaceState(window.history.state, "", `#${section.id}`);
       syncCurrent(section.id);
       const revision = ++copyRevision;
       if (navigator.clipboard && navigator.clipboard.writeText) {

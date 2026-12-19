@@ -23,6 +23,27 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_command_buttons_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-modal" commandfor="settings">Settings</button>'
+                '<dialog id="settings"></dialog>'
+                '<button command="--refresh" commandfor="panel">Refresh</button><div id="panel"></div>'
+                '<button command="show-modal" commandfor="missing">Open</button>'
+                '<button command="--update" commandfor="inert">Update</button>'
+                '<button command="close" commandfor>Close</button>'
+                '<template><dialog id="inert"></dialog><button commandfor="ignored"></button></template>'
+                '<div commandfor="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: missing commandfor target: missing",
+            "index.html: missing commandfor target: inert",
+            "index.html: empty commandfor",
+        ])
+
     def test_popover_controls_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -250,13 +271,14 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1><svg>'
                 '<script>const docs = "https://rea.tools/api/missing/";</script>'
-                '<style>path{fill:url("https://rea.tools/assets/missing.svg")}</style>'
+                '<style>path{fill:url("https://rea.tools/assets/missing.svg");content:"https://rea.tools/css/text-only/"}</style>'
                 '</svg><p>https://rea.tools/visible-missing.html</p></body></html>',
                 encoding="utf-8",
             )
             errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.svg",
         ])
 
     def test_foreign_text_elements_do_not_hide_live_references(self):
