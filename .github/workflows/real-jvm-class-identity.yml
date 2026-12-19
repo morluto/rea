@@ -109,6 +109,38 @@ jobs:
           )
           if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
           echo "REA_TEST_JVM_CLASSES=$root" >> "$GITHUB_ENV"
+      - name: Extract checksum-pinned Kotlin and Scala class files
+        run: |
+          jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
+          root="$RUNNER_TEMP/rea-jvm-libraries"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jdk="$(cygpath -u "$jdk")"
+            root="$(cygpath -u "$root")"
+          fi
+          mkdir "$root"
+          cd "$root"
+          stage_library_member() {
+            local archive="${1##*/}" expected="$2" member="$3"
+            curl --fail --silent --show-error --retry 3 --max-time 60 \
+              "https://repo.maven.apache.org/maven2/$1" -o "$archive"
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -
+            else
+              printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+            fi
+            "$jdk/bin/jar" --extract --file "$archive" "$member"
+            "$jdk/bin/javap" -s "$member" | grep -F 'copy$default'
+          }
+          stage_library_member \
+            org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar \
+            6558a3d233da56a20934b32159f9db5f86ed5816ef098f78a2c223dc6abb79dd \
+            kotlin/Pair.class
+          stage_library_member \
+            org/scala-lang/scala-library/2.13.17/scala-library-2.13.17.jar \
+            b7822c4225243215f185925724a6edff92cf18777a136cc738276c4446fac76c \
+            scala/Some.class
+          if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
+          echo "REA_TEST_JVM_LIBRARIES=$root" >> "$GITHUB_ENV"
       - run: npm ci
       - name: Check fixture handoff
         run: node -e 'require("node:fs").accessSync(require("node:path").join(process.env.REA_TEST_JVM_CLASSES, "classes/java/lang/String.class"))'
