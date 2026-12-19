@@ -78,6 +78,7 @@ import type {
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
 import {
+  applePartitionMapHeaderTruncation,
   gptHeaderTruncation,
   hasDiskImageSignature,
 } from "../../domain/apple/diskImageFormat.js";
@@ -508,11 +509,13 @@ const classifyRootFormat = async (
   )
     return { admission: "pkg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   if (lower.endsWith(".dmg")) {
-    const truncation = gptHeaderTruncation(evidence.prefix, archiveBytes);
+    const truncation =
+      applePartitionMapHeaderTruncation(evidence.prefix, archiveBytes) ??
+      gptHeaderTruncation(evidence.prefix, archiveBytes);
     if (truncation !== undefined)
       throw truncatedArtifact(
         "dmg",
-        `GPT header requires ${String(truncation.requiredBytes)} bytes, with only ${String(truncation.availableBytes)} bytes available at offset ${String(truncation.offset)}.`,
+        `${truncation.label} requires ${String(truncation.requiredBytes)} bytes, with only ${String(truncation.availableBytes)} bytes available at offset ${String(truncation.offset)}.`,
         truncation,
       );
     if (await hasDiskImageSignature(archiveBytes, read))

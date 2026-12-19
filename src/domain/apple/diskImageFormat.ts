@@ -6,6 +6,8 @@ const UDIF_TRAILER_SIGNATURE = Buffer.from("koly");
 const GPT_BLOCK_BYTES = 512;
 const GPT_MIN_HEADER_BYTES = 92;
 const GPT_HEADER_SIGNATURE = Buffer.from("EFI PART");
+const APPLE_PARTITION_MAP_SIGNATURE = "ER";
+const APPLE_PARTITION_MAP_ENTRY_SIGNATURE = "PM";
 const GPT_REVISION_1_0 = 0x0001_0000;
 const HFS_PLUS_HEADER_END = 1028;
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
@@ -28,8 +30,30 @@ export const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
   return {
     offset: start,
     field: "header" as const,
+    label: "GPT header",
     availableBytes: fileSize - start,
     requiredBytes: GPT_MIN_HEADER_BYTES,
+  };
+};
+
+export const applePartitionMapHeaderTruncation = (
+  prefix: Buffer,
+  fileSize: number,
+) => {
+  const start = GPT_BLOCK_BYTES;
+  if (
+    fileSize !== start + 1 ||
+    prefix.length <= start ||
+    prefix.toString("latin1", 0, 2) !== APPLE_PARTITION_MAP_SIGNATURE ||
+    prefix[start] !== APPLE_PARTITION_MAP_ENTRY_SIGNATURE.charCodeAt(0)
+  )
+    return undefined;
+  return {
+    offset: start,
+    field: "header" as const,
+    label: "Apple partition map signature",
+    availableBytes: 1,
+    requiredBytes: APPLE_PARTITION_MAP_ENTRY_SIGNATURE.length,
   };
 };
 
