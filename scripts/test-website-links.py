@@ -404,6 +404,32 @@ class WebsiteMarkdownReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(list(VERIFY.markdown_references(source)), ["live.md", "visible.png"])
 
+    def test_markdown_raw_html_style_references_are_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "website/guide.md").write_text(
+                '<style>.hero { background: url(./missing-style.png) }</style>\n\n'
+                '<div style="background: url(\'./missing-inline.png\')"></div>\n\n'
+                '<div style="background: url(https://example.org/from-style-attr.png)"></div>\n\n'
+                '<style>.other { background: url(https://example.org/from-style-block.png) }</style>\n\n'
+                'Before <style>.inline { background: url(./missing-paragraph.png); '
+                'cursor: url(https://example.org/from-style-paragraph.cur), auto }</style> after.\n',
+                encoding="utf-8",
+            )
+            links = AUDIT.external_links(root).links
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(set(links), {
+            "https://example.org/from-style-attr.png",
+            "https://example.org/from-style-block.png",
+            "https://example.org/from-style-paragraph.cur",
+        })
+        self.assertEqual(errors, [
+            "website/guide.md: missing repository target: ./missing-style.png",
+            "website/guide.md: missing repository target: ./missing-inline.png",
+            "website/guide.md: missing repository target: ./missing-paragraph.png",
+        ])
+
 
 class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
     def test_meta_refresh_targets_are_local_references(self):

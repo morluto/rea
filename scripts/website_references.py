@@ -206,26 +206,8 @@ def html_references(source, *, include_css=False):
 
 
 def markdown_references(source):
-    """Yield active link and image destinations in authored order."""
-    html = _ReferenceParser()
-
-    def destinations(tokens):
-        for token in tokens:
-            if token.type in ("html_block", "html_inline"):
-                html.feed(token.content)
-                yield from html.references
-                html.references.clear()
-            elif not html.template_depth and html.cdata_elem is None:
-                if token.type == "link_open":
-                    yield token.attrGet("href")
-                elif token.type == "image":
-                    yield token.attrGet("src")
-            if token.children and token.type != "image":
-                yield from destinations(token.children)
-
-    yield from destinations(parse_markdown(source))
-    html.close()
-    yield from html.references
+    """Yield active references in authored order."""
+    yield from html_references(render_markdown(parse_markdown(source)), include_css=True)
 
 
 def render_markdown(tokens):
