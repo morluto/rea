@@ -328,3 +328,46 @@ await test("contents omit headings in hidden sections", async (t) => {
     );
   }
 });
+
+await test("reading progress adjusts when a disclosure adds content below the reader", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1000, height: 600 },
+  });
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><style>body { margin: 0 }</style>
+        <div style="height: 800px"></div>
+        <details><summary>More</summary><div style="height: 1000px"></div></details>
+        <div style="height: 400px"></div>`,
+    }),
+  );
+  await page.route(origin + "/i18n.js", (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+  });
+  await page.evaluate(() => window.scrollTo(0, 500));
+  const progress = page.locator(".scroll-progress");
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".scroll-progress").style.transform !==
+      "scaleX(0)",
+  );
+  const before = await progress.evaluate(
+    (bar) => new DOMMatrix(bar.style.transform).a,
+  );
+  await page.locator("summary").click();
+  assert.equal(await page.evaluate(() => scrollY), 500);
+  await page.waitForFunction(
+    (previous) =>
+      new DOMMatrix(document.querySelector(".scroll-progress").style.transform)
+        .a < previous,
+    before,
+    { timeout: 2000 },
+  );
+});

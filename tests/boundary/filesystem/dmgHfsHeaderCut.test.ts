@@ -34,6 +34,7 @@ it("reports HFS+ and HFSX volume headers cut before their version as truncated",
     await expect(parseBinaryTarget(path)).resolves.toMatchObject({
       ok: false,
       error: {
+        _tag: "BinaryTargetError",
         reason: `truncated HFS+ volume header: ${available} bytes available, at least 4 required`,
       },
     });

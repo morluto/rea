@@ -23,6 +23,27 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_command_buttons_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-modal" commandfor="settings">Settings</button>'
+                '<dialog id="settings"></dialog>'
+                '<button command="--refresh" commandfor="panel">Refresh</button><div id="panel"></div>'
+                '<button command="show-modal" commandfor="missing">Open</button>'
+                '<button command="--update" commandfor="inert">Update</button>'
+                '<button command="close" commandfor>Close</button>'
+                '<template><dialog id="inert"></dialog><button commandfor="ignored"></button></template>'
+                '<div commandfor="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: missing commandfor target: missing",
+            "index.html: missing commandfor target: inert",
+            "index.html: empty commandfor",
+        ])
+
     def test_popover_controls_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

@@ -80,6 +80,24 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_inline_svg_presentation_urls_reach_verification_and_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<svg><path fill="url(missing.svg#paint)" filter="url(https://cdn.example.org/f.svg#blur)"/>'
+                '<foreignObject><div mask="url(ignored.svg)"></div></foreignObject></svg>'
+                '<template><svg><path stroke="url(https://cdn.example.org/inert.svg)"/></svg></template>'
+                '<div fill="url(https://cdn.example.org/ignored.svg)"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            links = AUDIT.external_links(root).links
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: missing.svg#paint",
+        ])
+        self.assertEqual(list(links), ["https://cdn.example.org/f.svg#blur"])
+
     def test_external_svg_links_include_styles_and_preserve_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
