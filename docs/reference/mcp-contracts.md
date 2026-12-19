@@ -2348,6 +2348,14 @@ declared and observed hashes, trust, provenance, path, and unpacked state.
 Verified siblings continue. Comparisons classify the result as a contradiction
 and reconstruction cannot treat it as unchanged.
 
+A JAR manifest CRC32 failure stops inspection by default. With
+`integrity_policy=record-and-continue`, the manifest occurrence has
+`hash_status=unavailable` and no artifact ID. The JAR reports
+`status=unreadable` and `multi_release=null` for a single manifest in a
+complete directory. Use the same policy and an intact entry's occurrence ID
+with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
+failures on other ZIP entries still stop inspection.
+
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the
 canonical `integrity_contradictions` records and marks application graph

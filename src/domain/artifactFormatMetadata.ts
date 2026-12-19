@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
+import { jarManifestMetadataSchema } from "./formatMetadata/jarMetadata.js";
 import {
   applePefEntryMetadataSchema,
   applePefMetadataSchema,
@@ -133,7 +134,10 @@ import {
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
+import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
+
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
+  jvmClassMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -144,6 +148,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  jarManifestMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -269,6 +274,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "jvm-class":
+    "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
@@ -297,6 +304,8 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "jar-manifest":
+    "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "dotnet-resources":
     "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
   "dotnet-resources-entry": declaredFields(

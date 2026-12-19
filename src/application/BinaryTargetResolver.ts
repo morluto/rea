@@ -117,12 +117,12 @@ import {
 } from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
-  isZipJvmArchiveFormat,
-  zipRootPackageFormat,
+  zipRootPackageSelection,
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
 import { readJvmClassIdentity } from "../domain/apple/jvmClassFile.js";
+import type { JvmClassMetadata } from "../domain/formatMetadata/jvmClassMetadata.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -517,10 +517,14 @@ const readOpenedBinaryTarget = async (
   // recognized by a fixed content signature (iNES, UEFI, plist, ISO 9660)
   // outrank a `.hop` suffix.
   const classificationPath = artifactNameForClassification(classifiedAs, path);
-  const artifactFormat =
+  const recognizedArtifact =
     targetKind === "database"
       ? undefined
       : await detectArtifactFormat(classificationPath, source, signal, path);
+  const artifactFormat =
+    typeof recognizedArtifact === "object"
+      ? recognizedArtifact.kind
+      : recognizedArtifact;
   const artifactIdentity = async () => ({
     ...(await identity()),
     artifactSelectedPath: selectedPath,
@@ -545,7 +549,15 @@ const readOpenedBinaryTarget = async (
       format: "analysis-database",
       databaseEngine,
     });
-  if (artifactFormat !== undefined) {
+  if (typeof recognizedArtifact === "object")
+    return ok({
+      ...(await artifactIdentity()),
+      kind: "artifact",
+      format: recognizedArtifact.kind,
+      jvmClass: recognizedArtifact,
+    });
+  if (recognizedArtifact !== undefined) {
+    const artifactFormat = recognizedArtifact;
     const identity = await artifactIdentity();
     if (artifactFormat === "esp-flash-image")
       return ok({
@@ -751,13 +763,11 @@ const zipRootFormatByContent = async (
   size: number,
   read: (position: number, length: number) => Promise<Uint8Array>,
 ) => {
-  const named = zipRootPackageFormat(path);
-  if (
-    (named !== "zip" && !isZipJvmArchiveFormat(named)) ||
-    path.toLowerCase().endsWith(".aab")
-  )
-    return named;
-  return (await zipDeclaresAndroidPackage(size, read)) === true ? "apk" : named;
+  const { format, androidProbe } = zipRootPackageSelection(path);
+  if (androidProbe === null) return format;
+  return (await zipDeclaresAndroidPackage(size, read, androidProbe)) === true
+    ? "apk"
+    : format;
 };
 
 const detectArtifactFormat = async (
@@ -765,7 +775,11 @@ const detectArtifactFormat = async (
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
-): Promise<TargetFormatsOfKind<"archive" | "artifact"> | undefined> => {
+): Promise<
+  | Exclude<TargetFormatsOfKind<"archive" | "artifact">, "jvm-class">
+  | JvmClassMetadata
+  | undefined
+> => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
@@ -818,8 +832,12 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
-  if (await readJvmClassIdentity(magic, initial.size, readCachedRange))
-    return "jvm-class";
+  const jvmClass = await readJvmClassIdentity(
+    magic,
+    initial.size,
+    readCachedRange,
+  );
+  if (jvmClass !== null) return jvmClass;
   const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
   let recognitionPrefix =
     gzipProbeBytes > magic.length
