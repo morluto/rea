@@ -8,6 +8,8 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Translate separate website paragraphs when their optional closing tags are omitted.
+
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.

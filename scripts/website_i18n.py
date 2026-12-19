@@ -199,8 +199,8 @@ class Document(HTMLParser):
             if open_node.namespace != "html":
                 return
             if open_node.tag == "p":
-                while self.stack[-1] is not open_node:
-                    self._close_implicit(self.stack[-1], position)
+                if self.stack[-1] is not open_node:
+                    raise ValueError(f"Unclosed HTML element: {self.stack[-1].tag}")
                 self._close_implicit(open_node, position)
                 return
             if open_node.tag in P_SCOPE_BOUNDARIES:

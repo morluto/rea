@@ -2808,6 +2808,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], units)
                 self.assertEqual(website_i18n.render_prose(source, "guide", messages), expected)
 
+    def test_paragraph_omission_preserves_required_inline_end_tags(self):
+        self.assertEqual(
+            [text for _, text, *_ in prose_units("<main><p><em>One</em><div>Two</div></main>", "guide")],
+            ["{ph0}One{ph1}", "Two"],
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<main><p><em>One<div>Two</div></main>")
+
     def test_foreign_self_closing_tags_keep_their_own_scope(self):
         source = "<main><p>Hello</p><svg><path/><title/></svg></main>"
         self.assertEqual(
