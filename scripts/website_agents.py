@@ -13,7 +13,10 @@ from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_route, page_url, write_download_member
+from website import (
+    NOTES_FIXTURES, SITE_ORIGIN, available_markdown_sidecar, indexable_pages,
+    page_route, page_url, write_download_member,
+)
 from website_references import URL_EDGE_SPACE
 
 
@@ -192,9 +195,7 @@ def prepare_markdown(site):
         for node in main.find_all(excluded):
             if node.parent is not None:
                 node.decompose()
-        sidecar = path.with_suffix(".md")
-        if sidecar.exists():
-            raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site)}")
+        sidecar = available_markdown_sidecar(site, path)
         edition = site
         parts = path.relative_to(site).parts
         if has_edition_prefix(parts, soup):

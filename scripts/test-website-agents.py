@@ -73,6 +73,19 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(download.read_text(), "Handwritten reference")
             self.assertNotIn('type="text/markdown"', page.read_text())
 
+    def test_markdown_collision_rejects_a_dangling_download_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guide.html"
+            page.write_text("<html><head></head><body><main>Guide</main></body></html>")
+            download = page.with_suffix(".md")
+            target = site / "authored-notes.md"
+            download.symlink_to(target.name)
+            with self.assertRaisesRegex(ValueError, "guide.md"):
+                prepare_markdown(site)
+            self.assertTrue(download.is_symlink())
+            self.assertFalse(target.exists())
+
     def test_duplicate_copy_sections_fail_before_writing_the_page(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
