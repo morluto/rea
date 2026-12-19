@@ -676,7 +676,7 @@ it("makes the required gate wait for every CI lane, including future additions",
   );
 });
 
-it("runs architecture guards for fast code feedback before installing dependencies", async () => {
+it("runs architecture guards after installing their dependencies", async () => {
   const steps = z
     .array(
       z
@@ -695,10 +695,9 @@ it("runs architecture guards for fast code feedback before installing dependenci
     step.uses?.startsWith("actions/setup-node@"),
   );
   const install = steps.findIndex((step) => step.run === "npm ci");
-  expect(guard).toBeGreaterThanOrEqual(0);
   expect(setup).toBeGreaterThanOrEqual(0);
-  expect(install).toBeGreaterThan(guard);
-  expect(guard).toBeGreaterThan(setup);
+  expect(install).toBeGreaterThan(setup);
+  expect(guard).toBeGreaterThan(install);
   expect(steps[guard]?.if).toBe(
     "needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''",
   );
