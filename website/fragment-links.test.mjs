@@ -246,6 +246,7 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
+    <a class="back-to-top" href="#top">Top</a>
     <a href="#entry" target="_BLANK">Read elsewhere</a>
     <details><summary>More</summary><p id="entry">Entry</p></details>
     <script src="main.js"></script>`,
@@ -256,6 +257,7 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
       body: '<p id="entry">Entry</p>',
     }),
   );
+  await page.locator(".back-to-top[hidden]").waitFor({ state: "attached" });
   const popup = page.waitForEvent("popup", { timeout: 5000 });
   await page.getByRole("link").click();
   assert.equal(new URL((await popup).url()).hash, "#entry");
