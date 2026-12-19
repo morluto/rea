@@ -108,6 +108,8 @@ def section_payload(main, canonical):
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
+        if not section["id"] or re.search(r"[ \t\n\r\f]", section["id"]):
+            raise ValueError(f"Invalid copyable section ID {section['id']!r} on {canonical}")
         if section["id"] in sections:
             raise ValueError(f"Duplicate copyable section ID {section['id']!r} on {canonical}")
         source = canonical + "#" + quote(section["id"], safe="")

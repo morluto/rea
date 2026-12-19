@@ -86,6 +86,22 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertTrue(download.is_symlink())
             self.assertFalse(target.exists())
 
+    def test_invalid_copy_anchors_preserve_the_authored_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            for identifier in ("", "two words", "a&#9;b"):
+                source = ('<html><head></head><body><main><h1>Guide</h1>'
+                          f'<section class="article-section" id="{identifier}"><h2>Step</h2></section>'
+                          '</main></body></html>')
+                page.write_text(source)
+                with self.assertRaisesRegex(ValueError, "Invalid copyable section ID"):
+                    prepare_markdown(site)
+                self.assertEqual(page.read_text(), source)
+                self.assertFalse(page.with_suffix(".md").exists())
+                self.assertFalse((site / "guide-search.json").exists())
+
     def test_duplicate_copy_sections_fail_before_writing_the_page(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
