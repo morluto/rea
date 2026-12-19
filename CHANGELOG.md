@@ -12,6 +12,8 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Report truncated NRO segments and assets with the required and available byte counts.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
