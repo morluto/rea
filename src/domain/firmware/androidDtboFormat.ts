@@ -95,13 +95,25 @@ export interface AndroidDtboParsedTable {
   readonly unaccountedRanges: readonly (readonly [number, number])[];
 }
 
+export const ANDROID_DTBO_MAGIC_BYTES = 4;
+export const ANDROID_DTBO_MAGIC_PREFIX_BYTES = 3;
+
 export function hasAndroidDtboMagic(prefix: Uint8Array): boolean {
-  if (prefix.byteLength < 4) return false;
+  if (prefix.byteLength < ANDROID_DTBO_MAGIC_BYTES) return false;
   return (
     prefix[0] === 0xd7 &&
     prefix[1] === 0xb7 &&
     prefix[2] === 0xab &&
     prefix[3] === 0x1e
+  );
+}
+
+export function hasAndroidDtboMagicPrefix(prefix: Uint8Array): boolean {
+  return (
+    prefix.byteLength >= ANDROID_DTBO_MAGIC_PREFIX_BYTES &&
+    prefix[0] === 0xd7 &&
+    prefix[1] === 0xb7 &&
+    prefix[2] === 0xab
   );
 }
 

@@ -6,7 +6,11 @@ import {
   hasAndroidBootImageMagic,
   hasAndroidBootImageMagicPrefix,
 } from "./androidBootImageFormat.js";
-import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
+import {
+  ANDROID_DTBO_MAGIC_BYTES,
+  hasAndroidDtboMagic,
+  hasAndroidDtboMagicPrefix,
+} from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
 import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
@@ -271,7 +275,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       hasAndroidBootImageMagicPrefix(prefix))
       ? { state: "recognized", format: "android-boot-image" }
       : undefined,
-  when("android-dtbo", hasAndroidDtboMagic),
+  ({ prefix, fileSize }) =>
+    hasAndroidDtboMagic(prefix) ||
+    (fileSize < ANDROID_DTBO_MAGIC_BYTES && hasAndroidDtboMagicPrefix(prefix))
+      ? { state: "recognized", format: "android-dtbo" }
+      : undefined,
   when("android-vbmeta", hasAndroidVbmetaMagic),
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
   whenClaimed("ubi-image", recognizeUbiImage),
