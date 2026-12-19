@@ -44,6 +44,8 @@
 
 - Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
+- Show reading-page controls immediately and update their labels when translations load.
+
 - Keep contributor search usable while translated result counts load or when translation fails.
 
 - Keep guide search available while translations load and when they fail. [#21394](https://github.com/morluto/rea/pull/21394). Thanks @2SinceJuly.
