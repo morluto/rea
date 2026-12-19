@@ -448,6 +448,8 @@
 
 - Report truncated devicetree headers and blobs with their available and required byte counts. [#20929](https://github.com/morluto/rea/pull/20929). Thanks @2SinceJuly.
 
+- Report an ISO 9660 image cut after the CD001 identifier before its version byte as truncated. [#21576](https://github.com/morluto/rea/pull/21576). Thanks @XiaoBinGan.
+
 - Report available and required byte counts when a PE overlay section or its declared headers extend past the file. [#21173](https://github.com/morluto/rea/pull/21173). Thanks @2SinceJuly.
 
 - Report the available and required byte counts when Android sparse headers, chunk tables, or chunks are truncated. [#21134](https://github.com/morluto/rea/pull/21134). Thanks @2SinceJuly.
