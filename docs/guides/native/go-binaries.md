@@ -85,8 +85,16 @@ rea inspect-go-binary ./application --detail summary --evidence_output ./go-evid
 existing file. With `detail` omitted, the CLI and MCP return complete Evidence
 inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Larger results can return a summary with `delivery` metadata. For the full
-result, pass `--detail complete` in the CLI or `detail: "complete"` in MCP.
+Above it, the CLI returns `delivery` facts for the saved complete result, with a
+summary only when it fits. Follow `delivery.next` to page a saved result; if no
+copy was saved, use `--evidence_output` with a new path from
+`delivery.rerun.retained`. A retaining MCP session that offers
+`inspect_analysis_view` returns the retained summary when it fits and can be
+retained; when the summary is withheld, follow
+`details.reported_limits.agent_budget.next` from the `resource_constraint` error
+to page the retained complete record. Sessions without retention return complete
+Evidence within the transport limit, as does explicit `detail: "complete"`.
+`detail: "summary"` retains the complete result and returns its summary.
 
 [Measured workflows](https://github.com/morluto/rea/blob/42e1a17d6e6c0487f17be0bae248553c4caba7f7/experiments/analysis-efficiency/go-build-views.md) include
 catalog repetition and extra calls. Identity/count questions benefit from a

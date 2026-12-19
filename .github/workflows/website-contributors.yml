@@ -23,8 +23,6 @@ jobs:
     env:
       BRANCH: chore/refresh-website-contributors
     steps:
-      # Pull requests pushed with GITHUB_TOKEN do not start CI, so prefer a
-      # token that can. Without it, close and reopen the pull request.
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,8 +51,6 @@ jobs:
           python3 scripts/website.py contributors
           python3 scripts/website.py sync
           python3 scripts/website.py translations extract
-      # The snapshot date and revision change on every run; only people and
-      # commit counts justify a pull request.
       - name: Compare with the published list
         id: changes
         run: |

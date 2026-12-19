@@ -15,9 +15,10 @@ import {
   BinaryFormatFailure,
   BinaryReader,
 } from "../../domain/binaryContainer.js";
-import { malformedInput } from "../../domain/parseFailure.js";
+import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import {
   formatWindowsGuid,
+  hasWindowsShortcutHeader,
   SHELL_LINK_CLSID,
   SHELL_LINK_HEADER_BYTES,
 } from "../../domain/windows/windowsShortcutHeader.js";
@@ -1317,11 +1318,25 @@ export const parseWindowsShortcut = async (
   signal?: AbortSignal,
 ): Promise<WindowsShortcut> => {
   assertArtifactReadActive(signal);
-  if (bytes.length < SHELL_LINK_HEADER_BYTES)
+  if (bytes.length < SHELL_LINK_HEADER_BYTES) {
+    if (hasWindowsShortcutHeader(bytes))
+      throw truncatedInput(
+        "windows-shortcut",
+        `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes; the file holds ${String(bytes.length)}`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: SHELL_LINK_HEADER_BYTES,
+          },
+        },
+      );
     throw malformedInput(
       "windows-shortcut",
       `File is ${String(bytes.length)} bytes, below the 76-byte ShellLinkHeader`,
     );
+  }
   const reader = new BinaryReader(bytes, true, "windows-shortcut");
   const headerSize = reader.u32(0);
   if (headerSize !== SHELL_LINK_HEADER_BYTES)

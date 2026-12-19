@@ -50,7 +50,9 @@ export const classifyModelPrefix = (
   const head = prefix.subarray(0, 4);
   if (head.equals(GGUF_MAGIC)) return "gguf";
   const protocol = prefix[1] ?? 0;
-  const pickle = prefix[0] === 0x80 && protocol >= 2 && protocol <= 5;
+  const pickle =
+    prefix[0] === 0x80 &&
+    (prefix.length < 2 || (protocol >= 2 && protocol <= 5));
   const zip = head.equals(ZIP_LOCAL_HEADER);
   if (!pickle && !zip) return "safetensors";
   if (size >= 9 && prefix.length >= 9) {
