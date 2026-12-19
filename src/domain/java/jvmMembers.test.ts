@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
+import {
+  javaClassFile,
+  javaClassFileWithOverloads,
+} from "../../../tests/fixtures/javaClassFile.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../analysisView/analysisViewErrors.js";
 import { jvmMemberFlagNames } from "./jvmAccessFlags.js";
 import { parseJvmClassMetadata } from "./jvmClassFile.js";
@@ -54,4 +57,43 @@ it("interprets overlapping flag bits by table and class-file version", () => {
     expect(jvmMemberFlagNames("methods", 0x0800, major)).toEqual(
       major >= 46 && major <= 60 ? ["strict"] : [],
     );
+});
+
+it("distinguishes unknown matches from known mismatches and unfiltered text", () => {
+  const bytes = javaClassFileWithOverloads();
+  const pos = bytes.indexOf("read");
+  expect(pos).toBeGreaterThan(0);
+  bytes[pos] = 0;
+  const identity = parseJvmClassMetadata(bytes);
+  if (identity === null)
+    throw new Error("Expected structurally complete JVM class");
+  const query = (filter: { name?: string; descriptor?: string }) => {
+    const page = new JvmMemberPage(
+      { table: "methods", offset: 0, limit: 1, ...filter },
+      identity,
+    );
+    expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
+    return page.result();
+  };
+  expect(query({ name: "Read" })).toMatchObject({
+    items: [{ index: 1, name: "Read" }],
+    filter_coverage: { table_total: 3, unresolved: 2 },
+    limitations: [expect.stringContaining("Omit the filters")],
+  });
+  expect(query({ name: "read", descriptor: "(I)I" })).toMatchObject({
+    items: [],
+    filter_coverage: { table_total: 3, unresolved: 1 },
+    coverage: { total: 0, exhausted: true },
+  });
+  expect(query({ name: "read", descriptor: "()V" })).toMatchObject({
+    items: [],
+    filter_coverage: { unresolved: 0 },
+    limitations: [],
+  });
+  expect(query({ descriptor: "()I" })).toMatchObject({
+    items: [{ index: 0, name: null, descriptor: "()I" }],
+    coverage: { total: 2, next_offset: 1 },
+    filter_coverage: { unresolved: 0 },
+    limitations: [expect.stringContaining("Null names")],
+  });
 });

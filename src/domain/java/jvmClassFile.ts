@@ -218,6 +218,7 @@ const readMembers = (
   pool: ConstantPool,
   page?: JvmMemberPage,
 ): number | null => {
+  const readText = (index: number) => utf8Constant(cursor, pool, index);
   const count = cursor.u2();
   if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
@@ -236,18 +237,18 @@ const readMembers = (
       !readAttributes(cursor, pool, attributes)
     )
       return null;
-    if (page?.wants(index))
-      page.add({
+    page?.visit(
+      {
         index,
         byte_offset: start,
         byte_length: cursor.position - start,
         access_flags: access,
         name_index: name,
-        name: utf8Constant(cursor, pool, name),
         descriptor_index: descriptor,
-        descriptor: utf8Constant(cursor, pool, descriptor),
         attribute_count: attributes,
-      });
+      },
+      readText,
+    );
   }
   return count;
 };

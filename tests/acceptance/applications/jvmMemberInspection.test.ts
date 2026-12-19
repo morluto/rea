@@ -7,6 +7,7 @@ import { jvmMemberResultSchema } from "../../../src/domain/java/jvmMembers.js";
 import {
   javaClassFile,
   javaClassFileWithDeclarations,
+  javaClassFileWithOverloads,
 } from "../../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -156,6 +157,65 @@ cliTest(
     ).toMatchObject({
       items: [],
       coverage: { total: 3, examined: 0, exhausted: true, next_offset: null },
+    });
+  },
+);
+
+cliTest(
+  "pages exact JVM overload matches without renumbering declarations",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-overloads-");
+    const path = join(root, "Hello.class");
+    await writeFile(path, javaClassFileWithOverloads());
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const query = { table: "methods", name: "read", limit: 1 };
+    const read = (raw: unknown) =>
+      jvmMemberResultSchema.parse(parseEvidence(raw).normalized_result);
+    const first = read(
+      (await callOk(call, "inspect_jvm_members", query)).structuredContent,
+    );
+    expect(first).toMatchObject({
+      filter_coverage: { table_total: 3, unresolved: 0 },
+      items: [{ index: 0, name: "read", descriptor: "()I" }],
+      coverage: { total: 2, next_offset: 1 },
+    });
+    const next = read(
+      (
+        await callOk(call, "inspect_jvm_members", {
+          ...query,
+          offset: first.coverage.next_offset,
+        })
+      ).structuredContent,
+    );
+    expect(next).toMatchObject({
+      items: [{ index: 2, name: "read", descriptor: "(I)I" }],
+      coverage: { total: 2, next_offset: null, exhausted: true },
+    });
+    const selected = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "methods",
+        "--name",
+        "read",
+        "--descriptor",
+        "(I)I",
+        "--json",
+      ],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    const same = await callOk(call, "inspect_jvm_members", {
+      table: "methods",
+      name: "read",
+      descriptor: "(I)I",
+    });
+    expect(read(selected.json)).toEqual(read(same.structuredContent));
+    expect(read(selected.json)).toMatchObject({
+      items: next.items,
+      coverage: { total: 1, next_offset: null, exhausted: true },
+      filter_coverage: { table_total: 3, unresolved: 0 },
     });
   },
 );
