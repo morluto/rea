@@ -728,9 +728,11 @@ are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
 
-When a local `.map` file starts with the anti-XSSI prefix `)]}'`, check
-the `limitation` on the `parse-local-source-map` observation. If the file
-ends after those four bytes, REA reports that the framing prefix is
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
 truncated before its line terminator. If a newline follows the prefix
 and the remaining text is just `{`, REA reports invalid JSON instead.
 Retrieve the complete map before drawing conclusions about original
