@@ -51,14 +51,27 @@ An exhausted page does not establish absence from unselected records.
 
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
-observe new bytes. With `detail` omitted, the inspection tool returns complete
-Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Larger results can return a summary with `delivery` metadata. For CLI use,
-request `--detail complete`, save the inspection JSON, and pass it as inline
-Evidence to `inspect-analysis-view`. Use `--detail summary --evidence_output FILE`
-to save a bundle and print a compact summary. If a single complete record
-exceeds the page budget, export the retained Evidence to read that record in full.
+observe new bytes.
+
+`inspect_web_network_capture` is an
+[agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, the CLI and an MCP session that retains Evidence and
+offers `inspect_analysis_view` return complete Evidence inline when it fits the
+agent result budget, which defaults to 32,768 compact JSON bytes. Larger
+results include `delivery` facts and return a summary when it also fits. Follow
+`delivery.next` when present to page the retained complete record through
+`inspect_analysis_view`. When the summary is withheld, the CLI prints the
+delivery facts and MCP returns `resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. Sessions without retention or
+paging return complete Evidence within the transport limit.
+
+For CLI use, request `--detail complete`, save the inspection JSON, and pass it
+as inline Evidence to `inspect-analysis-view`. Use
+`--detail summary --evidence_output FILE` to save a bundle and print a compact
+summary. Explicit `detail: "complete"` requests the full Evidence inline, and
+explicit `detail: "summary"` requires an MCP session that retains Evidence. If a
+single complete record exceeds the page budget, export the retained Evidence to
+read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record
