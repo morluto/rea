@@ -347,6 +347,26 @@ table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
 
+## Inspect JVM members
+
+Use a standalone class file, including one extracted from a JAR. These commands
+read the declarations without loading the class or installing a JDK.
+
+```bash
+rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
+rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+```
+
+Use the name and descriptor together to distinguish overloaded methods. Each
+row identifies the original declaration by its zero-based index, byte offset
+and length in the class file. A null name or descriptor means its modified
+UTF-8 could not be decoded. The constant-pool index remains available.
+
+The default page contains up to 32 entries. Pass the returned
+`coverage.next_offset` as `--offset` until it is null. A page can end before
+the requested limit when the next row would exceed the byte budget.
+These are bytecode declarations. They do not reconstruct Java source.
+
 ## Native analysis
 
 Inspect embedded Go build metadata without installing Go or configuring a
@@ -515,6 +535,50 @@ rea extract-artifact ./nand.ubi --json
 
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
+
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
+JAR inventory reports the manifest's multi-release declaration when the
+manifest is readable and the ZIP directory is complete. Duplicate manifest
+names, malformed attributes and unreadable manifests keep the effective
+declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
+selected entry with `extract-artifact` for separate examination. Inventory
+always reports stored class paths.
+
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
+To inspect one class, select the occurrence ID for its exact stored path and
+pass it to `extract-artifact --occurrence-id`. A base class and an entry under
+`META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
+extracted class file. Ask your agent to do this when the inventory has several
+versions or a nested archive.
+
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+Use the returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
+encoding changes the displayed path, JAR inventory preserves the lookup name in
+`format_metadata.stored_name`. A null name means the stored bytes are invalid
+UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
 
 Inventory a SquashFS root filesystem and extract its files without mounting it:
 

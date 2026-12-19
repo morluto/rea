@@ -50,9 +50,16 @@ file offset. The one exception is a notarization ticket
 that `xcrun stapler staple` appended after the heap: a 16-byte `t8lr`
 terminator trailer, the ticket, and a 16-byte `t8lr` ticket trailer that names
 the ticket length, both trailers at version 1. That layout is accounted for
-and reported as `stapled_ticket` (ticket file offset and length, or `null`
-when there is none); the ticket is not verified. Evidence written before
-tickets were recognized omits `stapled_ticket`.
+and reported as `stapled_ticket` (ticket file offset, length, streamed
+`sha256`, and observed 4-byte `magic`: `"s8ch"` when the ticket begins with
+ASCII `s8ch` or `"unknown"` otherwise, or `null` when there is none). The
+ticket is hashed in bounded 64 KiB chunks without contacting Apple online
+services. Coverage stays `complete` when every extent is accounted for, with
+a limitation stating that a stapled ticket's cryptographic validity and
+revocation are not checked against Apple online services, or that an absent
+staple does not prove the package was not notarized. Evidence written before
+tickets were recognized omits `stapled_ticket`; Evidence written before ticket
+digests were recorded omits `sha256` and `magic`.
 
 Check whether inspection reached inventory. For example, if `installer.pkg`
 contains only `xar`, `rea inspect-artifact installer.pkg --json` returns

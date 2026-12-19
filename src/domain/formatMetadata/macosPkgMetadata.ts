@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { digestSchema } from "../digests.js";
 import { offset, uint32 } from "./primitives.js";
 
 const macosPkgChecksumSchema = z.strictObject({
@@ -79,6 +80,8 @@ export const macosPkgMetadataSchema = z.strictObject({
     .strictObject({
       offset,
       length: uint32,
+      sha256: digestSchema.exactOptional(),
+      magic: z.enum(["s8ch", "unknown"]).exactOptional(),
     })
     .nullable()
     .exactOptional(),

@@ -108,6 +108,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",
