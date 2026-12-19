@@ -324,15 +324,22 @@ const callableName = (node: t.Node, parent: t.Node | null): string | null => {
     return parent.id.name;
   if (
     t.isAssignmentExpression(parent, { operator: "=" }) &&
-    parent.right === node &&
-    t.isMemberExpression(parent.left)
+    parent.right === node
+  ) {
+    const { left } = parent;
+    if (t.isIdentifier(left)) return left.name;
+    if (t.isMemberExpression(left))
+      return t.isPrivateName(left.property)
+        ? `#${left.property.id.name}`
+        : semanticStaticPropertyKey(left.property, left.computed);
+  }
+  if (
+    (t.isObjectProperty(parent) || t.isClassProperty(parent)) &&
+    parent.value === node
   )
-    return semanticStaticPropertyKey(
-      parent.left.property,
-      parent.left.computed,
-    );
-  if (t.isObjectProperty(parent) && parent.value === node)
     return semanticStaticPropertyKey(parent.key, parent.computed);
+  if (t.isClassPrivateProperty(parent) && parent.value === node)
+    return `#${parent.key.id.name}`;
   return null;
 };
 
