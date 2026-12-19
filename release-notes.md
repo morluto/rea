@@ -1753,6 +1753,7 @@
 * **filesystem:** release excess descriptor storage on short reads ([#19591](https://github.com/morluto/rea/issues/19591)) ([8f5b69c](https://github.com/morluto/rea/commit/8f5b69c7fb9c64b84077a746281051adb09b03a5))
 * **firmware:** decode and checksum hex records in one pass ([#20302](https://github.com/morluto/rea/issues/20302)) ([53892de](https://github.com/morluto/rea/commit/53892de43bc6bc3b3b04526d7b96e698dd35d7fa))
 * **ghidra:** launch the installation that resolved the profile without probing Java again ([#19130](https://github.com/morluto/rea/issues/19130)) ([e5608bb](https://github.com/morluto/rea/commit/e5608bbedb66ee3d0d230269c6ebf9fd676a6b3d))
+* **ghidra:** reuse installation-scoped Java and LaunchSupport preparation ([#19396](https://github.com/morluto/rea/issues/19396)) ([4f44a47](https://github.com/morluto/rea/commit/4f44a475b8def068060fd6ad3b2f1d89992d0bb6))
 * **godot:** consume buffered directory fields synchronously ([#20353](https://github.com/morluto/rea/issues/20353)) ([b050df6](https://github.com/morluto/rea/commit/b050df67ba7f5c61dbe85a025b0a5fc7bf30eef3))
 * **godot:** reuse parsed extents for byte coverage ([#20358](https://github.com/morluto/rea/issues/20358)) ([0460c62](https://github.com/morluto/rea/commit/0460c62c3c4a27b64ce4928509e7c5f7c678ff53))
 * **iso9660:** validate directory padding in bulk ([#20337](https://github.com/morluto/rea/issues/20337)) ([523cac9](https://github.com/morluto/rea/commit/523cac9ba5e7c6d9fb55a43315ce6836d971f2dc))
