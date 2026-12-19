@@ -2042,6 +2042,11 @@ redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
 
+In `--format md` headings, dots separate nested keys. REA quotes a key as a
+JSON string if it is empty, contains a dot, or starts with a double quote.
+For example, a literal key named `build.id` appears as `"build.id"`, while
+`id` under `build` appears as `build.id`.
+
 `--format md` escapes backslashes, pipes, and inline Markdown syntax in table
 headers and cells so source text is displayed literally, and renders cell line
 breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
