@@ -233,3 +233,32 @@ await test("non-primary pointer buttons leave the dinosaur demo alone", async (t
     "the primary button still starts the game",
   );
 });
+
+await test("modified primary clicks preserve focus and leave the demo idle", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const canvas = page.locator("[data-dino-demo] canvas");
+  const reset = page.locator("[data-dino-reset]");
+  const start = page.locator("[data-dino-start]");
+  const status = page.locator("[data-dino-status]");
+  const initialStatus = await status.textContent();
+  for (const modifier of ["Shift", "Alt", "Control", "Meta"]) {
+    await reset.focus();
+    await canvas.click({ modifiers: [modifier] });
+    assert.equal(await start.textContent(), "Play", modifier);
+    assert.equal(await status.textContent(), initialStatus, modifier);
+    assert.equal(
+      await reset.evaluate((node) => node === document.activeElement),
+      true,
+      modifier,
+    );
+  }
+  await canvas.click();
+  assert.equal(await start.textContent(), "Pause");
+});

@@ -200,18 +200,22 @@ function initializeDinoDemo(demo) {
   });
   demo.querySelector("[data-dino-jump]").addEventListener("click", jump);
   demo.querySelector("[data-dino-reset]").addEventListener("click", reset);
+  const hasModifier = (event) =>
+    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
   canvas.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      return;
+    if (hasModifier(event)) return;
     if (event.code === "Space" || event.code === "ArrowUp") {
       event.preventDefault();
       if (!event.repeat) jump();
     }
   });
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || hasModifier(event)) return;
     canvas.focus();
     jump();
+  });
+  canvas.addEventListener("mousedown", (event) => {
+    if (event.button === 0 && hasModifier(event)) event.preventDefault();
   });
   slider.addEventListener("input", () => {
     auto.checked = false;
