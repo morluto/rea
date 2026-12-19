@@ -627,7 +627,7 @@ def new_page(root, route, title, description):
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
-    from website_i18n import languages, reading_pages
+    from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
     if alias in {language["code"].casefold() for language in inventory[1:]}:
         original = site.joinpath(*parts.parts[1:], "index.html")
@@ -639,6 +639,10 @@ def new_page(root, route, title, description):
     if path.exists():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
     available_markdown_sidecar(site, path)
+    for language in inventory[1:]:
+        edition = localized_path(path.relative_to(site), language["code"])
+        if (site / edition).exists():
+            raise ValueError(f"Publishing this page would overwrite {edition.as_posix()}")
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
