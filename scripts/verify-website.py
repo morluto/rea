@@ -328,15 +328,15 @@ class HtmlReferences(PageMetadata):
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
                 self.datalist_ids.add(identifier)
-            if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and attributes.get("form"):
-                self.form_targets.append((f"{tag}[form]", attributes["form"]))
-            if tag == "label" and attributes.get("for"):
-                self.form_targets.append(("label[for]", attributes["for"]))
+            if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and "form" in attributes:
+                self.form_targets.append((f"{tag}[form]", attributes["form"] or ""))
+            if tag == "label" and "for" in attributes:
+                self.form_targets.append(("label[for]", attributes["for"] or ""))
             if tag == "output" and attributes.get("for"):
                 for target in HTML_IDREF_TOKENS.findall(attributes["for"]):
                     self.form_targets.append(("output[for]", target))
-            if tag == "input" and attributes.get("list"):
-                self.form_targets.append(("input[list]", attributes["list"]))
+            if tag == "input" and "list" in attributes:
+                self.form_targets.append(("input[list]", attributes["list"] or ""))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         if active := attributes.get("aria-activedescendant"):
@@ -659,7 +659,9 @@ def check_site(site):
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
         for attribute, target in page.form_targets:
-            if target not in page.ids:
+            if not target.strip(" \t\n\r\f"):
+                errors.append(f"{label}: empty form association {attribute}")
+            elif target not in page.ids:
                 errors.append(f"{label}: missing form association {attribute}: {target}")
             elif attribute == "label[for]" and target in page.non_labelable_ids:
                 errors.append(f"{label}: form association {attribute} requires a labelable element: {target}")
