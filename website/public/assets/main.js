@@ -132,6 +132,14 @@ async function initializeWebsite() {
 
   initializeStepComparisons();
 
+  const isPlainClick = (event) =>
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey;
+
   function initializeLinkedDetails() {
     const revealTarget = (fragment) => {
       if (!fragment.startsWith("#")) return;
@@ -155,9 +163,9 @@ async function initializeWebsite() {
       revealTarget(window.location.hash),
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", () =>
-        revealTarget(link.getAttribute("href")),
-      );
+      link.addEventListener("click", (event) => {
+        if (isPlainClick(event)) revealTarget(link.getAttribute("href"));
+      });
     });
     revealTarget(window.location.hash);
   }
@@ -175,6 +183,7 @@ async function initializeWebsite() {
     updateVisibility();
 
     link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) return;
       event.preventDefault();
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",

@@ -9979,17 +9979,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Haut de page"
 
-#: website/public/assets/main.js:204
+#: website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Copier la section au format Markdown"
 
-#: website/public/assets/main.js:225
+#: website/public/assets/main.js:234
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Copier manuellement"
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:213
+#: website/public/assets/main.js:71 website/public/assets/main.js:222
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Copié"
