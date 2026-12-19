@@ -111,6 +111,8 @@ function initializeSectionEnhancements(t) {
         announce(t("Link added to address bar"));
       }
     });
+    // Keep the control label out of the heading's accessible name.
+    heading.setAttribute("aria-label", text);
     heading.appendChild(button);
   });
 
