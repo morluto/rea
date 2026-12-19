@@ -22,12 +22,16 @@ const languages = new Map(
   [
     ["javascript", "js jsx mjs cjs ts tsx mts cts"],
     ["yaml", "yaml yml"],
+    ["toml", "toml"],
     ["python", "py pyi"],
+    ["ruby", "rb"],
     ["shellscript", "sh bash"],
     ["powershell", "ps1"],
     ["bat", "cmd bat"],
     ["css", "css"],
-    ["c", "c"],
+    ["c", "c S ld"],
+    ["go", "go"],
+    ["solidity", "sol"],
     ["cpp", "h cc cpp cxx hh hpp hxx"],
     ["objective-c", "m mm"],
     ["csharp", "cs"],
@@ -104,6 +108,18 @@ const required = (path, language, text, before, line) => {
       )
     );
   if (line === 1 && !before && text.startsWith("#!")) return true;
+  if (language === "ruby")
+    return (
+      line <= 2 &&
+      !before.trim() &&
+      /^#\s*(?:frozen_string_literal:\s*(?:true|false)|(?:en)?coding[:=]\s*[-\w.]+)\s*$/u.test(
+        text,
+      )
+    );
+  if (language === "go")
+    return /^(?:\/\/go:\w+|\/\/\s*\+build\s|\/\/line\s|\/\*line\s|\/\/nolint\b)/u.test(
+      text,
+    );
   if (language === "shellscript")
     return /^#\s*shellcheck\s+[\w-]+=/u.test(text);
   if (language === "powershell") return /^#requires\s+-\w/iu.test(text);
@@ -191,8 +207,11 @@ function* grammarComments(grammar, source, language) {
     for (const { startIndex, endIndex, scopes } of tokens) {
       if (
         scopes.some((scope) => scope.startsWith("string.regexp.")) ||
-        !scopes.some((scope) =>
-          scope.startsWith("punctuation.definition.comment."),
+        !scopes.some(
+          (scope) =>
+            scope.startsWith("punctuation.definition.comment.") ||
+            (language === "solidity" &&
+              (scope === "comment.line" || scope === "comment.block")),
         )
       )
         continue;
@@ -203,10 +222,15 @@ function* grammarComments(grammar, source, language) {
           yield { start, end: offset + line.length };
           break;
         }
-        if (!marker.startsWith("/*") && !marker.startsWith("<#")) continue;
+        if (
+          !marker.startsWith("/*") &&
+          !marker.startsWith("<#") &&
+          marker !== "=begin"
+        )
+          continue;
         block = start;
       }
-      if (marker.endsWith("*/") || marker.endsWith("#>")) {
+      if (marker.endsWith("*/") || marker.endsWith("#>") || marker === "=end") {
         yield { start: block, end: offset + endIndex };
         block = undefined;
       }
