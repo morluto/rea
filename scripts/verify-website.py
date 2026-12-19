@@ -677,14 +677,14 @@ def check_site(site):
             check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
         check_local_references(path, label, page.style_references)
 
-    for path in sorted(site.rglob("*.css")):
+    for path in sorted(site.rglob("*.[cC][sS][sS]")):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is not None:
             check_local_references(path, label, css_references(source))
 
     svg_ids = {}
-    for path in sorted(site.rglob("*.svg")):
+    for path in sorted(site.rglob("*.[sS][vV][gG]")):
         label = path.relative_to(site).as_posix()
         try:
             document = ET.parse(path)
