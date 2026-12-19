@@ -2260,6 +2260,7 @@
 * **javascript:** state budgeted delivery for runtime reconciliation inputs ([#21171](https://github.com/morluto/rea/issues/21171)) ([6a27bf8](https://github.com/morluto/rea/commit/6a27bf8cd8967909244e12127e43d36db3c52225))
 * **javascript:** state that webpack 4 bootstrap tables are not recovered ([#20346](https://github.com/morluto/rea/issues/20346)) ([eb51da6](https://github.com/morluto/rea/commit/eb51da6e5ecd3de33588b679fb5e03dd8c6efaef))
 * **jeb:** cite the pinned MCP client SDK 2.4.0 for the timeout default ([#20187](https://github.com/morluto/rea/issues/20187)) ([59f59df](https://github.com/morluto/rea/commit/59f59df90447b016a62e8f1f6e2df6f1a95e24cb))
+* **ktx:** distinguish short identifiers from malformed headers ([#21557](https://github.com/morluto/rea/issues/21557)) ([6b80e1c](https://github.com/morluto/rea/commit/6b80e1ccad755a6458a4f6499681ce1be8394bbc))
 * **kuna:** state budgeted CLI default for function dossiers ([#21188](https://github.com/morluto/rea/issues/21188)) ([d21a3eb](https://github.com/morluto/rea/commit/d21a3ebdd10a0985412b158755e2d92fcb3248e6))
 * **labview:** explain budgeted delivery and withheld summary recovery ([#21273](https://github.com/morluto/rea/issues/21273)) ([04eb805](https://github.com/morluto/rea/commit/04eb8055e4aa27b52d8662ff32c3005c74885b51))
 * **macho:** describe budgeted omitted detail ([#21028](https://github.com/morluto/rea/issues/21028)) ([4a114bd](https://github.com/morluto/rea/commit/4a114bdcd27b58509fa3900b7865c99b1456b407))
