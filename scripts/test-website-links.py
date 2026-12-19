@@ -435,6 +435,41 @@ class WebsiteXlinkReferenceChecks(unittest.TestCase):
         ])
 
 
+class WebsiteLegacyBackgroundReferenceChecks(unittest.TestCase):
+    def test_legacy_background_attributes_reach_both_link_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<body background="missing-body.png">'
+                '<table background="missing-table.png">'
+                '<thead background="missing-head.png"><tr><th background="missing-header.png">H</th></tr></thead>'
+                '<tbody background="missing-body-group.png"><tr background="missing-row.png">'
+                '<td background="missing-cell.png">C</td></tr></tbody>'
+                '<tfoot background="missing-foot.png"><tr><td>F</td></tr></tfoot></table>'
+                '<table background="https://cdn.example.org/table.png"></table>'
+                '<div background="missing-div.png"></div>'
+                '<template><table background="missing-template.png"></table></template>'
+                '<svg><rect background="missing-svg.png"/></svg>'
+                '</body>',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if "missing local target" in error]
+            links = AUDIT.external_links(root).links
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing-body.png",
+            "index.html: missing local target: missing-table.png",
+            "index.html: missing local target: missing-head.png",
+            "index.html: missing local target: missing-header.png",
+            "index.html: missing local target: missing-body-group.png",
+            "index.html: missing local target: missing-row.png",
+            "index.html: missing local target: missing-cell.png",
+            "index.html: missing local target: missing-foot.png",
+        ])
+        self.assertEqual(list(links), ["https://cdn.example.org/table.png"])
+
+
 class WebsiteMarkdownReferenceChecks(unittest.TestCase):
     def test_markdown_links_in_html_text_elements_are_not_active(self):
         source = (
