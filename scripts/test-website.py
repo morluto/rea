@@ -2251,7 +2251,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertNotIn("data-offer", links["bg"])
         self.assertNotIn("data-offer", links["de"])
 
-    def test_edition_rendering_reuses_the_build_inventory(self):
+    def test_edition_rendering_reuses_the_build_inventory_and_authored_prose(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             site = root / "website/public"
@@ -2260,18 +2260,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 '<html lang="en"><head></head><body><details class="language-picker"></details>'
                 '<main><p>Guide</p></main></body></html>'
             )
-            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "fr")]
+            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "es", "fr")]
             output = root / "website/_site"
             with (
                 patch.object(website_i18n, "extract_catalogs", return_value=[]),
                 patch.object(website_i18n, "languages", return_value=inventory) as read,
                 patch.object(website_i18n, "checked_catalog", side_effect=[
-                    ({("page:index.html", "Guide"): "Anleitung"}, []), ({}, []),
+                    ({("page:index.html", "Guide"): "Anleitung"}, []),
+                    ({("page:index.html", "Guide"): "Guía"}, []),
+                    ({}, []),
                 ]),
+                patch.object(website_i18n, "document_prose_units", wraps=website_i18n.document_prose_units) as prose,
             ):
                 build_translations(root, output)
             self.assertEqual(read.call_count, 1)
+            self.assertEqual(prose.call_count, 1)
             self.assertIn("Anleitung", (output / "de/index.html").read_text())
+            self.assertIn("Guía", (output / "es/index.html").read_text())
             self.assertIn("translation-notice", (output / "fr/index.html").read_text())
             self.assertIn('data-language="fr"', (output / "index.html").read_text())
 

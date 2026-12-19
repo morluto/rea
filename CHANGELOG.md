@@ -142,6 +142,8 @@
 
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
+- Reuse authored page text and prose spans when preparing every website language edition.
+
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
 
 - Confirm macOS test gates before starting Apple jobs when a pull request falls back to the full portable suite.
