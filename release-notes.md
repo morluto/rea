@@ -248,6 +248,7 @@
 * **ci:** count keyed first matches with explicit predicate return types ([#21311](https://github.com/morluto/rea/issues/21311)) ([de2d2e5](https://github.com/morluto/rea/commit/de2d2e5f642ac9dce4668a34a854736bef7794d6))
 * **ci:** count limit-named class expressions in the architecture guard ([#21725](https://github.com/morluto/rea/issues/21725)) ([e1ee912](https://github.com/morluto/rea/commit/e1ee9126eb57637b5daa929391d01cde52634b8e))
 * **ci:** count named completeness enums in the source guard ([#21367](https://github.com/morluto/rea/issues/21367)) ([4a2309c](https://github.com/morluto/rea/commit/4a2309c0f983f92100ba7a5b4c7a399f714142dd))
+* **ci:** count named npm installs in job timings ([#21940](https://github.com/morluto/rea/issues/21940)) ([e5760e8](https://github.com/morluto/rea/commit/e5760e851eb73dcdb97580c0be8c87982309f645))
 * **ci:** count non-null asserted optional-fact defaults ([#21449](https://github.com/morluto/rea/issues/21449)) ([b3df5cf](https://github.com/morluto/rea/commit/b3df5cf27af955d7f45ac9d9b9524221a07f17f9))
 * **ci:** count optional first-match results in keyed lookup guard ([#21234](https://github.com/morluto/rea/issues/21234)) ([ef4dafd](https://github.com/morluto/rea/commit/ef4dafdf14bcf7bb685043e85d9455931c4f9ddf))
 * **ci:** count parenthesized completed-result abort checks ([#21479](https://github.com/morluto/rea/issues/21479)) ([09edd8c](https://github.com/morluto/rea/commit/09edd8c8fa348adfb4cd452788dadd4e67e961e1))
