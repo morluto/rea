@@ -1,5 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import type { ZstandardFramePause } from "../domain/compression/zstandardExactFrame.js";
 import { inflateSync } from "node:zlib";
 import { z } from "zod";
@@ -130,6 +131,7 @@ export const readAuditableSectionFromReader = async (
     size,
     options.peFileAlignment,
     budgets,
+    offset,
   );
   assertZeroPadding(prefix.subarray(inflated.compressedBytes));
   for (let checked = prefix.length; checked < size;) {
@@ -187,6 +189,7 @@ const inflateSectionPrefix = (
   storedBytes: number,
   peFileAlignment: number | undefined,
   budgets: RustDependencyBudgets,
+  sectionOffset: number,
 ): InflatedDependency => {
   const allocationMaximum = cappedInflateBytes(
     storedBytes,
@@ -211,6 +214,12 @@ const inflateSectionPrefix = (
       cause.code === "Z_BUF_ERROR"
     )
       throw compressedSectionLimit(budgets);
+    if (reportedSystemCode(cause) === "Z_BUF_ERROR")
+      throw truncatedInput(
+        RUST_AUDITABLE_FORMAT,
+        "Dependency section zlib stream is truncated before its end",
+        { offset: sectionOffset, field: "section", cause },
+      );
     throw inflateFailure(cause, budgets, allocationMaximum, storageBounded);
   }
   const compressedBytes = result.consumedBytes;
