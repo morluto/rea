@@ -150,6 +150,8 @@
 
 - Translate website tables with omitted cell, row, and section end tags. [#21421](https://github.com/morluto/rea/pull/21421). Thanks @XiaoBinGan.
 
+- Report a macOS package Payload that holds only the first gzip magic byte as a truncated gzip stream instead of unsupported compression. Thanks @Plastic-time.
+
 - Translate website selection choices when option and group end tags are omitted. [#21438](https://github.com/morluto/rea/pull/21438). Thanks @XiaoBinGan.
 
 - Translate ARIA placeholders and braille labels on the website. [#21599](https://github.com/morluto/rea/pull/21599). Thanks @2SinceJuly.

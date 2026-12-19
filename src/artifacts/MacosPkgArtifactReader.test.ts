@@ -393,6 +393,58 @@ it("reports a Payload cut inside its gzip header as a gzip-inflate refusal", asy
   }
 });
 
+it("reports a Payload cut inside its gzip magic as a truncated gzip stream", async () => {
+  const bytes = Buffer.from([0x1f]);
+  expect(detectPayloadCompression(bytes)).toBe("gzip-cpio-odc");
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        kind: "truncated",
+        format: "macos-pkg",
+        field: "gzip",
+        detail: "gzip payload is truncated before the gzip stream ends",
+      },
+    },
+  });
+  const { reader, coverage } = await entriesOf(
+    buildXar({ files: [{ path: "Payload", bytes }] }),
+    "cut-gzip-magic-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "gzip-inflate",
+        path: "Payload",
+        message: "gzip payload is truncated before the gzip stream ends",
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps a longer Payload that diverges inside the gzip magic unsupported", async () => {
+  const bytes = Buffer.concat([Buffer.from([0x1f, 0x00]), Buffer.alloc(32)]);
+  expect(detectPayloadCompression(bytes)).toBe("unsupported");
+  const { reader } = await entriesOf(
+    buildXar({ files: [{ path: "Payload", bytes }] }),
+    "diverged-gzip-magic-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "unsupported-compression",
+        path: "Payload",
+      }),
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("recognizes only the exact odc magic at the start of a raw payload", () => {
   const bytes = buildCpioOdc([{ name: "file", mode: 0o100644 }]);
   expect(detectPayloadCompression(bytes)).toBe("cpio-odc");
