@@ -203,6 +203,8 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         cases = (
             (f"{repo}/blob/{sha}/docs", [], "GitHub blob URL points to a directory"),
             (f"{repo}/blob/{sha}", [], "GitHub blob URL needs a file path"),
+            (f"{repo}/blob", [], "GitHub blob URL needs a file path"),
+            (f"{repo}/tree/{sha}/docs", [], None),
             (f"{repo}/blob/{sha}/README.md", {"type": "file"}, None),
         )
         for value, payload, reason in cases:
