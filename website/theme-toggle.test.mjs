@@ -141,3 +141,25 @@ await test("the theme switch works without theme-color metadata", async (t) => {
   );
   assert.deepEqual(errors, []);
 });
+
+await test("mixed-case theme-color metadata follows the saved choice and toggle", async (t) => {
+  const template = await readFile(
+    new URL("templates/theme.html.tmpl", import.meta.url),
+    "utf8",
+  );
+  const bootstrap = template
+    .replace('<meta name="theme-color"', '<meta name="Theme-Color"')
+    .replace("${base}", "/");
+  const page = await openThemePage(
+    t,
+    (route) => route.abort(),
+    `<!doctype html><html lang="en"><head>${bootstrap}
+    <script>window.initialColor = document.querySelector("meta").content;</script>
+    </head><body><button data-theme-toggle>Theme</button></body></html>`,
+  );
+  await page.addInitScript(() => localStorage.setItem("rea-theme", "light"));
+  await page.goto(origin + "/");
+  assert.equal(await page.evaluate(() => window.initialColor), "#ffffff");
+  await page.locator("[data-theme-toggle]").click();
+  assert.equal(await page.locator("meta").getAttribute("content"), "#0b0e11");
+});

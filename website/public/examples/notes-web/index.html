@@ -20,7 +20,7 @@
         // Dark unless the visitor picked light with the switch.
         if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
-        const metadata = document.querySelector('meta[name="theme-color"]');
+        const metadata = document.querySelector('meta[name="theme-color" i]');
         if (metadata !== null) {
           metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
         }
