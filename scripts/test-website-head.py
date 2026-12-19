@@ -387,5 +387,43 @@ class OmittedTableGroupChecks(unittest.TestCase):
         )
 
 
+class OmittedRubyAnnotationChecks(unittest.TestCase):
+    def test_omitted_rt_end_tags_keep_following_prose_translatable(self):
+        source = '<p>Read <ruby>base<rp>(<rt>first<rt>second</rt></ruby> now.</p>'
+        document = I18N.Document(source)
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("ruby", "rp", "rt")],
+            ["ruby", "rp", "rt", "rt"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Read", "base", "first", "second", "now."],
+        )
+
+    def test_omitted_rb_end_tags_keep_following_prose_translatable(self):
+        source = '<p>Read <ruby><rb>base<rt>first<rb>second<rt>third</rt></ruby> now.</p>'
+        document = I18N.Document(source)
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("ruby", "rb", "rt")],
+            ["ruby", "rb", "rt", "rb", "rt"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Read", "base", "first", "second", "third", "now."],
+        )
+
+    def test_omitted_rtc_end_tags_keep_following_prose_translatable(self):
+        source = '<p>Read <ruby>base<rtc><rt>first<rt>second<rtc><rt>third</rt></ruby> now.</p>'
+        document = I18N.Document(source)
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("ruby", "rtc", "rt")],
+            ["ruby", "rtc", "rt", "rt", "rtc", "rt"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Read", "base", "first", "second", "third", "now."],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
