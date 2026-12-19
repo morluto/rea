@@ -105,7 +105,7 @@ Call `analyze_javascript_application` with `detail: "summary"` and omit
 `view`. The producer accepts only `javascript-routes` as a view. Use
 `inspect_analysis_view` for `javascript-facts` and `javascript-fact-groups`.
 
-When the reader is available and the response has room, the second MCP text
+When the reader is loaded and the response has room, the second MCP text
 block contains a JSON `example`. Pass that object's `name` and `arguments`
 to the MCP client to read root package metadata. Keep `arguments.source`
 and change `arguments.view` to ask a different question. An empty page

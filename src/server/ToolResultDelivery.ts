@@ -900,7 +900,12 @@ const retainedSummaryExample = (
   evidence: Evidence,
   contract: ToolContract,
 ): ExampleText | undefined => {
-  if (contract.retainedViewExample === undefined) return undefined;
+  if (
+    contract.retainedViewExample === undefined ||
+    currentMcpToolRequest()?.deliverySelection?.isViewReaderEnabled?.() ===
+      false
+  )
+    return undefined;
   const parent = summaryParentReference(evidence);
   if (parent?.operation !== contract.name) return undefined;
   return {

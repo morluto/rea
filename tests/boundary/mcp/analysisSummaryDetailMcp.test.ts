@@ -237,6 +237,37 @@ it("keeps each fact example tied to its parent and source selection", async () =
   expect(missing.isError).toBe(true);
 });
 
+it("offers the example only once the reader is loaded on this connection", async () => {
+  const client = await connect(true, {
+    environment: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
+  });
+  const input = await application();
+  const load = async (name: string) => {
+    const loaded = await client.callTool({
+      name: "discover_tools",
+      arguments: { names: [name] },
+    });
+    expect(loaded.isError).not.toBe(true);
+  };
+  const summarize = () =>
+    client.callTool({
+      name: contract.name,
+      arguments: { ...input, detail: "summary" },
+    });
+  await load(contract.name);
+  const before = await summarize();
+  expect(before.isError).not.toBe(true);
+  expect(before.content).toHaveLength(1);
+  await load("inspect_analysis_view");
+  const after = await summarize();
+  expect(after.structuredContent).toEqual(before.structuredContent);
+  const hint = after.content[1];
+  if (hint?.type !== "text") throw new Error("Missing retained example");
+  const { example } = exampleSchema.parse(JSON.parse(hint.text));
+  const read = await client.callTool(example);
+  expect(read.isError).not.toBe(true);
+});
+
 it("omits the retained example when the reader is excluded", async () => {
   const client = await connect(true, {
     environment: { REA_MCP_TOOL_FAMILIES: "electron" },
