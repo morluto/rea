@@ -186,9 +186,21 @@ count). Some apps limit how many tools a model can see at once:
 - **Windsurf (Devin Desktop):** at most 100 in total across all servers. Turn
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
+- **OpenCode V2** (`@opencode/cli` 2.x) uses Code Mode by default so the model
+  looks up MCP tools as needed. V1 (`opencode-ai` 1.x) includes the full
+  definitions of allowed REA tools in each request. V2 sends those definitions
+  directly when `codemode: false` is set for REA or the agent has an `execute`
+  deny rule for resource `*`.
+  [OpenCode MCP settings](https://opencode.ai/docs/mcp-servers/#permissions) ·
+  [OpenCode tool permissions](https://opencode.ai/docs/tools/#execute)
 
-If your app limits tools, or answers get worse with many tools, give REA fewer
-tools. Either rerun setup with only the tool families you need, for example
+Every tool an app lists also takes up part of the model's context window.
+REA's full tool list is large. With a local model or a small context window, it
+can take up most of the window and crowd out your instructions.
+
+If your app limits tools, your model has a small context window, or answers get
+worse with many tools, give REA fewer tools. Either rerun setup with only the
+tool families you need, for example
 `rea setup --client <id> --tool-families electron,javascript-runtime`
 (this sets `REA_MCP_TOOL_FAMILIES`; see
 [tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
