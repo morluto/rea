@@ -68,3 +68,27 @@ it("keeps URL userinfo out of argument and operand facts", () => {
     graph.nodes.map((node) => node.properties.literal_argument_value),
   ).toContain("@scope/plugin");
 });
+
+it("excludes URL userinfo from stored bindings and return values", () => {
+  const source = `
+    const target = "https://fixture:placeholder@api.example.test/events";
+    const settings = { urls: [target], name: "public" };
+    function address() { return target; }
+    new EventSource(target);
+  `;
+  const parsed = parseJavaScriptSource(source, "entry.mjs");
+  if (parsed === null) throw new Error("Expected module source to parse");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect(JSON.stringify(ir)).not.toContain("fixture:placeholder");
+  expect(
+    ir.bindings.find((binding) => binding.name === "settings")?.value,
+  ).toMatchObject({
+    status: "object",
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        name: "name",
+        value: { status: "literal", value: "public" },
+      }),
+    ]),
+  });
+});
