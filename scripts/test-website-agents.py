@@ -476,6 +476,21 @@ class AgentPublishingChecks(unittest.TestCase):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
                 self.assertIn("Type [label](path) or ![alt](image.png).", rendered.get_text())
 
+    def test_exported_prose_retains_network_paths_and_dot_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            sample = r"Use \\server\share or C:\.config\#archive"
+            page.write_text('<html><head></head><body><main><section class="article-section" id="paths">'
+                            f'<h2>Paths</h2><p>{sample}</p><pre>{sample}</pre></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["paths"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertIn(sample, [p.get_text() for p in rendered.find_all("p")])
+                self.assertEqual(rendered.select_one("pre code").get_text(), sample + "\n")
+
     def test_markdown_prose_keeps_literal_tags_and_entity_examples(self):
         from website_references import parse_markdown
 
