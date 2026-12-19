@@ -14162,17 +14162,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "ഗുണനത്തിന്, 10 എന്നത് 0.1 ആകുന്നു. ഗുണിക്കാൻ = അമർത്തുക."
 
-#: website/public/assets/main.js:213
+#: website/public/assets/main.js:221
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "വിഭാഗം Markdown ആയി പകർത്തുക"
 
-#: website/public/assets/main.js:234
+#: website/public/assets/main.js:242
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "സ്വമേധയാ പകർത്തുക"
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:222
+#: website/public/assets/main.js:71 website/public/assets/main.js:230
 msgctxt "runtime"
 msgid "Copied"
 msgstr "കോപ്പി ചെയ്തു"

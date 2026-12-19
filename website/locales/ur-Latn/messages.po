@@ -14062,17 +14062,17 @@ msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr ""
 "Multiplication mein 10 ban jata hai 0.1. Multiply karne ke liye = dabayein."
 
-#: website/public/assets/main.js:213
+#: website/public/assets/main.js:221
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Section ko Markdown mein copy karein"
 
-#: website/public/assets/main.js:234
+#: website/public/assets/main.js:242
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Khud copy karein"
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:222
+#: website/public/assets/main.js:71 website/public/assets/main.js:230
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Copy ho gaya"

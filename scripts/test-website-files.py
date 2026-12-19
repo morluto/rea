@@ -612,6 +612,23 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
 
 
 class WebsiteNamedAnchorChecks(unittest.TestCase):
+    def test_encoded_fragments_match_literal_or_once_decoded_anchors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            anchors = '<h2 id="a%20b">A</h2><a name="n%20p">N</a><div id="d e">D</div>'
+            links = '<a href="#a%20b">A</a><a href="#n%20p">N</a><a href="#d%20e">D</a><a href="#d%2520e">Bad</a>'
+            for name in ("index.html", "guide.md"):
+                (site / name).write_text(anchors + links, encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+            repository_errors = VERIFY.check_repository_links(root)
+        self.assertEqual(
+            [error for error in errors if "missing HTML fragment" in error],
+            ["index.html: missing HTML fragment: #d%2520e"],
+        )
+        self.assertEqual(repository_errors, ["website/guide.md: missing Markdown fragment: #d%2520e"])
+
     def test_named_anchors_inside_templates_are_inert(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

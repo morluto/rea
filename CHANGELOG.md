@@ -60,6 +60,8 @@
 
 - Keep relative meta refresh URLs reachable on localized website pages.
 
+- Match literal percent-encoded website fragment targets before decoding them. [#21382](https://github.com/morluto/rea/pull/21382). Thanks @2SinceJuly.
+
 - Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.

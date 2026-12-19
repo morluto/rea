@@ -3,22 +3,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-await test("modified fragment clicks leave the current page in place", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+async function openFragmentPage(browser, body) {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   await page.route("https://rea.tools/", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><head><link rel="stylesheet" href="styles.css"></head>
-      <body id="top" style="height:3000px">
-      <a class="brand" href="/">REA</a>
-      <a href="#entry">Read</a>
-      <details><summary>More</summary><p id="entry">Entry</p></details>
-      <a class="back-to-top" href="#top">Top</a>
-      <script src="main.js"></script>`,
+      body,
     }),
   );
   for (const file of ["main.js", "i18n.js", "styles.css"]) {
@@ -29,6 +19,24 @@ await test("modified fragment clicks leave the current page in place", async (t)
     );
   }
   await page.goto("https://rea.tools/");
+  return page;
+}
+
+await test("modified fragment clicks leave the current page in place", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><head><link rel="stylesheet" href="styles.css"></head>
+      <body id="top" style="height:3000px">
+      <a class="brand" href="/">REA</a>
+      <a href="#entry">Read</a>
+      <details><summary>More</summary><p id="entry">Entry</p></details>
+      <a class="back-to-top" href="#top">Top</a>
+      <script src="main.js"></script>`,
+  );
   const top = page.locator(".back-to-top");
   await top.waitFor({ state: "hidden" });
   await page.evaluate(() => window.scrollTo(0, 600));
@@ -78,4 +86,40 @@ await test("modified fragment clicks leave the current page in place", async (t)
   assert.equal(new URL(page.url()).hash, "");
   await page.getByText("Read").click();
   await page.locator("#entry").waitFor();
+});
+
+await test("literal fragment targets take precedence over decoded targets", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <a href="#item%20one">Named fragment</a>
+    <a href="#item%20two">Decoded fragment</a>
+    <a href="#malformed%">Literal percent</a>
+    <details id="wrong"><summary>Wrong target</summary><p id="item one">Wrong</p></details>
+    <details id="named"><summary>Named target</summary><a name="item%20one">Named</a></details>
+    <details id="decoded"><summary>Decoded target</summary><p id="item two">Decoded</p></details>
+    <details id="percent"><summary>Percent target</summary><p id="malformed%">Percent</p></details>
+    <script src="main.js"></script>`,
+  );
+  await page.getByRole("link", { name: "Named fragment" }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector(":target")?.getAttribute("name") === "item%20one",
+  );
+  const openDetails = () =>
+    page
+      .locator("details[open]")
+      .evaluateAll((nodes) => nodes.map((node) => node.id));
+  assert.deepEqual(await openDetails(), ["named"]);
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault());
+    for (const fragment of ["#item%20two", "#malformed%"]) {
+      document.querySelector(`a[href="${fragment}"]`).click();
+    }
+  });
+  assert.deepEqual(await openDetails(), ["named", "decoded", "percent"]);
 });
