@@ -264,6 +264,12 @@ explicit dependencies. It checks which overload gains an inferred `@Override` wi
 the matching interface, compares omitted and unrelated dependencies, and
 refuses a missing dependency at its exact classpath index. A truncated JAR
 must retain its original path and header extent as a target or a dependency.
+
+For a JAR with a truncated member, both adapters preserve the provider error
+and leave no partial output. They select the intact Java 8 class by name and
+release, compare the stored occurrence and byte digest, and use those bytes
+for the standalone source check.
+
 The verifier compares source hashes, schemas, session availability, retained
 and exported Evidence, durability after shutdown
 and unchanged inputs. Case-distinct classes must both survive or publication
