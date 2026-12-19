@@ -1930,6 +1930,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     result = rewrite_edition_tags(root, page, source, {"code": "fr"})
                     self.assertEqual(result, prefix + 'href="../path/?a=1&amp;b=2">Go</a>')
 
+    def test_citation_urls_follow_their_sources_across_editions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from website_references import html_references
+
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            for tag in ("blockquote", "q", "ins", "del"):
+                source = f'<{tag} cite="../evidence.pdf#page=3">Text</{tag}>'
+                self.assertEqual(html_references(source), ["../evidence.pdf#page=3"])
+                output = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"})
+                self.assertIn('cite="../../evidence.pdf#page=3"', output)
+            self.assertEqual(html_references('<span cite="example">Text</span>'), [])
+
     def test_localized_link_skips_attribute_examples_in_quoted_text(self):
         from website_i18n import apply_edits, attribute_edit
 

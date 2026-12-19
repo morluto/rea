@@ -73,6 +73,8 @@ def parse_markdown(source):
 
 def reference_attributes(tag):
     attributes = ("href", "xlink:href", "src")
+    if tag in ("blockquote", "q", "ins", "del"):
+        return (*attributes, "cite")
     if tag == "video":
         return (*attributes, "poster")
     if tag == "object":
