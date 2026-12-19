@@ -12,7 +12,8 @@ await test("modified fragment clicks leave the current page in place", async (t)
   await page.route("https://rea.tools/", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><body id="top" style="height:3000px">
+      body: `<!doctype html><head><link rel="stylesheet" href="styles.css"></head>
+      <body id="top" style="height:3000px">
       <a class="brand" href="/">REA</a>
       <a href="#entry">Read</a>
       <details><summary>More</summary><p id="entry">Entry</p></details>
@@ -20,7 +21,7 @@ await test("modified fragment clicks leave the current page in place", async (t)
       <script src="main.js"></script>`,
     }),
   );
-  for (const file of ["main.js", "i18n.js"]) {
+  for (const file of ["main.js", "i18n.js", "styles.css"]) {
     await page.route("https://rea.tools/" + file, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
@@ -59,7 +60,13 @@ await test("modified fragment clicks leave the current page in place", async (t)
     );
     assert.equal(await page.evaluate(() => window.scrollY), 600);
   }
-  await top.press("Enter");
+  await top.focus();
+  assert.equal(
+    await page.evaluate(() => window.scrollY),
+    600,
+    "focusing the fixed Back to top link keeps the scroll position",
+  );
+  await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.scrollY === 0);
   assert.equal(
     await page
