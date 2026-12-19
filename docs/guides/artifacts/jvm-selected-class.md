@@ -100,7 +100,30 @@ the command succeeds. Match each requested overload to the original class
 and descriptor. A source line or reconstructed name alone cannot establish
 a bytecode location.
 
-For example, `kotlin/Pair` declares `getFirst()Ljava/lang/Object;`.
+### A Java 8 bridge method
+
+For a class `sample/Word` that implements `Comparable<Word>`, check
+both forms of `compareTo` before reporting that one is missing.
+
+```sh
+rea inspect-jvm-members ./input/Word.class --table methods --name compareTo --include-bytecode --json
+```
+
+In a fixture compiled with `javac --release 8 -g:none`, the typed method
+had descriptor `(Lsample/Word;)I`. The compiler also emitted a method with
+descriptor `(Ljava/lang/Object;)I` and flags `bridge` and `synthetic`.
+Its bytecode casts the argument to `Word` and calls the typed method.
+
+Vineflower 1.12.0 showed only the typed method with the options above.
+To inspect the bridge, keep `--remove-synthetic=0` and add
+`--remove-bridge=0` before the input path. Use a fresh output directory.
+In this example, the reconstructed bridge declared a parameter named
+`param1` but used `var1` in its body. Keep the original bytes and record
+the mismatch even if the decompiler reports success.
+
+### A Kotlin property
+
+`kotlin/Pair` declares `getFirst()Ljava/lang/Object;`.
 Vineflower 1.12.0 can represent that getter as a `first` property in
 `Pair.kt`. To compare a Java view, add `--kt-enable=0` before the
 input path and choose another empty output directory. Keep both views

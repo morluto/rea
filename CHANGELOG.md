@@ -100,9 +100,9 @@
 
 ### Changes
 
-- The JVM guide shows how to load only the MCP tools needed for a selected class, check reconstructed methods and Kotlin properties against the original bytes and keep useful Evidence when source is incomplete.
-
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
+
+- The JVM guide shows how to load only the MCP tools needed for a selected class, check Java bridge methods and Kotlin properties against the original bytes and keep useful Evidence when source is incomplete.
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
