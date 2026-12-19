@@ -660,7 +660,7 @@ it("leaves descriptor version support to the ISO 9660 parser", () => {
 
 it("recognizes an image that ends inside its first descriptor sector", () => {
   const { bytes } = buildIso9660Image();
-  const truncated = bytes.subarray(0, ISO9660_DESCRIPTOR_OFFSET + 7);
+  const truncated = bytes.subarray(0, ISO9660_DESCRIPTOR_OFFSET + 6);
   expect(recognize(truncated)).toMatchObject(recognizedFormat("iso9660"));
   expect(recognize(truncated.subarray(0, -1))).toBeUndefined();
 });
