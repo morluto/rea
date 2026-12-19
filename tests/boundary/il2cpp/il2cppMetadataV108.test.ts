@@ -17,9 +17,14 @@ it.each([8, 499])(
   "reports a cut version 108 header after the magic as truncated (%i bytes)",
   async (length) => {
     const bytes = version108Prefix(length);
+    const failure = {
+      kind: "truncated",
+      format: "il2cpp-metadata",
+      detail: `truncated-header: the file has ${length} bytes, fewer than the 500-byte header expected for version 108`,
+    };
     await expect(inspectIl2cppMetadataV108(bytes)).rejects.toMatchObject({
       reason: "truncated-header",
-      failure: { kind: "truncated", format: "il2cpp-metadata" },
+      failure,
     });
     const root = await createTestTempDirectory("rea-il2cpp-v108-short-");
     const path = join(root, "global-metadata.dat");
@@ -32,7 +37,7 @@ it.each([8, 499])(
       expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
       expect(result.error).toMatchObject({
         _tag: "AnalysisTargetFailureError",
-        failure: { kind: "truncated", format: "il2cpp-metadata" },
+        failure,
       });
     } finally {
       await provider.close();

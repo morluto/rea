@@ -47,7 +47,7 @@ export const inspectIl2cppMetadataV108 = async (
   if (bytes.length < HEADER_BYTES)
     throw new Il2cppMetadataFormatFailure(
       "truncated-header",
-      `the file has ${bytes.length} bytes, fewer than the ${HEADER_BYTES}-byte version 108 header`,
+      `the file has ${bytes.length} bytes, fewer than the ${HEADER_BYTES}-byte header expected for version 108`,
     );
   const sections = readIl2cppSectionTable(bytes, SECTION_NAMES, 12);
   const issue = firstIl2cppSectionIssue(sections, HEADER_BYTES, bytes.length);
