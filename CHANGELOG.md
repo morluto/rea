@@ -168,6 +168,8 @@
 
 - Use the active main region when building guide Markdown and search results. [#21498](https://github.com/morluto/rea/pull/21498). Thanks @ShuaixinHuang.
 
+- Omit invisible guide titles and section labels from website search results. [#21590](https://github.com/morluto/rea/pull/21590). Thanks @ShuaixinHuang.
+
 - Include image alternative text in guide search titles and section labels. [#21545](https://github.com/morluto/rea/pull/21545). Thanks @ShuaixinHuang.
 
 - Keep guide search and copied sections when a language tag and its directory differ only in case. [#21560](https://github.com/morluto/rea/pull/21560). Thanks @ShuaixinHuang.
