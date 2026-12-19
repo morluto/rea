@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { localCompletenessEnumCount } from "../../scripts/verify/completeness-enum-guard.mjs";
+import { namedCompletenessEnumLines } from "../../scripts/verify/named-completeness-enum-guard.mjs";
 import { blankComments } from "../../scripts/verify/source-tokens.mjs";
 
 it("counts inline and chained local completeness enums", () => {
@@ -77,34 +78,70 @@ it("still counts an unmarked, unreasoned or other-guard enum", () => {
   ).toBe(1);
 });
 
-it("counts a local completeness enum built from a constant tuple", () => {
+it("resolves named literal tuples and applies the existing vocabulary exclusions", () => {
   expect(
-    localCompletenessEnumCount(
-      'const COMPLETENESS_STATUSES = ["complete", "partial"] as const;\nconst schema = z.enum(COMPLETENESS_STATUSES);',
+    namedCompletenessEnumLines(
+      'const STATUS = ["complete", "partial"] as const;\nz.enum(STATUS);',
     ),
-  ).toBe(1);
+  ).toEqual([2]);
   expect(
-    localCompletenessEnumCount(
-      "const STATUSES = ['complete', 'failed'] as const;\nexport const schema = z.enum(STATUSES, { description: 'x' });",
+    namedCompletenessEnumLines(
+      "const STATUS = ['complete', 'failed'] as const;\nexport const schema = z.enum(STATUS, { description: 'x' });",
     ),
-  ).toBe(1);
+  ).toEqual([2]);
   expect(
-    localCompletenessEnumCount(
-      'const DETAILS = ["complete", "summary"] as const;\nz.enum(DETAILS)',
+    namedCompletenessEnumLines(
+      'const DETAILS = ["complete", "summary"] as const; z.enum(DETAILS);',
     ),
-  ).toBe(0);
-  expect(localCompletenessEnumCount("z.enum(UNKNOWN_STATUSES)")).toBe(0);
+  ).toEqual([]);
+  expect(namedCompletenessEnumLines("z.enum(UNKNOWN_STATUSES)")).toEqual([]);
+  expect(
+    namedCompletenessEnumLines(
+      'import { STATUS } from "./unknown.js"; z.enum(STATUS);',
+    ),
+  ).toEqual([]);
 });
 
-it("keeps reason markers working for a constant tuple", () => {
+it("resolves both directions of lexical shadowing", () => {
   expect(
-    marked(
-      'const STATUSES = ["complete", "failed"] as const;\n// lifecycle-state: how far it ran.\nstate: z.enum(STATUSES),',
+    namedCompletenessEnumLines(
+      'const STATUS = ["complete", "partial"] as const;\n' +
+        'function schema() { const STATUS = ["open", "closed"] as const; return z.enum(STATUS); }',
     ),
-  ).toBe(0);
+  ).toEqual([]);
   expect(
-    marked(
-      'const STATUSES = ["complete", "failed"] as const;\nstate: z.enum(STATUSES),',
+    namedCompletenessEnumLines(
+      'const STATUS = ["open", "closed"] as const;\n' +
+        'function schema() { const STATUS = ["complete", "partial"] as const; return z.enum(STATUS); }',
     ),
-  ).toBe(1);
+  ).toEqual([2]);
+  expect(
+    namedCompletenessEnumLines(
+      'const STATUS = ["complete", "partial"] as const;\n' +
+        'function schema(STATUS: ["open", "closed"]) { return z.enum(STATUS); }',
+    ),
+  ).toEqual([]);
+});
+
+it("resolves a tuple with a multiline type annotation", () => {
+  expect(
+    namedCompletenessEnumLines(`const STATUS: readonly [
+    "complete",
+    "partial",
+  ] = ["complete", "partial"];
+  z.enum(STATUS);`),
+  ).toEqual([5]);
+});
+
+it("keeps reason markers working at the named call", () => {
+  const source = 'const STATUS = ["complete", "failed"] as const;\n';
+  expect(
+    namedCompletenessEnumLines(source + "const status = z.enum(STATUS);"),
+  ).toEqual([2]);
+  expect(
+    namedCompletenessEnumLines(
+      source +
+        "// lifecycle-state: how far it ran.\nconst status = z.enum(STATUS);",
+    ),
+  ).toEqual([]);
 });

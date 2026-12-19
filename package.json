@@ -161,7 +161,7 @@
     "build:termux:run": "npm run compile:termux && npm run artifacts:skills",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "lint": "npm run lint:comments && node scripts/ci/static-check-report.mjs lint && npm run verify:module-boundaries && node scripts/verify/rea-numeric-limits.mjs && node scripts/verify/fixed-ceilings.mjs",
+    "lint": "npm run lint:comments && node scripts/ci/static-check-report.mjs lint && npm run verify:module-boundaries && node scripts/verify/rea-numeric-limits.mjs && node scripts/verify/fixed-ceilings.mjs && node scripts/verify/named-completeness-enum-guard.mts",
     "lint:comments": "node scripts/lint/new-comments.mjs",
     "lint:details": "npm run lint:comments && oxlint && npm run verify:module-boundaries",
     "lint:fix": "oxlint --fix && npm run lint:comments && npm run verify:module-boundaries",
