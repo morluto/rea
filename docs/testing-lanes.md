@@ -1030,11 +1030,13 @@ cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
 is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
 `rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
-`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
-two generations plus the key that run saved. A fast run that did
-not publish a deep or Knip snapshot still leaves the two newest entries in
-those families. It
-deletes an npm download record only when another record has the same key, cache
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v2` entries. It keeps
+the two newest snapshots for each Git ref and cache version. If both have the
+same key, the newest snapshot with a different key also stays as a fallback,
+when one exists. Static and Knip families also keep the triggering run's
+explicit key. Portable build snapshots follow only the snapshot and fallback
+rules. A fast run that saves no deep or Knip snapshot still leaves those
+snapshots and fallbacks in place. It deletes an npm download record only when another record has the same key, cache
 version, and git ref, and it keeps the most recently accessed copy. A different
 version or ref is a different restore target and stays. One cache id is one
 record: a repeated id keeps the later access time when its key, version, ref,
