@@ -224,6 +224,8 @@
 
 - Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
 
+- Reject retired format failure reasons when compared in either operand order, including through indexed and call receivers. [#21538](https://github.com/morluto/rea/pull/21538). Thanks @XiaoBinGan.
+
 ### Features
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
