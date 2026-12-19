@@ -10,7 +10,15 @@ import {
   fatImage,
   machoImage,
 } from "../../src/artifacts/apple/MachoImage.fixture.js";
-import { javaClassFile } from "../fixtures/javaClassFile.js";
+import {
+  JVM_CLASS_IDENTITY_LIMIT_REASON,
+  MAX_JVM_CLASS_IDENTITY_BYTES,
+} from "../../src/domain/java/jvmClassFile.js";
+import { artifactOccurrenceAt } from "../fixtures/artifactEvidence.js";
+import {
+  javaClassFile,
+  javaClassFileWithSize,
+} from "../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
@@ -20,6 +28,58 @@ import {
   parseArtifactInspectionEvidence,
   parseArtifactInventorySubstep,
 } from "../support/parseArtifactInspectionEvidence.js";
+
+cliTest(
+  "reports the class identity limit separately from verified member hashes through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-class-limit-");
+    const path = join(root, "limits.jar");
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    const bytes = javaClassFileWithSize(MAX_JVM_CLASS_IDENTITY_BYTES + 1);
+    const digests = new Map<string, string>();
+    for (const name of ["renamed.bin", "preview.class"]) {
+      if (name === "preview.class") bytes.writeUInt16BE(0xffff, 4);
+      digests.set(name, createHash("sha256").update(bytes).digest("hex"));
+      await writer.add(name, new Uint8ArrayReader(bytes));
+    }
+    await writer.add("small.class", new Uint8ArrayReader(javaClassFile()));
+    await writeFile(path, await writer.close());
+
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    const { call } = await connectLocalToolsMcp();
+    const mcp = await callOk(call, "inspect_artifact", { path });
+    expect(
+      parseArtifactInventorySubstep(
+        parseArtifactInspectionEvidence(mcp.structuredContent),
+      ),
+    ).toEqual(graph);
+    expect(graph.coverage.status).toBe("complete");
+    for (const [name, sha256] of digests) {
+      const occurrence = artifactOccurrenceAt(graph, name);
+      expect(occurrence, name).toMatchObject({
+        artifact_format: "unknown",
+        hash_status: "verified",
+        limitations: [expect.stringContaining(JVM_CLASS_IDENTITY_LIMIT_REASON)],
+      });
+      expect(graph.nodes).toContainEqual(
+        expect.objectContaining({
+          artifact_id: occurrence.artifact_id,
+          format: "unknown",
+          architecture: null,
+          size: bytes.length,
+          sha256,
+        }),
+      );
+    }
+    expect(artifactOccurrenceAt(graph, "small.class")).toMatchObject({
+      artifact_format: "jvm-class",
+      hash_status: "verified",
+      limitations: [],
+    });
+  },
+);
 
 cliTest.for(["jar", "zip"])(
   "distinguishes JVM classes from universal Mach-O files in %s inventory",

@@ -31,6 +31,16 @@ export const javaClassFile = (
   return Buffer.concat([headerAndPool, ...constants, classBody]);
 };
 
+export const javaClassFileWithSize = (size: number): Buffer => {
+  const header = javaClassFile(0, true);
+  const bytes = Buffer.alloc(size);
+  header.copy(bytes);
+  bytes.writeUInt16BE(1, header.length - 2);
+  bytes.writeUInt16BE(5, header.length);
+  bytes.writeUInt32BE(size - header.length - 6, header.length + 2);
+  return bytes;
+};
+
 const declarationFixture = (
   constants: readonly Buffer[],
   structure: readonly number[],
