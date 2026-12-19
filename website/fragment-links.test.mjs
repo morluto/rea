@@ -416,3 +416,33 @@ for (const [kind, markup] of [
     );
   });
 }
+
+await test("canceled language links leave the choice and fragment unchanged", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details class="language-picker" open>
+      <summary>Language</summary>
+      <a href="/hi/" data-language="hi">Hindi</a>
+    </details>
+    <script type="module" src="i18n.js"></script>`,
+  );
+  await page.evaluate(() => {
+    location.hash = "entry";
+    for (const name of ["click", "auxclick"])
+      document.addEventListener(name, (event) => event.preventDefault(), true);
+  });
+  const link = page.getByRole("link");
+  for (const button of ["left", "middle"]) {
+    await link.click({ button });
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("rea-language")),
+      null,
+    );
+    assert.equal(await link.getAttribute("href"), "/hi/");
+  }
+});
