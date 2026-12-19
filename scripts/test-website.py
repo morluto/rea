@@ -649,6 +649,15 @@ class WebsiteSearchChecks(unittest.TestCase):
         data = PREPARE.breadcrumb_list(draft + visible, url)
         self.assertEqual(data["itemListElement"][0]["item"], f"https://rea.tools{href}")
 
+    def test_breadcrumb_current_label_can_follow_a_wrapped_link(self):
+        source = ('<p class="breadcrumb"><a href="/">Home</a> / '
+                  '<span><strong><a href="../">Guides</a></strong></span>'
+                  ' / <span>Quick <em>start</em></span></p><p>Unrelated</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/start/")
+        items = data["itemListElement"]
+        self.assertEqual([item["name"] for item in items], ["Home", "Guides", "Quick start"])
+        self.assertEqual(items[1]["item"], "https://rea.tools/guides/")
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span>'

@@ -147,10 +147,16 @@ def breadcrumb_list(source, url):
     ]
     if not links:
         return None
-    following = "".join(
-        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1][0].next_siblings
-        if not isinstance(node, Comment)
-    )
+    # The current label can follow a wrapper around the last link.
+    parts = []
+    cursor = links[-1][0]
+    while cursor is not trail:
+        parts.extend(
+            node.get_text() if hasattr(node, "get_text") else str(node)
+            for node in cursor.next_siblings if not isinstance(node, Comment)
+        )
+        cursor = cursor.parent
+    following = "".join(parts)
     current = " ".join(following.split()).lstrip("/ ").strip()
     if not current:
         return None
