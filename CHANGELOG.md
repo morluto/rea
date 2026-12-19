@@ -406,6 +406,8 @@
 
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
+- Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
+
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
 - Reuse authored page text and prose spans when preparing every website language edition.
