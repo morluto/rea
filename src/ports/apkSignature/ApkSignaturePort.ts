@@ -1,3 +1,4 @@
+import type { ApkSignatureBudgetValues } from "../../domain/apkSignature/apkSignatureQuery.js";
 import type {
   AnalysisExecution,
   ExecutionOptions,
@@ -12,10 +13,14 @@ export type ApkSignatureExecution = Omit<AnalysisExecution, "subject"> & {
   };
 };
 
+export type ApkSignatureInspectInput = {
+  readonly path: string;
+} & Partial<ApkSignatureBudgetValues>;
+
 export interface ApkSignaturePort {
   close(): Promise<void>;
   inspect(
-    input: { readonly path: string },
+    input: ApkSignatureInspectInput,
     options?: ExecutionOptions,
   ): Promise<Result<ApkSignatureExecution, AnalysisError>>;
 }
