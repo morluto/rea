@@ -61,6 +61,35 @@ const block = input => { return ${predicate}; };`;
   });
 });
 
+it.each([
+  [
+    "a typed const binding",
+    'const isObject: (input: unknown) => input is Record<string, unknown> = (input): input is Record<string, unknown> => typeof input === "object" && input !== null && !Array.isArray(input);',
+  ],
+  [
+    "a generic function declaration",
+    'function isObject<T>(input: T): input is T & object { return typeof input === "object" && input !== null && !Array.isArray(input); }',
+  ],
+  [
+    "a generic function type annotation with a default",
+    'const isObject: <T = unknown>(input: T) => boolean = (input) => typeof input === "object" && input !== null && !Array.isArray(input);',
+  ],
+  [
+    "an anonymous generic function expression",
+    'const isObject = function<T>(input: T) { return typeof input === "object" && input !== null && !Array.isArray(input); };',
+  ],
+  [
+    "a generic arrow",
+    'const isObject = <T,>(input: T) => typeof input === "object" && input !== null && !Array.isArray(input);',
+  ],
+])("counts a typed record predicate helper with %s as a body", (_, source) => {
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 1,
+    inline: 0,
+  });
+});
+
 const canonicalCheck =
   'typeof value === "object" && value !== null && !Array.isArray(value)';
 
@@ -100,17 +129,20 @@ const second = function (value) { return ${canonicalCheck}; };`;
   });
 });
 
-it("keeps a return after a property call named function in the inline count", () => {
-  const source = `function inspect(value) {
-  callbacks.function(value)
+it.each(["", "<unknown>"])(
+  "keeps a return after a property call named function%s in the inline count",
+  (typeArguments) => {
+    const source = `function inspect(value) {
+  callbacks.function${typeArguments}(value)
   { return ${canonicalCheck}; }
 }`;
-  expect(recordPredicateCounts(source)).toEqual({
-    named: 0,
-    bodies: 0,
-    inline: 1,
-  });
-});
+    expect(recordPredicateCounts(source)).toEqual({
+      named: 0,
+      bodies: 0,
+      inline: 1,
+    });
+  },
+);
 
 it("counts standalone checks separately from actual helpers", () => {
   const propertyCheck = canonicalCheck.replaceAll("value", "input.value");
