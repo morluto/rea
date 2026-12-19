@@ -51,7 +51,9 @@ async function initializeGitHubStars(t) {
 }
 
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js").catch(englishLabels);
+  let translate = (message, { count } = {}) =>
+    message.replace("{count}", () => count);
+  const t = (message, values) => translate(message, values);
 
   function initializeCopyButtons() {
     let revision = 0;
@@ -104,7 +106,7 @@ async function initializeWebsite() {
   }
 
   initializeCopyButtons();
-  initializeSectionCopy(t);
+  const relabelSections = initializeSectionCopy(t);
 
   function initializeStepComparisons() {
     document
@@ -218,6 +220,12 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
+  try {
+    ({ t: translate } = await import("./i18n.js"));
+    relabelSections?.();
+  } catch (cause) {
+    console.error("Website label translation failed", cause);
+  }
   return initializeGitHubStars(t);
 }
 
@@ -225,33 +233,40 @@ function initializeSectionCopy(t) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
+  const labelUpdates = [];
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
-    const label = t("Copy section as Markdown");
-    button.textContent = label;
+    let reset;
+    const updateLabel = () => {
+      button.textContent =
+        reset === undefined ? t("Copy section as Markdown") : t("Copied");
+    };
+    updateLabel();
+    labelUpdates.push(updateLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
-    let reset;
     let revision = 0;
     button.addEventListener("click", async () => {
       const current = ++revision;
       try {
         await navigator.clipboard.writeText(markdown);
         if (current !== revision) return;
-        button.textContent = t("Copied");
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          button.textContent = label;
+          reset = undefined;
+          updateLabel();
         }, 2000);
+        updateLabel();
       } catch {
         if (current !== revision) return;
         window.clearTimeout(reset);
-        button.textContent = label;
+        reset = undefined;
+        updateLabel();
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;
@@ -267,15 +282,9 @@ function initializeSectionCopy(t) {
       }
     });
   }
+  return () => labelUpdates.forEach((update) => update());
 }
 
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
-
-function englishLabels(cause) {
-  console.error("Website label translation failed", cause);
-  return {
-    t: (message, { count } = {}) => message.replace("{count}", () => count),
-  };
-}
