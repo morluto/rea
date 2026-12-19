@@ -237,7 +237,8 @@ def probe_url(value):
     except (InvalidURL, InvalidLink) as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
-        return dict(result, status="broken" if "HTTP 404" in str(error) else "unknown", reason=str(error))
+        missing = re.search(r"\bHTTP (?:404|410)\b", str(error))
+        return dict(result, status="broken" if missing else "unknown", reason=str(error))
     except (HTTPException, OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
         return dict(result, status="unknown", reason=str(error))
 
