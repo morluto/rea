@@ -43,6 +43,12 @@ TABLE_ITEM_SCOPE_BOUNDARIES = frozenset(("html", "table", "template"))
 TABLE_CELLS = ("td", "th")
 TABLE_ROWS = ("tr",)
 TABLE_SECTIONS = ("tbody", "thead", "tfoot")
+OPTION_SCOPE_BOUNDARIES = frozenset((
+    "applet", "caption", "datalist", "html", "marquee", "object", "optgroup", "select", "table", "td", "th", "template",
+))
+OPTGROUP_SCOPE_BOUNDARIES = frozenset((
+    "applet", "caption", "datalist", "html", "marquee", "object", "select", "table", "td", "th", "template",
+))
 ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
@@ -278,6 +284,20 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
+    def _close_implied_option_item(self, position, tag, boundaries):
+        for index in range(len(self.stack) - 1, 0, -1):
+            open_node = self.stack[index]
+            if open_node.namespace != "html" or open_node.tag in boundaries:
+                return
+            if open_node.tag != tag:
+                continue
+            for child in self.stack[index + 1:]:
+                if child.namespace != "html" or child.tag != "p":
+                    raise ValueError(f"Unclosed HTML element: {child.tag}")
+            while len(self.stack) > index:
+                self._close_implicit(self.stack[-1], position)
+            return
+
     def _start_tag(self, tag, attrs, *, self_closing):
         start = self.position()
         namespace = self.elements.namespace_for(tag, attrs)
@@ -293,6 +313,11 @@ class Document(HTMLParser):
             self._close_implied_table_item(start, TABLE_ROWS)
         if namespace == "html" and tag in TABLE_SECTIONS:
             self._close_implied_table_item(start, TABLE_SECTIONS)
+        if namespace == "html" and tag == "option":
+            self._close_implied_option_item(start, "option", OPTION_SCOPE_BOUNDARIES)
+        if namespace == "html" and tag == "optgroup":
+            self._close_implied_option_item(start, "option", OPTION_SCOPE_BOUNDARIES)
+            self._close_implied_option_item(start, "optgroup", OPTGROUP_SCOPE_BOUNDARIES)
         namespace = self.elements.start(tag, attrs, self_closing)
         tracked = (
             (namespace != "html" and not self_closing)
@@ -342,6 +367,11 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
+        if tag == "optgroup":
+            self._close_implied_option_item(self.position(), "option", OPTION_SCOPE_BOUNDARIES)
+        if tag in ("datalist", "select"):
+            self._close_implied_option_item(self.position(), "option", OPTION_SCOPE_BOUNDARIES)
+            self._close_implied_option_item(self.position(), "optgroup", OPTGROUP_SCOPE_BOUNDARIES)
         if tag in (*TABLE_ROWS, *TABLE_SECTIONS, "table"):
             self._close_implied_table_item(self.position(), TABLE_CELLS)
         if tag in (*TABLE_SECTIONS, "table"):
