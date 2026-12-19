@@ -1194,6 +1194,28 @@ it("merges late impersonation and response status without overwriting earlier va
         stage: "ResponseComplete",
         impersonatedUser: { username: "mallory", groups: ["admins"] },
       }),
+      auditEvent({
+        auditID: "no-chimera-reverse-full",
+        stage: "RequestReceived",
+        responseStatus: "Success",
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-full",
+        stage: "ResponseComplete",
+        responseCode: 403,
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-code-only",
+        stage: "RequestReceived",
+        responseStatus: "Success",
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-code-only",
+        stage: "ResponseComplete",
+        responseCode: 403,
+      }),
     ].join("\n"),
   );
   expect(metadata.events[0]).toMatchObject({
@@ -1222,6 +1244,22 @@ it("merges late impersonation and response status without overwriting earlier va
     impersonated_username: null,
     impersonated_groups: null,
     request_fields_omitted: true,
+  });
+  expect(metadata.events[3]).toMatchObject({
+    audit_id: "no-chimera-reverse-full",
+    response_code: 403,
+    response_code_line: 11,
+    response_status: "Failure",
+    response_reason: "Forbidden",
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[4]).toMatchObject({
+    audit_id: "no-chimera-reverse-code-only",
+    response_code: 403,
+    response_code_line: 13,
+    response_status: null,
+    response_reason: null,
+    request_fields_omitted: false,
   });
 });
 

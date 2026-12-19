@@ -48,10 +48,12 @@ later drops that line. For example, a repeated `ResponseStarted` on line 4
 can supply the first code (201) and then give up its slot to
 `ResponseComplete` on line 5 (500). The request still reports 201 from
 line 4. Check the terminal stage's own code for the outcome and use the
-original log to look up an omitted line. `impersonated_username` and
-`impersonated_groups`, and `response_status` and `response_reason`, are each
-taken from the first interpreted stage that supplies that object, so a later
-`ResponseComplete` stage fills them when earlier stages omit them without
+original log to look up an omitted line. `impersonated_username` and `impersonated_groups` are taken from the first
+interpreted stage that supplies `impersonatedUser`. `response_status` and
+`response_reason` are taken from the stage that supplies `response_code` (or
+from the first interpreted stage that supplies `responseStatus` when no stage
+supplies a code), so a later `ResponseComplete` stage fills them when earlier
+stages omit them without mixing code and text across different stages or
 overwriting earlier valid facts with `null`.
 
 For a retained stage, use its `source_range.offset` and `source_range.length` to read the line from

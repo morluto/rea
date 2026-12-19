@@ -519,16 +519,31 @@ class KubernetesAuditScanner extends AuditLogLines {
     } else if (!suppressFields) {
       const needsImpersonated =
         !sampled.impersonatedRecorded && isRecord(event.impersonatedUser);
+      const takesFirstCode =
+        previous.response_code === null && stageRecord.response_code !== null;
       const needsResponseStatus =
-        !sampled.responseStatusRecorded && isRecord(event.responseStatus);
+        takesFirstCode ||
+        (!sampled.responseStatusRecorded &&
+          previous.response_code === null &&
+          isRecord(event.responseStatus));
       if (needsImpersonated || needsResponseStatus) {
+        if (takesFirstCode && sampled.responseStatusRecorded) {
+          for (const replaced of [
+            previous.response_status,
+            previous.response_reason,
+          ]) {
+            if (typeof replaced === "string")
+              this.#sampleFields.refund(retainedTextBytes(replaced));
+          }
+        }
         const retained = fieldRetainer(this.#sampleFields);
         const impersonatedUser = needsImpersonated
           ? (event.impersonatedUser as Record<string, unknown>)
           : undefined;
-        const responseStatus = needsResponseStatus
-          ? (event.responseStatus as Record<string, unknown>)
-          : undefined;
+        const responseStatus =
+          needsResponseStatus && isRecord(event.responseStatus)
+            ? event.responseStatus
+            : undefined;
         if (needsImpersonated) sampled.impersonatedRecorded = true;
         if (needsResponseStatus) sampled.responseStatusRecorded = true;
         previous = {
