@@ -38,6 +38,7 @@ const inspect = async (create: (typeof TOOLS)[number][1], bytes: Buffer) => {
 };
 
 const CONTROLS = [
+  ["an empty file", Buffer.alloc(0)],
   [
     "a short file that differs inside the magic",
     Buffer.from([0x7f, 0x45, 0x58]),
