@@ -46,6 +46,8 @@ def css_references(source):
     for rule in parse_stylesheet(source, skip_comments=True, skip_whitespace=True):
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
+        if rule.type == "at-rule" and rule.lower_at_keyword == "namespace":
+            continue
         if rule.type == "at-rule" and rule.lower_at_keyword == "import":
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
             if first is not None and first.type == "string" and first.value:

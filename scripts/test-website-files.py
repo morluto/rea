@@ -373,6 +373,18 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
 
 
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
+    def test_css_namespace_identifiers_are_not_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "app.css").write_text(
+                '@import url(base.css); @namespace svg url(namespaces/svg);'
+                'svg|a { background: url(icon.png) }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("app.css:")], [
+                "app.css: missing local target: base.css",
+                "app.css: missing local target: icon.png",
+            ])
+
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
