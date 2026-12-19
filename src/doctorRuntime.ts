@@ -74,6 +74,10 @@ import {
   linuxHopperPythonUnavailable,
 } from "./application/LinuxHopperPython.js";
 import { settleConcurrent } from "./application/settleConcurrent.js";
+import {
+  inspectJebRegistration,
+  JEB_DOCTOR_SETTINGS,
+} from "./jeb/JebDoctor.js";
 
 interface SelectedRegistrationEnvironment {
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -192,6 +196,7 @@ const readSelectedRegistration = async (
         undefined,
         platform,
         project,
+        "diagnostic",
       ),
     )
     .catch((cause: unknown) => {
@@ -222,7 +227,7 @@ const readSelectedRegistration = async (
     client,
     platform,
     {},
-    "effective",
+    "diagnostic",
   );
   return details.ok
     ? {
@@ -233,6 +238,7 @@ const readSelectedRegistration = async (
 };
 
 const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
+  jeb: JEB_DOCTOR_SETTINGS,
   ghidra: GHIDRA_DOCTOR_SETTINGS,
   ida: IDA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
@@ -251,7 +257,6 @@ export const settingAffectsProbe = (
     case "jadx":
       return name !== "PATH" || read("JAVA_HOME") === undefined;
     case "ghidra":
-      if (name === "REA_GHIDRA_PROJECT_PATH") return platform === "win32";
       return (
         name !== "PATH" ||
         read("GHIDRA_INSTALL_DIR") === undefined ||
@@ -319,6 +324,8 @@ const unresolvedProvider = (
       read.has(name) && settingAffectsProbe(id, name, environment, platform),
   );
   if (unresolved.length === 0) return undefined;
+  if (id === "jeb")
+    return inspectJebRegistration(environment, new Set(unresolved));
   const key = PROVIDER_CONFIGURATION_KEYS[id];
   return unresolvedProviderInspection(
     id,
@@ -633,6 +640,14 @@ export const createSystemDoctorHost = (
         platform,
       );
       const inspections = await settleConcurrent([
+        Promise.resolve(
+          unresolvedProvider(
+            "jeb",
+            unresolved,
+            inspectionEnvironment,
+            platform,
+          ) ?? inspectJebRegistration(inspectionEnvironment),
+        ),
         ghidraUnresolved !== undefined
           ? Promise.resolve(ghidraUnresolved)
           : withProbeResourceScope(

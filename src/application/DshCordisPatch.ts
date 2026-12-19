@@ -266,6 +266,34 @@ export class DshCordisDocument {
     },
     ConfigurationError
   > {
+    const observed = this.environmentValues(overrides, platform);
+    if (!observed.ok) return observed;
+    const validated = validateRegistrationEnvironment(
+      observed.value.values,
+      observed.value.unresolvedSettings,
+      validation,
+      platform,
+    );
+    return validated.ok
+      ? ok({
+          values: observed.value.values,
+          sourceValues: observed.value.sourceValues,
+          ...validated.value,
+        })
+      : validated;
+  }
+
+  environmentValues(
+    overrides: Readonly<Record<string, string>>,
+    platform: NodeJS.Platform,
+  ): Result<
+    {
+      readonly values: Readonly<Record<string, string>>;
+      readonly sourceValues: Readonly<Record<string, unknown>>;
+      readonly unresolvedSettings: ReadonlySet<string>;
+    },
+    ConfigurationError
+  > {
     const config = this.#field("config");
     if (config instanceof CordisExpression)
       return err(
@@ -324,15 +352,7 @@ export class DshCordisDocument {
         );
       literals[key] = value;
     }
-    const validated = validateRegistrationEnvironment(
-      literals,
-      unresolvedSettings,
-      validation,
-      platform,
-    );
-    return validated.ok
-      ? ok({ values: literals, sourceValues, ...validated.value })
-      : validated;
+    return ok({ values: literals, sourceValues, unresolvedSettings });
   }
 
   desired(
