@@ -7,7 +7,8 @@ and patches, splits the file into its text, rodata and data segments, and
 for NRO lists the icon, NACP and RomFS ranges in the `ASET` trailer.
 
 Detection uses the bytes, not the file name. A file is `nso` when it starts
-with `NSO0`, and `nro` when `NRO0` sits at offset `0x10`.
+with `NSO0`, and `nro` when `NRO0` sits at offset `0x10`. A file that ends
+just before the last magic byte is detected too.
 
 ## What inventory reports
 
@@ -68,9 +69,9 @@ bytes is REA's coverage policy, not a rule enforced by that producer.
 
 ## Truncated and malformed files
 
-A missing magic refuses the file as malformed. A file with the magic that ends
-before the `0x100`-byte NSO header or the `0x80`-byte NRO header is refused as
-truncated, and the refusal names the available and required byte counts. An
+A missing magic refuses the file as malformed. A file with the magic, or one
+that ends just before the last magic byte, that ends before the `0x100`-byte
+NSO header or the `0x80`-byte NRO header is refused as truncated, and the refusal names the available and required byte counts. An
 NSO segment that overlaps the header, an NRO that declares an image size
 smaller than its header, and an NRO segment that ends past the declared image
 size are refused as malformed.
