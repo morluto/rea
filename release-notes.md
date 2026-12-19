@@ -337,6 +337,7 @@
 * **ci:** select built CLI tests that join the launcher path ([#19362](https://github.com/morluto/rea/issues/19362)) ([1c3aa24](https://github.com/morluto/rea/commit/1c3aa245da7e59c9c9087484c0f8b0437c845bee))
 * **ci:** select platform tests gated by static template literals ([#21359](https://github.com/morluto/rea/issues/21359)) ([4044911](https://github.com/morluto/rea/commit/40449119ce6371acc0b085040158f9c601a6683e))
 * **ci:** select Windows-only tests inside parameterized suites ([#21192](https://github.com/morluto/rea/issues/21192)) ([087274f](https://github.com/morluto/rea/commit/087274f9a05d246cb482db3dd48eeef5e6635c76))
+* **ci:** select ZIP and ASAR inventory regressions ([#21389](https://github.com/morluto/rea/issues/21389)) ([94d9b07](https://github.com/morluto/rea/commit/94d9b07ee6694439f39d2416a6e277d42646a73d))
 * **ci:** skip failure index for non-GitHub manifest cutoffs ([#20948](https://github.com/morluto/rea/issues/20948)) ([29a879b](https://github.com/morluto/rea/commit/29a879b374701e37a839ba1cf1dab3c81a99ac8b))
 * **ci:** split capped PR workflow run searches ([#21345](https://github.com/morluto/rea/issues/21345)) ([983c66a](https://github.com/morluto/rea/commit/983c66a2232d3f78ed96e8cc19352362c1ac5e2a))
 * **ci:** stabilize PR health run pagination ([#20152](https://github.com/morluto/rea/issues/20152)) ([a94f05f](https://github.com/morluto/rea/commit/a94f05f8c1669a87d6ab4e2815be537565e2a57c))
