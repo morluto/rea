@@ -135,14 +135,34 @@ describe("Game Boy ROM reader", () => {
 });
 
 describe("Game Boy Advance ROM reader", () => {
-  it("reports the GBA header bounds when only the complete logo is available", async () => {
-    const path = await write(gbaRom().subarray(0, 0xa0), "short.bin");
+  it("hands a header cut after the logo to the reader and reports it truncated", async () => {
+    const rom = gbaRom().subarray(0, 0xa0);
+    expect(classifyArtifactBytesAtPath("rom.bin", rom)).toEqual({
+      kind: "container",
+      format: "gba-rom",
+    });
+    const path = await write(rom, "short.gba");
+    await expect(
+      readArtifactEntries(new GbaRomArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "gba-rom",
+        offset: 0xa0,
+        extent: { availableBytes: 0xa0, requiredBytes: 0xc0 },
+      },
+    });
     expect(await parseBinaryTarget(path)).toMatchObject({
-      ok: false,
-      error: {
-        constraint: "file_format_rejected",
-        reason:
-          "GBA cartridge header ends at 0xc0; the file ends at offset 0xa0",
+      ok: true,
+      value: { kind: "archive", format: "gba-rom" },
+    });
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "gba-rom",
+        offset: 0xa0,
       },
     });
   });
