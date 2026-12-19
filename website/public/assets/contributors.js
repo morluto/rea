@@ -1,8 +1,4 @@
-const translate = (message, values = {}) =>
-  message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
-    Object.hasOwn(values, key) ? String(values[key]) : match,
-  );
-let t = translate;
+let t = (message, { count }) => message.replace("{count}", () => count);
 
 const search = document.querySelector("[data-contributors-search]");
 const input = document.getElementById("contributor-search");

@@ -18,6 +18,8 @@
 
 - Keep the website theme switch usable when label translations fail to load.
 
+- Keep contributor search usable while translated result counts load or when translation fails.
+
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.
 
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
