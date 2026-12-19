@@ -16,6 +16,8 @@
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
