@@ -2136,6 +2136,8 @@
 
 - Treat an Android boot image AVB footer with a major version newer than 1 as unparsed, as libavb does, instead of reporting its offsets and complete coverage. Thanks @mvanhorn.
 
+- Read a pickle whose STOP runs with a MARK still open, as Python and `torch.load` do, returning the value above the mark instead of reporting the checkpoint as malformed and hiding its callables. Thanks @mvanhorn.
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights
