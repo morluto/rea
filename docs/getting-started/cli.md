@@ -533,6 +533,11 @@ declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
 selected entry with `extract-artifact` for separate examination. Inventory
 always reports stored class paths.
 
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
 To inspect one class, select the occurrence ID for its exact stored path and
 pass it to `extract-artifact --occurrence-id`. A base class and an entry under
 `META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
