@@ -382,6 +382,23 @@ class AgentPublishingChecks(unittest.TestCase):
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
 
+    def test_literal_link_syntax_does_not_create_exported_links(self):
+        from website_references import markdown_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Example</h2><p>Type [label](path) or ![alt](image.png).</p>'
+                            '<a href="real">Real</a></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                self.assertEqual(list(markdown_references(content)), ["https://rea.tools/guides/demo/real"])
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertIn("Type [label](path) or ![alt](image.png).", rendered.get_text())
+
     def test_markdown_prose_keeps_literal_tags_and_entity_examples(self):
         from website_references import parse_markdown
 

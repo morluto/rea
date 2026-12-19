@@ -31,7 +31,7 @@ def escape_markdown_label(text):
 
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
-        if text and "a" in parent_tags:
+        if text and ("a" in parent_tags or "[" in text or "]" in text):
             text = escape_markdown_label(text)
         text = super().escape(text, parent_tags)
         text = escape_entity_prefixes(text)
