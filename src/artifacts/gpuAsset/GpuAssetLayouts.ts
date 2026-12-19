@@ -60,6 +60,7 @@ const DDSCAPS2_CUBEMAP = 0x200;
 const DDSD_PITCH = 0x8;
 const DDSCAPS2_VOLUME = 0x200000;
 const DDS_RESOURCE_MISC_TEXTURECUBE = 0x4;
+const DDS_HEADER_OFFSET = 4;
 const D3D10_RESOURCE_DIMENSION_TEXTURE3D = 4;
 
 interface DdsStorageUnit {
@@ -145,7 +146,7 @@ export const ddsLayout = (
 ): GpuAssetLayout<DdsMetadata> => {
   if (header.length < 128)
     throw truncatedInput("dds", "DDS header is cut off", {
-      offset: 4,
+      offset: header.length < DDS_HEADER_OFFSET ? 0 : DDS_HEADER_OFFSET,
       extent: { availableBytes: header.length, requiredBytes: 128 },
     });
   const fields = new BinaryReader(header, true, "dds");

@@ -89,7 +89,9 @@ distinguishes the versions. `inspect-artifact --json` returns
 `unsupported_target` with `details.failure_kind` set to `truncated` and
 `details.offset` set to 0. Compare `details.available_bytes` with
 `details.required_bytes` (64 for KTX, 80 for KTX2) before retrieving a
-complete copy.
+complete copy. A whole file of 2 or 3 bytes that match the start of `DDS ` or
+`glTF` likewise identifies DDS or GLB and fails as `truncated`, with 128 or 12
+bytes required.
 
 A structurally invalid header returns `unsupported_target` with
 `details.failure_kind` set to `malformed` and the format and offset in
