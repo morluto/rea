@@ -118,6 +118,10 @@ import {
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
+import {
+  DOS_MZ_FIXED_HEADER_BYTES,
+  hasDosMzMagic,
+} from "../domain/dosMz.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -555,6 +559,23 @@ const readOpenedBinaryTarget = async (
     return isArchiveFormat(artifactFormat)
       ? ok({ ...identity, kind: "archive", format: artifactFormat })
       : ok({ ...identity, kind: "artifact", format: artifactFormat });
+  }
+  if (metadata.size < DOS_MZ_FIXED_HEADER_BYTES) {
+    const leading = await readLeadingBytes(
+      handle,
+      Math.min(metadata.size, 2),
+      path,
+      signal,
+    );
+    if (hasDosMzMagic(leading)) {
+      const reason = `truncated DOS MZ header: ${String(metadata.size)} bytes available, at least ${String(DOS_MZ_FIXED_HEADER_BYTES)} required`;
+      return err(
+        new BinaryTargetError(path, reason, {
+          constraint: "file_format_rejected",
+          observedContent: { fileBytes: metadata.size, leadingBytes: leading },
+        }),
+      );
+    }
   }
   const detected = await readExecutableMetadata(
     source,

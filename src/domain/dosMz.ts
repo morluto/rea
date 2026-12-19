@@ -1,6 +1,8 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
+export const DOS_MZ_FIXED_HEADER_BYTES = 28;
+
 export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x4d && bytes[1] === 0x5a;
 
@@ -36,7 +38,7 @@ const fixedDosMzDeclarations = (reader: BinaryReader): DosMzDeclarations => {
 export const readDosMzDeclarations = (
   bytes: Buffer,
 ): Result<DosMzDeclarations, string> =>
-  bytes.length < 28 || !hasDosMzMagic(bytes)
+  bytes.length < DOS_MZ_FIXED_HEADER_BYTES || !hasDosMzMagic(bytes)
     ? err("invalid or truncated DOS MZ header")
     : ok(fixedDosMzDeclarations(new BinaryReader(bytes, true, "dos-mz")));
 
