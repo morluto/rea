@@ -74,6 +74,8 @@
 
 - Translate visible labels on website options, groups, and media tracks. [#21460](https://github.com/morluto/rea/pull/21460). Thanks @2SinceJuly.
 
+- Translate spoken widget values and role descriptions while preserving numeric values and element references. [#21573](https://github.com/morluto/rea/pull/21573). Thanks @ShuaixinHuang.
+
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
 
 - Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.

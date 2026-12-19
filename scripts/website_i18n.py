@@ -47,7 +47,7 @@ OPTGROUP_SCOPE_BOUNDARIES = frozenset((
     "applet", "caption", "datalist", "html", "marquee", "object", "select", "table", "td", "th", "template",
 ))
 OPTION_SCOPE_BOUNDARIES = OPTGROUP_SCOPE_BOUNDARIES | {"optgroup"}
-ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
+ATTRIBUTES = {"alt", "aria-label", "aria-description", "aria-valuetext", "aria-roledescription", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
 FALLBACK_NOTICE = "Translation is being updated. Read this page in English for now."
