@@ -58,6 +58,8 @@
 
 - Report a Hermes bytecode file cut before its version is complete as truncated, with the available and required byte counts. [#21426](https://github.com/morluto/rea/pull/21426). Thanks @XiaoBinGan.
 
+- Read an IDA MCP registration saved as UTF-8 with a byte order mark, such as one written by Windows PowerShell 5.1 with `Set-Content -Encoding utf8`. [#21819](https://github.com/morluto/rea/pull/21819). Thanks @Plastic-time.
+
 - Report a Windows shortcut cut after its signature as truncated, with its available and required header byte counts. [#21445](https://github.com/morluto/rea/pull/21445). Thanks @XiaoBinGan.
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
