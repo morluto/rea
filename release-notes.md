@@ -1024,6 +1024,7 @@
 * **website:** preserve entity-shaped URL text in published Markdown ([#21036](https://github.com/morluto/rea/issues/21036)) ([232dab4](https://github.com/morluto/rea/commit/232dab410ee8dfbcea918a57f8c61a2273b7ae8a))
 * **website:** preserve guide search text when Escape cancels IME composition ([#21201](https://github.com/morluto/rea/issues/21201)) ([0ebf7ad](https://github.com/morluto/rea/commit/0ebf7ad91a04946770f570c9a10a6f534c5c8dc1))
 * **website:** preserve HTML comments inside translated prose ([#21314](https://github.com/morluto/rea/issues/21314)) ([2ab93a5](https://github.com/morluto/rea/commit/2ab93a5bd4af0cd67856137e51495146db790be3))
+* **website:** preserve keyboard focus when the home sidebar collapses ([#21547](https://github.com/morluto/rea/issues/21547)) ([974123b](https://github.com/morluto/rea/commit/974123b8294fee222dccb4bb9c9f31e6aae4409e))
 * **website:** preserve leading greater-than signs in Markdown prose ([#21527](https://github.com/morluto/rea/issues/21527)) ([ccb24d7](https://github.com/morluto/rea/commit/ccb24d7d1b6a3e0c31686f13443c4258e0d8bba9))
 * **website:** preserve literal HTML examples in exported Markdown prose ([#21053](https://github.com/morluto/rea/issues/21053)) ([d8ceeaa](https://github.com/morluto/rea/commit/d8ceeaa18f25470d384e6fbce37242dfc3ecbe26))
 * **website:** preserve literal image descriptions in Markdown exports ([#21473](https://github.com/morluto/rea/issues/21473)) ([8bb4856](https://github.com/morluto/rea/commit/8bb485678446a1207d8f80722a99e811766e3c14))
