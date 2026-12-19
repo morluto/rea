@@ -67,9 +67,16 @@ const TLV_TYPE_NAMES: Readonly<Record<number, string>> = {
   0x31: "enc-kw",
   0x32: "enc-ec256",
   0x33: "enc-x25519",
+  0x34: "enc-x25519-sha512",
   0x40: "dependency",
   0x50: "sec-cnt",
   0x60: "boot-record",
+  0x70: "decomp-size",
+  0x71: "decomp-sha",
+  0x72: "decomp-signature",
+  0x73: "comp-dec-size",
+  0x74: "uuid-vid",
+  0x75: "uuid-cid",
 };
 
 const DIGEST_SPECS: Readonly<
@@ -103,6 +110,7 @@ const ENCRYPTION_TLV_TYPES: Readonly<Record<number, string>> = {
   0x31: "enc-kw",
   0x32: "enc-ec256",
   0x33: "enc-x25519",
+  0x34: "enc-x25519-sha512",
 };
 
 export interface McubootVersion {
