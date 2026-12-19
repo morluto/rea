@@ -373,18 +373,6 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
 
 
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
-    def test_css_namespace_identifiers_are_not_downloads(self):
-        with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
-            (site / "app.css").write_text(
-                '@import url(base.css); @namespace svg url(namespaces/svg);'
-                'svg|a { background: url(icon.png) }')
-            errors = VERIFY.check_site(site)[3]
-            self.assertEqual([error for error in errors if error.startswith("app.css:")], [
-                "app.css: missing local target: base.css",
-                "app.css: missing local target: icon.png",
-            ])
-
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -455,6 +443,18 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         self.assertIn("site.css: missing local target: missing.png", errors)
         self.assertTrue(any("index.html is missing" in error for error in errors))
 
+
+    def test_css_namespace_identifiers_are_not_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "app.css").write_text(
+                '@import url(base.css); @namespace svg url(namespaces/svg);'
+                'svg|a { background: url(icon.png) }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("app.css:")], [
+                "app.css: missing local target: base.css",
+                "app.css: missing local target: icon.png",
+            ])
 
 class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
     def test_svg_inline_styles_check_local_urls_in_declarations(self):
