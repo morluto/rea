@@ -437,7 +437,9 @@ describe("Android super image metadata", () => {
     expect(hasAndroidSuperGeometry(bytes)).toBe(true);
     expect(await read(bytes)).toMatchObject({
       ok: false,
-      error: { failure: { kind: "truncated", field: "geometry", offset: 4096 } },
+      error: {
+        failure: { kind: "truncated", field: "geometry", offset: 4096 },
+      },
     });
   });
 
