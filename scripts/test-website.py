@@ -3391,6 +3391,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
         keys = [key for key, _, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
 
+    def test_localized_figure_paths_reach_shared_geometry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/flow.svg"
+            source = ('<svg><text><textPath href="../curves.svg#label">Start</textPath></text>'
+                      '<animateMotion><mpath xlink:href="../curves.svg#motion"/></animateMotion>'
+                      '<textPath href="#local"/><g xml:base="https://example.org/"><mpath href="remote.svg"/></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
+
     def test_localized_use_keeps_sibling_symbols_and_rebases_shared_sprites(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
