@@ -519,6 +519,8 @@ def document_attribute_units(document, path):
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
+        if node.namespace == "html" and node.tag in ("option", "optgroup", "track"):
+            names.add("label")
         if node.tag == "meta":
             name, property_key = head_meta_keys(node.attrs)
             if name in {"description", "twitter:image:alt"} or property_key == "og:image:alt":
