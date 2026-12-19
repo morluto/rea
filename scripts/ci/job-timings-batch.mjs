@@ -382,7 +382,8 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
     `Manifest: \`${manifestPath}\`.`,
     ...manifest.truncation.map((message) => `- Truncated: ${message}`),
     ...manifest.errors.map(
-      ({ scope, message }) => `- Error (${scope}): ${message}`,
+      ({ scope, message }) =>
+        `- Error (${scope}): ${message.replace(/\r?\n|\r/gu, " ")}`,
     ),
     "",
   ];
