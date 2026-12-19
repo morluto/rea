@@ -1175,9 +1175,18 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
     notice_lang, notice_dir = (code, language["dir"]) if translated else ("en", "ltr")
+
+    def visible_main(node):
+        if node.tag != "main" or node.namespace != "html" or node.in_template:
+            return False
+        while node:
+            if "hidden" in node.attrs:
+                return False
+            node = node.parent
+        return True
+
     main = next((
-        node for node in Document(source).nodes
-        if node.tag == "main" and not node.in_template and "hidden" not in node.attrs
+        node for node in Document(source).nodes if visible_main(node)
     ), None)
     if main is None:
         raise ValueError(f"{relative}: expected a visible main for the translation notice")

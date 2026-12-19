@@ -3681,6 +3681,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(output.count(marker), 1)
                 self.assertLess(output.index(marker), output.index("</HEAD>"))
 
+    def test_fallback_notice_skips_main_inside_hidden_ancestor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from bs4 import BeautifulSoup
+
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html lang="en"><head></head><body><details class="language-picker"></details>'
+                            '<div hidden><section><main>Old</main></section></div>'
+                            '<main id="current">Current</main></body></html>')
+            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "fr")]
+            result = website_i18n.render_fallback(root, page, inventory[1], {"en"}, {}, inventory=inventory)
+            soup = BeautifulSoup(result, "html.parser")
+            self.assertIsNone(soup.select_one("[hidden] .translation-notice"))
+            self.assertEqual(soup.select_one("#current .translation-notice").text, FALLBACK_NOTICE)
+
     def test_translation_notice_skips_hidden_main_regions(self):
         from bs4 import BeautifulSoup
 
