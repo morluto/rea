@@ -97,12 +97,15 @@ def checked_contributors(data):
             url = urlsplit(value)
             if url.scheme != "https" or url.netloc != host or not url.path:
                 raise ValueError(f"Invalid public {key}: {login}")
+            path = unquote(url.path)
             if key == "avatar_url":
-                user = re.fullmatch(r"/u/([0-9]+)/?", unquote(url.path))
+                if "\\" in path or any(segment in (".", "..") for segment in path.split("/")):
+                    raise ValueError(f"Invalid public avatar path: {login}")
+                user = re.fullmatch(r"/u/([0-9]+)/?", path)
                 if user and user[1] != str(identity):
                     raise ValueError(f"Contributor avatar does not match ID: {login}")
             if key == "html_url" and person["type"] == "User":
-                if unquote(url.path).rstrip("/").casefold() != "/" + login.casefold():
+                if path.rstrip("/").casefold() != "/" + login.casefold():
                     raise ValueError(f"Contributor profile does not match login: {login}")
         ids.add(identity)
         logins.add(login.casefold())
