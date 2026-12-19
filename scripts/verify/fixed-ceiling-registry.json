@@ -221,10 +221,9 @@
     }
   },
   "src/artifacts/UbiImageArtifactReader.ts": {
-    "`The ${parserLimit.name} allowance`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "UBI eraseblock size and count allowances are resource policies; the static payload CRC budget is derived from the admitted image length."
+    "\"The UBI static payload CRC bytes allowance\"": {
+      "class": "derived",
+      "reason": "Twice the admitted image length across all candidate geometries; each distinct static payload range is hashed at most once."
     }
   },
   "src/artifacts/WxapkgArtifactReader.ts": {
