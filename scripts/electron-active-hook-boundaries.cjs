@@ -248,6 +248,17 @@ const createElectronActiveBoundaryPatches = ({
     }
   };
 
+  const patchMediaAccess = (systemPreferences) => {
+    if (typeof systemPreferences?.askForMediaAccess !== "function") return;
+    systemPreferences.askForMediaAccess = function blockedMediaAccess(...args) {
+      recordRuntime("permission", "askForMediaAccess", "blocked", {
+        argument_shape_values: args,
+        error: true,
+      });
+      return Promise.resolve(false);
+    };
+  };
+
   const patchNativeAddonLoading = () => {
     const original = process.dlopen;
     if (typeof original !== "function") return;
@@ -407,6 +418,7 @@ const createElectronActiveBoundaryPatches = ({
     patchChildProcess,
     patchContextBridge,
     patchIpcRenderer,
+    patchMediaAccess,
     patchNativeAddonLoading,
     patchSession,
     patchSessionManager,
