@@ -113,7 +113,7 @@ function offerLanguage(link, current) {
 }
 
 function suggestLanguage() {
-  if (picker === null) return;
+  if (picker === null || typeof Intl.Locale !== "function") return;
   let storage;
   try {
     storage = localStorage;

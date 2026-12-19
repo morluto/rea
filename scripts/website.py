@@ -688,6 +688,10 @@ def new_page(root, route, title, description):
     available_markdown_sidecar(site, path)
     for language in inventory[1:]:
         edition = site / localized_path(path.relative_to(site), language["code"])
+        for parent in edition.relative_to(site).parents:
+            directory = site / parent
+            if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+                raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
         if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
         available_markdown_sidecar(site, edition)

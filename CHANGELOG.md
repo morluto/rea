@@ -100,6 +100,8 @@
 
 - Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
 
+- Report a PS-X EXE file that ends inside its eight-byte magic after `PS-X` as a truncated header. Thanks @Plastic-time.
+
 - Report Android boot and vendor boot images with a seven-byte signature cut at EOF as truncated. [#21548](https://github.com/morluto/rea/pull/21548). Thanks @XiaoBinGan.
 
 - Report a Bun standalone file with its trailer marker and an incomplete suffix as truncated. [#21424](https://github.com/morluto/rea/pull/21424). Thanks @XiaoBinGan.
@@ -132,6 +134,8 @@
 
 - Reject new website pages whose routes are already generated for a translation. [#21468](https://github.com/morluto/rea/pull/21468). Thanks @ShuaixinHuang.
 
+- Report an APK cut inside its four-byte ZIP signature as truncated. Thanks @Plastic-time.
+
 - Require the default language link in each website translation group to point to its English edition. [#21558](https://github.com/morluto/rea/pull/21558). Thanks @ShuaixinHuang.
 
 - Translate website table captions with inline markup as a single unit. [#21447](https://github.com/morluto/rea/pull/21447). Thanks @XiaoBinGan.
@@ -151,6 +155,8 @@
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
 
 - Preserve the current breadcrumb label when it follows a wrapped navigation link. [#21587](https://github.com/morluto/rea/pull/21587). Thanks @ShuaixinHuang.
+
+- Report a LabVIEW RSRC file cut inside its six-byte magic as a truncated header, with the available and required byte counts. Thanks @Plastic-time.
 
 - Use image alternatives when publishing breadcrumb names for search engines. [#21629](https://github.com/morluto/rea/pull/21629). Thanks @ShuaixinHuang.
 

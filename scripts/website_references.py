@@ -18,7 +18,7 @@ class ReferenceMarkdown(MarkdownIt):
 
 
 _MARKDOWN = ReferenceMarkdown("commonmark").enable("table")
-CSS_CONDITION_AT_RULES = frozenset(("supports", "media", "container"))
+CSS_CONDITION_AT_RULES = frozenset(("supports", "media", "container", "document", "-moz-document"))
 _FRONT_MATTER = re.compile(
     r"\A\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)",
     re.MULTILINE | re.DOTALL,

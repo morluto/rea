@@ -80,6 +80,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_embedded_url_tabs_and_newlines_share_the_browser_target(self):
+        target = "https://example.org/guide?part=1"
+        wrapped = "htt\nps://example.org/gu\tide?pa\rrt=1"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "guide.html").write_text(
+                '<a href="htt&#10;ps://example.org/gu&#9;ide?pa&#13;rt=1">Wrapped</a>'
+                '<a href="https://example.org/gu&#9;ide?part=1">Tabbed</a>'
+                f'<a href="{target}">Plain</a>'
+                '<a href="https://example.org/gu%09ide">Encoded</a>'
+            )
+            links = AUDIT.external_links(root).links
+        self.assertEqual(list(links), [target, "https://example.org/gu%09ide"])
+        self.assertEqual({reference.url for reference in links[target]}, {
+            target, wrapped, "https://example.org/gu\tide?part=1",
+        })
+
     def test_inline_svg_presentation_urls_reach_verification_and_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -651,6 +670,23 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
             "index.html: missing local target: ./missing.css",
             "index.html: missing local target: ./missing.png",
             "index.html: missing local target: ./attribute.png",
+        ])
+
+    def test_document_conditions_do_not_request_the_matching_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "theme.css").write_text(
+                '@document url("https://example.org/match") { .hero { background: url(missing.png) } }'
+                '@media screen { @-moz-document url(https://example.org/other) {'
+                '.hero { background: url(https://cdn.example.org/hero.png) } } }'
+            )
+            links = AUDIT.external_links(root).links
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(list(links), ["https://cdn.example.org/hero.png"])
+        self.assertEqual([e for e in errors if e.startswith("theme.css:")], [
+            "theme.css: missing local target: missing.png",
         ])
 
     def test_css_image_string_sources_are_local_references(self):

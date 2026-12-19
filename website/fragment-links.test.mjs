@@ -580,3 +580,37 @@ for (const [kind, base, link] of [
     );
   });
 }
+
+await test("translated labels and manual language links work without Intl.Locale", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><html lang="fr"><meta charset="utf-8">
+    <script type="application/json" id="website-messages">{"Copied":"Copié"}</script>
+    <details class="language-picker" open>
+      <summary>Langue</summary>
+      <a href="/fr/" data-language="fr" aria-current="true">Français</a>
+      <a href="/en/" data-language="en">English</a>
+    </details></html>`,
+  );
+  const label = await page.evaluate(async (url) => {
+    delete Intl.Locale;
+    location.hash = "entry";
+    const { t } = await import(url);
+    return t("Copied");
+  }, "https://rea.tools/i18n.js");
+  assert.equal(label, "Copié");
+  const link = page.getByRole("link", { name: "English" });
+  await page.evaluate(() =>
+    document.addEventListener("click", (event) => event.preventDefault()),
+  );
+  await link.click();
+  assert.equal(await link.getAttribute("href"), "https://rea.tools/en/#entry");
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("rea-language")),
+    "en",
+  );
+});
