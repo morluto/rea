@@ -47,6 +47,7 @@ import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.j
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { HermesBytecodeArtifactReader } from "./HermesBytecodeArtifactReader.js";
+import { WindowsShortcutArtifactReader } from "./WindowsShortcutArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
   GameBoyRomArtifactReader,
@@ -714,7 +715,12 @@ const NON_ZIP_FORMATS = {
   plist: described("plist", plain),
   evtx: described("evtx", plain),
   sqlite: described("sqlite", plain),
-  "windows-shortcut": described("windows-shortcut", plain),
+  "windows-shortcut": described("windows-shortcut", {
+    ...plain,
+    role: "resource",
+    createReader: (path, options) =>
+      new WindowsShortcutArtifactReader(path, sourceOf(options)),
+  }),
   "python-pyc": described("python-pyc", plain),
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),
