@@ -2973,6 +2973,33 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<ul><li><em>One<li>Two</ul>")
 
+    def test_omitted_definition_item_end_tags_keep_terms_and_descriptions_translatable(self):
+        source = (
+            "<main><dl><dt>Term<dd>Definition<dt>Read <em>this</em><dd>Next</dl>"
+            "<dl><dt>Outer<dl><dt>Inner<dd>Value</dl><dd>After</dl></main>"
+        )
+        units = [
+            "Term", "Definition", "Read {ph0}this{ph1}", "Next",
+            "Outer", "Inner", "Value", "After",
+        ]
+        translations = {
+            "Term": "Terme", "Definition": "Définition",
+            "Read {ph0}this{ph1}": "Lire {ph0}ceci{ph1}", "Next": "Suivant",
+            "Outer": "Extérieur", "Inner": "Intérieur",
+            "Value": "Valeur", "After": "Après",
+        }
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")], units,
+        )
+        messages = {("page:guide", text): translations[text] for text in units}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><dl><dt>Terme<dd>Définition<dt>Lire <em>ceci</em><dd>Suivant</dl>"
+            "<dl><dt>Extérieur<dl><dt>Intérieur<dd>Valeur</dl><dd>Après</dl></main>",
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<dl><dt><em>One<dd>Two</dl>")
+
     def test_omitted_paragraphs_close_with_implicit_list_items(self):
         source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
         self.assertEqual(
