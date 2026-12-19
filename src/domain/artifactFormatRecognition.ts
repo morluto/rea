@@ -225,8 +225,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("dds", hasDdsHeader),
   when("glb", hasGlbHeader),
-  when("ktx", hasKtx1Identifier),
-  when("ktx2", hasKtx2Identifier),
+  ({ prefix, fileSize }) =>
+    hasKtx1Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasKtx2Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx2" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasOggOpusHeader(prefix, fileSize)
       ? { state: "recognized", format: "ogg-opus" }
