@@ -103,7 +103,7 @@ function cooldownUntil(response, now) {
   const reset = exhausted
     ? milliseconds(headers.get("x-ratelimit-reset"))
     : undefined;
-  if (success) return reset !== undefined && reset > now ? reset : undefined;
+  if (success) return reset !== undefined && reset > now ? reset : now + 60_000;
   const retryMs = milliseconds(retryAfter);
   if (retryMs !== undefined) return Math.max(reset ?? 0, now + retryMs);
   if (retryAfter !== undefined) {
