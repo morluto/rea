@@ -9,6 +9,7 @@ import {
   isWindowsX64GatedTestSource,
 } from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
+import { summaryCell } from "./summary-text.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 const root = process.cwd();
@@ -144,8 +145,6 @@ if (passed && verifyInventory) {
     });
   }
 }
-const summaryCell = (value) =>
-  value.replaceAll("|", "\\|").replace(/\r?\n|\r/gu, " ");
 const publishesHistory = passed && !selected;
 const failureListLimit = 20;
 const failureDetails = [];

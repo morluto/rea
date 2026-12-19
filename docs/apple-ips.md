@@ -25,8 +25,15 @@ requires an absolute filesystem path and preserves that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `metadata` is the first-line JSON object. `bug_type` stays a string. The crash
-body is parsed only when that string is `"309"`. Other types, including `"288"`
-stackshots, return no crash result.
+body is parsed only when that string is `"309"`. If the CLI reports
+`unsupported_target`, check `details.failure_kind` before selecting another file.
+
+- A stackshot with `"bug_type":"288"` returns `unsupported`. Select a crash
+  report to inspect its threads and images.
+- A numeric `"bug_type":309` returns `malformed`. The same diagnosis applies
+  when the type is `"309"` but the crash body ends inside a JSON array.
+  In these cases `details.partial_observation` retains the selected file's
+  path, byte count and SHA-256 so you can identify the rejected copy.
 
 `process`, `exception`, `termination`, `faulting_thread`, `threads`, and
 `images` reproduce documented body fields when present, including each image's

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
+
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
@@ -44,6 +46,8 @@
 
 - Report Android DTBO files cut before the final signature byte as truncated. [#21577](https://github.com/morluto/rea/pull/21577). Thanks @XiaoBinGan.
 
+- Report a kernel configuration as incomplete when its embedded gzip signature ends after the first byte. [#21681](https://github.com/morluto/rea/pull/21681). Thanks @XiaoBinGan.
+
 - Report Vulkan pipeline cache files cut one byte before the complete signature as truncated. [#21609](https://github.com/morluto/rea/pull/21609). Thanks @XiaoBinGan.
 
 - Report a Rust dependency section cut inside its zlib stream as truncated. [#21503](https://github.com/morluto/rea/pull/21503). Thanks @XiaoBinGan.
@@ -72,6 +76,8 @@
 
 - Report a cut Image4 magic as truncated with the observed and required byte counts. [#21607](https://github.com/morluto/rea/pull/21607). Thanks @XiaoBinGan.
 
+- Report a cut Apple partition-map signature in a disk image as truncated in inventory and target resolution. [#21662](https://github.com/morluto/rea/pull/21662). Thanks @XiaoBinGan.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Translate website pages that omit closing head or body tags. [#21465](https://github.com/morluto/rea/pull/21465). Thanks @XiaoBinGan.
@@ -83,6 +89,8 @@
 - Translate definition lists with omitted item end tags, including grouped descriptions. [#21403](https://github.com/morluto/rea/pull/21403). Thanks @XiaoBinGan.
 
 - Report missing form label and datalist target IDs during website verification. [#21586](https://github.com/morluto/rea/pull/21586). Thanks @ShuaixinHuang.
+
+- Report missing details, error message, and reading-order targets in website accessibility checks. [#21682](https://github.com/morluto/rea/pull/21682). Thanks @XiaoBinGan.
 
 - Place translation fallback notices in the visible main region and report pages where no such region exists. [#21546](https://github.com/morluto/rea/pull/21546). Thanks @ShuaixinHuang.
 
@@ -220,6 +228,8 @@
 
 - Ignore resource URLs used only in CSS media and container conditions. [#21613](https://github.com/morluto/rea/pull/21613). Thanks @XiaoBinGan.
 
+- Check quoted CSS `image()` sources for missing website assets and external links. [#21690](https://github.com/morluto/rea/pull/21690). Thanks @XiaoBinGan.
+
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
@@ -244,6 +254,8 @@
 
 - Match website HTML and Markdown responses to the media parameters in the Accept header. [#21566](https://github.com/morluto/rea/pull/21566). Thanks @XiaoBinGan.
 
+- Skip invalid website Accept ranges with a missing media parameter value before the quality weight. [#21688](https://github.com/morluto/rea/pull/21688). Thanks @2SinceJuly.
+
 - Check local asset links in inline HTML styles. [#21463](https://github.com/morluto/rea/pull/21463). Thanks @2SinceJuly.
 
 - Check the first authored HTML reference attribute when names are duplicated. [#21448](https://github.com/morluto/rea/pull/21448). Thanks @XiaoBinGan.
@@ -253,6 +265,8 @@
 - Match literal percent-encoded website fragment targets before decoding them. [#21382](https://github.com/morluto/rea/pull/21382). Thanks @2SinceJuly.
 
 - Keep the homepage section label and current navigation link in sync for encoded fragment IDs. [#21655](https://github.com/morluto/rea/pull/21655). Thanks @XiaoBinGan.
+
+- Keep focusable headings in the homepage tab order after navigating to them. [#21689](https://github.com/morluto/rea/pull/21689). Thanks @2SinceJuly.
 
 - Report empty website copy-button targets during verification. [#21485](https://github.com/morluto/rea/pull/21485). Thanks @2SinceJuly.
 
@@ -265,6 +279,8 @@
 - Keep shared SVG sprite links working in translated figures. [#21611](https://github.com/morluto/rea/pull/21611). Thanks @ShuaixinHuang.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
+
+- Keep each workflow error on one line in the batched timing summary and preserve the full diagnostic in JSON. [#21686](https://github.com/morluto/rea/pull/21686). Thanks @2SinceJuly.
 
 - Keep pull request CI health classifiable when the workflow run search exceeds GitHub’s 1,000-run limit.
 
@@ -440,6 +456,8 @@
 
 - Skip portable test report processing after CI setup fails and keep reports from tests that ran.
 
+- Keep changed file names on one line in the CI lane summary while preserving the original paths in structured output. [#21680](https://github.com/morluto/rea/pull/21680). Thanks @XiaoBinGan.
+
 - Require Windows CI for Windows-only tests registered inside ordinary suites and parameterized suites with a proven Windows case. [#21169](https://github.com/morluto/rea/pull/21169), [#21192](https://github.com/morluto/rea/pull/21192). Thanks @XiaoBinGan.
 
 - Identify wxapkg files cut after both header marks and report the available and required header bytes. [#21042](https://github.com/morluto/rea/pull/21042). Thanks @XiaoBinGan.
@@ -450,11 +468,15 @@
 
 - Report a recognized ESP flash partition table cut inside an entry as truncated, with its offset and byte counts. [#21410](https://github.com/morluto/rea/pull/21410). Thanks @XiaoBinGan.
 
+- Explain how to compare an ESP application's recorded build digest with a supplied ELF before using its symbols. [#21640](https://github.com/morluto/rea/pull/21640). Thanks @Entrpi.
+
 - Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
 - Report fixed-width fields cut by the end of a Deno compile section with their section offset and available and required bytes. [#21186](https://github.com/morluto/rea/pull/21186). Thanks @XiaoBinGan.
 
 - Report Nintendo DS cartridge headers cut before 512 bytes as truncated once the format is recognized. [#21132](https://github.com/morluto/rea/pull/21132). Thanks @XiaoBinGan.
+
+- List declared Nintendo DS cartridge banners and report invalid ranges or checksums in inventory coverage. [#21702](https://github.com/morluto/rea/pull/21702). Thanks @PCTEJA.
 
 - Recognize PS-X EXE files cut after the eight-byte signature and report the available and required header bytes. [#21166](https://github.com/morluto/rea/pull/21166). Thanks @XiaoBinGan.
 
@@ -571,6 +593,8 @@
 - Report sharing image tags without content before generating website search metadata. [#21630](https://github.com/morluto/rea/pull/21630). Thanks @ShuaixinHuang.
 
 - Resolve form submission targets for each translated website edition and include them in link checks. [#21469](https://github.com/morluto/rea/pull/21469). Thanks @ShuaixinHuang.
+
+- Report when an explicit website label points to an element that cannot be labeled. [#21687](https://github.com/morluto/rea/pull/21687). Thanks @2SinceJuly.
 
 - Preserve literal placeholder text inside code examples in website translations. [#20917](https://github.com/morluto/rea/pull/20917). Thanks @ShuaixinHuang.
 
@@ -987,6 +1011,8 @@
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
 
+- Pause GitHub REST reporting when its quota is exhausted and the reset time is unavailable. [#21667](https://github.com/morluto/rea/pull/21667). Thanks @ShuaixinHuang.
+
 - Keep PR CI health reports uncertain when a workflow association supplies a malformed repository ID. [#20612](https://github.com/morluto/rea/issues/20612).
 
 - Publish the reconstruction readiness transcript as `readiness.log` alongside its JSON report.
@@ -1038,6 +1064,8 @@
 - Run rolling Node.js SQLite compatibility checks on Linux ARM64 and keep the pinned Node.js check on Linux x64.
 
 - Pin the Node.js 24.24.0 security release for repository tooling, desktop builds, and agent-environment exports. [#20781](https://github.com/morluto/rea/pull/20781). Thanks @nevespvasco.
+
+- Roll back unpublished files from failed environment exports so the destination can be reused. [#21705](https://github.com/morluto/rea/pull/21705). Thanks @PCTEJA and @WoWHellgarve-HolyDeeW.
 
 - Reduce packaged MCP startup work by omitting unused code from its runtime bundles.
 
@@ -1507,6 +1535,8 @@
 - Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
 
 - Preserve uncertainty in PR CI health when a workflow run lists malformed pull-request associations. [#21019](https://github.com/morluto/rea/pull/21019). Thanks @XiaoBinGan.
+
+- Report more merge conflicts in large PR inventories while preserving ambiguous workflow-run associations. [#21672](https://github.com/morluto/rea/pull/21672). Thanks @ShuaixinHuang.
 
 - Reduce browser scenario comparison time by selecting applicable normalization rules once per artifact. [#20273](https://github.com/morluto/rea/pull/20273). Thanks @ShuaixinHuang01.
 
