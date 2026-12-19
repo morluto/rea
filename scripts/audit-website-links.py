@@ -121,6 +121,8 @@ def github_target(url):
     if kind == "commit" and len(parts) == 4:
         return GitHubTarget(f"{repo}/commits/{quote(parts[3], safe='')}")
     if kind == "releases":
+        if (parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]) and url_path_requires_directory(url.path):
+            raise InvalidLink("GitHub release download needs a file path")
         if parts[3:] == ["latest"]:
             return GitHubTarget(f"{repo}/releases/latest")
         if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
