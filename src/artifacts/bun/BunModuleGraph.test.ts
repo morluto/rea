@@ -232,15 +232,12 @@ it.each([BUN_FIXTURE_TRAILER.length, 32, BUN_FIXTURE_GRAPH_SUFFIX_BYTES - 1])(
       Buffer.alloc(length - BUN_FIXTURE_TRAILER.length, 0x61),
       BUN_FIXTURE_TRAILER,
     ]);
-    expect((await probe(bytes)).result).toMatchObject({
-      status: "present",
-      failure: {
-        reason: "truncated",
-        message: expect.stringContaining(
-          "Bun standalone module graph is truncated:",
-        ),
-      },
-    });
+    expect((await probe(bytes)).result).toMatchObject(
+      presentGraphFailure(
+        "truncated",
+        "Bun standalone module graph is truncated:",
+      ),
+    );
   },
 );
 
