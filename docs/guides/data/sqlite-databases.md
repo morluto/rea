@@ -231,6 +231,15 @@ cancellation, timeout, diagnostic overflow or memory failure. Successful cleanup
 retry restores that failure's classification; it does not make the inspection
 successful.
 
+If `inspect-sqlite-database --json` reports `unsupported_target` for a
+damaged header, check `details.failure_kind`. A file shorter than 100 bytes
+whose bytes match the start of the 16-byte `SQLite format 3` signature
+(including its terminating NUL) reports `truncated`, even when the file ends
+inside the signature. SQLite needs a 100-byte header; `details.available_bytes`
+and `details.required_bytes` give the observed and required sizes. Appending
+zero bytes to a complete signature until the file holds 100 bytes produces a
+`malformed` header. Retrieve the complete snapshot before retrying.
+
 Changed input identities, special files, malformed databases, unsupported
 formats and resource failures are reported as errors with the selected path and
 meaningful reason. Worker resource refusals expose the caller-selected file in

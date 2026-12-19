@@ -23,16 +23,22 @@ configuration state:
   `i8`..`i64`, and `float`/`double` as `value_float`), UTF-8 strings (`sz`), v1
   single-page blobs, and v2 multi-chunk `BLOB_IDX` + `BLOB_DATA` payloads with
   SHA-256 digests and bounded hex previews.
-- Mark `superseded: true` on an older copy of a namespace, key and type that a
-  newer copy replaces: a higher page sequence number, or a later slot on the
-  same page. An interrupted rewrite or page move leaves both copies; ESP-IDF
-  reads the newer one.
+- Mark an older setting `superseded: true` when a complete replacement for the
+  same namespace, key and type has a higher page sequence number or occupies a
+  later slot on the same page.
 - Verify ESP-IDF `esp_rom_crc32_le(0xFFFFFFFF, ...)` checksums on every page
   header, 32-byte item header, and variable-length payload, and apply ESP-IDF's
   item-header consistency rules (`Item::checkHeaderConsistency`): span per
   type, chunk index, and a variable item's span matching its length. An item
   that fails either is not trusted; the walk advances one slot so later intact
   keys remain visible, and the page's `inconsistent_item_count` counts it.
+
+Check `completeness` before using `superseded` to choose a value. For example,
+if a newer copy of the string `host` fails its data CRC, both rows can show
+`superseded: false`. The earlier row remains `complete`. The later row can
+still show readable `value_text` with `completeness: "crc_mismatch"`. Treat
+the earlier copy as the last intact observation and check `anomalies` for
+the damaged page and slot.
 
 ## CLI and MCP usage
 

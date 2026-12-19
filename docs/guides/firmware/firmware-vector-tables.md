@@ -45,6 +45,11 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
   When the width is ambiguous, REA reports only RESET. Use the device layout
   to set both `avr_slot_bytes` and `max_entries` (including RESET). This also
   keeps trailing startup code out of the interrupt table.
+  Use the byte address of file offset zero for `base_address`. REA also reports
+  `slot_address`, `reset_code_address` and `target_code_address` in bytes.
+  For example, if a listing gives a target as program word `0x10`, look
+  for byte address `0x20` in REA. The conversion is the same for both slot
+  widths. If the listing already uses byte addresses, compare them directly.
 - Decode Motorola 68000 (`m68k`) 32-bit big-endian exception vector tables
   (`InitialSSP`, `Reset`, `BusError`, `AddressError`, `IllegalInstruction`,
   `ZeroDivide`, `CHK`, `TRAPV`, `PrivilegeViolation`, `Trace`, Line 1010/1111
@@ -99,6 +104,25 @@ retained Evidence with `inspect_analysis_view` (`kind:
 "firmware-vector-table"`, collections `arm_entries`, `arm_ar_slots`,
 `riscv_slots`, `avr_slots`, `m68k_entries`, `shared_handler_groups`, and
 `anomalies`, or `kind: "evidence-json"`).
+
+## Locate an ARM vector table after a header
+
+Set `base_address` to the address of file byte zero. REA adds
+`vector_table_offset` in bytes to obtain `vector_table_address`. For example,
+if the image starts at `0x08000000` and the first 512 bytes are a header,
+the table starts at `0x08000200`.
+
+```bash
+rea inspect-firmware-vector-table firmware.bin --architecture armv7-m \
+  --base-address 0x08000000 --vector-table-offset 512 \
+  --max-entries 16 --detail complete --json
+```
+
+Check both the file offset and the mapped address. The Reset slot at file
+offset 516 has `slot_address` equal to `0x8000204`. Passing the table address
+as the base counts the header twice and shifts that slot to `0x8000404`.
+Both choices yield `vtor_aligned: true` and read the same Reset word, so
+alignment and a plausible reset handler alone cannot confirm the mapping.
 
 ## Provenance and limitations
 

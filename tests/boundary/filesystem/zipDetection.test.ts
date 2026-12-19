@@ -645,8 +645,8 @@ describe("raw disk image signatures", () => {
       bytes: rawImage((bytes) => volumeHeader(bytes, "H+", 5)),
     },
     {
-      blob: "an HFS+ signature cut off before its version",
-      bytes: rawImage((bytes) => bytes.write("H+", 1024, "ascii"), 1026),
+      blob: "only the first byte of an HFS signature",
+      bytes: rawImage((bytes) => bytes.write("H", 1024, "ascii"), 1025),
     },
     {
       blob: "text",

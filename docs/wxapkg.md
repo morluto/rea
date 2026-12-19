@@ -22,7 +22,9 @@ Encrypted PC-client packages start with the `V1MMWX` magic instead of the
 plain header. They keep their format identity but report `encrypted`
 directory status with unknown coverage: member identities and bytes remain
 unknown and no decryption is attempted, so extraction refuses with a typed
-error rather than producing ciphertext.
+error rather than producing ciphertext. A file that ends just before the last
+`V1MMWX` byte is reported as truncated with `field: "magic"` and its available
+and required byte counts.
 
 For a damaged plaintext package, check `details.failure_kind` in the
 `inspect-artifact --json` response.

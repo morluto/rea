@@ -69,8 +69,16 @@ report at a path you choose.
 To decode gRPC or protobuf payloads in
 [web network captures](../web/web-network-captures.md), save the set and use
 its path as `protobuf.schema.descriptor_set_path`. Choose a new output path.
+
+Check `missing_dependencies` before exporting a schema for this workflow.
+For example, if `greeter.proto` imports `google/protobuf/timestamp.proto`
+and an unavailable `vendor/extra.proto`, recovery can return a nonempty
+set containing the first two files. Capture decoding requires all imports.
+Obtain a set that also includes `vendor/extra.proto` before using it for
+schema interpretation.
+
 This example requests `--detail complete` and stops before writing if the set
-is missing or the file already exists.
+is absent, imports are missing or the output file already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
@@ -80,6 +88,8 @@ rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --js
     const report = await json(process.stdin)
     const data = report.normalized_result?.descriptor_set?.base64
     if (!data) throw new Error(report.message ?? "No descriptor set recovered")
+    const missing = report.normalized_result.missing_dependencies
+    if (missing.length) throw new Error("Missing descriptor files for " + missing.join(", "))
     await writeFile(process.argv[1], data, { encoding: "base64", flag: "wx" })
   ' /absolute/app.pb
 ```
