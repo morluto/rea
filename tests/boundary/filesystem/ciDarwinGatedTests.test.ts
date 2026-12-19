@@ -101,6 +101,20 @@ const discover = (directory: string) =>
     env: workflowFixtureEnvironment(),
   });
 
+it("evaluates shared gate constants independently for Linux and macOS", async () => {
+  const path = `${DIRECTORY}/sharedGate.test.ts`;
+  const source = [
+    'const gate0 = process.platform === "darwin";',
+    ...Array.from({ length: 22 }, (_, index) => {
+      const prior = "gate" + String(index);
+      return `const gate${String(index + 1)} = ${prior} && ${prior};`;
+    }),
+    'it.runIf(gate22)("mac", () => {});',
+  ].join("\n");
+  const directory = await fixtureRepository({ [path]: source });
+  expect((await discover(directory)).stdout.trim()).toBe(path);
+});
+
 it("lists exactly the tracked tests that run on macOS but never on Linux", async () => {
   const directory = await fixtureRepository(
     Object.fromEntries(
@@ -274,18 +288,4 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
   );
   expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
   expect(await tests("packaged")).toEqual([artifact]);
-});
-
-it("evaluates shared gate constants independently for Linux and macOS", async () => {
-  const path = `${DIRECTORY}/sharedGate.test.ts`;
-  const source = [
-    'const gate0 = process.platform === "darwin";',
-    ...Array.from({ length: 22 }, (_, index) => {
-      const prior = "gate" + String(index);
-      return `const gate${String(index + 1)} = ${prior} && ${prior};`;
-    }),
-    'it.runIf(gate22)("mac", () => {});',
-  ].join("\n");
-  const directory = await fixtureRepository({ [path]: source });
-  expect((await discover(directory)).stdout.trim()).toBe(path);
 });
