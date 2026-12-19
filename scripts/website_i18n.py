@@ -322,6 +322,8 @@ class Document(HTMLParser):
             self._close_implied_definition_item(start)
         if namespace == "html" and tag in P_CLOSING_STARTS:
             self._close_paragraph(start)
+        if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS, "colgroup", "caption"):
+            self._close_implied_item(start, ("colgroup",), TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS):
             self._close_implied_item(start, TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_ROWS, *TABLE_SECTIONS):
@@ -393,6 +395,8 @@ class Document(HTMLParser):
             self._close_implied_item(self.position(), ("option",), OPTION_SCOPE_BOUNDARIES)
         if tag in ("datalist", "select"):
             self._close_implied_item(self.position(), ("optgroup",), OPTGROUP_SCOPE_BOUNDARIES)
+        if tag == "table":
+            self._close_implied_item(self.position(), ("colgroup",), TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_ROWS, *TABLE_SECTIONS, "table"):
             self._close_implied_item(self.position(), TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_SECTIONS, "table"):
@@ -818,7 +822,11 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
-        if fields(entry.msgid) != fields(entry.msgstr):
+        try:
+            changed = fields(entry.msgid) != fields(entry.msgstr)
+        except ValueError as error:
+            raise ValueError(f"{path}: {entry.msgctxt}: invalid placeholder in {entry.msgid[:100]!r}: {error}") from error
+        if changed:
             raise ValueError(f"{path}: translation changed placeholders: {entry.msgid[:100]}")
         slots = dict(re.findall(r"^\{(ph\d+)\}: (.*)$", source[key].comment, re.MULTILINE))
         if slots:
@@ -1143,7 +1151,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
     for node in document.nodes:
-        if node.tag not in ("image", "feimage", "use"):
+        if node.tag not in ("a", "image", "feimage", "use"):
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:

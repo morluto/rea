@@ -30,6 +30,7 @@ from website_references import (
     srcset_attribute,
     srcset_references,
     svg_css_references,
+    svg_presentation_urls,
     svg_reference_attributes,
 )
 
@@ -238,6 +239,7 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
+        self.command_targets = []
         self.popover_targets = []
         self.popover_ids = set()
         self.form_ids = set()
@@ -296,6 +298,8 @@ class HtmlReferences(PageMetadata):
                 self.references.append((reference, attribute == selected_use_href))
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
+        if namespace == "svg":
+            self.style_references.extend(svg_presentation_urls(attributes))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
@@ -305,6 +309,8 @@ class HtmlReferences(PageMetadata):
                 tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
             ):
                 self.popover_targets.append(attributes["popovertarget"] or "")
+            if tag == "button" and "commandfor" in attributes:
+                self.command_targets.append(attributes["commandfor"] or "")
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -649,6 +655,11 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        for target in page.command_targets:
+            if not target:
+                errors.append(f"{label}: empty commandfor")
+            elif target not in page.ids:
+                errors.append(f"{label}: missing commandfor target: {target}")
         for target in page.popover_targets:
             if not target:
                 errors.append(f"{label}: empty popovertarget")
@@ -708,6 +719,7 @@ def check_publisher(root):
     """Detect a second Pages action that could replace the website."""
     expected = root / ".github/workflows/website-pages.yml"
     workflows = root / ".github/workflows"
+    errors = []
     publishers = []
     for path in sorted(workflows.iterdir()):
         if path.suffix not in (".yml", ".yaml"):
@@ -715,7 +727,8 @@ def check_publisher(root):
         try:
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError) as error:
-            return [f"Cannot check publisher in {path.relative_to(root)}: {error}"]
+            errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
+            continue
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
         if not isinstance(jobs, dict):
             continue
@@ -725,10 +738,10 @@ def check_publisher(root):
             for step in job["steps"]
         ):
             publishers.append(path)
-    if publishers != [expected]:
+    if publishers != [expected] and (publishers or not errors):
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
-        return [f"Pages must have one publisher, website-pages.yml; found: {actual}"]
-    return []
+        errors.append(f"Pages must have one publisher, website-pages.yml; found: {actual}")
+    return errors
 
 
 def check_example_archive(site):
