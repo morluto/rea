@@ -65,17 +65,19 @@ class SelfClosingStructureChecks(unittest.TestCase):
         self.assertTrue(metadata.noindex)
         self.assertEqual(metadata.head_end_offset(source), source.index("</head>"))
 
-        body = (
-            '<html lang="en"><head><title>Guide</title></head>'
-            '<body><meta name="description" content="Body description">'
-            '<meta name="robots" content="noindex"><title>Body title</title>'
-            '<main><h1>Guide</h1></main></body></html>'
-        )
-        metadata = WEBSITE.PageMetadata()
-        metadata.feed(body)
-        self.assertEqual(metadata.titles, ["Guide"])
-        self.assertEqual(metadata.descriptions, [])
-        self.assertFalse(metadata.noindex)
+        for opener in ("<body>", "<noscript></noscript>"):
+            with self.subTest(opener=opener):
+                body = (
+                    '<html lang="en"><head><title>Guide</title></head>'
+                    f'{opener}<meta name="description" content="Body description">'
+                    '<meta name="robots" content="noindex"><title>Body title</title>'
+                    '<main><h1>Guide</h1></main></body></html>'
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(body)
+                self.assertEqual(metadata.titles, ["Guide"])
+                self.assertEqual(metadata.descriptions, [])
+                self.assertFalse(metadata.noindex)
 
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
