@@ -14,7 +14,7 @@ import {
   DT_STRSZ,
   DT_SYMENT,
   DT_SYMTAB,
-  walkElfDynamicTable,
+  walkElfDynamicTableSteps,
 } from "../../domain/elfDynamicEntry.js";
 import {
   elfHeaderTableBatches,
@@ -985,7 +985,7 @@ const parseElfDependenciesCore = function* (
     readonly nameOffset: number;
     readonly sourceOffset: number;
   }[] = [];
-  const walked = walkElfDynamicTable<never>(
+  const dynamicSteps = walkElfDynamicTableSteps<never>(
     table,
     { bits, littleEndian: little },
     UNIQUE_DYNAMIC_TAGS,
@@ -1006,6 +1006,12 @@ const parseElfDependenciesCore = function* (
         unique.set(tag, asNumber(value, `DT tag ${hex(tag)}`));
     },
   );
+  let dynamicStep = dynamicSteps.next();
+  while (!dynamicStep.done) {
+    yield { kind: "yield" };
+    dynamicStep = dynamicSteps.next();
+  }
+  const walked = dynamicStep.value;
   if (!walked.ok)
     return fail(
       walked.error.kind === "duplicate-singleton"
@@ -1143,6 +1149,7 @@ const parseElfDependenciesCore = function* (
   );
   const needed: ElfDependencyNeeded[] = [];
   for (const [index, { nameOffset, sourceOffset }] of neededEntries.entries()) {
+    if (index > 0 && index % 4096 === 0) yield { kind: "yield" };
     const observed = yield* dynstr.read(nameOffset);
     const name =
       observed.name === null || observed.name.length === 0
@@ -1657,6 +1664,7 @@ const parseVerneed = function* (
     );
     let offset = 0;
     for (let record = 0; record < count; record += 1) {
+      if (record > 0 && record % 4096 === 0) yield { kind: "yield" };
       if (offset + 16 > table.size)
         fail("GNU version requirement chain leaves its table");
       chargeVersion();
@@ -1680,6 +1688,7 @@ const parseVerneed = function* (
         [];
       let auxiliary = offset + auxiliaryOffset;
       for (let item = 0; item < auxiliaryCount; item += 1) {
+        if (item > 0 && item % 4096 === 0) yield { kind: "yield" };
         if (auxiliary + 16 > table.size)
           fail("GNU version requirement auxiliary chain leaves its table");
         chargeVersion();
@@ -1761,6 +1770,7 @@ const parseVerdef = function* (
   try {
     let offset = 0;
     for (let record = 0; record < count; record += 1) {
+      if (record > 0 && record % 4096 === 0) yield { kind: "yield" };
       if (offset + 20 > table.size)
         fail("GNU version definition chain leaves its table");
       chargeVersion();
@@ -1782,6 +1792,7 @@ const parseVerdef = function* (
       const nameOffset = yield* window.u32(table.offset + offset + aux);
       let auxiliary = offset + aux;
       for (let item = 0; item < auxiliaryCount; item += 1) {
+        if (item > 0 && item % 4096 === 0) yield { kind: "yield" };
         if (auxiliary + 8 > table.size)
           fail("GNU version definition auxiliary chain leaves its table");
         if (item > 0) chargeVersion();

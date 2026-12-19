@@ -182,11 +182,22 @@ it("maps GNU hash limits to max_dynamic_symbols and preserves the 262144 default
     }
     if (tag === 0n) break;
   }
-  headerBytes.writeUInt32LE(100_000, hash + 4);
-  const inspectWithinDefault = await inspectFixture(headerBytes);
+  const largeDefined = elfDependencyFixture({
+    stripped: true,
+    omitHash: true,
+    gnuHash: true,
+    imports: [{ name: "printf", version: 1 }],
+    definedSymbols: 70_000,
+    verneed: [],
+    verdef: [],
+  });
+  const inspectWithinDefault = await inspectFixture(largeDefined);
   const withinDefault = await inspectWithinDefault();
   if (!withinDefault.ok) throw withinDefault.error;
-  expect(withinDefault.value.imports).toEqual([]);
+  expect(withinDefault.value.coverage.status).toBe("complete");
+  expect(withinDefault.value.imports.map(({ name }) => name)).toEqual([
+    "printf",
+  ]);
 
   const overDefault = Buffer.from(headerBytes);
   overDefault.writeUInt32LE(300_000, hash + 4);

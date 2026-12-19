@@ -1787,10 +1787,18 @@ it("binds the GNU hash allowance to max_dynamic_symbols and omits required on a 
       (cause as ParseFailureError<"limit">).failure.limit.required,
     ).toBeUndefined();
   }
-  const withinDefault = Buffer.from(bytes);
-  withinDefault.writeUInt32LE(100_000, hash + 4);
-  const report = await parse(withinDefault);
-  expect(report.imports).toEqual([]);
+  const largeDefined = elfDependencyFixture({
+    stripped: true,
+    omitHash: true,
+    gnuHash: true,
+    imports: [{ name: "printf", version: 1 }],
+    definedSymbols: 70_000,
+    verneed: [],
+    verdef: [],
+  });
+  const report = await parse(largeDefined);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.imports.map(({ name }) => name)).toEqual(["printf"]);
   bytes.writeUInt32LE(MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1, hash + 4);
   await expect(parse(bytes)).rejects.toThrowError(
     expect.objectContaining({
@@ -1822,7 +1830,7 @@ it("binds the GNU hash allowance to max_dynamic_symbols and omits required on a 
   );
 });
 
-it("yields cooperatively while iterating large .dynsym tables", async () => {
+it("yields cooperatively while iterating large .dynsym and DT_NEEDED tables", async () => {
   const bytes = elfDependencyFixture({
     imports: Array.from({ length: 4100 }, (_, i) => ({ name: `s${i}` })),
     verneed: [],
@@ -1834,6 +1842,31 @@ it("yields cooperatively while iterating large .dynsym tables", async () => {
   });
   expect(report.imports).toHaveLength(4100);
   expect(yields).toBeGreaterThanOrEqual(1);
+
+  const neededBytes = elfDependencyFixture({
+    needed: Array.from({ length: 4200 }, () => "libc.so.6"),
+    imports: [],
+    verneed: [],
+    verdef: [],
+  });
+  let neededYields = 0;
+  const neededReport = await parseElfDependenciesFromHandle(
+    elfFixtureByteSource(neededBytes),
+    {
+      path: artifactPath,
+      sha256: "ab".repeat(32),
+      bytes: neededBytes.length,
+    },
+    inspectElfDependenciesInputSchema.parse({
+      path: artifactPath,
+      max_needed: 4200,
+    }),
+    async () => {
+      neededYields += 1;
+    },
+  );
+  expect(neededReport.needed).toHaveLength(4200);
+  expect(neededYields).toBeGreaterThanOrEqual(2);
 });
 
 it.each([
