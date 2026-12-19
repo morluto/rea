@@ -759,6 +759,8 @@ def main():
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
                 parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
+            if args.language is not None and not args.language.strip():
+                parser.error("--language requires a nonempty language code")
             from website_i18n import checked_catalog, extract_catalogs
             if args.action == "extract":
                 extract_catalogs(root)

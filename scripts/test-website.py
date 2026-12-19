@@ -1586,6 +1586,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn("messages.po", error.getvalue())
                     self.assertNotIn("untranslated/fuzzy", error.getvalue())
 
+    def test_blank_language_selector_does_not_check_every_catalog(self):
+        for action in ("status", "check"):
+            for value in ("", " \t"):
+                with (
+                    self.subTest(action=action, value=value),
+                    patch.object(sys, "argv", ["website.py", "translations", action, "--language", value]),
+                    patch.object(website_i18n, "extract_catalogs") as extract,
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    with self.assertRaises(SystemExit) as failure:
+                        WEBSITE.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn("--language", error.getvalue())
+                    extract.assert_not_called()
+
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
             with (
