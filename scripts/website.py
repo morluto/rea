@@ -172,7 +172,11 @@ def collect_contributors():
     for number, page in enumerate(pages, 1):
         if page.get("errors"):
             raise ValueError(f"Incomplete GitHub contributor attribution: GraphQL errors on page {number}")
-        for commit in page["data"]["repository"]["object"]["history"]["nodes"]:
+        history = page["data"]["repository"]["object"]["history"]
+        expect_more = number < len(pages)
+        if history.get("pageInfo", {}).get("hasNextPage") is not expect_more:
+            raise ValueError(f"Incomplete GitHub commit history: inconsistent pagination on page {number}")
+        for commit in history["nodes"]:
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
