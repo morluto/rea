@@ -527,7 +527,11 @@ await test("language links honor cancellation and carry the fragment on a middle
 });
 
 for (const [kind, base, link] of [
-  ["empty target inheriting a blank base", '<base target="_blank" />', '<a href="#entry" target="">Entry</a>'],
+  [
+    "empty target inheriting a blank base",
+    '<base target="_blank" />',
+    '<a href="#entry" target="">Entry</a>',
+  ],
   ["named base target", '<base target="docs" />', '<a href="#entry">Entry</a>'],
 ]) {
   await test(`home navigation stays put for ${kind}`, async (t) => {
