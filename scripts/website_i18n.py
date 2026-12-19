@@ -607,15 +607,19 @@ def runtime_units(root):
         source = path.read_text(encoding="utf-8")
         call_start = r"\bt\s*\("
         calls = list(re.finditer(call_start + r'(?:\s*("(?:[^"\\]|\\.)*")(?=\s*[,)]))?', source))
-        if any(call[1] is None for call in calls):
-            raise ValueError(f'{path.relative_to(site).as_posix()}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
         line = 1
         offset = 0
         for call in calls:
             line += source.count("\n", offset, call.start())
             offset = call.start()
-            yield script, json.loads(call[1]), "website/public/" + script, line
+            if call[1] is None:
+                raise ValueError(f'{script}:{line}: use t("one literal message", namedValues)')
+            try:
+                label = json.loads(call[1])
+            except json.JSONDecodeError as error:
+                raise ValueError(f"{script}:{line}: invalid translation literal: {error.msg}") from error
+            yield script, label, "website/public/" + script, line
 
 
 def read_runtime(root, page=None, *, units=None):

@@ -4026,6 +4026,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("runtime", "Save"), keys)
             self.assertIn("Save", read_runtime(root))
 
+    def test_runtime_errors_identify_script_and_call_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/player/help.mjs"
+            script.parent.mkdir(parents=True)
+            prefix = 't("First");\n\nt("Second");\n'
+            script.write_text(prefix + 't(dynamic)')
+            with self.assertRaisesRegex(ValueError, r"assets/player/help\.mjs:4: use t\("):
+                read_runtime(root)
+            script.write_text(prefix + r't("Bad \x20 escape")')
+            with self.assertRaisesRegex(ValueError, r"assets/player/help\.mjs:4: invalid translation literal:") as error:
+                read_runtime(root)
+            self.assertIsInstance(error.exception.__cause__, json.JSONDecodeError)
+
     def test_runtime_literal_can_describe_a_translation_call(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
