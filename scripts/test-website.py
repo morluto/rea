@@ -1524,6 +1524,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertIn("broken.yml", errors[0])
             self.assertTrue(any("extra.yaml" in error and "website-pages.yml" in error for error in errors))
 
+    def test_publisher_check_distinguishes_unreadable_from_empty_scans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "broken.yml"
+            path.write_text("jobs: [")
+            errors = VERIFY.check_publisher(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("Cannot check publisher in .github/workflows/broken.yml", errors[0])
+
+            path.write_text("jobs: {}")
+            self.assertEqual(VERIFY.check_publisher(root), [
+                "Pages must have one publisher, website-pages.yml; found: none",
+            ])
+
     def test_publisher_check_distinguishes_steps_from_run_text(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
