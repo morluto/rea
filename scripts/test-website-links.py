@@ -256,6 +256,27 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 "reason": "GitHub UI route; check in a browser",
             })
 
+    def test_github_feature_collection_and_org_routes_skip_repository_lookup(self):
+        for value in (
+            "https://github.com/features/actions",
+            "https://github.com/features/copilot?ref=home",
+            "https://github.com/orgs/github",
+            "https://github.com/collections/devops-tools",
+            "https://github.com/enterprise/advanced-security",
+        ):
+            with self.subTest(value=value), patch.object(
+                AUDIT, "github_api", side_effect=AssertionError("Unexpected repository lookup")
+            ) as lookup:
+                report = AUDIT.probe_url(value)
+            lookup.assert_not_called()
+            self.assertEqual(report, {
+                "status": "unknown",
+                "reason": "GitHub UI route; check in a browser",
+            })
+        with patch.object(AUDIT, "github_api", return_value={}) as lookup:
+            self.assertEqual(AUDIT.probe_url("https://github.com/morluto/rea")["status"], "ok")
+        lookup.assert_called_once_with("repos/morluto/rea")
+
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
         for value, endpoint in (
