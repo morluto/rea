@@ -360,6 +360,8 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
     <base target="_blank">
     <a href="#entry" target="_BLANK">Read elsewhere</a>
     <a href="#entry">Inherited target</a>
+    <a href="#entry" target="">Empty target</a>
+    <a href="#entry" target="docs">Named target</a>
     <a href="#entry" target="_self">Read here</a>
     <details><summary>More</summary><p id="entry">Entry</p></details>
     <script src="main.js"></script>`,
@@ -371,7 +373,12 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
     }),
   );
   await page.locator(".back-to-top[hidden]").waitFor({ state: "attached" });
-  for (const name of ["Read elsewhere", "Inherited target"]) {
+  for (const name of [
+    "Read elsewhere",
+    "Inherited target",
+    "Empty target",
+    "Named target",
+  ]) {
     const popup = page.waitForEvent("popup", { timeout: 5000 });
     await page.getByRole("link", { name }).click();
     const tab = await popup;
