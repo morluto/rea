@@ -159,9 +159,9 @@ def refresh_target(tag, attrs):
         return None
     end = len(target)
     if target[start] in ("'", '"'):
-        end = target.find(target[start], start + 1)
-        if end == -1:
-            return None
+        closing = target.find(target[start], start + 1)
+        if closing != -1:
+            end = closing
         start += 1
     if start == end:
         return None
