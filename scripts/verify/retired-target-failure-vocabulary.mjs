@@ -2,8 +2,6 @@
 // could not be read. These retired carriers and spellings must not return:
 // each one restated a kind the model owns. Worker protocols use the model's
 // kinds (`malformed`, `truncated`) on the wire, too.
-// Reason comparisons count in either operand order and with strict or loose
-// equality, including an optional chain before the property.
 const RETIRED_TARGET_FAILURE_VOCABULARY = [
   /\bAnalysisUnsupportedTargetError\b/u,
   /\bAnalysisMalformedTargetError\b/u,
@@ -11,7 +9,7 @@ const RETIRED_TARGET_FAILURE_VOCABULARY = [
   /\bFatSliceRangeIssue\b/u,
   /\bformat_failure\b/u,
   /\breason\s*(?::|===?|!==?)\s*["']format["']/u,
-  /["']format["']\s*(?:===?|!==?)\s*(?:[\w$]+\??\.)*reason\b/u,
+  /["']format["']\s*(?:===?|!==?)\s*(?:[\w$]+(?:\[[^\]\r\n]*\]|\([^()\r\n]*\))*\??\.)*reason\b/u,
   /"reason"\s*:\s*"format"/u,
   /Failure\(\s*["']format["']\s*,/u,
   /["']format["']\s*\|\s*["'](?:unsupported|malformed|truncated|unrecognized)["']/u,

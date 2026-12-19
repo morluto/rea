@@ -42,6 +42,14 @@ it.each([
     'if ("format" !== failure?.reason) {}',
   ],
   [
+    "a reversed format reason comparison through an indexed receiver",
+    'if ("format" === failures[0].reason) {}',
+  ],
+  [
+    "a reversed format reason comparison through a call",
+    'if ("format" === getFailure().reason) {}',
+  ],
+  [
     "a reversed loose format reason comparison",
     "if ('format' == failure.reason) {}",
   ],
@@ -57,6 +65,10 @@ it.each([
   [
     "a reversed comparison of another field",
     'if ("format" === failure.kind) {}',
+  ],
+  [
+    "a reversed comparison of another field through a call",
+    'if ("format" === getFailure().kind) {}',
   ],
   [
     "a comparison of another reason value",
