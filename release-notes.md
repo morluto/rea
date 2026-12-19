@@ -771,6 +771,7 @@
 * **model:** report truncated GGUF directories and tensor extents ([#21108](https://github.com/morluto/rea/issues/21108)) ([15a9632](https://github.com/morluto/rea/commit/15a9632252abcacf23cbbb8d392323404a3bdad1))
 * **model:** report truncated safetensors headers and data extents ([#21055](https://github.com/morluto/rea/issues/21055)) ([f8a9e68](https://github.com/morluto/rea/commit/f8a9e6800fa51e23892a9f3616076d3a04334510))
 * **mql-program:** report a resource section cut before its declared end as truncated ([#21358](https://github.com/morluto/rea/issues/21358)) ([6080e99](https://github.com/morluto/rea/commit/6080e99e24e612fc8dae512599f2327e1b8c8e74))
+* **n64:** report a cut ROM magic as truncated ([#21937](https://github.com/morluto/rea/issues/21937)) ([4a28461](https://github.com/morluto/rea/commit/4a284612ae9ff78a65a78f3795b437de8a7bede1))
 * **n64:** report a short ROM header as truncated ([#21103](https://github.com/morluto/rea/issues/21103)) ([0993f6e](https://github.com/morluto/rea/commit/0993f6e5fc23c9d79ee269111e144a722ca1392e))
 * **native:** attach Objective-C methods to the class object that lists them ([#18652](https://github.com/morluto/rea/issues/18652)) ([81b3948](https://github.com/morluto/rea/commit/81b39487837ceac56cba7c3873a206d12c972eb8))
 * **native:** bound native-exports pages by bytes ([#19042](https://github.com/morluto/rea/issues/19042)) ([7f69825](https://github.com/morluto/rea/commit/7f69825a10d17d84f18f6a1a4450289c82457063))
