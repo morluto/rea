@@ -252,6 +252,8 @@
 
 - Preserve shared SVG image paths when publishing localized figures. [#21582](https://github.com/morluto/rea/pull/21582). Thanks @ShuaixinHuang.
 
+- Keep shared SVG sprite links working in translated figures. [#21611](https://github.com/morluto/rea/pull/21611). Thanks @ShuaixinHuang.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Keep pull request CI health classifiable when the workflow run search exceeds GitHub’s 1,000-run limit.

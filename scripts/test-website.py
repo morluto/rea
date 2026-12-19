@@ -3010,6 +3010,36 @@ class WebsiteTranslationChecks(unittest.TestCase):
         keys = [key for key, _, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
 
+    def test_localized_use_keeps_sibling_symbols_and_rebases_shared_sprites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figures = root / "website/public/assets/figures"
+            figures.mkdir(parents=True)
+            sprite = '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="ok"><text>Start</text></symbol></svg>'
+            (figures.parent / "shared icons.svg").write_text(sprite)
+            (figures / "local.svg").write_text(sprite)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                      '<use href="../shared%20icons.svg?v=1#ok"/><use xlink:href="../shared%20icons.svg#ok"/>'
+                      '<use href="local.svg#ok"/><use href="#inside"/><g id="inside"/>'
+                      '<use href="https://example.org/icons.svg#ok"/></svg>')
+            (figures / "flow.svg").write_text(source)
+            output = root / "website/_site"
+            inventory = [{"code": code} for code in ("en", "de", "fr")]
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
+                patch.object(website_i18n, "checked_catalog", side_effect=[
+                    ({("figure:local.svg", "Start"): "Anfang"}, []), ({}, []),
+                ]),
+            ):
+                build_translations(root, output)
+            self.assertEqual((output / "assets/figures/flow.svg").read_text(), source)
+            for code in ("de", "fr"):
+                folder = output / "assets/localized" / code / "figures"
+                self.assertEqual((folder / "flow.svg").read_text(), source.replace("../shared", "../../../shared"))
+                self.assertEqual((folder / "../../../shared icons.svg").read_text(), sprite)
+                self.assertIn("Anfang" if code == "de" else "Start", (folder / "local.svg").read_text())
+
     def test_localized_svg_images_still_resolve_to_shared_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
