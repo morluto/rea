@@ -218,6 +218,8 @@
 
 - Keep browser shortcuts available when a showcase tab has focus. [#21365](https://github.com/morluto/rea/pull/21365). Thanks @2SinceJuly.
 
+- Recognize a uClinux bFLT executable cut inside its four-byte `bFLT` magic and report its header as truncated with the available and required byte counts. Thanks @Plastic-time.
+
 - Move keyboard focus to Reset after finishing a calculation in the percentage demo. [#21484](https://github.com/morluto/rea/pull/21484). Thanks @2SinceJuly.
 
 - Keep the current page’s disclosures closed when a fragment opens in a new tab through an inherited target. [#21598](https://github.com/morluto/rea/pull/21598). Thanks @2SinceJuly.
