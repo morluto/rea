@@ -761,3 +761,38 @@ it.each([
     ]);
   },
 );
+
+it("admits scheduled CI evidence before newer PRs exhaust the deadline", async () => {
+  const start = Date.now();
+  const run = (id: number, event: string) => ({
+    id,
+    event,
+    status: "completed",
+    run_attempt: 1,
+    created_at: new Date(start - id * 1000).toISOString(),
+  });
+  const fixture = await createFixture([
+    { workflow_runs: [1, 2, 3, 4, 5].map((id) => run(id, "pull_request")) },
+    { workflow_runs: [] },
+    ["schedule", { workflow_runs: [run(6, "schedule")] }],
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  let clock = start;
+  const started: string[] = [];
+  await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    now: () => clock,
+    collect: async ({ runId }: { runId: string }) => {
+      started.push(runId);
+      await Promise.resolve();
+      clock = start + 240001;
+      return { report: { jobs: [] }, rawPath: "raw", reportPath: "report" };
+    },
+  });
+  expect(started).toHaveLength(4);
+  expect(started).toContain("6");
+});
