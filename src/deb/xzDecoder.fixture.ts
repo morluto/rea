@@ -1,4 +1,7 @@
-import { compressXz, replaceXzBindingForTests } from "./xzDecoder.js";
+import {
+  compressXz,
+  replaceXzBindingForTests,
+} from "../compression/xzDecoder.js";
 
 export const abortXzDecodeOnPull = (
   controller: AbortController,
