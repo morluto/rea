@@ -20,6 +20,8 @@
 
 - Report truncated NRO segments and assets with the required and available byte counts.
 
+- Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
