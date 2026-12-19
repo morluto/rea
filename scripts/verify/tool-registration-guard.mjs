@@ -1,5 +1,6 @@
 import {
-  callOpenAfterTypeArguments,
+  afterTypeArguments,
+  opensCallArguments,
   isMemberAccess,
   tokenize,
 } from "./source-tokens.mjs";
@@ -25,15 +26,10 @@ export const TOOL_REGISTRATION_OWNERS = new Map([
   ],
 ]);
 
-const endsExpression = (token) =>
-  (token?.kind === "id" && token.keyword !== true) ||
-  token?.kind === "number" ||
-  token?.kind === "string" ||
-  token?.kind === "regex" ||
-  token?.kind === "substitution-end" ||
-  token?.nonNullAssertion === true ||
-  (token?.kind === "punct" && /^(?:[)\]}]|\+\+|--)$/u.test(token.text));
-
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} close
+ */
 const matchingOpenParen = (tokens, close) => {
   let depth = 0;
   for (let at = close; at >= 0; at -= 1) {
@@ -48,15 +44,20 @@ const matchingOpenParen = (tokens, close) => {
   return undefined;
 };
 
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} afterName
+ */
 const opensRegistrationCall = (tokens, afterName) => {
-  let at = afterName;
+  let at = afterTypeArguments(tokens, afterName);
   for (;;) {
-    if (callOpenAfterTypeArguments(tokens, at) !== undefined) return true;
     const token = tokens[at];
-    if (token?.kind !== "punct" || token.text !== ")") return false;
+    if (token?.kind !== "punct") return false;
+    if (token.text === "(") return true;
+    if (token.text !== ")") return false;
     const open = matchingOpenParen(tokens, at);
-    if (open === undefined || endsExpression(tokens[open - 1])) return false;
-    at += 1;
+    if (open === undefined || opensCallArguments(tokens, open)) return false;
+    at = afterTypeArguments(tokens, at + 1);
   }
 };
 

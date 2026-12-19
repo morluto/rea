@@ -39,6 +39,18 @@ it.each([
     "a parenthesized typed registration",
     "(server.registerTool)<Out, In>(name, options, run);",
   ],
+  [
+    "a type argument list inside a grouped callee",
+    "(server.registerTool<Out, In>)(name, options, run);",
+  ],
+  [
+    "a grouped callee after a control statement's condition",
+    "if (ready) (server.registerTool)(name, options, run);",
+  ],
+  [
+    "a grouped callee after a control statement's block",
+    "if (ready) {} (server.registerTool)(name, options, run);",
+  ],
 ])("counts %s", (_name, content) => {
   expect(toolRegistrationCount(content)).toBe(1);
 });
@@ -50,6 +62,14 @@ it.each([
   [
     "a call result that receives a registration method reference",
     "f(server.registerTool)(value);",
+  ],
+  [
+    "a generic call result that receives a registration method reference",
+    "f<T>(server.registerTool)(value);",
+  ],
+  [
+    "an optional call result that receives a registration method reference",
+    "f?.(server.registerTool)(value);",
   ],
   ["a parenthesized reference", "(server.registerTool);"],
 ])("ignores %s", (_name, content) => {
