@@ -92,6 +92,12 @@ explicit dependency. Record the tool and JDK versions, options, dependency
 digests, diagnostics and output digest alongside the class digest. Keep each
 attempt in a separate directory.
 
+Check that each requested JAR exists and matches the intended library.
+Vineflower 1.12.0 can warn about a missing JAR, ignore it and still exit
+successfully. Report the missing dependency with the partial result. Confirm
+the intended file before retrying. An unrelated JAR can give the same output
+without a warning.
+
 ## Check what was recovered
 
 Treat generated source as an inference. Check the files the tool actually
@@ -99,6 +105,14 @@ wrote, including their extensions. Read diagnostics and comments even when
 the command succeeds. Match each requested overload to the original class
 and descriptor. A source line or reconstructed name alone cannot establish
 a bytecode location.
+
+### An inferred override
+
+In a Java 8 example, `sample/Document` declares `read(String)` and `read(int)`.
+Only the first method implements a declaration from `sample/Library`. Supplying
+the interface JAR adds `@Override` to that method in the reconstructed view.
+The original source had no such annotation. The two descriptors and code
+arrays in `Document.class` stay the same across both views.
 
 ### A Java 8 bridge method
 
