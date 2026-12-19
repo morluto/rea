@@ -15472,7 +15472,7 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:234
+#: website/public/assets/main.js:235
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
