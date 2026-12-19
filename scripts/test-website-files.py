@@ -43,10 +43,11 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(
-                '<input aria-invalid="true" aria-errormessage="missing-error">'
-                '<a aria-details="missing-details">Details</a>'
+                '<input aria-invalid="true" aria-errormessage="error&#9;missing-error">'
+                '<button aria-details="missing-details&#10;details">Details</button>'
                 '<span id="error">Required</span><span id="details">More</span>'
-                '<nav aria-flowto="missing-next details"></nav>'
+                '<span id="route&nbsp;hint">Route hint</span>'
+                '<nav aria-flowto="missing-next details&#13;route&nbsp;hint"></nav>'
                 '<template><a aria-details="inert-details">Inert</a></template>',
                 encoding="utf-8",
             )

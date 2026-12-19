@@ -84,6 +84,8 @@
 
 - Report missing form label and datalist target IDs during website verification. [#21586](https://github.com/morluto/rea/pull/21586). Thanks @ShuaixinHuang.
 
+- Report missing details, error message, and reading-order targets in website accessibility checks. [#21682](https://github.com/morluto/rea/pull/21682). Thanks @XiaoBinGan.
+
 - Place translation fallback notices in the visible main region and report pages where no such region exists. [#21546](https://github.com/morluto/rea/pull/21546). Thanks @ShuaixinHuang.
 
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.

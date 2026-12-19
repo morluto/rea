@@ -299,11 +299,11 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
-        for attribute in ("aria-activedescendant", "aria-details", "aria-errormessage"):
-            if active := attributes.get(attribute):
-                self.aria_targets.append((attribute, active))
+        if active := attributes.get("aria-activedescendant"):
+            self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
-            "aria-labelledby", "aria-describedby", "aria-controls", "aria-owns", "aria-flowto",
+            "aria-labelledby", "aria-describedby", "aria-controls", "aria-owns",
+            "aria-details", "aria-errormessage", "aria-flowto",
         ):
             if value := attributes.get(attribute):
                 for target in re.findall(r"[^ \t\n\r\f]+", value):
