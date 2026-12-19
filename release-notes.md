@@ -857,6 +857,7 @@
 * **sqlite:** preserve large cells when inspecting UTF-16 databases ([#19103](https://github.com/morluto/rea/issues/19103)) ([12d687b](https://github.com/morluto/rea/commit/12d687b943c680bec1caeaac5e17c27569899200))
 * **sqlite:** report a header cut before 100 bytes as truncated ([#21174](https://github.com/morluto/rea/issues/21174)) ([cd7622e](https://github.com/morluto/rea/commit/cd7622ee253be6d93aa33d81170f4c72543f3c7e))
 * **swf:** report a CWS body cut before its zlib stream ends as truncated ([#20870](https://github.com/morluto/rea/issues/20870)) ([d9e5698](https://github.com/morluto/rea/commit/d9e56987acc3b12d18bffd0a638a9f9feefb1b2f))
+* **swf:** report a signature cut before its last byte as truncated ([#21580](https://github.com/morluto/rea/issues/21580)) ([ce0ba6d](https://github.com/morluto/rea/commit/ce0ba6d40201903430f40cadc261505c8815fda3))
 * **swift:** guide incomplete procedure inventories to available metadata ([#19734](https://github.com/morluto/rea/issues/19734)) ([ef56394](https://github.com/morluto/rea/commit/ef563942e5177631fba895a2801de1491e6edb77))
 * **systemd-journal:** fix tail-object boundary check and uint64 overflow guard ([#20231](https://github.com/morluto/rea/issues/20231)) ([42cc28f](https://github.com/morluto/rea/commit/42cc28f59e248879a0beae5622cde7e38ed89fe8))
 * **systemd-journal:** report a short journal header with its byte extent ([#21152](https://github.com/morluto/rea/issues/21152)) ([a8a5485](https://github.com/morluto/rea/commit/a8a5485400b687444478b5ad367fc7c01dcd8aa0))
