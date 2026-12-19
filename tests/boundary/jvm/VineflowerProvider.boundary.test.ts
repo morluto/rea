@@ -19,6 +19,8 @@ import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   ArtifactReaderFailure,
+  artifactReaderLimitFailure,
+  ZipArtifactReader,
   SafeOutputTree,
 } from "../../../src/resources/index.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -448,6 +450,77 @@ it.each([
     }
   },
 );
+
+it.each(["target", "dependency"])(
+  "preserves the selected %s path and ZIP extent on a truncated archive",
+  async (selection) => {
+    const f = await fixture();
+    const path = join(f.root, "truncated.jar");
+    await writeFile(path, Buffer.from("504b0304", "hex"));
+    const selected = request(selection === "target" ? path : f.path, f.output);
+    try {
+      const result = await f.provider.execute({
+        ...selected,
+        input: {
+          ...selected.input,
+          classpath: selection === "dependency" ? [path] : [],
+        },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisTargetFailureError",
+          path,
+          failure: {
+            kind: "truncated",
+            format: "zip",
+            field: "header",
+            offset: 0,
+            extent: { availableBytes: 4, requiredBytes: 30 },
+          },
+        },
+      });
+      await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await f.provider.close();
+    }
+  },
+);
+
+it("retains the ZIP reader allowance and the required count", async () => {
+  const f = await fixture();
+  const path = join(f.root, "selected.jar");
+  await writeOrderedZip(path, ["Probe.class", "Other.class"]);
+  const limit = artifactReaderLimitFailure(
+    "artifact_limits.zip.member_count",
+    1,
+    "count",
+    2,
+  );
+  const entries = vi
+    .spyOn(ZipArtifactReader.prototype, "entries")
+    .mockImplementationOnce(() => {
+      throw limit;
+    });
+  try {
+    expect(await f.provider.execute(request(path, f.output))).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ArtifactOperationError",
+        reason: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.zip.member_count",
+          effective_value: 1,
+          required_value: 2,
+        },
+      },
+    });
+    await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    entries.mockRestore();
+    await f.provider.close();
+  }
+});
 
 it("routes DEX-only archives to Android and limits mixed-archive claims to JVM classes", async () => {
   const f = await fixture(

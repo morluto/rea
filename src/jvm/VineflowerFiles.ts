@@ -19,6 +19,7 @@ import {
   projectSelectedArtifactFileFailure,
   type RequestField,
   SafeOutputTree,
+  translateArtifactFailure,
   ZipArtifactReader,
 } from "../resources/index.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -227,6 +228,7 @@ const validateArchive = async (
         );
       return hasDexEntries;
     },
+    originalPath,
   );
 };
 
@@ -469,6 +471,7 @@ const useResource = async <T>(
   scope: ArtifactResourceScope,
   owner: ArtifactResourceOwner,
   consume: () => Promise<T>,
+  selectedPath = owner.resource,
 ): Promise<T> => {
   let outcome: { ok: true; value: T } | { ok: false; cause: unknown };
   try {
@@ -478,10 +481,23 @@ const useResource = async <T>(
   }
   const released = await scope.release(owner);
   if (released.kind === "failed")
-    throw ArtifactReaderFailure.withCleanup(
-      outcome.ok ? released.cause : outcome.cause,
-      ArtifactReaderFailure.cleanupObservation(released.cause, owner.resource),
-    );
-  if (!outcome.ok) throw outcome.cause;
-  return outcome.value;
+    outcome = {
+      ok: false,
+      cause: ArtifactReaderFailure.withCleanup(
+        outcome.ok ? released.cause : outcome.cause,
+        ArtifactReaderFailure.cleanupObservation(
+          released.cause,
+          owner.resource,
+        ),
+      ),
+    };
+  if (outcome.ok) return outcome.value;
+  const { cause } = outcome;
+  if (
+    owner.kind === "reader" &&
+    cause instanceof ArtifactReaderFailure &&
+    cause.reason !== "cancelled"
+  )
+    throw translateArtifactFailure(OPERATION, selectedPath, cause);
+  throw cause;
 };
