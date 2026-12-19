@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -131,17 +132,9 @@ function assertEqual(actual, expected, label) {
 
 async function hashPackageFile(path, algorithm, encoding) {
   const hash = createHash(algorithm);
-  const buffer = Buffer.alloc(512 * 1024);
-  const file = await open(path, "r");
-  try {
-    for (;;) {
-      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
-      if (bytesRead === 0) return hash.digest(encoding);
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  } finally {
-    await file.close();
-  }
+  const input = createReadStream(path, { highWaterMark: 512 * 1024 });
+  for await (const chunk of input) hash.update(chunk);
+  return hash.digest(encoding);
 }
 
 export async function sha256File(path) {

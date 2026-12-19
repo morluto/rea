@@ -404,7 +404,7 @@
 
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
-- Reduce peak memory and CPU time when checking a release archive against its manifest and npm integrity value.
+- Read release archives in larger chunks to reduce CPU time when checking the manifest and npm integrity value.
 
 - Reuse authored page text and prose spans when preparing every website language edition.
 
