@@ -74,6 +74,8 @@
 
 - Translate website pages that omit closing head or body tags. [#21465](https://github.com/morluto/rea/pull/21465). Thanks @XiaoBinGan.
 
+- Discover indexable website pages once for both the sitemap and Markdown downloads.
+
 - Resolve each runtime script path once per page when collecting website translation messages. [#21559](https://github.com/morluto/rea/pull/21559). Thanks @ShuaixinHuang.
 
 - Translate definition lists with omitted item end tags, including grouped descriptions. [#21403](https://github.com/morluto/rea/pull/21403). Thanks @XiaoBinGan.

@@ -28,12 +28,14 @@ EXAMPLE_FILES = (
 )
 
 
-def prepare_sitemap(site):
+def prepare_sitemap(site, paths=None):
     """Discover HTML routes automatically, excluding pages marked noindex."""
     namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", namespace)
     sitemap = ET.Element(f"{{{namespace}}}urlset")
-    for path, _, _ in indexable_pages(site):
+    if paths is None:
+        paths = (path for path, _, _ in indexable_pages(site))
+    for path in paths:
         entry = ET.SubElement(sitemap, f"{{{namespace}}}url")
         ET.SubElement(
             entry, f"{{{namespace}}}loc"
@@ -284,10 +286,10 @@ def prepare_assets(site):
     prepare_search_images(site)
     prepare_redirects(site)
     prepare_images(site)
-    prepare_sitemap(site)
     prepare_notes_example(site)
     prepare_discovery(Path(__file__).resolve().parent.parent, site)
-    prepare_markdown(site)
+    indexable_paths = prepare_markdown(site)
+    prepare_sitemap(site, indexable_paths)
 
 
 if __name__ == "__main__":
