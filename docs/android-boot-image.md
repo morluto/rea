@@ -96,11 +96,17 @@ return `unsupported_target`. Truncated and malformed refusals carry
 `details.failure_kind` (`truncated` or `malformed`), `details.format`
 (`android-boot-image`) and, when the parser names them, `details.offset` and
 `details.field`. Truncated refusals also report `details.available_bytes` and
-`details.required_bytes`: a short header is reported at offset 0 with
-`field: "header"` against the header structure size (1632, 1648 or 1660 bytes
+`details.required_bytes`.
+
+A short header is reported at offset 0 with `field: "header"`. If the entire
+file is `ANDROID` or `VNDRBOO`, the reader recognizes the image family but
+needs 8 bytes to finish reading the magic. The reported 7 available and 8
+required bytes describe that check alone. Once the version is known, the
+reader checks the header structure size (1632, 1648 or 1660 bytes
 for boot versions 0 through 2, 1580 or 1584 for versions 3 and 4, and 2112 or
-2128 for vendor_boot versions 3 and 4), while components ending past the file
-are reported at the first byte after the header page with
+2128 for vendor_boot versions 3 and 4).
+
+Components ending past the file are reported at the first byte after the header page with
 `field: "components"` and the bytes from there to the file end and to the last
 declared component. The page
 padding after the last component carries no data and may be absent. These refusals
