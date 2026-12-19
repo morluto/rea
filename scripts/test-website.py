@@ -393,6 +393,25 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 {"source": "website/public/index.html", "url": target},
             ])
 
+    def test_mixed_case_assets_reach_both_link_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "theme.CsS").write_text(
+                'a { background: url(missing.png), url(https://example.org/bg.png) }'
+            )
+            (site / "icon.SVG").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><image href="absent.png"/>'
+                '<image href="https://example.org/icon.png"/></svg>'
+            )
+            self.assertCountEqual(AUDIT.external_links(root).links, [
+                "https://example.org/bg.png", "https://example.org/icon.png",
+            ])
+            errors = VERIFY.check_site(site)[3]
+            self.assertIn("theme.CsS: missing local target: missing.png", errors)
+            self.assertIn("icon.SVG: missing local target: absent.png", errors)
+
     def test_markdown_destinations_reach_both_link_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1416,6 +1435,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             snapshot = WEBSITE.collect_contributors()
         self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
 
+    def test_contributor_avatar_matches_user_id_without_rejecting_app_images(self):
+        snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
+        person = snapshot["contributors"][0]
+        base = "https://avatars.githubusercontent.com"
+        other_id = person["id"] + 1
+        for path in (f"/u/{other_id}", f"/u/./{other_id}", f"/u/%2e/{other_id}", rf"/u\{other_id}"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "avatar"):
+                wrong = {**person, "avatar_url": f"{base}{path}?v=4"}
+                WEBSITE.checked_contributors({**snapshot, "contributors": [wrong]})
+        for path in (f"/u/{person['id']}?v=4", "/in/15368?v=4"):
+            record = {**person, "avatar_url": base + path}
+            WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
     def test_contributor_profile_matches_login_and_keeps_app_urls(self):
         snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         WEBSITE.checked_contributors(snapshot)
@@ -1910,6 +1942,40 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "zh-CN/guide-search.json").unlink()
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
+
+    def test_inline_svg_style_urls_are_checked_outside_templates(self):
+        from website_references import html_references
+
+        source = ('<svg><style>.icon { fill: url(missing.svg#paint) }</style>'
+                  '<style><![CDATA[.icon { fill: url(cdata.svg) }]]></style>'
+                  '<style>.icon { fill: <![CDATA[url(split.svg)]]> }</style></svg>'
+                  '<template><svg><style><![CDATA[.icon { fill: url(inert.svg) }]]></style></svg></template>')
+        references = ["missing.svg#paint", "cdata.svg", "split.svg"]
+        self.assertEqual(html_references(source, include_css=True), references)
+        self.assertEqual(html_references(source), [])
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(source)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(
+                [error for error in errors if "missing local target" in error],
+                [f"index.html: missing local target: {reference}" for reference in references],
+            )
+
+    def test_html_breakout_ends_an_unclosed_svg_stylesheet(self):
+        source = ('<svg><style>.icon { fill: url(css-missing.svg) }'
+                  '<p>https://rea.tools/page-missing.html</p>')
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(source)
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "missing local target" in error],
+            [
+                "index.html: missing local target: https://rea.tools/page-missing.html",
+                "index.html: missing local target: css-missing.svg",
+            ],
+        )
 
     def test_blank_video_posters_are_not_current_page_references(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -63,18 +63,20 @@ export const hasZipSignature = (bytes: Uint8Array): boolean =>
     signature.every((byte, index) => bytes[index] === byte),
   );
 
-export const zipSignatureShortfall = (
-  prefix: Uint8Array,
-  fileSize: number,
-): { availableBytes: number; requiredBytes: number } | undefined =>
-  prefix.length === fileSize &&
-  fileSize > 0 &&
-  fileSize < ZIP_SIGNATURE_BYTES &&
-  ZIP_SIGNATURES.some((signature) =>
-    signature.slice(0, fileSize).every((byte, index) => prefix[index] === byte),
+export const zipSignatureShortfall = (prefix: Uint8Array, fileSize: number) => {
+  if (
+    prefix.length !== fileSize ||
+    prefix.length === 0 ||
+    prefix.length >= ZIP_SIGNATURE_BYTES ||
+    !ZIP_SIGNATURES.some((signature) =>
+      signature
+        .slice(0, prefix.length)
+        .every((byte, index) => byte === prefix[index]),
+    )
   )
-    ? { availableBytes: fileSize, requiredBytes: ZIP_SIGNATURE_BYTES }
-    : undefined;
+    return undefined;
+  return { availableBytes: prefix.length, requiredBytes: ZIP_SIGNATURE_BYTES };
+};
 
 const ZIP_DATA_DESCRIPTOR_BYTES = 16;
 

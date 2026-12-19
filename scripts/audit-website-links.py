@@ -282,10 +282,10 @@ def external_links(root):
     for path, text in text_sources(sorted(public.rglob("*.html"))):
         for value in html_references(text, include_css=True):
             add(value, path)
-    for path, text in text_sources(sorted(public.rglob("*.css"))):
+    for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):
         for value in css_references(text):
             add(value, path)
-    for path in sorted(public.rglob("*.svg")):
+    for path in sorted(public.rglob("*.[sS][vV][gG]")):
         try:
             document = ET.parse(path).getroot()
         except (OSError, ET.ParseError, LookupError, ValueError) as error:

@@ -17,8 +17,15 @@ summary keeps the complete Evidence; use `parent_evidence_id` with
 An uncompressed Prefetch file starts with a little-endian version DWORD and the
 four-byte `SCCA` signature. Recognition reads that prefix only, so the file name
 does not matter. A compressed container replaces the whole header with `MAM` at
-offset 0. A complete MAM header yields the typed `unsupported` target failure
-for `windows-prefetch`. An incomplete MAM header yields `truncated`.
+offset 0. If a fourth byte is present, it must be `0x04` (8-byte header)
+or `0x84` (12-byte header including a checksum).
+
+For example, an 8-byte file starting with `MAM` and `0x84` returns
+`details.failure_kind: "truncated"` with `details.field: "mam_header"` and
+`details.required_bytes: 12`. The same length with `0x04` gives a complete
+header. Both forms of complete header return `unsupported` because REA
+does not decode compressed Prefetch files. Use an uncompressed capture
+to inspect the Prefetch fields.
 
 ## What the header reports
 

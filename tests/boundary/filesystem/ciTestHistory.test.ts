@@ -784,3 +784,30 @@ it("reuses verified run listings for later timing artifact pages", async () => {
   expect(successfulRunRequests).toHaveLength(1);
   expect(requests.indexOf(successfulRunRequests[0]!)).toBeLessThan(secondPage);
 });
+
+it("keeps a direct attempt check available when timing artifact pages overlap", async () => {
+  const first = [
+    ...Array.from({ length: 96 }, (_, i) =>
+      artifact(200 + i, { expired: true }),
+    ),
+    ...[54, 53, 52, 51].map((id) => artifact(id)),
+  ];
+  const { result, calls } = await invoke(
+    [],
+    {
+      50: run(50, { conclusion: "cancelled", run_attempt: 2 }),
+    },
+    {
+      tier: "full",
+      artifactPages: [first, [artifact(51), artifact(50)]],
+      attemptJobs: { "50/2": portableJobs(50, 2) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["50"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.match(/actions\/runs\/51\b/gu)).toHaveLength(1);
+  expect(calls).toContain("actions/runs/50/attempts/2/jobs");
+  expect(calls).not.toContain("actions/workflows");
+});

@@ -195,15 +195,15 @@ export const parsePythonWheel = async (
       "Selected artifact length disagrees with the retained bytes.",
     );
   if (!hasZipSignature(source.prefix)) {
-    const shortfall = zipSignatureShortfall(source.prefix, source.size);
-    if (shortfall !== undefined)
+    const extent = zipSignatureShortfall(source.prefix, source.size);
+    if (extent !== undefined)
       throw truncatedInput(
         PYTHON_WHEEL_FORMAT,
         "Python wheel ends inside its four-byte ZIP signature.",
         {
           offset: 0,
           field: "header",
-          extent: shortfall,
+          extent,
         },
       );
     throw unrecognizedInput(
