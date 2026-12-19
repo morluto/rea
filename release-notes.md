@@ -3006,6 +3006,7 @@
 * **javascript:** share the socket acquisition helper across four cases ([#17603](https://github.com/morluto/rea/issues/17603)) ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
 * **javascript:** verify reachable and unrelated returns when paths grow ([a6bc1e3](https://github.com/morluto/rea/commit/a6bc1e316a4b99ce5cf7b7f0c40664fb3d016918))
 * **java:** share the Maven metadata refusal across adapters ([#20617](https://github.com/morluto/rea/issues/20617)) ([50eea20](https://github.com/morluto/rea/commit/50eea205862555a05886d4c37fc1a95183433cda))
+* **jvm:** compare batched JAR lookups with the native JDK ([#20915](https://github.com/morluto/rea/issues/20915)) ([2020f2a](https://github.com/morluto/rea/commit/2020f2a0c47ce2cd5844ed2f870c567378c3a79b))
 * **jvm:** compare nested archive selection with JDK lookups on six hosts ([#20826](https://github.com/morluto/rea/issues/20826)) ([f1c92e6](https://github.com/morluto/rea/commit/f1c92e6fdc208625fbdf92df171dac17f6b66b52))
 * **jvm:** fetch pinned Vineflower from its upstream release ([#22037](https://github.com/morluto/rea/issues/22037)) ([9dcd247](https://github.com/morluto/rea/commit/9dcd24705aa65d522f0ecd3a5e2ebfb02aeda436))
 * **jvm:** recover a Java 8 class from a partially readable JAR ([#22042](https://github.com/morluto/rea/issues/22042)) ([8f3dbf9](https://github.com/morluto/rea/commit/8f3dbf99cb786175e1af99448d14771d94f5b49d))
