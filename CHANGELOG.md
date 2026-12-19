@@ -452,6 +452,8 @@
 
 - Verify local targets of legacy SVG `xlink:href` references in website HTML and Markdown. [#21221](https://github.com/morluto/rea/pull/21221). Thanks @XiaoBinGan.
 
+- Report a present but empty destination on website link elements. [#21536](https://github.com/morluto/rea/pull/21536). Thanks @XiaoBinGan.
+
 - Report missing same-document SVG use targets during website verification. [#21470](https://github.com/morluto/rea/pull/21470). Thanks @ShuaixinHuang.
 
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
