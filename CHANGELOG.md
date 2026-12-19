@@ -8,6 +8,8 @@
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
+- Report IL2CPP metadata that ends inside the version 108 header as truncated. [#21452](https://github.com/morluto/rea/pull/21452). Thanks @XiaoBinGan.
+
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
