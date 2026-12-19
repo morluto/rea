@@ -429,3 +429,65 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
     }
   }
 });
+
+await test("a failed Markdown lookup preserves the page and its validators", async () => {
+  for (const [accept, method, validator, status] of [
+    ["text/html", "GET", null, 200],
+    ["text/markdown", "HEAD", null, 200],
+    ["text/markdown", "GET", '"html"', 304],
+  ]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) => {
+      if (request.url.endsWith(".md")) throw new Error("sidecar unavailable");
+      return fetch(request);
+    };
+    const headers = new Headers({ Accept: accept });
+    if (validator) headers.set("If-None-Match", validator);
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", { method, headers }),
+      env,
+    );
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("ETag"), '"html"');
+    assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
+    assert.equal(
+      await response.text(),
+      method === "GET" && status === 200 ? "<h1>Guide</h1>" : "",
+    );
+  }
+});
+
+await test("a failed Markdown metadata probe releases the conditional response", async () => {
+  const env = assets();
+  const fetch = env.ASSETS.fetch;
+  const candidate = new Response("precondition failed", { status: 412 });
+  env.ASSETS.fetch = async (request) => {
+    if (!request.url.endsWith(".md")) return fetch(request);
+    if (request.method === "HEAD") throw new Error("metadata unavailable");
+    return candidate;
+  };
+  const response = await worker.fetch(
+    new Request("https://rea.tools/guide/", {
+      headers: { Accept: "text/markdown", "If-Match": '"html"' },
+    }),
+    env,
+  );
+  assert.equal(candidate.bodyUsed, true);
+  assert.equal(await response.text(), "<h1>Guide</h1>");
+});
+
+await test("a failed page fetch still propagates the original error", async () => {
+  const failure = new Error("page unavailable");
+  const env = {
+    ASSETS: {
+      async fetch() {
+        throw failure;
+      },
+    },
+  };
+  await assert.rejects(
+    worker.fetch(new Request("https://rea.tools/guide/"), env),
+    (error) => error === failure,
+  );
+});
