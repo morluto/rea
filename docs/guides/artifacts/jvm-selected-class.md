@@ -1,9 +1,9 @@
 # Reconstruct source for one JVM class
 
 Start with the exact `.class` file you want to understand. REA can show
-what the compiler stored, including a method's original bytes. A separate
-decompiler can suggest source code. Keep both results so you can check
-a missing or surprising method against the class.
+what the compiler stored, including a method's original bytes. Its optional
+Vineflower provider can also suggest Java source. Keep both results so you
+can check a missing or surprising method against the class.
 
 ## Identify the input
 
@@ -19,14 +19,48 @@ A JAR can contain Android DEX instead of JVM classes. For an APK with
 An Android library can also contain a `classes.jar` with ordinary JVM classes.
 Check the bytes of the member you selected.
 
+### Recover one readable class from a JAR
+
+A damaged class can stop a whole-JAR export. Keep the diagnostics and the
+archive digest. If the archive inventory is complete and the class you want
+is readable, extract just that class. In this example, Java 8 selects the
+base entry for `sample/Example`. Run the examples from `/work`. Choose a new
+output directory with an existing parent outside the source directory.
+
+```sh
+rea extract-artifact /work/archives/classes.jar \
+  --jar-class '{"internal_name":"sample/Example","java_release":8}' \
+  --output-root /work/input --json
+```
+
+With MCP, call `open_binary` with the archive path. Then call
+`extract_artifact` with the same selector as `jar_class` and a new
+`output_root`. For a JAR inside a WAR or EAR, extract that JAR by occurrence
+first and open it separately.
+
+Use `normalized_result.artifacts[0].relative_path` under the output root.
+In this example the path is `/work/input/sample/Example.class`. Record its
+`sha256` and the selected occurrence ID. Check the internal name when
+inspecting the class. A readable archive path alone cannot establish which
+class the bytes declare. Report the damaged entry separately.
+
+Before exporting, run `rea inspect-artifact ./input/sample/Example.class --json`
+or use `inspect_artifact` on the opened class in MCP. Find the root occurrence
+in the `inventory_artifact` substep and check its `format_metadata`. For a
+class compiled with `javac --release 8`, expect `major_version` 52 and
+`minor_version` 0. These fields describe the class file. They cannot tell
+you which JDK ran the decompiler or why a method is missing. If inspection
+also fails, keep the diagnostic and the original digest. A short name or
+a failed export alone does not establish that the input is protected.
+
 ## Find the method
 
 For example, `sample/Example` has two methods called `read`. Select the
 one that takes an `int` and returns an `int` by its descriptor, `(I)I`.
 
 ```sh
-rea inspect-jvm-members ./input/Example.class --table methods --name read --json
-rea inspect-jvm-members ./input/Example.class --table methods --name read --descriptor '(I)I' --include-bytecode --json
+rea inspect-jvm-members ./input/sample/Example.class --table methods --name read --json
+rea inspect-jvm-members ./input/sample/Example.class --table methods --name read --descriptor '(I)I' --include-bytecode --json
 ```
 
 With MCP, open that same file with `open_binary`, then call
@@ -47,6 +81,19 @@ Keep the declaration index and descriptor with the result. Follow
 `coverage.next_offset` for additional matches. When `filter_coverage.unresolved`
 is nonzero, inspect the unfiltered rows before concluding that a method is
 missing.
+
+| What REA reports               | What to keep                                                                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bytecode.status` is `present` | The class-file offset, length, hex and SHA-256 of the original code array. The code digest excludes exception handlers and other attributes. |
+| `absent`                       | The declaration and flags. An abstract or native method can legitimately lack a `Code` attribute.                                            |
+| `unavailable`                  | The declaration, reported reason and any other readable rows.                                                                                |
+
+For example, in a Java 8 build of `sample/Example`, the instance method
+`public int read(int arg) { return arg + 3; }` produced `1b0660ac`. For a
+`present` result, read `bytecode.byte_length` bytes from the extracted
+class at `bytecode.byte_offset`. Compare those bytes with `bytecode.bytes_hex`
+and their digest with `bytecode.sha256`. The original parameter name may
+be missing even when the bytes match.
 
 ## Keep MCP discovery small
 
@@ -69,34 +116,94 @@ Clients with a fixed tool list can use the [`session,artifact` families](../../r
 for extraction and method inspection. Include `application` for
 `inspect_analysis_view`. A narrower scope hides other tools on that connection.
 
-## Generate a separate source view
+## Export an inferred Java view
 
-This optional example uses a local JDK 21 and
-[Vineflower 1.12.0](https://github.com/Vineflower/vineflower/releases/tag/1.12.0)
-outside REA. Ask before choosing tools or dependency files for someone else.
-REA does not install, launch or supervise this decompiler.
+[Configure a local Vineflower launcher](jvm-analysis.md#configure-the-launcher)
+before exporting. Ask before choosing tools or dependencies for someone else.
+Keep the input class and the target archive unexecuted.
 
-Use a trusted copy of the tool, an empty output directory and one selected
-class file. Only the decompiler belongs after `java -jar`. Never launch the
-target archive or load its classes. Vineflower's [`--only` option](https://vineflower.org/usage/)
-matches a prefix, so selecting `sample/Example` in an archive can also emit
-`sample/ExampleHelper`.
+For an exact selection, give REA the extracted class. An archive prefix such
+as `sample/Example` can also select `sample/ExampleHelper`. Use absolute paths,
+an existing parent directory and a new destination for each attempt.
 
 ```sh
-java -Xmx384m -XX:ActiveProcessorCount=2 -jar ./tools/vineflower-1.12.0.jar --folder --include-runtime=current --include-classpath=0 --decompile-inner=0 --remove-synthetic=0 --skip-extra-files=1 ./input/Example.class ./inferred
+rea inspect-jvm-decompiler --json
+rea decompile-jvm-artifact /work/input/sample/Example.class /work/inferred --json
 ```
 
-This uses the selected JDK's runtime. If you have a required library, add
-`--add-external=./deps/library.jar` before `./input/Example.class`. Repeat for each
-explicit dependency. Record the tool and JDK versions, options, dependency
-digests, diagnostics and output digest alongside the class digest. Keep each
-attempt in a separate directory.
+Include the `jvm` family if your MCP client limits which tools are available.
+With hot/cold discovery, add `inspect_jvm_decompiler` and
+`decompile_jvm_artifact` to the tools above. Pass the selected file and
+a fresh destination directly to `decompile_jvm_artifact`.
 
-Check that each requested JAR exists and matches the intended library.
-Vineflower 1.12.0 can warn about a missing JAR, ignore it and still exit
-successfully. Report the missing dependency with the partial result. Confirm
-the intended file before retrying. An unrelated JAR can give the same output
-without a warning.
+```json
+{
+  "path": "/work/input/sample/Example.class",
+  "output_directory": "/work/inferred"
+}
+```
+
+Compare the report's target SHA-256 with the class digest from member
+inspection. Keep the manifest, emitted source hashes and diagnostics with
+the original Evidence. Record the local JDK version alongside the launcher
+version. A complete inventory covers the emitted files. It cannot establish
+that every input method was reconstructed.
+
+### Read the full Evidence from a summary
+
+For a short CLI result, add `--detail summary` and
+`--evidence_output /work/export-evidence.json` to the export command.
+Keep the bundle outside the destination. In the CLI response, find
+`summary.normalized_result.parent_evidence_id`. Read the entry with that
+`evidence_id` in the bundle's `records`.
+
+With MCP, request `"detail": "summary"` in a session that retains Evidence.
+Use `normalized_result.parent_evidence_id` from the response in this
+`inspect_analysis_view` request while the session is open.
+
+```json
+{
+  "source": { "kind": "retained-evidence", "evidence_id": "<parent ID>" },
+  "view": { "kind": "evidence-json", "offset": 0 }
+}
+```
+
+In each page's `normalized_result`, check `coverage.exhausted`. If it is
+false, use `coverage.next_offset` for the next page. Join the `text` fields
+in order before parsing the JSON. This reads the original export without
+running the decompiler again.
+
+### Check a dependency
+
+For a second view with a known dependency, use a different destination.
+
+```sh
+rea decompile-jvm-artifact /work/input/sample/Example.class /work/with-library \
+  --classpath /work/deps/library.jar --json
+```
+
+Repeat `--classpath` for each explicit dependency. In MCP, change
+`output_directory` and add `"classpath": ["/work/deps/library.jar"]`.
+Check the recorded dependency digests. REA reports a missing file and
+stops the export. An unrelated JAR can still give the same output
+as an omitted library without a warning.
+
+### Compare a direct Vineflower invocation
+
+The examples below also use an optional comparison with
+[Vineflower 1.12.0](https://github.com/Vineflower/vineflower/releases/tag/1.12.0)
+on JDK 21 outside REA. This lets you change decompiler options that REA
+keeps fixed. Use a trusted tool JAR and an empty output directory. Only the
+decompiler belongs after `java -jar`.
+
+```sh
+java -Xmx384m -XX:ActiveProcessorCount=2 -jar ./tools/vineflower-1.12.0.jar --folder --include-runtime=current --include-classpath=0 --decompile-inner=0 --remove-synthetic=0 --skip-extra-files=1 ./input/sample/Example.class ./direct
+```
+
+For this direct invocation, add `--add-external=./deps/library.jar` before
+the input to supply the library. Record all options and read the diagnostics.
+Vineflower 1.12.0 can skip a missing library with a warning and still exit
+successfully. Keep this output separate from the REA export.
 
 ## Check what was recovered
 
@@ -105,6 +212,11 @@ wrote, including their extensions. Read diagnostics and comments even when
 the command succeeds. Match each requested overload to the original class
 and descriptor. A source line or reconstructed name alone cannot establish
 a bytecode location.
+
+If the decompiler fails or omits a method, keep the original Evidence and
+report exactly which output is missing. Leave the cause unknown unless the
+diagnostics or the class establish it. A Java 8 class version alone does
+not explain an incomplete decompilation.
 
 ### An inferred override
 
@@ -128,8 +240,8 @@ had descriptor `(Lsample/Word;)I`. The compiler also emitted a method with
 descriptor `(Ljava/lang/Object;)I` and flags `bridge` and `synthetic`.
 Its bytecode casts the argument to `Word` and calls the typed method.
 
-Vineflower 1.12.0 showed only the typed method with the options above.
-To inspect the bridge, keep `--remove-synthetic=0` and add
+In the direct comparison, Vineflower 1.12.0 showed only the typed method.
+To inspect the bridge outside REA, keep `--remove-synthetic=0` and add
 `--remove-bridge=0` before the input path. Use a fresh output directory.
 In this example, the reconstructed bridge declared a parameter named
 `param1` but used `var1` in its body. Keep the original bytes and record
@@ -139,17 +251,7 @@ the mismatch even if the decompiler reports success.
 
 `kotlin/Pair` declares `getFirst()Ljava/lang/Object;`.
 Vineflower 1.12.0 can represent that getter as a `first` property in
-`Pair.kt`. To compare a Java view, add `--kt-enable=0` before the
-input path and choose another empty output directory. Keep both views
+`Pair.kt` in the direct comparison. REA requests Java with `--kt-enable=0`.
+To reproduce that choice outside REA, add the same option before the input
+and choose another empty output directory. Keep both views
 and check the getter's original bytes before reporting a missing method.
-
-| What REA reports               | What to keep                                                                                                                                 |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bytecode.status` is `present` | The class-file offset, length, hex and SHA-256 of the original code array. The code digest excludes exception handlers and other attributes. |
-| `absent`                       | The declaration and flags. An abstract or native method can legitimately lack a `Code` attribute.                                            |
-| `unavailable`                  | The declaration, reported reason and any other readable rows.                                                                                |
-
-If the decompiler fails or omits a method, keep the original Evidence and
-report exactly which output is missing. Leave the cause unknown unless the
-diagnostics or the class establish it. A Java 8 class version alone does
-not explain an incomplete decompilation.
