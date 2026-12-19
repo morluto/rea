@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { parseArgs } from "node:util";
 import { z } from "zod";
 
 const require = createRequire(import.meta.url);
@@ -85,7 +86,18 @@ const parseChangedLintFiles = () => {
   return files;
 };
 
-const oxlintInformationFlags = new Set([
+// Oxlint owns validation. Only read the options that affect report handling.
+const oxlintOptionTypes = {
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "V" },
+  config: { type: "string", short: "c" },
+  allow: { type: "string", short: "A" },
+  deny: { type: "string", short: "D" },
+  warn: { type: "string", short: "W" },
+  format: { type: "string", short: "f" },
+  debug: { type: "string" },
+};
+const informationFlags = new Set([
   "--help",
   "-h",
   "--version",
@@ -93,18 +105,23 @@ const oxlintInformationFlags = new Set([
   "--rules",
   "--print-config",
 ]);
-const isOxlintInformationQuery = (arguments_) => {
-  for (const argument of arguments_) {
-    if (argument === "--") return false;
-    if (oxlintInformationFlags.has(argument)) return true;
-  }
-  return false;
-};
 
 try {
+  const lintWithArguments = mode === "lint" || mode === "typed-lint";
+  const separator = extraArguments.indexOf("--");
+  const options =
+    separator < 0 ? extraArguments : extraArguments.slice(0, separator);
+  const paths = separator < 0 ? [] : extraArguments.slice(separator);
+  const { values } = lintWithArguments
+    ? parseArgs({ args: options, options: oxlintOptionTypes, strict: false })
+    : { values: {} };
   const informationQuery =
-    (mode === "lint" || mode === "typed-lint") &&
-    isOxlintInformationQuery(extraArguments);
+    lintWithArguments &&
+    (options.some((argument) => informationFlags.has(argument)) ||
+      values.help !== undefined ||
+      values.version !== undefined ||
+      (typeof values.debug === "string" &&
+        values.debug.split(",").includes("files")));
   if (!informationQuery) await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
@@ -130,10 +147,6 @@ try {
       console.log(
         "Changed file list exceeds the CI output limit. Running full typed lint.",
       );
-    const hasExplicitThreads = extraArguments.some(
-      (argument) =>
-        argument === "--threads" || argument.startsWith("--threads="),
-    );
     const configuredThreads = Number(process.env.REA_OXLINT_THREADS);
     const defaultUntypedThreads = Math.min(
       process.env.GITHUB_ACTIONS === "true" ? 4 : 2,
@@ -149,12 +162,12 @@ try {
       [
         ...(typed
           ? ["--type-aware", "--threads", "1"]
-          : hasExplicitThreads
+          : values.threads !== undefined
             ? []
             : ["--threads", String(untypedThreads)]),
-        ...(changed ? [] : extraArguments),
-        "--format",
-        "json",
+        ...(changed ? [] : options),
+        ...(values.format === "json" ? [] : ["--format", "json"]),
+        ...(changed ? [] : paths),
         ...(changedFiles === null
           ? []
           : [

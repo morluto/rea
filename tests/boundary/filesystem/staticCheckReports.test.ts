@@ -141,6 +141,11 @@ it.each(["lint", "typed-lint"])(
       ["-h"],
       ["--version"],
       ["-V"],
+      ["-hV"],
+      ["--help=true"],
+      ["--config", "--help"],
+      ["--debug", "files", "src/fault.js"],
+      ["--debug=files", "src/fault.js"],
       ["--rules"],
       ["--print-config"],
       ["--print-config", "--config", "missing-config.json"],
@@ -155,7 +160,7 @@ it.each(["lint", "typed-lint"])(
         { cwd: root, encoding: "utf8", timeout: 15_000 },
       );
       expect(native.error).toBeUndefined();
-      expect(native.status).toBe(args.length === 1 ? 0 : 1);
+      expect(native.status).toBe(args.includes("missing-config.json") ? 1 : 0);
       const result = invoke(root, mode, ...args);
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(native.status);
@@ -163,18 +168,36 @@ it.each(["lint", "typed-lint"])(
       expect(result.stderr).toBe(native.stderr);
       expect(await readFile(reportPath, "utf8")).toBe(before);
     }
+  },
+);
 
-    const pathArgument = invoke(
+it.each(["lint", "typed-lint"])(
+  "retains diagnostics for %s paths after --",
+  async (mode) => {
+    const root = await fixture();
+    await writeFile(join(root, "src/fault.js"), "debugger;\n");
+    const reportPath = join(
       root,
-      mode,
-      "--format=json",
-      "--",
-      "src/fault.js",
-      "--help",
+      ".cache/static-checks",
+      mode === "lint" ? "oxlint.json" : "typed-oxlint.json",
     );
-    expect(pathArgument.error).toBeUndefined();
-    expect(pathArgument.stdout).not.toContain("Usage:");
-    expect(pathArgument.stdout).toContain("Full diagnostics:");
+
+    for (const format of [[], ["--format=json"]]) {
+      const pathArgument = invoke(root, mode, ...format, "--", "src/fault.js");
+      expect(pathArgument.error).toBeUndefined();
+      expect(pathArgument.status, pathArgument.stderr).toBe(1);
+      expect(pathArgument.stderr).toContain("eslint(no-debugger)");
+      expect(pathArgument.stdout).toContain("Full diagnostics:");
+    }
+
+    await writeFile(join(root, "src/fault.js"), "console.log('ok');\n");
+    const pathNamedHelp = invoke(root, mode, "--", "src/fault.js", "--help");
+    expect(pathNamedHelp.error).toBeUndefined();
+    expect(pathNamedHelp.status, pathNamedHelp.stderr).toBe(0);
+    expect(pathNamedHelp.stdout).toContain("Full diagnostics:");
+    expect(await readFile(reportPath, "utf8")).not.toContain(
+      "eslint(no-debugger)",
+    );
   },
 );
 
