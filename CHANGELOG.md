@@ -440,6 +440,8 @@
 
 - Require Windows CI for Windows-only tests registered inside ordinary suites and parameterized suites with a proven Windows case. [#21169](https://github.com/morluto/rea/pull/21169), [#21192](https://github.com/morluto/rea/pull/21192). Thanks @XiaoBinGan.
 
+- Keep intact JAR entries available when the manifest fails its CRC32 check and the caller explicitly selects `record-and-continue`. The damaged manifest remains unreadable.
+
 - Identify wxapkg files cut after both header marks and report the available and required header bytes. [#21042](https://github.com/morluto/rea/pull/21042). Thanks @XiaoBinGan.
 
 - Report short standalone and embedded Godot PCK headers as truncated with the available and required byte counts. [#21133](https://github.com/morluto/rea/pull/21133). Thanks @2SinceJuly.

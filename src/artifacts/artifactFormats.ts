@@ -230,6 +230,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.zip.member_count,
+        options.integrity,
       ),
   );
 

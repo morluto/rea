@@ -57,7 +57,7 @@ it.each([null, { caller: "stopped manifest read" }])(
         throw new Error("ZIP stream interrupted");
       });
       const failure: unknown = await observeZipJarManifest(
-        entry,
+        { entry, integrity: "fail" },
         { status: "complete", limitations: [] },
         caller.signal,
       ).catch((error: unknown) => error);
