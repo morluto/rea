@@ -10,10 +10,17 @@ describe("UEFI firmware volume truncation", () => {
     const { buffer } = buildFv({ files: [] });
     const truncated = buffer.subarray(0, 68);
     expect(admitUefiFlashImage(truncated)).toBe(true);
+    expect(admitUefiFlashImage(truncated, truncated.length, false)).toBe(false);
     expect(
       admitUefiFlashImage(Buffer.concat([Buffer.alloc(1), truncated])),
     ).toBe(false);
     expect(admitUefiFlashImage(buffer.subarray(0, 60))).toBe(false);
+  });
+
+  it("leaves contradictory volume geometry unrecognized", () => {
+    const { buffer } = buildFv({ files: [] });
+    buffer.writeUInt16LE(8192, 48);
+    expect(admitUefiFlashImage(buffer.subarray(0, 68))).toBe(false);
   });
 
   it("reports the truncated first volume through artifact inventory", async () => {
