@@ -55,8 +55,12 @@ class ReadingMarkdown(MarkdownConverter):
         if parent_tags.isdisjoint(("h1", "h2", "h3", "h4", "h5", "h6")):
             text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
-            text = re.sub(r"^([ \t]*)(?=([-_])(?:[ \t]*\2){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
         return text.replace("<", "&lt;")
+
+    def convert_p(self, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = re.sub(r"^([ \t]*)(?=([-_])(?:[ \t]*\2){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
+        return super().convert_p(el, text, parent_tags)
 
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
