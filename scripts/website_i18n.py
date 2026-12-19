@@ -287,12 +287,9 @@ class Document(HTMLParser):
 
     def _start_tag(self, tag, attrs, *, self_closing):
         start = self.position()
+        if tag not in HeadTitleParser.HEAD_CONTENT and (head := self._open_head()):
+            self._close_implicit(head, start)
         namespace = self.elements.namespace_for(tag, attrs)
-        if (
-            namespace == "html" and self.stack[-1].namespace == "html"
-            and self.stack[-1].tag == "head" and tag not in HeadTitleParser.HEAD_CONTENT
-        ):
-            self._close_implicit(self.stack[-1], start)
         if namespace == "html" and tag == "li":
             self._close_implied_list_item(start)
         if namespace == "html" and tag in ("dt", "dd"):
@@ -358,11 +355,8 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
-        if (
-            tag in ("body", "html") and len(self.stack) > 1
-            and self.stack[-1].namespace == "html" and self.stack[-1].tag == "head"
-        ):
-            self._close_implicit(self.stack[-1], self.position())
+        if tag in ("body", "html") and (head := self._open_head()):
+            self._close_implicit(head, self.position())
         if tag == "html":
             while (
                 len(self.stack) > 1 and self.stack[-1].namespace == "html"
@@ -406,8 +400,25 @@ class Document(HTMLParser):
         node.parent.children.append(node)
         self.nodes.append(node)
 
+    def _open_head(self):
+        node = self.stack[-1]
+        return node if node.tag == "head" and node.namespace == "html" else None
+
+    def _record_text(self, start, end):
+        if head := self._open_head():
+            raw = self.source[start:end]
+            content = raw.lstrip(" \t\r\n\f")
+            if unescape(content).strip(" \t\r\n\f"):
+                body_start = end - len(content)
+                if start < body_start:
+                    head.children.append((start, body_start))
+                self._close_implicit(head, body_start)
+                start = body_start
+        self.dom_stack[-1].children.append((start, end))
+
     def handle_data(self, data):
-        self.dom_stack[-1].children.append((self.position(), self.position() + len(data)))
+        start = self.position()
+        self._record_text(start, start + len(data))
 
     def handle_entityref(self, name):
         self.record_reference(len(name) + 1)
@@ -420,7 +431,7 @@ class Document(HTMLParser):
         end = start + length
         if self.source.startswith(";", end):
             end += 1
-        self.dom_stack[-1].children.append((start, end))
+        self._record_text(start, end)
 
 
 def translation_disabled(node):

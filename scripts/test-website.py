@@ -2979,7 +2979,31 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     website_i18n.render_prose(source, "guide", messages), expected,
                 )
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
-            Document("<main><p><em>One<div>Two</div></main>")
+            Document("<html><head><title>Guide</title><body><em>One")
+
+    def test_omitted_head_closes_when_body_content_starts(self):
+        prefix = "<html><head><title>Guide</title> \n"
+        messages = {
+            ("page:guide", "Guide"): "Guide",
+            ("page:guide", "Read this"): "Lire ceci",
+            ("page:guide", "Next"): "Ensuite",
+        }
+        for first, translated, boundary, units in (
+            ("Read this", "Lire ceci", "Read this", ["Read this", "Next", "Guide"]),
+            ("&nbsp;Read this", "&nbsp;Lire ceci", "&nbsp;", ["Read this", "Next", "Guide"]),
+            ("<svg><title>Art</title></svg>", "<svg><title>Art</title></svg>", "<svg>", ["Next", "Guide"]),
+            ("<math><mi>x</mi></math>", "<math><mi>x</mi></math>", "<math>", ["Next", "Guide"]),
+        ):
+            with self.subTest(first=first):
+                source = prefix + first + "<p>Next</p></html>"
+                document = Document(source)
+                head = next(node for node in document.nodes if node.tag == "head")
+                self.assertEqual(head.end_start, len(prefix) + first.index(boundary))
+                self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], units)
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    prefix + translated + "<p>Ensuite</p></html>",
+                )
 
     def test_omitted_list_item_end_tags_keep_each_item_translatable(self):
         source = (
