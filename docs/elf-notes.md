@@ -107,10 +107,11 @@ and each GNU version's trailing NUL run is scanned once; neither walk may
 exceed that byte ceiling. Malformed ELF headers, truncated header
 tables, declared note tables that extend past the file, and truncated
 note entries are malformed-target refusals without partial success. A file
-shorter than the four-byte magic, or an ELF file that ends before its 16-byte
-identification or its 52-byte (ELF32) or 64-byte (ELF64) header, is
-`truncated` at `offset: 0` with `field` `identification` or `header` and the
-available and required byte counts. ELF extended program counts
+shorter than the four-byte magic that matches it as far as it goes, or an ELF
+file that ends before its 16-byte identification or its 52-byte (ELF32) or
+64-byte (ELF64) header, is `truncated` at `offset: 0` with `field`
+`identification` or `header` and the available and required byte counts. A
+shorter file that differs from the magic is `unrecognized`. ELF extended program counts
 (`PN_XNUM`), section counts (`e_shnum` equal to zero with a nonzero section-table
 offset), and section-name indices (`SHN_XINDEX`) are resolved from inactive
 section zero. Their complete declared tables must fit inside the selected image;

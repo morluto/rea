@@ -33,8 +33,16 @@ export interface ElfFixedHeader extends Omit<ElfHeaderFacts, "version"> {
 export const elfFixedHeaderWidth = (bits: 32 | 64): 52 | 64 =>
   bits === 32 ? 52 : 64;
 
+const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46] as const;
+
 const elfMagicMismatch = (bytes: Buffer): string | undefined =>
-  bytes.length >= 4 && !hasElfMagic(bytes) ? "not an ELF image" : undefined;
+  (
+    bytes.length >= ELF_MAGIC.length
+      ? !hasElfMagic(bytes)
+      : bytes.some((byte, index) => byte !== ELF_MAGIC[index])
+  )
+    ? "not an ELF image"
+    : undefined;
 
 export const requireElfMagic = (bytes: Buffer): void => {
   const mismatch = elfMagicMismatch(bytes);
