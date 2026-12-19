@@ -1313,6 +1313,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             snapshot = WEBSITE.collect_contributors()
         self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
 
+    def test_contributor_profile_matches_login_and_keeps_app_urls(self):
+        snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
+        WEBSITE.checked_contributors(snapshot)
+        person = {**snapshot["contributors"][0], "type": "User", "login": "Reader"}
+        for link in ("https://github.com/other", "https://github.com/reader/project"):
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, "profile"):
+                WEBSITE.checked_contributors({**snapshot, "contributors": [{**person, "html_url": link}]})
+        for login, link in (("Reader", "reader"), ("demo[bot]", "demo%5Bbot%5D")):
+            record = {**person, "login": login, "html_url": "https://github.com/" + link}
+            WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
     def test_contributor_snapshot_rejects_malformed_identity_and_unsafe_links(self):
         original = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         for field, value in (("commits", 0), ("id", True), ("id", 0), ("login", ""), ("type", "unknown"),
