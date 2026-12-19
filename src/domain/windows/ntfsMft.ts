@@ -958,14 +958,15 @@ class StreamingMftDecoder implements MftDecoder {
   ): Promise<Result<MftInventory, RegionDecodeFailure>> {
     if (this.#written !== this.#fileBytes)
       return err(failure("stream ended before the admitted file length"));
-    if (this.#fileBytes < NTFS_MFT_MIN_RECORD_BYTES)
+    if (this.#fileBytes < NTFS_MFT_MIN_RECORD_BYTES) {
+      const header = this.#headerPrefix.subarray(0, this.#headerFill);
       return err(
-        hasMftFileRecordSignature(
-          this.#headerPrefix.subarray(0, this.#headerFill),
-        )
+        hasMftFileRecordSignature(header) ||
+          endsInsideMftFileRecordMagic(header, this.#fileBytes)
           ? shortHeader(this.#fileBytes)
           : missingRecordSignature(),
       );
+    }
     if (this.#earlyFailure !== undefined) return err(this.#earlyFailure);
 
     const inventory = this.#inventory!;
