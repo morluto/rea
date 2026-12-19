@@ -57,8 +57,8 @@
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
-- Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
 
+- Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
 
 ### Features
 
