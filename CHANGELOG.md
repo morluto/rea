@@ -146,6 +146,8 @@
 
 - Reuse authored page text and prose spans when preparing every website language edition.
 
+- Reduce repeated HTML tree scans when generating the website’s Markdown pages.
+
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
 
 - Confirm macOS test gates before starting Apple jobs when a pull request falls back to the full portable suite.
