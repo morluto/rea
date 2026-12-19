@@ -145,6 +145,51 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
   });
 });
 
+await test("showcase rotation pauses while the page is hidden", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  await setMotion(page, "no-preference");
+  assert.deepEqual(await progressAnimations(page), ["running"]);
+  await page.evaluate(() => {
+    window.setHidden = (hidden) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  });
+  const progress = page.locator(".showcase-progress");
+  await page.evaluate(() => window.setHidden(true));
+  assert.deepEqual(
+    await progressAnimations(page),
+    ["paused"],
+    "hiding the page pauses the rotation",
+  );
+  await page.waitForTimeout(100);
+  const pausedAt = await progress.evaluate(
+    (element) => element.getAnimations()[0].currentTime,
+  );
+  await page.waitForTimeout(200);
+  assert.equal(
+    await progress.evaluate(
+      (element) => element.getAnimations()[0].currentTime,
+    ),
+    pausedAt,
+    "the rotation does not advance while the page is hidden",
+  );
+  await page.evaluate(() => window.setHidden(false));
+  assert.deepEqual(
+    await progressAnimations(page),
+    ["running"],
+    "showing the page resumes the rotation",
+  );
+});
+
 await test("hero video follows reduced motion changes after loading", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
