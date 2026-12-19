@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { localPathStringSchema } from "../localPath.js";
+import { rejectUnpairedSurrogates } from "../stringPatterns.js";
 import { digestSchema } from "../digests.js";
 
 export const jvmInputSchemas = {
@@ -17,11 +18,18 @@ export const jvmInputSchemas = {
       .describe(
         "Explicit regular JAR or class files used only to resolve dependencies",
       ),
-    class_prefix: localPathStringSchema
-      .min(1)
-      .regex(
-        /^[^.\x2f\\\s][^.\\\s]*$/u,
-        "Use a JVM slash-name prefix, for example org/example/Widget",
+    class_prefix: rejectUnpairedSurrogates(
+      z
+        .string()
+        .min(1)
+        .regex(
+          /^[^.\x00\x2f\\\s][^.\x00\\\s]*$/u,
+          "Use a JVM slash-name prefix, for example org/example/Widget",
+        ),
+      "JVM class prefixes must be well-formed Unicode.",
+    )
+      .describe(
+        "JVM slash-name prefix such as org/example/Widget. Omit the leading slash. Dots, backslashes, NUL and whitespace are invalid.",
       )
       .optional(),
   }),

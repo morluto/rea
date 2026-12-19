@@ -156,6 +156,22 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
     classpath: ["/targets/dependency.jar"],
     class_prefix: "org/example/",
   };
+  for (const class_prefix of [
+    "/example",
+    "org.example",
+    "org\\example",
+    "example ",
+    "org/\u00a0Name",
+    "org/\0Name",
+    "org/\ud800",
+  ]) {
+    const rejected = await client.callTool({
+      name: names[1],
+      arguments: { ...input, class_prefix },
+    });
+    expect(rejected.isError).toBe(true);
+  }
+  expect(requests).toHaveLength(0);
   for (const name of names) {
     const response = await client.callTool({
       name,
