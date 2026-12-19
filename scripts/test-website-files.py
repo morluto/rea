@@ -338,6 +338,44 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         self.assertTrue(any("index.html is missing" in error for error in errors))
 
 
+class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
+    def test_svg_asset_href_and_xlink_targets_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "assets").mkdir()
+            (site / "assets/present.png").touch()
+            (site / "assets/diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<image href="present.png"/>'
+                '<image href="missing.png"/>'
+                '<use href="#local"/>'
+                '<use xlink:href="missing-symbol.svg#icon"/>'
+                '<a href="missing-page.html">Missing page</a>'
+                '<a href="https://example.org/remote.svg">Remote</a>'
+                '<image href="data:image/png;base64,AAAA"/>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("assets/diagram.svg:")],
+            [
+                "assets/diagram.svg: missing local target: missing.png",
+                "assets/diagram.svg: missing local target: missing-symbol.svg#icon",
+                "assets/diagram.svg: missing local target: missing-page.html",
+            ],
+        )
+        self.assertEqual(references, 5)
+
+
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:

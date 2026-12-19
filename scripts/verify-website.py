@@ -25,6 +25,7 @@ from website_references import (
     refresh_references,
     split_reference,
     srcset_references,
+    svg_references,
 )
 
 LEGACY_ORIGIN = "morluto.github.io"
@@ -509,10 +510,27 @@ def check_site(site):
                 errors.append(f"{label}: missing local target: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
+        label = path.relative_to(site).as_posix()
         try:
-            ET.parse(path)
+            document = ET.parse(path)
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
-            errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
+            errors.append(f"{label}: invalid SVG XML: {error}")
+            continue
+        for reference, url in checked_references(svg_references(document.getroot()), label, errors):
+            target = local_target(path, label, reference, url)
+            if target is None:
+                continue
+            references += 1
+            if not target.is_relative_to(site):
+                errors.append(f"{label}: reference leaves the website: {reference}")
+                continue
+            if target.is_dir():
+                target /= "index.html"
+            elif url.path.endswith("/"):
+                errors.append(f"{label}: missing local target: {reference}")
+                continue
+            if not target.is_file():
+                errors.append(f"{label}: missing local target: {reference}")
     indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors

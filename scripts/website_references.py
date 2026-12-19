@@ -188,6 +188,15 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
+def svg_references(root):
+    """Yield URL-bearing href and src attributes from a parsed SVG document."""
+    for element in root.iter():
+        for name, value in element.attrib.items():
+            local = name.rsplit("}", 1)[-1].lower()
+            if local in ("href", "src") and value:
+                yield value
+
+
 def html_named_anchors(source):
     namespace = "{http://www.w3.org/1999/xhtml}"
     anchors = set()
