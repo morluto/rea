@@ -267,7 +267,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasTruncatedVulkanPipelineCacheMagic(prefix, fileSize)
       ? { state: "recognized", format: "vulkan-pipeline-cache" }
       : undefined,
-  when("uimage", hasUImageMagic),
+  ({ prefix, fileSize }) =>
+    hasUImageMagic(prefix, fileSize)
+      ? { state: "recognized", format: "uimage" }
+      : undefined,
   ({ prefix }) => {
     const mcuboot = recognizeMcubootPrefix(prefix);
     if (mcuboot === undefined) return undefined;
