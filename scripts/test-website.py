@@ -1924,6 +1924,40 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
 
+    def test_inline_svg_style_urls_are_checked_outside_templates(self):
+        from website_references import html_references
+
+        source = ('<svg><style>.icon { fill: url(missing.svg#paint) }</style>'
+                  '<style><![CDATA[.icon { fill: url(cdata.svg) }]]></style>'
+                  '<style>.icon { fill: <![CDATA[url(split.svg)]]> }</style></svg>'
+                  '<template><svg><style><![CDATA[.icon { fill: url(inert.svg) }]]></style></svg></template>')
+        references = ["missing.svg#paint", "cdata.svg", "split.svg"]
+        self.assertEqual(html_references(source, include_css=True), references)
+        self.assertEqual(html_references(source), [])
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(source)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(
+                [error for error in errors if "missing local target" in error],
+                [f"index.html: missing local target: {reference}" for reference in references],
+            )
+
+    def test_html_breakout_ends_an_unclosed_svg_stylesheet(self):
+        source = ('<svg><style>.icon { fill: url(css-missing.svg) }'
+                  '<p>https://rea.tools/page-missing.html</p>')
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(source)
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "missing local target" in error],
+            [
+                "index.html: missing local target: https://rea.tools/page-missing.html",
+                "index.html: missing local target: css-missing.svg",
+            ],
+        )
+
     def test_blank_video_posters_are_not_current_page_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

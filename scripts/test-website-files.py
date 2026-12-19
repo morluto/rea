@@ -271,13 +271,14 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1><svg>'
                 '<script>const docs = "https://rea.tools/api/missing/";</script>'
-                '<style>path{fill:url("https://rea.tools/assets/missing.svg")}</style>'
+                '<style>path{fill:url("https://rea.tools/assets/missing.svg");content:"https://rea.tools/css/text-only/"}</style>'
                 '</svg><p>https://rea.tools/visible-missing.html</p></body></html>',
                 encoding="utf-8",
             )
             errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.svg",
         ])
 
     def test_foreign_text_elements_do_not_hide_live_references(self):

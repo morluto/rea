@@ -336,10 +336,8 @@ class HtmlReferences(PageMetadata):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
 
-    def handle_data(self, data):
-        if not self.template_depth and self.cdata_elem == "style":
-            self.style_references.extend(css_references(data))
-        super().handle_data(data)
+    def handle_stylesheet(self, text):
+        self.style_references.extend(css_references(text))
 
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
@@ -618,6 +616,7 @@ def check_site(site):
             continue
         parser = HtmlReferences()
         parser.feed(source)
+        parser.close()
         pages[path] = parser
         if parser.has_named_anchors:
             parser.named_anchors = html_named_anchors(source)
