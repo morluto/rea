@@ -1699,6 +1699,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertFalse((site / "guides").exists())
                 self.assertEqual(existing.read_text(), "Authored edition")
 
+    def test_new_page_rejects_files_blocking_an_edition_directory(self):
+        for route in ("fr/guides", "fr/guides/demo"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/public"
+                blocker = site / route
+                blocker.parent.mkdir(parents=True)
+                blocker.write_text("Authored file")
+                template = root / "website/templates/page.html"
+                template.parent.mkdir(parents=True)
+                template.write_text("<main>$title</main>")
+                with (
+                    patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                    patch.object(WEBSITE, "shared_blocks", return_value={}),
+                    self.assertRaisesRegex(ValueError, route),
+                ):
+                    WEBSITE.new_page(root, "guides/demo", "Demo", "Guide")
+                self.assertFalse((site / "guides").exists())
+                self.assertEqual(blocker.read_text(), "Authored file")
+
     def test_new_page_preserves_dangling_html_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
