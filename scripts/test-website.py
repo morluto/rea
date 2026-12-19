@@ -1781,6 +1781,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(errors.count("index.html: empty poster on <video>"), 3)
             self.assertIn("index.html: missing local target: missing.png", errors)
 
+    def test_widget_relationships_resolve_forward_ids_and_report_missing_panels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button aria-controls="panel stale">Open</button>'
+                '<div role="listbox" aria-activedescendant="removed" aria-owns="option stale-option"></div>'
+                '<div role="listbox" aria-activedescendant="option"></div>'
+                '<div role="listbox" aria-activedescendant="option other"></div>'
+                '<div id="panel"></div><div role="option" id="option"></div>'
+                '<div role="option" id="other"></div>'
+                '<template><button aria-controls="inactive"></button></template>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing aria-" in e], [
+                "index.html: missing aria-controls target: stale",
+                "index.html: missing aria-activedescendant target: removed",
+                "index.html: missing aria-owns target: stale-option",
+                "index.html: missing aria-activedescendant target: option other",
+            ])
+
     def test_form_associations_resolve_after_later_controls_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
