@@ -34,7 +34,7 @@ const regexAllowedAfter = (token) =>
     token.nonNullAssertion !== true &&
     !/^(?:[)\]}]|\+\+|--)$/u.test(token.text));
 
-const typeReferenceStart = (tokens, end) => {
+const beforeTypeArguments = (tokens, end) => {
   let index = end;
   if (tokens[index]?.kind === "punct" && tokens[index].text === ">") {
     let depth = 0;
@@ -50,7 +50,12 @@ const typeReferenceStart = (tokens, end) => {
     if (depth !== 0) return undefined;
     index -= 1;
   }
-  if (tokens[index]?.kind !== "id") return undefined;
+  return index;
+};
+
+const typeReferenceStart = (tokens, end) => {
+  let index = beforeTypeArguments(tokens, end);
+  if (index === undefined || tokens[index]?.kind !== "id") return undefined;
   while (
     tokens[index - 1]?.kind === "punct" &&
     tokens[index - 1].text === "." &&
@@ -145,6 +150,13 @@ const commentEnd = (source, at) => {
   if (source[at + 1] !== "*") return undefined;
   const end = source.indexOf("*/", at + 2);
   return end === -1 ? source.length : end + 2;
+};
+
+export const opensCallArguments = (tokens, open) => {
+  const previous = tokens[open - 1];
+  if (previous?.kind === "punct" && previous.text === "?.") return true;
+  const end = beforeTypeArguments(tokens, open - 1);
+  return end !== undefined && !regexAllowedAfter(tokens[end]);
 };
 
 export const isMemberAccess = (token) =>
