@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { artifactInventoryResultSchema } from "./artifactGraph.js";
+import { squashfsEntryMetadataSchema } from "./formatMetadata/firmwareMetadata.js";
 
 const digest = (character: string) => character.repeat(64);
 const MD5 = "ab".repeat(16);
@@ -125,4 +126,35 @@ it("rejects an explicit undefined checksum entry count", () => {
       ),
     ).success,
   ).toBe(false);
+});
+
+it("keeps squashfs-entry metadata backward compatible for UTF-8 and validates stored_path_hex", () => {
+  const utf8Entry = {
+    kind: "squashfs-entry" as const,
+    inode: 2,
+    inode_type: 2,
+    mode: 0o644,
+    uid: 0,
+    gid: 0,
+    mtime: 1_700_000_000,
+    link_count: 1,
+    data_block_count: 0,
+    sparse_block_count: 0,
+    fragment_tail_bytes: 4,
+  };
+  const parsedUtf8 = squashfsEntryMetadataSchema.parse(utf8Entry);
+  expect(parsedUtf8).toEqual(utf8Entry);
+  expect(parsedUtf8).not.toHaveProperty("stored_path_hex");
+
+  expect(
+    squashfsEntryMetadataSchema.parse({ ...utf8Entry, stored_path_hex: "ff" }),
+  ).toEqual({ ...utf8Entry, stored_path_hex: "ff" });
+
+  for (const bad of [undefined, "", "f", "FF", "zz"])
+    expect(
+      squashfsEntryMetadataSchema.safeParse({
+        ...utf8Entry,
+        stored_path_hex: bad,
+      }).success,
+    ).toBe(false);
 });

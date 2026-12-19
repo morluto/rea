@@ -258,6 +258,7 @@ export interface ArtifactReader {
     | "android-sparse-image"
     | "android-super-image"
     | "ubi-image"
+    | "squashfs"
     | "romfs"
     | "iso9660"
     | "uefi"

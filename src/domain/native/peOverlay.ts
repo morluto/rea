@@ -75,6 +75,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "android-sparse-image",
   "android-super-image",
   "ubi-image",
+  "squashfs",
   "romfs",
   "intel-hex",
   "srec",

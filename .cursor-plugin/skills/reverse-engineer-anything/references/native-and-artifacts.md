@@ -1461,6 +1461,14 @@ stays inventoried with unavailable content. UBIFS inside a volume is not
 decoded. See
 [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md).
 
+SquashFS 4.0 images (`hsqs` at offset 0, a firmware root filesystem, an
+AppImage or Snap payload, or a UBI volume) use the same workflows on every
+host without Binwalk or Unblob. Files, directories and symlinks keep their
+image paths, modes and link counts; device nodes are omissions. gzip, zstd
+and LZ4 contents extract; an xz, LZMA or LZO image reports only superblock
+facts with a named limitation. See
+[SquashFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/squashfs-images.md).
+
 Linux romfs images (`-rom1fs-` at offset 0, any filename) use the same
 inspection and extraction workflows on every host, without mounting. Root
 metadata records the volume name (or raw hex when non-UTF-8), `full_size`,
