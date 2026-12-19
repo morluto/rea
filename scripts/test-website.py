@@ -3611,6 +3611,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
                          source.replace("Two minutes", "Deux minutes")
                          .replace("Playback position", "Position de lecture"))
 
+    def test_input_captions_translate_without_rewriting_submitted_values(self):
+        source = ('<input type="BUTTON" value="Preview"><input type="reset" value="Clear">'
+                  '<input type="submit" value="Send"><input type="submit" name="mode" value="Send">'
+                  '<input type="hidden" value="Send"><input value="Clear">'
+                  '<input translate="no" type="button" value="Preview">')
+        messages = {("page:guide", "Preview"): "Aperçu", ("page:guide", "Clear"): "Effacer",
+                    ("page:guide", "Send"): "Envoyer"}
+        self.assertEqual([unit[1] for unit in website_i18n.attribute_units(source, "guide")],
+                         ["Preview", "Clear", "Send"])
+        result = website_i18n.render_attributes(source, "guide", messages)
+        self.assertEqual(result, source.replace("Preview", "Aperçu", 1)
+                         .replace("Clear", "Effacer", 1).replace("Send", "Envoyer", 1))
+
     def test_visible_choice_and_track_labels_translate_without_changing_values(self):
         source = (
             '<select><optgroup label="Languages"><option label="French" value="fr">FR</option>'
