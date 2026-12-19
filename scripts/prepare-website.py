@@ -139,6 +139,8 @@ def breadcrumb_list(source, url):
     for hidden in trail.find_all(inactive):
         if hidden.parent is not None:
             hidden.decompose()
+    for image in trail.find_all("img", alt=True):
+        image.replace_with(image["alt"])
     for line_break in trail.find_all("br"):
         line_break.replace_with(" ")
     links = [
