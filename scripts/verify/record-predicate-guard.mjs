@@ -64,12 +64,34 @@ const afterReturnType = (tokens, start) => {
   return index;
 };
 
+const assignmentIndex = (tokens, start) => {
+  let depth = 0;
+  for (let index = start; index < tokens.length; index += 1) {
+    const text = tokens[index].text;
+    if (text === "(" || text === "[" || text === "{") depth += 1;
+    else if (text === ")" || text === "]" || text === "}") depth -= 1;
+    else if (depth === 0 && text === "=") return index;
+    else if (depth === 0 && text === ";") return undefined;
+  }
+  return undefined;
+};
+
 const helperTest = (source, tokens, index) => {
   const arrow = tokens[index].text === "const";
-  if (arrow && tokens[index + 2]?.text !== "=") return undefined;
-  const anonymousFunction =
-    tokens[index].text === "function" && tokens[index + 1]?.text === "(";
-  const open = index + (arrow ? 3 : anonymousFunction ? 1 : 2);
+  let open;
+  if (arrow) {
+    const assignment = assignmentIndex(tokens, index + 2);
+    if (assignment === undefined) return undefined;
+    const afterAssignment = assignment + 1;
+    open =
+      tokens[afterAssignment]?.text === "<"
+        ? afterTypeArguments(tokens, afterAssignment)
+        : afterAssignment;
+  } else if (tokens[index + 1]?.kind === "id") {
+    open = afterTypeArguments(tokens, index + 2);
+  } else {
+    open = afterTypeArguments(tokens, index + 1);
+  }
   const parenthesized = tokens[open]?.text === "(";
   if (!arrow && !parenthesized) return undefined;
   const binding = tokens[open + (parenthesized ? 1 : 0)];

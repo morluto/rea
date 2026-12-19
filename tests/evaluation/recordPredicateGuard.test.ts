@@ -61,6 +61,30 @@ const block = input => { return ${predicate}; };`;
   });
 });
 
+it.each([
+  [
+    "a typed const binding",
+    'const isObject: (input: unknown) => input is Record<string, unknown> = (input) => typeof input === "object" && input !== null && !Array.isArray(input);',
+  ],
+  [
+    "a generic function declaration",
+    'function isObject<T>(input: T): input is T & object { return typeof input === "object" && input !== null && !Array.isArray(input); }',
+  ],
+  [
+    "a generic arrow",
+    'const isObject = <T,>(input: T) => typeof input === "object" && input !== null && !Array.isArray(input);',
+  ],
+])(
+  "counts a typed record predicate helper with %s as a body",
+  (_, source) => {
+    expect(recordPredicateCounts(source)).toEqual({
+      named: 0,
+      bodies: 1,
+      inline: 0,
+    });
+  },
+);
+
 const canonicalCheck =
   'typeof value === "object" && value !== null && !Array.isArray(value)';
 
