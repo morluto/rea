@@ -420,7 +420,17 @@ it("retains producer diagnostics when attributing a typed access refusal", () =>
 });
 
 it("keeps the remaining cleanup owner across operation and startup handoffs", async () => {
-  const first = new ProviderCleanupError("ghidra", ["first-fixture"], {});
+  const reason = "The Ghidra checkpoint could not be saved.";
+  const recovery = "Retry saving the Ghidra checkpoint before closing.";
+  const first = new ProviderCleanupError(
+    "ghidra",
+    ["first-fixture"],
+    {},
+    {
+      cleanup: { reason, resources: ["first-fixture"] },
+      remediationAction: recovery,
+    },
+  );
   const second = new ProviderCleanupError("ghidra", ["second-fixture"], {});
   const timeout = new GhidraTimeoutError(
     "Startup exceeded its deadline",
@@ -445,6 +455,10 @@ it("keeps the remaining cleanup owner across operation and startup handoffs", as
     });
     if (admitted.ok) throw new Error("Expected an admission error");
     expect(admitted.error).toBeInstanceOf(GhidraAdmissionSessionError);
+    expect(projected).toMatchObject({
+      providerId: "ghidra",
+      cleanup: { reason },
+    });
     expect(projected.cleanupPrimary).toBeInstanceOf(AnalysisTimeoutError);
     expect(projected.cleanupResources).toEqual([
       "first-fixture",
@@ -454,6 +468,7 @@ it("keeps the remaining cleanup owner across operation and startup handoffs", as
       expect(projectAnalysisError(projected, lifetime)).toMatchObject({
         code: "cleanup_incomplete",
         category: "timeout",
+        remediation: { action: recovery },
         details: {
           diagnostics: {
             cleanup_error: {
