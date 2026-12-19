@@ -243,6 +243,33 @@ it("passes two ordered immutable classpath snapshots and records their provenanc
   }
 });
 
+it("identifies the unreadable target or exact dependency before invoking the export", async () => {
+  const f = await fixture("process.exit(99);");
+  const missing = join(f.root, "absent.class");
+  try {
+    for (const [path, classpath, field] of [
+      [missing, [], ["path"]],
+      [f.path, [f.path, missing], ["classpath", 1]],
+      [f.path, ["relative.jar"], ["classpath", 0]],
+    ] as const) {
+      const result = await f.provider.execute({
+        operation: "decompile_jvm_artifact",
+        input: { path, classpath: [...classpath], output_directory: f.output },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisInputError",
+          issues: [{ path: field, reason: "invalid_value" }],
+        },
+      });
+      await expect(lstat(f.output)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  } finally {
+    await f.provider.close();
+  }
+});
+
 it("refuses existing output, symlink input and malformed class headers", async () => {
   const f = await fixture("process.exit(99);");
   try {

@@ -12,6 +12,8 @@ import {
   digestReadableToCompletion,
   DirectoryArtifactReader,
   normalizeArtifactPath,
+  projectSelectedArtifactFileFailure,
+  type RequestField,
   SafeOutputTree,
   ZipArtifactReader,
 } from "../resources/index.js";
@@ -51,12 +53,16 @@ export const checkJvmCancellation = (
     throw new AnalysisCancelledError(operation, { cause: signal.reason });
 };
 export const jvmInputFailure = (
-  field: string,
+  field: RequestField,
   message: string,
   cause?: unknown,
 ): AnalysisInputError =>
   new AnalysisInputError(OPERATION, { cause }, [
-    { path: [field], reason: "invalid_value", message },
+    {
+      path: typeof field === "string" ? [field] : field,
+      reason: "invalid_value",
+      message,
+    },
   ]);
 
 export class JvmMetadataBudget {
@@ -203,13 +209,18 @@ const validateArchive = async (
 export const snapshotJvmFile = async (
   scope: ArtifactResourceScope,
   tree: SafeOutputTree,
-  selection: { path: string; name: string; dependency: boolean },
+  selection: { path: string; dependencyIndex?: number },
   signal?: AbortSignal,
 ): Promise<JvmSnapshot> => {
-  const { path, name, dependency } = selection;
+  const { path, dependencyIndex } = selection;
+  const dependency = dependencyIndex !== undefined;
+  const field: RequestField = dependency
+    ? ["classpath", dependencyIndex]
+    : "path";
+  const name = dependency ? `dependency-${String(dependencyIndex)}` : "target";
   if (!isAbsolute(path))
     throw jvmInputFailure(
-      dependency ? "classpath" : "path",
+      field,
       `Select an absolute regular JVM file: ${path}`,
     );
   const extension = extname(path).toLowerCase();
@@ -224,9 +235,21 @@ export const snapshotJvmFile = async (
       "jvm",
       dependency
         ? "Classpath entries must be JAR or class files"
-        : "Select a .class, .jar, or .zip file",
+        : "Select a .class, .jar, or .zip file. For DEX bytecode use the Android tools with JADX.",
     );
-  const original = await fingerprintJvmFile(scope, path, signal);
+  const original = await fingerprintJvmFile(scope, path, signal).catch(
+    (cause: unknown) => {
+      throw (
+        projectSelectedArtifactFileFailure(
+          cause,
+          OPERATION,
+          path,
+          dependency ? "JVM dependency" : "JVM artifact",
+          field,
+        ) ?? cause
+      );
+    },
+  );
   const classHeader =
     original.prefix.length >= 10 &&
     hasJvmClassHeader(original.prefix) &&

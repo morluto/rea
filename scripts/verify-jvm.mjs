@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/client";
@@ -25,7 +24,12 @@ import { expandToolAvailability } from "../dist/contracts/toolOutputSchemaPrimit
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { evidenceBundleSchema } from "../dist/domain/evidenceBundle.js";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
-import { buildJvmFixture } from "./verify/jvm/fixtures.mjs";
+import {
+  buildJvmFixture,
+  digest,
+  jvmScenarios,
+} from "./verify/jvm/fixtures.mjs";
+import { semanticResult, verifyOutput } from "./verify/jvm/outputs.mjs";
 import {
   mcpTextValue,
   requireMcpToolError,
@@ -92,21 +96,11 @@ const report = await withVerifierFixture(root, async () => {
   const mcpInspection = await verifyInspection(call, inspected);
   const retained = [mcpInspection];
   const outputs = [];
-  const scenarios = [
-    { name: "class", path: fixture.classPath, classpath: [] },
-    { name: "jar", path: fixture.jarPath, classpath: fixture.classpath },
-    {
-      name: "prefix",
-      path: fixture.jarPath,
-      classpath: fixture.classpath,
-      class_prefix: "fixture/Probe",
-    },
-  ];
-  if (fixture.caseSensitive)
-    scenarios.push({ name: "case", path: fixture.casePath, classpath: [] });
+  const scenarios = jvmScenarios(fixture);
   await verifyScenarios({ scenarios, call, inspected, outputs, retained });
   await verifyCaseCollision(client, fixture);
   await verifyConflict(client, fixture);
+  await verifyMissingDependency(client, fixture);
   await verifyRetention(call, retained);
   await closeVerifierResources([closeClient, closeTransport]);
   for (let index = 0; index < outputs.length; index += 1) {
@@ -144,6 +138,8 @@ const report = await withVerifierFixture(root, async () => {
     durable_outputs_after_session_close_verified: true,
     input_bytes_unchanged: true,
     output_conflict_preserved: true,
+    explicit_dependency_effect_verified: true,
+    missing_dependency_refused: true,
     retained_and_exported_evidence_verified: true,
     compilation_status: "not_attempted",
     runtime_equivalence: "unknown",
@@ -276,21 +272,10 @@ async function verifyScenarios({
 async function verifyCaseCollision(client, fixture) {
   if (!fixture.caseSensitive) {
     const output = join(directory, "case-refusal");
-    let cliError;
-    try {
-      await runCli("decompile_jvm_artifact", [
-        "decompile-jvm-artifact",
-        fixture.casePath,
-        output,
-      ]);
-    } catch (cause) {
-      if (typeof cause.snapshot?.stdout?.text !== "string") throw cause;
-      cliError = JSON.parse(cause.snapshot.stdout.text);
-    }
-    assert.ok(
-      cliError,
-      "Case-insensitive output silently lost a Java class through CLI",
-    );
+    const cliError = await failedExport({
+      path: fixture.casePath,
+      output_directory: output,
+    });
     assert.ok(
       !(await readdir(directory)).includes("case-refusal"),
       "Failed CLI publication retained partial sources",
@@ -318,6 +303,44 @@ async function verifyCaseCollision(client, fixture) {
   }
 }
 
+async function verifyMissingDependency(client, fixture) {
+  const missing = join(directory, "absent library.jar");
+  const output = join(directory, "missing-dependency");
+  const classpath = [fixture.classpath[1], missing];
+  const input = {
+    path: fixture.probePath,
+    classpath,
+    output_directory: output,
+  };
+  const response = await client.callTool({
+    name: "decompile_jvm_artifact",
+    arguments: input,
+  });
+  const mcpError = requireMcpToolError(response);
+  const cliError = await failedExport(input);
+  for (const error of [mcpError, cliError]) {
+    assert.equal(error.code, "invalid_request");
+    assert.deepEqual(error.details.issues[0].path, ["classpath", 1]);
+    assert.ok(error.details.issues[0].message.includes(missing));
+  }
+  assert.ok(!(await readdir(directory)).includes("missing-dependency"));
+}
+
+async function failedExport({ path, output_directory, classpath = [] }) {
+  try {
+    await runCli("decompile_jvm_artifact", [
+      "decompile-jvm-artifact",
+      path,
+      output_directory,
+      ...classpath.flatMap((item) => ["--classpath", item]),
+    ]);
+  } catch (cause) {
+    if (typeof cause.snapshot?.stdout?.text !== "string") throw cause;
+    return JSON.parse(cause.snapshot.stdout.text);
+  }
+  assert.fail("CLI unexpectedly published a refused JVM export");
+}
+
 async function verifyConflict(client, fixture) {
   const conflictInput = {
     path: fixture.classPath,
@@ -329,17 +352,7 @@ async function verifyConflict(client, fixture) {
     arguments: conflictInput,
   });
   const conflictError = requireMcpToolError(conflict);
-  let cliConflict;
-  try {
-    await runCli("decompile_jvm_artifact", [
-      "decompile-jvm-artifact",
-      conflictInput.path,
-      conflictInput.output_directory,
-    ]);
-  } catch (cause) {
-    if (typeof cause.snapshot?.stdout?.text !== "string") throw cause;
-    cliConflict = JSON.parse(cause.snapshot.stdout.text);
-  }
+  const cliConflict = await failedExport(conflictInput);
   assert.equal(conflictError.code, "invalid_request");
   assert.deepEqual(conflictError.details.issues[0].path, ["output_directory"]);
   assert.match(conflictError.remediation.action, /decompile_jvm_artifact/u);
@@ -390,111 +403,4 @@ async function runCli(operation, arguments_) {
     },
   );
   return toolContract(operation).outputSchema.parse(JSON.parse(stdout));
-}
-
-async function digest(path) {
-  return createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
-}
-
-async function verifyOutput(result, scenario, output) {
-  assert.equal(result.target.path, scenario.path);
-  assert.equal(result.target.sha256, await digest(scenario.path));
-  assert.equal(result.target.bytes, (await readFile(scenario.path)).length);
-  assert.equal(result.class_prefix, scenario.class_prefix ?? null);
-  assert.deepEqual(
-    result.dependencies.map(({ path }) => path),
-    scenario.classpath,
-  );
-  for (const dependency of result.dependencies) {
-    assert.equal(dependency.sha256, await digest(dependency.path));
-    assert.equal(dependency.bytes, (await readFile(dependency.path)).length);
-  }
-  assert.equal(result.compilation_status, "not_attempted");
-  assert.equal(result.runtime_equivalence, "unknown");
-  assert.equal(result.source_inventory_complete, true);
-  assert.equal(result.diagnostics.exit_code, 0);
-  assert.equal(result.diagnostics.truncated, false);
-  assert.ok(
-    result.sources.length > 0,
-    `${scenario.name}: Vineflower produced no Java sources: ${JSON.stringify(result.diagnostics)}`,
-  );
-  const onDisk = (await readdir(output, { recursive: true }))
-    .filter((path) => path.endsWith(".java"))
-    .sort();
-  assert.deepEqual(
-    result.sources.map(({ relative_path }) => relative_path).sort(),
-    onDisk.map((path) => path.replaceAll("\\", "/")),
-  );
-  let text = "";
-  for (const source of result.sources) {
-    assert.equal(
-      relative(output, source.path).replaceAll("\\", "/"),
-      source.relative_path,
-    );
-    const bytes = await readFile(source.path);
-    assert.equal(source.bytes, bytes.length);
-    assert.equal(source.sha256, await digest(source.path));
-    text += bytes.toString("utf8");
-  }
-  assert.ok(
-    text.includes("REA_JVM_FIXTURE"),
-    "Derived source omitted the authored marker",
-  );
-  if (scenario.name === "prefix") {
-    assert.ok(
-      result.sources.every(({ relative_path }) =>
-        relative_path.startsWith("sources/fixture/Probe"),
-      ),
-    );
-    assert.ok(
-      !text.includes("UNSELECTED_FIXTURE"),
-      "Class prefix included an unrelated class",
-    );
-    assert.ok(
-      text.includes("Nested"),
-      "Archive decompilation lost the nested class",
-    );
-    assert.ok(text.includes("->"), "Archive decompilation lost the lambda");
-  }
-  if (scenario.name === "case") {
-    assert.deepEqual(
-      result.sources.map(({ relative_path }) => relative_path).sort(),
-      ["sources/fixture/CaseProbe.java", "sources/fixture/caseprobe.java"],
-    );
-    assert.ok(text.includes("REA_JVM_FIXTURE_UPPER"));
-    assert.ok(text.includes("REA_JVM_FIXTURE_LOWER"));
-  }
-  assert.equal(result.manifest.sha256, await digest(result.manifest.path));
-  assert.equal(
-    result.manifest.bytes,
-    (await readFile(result.manifest.path)).length,
-  );
-  const manifest = JSON.parse(await readFile(result.manifest.path, "utf8"));
-  const { manifest: identity, ...expectedManifest } = result;
-  assert.equal(identity.path, join(output, "manifest.json"));
-  assert.deepEqual(
-    manifest,
-    expectedManifest,
-    "Durable manifest differs from inline decompilation facts",
-  );
-}
-
-function semanticResult(result) {
-  return {
-    client: result.client,
-    target: result.target,
-    dependencies: result.dependencies,
-    class_prefix: result.class_prefix,
-    sources: result.sources.map(({ relative_path, sha256, bytes }) => ({
-      relative_path,
-      sha256,
-      bytes,
-    })),
-    source_inventory_complete: result.source_inventory_complete,
-    compilation_status: result.compilation_status,
-    runtime_equivalence: result.runtime_equivalence,
-    limitations: result.limitations,
-  };
 }

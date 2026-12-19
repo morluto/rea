@@ -250,7 +250,10 @@ which is unavailable on Windows.
 
 The compiled CLI and stdio MCP analyze a Java 17 class, a JAR containing
 a nested class and a lambda, and a prefix selection with two explicit
-dependencies. The verifier compares source hashes, schemas, session
+dependencies. It checks which overload gains an inferred `@Override` with
+the matching interface, compares omitted and unrelated dependencies, and
+refuses a missing dependency at its exact classpath index. It also compares
+source hashes, schemas, session
 availability, retained and exported Evidence, durability after shutdown
 and unchanged inputs. Case-distinct classes must both survive or publication
 must fail cleanly. The verifier never executes fixture code.

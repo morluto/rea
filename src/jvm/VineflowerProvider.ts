@@ -306,7 +306,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
     const target = await snapshotJvmFile(
       resources.scope,
       resources.inputs,
-      { path: input.path, name: "target", dependency: false },
+      { path: input.path },
       signal,
     );
     const dependencies: JvmSnapshot[] = [];
@@ -317,7 +317,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         await snapshotJvmFile(
           resources.scope,
           resources.inputs,
-          { path, name: `dependency-${String(index)}`, dependency: true },
+          { path, dependencyIndex: index },
           signal,
         ),
       );
