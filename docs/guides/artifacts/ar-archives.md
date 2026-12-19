@@ -74,9 +74,13 @@ unknown coverage. Blank or malformed permissions remain unknown, including
 whether a member is executable.
 
 A short member header fails inspection even when earlier members were
-readable. Check `details.partial_observation.normalized_result.occurrences`
-for those members. For example, if a complete member ends at byte offset 70
-and only six bytes of the next header remain, `details` reports
+readable. When the partial inventory is inline, read those members in
+`details.partial_observation.normalized_result.occurrences`. A budgeted
+summary omits the members. Follow `details.partial_observation_delivery.next`
+when present, or repeat the CLI inspection with `--detail complete`.
+
+For example, if a complete member ends at byte offset 70 and only six bytes
+of the next header remain, `details` reports
 `failure_kind: "truncated"`, `field: "header"`, `offset: 70`,
 `available_bytes: 6` and `required_bytes: 60`. These byte counts describe
 that header alone. Obtain the complete archive before retrying. Raising
