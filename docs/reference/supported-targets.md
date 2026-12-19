@@ -15,11 +15,11 @@ an ARM64 program without running ARM64 Node.js.
 | Host and Node.js architecture | Options for compiled programs                                                                                                                                                                                 | Evidence and limits                                                                                                                           |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Linux x64                     | Ghidra, Hopper, [IDA](../providers/ida-provider.md#verification) and [Kuna](../kuna-provider.md). [Automatic Hopper installation](../getting-started/installation.md#hopper) supports selected distributions. | Package and portable tests, plus [real provider checks](../testing-lanes.md) on selected installations. Kuna 1.1000 was verified inside WSL2. |
-| Linux arm64                   | Ghidra needs a [matching native decompiler](../getting-started/installation.md#ghidra). Hopper's Linux packages require x64.                                                                                  | Package tests. Check the provider on your machine.                                                                                            |
+| Linux arm64                   | Ghidra needs a [matching native decompiler](../getting-started/installation.md#ghidra). Hopper's Linux packages require x64.                                                                                  | Package tests and [Ghidra CLI and MCP checks on Ubuntu arm64](https://github.com/morluto/rea/actions/runs/49371186119/job/151944145943).      |
 | macOS arm64 (Apple silicon)   | Hopper, Ghidra with a [native decompiler](../getting-started/installation.md#macos-arm64-native-decompiler), [IDA](../providers/ida-provider.md#verification) or [Kuna](../kuna-provider.md).                 | Package and Apple tests, plus real Ghidra 12.2, IDA and Kuna checks on specific installations.                                                |
 | macOS x64 (Intel)             | Hopper or Ghidra with a [matching decompiler](../getting-started/installation.md#missing-macos-native-decompiler).                                                                                            | Intel package tests run during full CI checks.                                                                                                |
 | Windows x64                   | [Experimental, read-only Ghidra](../providers/windows-ghidra-p0.md) on local NTFS/ReFS drives and [IDA](../providers/ida-provider.md). No Hopper, native Kuna or live terminal capture.                       | Windows Server tests cover packaged process controls. See the provider guides for tests on specific installations.                            |
-| Windows arm64                 | The bundled Windows helper needs x64 Node.js. Native arm64 Node.js cannot use it for Ghidra, JADX or the JavaScript analysis worker.                                                                          | Native arm64 REA is unverified.                                                                                                               |
+| Windows arm64                 | The bundled Windows helper needs x64 Node.js. Native arm64 Node.js cannot use it for Ghidra, JADX or the JavaScript analysis worker.                                                                          | Java metadata and [APK signatures through CLI and MCP](https://github.com/morluto/rea/actions/runs/49425710458/job/152137414192).             |
 
 These version numbers describe what the programs need to run.
 [Node.js supports an OS release only while its vendor does](https://github.com/nodejs/node/blob/v24.22.1/BUILDING.md#platform-list).
@@ -48,8 +48,12 @@ These version numbers describe what the programs need to run.
   REA checks the distribution separately. `rea doctor` recognizes the
   apt, dnf and pacman families.
 - Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
+  [Alpine 3.24 checks](https://github.com/morluto/rea/actions/runs/50081800227)
+  exercised package startup and built-in ELF inspection on x64 and arm64 with
+  REA 7.1.0 and Node.js 26.12.1. MCP doctor passed with `procps-ng`.
+  To use MCP on Alpine, run `apk add procps-ng` as an administrator.
   Live terminal capture needs a glibc-based Node.js runtime on Linux.
-  Alpine, NixOS, Android/Termux and FreeBSD lack full REA host verification.
+  NixOS, Android/Termux and FreeBSD lack full REA host verification.
   Some built-in readers may still work on these systems.
 
 A package test checks that REA can start and perform selected tasks.
@@ -60,6 +64,16 @@ See [provider setup](#choosing-a-deep-analysis-provider) for other options.
 ## Target types
 
 For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
+
+Use `inspect-artifact` or `inspect_artifact` to identify JVM class files and
+record their SHA-256 digests, internal names, class-file versions, access flags and
+declaration counts. The class and superclass indexes name constant-pool entries.
+A zero `super_class_index` means no superclass was declared. A nonzero index
+with a null `super_internal_name` means the name could not be decoded.
+`access_flag_names` lists recognized bits from the file. REA keeps the raw
+`access_flags` value and does not load the named classes or need a JDK.
+For field and method declarations, use [JVM member inspection](../getting-started/cli.md#inspect-jvm-members).
+Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -73,6 +87,7 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Godot PCK               | Archive inventory and extraction, original header/directory facts and selected content identities                                  | Built-in static formats 1, 2, 3 and 4; no Godot required                                                                                                         |
 | Flash SWF files         | Header facts, tag counts and top-level binary-data payloads from FWS/CWS; ZWS refused                                              | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
 | Amiga Hunk executables  | Hunk list, memory flags, relocation counts, symbols and stored code and data ranges                                                | Built-in static Hunk parsing; [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md)                                                               |
+| JAR, WAR and EAR        | List and extract stored entries by occurrence, including nested archives                                                           | Built-in ZIP reader. No JDK required.                                                                                                                            |
 | tar archives            | Member inventory and extraction for stored and gzip tar, including `.unitypackage`                                                 | Built-in static ustar, pax and GNU headers; [tar archives](../tar-archives.md)                                                                                   |
 | Unix ar archives        | GNU and BSD member inventory, thin references, and stored-member extraction                                                        | Built-in static reader; [Unix ar archives](../guides/artifacts/ar-archives.md)                                                                                   |
 | .NET resource sets      | Named strings, byte arrays, streams and primitives with decoded values; serialized objects listed by type                          | Built-in static reader; [.NET resource sets](../guides/managed/dotnet-resources.md)                                                                              |
@@ -125,6 +140,7 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Websites                | Page structure, scripts, network observations and requested screenshots                                                            | A Chrome-family browser; [browser analysis](../guides/web/browser-observation.md)                                                                                |
 | Saved network captures  | Requests, responses, exposed payloads and source locations                                                                         | HAR or Fiddler Everywhere SAZ; mitmdump on Linux for native mitmproxy; [capture guide](../guides/web/web-network-captures.md)                                    |
 | .NET assemblies         | Metadata, CIL instructions, declared native dependencies and build comparisons                                                     | None (static only); [managed-code guide](../guides/managed/managed-code-analysis.md)                                                                             |
+| JVM classes, JARs, ZIPs | Reconstructed Java, explicit dependencies, source hashes and a durable manifest                                                    | Caller-supplied [Vineflower launcher and JDK](../guides/artifacts/jvm-analysis.md)                                                                               |
 | Android APKs            | Manifest declarations, classes, decompiled methods and references                                                                  | Headless JADX and a full JDK on Linux/macOS/Windows x64; [Android guide](../guides/android/android-analysis.md)                                                  |
 | HarmonyOS packages      | Package identification and component inventory for .hap, .hsp and .app packs                                                       | Built-in static ZIP reader; [HarmonyOS packages](../guides/harmony/harmony-analysis.md)                                                                          |
 | APK signatures          | v1/v2/v3/v3.1 signers, certificate fingerprints, key rotation and digest self-consistency                                          | None (static only); `inspect_apk_signature`                                                                                                                      |

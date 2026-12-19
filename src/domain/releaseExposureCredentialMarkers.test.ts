@@ -31,6 +31,24 @@ describe("release exposure credential markers", () => {
     expect(serialized).not.toContain("BEGIN PRIVATE KEY");
   });
 
+  it.each(["DSA PRIVATE KEY", "ENCRYPTED PRIVATE KEY"])(
+    "reports a shipped %s without serializing the header or body",
+    (label) => {
+      const header = `-----BEGIN ${label}-----`;
+      const path = "resources/key.pem";
+      const scan = scanCredentialMarkers(
+        [header, PLANTED, `-----END ${label}-----`].join("\n"),
+        path,
+      );
+      expect(scan.hits).toEqual([
+        { rule_id: "pem.private_key", path, line: 1 },
+      ]);
+      const serialized = JSON.stringify(scan);
+      expect(serialized).not.toContain(header);
+      expect(serialized).not.toContain(PLANTED);
+    },
+  );
+
   it("counts hits past the storage cap without retaining them", () => {
     const line = "npm_" + "a".repeat(36);
     const scan = scanCredentialMarkers(

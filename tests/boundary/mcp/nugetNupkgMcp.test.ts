@@ -16,6 +16,7 @@ import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 
+// distinct-adapter: Packaged acceptance checks identity parity. This suite covers advertised hints, refusals, and retained delivery.
 const nupkgContract = contractNamed(
   NUGET_NUPKG_TOOL_CONTRACTS,
   "inspect_nuget_nupkg",
@@ -33,35 +34,11 @@ const connect = async (mcp: TestMcp) => {
 };
 
 mcpTest(
-  "advertises inspect_nuget_nupkg and reads package identity",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      await expectInspectionHints(client, "inspect_nuget_nupkg");
-      const root = await createTestTempDirectory("rea-nupkg-mcp-");
-      const path = join(root, "Demo.Package.nupkg");
-      await writeFile(path, await nugetNupkgFixture());
-      const response = await client.callTool({
-        name: "inspect_nuget_nupkg",
-        arguments: { path },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const evidence = completeNupkgEvidenceSchema.parse(
-        response.structuredContent,
-      );
-      expect(evidence.normalized_result.identity?.id).toBe("Demo.Package");
-      expect(evidence.normalized_result.identity?.version).toBe("1.2.3");
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-mcpTest(
   "advises a fixed allowance, not more memory, for a Zstandard window refusal",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     try {
+      await expectInspectionHints(client, "inspect_nuget_nupkg");
       const root = await createTestTempDirectory("rea-nupkg-mcp-");
       const path = join(root, "Demo.Package.nupkg");
       await writeFile(
@@ -164,8 +141,13 @@ mcpTest(
       });
       expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
       expect(
-        completeNupkgEvidenceSchema.parse(inline.structuredContent).operation,
-      ).toBe("inspect_nuget_nupkg");
+        completeNupkgEvidenceSchema.parse(inline.structuredContent),
+      ).toMatchObject({
+        operation: "inspect_nuget_nupkg",
+        normalized_result: {
+          identity: { id: "Demo.Package", version: "1.2.3" },
+        },
+      });
 
       const large = join(root, "Large.nupkg");
       const members = Object.fromEntries(

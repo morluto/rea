@@ -13,7 +13,12 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
 
 const buildActiveNvsPage = (
   namespaceName: string,
@@ -88,6 +93,36 @@ const connectNvsClient = async (
   await client.connect(clientTransport);
   return client;
 };
+
+cliTest(
+  "reports the same byte extent for a truncated NVS page header through CLI and MCP",
+  async ({ cli }) => {
+    const dir = await createTestTempDirectory("rea-esp-nvs-short-");
+    const path = join(dir, "short.bin");
+    await writeFile(path, buildActiveNvsPage("cfg", []).subarray(0, 20));
+    const client = await connectNvsClient("esp-nvs-short");
+    const reply = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path },
+    });
+    const { error } = parseMcpToolError(reply);
+    const details = {
+      failure_kind: "truncated",
+      format: "esp-nvs",
+      offset: 0,
+      field: "page_header",
+      available_bytes: 20,
+      required_bytes: 32,
+    };
+    expect(error.details).toMatchObject(details);
+
+    const result = await cli.run({
+      arguments: ["inspect-esp-nvs", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expectAdapterErrorParity(error, result.json, "inspect_esp_nvs");
+  },
+);
 
 describe("inspect_esp_nvs CLI and MCP parity", () => {
   it("decodes an NVS slice inside a flash dump with CLI and advertised MCP parity", async () => {
@@ -190,6 +225,52 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
         },
       },
       delivery: { budget_bytes: 8192 },
+    });
+  });
+
+  it("applies the agent result budget to CLI omitted detail", async () => {
+    const dir = await createTestTempDirectory("rea-esp-nvs-cli-budget-");
+    const path = join(dir, "settings.bin");
+    await writeFile(
+      path,
+      buildActiveNvsPage(
+        "sys",
+        Array.from({ length: 125 }, (_, index) => ({
+          key: `key${index}`,
+          value: index,
+        })),
+      ),
+    );
+    let stdout = "";
+    let exitCode = 0;
+    await createCli({
+      REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+      HOME: dir,
+      USERPROFILE: dir,
+      XDG_CACHE_HOME: dir,
+    }).serve(
+      ["inspect-esp-nvs", path, "--max-entries", "100", "--format", "json"],
+      {
+        env: {},
+        exit: (code) => {
+          exitCode = code;
+        },
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+      },
+    );
+    expect(exitCode).toBe(0);
+    const output = JSON.parse(stdout) as Record<string, unknown>;
+    expect(output).toMatchObject({
+      summary: {
+        normalized_result: {
+          kind: "summary",
+          summary: { entry_count: 125 },
+        },
+      },
+      delivery: { kind: "agent-budget-summary", budget_bytes: 8192 },
+      evidence_bundle: { path: expect.any(String), bytes: expect.any(Number) },
     });
   });
 

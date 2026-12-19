@@ -155,6 +155,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline API contract inventory](api-contracts.md)
 - [CycloneDX dependencies](guides/native/cyclonedx-view.md)
+- [Export Java source with Vineflower](guides/artifacts/jvm-analysis.md)
 - [Maven POM and Gradle module metadata](maven-gradle-metadata.md)
 - [OCI image layouts](guides/artifacts/oci-image-layout.md)
 - [Release exposure](release-exposure.md)
@@ -163,6 +164,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
+- [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
@@ -203,6 +205,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Audit logs
 
 - [Kubernetes audit logs](guides/artifacts/kubernetes-audit-logs.md)
+- [Linux auditd logs](guides/artifacts/linux-auditd-logs.md)
 
 ## Process capture and instrumentation
 

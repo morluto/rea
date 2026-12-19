@@ -14,6 +14,7 @@ export interface FakeCdpBrowser {
   readonly browserWebSocketUrl: string;
   readonly allowedOrigin: string;
   readonly commands: readonly FakeCdpCommand[];
+  isListening(): boolean;
   activeConnectionCount(): number;
   openedConnectionCount(): number;
   emitRawMessage(message: string | Buffer): void;

@@ -26,6 +26,7 @@ import {
 } from "../../fixtures/javascriptRuntimeReconciliation.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { waitFor } from "../../support/testWait.js";
+// distinct-adapter: CLI checks endpoint-scoped Electron Evidence contracts, structured argument issue details and CLI-specific refusal paths. MCP boundary checks failed JavaScript inventory cleanup through shutdown retries, completed Electron facts after final detach, untrusted ASAR byte gating and owned JavaScript analysis effects.
 
 const cliProcesses = createTestProcessRegistry();
 const cli = createTestCli(cliProcesses);

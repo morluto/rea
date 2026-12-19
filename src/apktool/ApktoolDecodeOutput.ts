@@ -32,12 +32,16 @@ const metaInfoTag = {
 export const parseApktoolYml = (yml: string): ApktoolMetadata => {
   const source = yml.replace(/^\uFEFF/u, "");
   const header = source.split(/\r\n?|\n/u, 1)[0] ?? "";
-  if (
-    /^version: (?:2\.(?:9|[1-9]\d)|3\.\d+)\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/u.test(
+  const lineProducer =
+    /^version: (?:2\.(9|[1-9]\d)|3\.\d+)\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/u.exec(
       header,
-    )
-  )
-    return parseLineMetadata(source, header.startsWith("version: 3."));
+    );
+  if (lineProducer !== null)
+    return parseLineMetadata(source, {
+      hasResourcesInfo: header.startsWith("version: 3."),
+      writesAbsentVersionAsNull:
+        lineProducer[1] !== undefined && Number(lineProducer[1]) <= 11,
+    });
   const document = parseDocument(yml, {
     schema: "core",
     customTags: [metaInfoTag],
@@ -73,11 +77,16 @@ const apktool3Fields = new Map<string, keyof ApktoolMetadata>([
   ["sdkInfo.targetSdkVersion", "targetSdkVersion"],
 ]);
 
+interface LineDialect {
+  readonly hasResourcesInfo: boolean;
+  readonly writesAbsentVersionAsNull: boolean;
+}
+
 const parseLineMetadata = (
   source: string,
-  hasResourcesInfo: boolean,
+  { hasResourcesInfo, writesAbsentVersionAsNull }: LineDialect,
 ): ApktoolMetadata => {
-  const values = new Map<keyof ApktoolMetadata, string>();
+  const values = new Map<keyof ApktoolMetadata, string | null>();
   const sections = new Set<string>();
   let section: string | undefined;
   for (const line of source.split(/\r\n?|\n/u)) {
@@ -111,7 +120,17 @@ const parseLineMetadata = (
     if (values.has(field))
       throw new TypeError(`apktool.yml has a duplicate ${path} field`);
     const value = record[2] ?? "";
-    values.set(field, field === "versionCode" ? value : apktool3String(value));
+    if (
+      writesAbsentVersionAsNull &&
+      section === "versionInfo" &&
+      value === "null"
+    )
+      values.set(field, null);
+    else
+      values.set(
+        field,
+        field === "versionCode" ? value : apktool3String(value),
+      );
   }
   return {
     packageName: values.get("packageName") || null,

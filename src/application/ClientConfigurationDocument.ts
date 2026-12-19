@@ -921,8 +921,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
           offset: node.offset + 1,
           length: 0,
           content:
-            added.join(",") +
-            (members.some((member) => !removed.includes(member)) ? "," : ""),
+            added.join(",") + (removed.length < members.length ? "," : ""),
         });
       return edits;
     }

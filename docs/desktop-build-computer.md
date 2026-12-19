@@ -37,10 +37,15 @@ recorded instead. It records `REA_AGENT_ENV_COMMAND`, `REA_DOCKER_COMMAND` and
 `REA_BUILD_COMPUTER_REA_ARCHIVE` as absolute paths in that client's REA
 registration, keeping a value the registration already has other than an
 archive setup packed for an earlier REA version, and refreshes the skill.
-`--install-agentenv` runs `uv tool install agentenv-framework==0.9.1485`
-when `uv` is on `PATH`, and otherwise prints the command. Setup never
-installs Docker or Node.js and never runs `sudo`. Restart the client
-afterwards.
+
+`--install-agentenv` also selects desktop build setup, even if you omit
+`--desktop-build`. Review the runtime archive and client settings in the
+plan before approving it. If the required agentenv version is already
+installed, setup skips installation. Otherwise it runs
+`uv tool install agentenv-framework==0.9.1485` when `uv` is on `PATH`, or
+prints the command. To manage agentenv yourself, use `--desktop-build` alone.
+Setup never installs Docker or Node.js and never runs `sudo`. Restart the
+client afterwards.
 
 Doctor is read-only and checks, in order: a Linux amd64 or arm64 host,
 Node.js, procps `ps`, the Docker CLI, a Docker daemon reachable without
@@ -232,7 +237,7 @@ export installs them beside the app too, as it does a `.deb`'s
 [build and witness](desktop-build-witness.md).
 
 The bundle adds REA in a build-only layer: Node.js
-24.22.1, downloaded per architecture and checked against its release checksum,
+24.24.0, downloaded per architecture and checked against its release checksum,
 and REA from `REA_BUILD_COMPUTER_REA_ARCHIVE`, both unpacked into `/opt/rea` by
 a root build step, with `node` and `rea` on `PATH`. It also installs
 `libgtk-3-bin`, for `gtk-launch`, and `dconf-cli`, so the capture reads the
@@ -305,10 +310,18 @@ that fails, the reset still counts as applied and its result has no `frame`
 but a `screenshot_error` with the computer's message. A computer started from
 a request has no data operations, so it refuses a reset.
 
+Use `type_secret` only in a focused, masked field. REA reads the file named by
+`secret` from `~/.config/rea/build-secrets` on the host running REA, or from
+`$XDG_CONFIG_HOME/rea/build-secrets` when `$XDG_CONFIG_HOME` is absolute. REA
+types the value with the driver's `computer_type` and logs only the handle.
+This action takes no screenshot. A later screenshot can expose a secret
+still visible on screen.
+
 Pointer actions also take `frame_id`, `space` and `norm_scale`, and every
-action but `screenshot` takes `screenshot: true` for an image afterwards. That
-image is taken at once, so after an action that opens a menu or a window, ask
-for it with a `wait` of a few hundred milliseconds instead.
+action but `screenshot` and `type_secret` takes `screenshot: true` for an
+image afterwards. That image is taken at once, so after an action that opens
+a menu or a window, ask for it with a `wait` of a few hundred milliseconds
+instead.
 Points are pixels of the latest frame, so take a screenshot first; with
 `space: "norm"` they are on a `0..norm_scale` grid over it. Keys are W3C names
 or one character; REA translates model spellings such as `ctrl+s`, `Return`,

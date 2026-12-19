@@ -109,8 +109,14 @@ from the payload is not proof it is absent from the program: V8 may encode a str
 form the run scan does not surface, and a string can be produced at runtime rather than
 retained.
 
-A run longer than 4096 bytes is reported with `truncated: true` and a `retained_bytes`
-prefix.
+A complete scan can return `truncated: true` on an individual run. For
+example, a 4,160-byte run has `bytes: 4160` and `retained_bytes: 4096`.
+The `text` field contains the first 4,096 bytes. To locate the entire run
+in the original file, start at `offset` and read `bytes` bytes.
+
+`--max-strings` controls the number of runs (default 4,096, maximum 65,536).
+Raise it if `resource_constraint` names `max_strings` in `details.limit.parameter`.
+Changing this option leaves the per-run text limit at 4,096 bytes.
 
 ## Limitations
 
@@ -126,10 +132,13 @@ Every result states these, and they are part of the contract:
 
 ## Failure behaviour
 
-An unknown magic is a typed `unsupported_target` failure, because the file is not a V8
-code cache. A short header, a payload-length disagreement, or bytes past the declared
-payload is a typed `invalid_request` failure. Neither produces completed inspection
-Evidence; the stable-read partial observation described above is retained when available.
+These refusals use `unsupported_target` with a specific `details.failure_kind`. Once
+the four-byte magic is available, a foreign magic yields `unsupported`. A file that
+ends before the 24-byte minimum header yields `truncated` with `details.offset: 0`,
+`details.field: "header"`, `details.available_bytes`, and `details.required_bytes: 24`.
+Payload-length disagreements, unadmitted header extents, and bytes past the declared
+payload yield `malformed`. The stable-read partial observation is retained when
+available.
 
 `max_file_bytes` (default 32 MiB, ceiling 64 MiB) is the caller-selected read budget. The
 payload SHA-256 is computed over the declared payload, so two containers with the same

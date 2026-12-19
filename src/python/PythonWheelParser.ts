@@ -9,6 +9,7 @@ import { joinCoverageStatus } from "../domain/coverage.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -33,7 +34,10 @@ import {
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipSignatureShortfall,
+} from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
@@ -190,11 +194,23 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix))
+  if (!hasZipSignature(source.prefix)) {
+    const extent = zipSignatureShortfall(source.prefix, source.size);
+    if (extent !== undefined)
+      throw truncatedInput(
+        PYTHON_WHEEL_FORMAT,
+        "Python wheel ends inside its four-byte ZIP signature.",
+        {
+          offset: 0,
+          field: "header",
+          extent,
+        },
+      );
     throw unrecognizedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected file is not a ZIP archive (Python wheel).",
     );
+  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,

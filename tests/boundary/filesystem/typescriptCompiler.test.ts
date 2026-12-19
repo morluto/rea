@@ -68,6 +68,48 @@ it.each([
   },
 );
 
+it("applies the Windows application CPU limit only to the application check", async () => {
+  const root = await createTestTempDirectory("rea-typescript-resource-limit-");
+  const script = join(root, "run-typescript.mjs");
+  await copyFile(launcher, script);
+  const rust = join(root, "node_modules", "tsrs");
+  const official = join(root, "node_modules", "typescript");
+  await mkdir(rust, { recursive: true });
+  await mkdir(official, { recursive: true });
+  await writeFile(join(rust, "package.json"), '{"optionalDependencies":{}}');
+  await writeFile(
+    join(official, "package.json"),
+    '{"version":"fixture","bin":{"tsc":"cli.mjs"}}',
+  );
+  await writeFile(
+    join(official, "cli.mjs"),
+    "console.log(JSON.stringify({ limit: process.env.GOMAXPROCS, args: process.argv.slice(4) }));\n",
+  );
+  const environment = {
+    ...process.env,
+    TURBO_HASH: undefined,
+    GOMAXPROCS: "2",
+    REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4",
+  };
+  for (const args of [
+    ["--noEmit"],
+    ["--noEmit", "-p", "tsconfig.scripts.json"],
+  ]) {
+    const application = args.length === 1;
+    const result = spawnSync(
+      process.execPath,
+      [script, ...(application ? ["--application-typecheck"] : []), ...args],
+      { encoding: "utf8", timeout: 15_000, env: environment },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      limit: application && process.platform === "win32" ? "4" : "2",
+      args,
+    });
+  }
+});
+
 it("always retains the official compiler on Windows", () => {
   expect(
     selectTypeScriptCompiler("win32", "x64", { "@tsrs/win32-x64": "future" }),

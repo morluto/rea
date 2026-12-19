@@ -9,6 +9,7 @@ import type { UpdateEvidence } from "./environmentStateWriteChanges.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import {
   envelopeOf,
+  pairedStamps,
   nestedClockValue,
   validatePinnedQuery,
   sameQuery,
@@ -620,4 +621,25 @@ it("checks wide restamps without ignoring missing clocks or unrelated changes", 
   expect(
     storedRestamp(own, { ...read, clock4095: null }, keys),
   ).toBeUndefined();
+});
+
+it("pairs many stamps in rule order and retains repeated referents", () => {
+  const before: JsonObject = {},
+    after: JsonObject = {},
+    rules: FieldRule[] = [],
+    expected: FieldRule[] = [];
+  for (let i = 0; i < 256; i++) {
+    const field = "updated_by_user" + i;
+    before["created_by_user" + i + "_id"] = i;
+    after[field + "_id"] = i;
+    rules.push({ rule: "stamp", field, value: "name" });
+    expected.push({ rule: "stamp", field: field + "_id", value: i });
+  }
+  after.updated_by_user0_name = "different";
+  before.created_by_user0_name = "other";
+  rules.push(rules[0]!);
+  expect(pairedStamps(updated(before, after, {}), rules)).toEqual([
+    ...expected,
+    expected[0],
+  ]);
 });

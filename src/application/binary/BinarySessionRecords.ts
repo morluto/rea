@@ -174,6 +174,10 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceInspectionRecords(operation);
   }
 
+  ownsEvidenceMembership(records: readonly Evidence[]): boolean {
+    return this.#records.evidenceInspectionRecords().records === records;
+  }
+
   immutableEvidenceBundle(): EvidenceBundle {
     return this.#records.immutableEvidenceBundle();
   }
@@ -284,6 +288,7 @@ export abstract class BinarySessionRecords {
         : evidenceBundleForTarget(
             this.#records.immutableEvidenceBundle(),
             target.sha256,
+            "immutable",
           ),
       ownership,
     );

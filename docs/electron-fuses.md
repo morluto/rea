@@ -70,7 +70,14 @@ byte is preserved and the enforcement outcome is `unknown`.
 ## Unknown and multiple sentinels
 
 No sentinel means the fuse state is unknown. It does not mean the fuses are
-disabled. A wire that continues past the slice is reported as truncated, with
+disabled. Check `complete` on each entry in `sentinels` before interpreting
+`sentinel_count`. A slice ending at the end of the file can contain just the
+first 4 to 31 bytes of the 32-byte sentinel. That prefix counts as one
+sentinel with `complete: false`, `wire_version: null`, `declared_length: null`
+and an empty `fuses` list. A shorter prefix or a prefix at the end of an
+interior slice does not count.
+
+A wire that continues past the slice is reported as truncated, with
 only the fuse bytes that were present. Two or more sentinels in one slice are
 all reported. REA does not pick one.
 
