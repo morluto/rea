@@ -52,6 +52,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
   ...PR_CI_HEALTH_INPUTS,
+  "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
