@@ -19,6 +19,25 @@ rea extract-artifact ./system.img --json
 With MCP, `open_binary` then `inspect_artifact`, and `extract_artifact` to
 write the expanded image.
 
+## When the partition is inside a ZIP
+
+Inspecting a factory ZIP can report `artifact_format: "android-sparse-image"`
+for `system.img` with complete ZIP entry coverage. That inventory describes
+the stored partition file. Its `declared_size` is the size of the sparse
+image, and the ZIP inventory has no separate `image.raw` entry for it.
+
+Extract the ZIP to a fresh directory, then inspect the extracted member
+directly to get the sparse header and expanded size. For a ZIP with
+`system.img` at its root, run these commands.
+
+```sh
+rea extract-artifact ./factory.zip --output-root "$PWD/factory" --json
+rea inspect-artifact ./factory/system.img --detail complete --json
+```
+
+For example, a 44-byte sparse image with one 4,096-byte FILL block has
+`expanded_size: 4096`. Use that size when budgeting for `image.raw`.
+
 ## Header and chunks
 
 Root `format_metadata` (kind `android-sparse-image`) records the header:
@@ -55,11 +74,21 @@ and ext4 or EROFS partitions stay `file`.
 
 ## Failures and bounded work
 
+If the entire file is the three bytes `3a ff 26`, REA recognizes a sparse
+image even though the final magic byte (`ed`) is missing. A three-byte
+sample from a longer file is insufficient. For the short file,
+`inspect-artifact --json` reports `unsupported_target` with
+`details.failure_kind` set to `truncated` and `details.field` set to
+`sparse_header`. The 28 bytes in `details.required_bytes` cover the fixed
+header. Retrieve the complete image before attempting expansion.
+
 A chunk with an unknown type, a `total_sz` that disagrees with its type and
 block count, a zero block size, or a block size that is not a multiple of 4 is
 malformed. A chunk table whose output blocks do not equal `total_blks` is
 malformed. A chunk header or RAW chunk that ends past the file is truncated,
-and so is a `total_chunks` whose chunk headers cannot fit in the file.
+and so is a `total_chunks` whose chunk headers cannot fit in the file;
+truncated header and chunk failures report `details.offset`, `details.field`,
+`details.available_bytes` and `details.required_bytes`.
 
 The reader reads the 28-byte header, then only the extension `file_hdr_sz`
 declares, and admits two per-call limits before any chunk is read:

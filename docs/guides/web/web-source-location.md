@@ -14,8 +14,10 @@ rea trace-web-source-location \
 ```
 
 The six positional arguments select the manifest, zero-based script index,
-absolute map path, absolute map URL context, one-based generated line and
-zero-based UTF-16 column. The MCP arguments are:
+local map path, absolute map URL context, one-based generated line and
+zero-based UTF-16 column. The CLI resolves relative manifest and map paths
+against the current working directory. In MCP, supply absolute local paths
+for both `manifest_path` and `source_map.path`:
 
 ```json
 {
@@ -122,11 +124,24 @@ are made.
 Summary delivery is useful for large point answers. Complete output can answer
 a small-map task with fewer calls.
 
-With `detail` omitted, `trace_web_source_location` returns complete Evidence
-inline when it fits the
+With `detail` omitted, complete Evidence returns inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Complete delivery includes raw map text and embedded source content. Select
-`detail: "summary"` in MCP, or `--detail summary` with
+Complete delivery includes raw map text and embedded source content.
+
+On the CLI, an over-budget result includes `delivery` information and
+a summary when that also fits. Check `delivery.retained` to see whether
+the complete record was saved. When `delivery.next` is present, pass its
+arguments to `rea inspect-analysis-view` to page the saved record.
+`--no-retain` skips the cache write. Use `--detail complete` for the full
+inline record, or the explicit summary and bundle options below.
+
+On MCP, automatic summary delivery needs a session that retains Evidence and
+offers `inspect_analysis_view`. A retained summary includes `delivery`
+metadata. If the summary itself exceeds the budget, the `resource_constraint`
+error provides the paging call at `details.reported_limits.agent_budget.next`.
+Use `detail: "complete"` to request the full record inline.
+
+Select `detail: "summary"` in MCP, or `--detail summary` with
 `--evidence_output /analysis/source-point.json` in CLI, to retain the same complete
 Evidence and return body-free point metadata. Summary includes source/map/manifest
 identity, requested and matched generated positions, original source positions,
@@ -143,7 +158,11 @@ Summary returns the first metadata page (up to 64 matches and 1 MiB), with expli
 alternative remains in the parent, including duplicate reported names, distinct
 indexed-section/source indexes and generated-only segments. Page exhaustion describes
 the retained lookup alternatives; execution and deployment authenticity remain unknown.
-For another page, call `inspect_analysis_view` with the same retained parent:
+For each subsequent page, pass `coverage.next_offset` as `view.offset` to
+`inspect_analysis_view` with the same retained parent. Stop when it is `null`.
+The byte allowance can shorten a page, so advancing by the requested limit
+can skip matches. For example, if the first page reports `next_offset: 1`,
+continue with:
 
 ```json
 {
@@ -154,7 +173,7 @@ For another page, call `inspect_analysis_view` with the same retained parent:
   "view": {
     "kind": "source-location",
     "collection": "matches",
-    "offset": 64,
+    "offset": 1,
     "limit": 64
   }
 }
@@ -235,7 +254,8 @@ For example, a valid 10 MiB selected local map can be retried with:
 ```
 
 Keep the original manifest/map/point selection in that retry. The CLI spelling
-is `--source-map-bytes 8388608`; the other local flags are
+is `--source-map-bytes 16777216` for the same 16 MiB allowance.
+The other local flags are
 `--source-map-output-bytes`, `--source-map-decoded-rows`,
 `--source-map-decoded-segments`, `--source-map-decoded-records`,
 `--source-map-section-depth` and `--source-map-codec-heap-mib`.

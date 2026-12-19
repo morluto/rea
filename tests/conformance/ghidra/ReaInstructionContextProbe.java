@@ -113,7 +113,7 @@ public class ReaInstructionContextProbe extends GhidraScript {
     private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
         for (Class<?> type = owner; type != null; type = type.getSuperclass()) {
             try { return type.getDeclaredField(name); }
-            catch (NoSuchFieldException absent) { /* Check the inherited API owner. */ }
+            catch (NoSuchFieldException absent) {}
         }
         throw new NoSuchFieldException(name);
     }

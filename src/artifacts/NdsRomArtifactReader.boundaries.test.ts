@@ -50,6 +50,21 @@ describe("Nintendo DS ROM boundaries", () => {
     });
   });
 
+  it("reports a cartridge header cut before its 0x200-byte extent as truncated", async () => {
+    const rom = ndsRomFixture();
+    for (const size of [0x160, 0x1ff])
+      await expect(read(rom.subarray(0, size))).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nds",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: size, requiredBytes: 0x200 },
+        },
+      });
+  });
+
   it("omits an ARM9 binary that ends past the file", async () => {
     const rom = ndsRomFixture();
     rom.writeUInt32LE(0x10_0000, 0x2c);

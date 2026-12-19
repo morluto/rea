@@ -45,6 +45,25 @@ export class GpuReportCapacityFailure extends BinaryResourceFailure {
 export const rejectGpu = (message: string): never => {
   throw new BinaryFormatFailure("malformed", message);
 };
+export const rejectGpuTruncatedHeader = (
+  message: string,
+  facts: {
+    readonly format: string;
+    readonly offset: number;
+    readonly availableBytes: number;
+    readonly requiredBytes: number;
+  },
+): never => {
+  throw new BinaryFormatFailure("truncated", message, {
+    format: facts.format,
+    offset: facts.offset,
+    field: "header",
+    extent: {
+      availableBytes: facts.availableBytes,
+      requiredBytes: facts.requiredBytes,
+    },
+  });
+};
 export const gpuCount = (value: bigint): number => {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
     rejectGpu("GPU range exceeds exact host offset precision");
