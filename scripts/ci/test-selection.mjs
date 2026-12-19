@@ -309,8 +309,8 @@ const untracedInput = (path) =>
 
 const SPECIFIER =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
-const STATIC_IMPORT_TEMPLATE =
-  /\bimport\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
+const STATIC_PATH_TEMPLATE =
+  /\b(?:import|new\s+URL)\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
 const vitestImports = ["mock", "doMock", "importActual", "importMock"];
 const vitestSpecifiers = function* (source) {
   if (!vitestImports.some((method) => source.includes(method))) return;
@@ -334,7 +334,7 @@ const importsOf = (path, source) =>
   [
     ...Array.from(source.matchAll(SPECIFIER), ([, specifier]) => specifier),
     ...Array.from(
-      source.matchAll(STATIC_IMPORT_TEMPLATE),
+      source.matchAll(STATIC_PATH_TEMPLATE),
       ([, specifier]) => specifier,
     ).filter((specifier) => !specifier.includes("${")),
     ...vitestSpecifiers(source),
