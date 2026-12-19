@@ -53,11 +53,19 @@ const decodeAll = (bytes: Buffer, objectHeaderStart = 0, chunkSize = 64) => {
 };
 
 describe("hasSystemdJournalHeader", () => {
-  it("recognizes the 8-byte LPKSHHRH signature and rejects shorter or mismatched prefixes", () => {
-    expect(hasSystemdJournalHeader(MAGIC)).toBe(true);
-    expect(hasSystemdJournalHeader(makeJournalHeader())).toBe(true);
-    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7))).toBe(false);
-    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"))).toBe(
+  it("recognizes the 8-byte LPKSHHRH signature or a whole file cut inside it and rejects mismatched prefixes", () => {
+    const header = makeJournalHeader();
+    expect(hasSystemdJournalHeader(MAGIC, MAGIC.length)).toBe(true);
+    expect(hasSystemdJournalHeader(header, header.length)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), 7)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), HEADER_SIZE)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.alloc(0), 0)).toBe(false);
+    expect(hasSystemdJournalHeader(Buffer.from("LPKX", "latin1"), 4)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"), 8)).toBe(
       false,
     );
   });
@@ -74,6 +82,42 @@ describe("createJournalDecoder", () => {
   it("rejects input without a valid journal signature", () => {
     const result = decodeAll(Buffer.alloc(HEADER_SIZE, 0x41));
     expect(result.ok).toBe(false);
+  });
+
+  it("reports a file shorter than the 208-byte header with its byte extent", () => {
+    for (const available of [8, 40, 207]) {
+      const bytes = Buffer.alloc(available);
+      MAGIC.copy(bytes, 0);
+      const result = decodeAll(bytes);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toMatchObject({
+        kind: "truncated",
+        extent: { availableBytes: available, requiredBytes: HEADER_SIZE },
+      });
+    }
+  });
+
+  it("keeps short input without a journal signature malformed", () => {
+    expect(decodeAll(Buffer.alloc(40))).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it("reports the bytes the decoder received when the journal header stream ends early", () => {
+    const decoder = createJournalDecoder(HEADER_SIZE);
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    const bytes = Buffer.alloc(40);
+    MAGIC.copy(bytes, 0);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    expect(decoder.value.finish()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: { availableBytes: bytes.length, requiredBytes: HEADER_SIZE },
+      },
+    });
   });
 
   it("parses header facts and distinguishes boot_id from tail_entry_boot_id via compatible flags", () => {

@@ -552,5 +552,5 @@ it("keeps an SMD-sized file once the header is an SMD dump", () => {
   const finished = decoder.value.finish();
   expect(finished.ok).toBe(false);
   if (finished.ok) return;
-  expect(finished.error.kind).toBe("malformed");
+  expect(finished.error.kind).toBe("truncated");
 });

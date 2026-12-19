@@ -83,10 +83,17 @@ import {
   createXmlPlistSignatureProbe,
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
-import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
+import {
+  hasDiskImageSignature,
+  rawDiskImageHeaderTruncation,
+} from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
-import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import {
+  isTruncatedQualcommMbnSelection,
+  recognizeArtifactFormat,
+} from "../domain/artifactFormatRecognition.js";
 import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
+import { isTruncatedRiffXma2Selection } from "../domain/mediaAssetFormats.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
@@ -110,6 +117,7 @@ import {
 } from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
+  isZipJvmArchiveFormat,
   zipRootPackageFormat,
 } from "../domain/zipPackageFormat.js";
 
@@ -429,7 +437,7 @@ const readOpenedBinaryTarget = async (
       selection,
       { explicit: true, ...(signal === undefined ? {} : { signal }) },
     );
-    if (!located.ok)
+    if (!located.ok && typeof located.error === "string")
       return err(
         new BinaryTargetError(
           path,
@@ -744,7 +752,11 @@ const zipRootFormatByContent = async (
   read: (position: number, length: number) => Promise<Uint8Array>,
 ) => {
   const named = zipRootPackageFormat(path);
-  if (named !== "zip" || path.toLowerCase().endsWith(".aab")) return named;
+  if (
+    (named !== "zip" && !isZipJvmArchiveFormat(named)) ||
+    path.toLowerCase().endsWith(".aab")
+  )
+    return named;
   return (await zipDeclaresAndroidPackage(size, read)) === true ? "apk" : named;
 };
 
@@ -893,29 +905,39 @@ const detectArtifactFormat = async (
         ...(signal === undefined ? {} : { signal }),
       });
       kubernetesAuditEvent = probe.finish(initial.size) ?? false;
-    } else
-      espFlashLayout = (
-        await locateEspFlashLayout(
-          initial.size,
-          readCachedRange,
-          {},
-          { explicit: false, ...(signal === undefined ? {} : { signal }) },
-        )
-      ).ok;
+    } else {
+      const located = await locateEspFlashLayout(
+        initial.size,
+        readCachedRange,
+        {},
+        { explicit: false, ...(signal === undefined ? {} : { signal }) },
+      );
+      espFlashLayout = located.ok || typeof located.error !== "string";
+    }
     recognition = recognizeArtifactFormat(
       recognitionInput(),
       recognition.index,
     );
   }
+  if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
+    return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);
   if (named !== undefined && !claimsExecutableHeader(magic, initial.size))
     return named;
+  if (isTruncatedRiffXma2Selection(path, recognitionPrefix, initial.size))
+    return "riff-xma2";
   if (lower.endsWith(".pkg") && hasXarMagic(magic)) return "pkg";
-  if (
-    lower.endsWith(".dmg") &&
-    (await hasDiskImageSignature(initial.size, readCachedRange))
-  )
-    return "dmg";
+  if (lower.endsWith(".dmg")) {
+    const truncation = rawDiskImageHeaderTruncation(magic, initial.size);
+    if (truncation !== undefined)
+      throw new BinaryTargetError(
+        path,
+        `truncated ${truncation.label}: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
+        { constraint: "file_format_rejected" },
+      );
+    if (await hasDiskImageSignature(initial.size, readCachedRange))
+      return "dmg";
+  }
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: initial.size,
