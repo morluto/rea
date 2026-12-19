@@ -48,6 +48,8 @@
 
 - Request MCP bundle-comparison summaries and exact change pages without replaying complete results.
 
+- Read shared Binary Ninja headless session limitations once through linked MCP Evidence. The CLI keeps them inline.
+
 - Analyze ARMv7-A ELF32 executables with Ghidra, preserving AEABI declarations and pinned ARM/Thumb decoding through CLI, MCP and snapshots. Accept valid padded ELF section headers without allocating their full table. [#1922](https://github.com/morluto/rea/pull/1922). Thanks @BaaRai.
 
 - Reduce small physical reads when processing adjacent members in ZIP archives.
