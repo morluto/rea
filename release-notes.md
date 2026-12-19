@@ -2885,6 +2885,7 @@
 * **devicetree:** share adapter refusal fixtures ([#20663](https://github.com/morluto/rea/issues/20663)) ([b02278e](https://github.com/morluto/rea/commit/b02278e5ab625f50220095c32f602d759365d175))
 * **dmg:** align truncated HFS+ coverage with volume header admission ([#21775](https://github.com/morluto/rea/issues/21775)) ([15060be](https://github.com/morluto/rea/commit/15060be204f64ed110d891df4650560d0042165a))
 * **doctor:** consolidate repeated JADX readiness scenarios ([#18612](https://github.com/morluto/rea/issues/18612)) ([018239e](https://github.com/morluto/rea/commit/018239e7ee9590eb70607596ae81dafaa8c7a2d8))
+* **doctor:** make client probe fixtures portable on Windows ([#21700](https://github.com/morluto/rea/issues/21700)) ([512df02](https://github.com/morluto/rea/commit/512df0288fecd3a415c3990ae9199d38ad6ae2f1))
 * **doctor:** share the DeepSeek registration fixture header ([#18475](https://github.com/morluto/rea/issues/18475)) ([d4ec6ab](https://github.com/morluto/rea/commit/d4ec6ab527297f9ee13446c16caa812cdff0a30a))
 * **domain:** add unit tests for artifactNameSelection ([#18839](https://github.com/morluto/rea/issues/18839)) ([f97cbc2](https://github.com/morluto/rea/commit/f97cbc289fd53a784f9b759f1b7888596a5c769b))
 * **domain:** cover map set identity and cancellation deduplication ([#19624](https://github.com/morluto/rea/issues/19624)) ([924a65f](https://github.com/morluto/rea/commit/924a65fa56e4ec7f65cda5be6947366807e74d24))
