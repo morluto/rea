@@ -254,6 +254,7 @@ class HtmlReferences(PageMetadata):
         )
         for attribute, applies in (
             ("src", uses_src),
+            ("href", tag == "link"),
             ("poster", tag == "video"),
             ("data", tag == "object"),
         ):
