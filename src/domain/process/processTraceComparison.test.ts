@@ -609,6 +609,228 @@ it("prefers an earlier selected timing divergence over a later semantic change",
 });
 
 describe("finite trace dimension attribution", () => {
+  it.each(["process", "terminal_raw"] as const)(
+    "does not report accepted terminal timing before a rejected %s observation",
+    (source) => {
+      const early = { sequence: 0, at_ms: 10, data: "same" };
+      const late = { ...early, at_ms: 20 };
+      const worker = { ...processStarted, at_ms: 40 };
+      const frame = { sequence: 1, at_ms: 50, data: "later" };
+      const observed = (first: typeof early, accepted: boolean) =>
+        source === "process"
+          ? capture({
+              frames: [first],
+              process_samples: [
+                accepted ? worker : { ...worker, command: "different" },
+              ],
+              event_journal: [
+                { collection: "frames", index: 0 },
+                { collection: "process_samples", index: 0 },
+              ],
+            })
+          : capture({
+              frames: [first, accepted ? frame : { ...frame, at_ms: 60 }],
+              process_samples: [],
+              event_journal: [
+                { collection: "frames", index: 0 },
+                { collection: "frames", index: 1 },
+              ],
+            });
+      const specification = finiteTraceSpecification(
+        [
+          {
+            id: "early",
+            source: "terminal_raw",
+            exact: early,
+            cardinality: { kind: "optional" },
+          },
+          {
+            id: "late",
+            source: "terminal_raw",
+            exact: late,
+            cardinality: { kind: "optional" },
+          },
+          {
+            id: "later",
+            source,
+            exact: source === "process" ? worker : frame,
+            cardinality: { kind: "required" },
+          },
+        ],
+        [
+          { id: "early_raw", trace: ["early", "later"] },
+          { id: "late_raw", trace: ["late", "later"] },
+        ],
+      );
+
+      expect(
+        compareProcessCaptures(observed(early, true), observed(late, false), {
+          traceSpecification: specification,
+        }),
+      ).toMatchObject({
+        trace: { verdict: "different" },
+        first_divergence:
+          source === "process"
+            ? { status: "found", dimension: "process", left_at_ms: 40 }
+            : {
+                status: "found",
+                dimension: "terminal",
+                index: 1,
+                left_at_ms: 50,
+                right_at_ms: 60,
+              },
+      });
+    },
+  );
+
+  it.each(["terminal_raw", "process"] as const)(
+    "reports a later rejected %s timestamp after both captures reject the same event",
+    (source) => {
+      const early = { sequence: 0, at_ms: 10, data: "accepted" };
+      const late = { ...early, at_ms: 20 };
+      const common = { sequence: 1, at_ms: 30, data: "unexpected" };
+      const observe = (first: typeof early, atMs: number) =>
+        capture({
+          frames:
+            source === "terminal_raw"
+              ? [first, common, { sequence: 2, at_ms: atMs, data: "later" }]
+              : [first, common],
+          process_samples:
+            source === "process" ? [{ ...processStarted, at_ms: atMs }] : [],
+          event_journal: [
+            { collection: "frames", index: 0 },
+            { collection: "frames", index: 1 },
+            source === "terminal_raw"
+              ? { collection: "frames", index: 2 }
+              : { collection: "process_samples", index: 0 },
+          ],
+        });
+      const events: ProcessTraceSpecification["events"] = [
+        {
+          id: "early",
+          source: "terminal_raw",
+          exact: early,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "late",
+          source: "terminal_raw",
+          exact: late,
+          cardinality: { kind: "optional" },
+        },
+        ...(source === "process"
+          ? [
+              {
+                id: "worker",
+                source,
+                exact: { ...processStarted, at_ms: 40 },
+                cardinality: { kind: "optional" as const },
+              },
+            ]
+          : []),
+      ];
+      const dimension = source === "process" ? "process" : "terminal";
+      const result = compareProcessCaptures(
+        observe(early, 50),
+        observe(late, 60),
+        {
+          traceSpecification: finiteTraceSpecification(events, [
+            { id: "early_raw", trace: ["early"] },
+            { id: "late_raw", trace: ["late"] },
+          ]),
+        },
+      );
+      expect(result[dimension]).toBe("changed");
+      expect(result).toMatchObject({
+        trace: {
+          verdict: "different",
+          diagnostic: {
+            kind: "predicate",
+            side: "left",
+            locations: [{ collection: "frames", index: 1 }],
+          },
+          left: { raw_trace: [{ event_id: "early" }] },
+          right: { raw_trace: [{ event_id: "late" }] },
+        },
+        first_divergence: {
+          status: "found",
+          dimension,
+          index: source === "process" ? 0 : 2,
+          left_at_ms: 50,
+          right_at_ms: 60,
+        },
+      });
+    },
+  );
+
+  it("reports a rendered change after raw timing accepted by the trace", () => {
+    const raw = { sequence: 0, at_ms: 10, data: "same" };
+    const laterRaw = { ...raw, at_ms: 20 };
+    const observed = (frame: typeof raw, line: string) =>
+      capture({
+        frames: [frame],
+        rendered_frames: [
+          {
+            sequence: 0,
+            at_ms: 50,
+            columns: 5,
+            rows: 1,
+            cursor_x: line.length,
+            cursor_y: 0,
+            active_buffer: "normal",
+            lines: [line],
+            serialized_state: line,
+          },
+        ],
+        process_samples: [],
+        event_journal: [
+          { collection: "frames", index: 0 },
+          { collection: "rendered_frames", index: 0 },
+        ],
+      });
+    const specification = finiteTraceSpecification(
+      [
+        {
+          id: "early",
+          source: "terminal_raw",
+          exact: raw,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "late",
+          source: "terminal_raw",
+          exact: laterRaw,
+          cardinality: { kind: "optional" },
+        },
+      ],
+      [
+        { id: "early_raw", trace: ["early"] },
+        { id: "late_raw", trace: ["late"] },
+      ],
+    );
+
+    expect(
+      compareProcessCaptures(
+        observed(raw, "left"),
+        observed(laterRaw, "right"),
+        {
+          traceSpecification: specification,
+        },
+      ),
+    ).toMatchObject({
+      trace: { verdict: "equivalent" },
+      terminal: "changed",
+      first_divergence: {
+        status: "found",
+        dimension: "terminal",
+        left_at_ms: 50,
+        right_at_ms: 50,
+        left: { kind: "rendered", serialized_state: "left" },
+        right: { kind: "rendered", serialized_state: "right" },
+      },
+    });
+  });
+
   it("attributes a finite-trace omission to the omitted event dimension", () => {
     const left = capture({
       frames: [terminal],

@@ -180,19 +180,46 @@ const differingFieldPaths = (
   return output.sort();
 };
 
+const semanticExitObservation = ({
+  finalization,
+  ...exit
+}: ProcessCapture["exit"]) => ({
+  ...exit,
+  ...(finalization === undefined
+    ? {}
+    : {
+        finalization: {
+          requested_ms: finalization.requested_ms,
+          exit_code: finalization.exit_code,
+          signals: finalization.signals.map(
+            ({ sent_at_ms: _sentAtMs, ...signal }) => signal,
+          ),
+        },
+      }),
+});
+
+const semanticSettlement = ({
+  elapsed_ms: _elapsedMs,
+  ...settlement
+}: ProcessCapture["settlement"]) => settlement;
+
 const exitComparisonObservation = (
   capture: ProcessCapture,
-  ignoredFields?: readonly string[],
+  timing?: TimedSource,
 ): unknown =>
   comparableProcessObservationPayload(
     {
-      ...capture.exit,
+      ...(timing?.indices.has(0) === false
+        ? semanticExitObservation(capture.exit)
+        : capture.exit),
       settlement: comparableProcessObservationPayload(
-        capture.settlement,
-        ignoredFields,
+        timing?.indices.has(1) === false
+          ? semanticSettlement(capture.settlement)
+          : capture.settlement,
+        timing?.ignoredFields,
       ),
     },
-    ignoredFields,
+    timing?.ignoredFields,
   );
 
 export const processDimensionObservations = (
@@ -234,28 +261,13 @@ const comparableProcessDimensionObservations = (
       return capture.interaction_events.map(
         ({ dispatched_at_ms: _dispatchedAtMs, ...event }) => event,
       );
-    case "exit": {
-      const { finalization, ...exit } = capture.exit;
-      const { elapsed_ms: _settlementElapsedMs, ...settlement } =
-        capture.settlement;
+    case "exit":
       return [
         {
-          ...exit,
-          ...(finalization === undefined
-            ? {}
-            : {
-                finalization: {
-                  requested_ms: finalization.requested_ms,
-                  exit_code: finalization.exit_code,
-                  signals: finalization.signals.map(
-                    ({ sent_at_ms: _sentAtMs, ...signal }) => signal,
-                  ),
-                },
-              }),
-          settlement,
+          ...semanticExitObservation(capture.exit),
+          settlement: semanticSettlement(capture.settlement),
         },
       ];
-    }
     case "filesystem":
       return capture.filesystem_checkpoints.map(
         ({ at_ms: _atMs, ...checkpoint }) => checkpoint,
@@ -417,9 +429,11 @@ const firstCollectionDivergence = (
   rightComparable: readonly unknown[],
   leftObserved: readonly unknown[],
   rightObserved: readonly unknown[],
+  indices?: ReadonlySet<number>,
 ): FoundDivergence | null => {
   const length = Math.max(leftComparable.length, rightComparable.length);
   for (let index = 0; index < length; index += 1) {
+    if (indices !== undefined && !indices.has(index)) continue;
     const leftComparisonValue = leftComparable[index] ?? null;
     const rightComparisonValue = rightComparable[index] ?? null;
     if (sameJsonValue(leftComparisonValue, rightComparisonValue)) continue;
@@ -470,6 +484,7 @@ const firstTerminalDivergence = (
         : semanticRaw(right),
       leftRaw,
       rightRaw,
+      timedSources?.get("terminal_raw")?.indices,
     ),
     firstCollectionDivergence(
       "terminal",
@@ -481,6 +496,7 @@ const firstTerminalDivergence = (
         : semanticRendered(right),
       leftRendered,
       rightRendered,
+      timedSources?.get("terminal_rendered")?.indices,
     ),
   ]);
   return candidate.status === "found" ? candidate : null;
@@ -525,25 +541,36 @@ const includesCaptureLocalTiming = (value: unknown): boolean => {
   );
 };
 
-type TimedSources = ReadonlyMap<
-  ProcessObservationSource,
-  readonly string[] | undefined
->;
+interface TimedSource {
+  readonly ignoredFields: readonly string[] | undefined;
+  readonly indices: ReadonlySet<number>;
+}
 
-const explicitlyTimedSources = (
-  specification: ProcessTraceSpecification | undefined,
-): TimedSources =>
-  new Map(
-    specification?.events.flatMap((event) => {
-      const exact = comparableProcessObservationPayload(
-        event.exact,
-        event.ignore_fields,
-      );
-      return includesCaptureLocalTiming(exact)
-        ? [[event.source, event.ignore_fields] as const]
-        : [];
-    }),
-  );
+type TimedSources = ReadonlyMap<ProcessObservationSource, TimedSource>;
+
+const rejectedTimedSources = (
+  specification: ProcessTraceSpecification,
+  evaluation: ReturnType<typeof evaluateProcessTraceComparison>,
+): TimedSources => {
+  const rejected = new Map<ProcessObservationSource, Set<number>>();
+  for (const { source, location } of evaluation.rejectedPredicates) {
+    const indices = rejected.get(source);
+    if (indices === undefined) rejected.set(source, new Set([location.index]));
+    else indices.add(location.index);
+  }
+  const timed = new Map<ProcessObservationSource, TimedSource>();
+  for (const event of specification.events) {
+    const indices = rejected.get(event.source);
+    if (indices === undefined || timed.has(event.source)) continue;
+    const exact = comparableProcessObservationPayload(
+      event.exact,
+      event.ignore_fields,
+    );
+    if (includesCaptureLocalTiming(exact))
+      timed.set(event.source, { ignoredFields: event.ignore_fields, indices });
+  }
+  return timed;
+};
 
 const timedProcessDimensionObservations = (
   capture: ProcessCapture,
@@ -554,7 +581,7 @@ const timedProcessDimensionObservations = (
   if (dimension === "exit")
     return [exitComparisonObservation(capture, timedSources.get("lifecycle"))];
   if (dimension !== "interaction") return observed;
-  const ignoredFields = timedSources.get("interaction");
+  const ignoredFields = timedSources.get("interaction")?.ignoredFields;
   return ignoredFields === undefined
     ? observed
     : observed.map((value) =>
@@ -784,11 +811,16 @@ export const compareProcessCaptures = (
           traceEvaluation,
           [left, right],
         );
-  const timedSources = explicitlyTimedSources(options.traceSpecification);
+  const timedSources: TimedSources =
+    traceEvaluation?.result.verdict === "different" &&
+    options.traceSpecification !== undefined
+      ? rejectedTimedSources(options.traceSpecification, traceEvaluation)
+      : new Map();
   const timedDimensions = dimensionsForTraceSources(
     new Set(timedSources.keys()),
   );
-  const ignoredInteractionFields = timedSources.get("interaction");
+  const ignoredInteractionFields =
+    timedSources.get("interaction")?.ignoredFields;
   const capturesTruncated = left.truncated || right.truncated;
   const unresolvedFilesystemEffects =
     !capturesTruncated &&
@@ -804,7 +836,9 @@ export const compareProcessCaptures = (
       const observedLeft = processDimensionObservations(left, dimension);
       const observedRight = processDimensionObservations(right, dimension);
       const timedCandidate =
-        dimensions[dimension] === "changed" && timedDimensions.has(dimension)
+        (dimensions[dimension] === "unchanged" ||
+          dimensions[dimension] === "changed") &&
+        timedDimensions.has(dimension)
           ? dimension === "terminal"
             ? firstTerminalDivergence(left, right, timedSources)
             : firstCollectionDivergence(
@@ -823,8 +857,12 @@ export const compareProcessCaptures = (
                 ),
                 observedLeft,
                 observedRight,
+                dimension === "exit"
+                  ? undefined
+                  : timedSources.get(dimension)?.indices,
               )
           : null;
+      if (timedCandidate !== null) dimensions[dimension] = "changed";
       if (
         dimension === "interaction" &&
         timedCandidate !== null &&
