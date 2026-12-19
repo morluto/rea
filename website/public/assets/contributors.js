@@ -1,4 +1,8 @@
-import { t } from "./i18n.js";
+const translate = (message, values = {}) =>
+  message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+    Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
+let t = translate;
 
 const search = document.querySelector("[data-contributors-search]");
 const input = document.getElementById("contributor-search");
@@ -28,4 +32,13 @@ if (search && input && status && empty) {
   input.addEventListener("search", filterContributors);
   filterContributors();
   search.hidden = false;
+  import("./i18n.js").then(
+    ({ t: translateLabel }) => {
+      t = translateLabel;
+      filterContributors();
+    },
+    (cause) => {
+      console.error("Contributor label translation failed", cause);
+    },
+  );
 }
