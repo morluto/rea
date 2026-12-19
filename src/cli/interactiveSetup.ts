@@ -51,6 +51,7 @@ export const confirmInteractiveSetup = async (
       "│  Understand local apps and binaries from your terminal or agent.",
     );
     renderDetectedSummary(context?.clientStates ?? []);
+    renderREAWarning();
     renderKeyboardHelp(accessible);
   }
   if (context?.stage === "select") {
@@ -193,7 +194,7 @@ const selectSetupActions = async (
     const included = await confirm({
       ...promptStreams,
       ...(signal === undefined ? {} : { signal }),
-      message: "Install Hopper for deep binary analysis?",
+      message: "REA depends on external tools for binary analysis, install Hopper for deep binary analysis?",
       initialValue: false,
       vertical: accessible,
     });
@@ -271,6 +272,13 @@ const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
     detected.length === 0
       ? "◆  No agents detected. Choose any supported agent below."
       : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayName(client.name)))}`,
+  );
+};
+
+const renderREAWarning = (): void => {
+  writeLine("│");
+  writeLine(
+    "│  WARNING: REA IS NOT A BINARY ANALYSIS TOOL, THIRD PARTY TOOLS MAY BE INSTALLED SEPERATELY",
   );
 };
 
