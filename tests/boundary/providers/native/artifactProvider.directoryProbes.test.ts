@@ -6,6 +6,7 @@ import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
 import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
+import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
@@ -140,6 +141,18 @@ describe("directory inspection probes", () => {
       ...MACH_O_STATIC_READERS,
       "inspect_plist",
       "open_binary",
+    ]);
+  });
+
+  it("proposes Windows shortcut inspection for a directory member", async () => {
+    const root = await createTestTempDirectory("rea-artifact-shortcut-");
+    const directory = join(root, "Fixture");
+    await writeFixtureFiles(directory, {
+      "launch.lnk": windowsShortcutBytes(),
+    });
+
+    expect(await probeOperations(directory)).toEqual([
+      "inspect_windows_shortcut",
     ]);
   });
 
