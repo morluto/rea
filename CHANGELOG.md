@@ -116,6 +116,8 @@
 
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
+- Retry restoring the previous Binary Ninja GUI view on close after a failed Raw read and a timed-out switch back. Preserve later selections by other clients.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Reduce CLI filtering work when multiple fields in `--filter-output` select the same array slice. [#20665](https://github.com/morluto/rea/pull/20665).

@@ -102,7 +102,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   #tail: Promise<void> = Promise.resolve();
   #binding: BinaryNinjaBinding | undefined;
   #previousActiveView: string | null | undefined;
-  #lastSelection: string | undefined;
+  #confirmedSelection: string | undefined;
+  #pendingSelection: string | undefined;
   #closed = false;
   #closing = false;
   #closePromise: Promise<Result<null, AnalysisError>> | undefined;
@@ -342,7 +343,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     try {
       if (!this.connection.connected) {
         this.#previousActiveView = undefined;
-        this.#lastSelection = undefined;
+        this.#confirmSelection(undefined);
         this.#binding = undefined;
       }
       if (this.#binding === undefined) await this.#connect(options?.signal);
@@ -397,7 +398,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   async #setActive(handle: string, signal?: AbortSignal) {
     if (isAborted(signal))
       throw cancelledBy("bn_binary_view_set_active", signal);
-    this.#lastSelection = handle;
+    this.#pendingSelection = handle;
     const reply = await this.connection.call(
       "bn_binary_view_set_active",
       { binaryView: handle },
@@ -409,6 +410,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       throw new AnalysisProtocolError(
         "Binary Ninja activated a different BinaryView than requested.",
       );
+    this.#confirmSelection(handle);
     return { binaryView, source: selected.binaryView };
   }
 
@@ -418,10 +420,28 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     ).binaryView;
   }
 
-  async #restoreSelection(expected: string, previous: string) {
+  #selectedBySession(handle: string) {
+    return (
+      handle === this.#confirmedSelection || handle === this.#pendingSelection
+    );
+  }
+
+  #confirmSelection(handle: string | undefined) {
+    this.#confirmedSelection = handle;
+    this.#pendingSelection = undefined;
+  }
+
+  async #restoreSelection(previous: string, expected?: string) {
     try {
-      if ((await this.#activeView())?.handle === expected)
-        await this.#setActive(previous);
+      const current = (await this.#activeView())?.handle;
+      if (current === undefined || !this.#selectedBySession(current)) return;
+      this.#confirmSelection(current);
+      if (
+        current === previous ||
+        (expected !== undefined && current !== expected)
+      )
+        return;
+      await this.#setActive(previous);
     } catch {}
   }
 
@@ -522,18 +542,25 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       signal,
     );
     const views = await this.#targetViews(item.openItem, signal);
-    if (bound !== undefined) {
-      if (views.active && views.active !== this.#lastSelection)
+    if (views.active && this.#previousActiveView !== undefined) {
+      const rediscoveredAnalysis =
+        bound === undefined && views.active === views.analysis;
+      if (this.#selectedBySession(views.active))
+        this.#confirmSelection(views.active);
+      else if (!rediscoveredAnalysis) {
         this.#previousActiveView = views.active;
-      if (
-        item.openItem === bound.openItem &&
-        sameBinaryNinjaHostPath(item.path, bound.path) &&
-        views.raw === bound.raw &&
-        views.analysis === bound.analysis.handle &&
-        views.viewType === bound.analysis.viewType
-      )
-        return;
+        this.#confirmSelection(undefined);
+      }
     }
+    if (
+      bound !== undefined &&
+      item.openItem === bound.openItem &&
+      sameBinaryNinjaHostPath(item.path, bound.path) &&
+      views.raw === bound.raw &&
+      views.analysis === bound.analysis.handle &&
+      views.viewType === bound.analysis.viewType
+    )
+      return;
     if (this.#previousActiveView === undefined)
       this.#previousActiveView =
         (await this.#activeView(signal))?.handle ?? null;
@@ -584,7 +611,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       return selected.source;
     } catch (cause: unknown) {
       this.#binding = undefined;
-      await this.#restoreSelection(binding.raw, binding.analysis.handle);
+      await this.#restoreSelection(binding.analysis.handle, binding.raw);
       throw cause;
     }
   }
@@ -689,10 +716,10 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     this.#previousActiveView = undefined;
     if (
       previous != null &&
-      this.#lastSelection !== undefined &&
-      previous !== this.#lastSelection
+      (this.#pendingSelection !== undefined ||
+        previous !== this.#confirmedSelection)
     )
-      await this.#restoreSelection(this.#lastSelection, previous);
+      await this.#restoreSelection(previous);
     try {
       await this.connection.close();
       this.#closed = true;
