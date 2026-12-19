@@ -15,6 +15,9 @@ from website import (
 from website_agents import prepare_discovery, prepare_markdown
 
 
+SITEMAP_PATH = "sitemap.xml"
+NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
+
 EXAMPLE_FILES = (
     "package.json",
     "main.js",
@@ -37,7 +40,7 @@ def prepare_sitemap(site):
         ).text = page_url(site, path)
     ET.indent(sitemap, space="  ")
     ET.ElementTree(sitemap).write(
-        site / "sitemap.xml", encoding="utf-8", xml_declaration=True
+        site / SITEMAP_PATH, encoding="utf-8", xml_declaration=True
     )
     print(f"Prepared sitemap.xml ({len(sitemap)} indexable pages).")
 
@@ -82,7 +85,7 @@ def prepare_notes_example(site):
     with ZipFile(contents, "w") as archive:
         for name in EXAMPLE_FILES:
             write_download_member(archive, f"notes-example/{name}", (source / name).read_bytes(), compresslevel=9)
-    destination = site / "examples/notes-example.zip"
+    destination = site / NOTES_DOWNLOAD_PATH
     destination.write_bytes(contents.getvalue())
     print(f"Prepared examples/notes-example.zip ({len(EXAMPLE_FILES)} files).")
 
@@ -263,6 +266,10 @@ def prepare_redirects(site):
 def prepare_assets(site):
     """Finish the shared publish artifact before it replaces the current preview."""
     from rcssmin import cssmin
+    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH):
+        target = site / name
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"Generated output would overwrite {name}")
     stylesheet = site / "assets/styles.css"
     stylesheet.write_text(cssmin(stylesheet.read_text(encoding="utf-8")), encoding="utf-8")
     prepare_search_images(site)

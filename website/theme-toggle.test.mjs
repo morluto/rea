@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
 const origin = "https://rea.tools";
-const openThemePage = async (t, translations) => {
+const openThemePage = async (t, translations, body = null) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -17,7 +18,9 @@ const openThemePage = async (t, translations) => {
     if (url.pathname === "/") {
       return route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><html lang="en"><head><meta name="theme-color" content="#0b0e11" /><script defer src="/assets/theme.js"></script><script type="application/json" id="website-messages">{"Switch to dark mode":"Passer au mode sombre"}</script></head><body><button type="button" data-theme-toggle>Theme</button></body></html>',
+        body:
+          body ??
+          '<!doctype html><html lang="en"><head><meta name="theme-color" content="#0b0e11" /><script defer src="/assets/theme.js"></script><script type="application/json" id="website-messages">{"Switch to dark mode":"Passer au mode sombre"}</script></head><body><button type="button" data-theme-toggle>Theme</button></body></html>',
       });
     }
     if (url.pathname === "/assets/theme.js") {
@@ -102,4 +105,39 @@ await test("the theme switch stays usable when translated labels fail to load", 
     await page.evaluate(() => localStorage.getItem("rea-theme")),
     "light",
   );
+});
+
+await test("the theme switch works without theme-color metadata", async (t) => {
+  const template = await readFile(
+    new URL("templates/theme.html.tmpl", import.meta.url),
+    "utf8",
+  );
+  const bootstrap = template
+    .replace(/<meta name="theme-color"[^>]*>/u, "")
+    .replace("${base}", "/");
+  const page = await openThemePage(
+    t,
+    (route) => route.abort(),
+    `<!doctype html><html lang="en"><head>${bootstrap}</head><body><button type="button" data-theme-toggle>Theme</button></body></html>`,
+  );
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${origin}/`);
+  const toggle = page.locator("[data-theme-toggle]");
+  assert.equal(
+    await toggle.getAttribute("aria-label"),
+    "Switch to light mode",
+    "the switch has an accessible name without a theme-color tag",
+  );
+  await toggle.click();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.theme),
+    "light",
+    "a click still changes the theme without a theme-color tag",
+  );
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("rea-theme")),
+    "light",
+  );
+  assert.deepEqual(errors, []);
 });

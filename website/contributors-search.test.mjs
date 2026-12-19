@@ -116,3 +116,18 @@ await test("Escape cancels contributor search composition without clearing the c
   assert.equal(await input.inputValue(), "");
   assert.equal(await page.locator("[data-contributor]:visible").count(), 2);
 });
+
+await test("contributors match the query restored on history navigation", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.route(origin + "/other", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
+  );
+  await page.goto(origin + "/");
+  const input = page.locator("#contributor-search");
+  await input.fill("ali");
+  await page.goto(origin + "/other");
+  await page.goBack();
+  assert.equal(await input.inputValue(), "ali");
+  assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
+  assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
+});

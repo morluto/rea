@@ -172,7 +172,11 @@ def collect_contributors():
     for number, page in enumerate(pages, 1):
         if page.get("errors"):
             raise ValueError(f"Incomplete GitHub contributor attribution: GraphQL errors on page {number}")
-        for commit in page["data"]["repository"]["object"]["history"]["nodes"]:
+        history = page["data"]["repository"]["object"]["history"]
+        expect_more = number < len(pages)
+        if history.get("pageInfo", {}).get("hasNextPage") is not expect_more:
+            raise ValueError(f"Incomplete GitHub commit history: inconsistent pagination on page {number}")
+        for commit in history["nodes"]:
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
@@ -603,6 +607,12 @@ def new_page(root, route, title, description):
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
+    from website_i18n import languages, reading_pages
+    inventory = languages(root)
+    if alias in {language["code"].casefold() for language in inventory[1:]}:
+        original = site.joinpath(*parts.parts[1:], "index.html")
+        if original in reading_pages(site):
+            raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
@@ -612,7 +622,7 @@ def new_page(root, route, title, description):
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
     )
-    blocks = shared_blocks(root, path, source)
+    blocks = shared_blocks(root, path, source, inventory=inventory)
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)

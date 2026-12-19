@@ -103,11 +103,36 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 AUDIT.AuthoredReference("website/public/map.svg", "//cdn.example/map.png"),
             })
 
-    def test_audit_report_keeps_skipped_svg_sources(self):
+    def test_audit_keeps_valid_links_after_unreadable_text_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             public = root / "website/public"
             public.mkdir(parents=True)
+            for name in ("bad.html", "bad.css", "bad.md"):
+                (public / name).write_bytes(b"\xff")
+            (public / "unreadable.html").mkdir()
+            (public / "good.html").write_text('<a href="https://example.org/guide">Guide</a>', encoding="utf-8")
+            (public / "good.css").write_text('@import "https://example.org/site.css";', encoding="utf-8")
+            (public / "good.md").write_text('[Docs](https://example.org/docs)', encoding="utf-8")
+            discovered = AUDIT.external_links(root)
+        self.assertEqual(set(discovered.links), {
+            "https://example.org/guide", "https://example.org/site.css", "https://example.org/docs",
+        })
+        self.assertCountEqual(
+            [item["source"] for item in discovered.skipped_sources],
+            [f"website/public/{name}" for name in ("bad.html", "bad.css", "bad.md", "unreadable.html")],
+        )
+        for item in discovered.skipped_sources:
+            self.assertEqual(item["status"], "unknown")
+            self.assertIn("cannot read", item["reason"])
+            self.assertNotIn(str(root), item["reason"])
+
+    def test_audit_report_keeps_skipped_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "bad.html").write_bytes(b"\xff")
             (public / "bad.svg").write_text("<svg>", encoding="utf-8")
             (public / "good.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.org/guide"/></svg>',
@@ -129,11 +154,13 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 "sources": ["website/public/good.svg"],
                 "status": "ok",
             })
-            self.assertEqual(len(results), 2)
-            self.assertEqual(results[1]["source"], "website/public/bad.svg")
-            self.assertEqual(results[1]["status"], "unknown")
-            self.assertTrue(results[1]["reason"].startswith("cannot audit SVG:"))
-            self.assertIn("Skipped source files: 1", str(printed.call_args_list))
+            self.assertEqual([item["source"] for item in results[1:]], [
+                "website/public/bad.html", "website/public/bad.svg",
+            ])
+            self.assertEqual([item["status"] for item in results[1:]], ["unknown", "unknown"])
+            self.assertTrue(results[1]["reason"].startswith("cannot read source:"))
+            self.assertTrue(results[2]["reason"].startswith("cannot audit SVG:"))
+            self.assertIn("Skipped source files: 2", str(printed.call_args_list))
 
     def test_external_stylesheet_links_share_probes_and_keep_sources(self):
         with tempfile.TemporaryDirectory() as directory:

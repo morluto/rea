@@ -76,7 +76,10 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
-import { hasDiskImageSignature } from "../../domain/apple/diskImageFormat.js";
+import {
+  gptHeaderTruncation,
+  hasDiskImageSignature,
+} from "../../domain/apple/diskImageFormat.js";
 import {
   DFUSE_SUFFIX_BYTES,
   hasDfuSePrefix,
@@ -499,11 +502,17 @@ const classifyRootFormat = async (
     };
   if (lower.endsWith(".pkg") && hasXarMagic(evidence.prefix))
     return { admission: "pkg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
-  if (
-    lower.endsWith(".dmg") &&
-    (await hasDiskImageSignature(archiveBytes, read))
-  )
-    return { admission: "dmg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  if (lower.endsWith(".dmg")) {
+    const truncation = gptHeaderTruncation(evidence.prefix, archiveBytes);
+    if (truncation !== undefined)
+      throw truncatedArtifact(
+        "dmg",
+        `GPT header requires ${String(truncation.requiredBytes)} bytes, with only ${String(truncation.availableBytes)} bytes available at offset ${String(truncation.offset)}.`,
+        truncation,
+      );
+    if (await hasDiskImageSignature(archiveBytes, read))
+      return { admission: "dmg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  }
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: archiveBytes,

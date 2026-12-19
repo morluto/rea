@@ -200,8 +200,19 @@ selects a universal Mach-O slice.
 | Distinct rustc hashes     | 64                                            | `max_rustc_hashes`                                              |
 | WebAssembly sections      | 65,536 (at most 16,777,216)                   | `max_wasm_sections`                                             |
 
-Empty sections,
-truncated streams, nonpadding bytes after a zlib stream, invalid JSON, duplicate
+If the `.dep-v0` zlib stream ends inside its header, compressed data or
+checksum trailer, `inspect-rust-binary --json` reports `unsupported_target`
+with `details.format` set to `rust-auditable` and `details.failure_kind` set
+to `truncated`. When `details.field` is `section`, `details.offset` points to the
+start of the compressed payload. It does not locate the first missing byte.
+Obtain a complete copy of the binary. A corrupt stream instead reports
+`malformed`.
+
+If the reader reaches `max_compressed_dependency_bytes` while more bytes
+are available, it reports `resource_constraint`. Retry with a larger
+`--max-compressed-dependency-bytes` value.
+
+Empty sections, nonpadding bytes after a zlib stream, invalid JSON, duplicate
 object fields, unknown fields, dependency
 indices outside the package list, more than one root package, and compressed
 dependency sections are typed failures. A cycle is reported and is not walked.
