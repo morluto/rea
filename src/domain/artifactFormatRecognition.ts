@@ -7,9 +7,8 @@ import {
   hasAndroidBootImageMagicPrefix,
 } from "./androidBootImageFormat.js";
 import {
-  ANDROID_DTBO_MAGIC_BYTES,
   hasAndroidDtboMagic,
-  hasAndroidDtboMagicPrefix,
+  hasTruncatedAndroidDtboMagic,
 } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
@@ -277,7 +276,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
   ({ prefix, fileSize }) =>
     hasAndroidDtboMagic(prefix) ||
-    (fileSize < ANDROID_DTBO_MAGIC_BYTES && hasAndroidDtboMagicPrefix(prefix))
+    hasTruncatedAndroidDtboMagic(prefix, fileSize)
       ? { state: "recognized", format: "android-dtbo" }
       : undefined,
   when("android-vbmeta", hasAndroidVbmetaMagic),
