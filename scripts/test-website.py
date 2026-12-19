@@ -1631,6 +1631,35 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             ])
             self.assertIn("index.html: missing local target: missing.png", errors)
 
+    def test_css_feature_tests_do_not_request_placeholder_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "site.css").write_text(
+                '@import url("theme.css") supports(background: url("https://example.test/import-probe.png"));'
+                '@import "https://example.test/palette.css";'
+                '@supports (background: url("probe.png")) { .hero { background: url(real.png) } }'
+                '@media screen { @supports not (mask: url("https://example.test/probe.svg")) {'
+                '.icon { mask: url("https://example.test/actual.svg"); background: url(nested.png) } } }'
+                '@font-face { font-family: Example; src: url(font.woff2) }',
+                encoding="utf-8",
+            )
+            _, _, _, errors = VERIFY.check_site(site)
+            discovery = AUDIT.external_links(root)
+            with patch.object(AUDIT, "probe_url", return_value={"status": "ok"}) as probe:
+                AUDIT.audit_links(discovery.links)
+        self.assertEqual([error for error in errors if error.startswith("site.css:")], [
+            "site.css: missing local target: theme.css",
+            "site.css: missing local target: real.png",
+            "site.css: missing local target: nested.png",
+            "site.css: missing local target: font.woff2",
+        ])
+        self.assertEqual(discovery.skipped_sources, [])
+        self.assertCountEqual([call.args[0] for call in probe.call_args_list], [
+            "https://example.test/palette.css", "https://example.test/actual.svg",
+        ])
+
     def test_blank_video_posters_are_not_current_page_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

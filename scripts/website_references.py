@@ -41,20 +41,32 @@ def _css_component_urls(tokens, *, image_set=False):
             yield from _css_component_urls(token.content)
 
 
-def css_references(source):
-    """Yield decoded CSS URL references in source order."""
-    for rule in parse_stylesheet(source, skip_comments=True, skip_whitespace=True):
+def _css_rule_urls(rules):
+    for rule in rules:
+        if rule.type == "declaration":
+            yield from _css_component_urls(rule.value)
+            continue
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
-        if rule.type == "at-rule" and rule.lower_at_keyword == "namespace":
+        keyword = rule.lower_at_keyword if rule.type == "at-rule" else None
+        if keyword == "namespace":
             continue
-        if rule.type == "at-rule" and rule.lower_at_keyword == "import":
+        if keyword == "import":
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
-            if first is not None and first.type == "string" and first.value:
-                yield first.value
-        yield from _css_component_urls(rule.prelude)
+            if first is not None:
+                if first.type == "string" and first.value:
+                    yield first.value
+                elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
+                    yield from _css_component_urls([first])
+        elif keyword != "supports":
+            yield from _css_component_urls(rule.prelude)
         if rule.content is not None:
-            yield from _css_component_urls(rule.content)
+            yield from _css_rule_urls(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
+
+
+def css_references(source):
+    """Yield decoded CSS URL references in source order."""
+    yield from _css_rule_urls(parse_stylesheet(source, skip_comments=True, skip_whitespace=True))
 
 
 def parse_markdown(source):
