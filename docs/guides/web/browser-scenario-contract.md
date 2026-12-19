@@ -5,7 +5,13 @@
 `capture-browser-scenario INPUT_JSON` CLI command. The request is declarative:
 it admits a fixed action vocabulary, explicit HTTP(S) targets, deterministic
 browser settings, explicit storage seeds, and provider-owned
-liveness deadlines. `INPUT_JSON` may be inline JSON or a JSON file path.
+liveness deadlines. Both `capture-browser-scenario` and
+`validate-browser-scenario` accept inline JSON, a JSON file path, or `-`
+to read the scenario from standard input.
+
+In launch mode, the CLI resolves a relative `browser.executable_path` from
+the working directory where you run REA, even when the scenario file lives
+elsewhere. For MCP, supply an absolute executable path.
 
 The minimal request contains only browser launch/connect selection, `start_url`,
 and at least one `actions` entry. Launch `headless` defaults to `true` and can
@@ -58,8 +64,7 @@ budgets; it does not change those liveness deadlines.
 
 `validate-browser-scenario INPUT_JSON` checks one scenario against the same
 `browserScenarioSchema` refinement that `capture_browser_scenario` admits, and
-stops there. `INPUT_JSON` may be inline JSON, a JSON file path, or `-` for
-standard input.
+stops there.
 
 ```bash
 rea validate-browser-scenario ./browser-scenario.json --json
@@ -101,8 +106,13 @@ already-installed Chrome-family browser and the URL with your running fixture:
 ```
 
 ```bash
-rea capture-browser-scenario ./browser-scenario.json --json > browser-capture.json
+rea capture-browser-scenario ./browser-scenario.json --detail complete --json > browser-capture.json
 ```
+
+Use `--detail complete` to save the full Evidence in the redirected JSON
+file. Without it, a large capture can leave only a summary or delivery
+information in that file. See [retained views](#summary-delivery-and-retained-views)
+to page a saved capture.
 
 The default capture includes the final URL. Select DOM, screenshots, or events
 only when they help answer the question. REA launches and cleans up the browser
@@ -154,12 +164,12 @@ Save it as `browser-search.json` and run it the same way as the minimal
 example:
 
 ```bash
-rea capture-browser-scenario ./browser-search.json --json > browser-search-capture.json
+rea capture-browser-scenario ./browser-search.json --detail complete --json > browser-search-capture.json
 ```
 
-Through MCP, pass the same object as the `capture_browser_scenario` arguments.
-The final step's DOM and accessibility artifacts retain the page state at that
-capture time inline. REA still launches and cleans up the browser profile.
+Through MCP, add `detail: "complete"` to the `capture_browser_scenario`
+arguments to request the final step's DOM and accessibility artifacts
+inline, subject to the transport limit. REA still launches and cleans up the browser profile.
 
 Action `timeout_ms` and `wait_for_timeout.duration_ms` accept integers from 1
 through 2,147,483,647 milliseconds, matching the underlying timer representation.
@@ -849,11 +859,20 @@ built-in rule identities participate in the normalization digest.
 ## Summary delivery and retained views
 
 `capture_browser_scenario` accepts `detail: "summary"` to retain the complete
-capture in the MCP session and return its summary. With `detail` omitted, it
-returns complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. Delivery detail does not change scenario
-parameters or identity.
+capture in the MCP session and return its summary. Delivery detail does not
+change scenario parameters or identity.
+
+With `detail` omitted, an MCP session that retains Evidence and offers
+`inspect_analysis_view` returns the complete capture inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For a larger capture, REA retains the complete Evidence and returns a summary
+if it fits with the delivery metadata and can be retained.
+
+If the summary also exceeds the budget or cannot be retained, MCP returns
+`resource_constraint` with `details.reported_limits.agent_budget.next.arguments`.
+Pass those arguments to `inspect_analysis_view` to page the retained capture.
+Do not rerun the scenario to retrieve the result. Its actions have already
+run and repeating them can change application state.
 
 The summary reports each step's status, error, URL and captured/missing/truncated
 section names. It omits `not_requested` sections and repeated `before_url` values.

@@ -11,8 +11,15 @@ export function t(message, values = {}) {
 
 const LANGUAGE_CHOICE = "rea-language";
 
+function dismissSuggestion() {
+  const notice = document.querySelector(".language-suggestion");
+  const focused = notice?.contains(document.activeElement);
+  notice?.remove();
+  return focused;
+}
+
 function rememberLanguage(code) {
-  document.querySelector(".language-suggestion")?.remove();
+  dismissSuggestion();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
@@ -33,7 +40,9 @@ function followLanguage(link) {
   });
 }
 
-document.querySelectorAll("[data-language]").forEach(followLanguage);
+document
+  .querySelectorAll("details.language-picker a[data-language]")
+  .forEach(followLanguage);
 
 const picker = document.querySelector(".language-picker");
 if (picker !== null) {
@@ -104,8 +113,10 @@ function offerLanguage(link, current) {
 
 function suggestLanguage() {
   if (picker === null) return;
+  let storage;
   try {
-    if (localStorage.getItem(LANGUAGE_CHOICE) !== null) return;
+    storage = localStorage;
+    if (storage.getItem(LANGUAGE_CHOICE) !== null) return;
   } catch {
     return;
   }
@@ -115,17 +126,32 @@ function suggestLanguage() {
   );
   if (current === undefined) return;
   const translated = new Set(
-    [...document.querySelectorAll('link[rel="alternate"][hreflang]')].map(
-      (link) => link.hreflang,
-    ),
+    [...document.querySelectorAll("link[hreflang]")]
+      .filter((link) =>
+        link.rel.toLowerCase().split(/\s+/).includes("alternate"),
+      )
+      .map((link) => link.hreflang.toLowerCase()),
   );
   const editions = links
-    .filter((link) => link === current || translated.has(link.dataset.language))
+    .filter(
+      (link) =>
+        link === current || translated.has(link.dataset.language.toLowerCase()),
+    )
     .map((link) => ({ link, locale: new Intl.Locale(link.dataset.language) }));
   for (const preference of navigator.languages ?? [navigator.language]) {
     const link = matchLanguage(preference, editions);
     if (link === undefined) continue;
-    if (link !== current) offerLanguage(link, current.dataset.language);
+    if (link === current) return;
+    offerLanguage(link, current.dataset.language);
+    window.addEventListener("storage", (event) => {
+      if (
+        event.storageArea === storage &&
+        event.key === LANGUAGE_CHOICE &&
+        event.newValue !== null &&
+        dismissSuggestion()
+      )
+        picker.querySelector("summary")?.focus();
+    });
     return;
   }
 }

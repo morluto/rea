@@ -275,6 +275,7 @@ export const oggOpusLayout = async (
   let at = 0;
   let cutOff: OggPageCutOff | undefined;
   let lastCommentPage: OggPageRecord | undefined;
+  let firstInvalidTagsGranuleOffset: number | undefined;
   let tagsComplete = false;
   let otherStreamPages = 0;
   let brokenHeader = false;
@@ -387,6 +388,8 @@ export const oggOpusLayout = async (
     }
     lastCommentPage = page;
     at = retainPage(page);
+    if (page.continues && page.granule !== -1n)
+      firstInvalidTagsGranuleOffset ??= page.offset;
     if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
       limitations.push(
         page.continues
@@ -414,6 +417,10 @@ export const oggOpusLayout = async (
   }
   let truncated = cutOff !== undefined;
   const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
+  if (firstInvalidTagsGranuleOffset !== undefined)
+    limitations.push(
+      `The OpusTags granule position must be -1 on pages where no packet ends. The first invalid page starts at offset ${String(firstInvalidTagsGranuleOffset)}.`,
+    );
   if (lastTagsPage?.startsAnotherPacket === true)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
@@ -619,6 +626,12 @@ export const riffXma2Layout = async (
     throw malformed("riff-xma2", "WAVE form type is missing", 8);
 
   const declaredEnd = 8 + riffDeclaredSize;
+  if (fileSize < 20 && declaredEnd >= 20)
+    throw truncatedInput("riff-xma2", "WAVE fmt chunk header is cut off", {
+      offset: 12,
+      field: "fmt chunk header",
+      extent: { availableBytes: fileSize - 12, requiredBytes: 8 },
+    });
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];

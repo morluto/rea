@@ -78,7 +78,7 @@ describe("ZIP signature detection", () => {
     expect(await fixtureFileFormat(asar)).toBe("asar");
     expect(await fixtureFileFormat(textAsar)).toBe("file");
     await writeFile(asar, asarBytes.subarray(0, -1));
-    expect(await fixtureFileFormat(asar)).toBe("file");
+    expect(await fixtureFileFormat(asar)).toBe("asar");
     expect(await fixtureFileFormat(pkg)).toBe("pkg");
     expect(await fixtureFileFormat(textPkg)).toBe("file");
     expect(await fixtureFileFormat(dmg)).toBe("dmg");
@@ -544,6 +544,30 @@ describe("raw disk image signatures", () => {
         : { ok: false, error: { _tag: "BinaryTargetError" } },
     );
   };
+
+  it("reports a GPT header cut after its signature as truncated", async () => {
+    const root = await createTestTempDirectory("rea-raw-dmg-gpt-truncated-");
+    const path = join(root, "cut.dmg");
+    await writeFile(
+      path,
+      rawImage((bytes) => bytes.write("EFI PART", 512, "ascii"), 512 + 8),
+    );
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining("GPT header requires 92 bytes"),
+      parseFailure: {
+        kind: "truncated",
+        format: "dmg",
+        extent: { availableBytes: 8, requiredBytes: 92 },
+      },
+    });
+    await expect(parseBinaryTarget(path)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated GPT header: 8 bytes available, at least 92 required",
+      },
+    });
+  });
 
   it.each([
     {

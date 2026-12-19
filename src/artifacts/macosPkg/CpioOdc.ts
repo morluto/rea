@@ -22,6 +22,7 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import { isZlibOutputLimitError } from "./XarInflate.js";
 
 export const CPIO_ODC_MAGIC = "070707";
@@ -492,6 +493,14 @@ const gunzipBounded = (
             maximum: limit,
           },
           "gzip",
+        ),
+      );
+    if (reportedSystemCode(cause) === "Z_BUF_ERROR")
+      return err(
+        truncatedInput(
+          MACOS_PKG_FORMAT,
+          "gzip payload is truncated before the gzip stream ends",
+          { field: "gzip", cause },
         ),
       );
     return err(
