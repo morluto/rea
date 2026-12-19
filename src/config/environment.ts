@@ -245,8 +245,6 @@ export const parseEnvironment = (
       "REA_GHIDRA_SEED_FILE",
       "REA_GHIDRA_NATIVEAOT_JAR",
       "REA_GHIDRA_LANGUAGE_ID",
-      "REA_GHIDRA_DISABLED_ANALYZERS",
-      "REA_GHIDRA_ANALYZER_OPTIONS",
     ].filter((key) => Reflect.get(env, key) !== undefined);
     if (conflicts.length > 0)
       return err(
