@@ -1,6 +1,7 @@
 """Check website references, search metadata and the sole production publisher."""
 
 from functools import cache
+from lzma import LZMAError
 from os import SEEK_END
 from pathlib import Path
 import json
@@ -813,7 +814,7 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (DeflateError, EOFError, OSError, UnicodeDecodeError) as error:
+                except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:
