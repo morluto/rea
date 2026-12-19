@@ -133,7 +133,7 @@ def has_edition_prefix(parts, soup):
     return bool(parts and language and language != "en" and parts[0].lower() == language)
 
 
-def index_guide(edition, path, main, indexes):
+def index_guide(site, edition, path, main, indexes):
     """Return the index URL relative to this guide, including on project Pages."""
     parts = path.parent.relative_to(edition).parts
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
@@ -200,7 +200,7 @@ def prepare_markdown(site):
         if has_edition_prefix(parts, soup):
             edition /= parts[0]
             parts = parts[1:]
-        index = index_guide(edition, path, main, indexes)
+        index = index_guide(site, edition, path, main, indexes)
         canonical = page_url(site, path)
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
