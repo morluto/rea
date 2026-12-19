@@ -210,6 +210,23 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
 
 
 class WebsiteSrcsetChecks(unittest.TestCase):
+    def test_blank_responsive_image_attributes_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset="">'
+                '<link rel="preload" as="font" imagesrcset="">'
+                '<picture><source srcset=" &#9;"><img srcset></picture>'
+                '<template><img srcset=""></template><div srcset=""></div>',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if ": empty " in error]
+        self.assertEqual(errors, [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
     def test_missing_image_candidates_in_srcset_are_local_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
