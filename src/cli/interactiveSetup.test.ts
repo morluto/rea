@@ -63,6 +63,37 @@ it.each(["hopper", "kuna"])(
   },
 );
 
+it("does not promise terminal analyze when one selected client's registration may shape availability", () => {
+  const result = resultWithProviders(["hopper"]);
+  const selected = {
+    ...result,
+    doctor: {
+      ...result.doctor,
+      scope: { ...result.doctor.scope, clients: ["claude_code"] },
+    },
+  };
+  const lines = describeReadyCapabilities(selected, ["claude_code"], "rea");
+  expect(lines).toContainEqual(expect.stringContaining("rea capabilities"));
+  expect(lines.some((line) => line.includes("analyze /path/to/app"))).toBe(
+    false,
+  );
+});
+
+it("keeps analyze guidance when multiple clients are selected and no registration merge applies", () => {
+  const result = resultWithProviders(["hopper"]);
+  const selected = {
+    ...result,
+    doctor: {
+      ...result.doctor,
+      scope: { ...result.doctor.scope, clients: ["claude_code", "codex"] },
+    },
+  };
+  const lines = describeReadyCapabilities(selected, [], "rea");
+  expect(lines).toContainEqual(
+    expect.stringContaining("rea analyze /path/to/app"),
+  );
+});
+
 it("suggests capabilities when no provider is ready", () => {
   const lines = describeReadyCapabilities(resultWithProviders([]), [], "rea");
   expect(lines).toContainEqual(expect.stringContaining("rea capabilities"));

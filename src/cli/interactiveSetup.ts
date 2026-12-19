@@ -14,6 +14,7 @@ import {
   type SetupConfirmationDecision,
   type SetupConfirmationContext,
   type SetupClientState,
+  type SetupDoctorSummary,
   type SetupProgressEvent,
   type SetupResult,
 } from "../application/SetupTypes.js";
@@ -312,9 +313,7 @@ export const describeReadyCapabilities = (
   nextStep: SetupNextStep | undefined = undefined,
 ): readonly string[] => {
   const providers = readyProviders(result);
-  const binaryReady = result.doctor.availableProviders.some((id) =>
-    NATIVE_ANALYSIS_PROVIDER_IDS.has(id),
-  );
+  const binaryReady = terminalBinaryLaneReady(result.doctor);
   const jebConfigured = result.doctor.providerInspections?.some(
     ({ id, configured }) => id === "jeb" && configured,
   );
@@ -368,6 +367,10 @@ const readyNextStep = (
 
 const readyProviders = (result: SetupResult): readonly string[] =>
   result.doctor.availableProviders.map(displayProviderId);
+
+const terminalBinaryLaneReady = (doctor: SetupDoctorSummary): boolean =>
+  doctor.scope.clients.length !== 1 &&
+  doctor.availableProviders.some((id) => NATIVE_ANALYSIS_PROVIDER_IDS.has(id));
 
 const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   ida: "IDA",
