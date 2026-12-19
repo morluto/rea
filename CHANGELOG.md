@@ -154,6 +154,8 @@
 
 - Skip CSS namespace identifiers when checking asset links. [#21474](https://github.com/morluto/rea/pull/21474). Thanks @ShuaixinHuang.
 
+- Ignore URLs used only in CSS feature tests during resource verification. [#21575](https://github.com/morluto/rea/pull/21575). Thanks @ShuaixinHuang.
+
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.

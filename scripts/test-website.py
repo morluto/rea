@@ -1574,10 +1574,16 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_css_feature_tests_do_not_request_placeholder_assets(self):
         from website_references import css_references
 
-        css = ('@supports (background: url("probe.png")) { .hero { background: url(real.png) } }'
-               '@supports not (mask: url(probe.svg)) { .icon { mask: url(actual.svg) } }'
-               '@import "theme.css";')
-        self.assertEqual(list(css_references(css)), ["real.png", "actual.svg", "theme.css"])
+        css = (
+            '@import url("theme.css") supports(background: url(import-probe.png));'
+            '@import "palette.css";'
+            '@supports (background: url("probe.png")) { .hero { background: url(real.png) } }'
+            '@media screen { @supports not (mask: url(probe.svg)) { .icon { mask: url(actual.svg) } } }'
+            '@font-face { font-family: Example; src: url(font.woff2) }'
+        )
+        self.assertEqual(list(css_references(css)), [
+            "theme.css", "palette.css", "real.png", "actual.svg", "font.woff2",
+        ])
 
     def test_blank_video_posters_are_not_current_page_references(self):
         with tempfile.TemporaryDirectory() as directory:
