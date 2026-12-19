@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report truncated NSO segments with their file offset and available and required byte counts.
+
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.

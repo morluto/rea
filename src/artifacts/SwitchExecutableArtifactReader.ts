@@ -223,8 +223,17 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       if (segment.truncated) {
         const detail = `${segment.name} segment is truncated: it declares ${String(segment.fileSize)} stored bytes at offset ${String(segment.fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
+        const extent = {
+          offset: segment.fileOffset,
+          field: segment.name,
+          availableBytes: Math.max(0, fileSize - segment.fileOffset),
+          requiredBytes: segment.fileSize,
+        };
         this.#refusals.set(adapterKey, () =>
-          unavailable(detail, malformedArtifactFor("nso", "NSO")(detail)),
+          unavailable(
+            detail,
+            truncatedArtifactFor("nso", "NSO")(detail, extent),
+          ),
         );
       } else {
         const loaded = await this.#loadNsoSegment(segment, read, signal);

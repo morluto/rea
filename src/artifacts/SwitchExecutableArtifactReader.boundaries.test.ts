@@ -113,7 +113,21 @@ it("lists a truncated segment with a limitation and refuses its content", async 
     expect(data?.limitations.join(" ")).toContain("truncated");
     expect(data?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
     expect(coverage?.status).toBe("unknown");
-    await expect(reader.open(data!)).rejects.toThrow(/truncated/u);
+    const failure = await reader.open(data!).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+    expect((failure as Error).cause).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "nso",
+        field: "data",
+        offset: data!.byteOffset,
+        extent: {
+          availableBytes: data!.compressedSize! - 3,
+          requiredBytes: data!.compressedSize,
+        },
+      },
+    });
     const rodata = entries.find((entry) => entry.path === "rodata.bin");
     expect((await buffer(await reader.open(rodata!))).toString()).toBe(
       "read-only data segment",
