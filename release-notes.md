@@ -386,6 +386,7 @@
 * **ci:** retry triage label reads after connection failures ([#20372](https://github.com/morluto/rea/issues/20372)) ([b3eb0a8](https://github.com/morluto/rea/commit/b3eb0a8574e93e27d872cc57affddf6e97864498))
 * **ci:** reuse verified timing history across repository name casing changes ([#19033](https://github.com/morluto/rea/issues/19033)) ([e3e332c](https://github.com/morluto/rea/commit/e3e332cd09b5a87708d7c71b2de1e513c87a4cc2))
 * **ci:** route Lua bytecode checks through portable CI ([#21120](https://github.com/morluto/rea/issues/21120)) ([c804da5](https://github.com/morluto/rea/commit/c804da5ae1c93dc16bb152a8fbbaeb09861c221b))
+* **ci:** route Termux build hooks with their target scripts ([#21949](https://github.com/morluto/rea/issues/21949)) ([54626dc](https://github.com/morluto/rea/commit/54626dc83febe122c8dbca7b60750d514031d419))
 * **ci:** route Windows gates that exclude Linux and macOS to the Windows lane ([#21649](https://github.com/morluto/rea/issues/21649)) ([36fa061](https://github.com/morluto/rea/commit/36fa0610e9fc5a874c817fc19a34238a54c2f863))
 * **ci:** run affected Windows tests in fast PR checks ([#20999](https://github.com/morluto/rea/issues/20999)) ([4638c82](https://github.com/morluto/rea/commit/4638c8252eb86c7655c4d930456b31bafe480c68))
 * **ci:** run docs checks when docs scripts change ([#19529](https://github.com/morluto/rea/issues/19529)) ([9125aaa](https://github.com/morluto/rea/commit/9125aaa5b718393aa73a239e170c14f5ebf3effb))
