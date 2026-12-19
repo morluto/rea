@@ -120,6 +120,8 @@
 
 - Reduce CLI filtering work when multiple fields in `--filter-output` select the same array slice. [#20665](https://github.com/morluto/rea/pull/20665).
 
+- Accept Binary Ninja GUI registration files saved with a leading UTF-8 byte order mark. The shared reader keeps [IDA's support for these files](https://github.com/morluto/rea/pull/21819).
+
 - Measure complete Evidence once when deciding whether it fits the agent result budget.
 
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
