@@ -22,6 +22,19 @@ preserve that exact selection:
 }
 ```
 
+## Check whether the recorded arguments are readable
+
+If you started with `inspect-artifact`, a `windows-shortcut` inventory with
+`coverage.scope: "root"` and `coverage.status: "complete"` covers the file
+bytes. Run `inspect-windows-shortcut` on the same file to check the fields
+declared by the header.
+
+For example, a 76-byte shortcut with only `HasArguments` and `IsUnicode`
+set can have complete root inventory coverage. The shortcut reader reports
+partial coverage with `coverage.failing_offset: 76` because the argument
+character count is missing. Treat the arguments as unknown and recover the
+complete file before concluding that the shortcut passed no arguments.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte
