@@ -46,6 +46,7 @@ if (process.argv.includes("--help")) {
 }
 assert.deepEqual(process.argv.slice(2), [], "verify:jvm accepts only --help");
 
+const windows = process.platform === "win32";
 const run = createVerifierRun();
 const commands = await createVerifierCommands();
 const cli = fileURLToPath(new URL("./rea.mjs", import.meta.url));
@@ -69,10 +70,19 @@ const report = await withVerifierFixture(root, async () => {
     onceConfirmed(() => transport?.close()),
   );
   root.releaseAfter(() => commands.close());
-  root.releaseAfter(async () => {
-    const completed = await completeVerifierRun(run);
-    assertVerifierCleanupComplete(completed.process_lineage);
-  });
+  if (!windows) {
+    root.releaseAfter(async () => {
+      const completed = await completeVerifierRun(run);
+      assertVerifierCleanupComplete(completed.process_lineage);
+    });
+  } else {
+    const { requireWindowsNativeAuthority } =
+      await import("../dist/windows/WindowsNativeLoader.js");
+    const { inspection } = requireWindowsNativeAuthority();
+    assert.equal(inspection.atomicJobAssignment, true);
+    assert.equal(inspection.killOnOwnerClose, true);
+    assert.equal(inspection.protocolStdin, true);
+  }
   transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
     arguments: [cli, "mcp"],
@@ -101,6 +111,7 @@ const report = await withVerifierFixture(root, async () => {
   await verifyCaseCollision(client, fixture);
   await verifyConflict(client, fixture);
   await verifyMissingDependency(client, fixture);
+  await verifyTruncatedArchive(client, fixture);
   await verifyRetention(call, retained);
   await closeVerifierResources([closeClient, closeTransport]);
   for (let index = 0; index < outputs.length; index += 1) {
@@ -123,7 +134,9 @@ const report = await withVerifierFixture(root, async () => {
     engine_version: inspected.normalized_result.client.version,
     host_platform: process.platform,
     host_arch: process.arch,
+    cleanup_basis: windows ? "windows_job_objects" : "verified_process_lineage",
     javac_version: fixture.javacVersion,
+    class_majors: fixture.classVersions,
     workflows: scenarios.map(({ name }) => `${name}:cli+stdio-mcp`),
     source_counts: scenarios.map((scenario, index) => ({
       scenario: scenario.name,
@@ -140,6 +153,7 @@ const report = await withVerifierFixture(root, async () => {
     output_conflict_preserved: true,
     explicit_dependency_effect_verified: true,
     missing_dependency_refused: true,
+    truncated_archive_details_verified: true,
     retained_and_exported_evidence_verified: true,
     compilation_status: "not_attempted",
     runtime_equivalence: "unknown",
@@ -324,6 +338,38 @@ async function verifyMissingDependency(client, fixture) {
     assert.ok(error.details.issues[0].message.includes(missing));
   }
   assert.ok(!(await readdir(directory)).includes("missing-dependency"));
+}
+
+async function verifyTruncatedArchive(client, { truncatedPath, probePath }) {
+  for (const [name, path, classpath] of [
+    ["target", truncatedPath, []],
+    ["dependency", probePath, [truncatedPath]],
+  ]) {
+    const output = "short-" + name;
+    const input = {
+      path,
+      classpath,
+      output_directory: join(directory, output),
+    };
+    const response = await client.callTool({
+      name: "decompile_jvm_artifact",
+      arguments: input,
+    });
+    for (const error of [
+      requireMcpToolError(response),
+      await failedExport(input),
+    ]) {
+      assert.equal(error.code, "unsupported_target");
+      assert.equal(error.details.path, truncatedPath);
+      assert.equal(error.details.failure_kind, "truncated");
+      assert.equal(error.details.format, "zip");
+      assert.equal(error.details.field, "header");
+      assert.equal(error.details.offset, 0);
+      assert.equal(error.details.available_bytes, 4);
+      assert.equal(error.details.required_bytes, 30);
+    }
+    assert.ok(!(await readdir(directory)).includes(output));
+  }
 }
 
 async function failedExport({ path, output_directory, classpath = [] }) {
