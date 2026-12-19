@@ -131,3 +131,23 @@ await test("contributors match the query restored on history navigation", async 
   assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
   assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
 });
+
+await test("a contributor link starts filtered without making the query sticky", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.goto(origin + "/?contributor=%40ALICE&ref=guide");
+  const input = page.locator("#contributor-search");
+  await input.waitFor({ state: "visible" });
+  assert.equal(await input.inputValue(), "@ALICE");
+  assert.deepEqual(
+    await page.locator("[data-contributor]:visible").allTextContents(),
+    ["alice"],
+  );
+  assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
+
+  await input.fill("");
+  assert.deepEqual(
+    await page.locator("[data-contributor]:visible").allTextContents(),
+    ["alice", "bob"],
+  );
+  assert.equal(new URL(page.url()).search, "?contributor=%40ALICE&ref=guide");
+});
