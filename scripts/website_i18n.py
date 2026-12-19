@@ -187,6 +187,8 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
+        self.head_seen = False
+        self.body_started = False
         self.feed(source)
         self.close()
         while (
@@ -285,11 +287,40 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
+    def _start_implicit_head(self, position):
+        """Represent an omitted HTML head start tag in the source-position tree."""
+        parent = self.dom_stack[-1]
+        head = Node("head", [], position, position, self.getpos()[0], parent=parent)
+        head.end_start = head.end = position
+        parent.children.append(head)
+        self.nodes.append(head)
+        self.stack.append(head)
+        self.dom_stack.append(head)
+        self.elements.start("head", [], False)
+        self.element_nodes.append(head)
+        self.head_seen = True
+
     def _start_tag(self, tag, attrs, *, self_closing):
         start = self.position()
         if tag not in HeadTitleParser.HEAD_CONTENT and (head := self._open_head()):
             self._close_implicit(head, start)
+            if not head.in_template:
+                self.body_started = True
         namespace = self.elements.namespace_for(tag, attrs)
+        if namespace == "html" and not self.dom_stack[-1].in_template:
+            if tag == "head":
+                self.head_seen = True
+            elif tag == "body":
+                self.body_started = True
+            elif (
+                tag in HeadTitleParser.HEAD_CONTENT
+                and not self.head_seen
+                and not self.body_started
+                and self.stack[-1].tag in ("html", "document")
+            ):
+                self._start_implicit_head(start)
+            elif not self.head_seen and tag not in ("html", "head"):
+                self.body_started = True
         if namespace == "html" and tag == "li":
             self._close_implied_list_item(start)
         if namespace == "html" and tag in ("dt", "dd"):
@@ -357,6 +388,8 @@ class Document(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("body", "html") and (head := self._open_head()):
             self._close_implicit(head, self.position())
+            if not head.in_template:
+                self.body_started = True
         if tag == "html":
             while (
                 len(self.stack) > 1 and self.stack[-1].namespace == "html"

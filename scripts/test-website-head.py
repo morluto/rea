@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +20,7 @@ def load_script(name):
 
 WEBSITE = load_script("website")
 PREPARE = load_script("prepare-website")
+I18N = load_script("website_i18n")
 
 
 class SelfClosingStructureChecks(unittest.TestCase):
@@ -135,6 +137,38 @@ class SelfClosingStructureChecks(unittest.TestCase):
         self.assertEqual(PREPARE.breadcrumb_list(visible, url)["itemListElement"], expected)
         hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+
+
+class OmittedHeadStartChecks(unittest.TestCase):
+    def test_omitted_head_start_still_holds_language_markers(self):
+        start = "<!-- website:languages:start -->"
+        end = "<!-- website:languages:end -->"
+        alternate = '<link rel="alternate" href="/new/">'
+        source = (
+            '<html lang="en"><title>Guide</title>'
+            '<meta name="description" content="Demo">'
+            f'{start}<link rel="alternate" href="/old/">{end}'
+            '<body><details class="language-picker"></details>'
+            '<main><p>Read this</p></main></body></html>'
+        )
+        document = I18N.LanguageDocument(source)
+        head = next(node for node in document.nodes if node.tag == "head")
+        self.assertEqual(document.source[head.start:head.open_end], "")
+        self.assertEqual(head.end_start, source.index("<body>"))
+        self.assertEqual(
+            [kind for kind, _ in document.markers],
+            ["website:languages:start", "website:languages:end"],
+        )
+        picker = '<details class="language-picker"></details>'
+        with patch.object(I18N, "language_markup", return_value=(picker, alternate)):
+            result = I18N.replace_language_markup(
+                source, ROOT, "guide/index.html", "en", {"en"},
+                head_content='<script id="website-messages"></script>',
+            )
+        self.assertIn(f"{start}\n{alternate}\n{end}", result)
+        self.assertLess(result.index("<title>"), result.index("<body>"))
+        self.assertLess(result.index('id="website-messages"'), result.index("<body>"))
+        self.assertNotIn("/old/", result)
 
 
 if __name__ == "__main__":
