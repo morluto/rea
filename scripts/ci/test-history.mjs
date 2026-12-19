@@ -17,10 +17,13 @@ const TIER_PROFILES = {
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 5;
+const ARTIFACT_PAGE_SIZE = 100;
 const SUCCESSFUL_RUN_PAGE_SIZE = 100;
 const MAX_SUCCESSFUL_RUN_PAGES = 3;
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const EMPTY_SELECTION = { runIds: [], artifactName: "" };
+const newestArtifactFirst = (left, right) =>
+  Date.parse(right.created_at) - Date.parse(left.created_at);
 
 function findTimingRuns({
   repository,
@@ -61,41 +64,16 @@ function findTimingRuns({
     }
   };
   const { artifactName, events, limit } = profile;
-  const { artifacts } = api(
-    `repos/${repository}/actions/artifacts`,
-    "-f",
-    `name=${artifactName}`,
-    "-F",
-    "per_page=100",
-  );
-  if (!Array.isArray(artifacts))
-    throw new Error("Missing timing artifact inventory");
-  const candidates = artifacts
-    .filter((artifact) => {
-      const lineage = artifact?.workflow_run;
-      const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
-      return (
-        artifact?.name === artifactName &&
-        artifact?.expired === false &&
-        recent &&
-        isGitHubId(lineage?.id) &&
-        isGitHubId(lineage?.repository_id) &&
-        isGitHubId(lineage?.head_repository_id) &&
-        lineage.repository_id === lineage.head_repository_id &&
-        lineage.repository_id === Number(repositoryId) &&
-        typeof lineage.head_sha === "string" &&
-        COMMIT_SHA.test(lineage.head_sha) &&
-        lineage.head_branch === branch
-      );
-    })
-    .sort(
-      (left, right) =>
-        Date.parse(right.created_at) - Date.parse(left.created_at),
-    );
-
   const runIds = verifyTimingRuns({
     api,
-    candidates,
+    pages: timingArtifactPages({
+      api,
+      repository,
+      repositoryId,
+      branch,
+      artifactName,
+      now,
+    }),
     branch,
     events,
     limit,
@@ -103,6 +81,62 @@ function findTimingRuns({
     repository,
   });
   return runIds.length ? { runIds, artifactName } : EMPTY_SELECTION;
+}
+
+function* timingArtifactPages({
+  api,
+  repository,
+  repositoryId,
+  branch,
+  artifactName,
+  now,
+}) {
+  let listed = 0;
+  for (let page = 1; ; page += 1) {
+    let listing;
+    try {
+      listing = api(
+        `repos/${repository}/actions/artifacts`,
+        "-f",
+        `name=${artifactName}`,
+        "-F",
+        `per_page=${ARTIFACT_PAGE_SIZE}`,
+        "-F",
+        `page=${page}`,
+      );
+      if (!Array.isArray(listing?.artifacts))
+        throw new Error("Missing timing artifact inventory");
+    } catch (cause) {
+      if (page === 1) throw cause;
+      break;
+    }
+    const { artifacts, total_count } = listing;
+    listed += artifacts.length;
+    yield artifacts
+      .filter((artifact) => {
+        const lineage = artifact?.workflow_run;
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
+        return (
+          artifact?.name === artifactName &&
+          artifact?.expired === false &&
+          recent &&
+          isGitHubId(lineage?.id) &&
+          isGitHubId(lineage?.repository_id) &&
+          isGitHubId(lineage?.head_repository_id) &&
+          lineage.repository_id === lineage.head_repository_id &&
+          lineage.repository_id === Number(repositoryId) &&
+          typeof lineage.head_sha === "string" &&
+          COMMIT_SHA.test(lineage.head_sha) &&
+          lineage.head_branch === branch
+        );
+      })
+      .sort(newestArtifactFirst);
+    if (
+      artifacts.length < ARTIFACT_PAGE_SIZE ||
+      (Number.isSafeInteger(total_count) && listed === total_count)
+    )
+      break;
+  }
 }
 
 function publishedInAttempt(api, repository, run, artifact) {
@@ -155,7 +189,7 @@ function publishedInAttempt(api, repository, run, artifact) {
 
 function verifyTimingRuns({
   api,
-  candidates,
+  pages,
   branch,
   events,
   limit,
@@ -180,19 +214,30 @@ function verifyTimingRuns({
     );
   };
   const accepted = new Set();
-  for (const artifact of candidates.slice(0, MAX_CANDIDATES)) {
-    if (accepted.has(artifact.workflow_run.id)) continue;
-    let run;
-    try {
-      run = normalizeWorkflowRun(
-        api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
-      );
-    } catch {
-      continue;
+  const candidates = [];
+  for (const page of pages) {
+    const direct = page.slice(
+      0,
+      Math.max(0, MAX_CANDIDATES - candidates.length),
+    );
+    candidates.push(...page);
+    for (const artifact of direct) {
+      if (accepted.has(artifact.workflow_run.id)) continue;
+      let run;
+      try {
+        run = normalizeWorkflowRun(
+          api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
+        );
+      } catch {
+        continue;
+      }
+      if (accepts(run, artifact)) accepted.add(run.id);
+      if (accepted.size === limit) break;
     }
-    if (accepts(run, artifact)) accepted.add(run.id);
     if (accepted.size === limit) break;
   }
+  candidates.sort(newestArtifactFirst);
+
   if (accepted.size < limit && candidates.length > MAX_CANDIDATES) {
     for (let page = 1; page <= MAX_SUCCESSFUL_RUN_PAGES; page += 1) {
       let runs;

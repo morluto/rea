@@ -90,6 +90,7 @@ async function invoke(
     tier?: string;
     successfulRuns?: unknown[];
     successfulRunPages?: unknown[][];
+    artifactPages?: (unknown[] | null | "rate-limited")[];
     attemptJobs?: Record<string, unknown>;
   } = {},
 ) {
@@ -104,6 +105,7 @@ async function invoke(
     JSON.stringify({
       artifacts,
       runs,
+      artifactPages: options.artifactPages,
       attemptJobs: options.attemptJobs ?? {},
       successfulRunPages: options.successfulRunPages ?? [
         options.successfulRuns ?? [],
@@ -121,7 +123,7 @@ async function invoke(
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
       'if [ "$4" = "$GH_LIMITED_ENDPOINT" ]; then echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; fi',
       'if [ "$4" = "repos/example/rea/actions/artifacts" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({artifacts:x.artifacts}));\'',
+      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const pages=x.artifactPages??[x.artifacts]; const page=Number(process.argv[1].split("=")[1]??1); if(pages[page-1]===null)process.exit(1); if(pages[page-1]==="rate-limited"){console.error("gh: Too Many Requests (HTTP 429)");process.exit(1);} process.stdout.write(JSON.stringify({total_count:pages.flat().length,artifacts:pages[page-1]??[]}));\' "${10:-page=1}"',
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
       'elif [ "${4##*/}" = "jobs" ]; then',
@@ -329,6 +331,79 @@ it("writes no run ids when GitHub history is unavailable", async () => {
   );
   expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-ids=[]\nartifact-name=\n");
+});
+
+it("finds timing history beyond the first artifact page", async () => {
+  const firstPage = Array.from({ length: 100 }, (_, index) =>
+    artifact(200 + index, {
+      workflow_run: {
+        ...artifact(200 + index).workflow_run,
+        head_branch: "feature",
+      },
+    }),
+  );
+  const { result, calls } = await invoke(
+    [],
+    { 50: run(50) },
+    {
+      tier: "full",
+      artifactPages: [firstPage, [artifact(50)]],
+    },
+  );
+
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["50"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls).toContain("page=2");
+});
+
+it.each([null, "rate-limited"] as const)(
+  "keeps verified timing history when a later artifact page fails (%s)",
+  async (failedPage) => {
+    const firstPage = [
+      artifact(50),
+      ...Array.from({ length: 99 }, (_, index) => {
+        const entry = artifact(200 + index);
+        return {
+          ...entry,
+          workflow_run: { ...entry.workflow_run, head_branch: "feature" },
+        };
+      }),
+    ];
+    const { result, calls } = await invoke(
+      [],
+      { 50: run(50) },
+      { tier: "full", artifactPages: [firstPage, failedPage] },
+    );
+
+    expect(JSON.parse(result.stdout)).toEqual({
+      run_ids: ["50"],
+      artifact_name: "test-timings-full",
+    });
+    expect(calls).toContain("page=2");
+    expect(calls.indexOf("/actions/runs/50")).toBeLessThan(
+      calls.indexOf("page=2"),
+    );
+  },
+);
+
+it("stops paging artifacts once the tier has enough verified history", async () => {
+  const firstPage = [
+    artifact(50, { name: "test-timings-fast" }),
+    ...Array.from({ length: 99 }, (_, index) => artifact(200 + index)),
+  ];
+  const { result, calls } = await invoke(
+    [],
+    { 50: run(50) },
+    { tier: "fast", artifactPages: [firstPage, "rate-limited"] },
+  );
+
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["50"],
+    artifact_name: "test-timings-fast",
+  });
+  expect(calls).not.toContain("page=2");
 });
 
 it("bounds run lookups to five artifacts even when inventory has more", async () => {

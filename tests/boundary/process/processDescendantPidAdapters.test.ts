@@ -160,8 +160,16 @@ itWithCaptureCapability.each([
     }
     const [first, second] = captures;
     if (first === undefined) throw new Error("Capture was not retained");
-    if (second !== undefined)
-      expect(compareProcessCaptures(first, second).terminal).toBe("unchanged");
+    if (second !== undefined) {
+      const finalScreen = (capture: typeof first) => {
+        const frame = capture.rendered_frames.at(-1);
+        if (frame === undefined)
+          throw new Error("Final terminal screen was not retained");
+        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;
+        return screen;
+      };
+      expect(finalScreen(second)).toEqual(finalScreen(first));
+    }
     const legacyContract = { ...first.manifest.comparison_contract };
     delete legacyContract.terminal_observation_version;
     const legacy = parseProcessCapture({

@@ -65,6 +65,7 @@ async function admissionFixture(
     malformed?: boolean;
     force?: boolean;
     missingFirstRun?: boolean;
+    artifactPages?: unknown[];
   } = {},
 ) {
   const directory = await createTestTempDirectory("rea-ci-qualification-");
@@ -85,6 +86,7 @@ async function admissionFixture(
                 candidate,
               ]
             : [candidate],
+          artifactPages: options.artifactPages,
           run: candidateRun,
         }),
   );
@@ -96,7 +98,7 @@ async function admissionFixture(
       'echo "$4" >> requests.log',
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
       'case "$*" in',
-      '  *actions/artifacts*) cat "$GH_FIXTURE_RESPONSE" ;;',
+      '  *actions/artifacts*) if [ "$GH_ARTIFACT_PAGES" = "true" ]; then page=1; for argument in "$@"; do case "$argument" in page=*) page="${argument#page=}";; esac; done; node -e \'const x=require(process.env.GH_FIXTURE_RESPONSE); const out=x.artifactPages ? x.artifactPages[Number(process.argv[1])-1] : {artifacts:x.artifacts,total_count:x.artifacts.length}; process.stdout.write(JSON.stringify(out));\' "$page"; else cat "$GH_FIXTURE_RESPONSE"; fi ;;',
       "  *actions/runs/7*) node -e 'const x=require(process.env.GH_FIXTURE_RESPONSE); process.stdout.write(JSON.stringify(x.run))' ;;",
       '  *actions/runs/8*) echo "$GH_FIRST_RUN_ERROR" >&2; exit 1 ;;',
       "  *) exit 2 ;;",
@@ -112,6 +114,7 @@ async function admissionFixture(
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     GH_FIXTURE_RESPONSE: fixturePath,
     GH_API_ERROR: String(options.apiError ?? false),
+    GH_ARTIFACT_PAGES: String(options.artifactPages !== undefined),
     CI_REPOSITORY: repository,
     CI_REPOSITORY_ID: "1",
     CI_DEFAULT_BRANCH: "main",
@@ -131,6 +134,7 @@ async function decide(
     malformed?: boolean;
     force?: boolean;
     missingFirstRun?: boolean;
+    artifactPages?: unknown[];
   },
 ) {
   const fixture = await admissionFixture(candidate, candidateRun, options);
@@ -174,6 +178,51 @@ it("reuses the next verified qualification after a run disappears", async () => 
     missingFirstRun: true,
   });
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+});
+
+it("reuses a verified qualification beyond the first artifact page", async () => {
+  const unrelated = Array.from({ length: 100 }, (_, index) => ({
+    ...artifact({ id: 1_000 + index }),
+    workflow_run: {
+      ...artifact().workflow_run,
+      id: 20 + index,
+      head_sha: "b".repeat(40),
+    },
+  }));
+  const { decision, directory } = await decide(undefined, undefined, {
+    artifactPages: [
+      { total_count: 101, artifacts: unrelated },
+      { total_count: 101, artifacts: [artifact()] },
+    ],
+  });
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+  expect(
+    (await readFile(join(directory, "requests.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .filter((line) => line === "repos/example/rea/actions/artifacts"),
+  ).toHaveLength(2);
+});
+
+it("reuses a trusted receipt before requesting a later page", async () => {
+  const expired = Array.from({ length: 99 }, (_, index) =>
+    artifact({ id: 1_000 + index, expired: true }),
+  );
+  const { decision, directory } = await decide(undefined, undefined, {
+    artifactPages: [
+      { total_count: 101, artifacts: [artifact(), ...expired] },
+      null,
+    ],
+  });
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+  expect(
+    (await readFile(join(directory, "requests.log"), "utf8"))
+      .trim()
+      .split("\n"),
+  ).toEqual([
+    "repos/example/rea/actions/artifacts",
+    "repos/example/rea/actions/runs/7",
+  ]);
 });
 
 it.each([

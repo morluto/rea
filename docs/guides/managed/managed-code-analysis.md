@@ -81,8 +81,14 @@ The encoding follows [ECMA-335, Partition II, sections 22.9 and 23.1.16](https:/
 The CLI and MCP return complete metadata inventories when `detail` is omitted
 and the result fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise; `detail: "complete"` always returns the
-complete inventory. For identity and classification questions, select
+and can return a summary for larger inventories. In a retaining MCP session
+with `inspect_analysis_view`, if the summary and delivery facts exceed the
+budget together or the summary cannot be retained, use the
+`resource_constraint` error's `details.reported_limits.agent_budget.next`
+to page the complete record. Explicit `detail: "complete"` bypasses the agent
+budget. The MCP transport limit still applies.
+
+For identity and classification questions, select
 `inspect_managed_artifact` with
 `{"path":"/absolute/path/Assembly.dll","detail":"summary"}` on the first call.
 This keeps the complete source in the session and returns a distinct linked
@@ -170,9 +176,9 @@ rejects selected summary before analysis; complete delivery remains available.
 `type_names` narrows every collection: `member_refs` to the MemberRef rows the
 selected method bodies use, and `exported_types` to rows whose full name was
 selected. Complete delivery of a whole assembly can still be megabytes, so an
-omitted `detail` returns complete Evidence only within the
+omitted `detail` uses the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
-and otherwise the retained summary. In MCP, select
+described above. In MCP, select
 `{"path":"/absolute/path/Assembly.dll","type_names":["Namespace.Type"],"detail":"summary"}`
 to keep the complete source in the session and receive identity, metadata
 status, the selection with its unmatched names, coverage/issues, the separate
@@ -250,9 +256,11 @@ prove absence among unresolved or unexamined source rows.
 
 The CLI accepts the same `complete` and `summary` detail choices.
 `--detail complete` returns complete Evidence. Omitted, it returns complete
-Evidence within the agent result budget and the summary otherwise; with
-`--evidence_output` that summary comes with the saved bundle. To always receive
-a summary, choose a
+Evidence within the agent result budget. For larger metadata or member
+inventories, the CLI prints delivery facts and includes a summary only when
+it fits. Follow `delivery.next` to page a saved inventory even when the
+summary is absent. If no copy was retained, rerun with `--evidence_output`
+and a new path. To request a summary explicitly, choose a
 new Evidence bundle destination so its original complete parent remains
 available after the command exits:
 

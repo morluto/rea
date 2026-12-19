@@ -1,8 +1,13 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  executeWorkflowFixture,
+  workflowFixtureEnvironment,
+} from "../../support/workflowGit.js";
 import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
 
 import {
@@ -619,7 +624,48 @@ it.each(["failure", "timed_out"])(
   },
 );
 
-it.each(["already covered", "no PRs", "lookup failed"])(
+it("recovers the default branch when unrelated pushes fill the live index", async () => {
+  const created = "2026-12-16T11:00:00.000Z";
+  const calls: URLSearchParams[] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+      calls.push(query);
+      if (query.get("status") !== "failure")
+        return { total_count: 0, workflow_runs: [] };
+      if (query.get("branch") === "main")
+        return {
+          total_count: 1,
+          workflow_runs: [
+            {
+              ...run({ id: 900, event: "push", head_branch: "main" }),
+              created_at: created,
+            },
+          ],
+        };
+      expect(query.get("exclude_pull_requests")).toBe("true");
+      return {
+        total_count: 101,
+        workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+          ...run({
+            id: i + 1,
+            event: "push",
+            head_branch: `release/${i}`,
+          }),
+          created_at: created,
+        })),
+      };
+    },
+  });
+  const index = await api.listRecentFailures("owner/rea", created, "main");
+  expect(index.truncated).toBe(true);
+  expect(index.runs.some((item) => item.headBranch === "main")).toBe(true);
+  expect(calls).toHaveLength(3);
+  expect(calls[2]?.get("branch")).toBe("main");
+});
+
+it.each(["already covered", "unrelated pushes", "lookup failed"])(
   "bounds supplementary failure reads when %s",
   async (scenario) => {
     const created = "2026-12-16T11:00:00.000Z";
@@ -637,7 +683,7 @@ it.each(["already covered", "no PRs", "lookup failed"])(
             ...run({
               id: i + 1,
               event:
-                scenario === "no PRs" ||
+                scenario === "unrelated pushes" ||
                 (scenario === "already covered" && i === 0)
                   ? "push"
                   : "pull_request",
@@ -651,11 +697,11 @@ it.each(["already covered", "no PRs", "lookup failed"])(
     });
     const index = await api.listRecentFailures("owner/rea", created, "main");
     expect(index.runs).toHaveLength(100);
-    expect(requests).toBe(scenario === "lookup failed" ? 3 : 2);
+    expect(requests).toBe(scenario === "already covered" ? 2 : 3);
     expect(index.errors).toEqual(
-      scenario === "lookup failed"
-        ? [{ conclusion: "failure", reason: "branch unavailable" }]
-        : [],
+      scenario === "already covered"
+        ? []
+        : [{ conclusion: "failure", reason: "branch unavailable" }],
     );
   },
 );
@@ -1461,6 +1507,31 @@ it("marks inconsistent live failure inventories partial without losing usable ru
   }
 });
 
+it("keeps a complete live failure inventory complete at the 100-run page limit", async () => {
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const failure = {
+    ...run({ event: "push", head_branch: "main" }),
+    created_at: createdAt,
+  };
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      return endpoint.includes("status=failure")
+        ? {
+            total_count: 100,
+            workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+              ...failure,
+              id: i + 1,
+            })),
+          }
+        : { total_count: 0, workflow_runs: [] };
+    },
+  });
+  const index = await api.listRecentFailures("owner/rea", createdAt);
+  expect(index.runs).toHaveLength(100);
+  expect(index.truncated).toBe(false);
+});
+
 it.each([true, false])(
   "preserves blob checks after unrelated failures (same content: %s)",
   async (sameContent) => {
@@ -1539,6 +1610,44 @@ it.each([true, false])(
     ).toBe(true);
   },
 );
+
+it("skips the failure index when the manifest cutoff is not a GitHub timestamp", async () => {
+  const root = await createTestTempDirectory("rea-ci-cutoff-");
+  const manifest = join(root, "batch-manifest.json");
+  const output = join(root, "out");
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      repository: "owner/rea",
+      selection: { createdAfter: "2026-12-16" },
+      runs: [],
+    }),
+  );
+  await executeWorkflowFixture(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/failure-report.mjs", import.meta.url),
+      ),
+    ],
+    {
+      cwd: root,
+      env: workflowFixtureEnvironment({
+        GH_TOKEN: "fixture",
+        PATH: root,
+        CI_REPOSITORY: "owner/rea",
+        CI_DEFAULT_BRANCH: "main",
+        CI_TIMING_MANIFEST: manifest,
+        CI_FAILURES_DIRECTORY: output,
+      }),
+    },
+  );
+  const report = JSON.parse(
+    await readFile(join(output, "report.json"), "utf8"),
+  );
+  expect(report.boundedInput.failureIndex).toBeNull();
+  expect(report.failures).toEqual([]);
+});
 
 it("skips main verification when there are no PR failures to compare", async () => {
   const directory = await createTestTempDirectory("rea-ci-main-only-");

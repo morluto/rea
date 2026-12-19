@@ -11,10 +11,35 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-With `--detail summary --evidence_output /absolute/path/layout.json`, the CLI
-saves the complete Evidence as a new bundle and prints a summary view with
-layout identity, coverage, and counts of indexes, images, blobs, findings and
-limitations.
+With `detail` omitted, the CLI returns the complete report inline when it
+fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete
+Evidence subject to the transport limit.
+
+If the complete report exceeds the budget, a summary can be returned when it
+fits and can be retained. It includes layout identity, coverage, and counts
+of indexes, images, blobs, findings and limitations. If the summary is withheld,
+the CLI prints the delivery facts and MCP returns `resource_constraint` with
+the paging call at `details.reported_limits.agent_budget.next`.
+
+Follow `delivery.next` when present to page the retained report. If the CLI
+returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
+rerun and save the report, or `delivery.rerun.complete` to rerun and print it
+inline.
+
+For explicit CLI summary delivery, combine `--detail summary` with
+`--evidence_output` to save the complete report as a bundle. Read it later
+through an `evidence-file` source. In an MCP session with retention,
+`detail: "summary"` requests the summary directly.
+
+Use `--detail complete` on CLI or
+`detail: "complete"` on MCP to request the full report inline even when it
+exceeds the agent result budget. The MCP transport limit still applies.
+
+```sh
+rea inspect-oci-image-layout /absolute/path/to/busybox.oci --detail complete --json
+```
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -66,10 +91,16 @@ such as `org.opencontainers.image.ref.name`.
 `StopSignal`; `rootfs.diff_ids`; `history` (`created_by`, `empty_layer`); and
 layers (media type, compressed size, digest, whether the blob is present).
 
-`blobs` lists referenced and unreferenced blob files under `blobs/`. Present
-referenced blobs with a `sha256` or `sha512` digest are hashed with SHA-256
-always, and SHA-512 when the declared algorithm is SHA-512, streamed under
-`max_blob_bytes` (default 64 MiB, maximum 512 MiB). A referenced blob whose
+Check `blobs[].referenced` before treating a file as unused. A value of
+`true` means REA found a reference. When the reference graph is incomplete,
+unreached files have `referenced: null` even if `present: true`. Only a
+complete walk can mark them `false` and report `unreferenced_blob`. If
+`nested_index_depth_exceeded` interrupted the walk, retry with a larger
+`--max-index-depth` up to 8.
+
+Present referenced blobs with a `sha256` or `sha512` digest are streamed
+through SHA-256 and, for `sha512` references, SHA-512. Each blob has its own `max_blob_bytes`
+hash budget (default 64 MiB, maximum 512 MiB). A referenced blob whose
 digest uses any other algorithm (for example `sha1`) is not hashed at all: its
 row reports presence and observed size with `hashed: false` and `sha256` and
 `sha512` set to `null`, alongside an `unsupported_digest_algorithm` finding.
@@ -85,8 +116,15 @@ directory admission helpers.
 
 ## Limits and failures
 
-Each JSON document (`oci-layout`, `index.json`, manifests, configs) is limited
-to 1 MiB by default (16 MiB maximum). Directory enumeration is limited by
+`max_json_bytes` limits each JSON document (`oci-layout`, `index.json`,
+manifests and configs) to 1 MiB by default (16 MiB maximum). A config above
+this limit stops inspection. A config that fits this limit but exceeds
+`max_blob_bytes` can still supply image facts. Its blob row has `hashed: false`,
+the report includes a `blob_oversize` finding and coverage is partial. To
+verify its digest, retry with `--max-blob-bytes` at least as large as the
+observed blob size if it fits the maximum.
+
+Directory enumeration is limited by
 `max_entries` to 4096 entries by default (65536 maximum). Decoded index,
 manifest and layer descriptors are limited separately by `max_descriptors` to
 65536 by default (1048576 maximum); a layer shared by many manifests is one

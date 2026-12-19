@@ -84,6 +84,9 @@ const official = <
   } satisfies ToolContract<Name, typeof strictInputSchema>;
 };
 
+const procedureDeliveryDescription =
+  "With omitted detail, a retaining MCP session with inspect_analysis_view applies the agent result budget. It returns complete Evidence when it fits, otherwise a retained summary or resource_constraint with paging guidance. Other sessions return complete Evidence within the transport limit. Select detail complete for inline Evidence or detail summary for selected facts and a context digest. Use native-observation and native-context views for complete source access.";
+
 export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "annotate_native_function",
@@ -111,7 +114,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "inspect_native_load_image",
     evidenceEffects,
-    "Inspect provider source digests, loaded mappings, relocations, entries and register context without executing or changing the target. Independent snapshot checks support DOS MZ, selected COM, raw binaries and GameCube DOL; other formats retain observations with unsupported verification. Relocation symbols do not prove runtime binding. detail summary retains complete Evidence for inspect_analysis_view kind native-load-image, collection source_files/mappings/relocations/entry_points/entry_context/checks/sections. Null collections are unrecorded/inapplicable; payload bytes require explicit fields. Overlay and uninitialized coverage remain explicit.",
+    "Inspect provider source digests, loaded mappings, relocations, entries and register context without executing or changing the target. Independent snapshot checks support DOS MZ, selected COM, raw binaries and GameCube DOL; other formats retain observations with unsupported verification. Relocation symbols do not prove runtime binding. Omitted detail returns complete Evidence inline when it fits the agent result budget; otherwise a retaining MCP session with inspect_analysis_view returns the retained summary, or resource_constraint with details.reported_limits.agent_budget.next when the summary is withheld. Other sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. detail summary retains complete Evidence for inspect_analysis_view kind native-load-image, collection source_files/mappings/relocations/entry_points/entry_context/checks/sections. Null collections are unrecorded/inapplicable; payload bytes require explicit fields. Overlay and uninitialized coverage remain explicit.",
     z.strictObject({ detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
@@ -266,7 +269,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "procedure_address",
     providerNetworkEvidenceEffects,
-    "Resolve an unambiguous procedure symbol name or provider-normalized address to its canonical entry address. External address spaces remain explicit. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    `Resolve an unambiguous procedure symbol name or provider-normalized address to its canonical entry address. External address spaces remain explicit. ${procedureDeliveryDescription}`,
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
@@ -279,14 +282,14 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "procedure_callees",
     providerNetworkEvidenceEffects,
-    "List observed callees by symbol or address. Even a complete list of recorded targets can miss other destinations. Check relationship_coverage.discovery.callees.status in full Evidence when present. Ghidra can include thunk targets and computed candidates. Use analyze_function and typed references for unresolved calls. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    `List observed callees by symbol or address. Even a complete list of recorded targets can miss other destinations. Check relationship_coverage.discovery.callees.status in full Evidence when present. Ghidra can include thunk targets and computed candidates. Use analyze_function and typed references for unresolved calls. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. ${procedureDeliveryDescription}`,
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
   official(
     "procedure_callers",
     providerNetworkEvidenceEffects,
-    "List observed callers by symbol or address. Ghidra includes calls through thunks and may miss computed callers. For a symbol or address outside every procedure, such as an import or its address-table slot, returns the procedures containing its recorded references. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Results reflect completed static analysis and may omit unresolved indirect references. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    `List observed callers by symbol or address. Ghidra includes calls through thunks and may miss computed callers. For a symbol or address outside every procedure, such as an import or its address-table slot, returns the procedures containing its recorded references. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Results reflect completed static analysis and may omit unresolved indirect references. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. ${procedureDeliveryDescription}`,
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
@@ -314,7 +317,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "procedure_references",
     evidenceEffects,
-    "Return incoming or outgoing reference edges for one procedure. Incoming references also answer a symbol or address outside every procedure, such as an import or its address-table slot: procedure then identifies that address without a body, and each edge keeps its containing source procedure. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Ghidra preserves detailed reference flags; Hopper preserves native CallReference classifications and exact endpoints. Select detail summary to retain complete Evidence and page references or unresolved calls using inspect_analysis_view kind native-procedure-references. Page coverage describes retained observations, not complete discovery or proof the target ran.",
+    "Return incoming or outgoing reference edges for one procedure. Incoming references also answer a symbol or address outside every procedure, such as an import or its address-table slot: procedure then identifies that address without a body, and each edge keeps its containing source procedure. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Ghidra preserves detailed reference flags; Hopper preserves native CallReference classifications and exact endpoints. Omitted detail returns complete Evidence inline when it fits the agent result budget. In an MCP session that retains Evidence and offers inspect_analysis_view, a larger result returns a retained summary; if that summary is withheld, follow details.reported_limits.agent_budget.next to page the complete record. Other sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. Select detail summary to retain complete Evidence and page references or unresolved calls using inspect_analysis_view kind native-procedure-references. Page coverage describes retained observations, not complete discovery or proof the target ran.",
     z.object({
       procedure,
       direction: z.enum(["incoming", "outgoing"]).default("outgoing"),
@@ -338,7 +341,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "resolve_containing_procedure",
     providerNetworkEvidenceEffects,
-    "Resolve an arbitrary address, including an interior instruction or exact external entry, to its provider-analyzed containing procedure. A negative result distinguishes outside segments from not in a procedure and is never guessed from nearby symbols. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    `Resolve an arbitrary address, including an interior instruction or exact external entry, to its provider-analyzed containing procedure. A negative result distinguishes outside segments from not in a procedure and is never guessed from nearby symbols. ${procedureDeliveryDescription}`,
     z.object({ address, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),

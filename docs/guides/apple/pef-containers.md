@@ -17,6 +17,18 @@ rea inspect-artifact ./ClassicApp.pef --json
 rea extract-artifact ./ClassicApp.pef --json
 ```
 
+## Recognize a cut signature
+
+Even a file of 4 to 7 bytes can produce an `apple-pef` diagnosis if all
+its bytes match the start of `Joy!peff`. For example, `Joy!pef` qualifies
+but `Joy!px` contradicts the signature. This check applies when the file
+itself ends there, not when a reader samples only part of a longer file.
+
+For the seven-byte example, `inspect-artifact --json` reports
+`details.failure_kind` as `truncated` and `details.field` as `header`.
+The 40 in `details.required_bytes` is the size of the whole container
+header. Recover the complete file before inspecting its sections.
+
 ## Container header
 
 Root `format_metadata` has kind `apple-pef` and records:

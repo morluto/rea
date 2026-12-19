@@ -78,12 +78,12 @@ const littleEndian = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, FORMAT);
 
 export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < MANAGER_HEADER_FIXED_BYTES) return false;
+  if (prefix.length < 4) return false;
   const reader = littleEndian(prefix);
   return (
     reader.u32(0) === DOTNET_RESOURCES_MAGIC &&
-    reader.i32(4) >= NAMED_MANAGER_HEADER_VERSION &&
-    reader.i32(8) >= 0
+    (prefix.length < MANAGER_HEADER_FIXED_BYTES ||
+      (reader.i32(4) >= NAMED_MANAGER_HEADER_VERSION && reader.i32(8) >= 0))
   );
 };
 

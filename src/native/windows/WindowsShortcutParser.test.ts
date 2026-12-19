@@ -523,6 +523,37 @@ it("rejects a HeaderSize other than 0x4C", async () => {
   });
 });
 
+it.each([20, 40, 75])(
+  "reports a ShellLinkHeader cut short at %i bytes as truncated",
+  async (length) => {
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "windows-shortcut",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 76 },
+      },
+    });
+  },
+);
+
+it("keeps a short file whose HeaderSize or CLSID is wrong malformed", async () => {
+  await expect(
+    parse(
+      windowsShortcutBytes({ headerSize: 0x50, extraData: [] }).subarray(0, 40),
+    ),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "windows-shortcut" },
+  });
+  await expect(
+    parse(wrongClsidShortcut().subarray(0, 40)),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "windows-shortcut" },
+  });
+});
+
 it.each([
   [0xa0000001, null, null],
   [0xa0000007, true, ".dll"],

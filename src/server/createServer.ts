@@ -167,14 +167,27 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
+  const scopedDelivery =
+    advertisedToolFamilies === undefined
+      ? baseDelivery
+      : baseDelivery.withRetainedRecoveryTools({
+          page: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("inspect_analysis_view"),
+          ),
+          exportBundle: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("export_evidence_bundle"),
+          ),
+        });
   const noTargetRecovery = scopedNoTargetRecovery(
     session !== undefined,
     advertisedToolFamilies,
   );
   const delivery =
     noTargetRecovery === undefined
-      ? baseDelivery
-      : baseDelivery.withNoTargetRecovery(noTargetRecovery);
+      ? scopedDelivery
+      : scopedDelivery.withNoTargetRecovery(noTargetRecovery);
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,

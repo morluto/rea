@@ -347,9 +347,17 @@ when the resulting allowance covers the answer. This is a launch-derived
 capacity, not a fixed release ceiling or an `update_analysis_settings` control.
 Incorrect guest size reports keep their separate correction guidance.
 
-An ASAR admission error supplies `details.limit` with the exact setting,
+Check the ASAR inventory error before raising a limit. When
+`inspect_artifact` reports `details.format: "asar"`, `field: "header"` and
+`failure_kind: "truncated"`, the declared header extends past the end of
+the archive. Obtain a complete copy and retry. Raising
+`asar.max_header_bytes` cannot restore missing bytes.
+
+An ASAR budget refusal supplies `details.limit` with the exact setting,
 effective value, units, bounds, scope, application point, `update_mode`,
-`pending_restart` and, when known, required bytes and value source. The agent can immediately call:
+`pending_restart` and, when known, required bytes and value source.
+For example, if the reported setting is `asar.max_header_bytes` and
+32 MiB covers the required size, call `update_analysis_settings` with:
 
 ```json
 {
@@ -495,13 +503,13 @@ allowance raises it, and its `narrowing` names the paging or export step that
 fits the reply. A `resources/read` refusal is a protocol error that names the
 crossed bound in its message and data instead.
 
-When complete Evidence fits, it is delivered inline as before. When it does
-not, the complete result remains intact. Delivery can be withheld when its
-summary exceeds the budget or cannot be retained:
+When complete Evidence fits, REA returns it inline. For larger results,
+the delivery facts describe how to recover the complete result:
 
-- MCP retains the complete Evidence in the session and returns
-  `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
-  operation's summary view, the same record `detail: "summary"` returns, so
+- MCP retains the complete Evidence in the session. When the summary fits
+  and the session can retain it, MCP returns `{"summary": …, "delivery": …}`.
+  `summary` is the operation's summary view, the same record
+  `detail: "summary"` returns, so
   its identity holds wherever a summary is accepted. `delivery` carries
   `budget_bytes`, `budget_source`, the range, `complete_bytes`,
   `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
@@ -512,13 +520,10 @@ summary exceeds the budget or cannot be retained:
   CLI, LangChain). Each budgeted tool's output schema admits this result.
 - When the summary exceeds the budget or cannot be retained, MCP returns a
   `resource_constraint` error instead. For a retention failure, the
-  delivery note says the summary could not be retained. The complete Evidence is still retained,
-  and `details.reported_limits.agent_budget` carries the same delivery facts,
-  including `next`, so the next call pages the record within the budget.
-  `details.limit` names `delivery.agent_result_budget_bytes` with the
-  effective value and its source. The CLI prints the delivery facts without the summary, and `--evidence_output`
-  or the retained-Evidence cache still holds the complete Evidence that
-  `delivery.next` pages.
+  delivery note says the summary could not be retained. The complete Evidence
+  stays in the session. Use `details.reported_limits.agent_budget.next` to page
+  it. `details.limit` names `delivery.agent_result_budget_bytes` with the
+  effective value and its source.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
@@ -555,17 +560,16 @@ summary exceeds the budget or cannot be retained:
   to the model as one line, about 70 tokens, and never reads it by itself;
   when the model reads it, Claude Code saves a large read to a file and
   shows a preview.
-- The CLI with `--evidence_output` prints
-  `{"summary", "evidence_bundle", "delivery"}`, whose `delivery.next` names
-  the bundle as an `evidence-file` source.
-- Without `--evidence_output`, the one-shot CLI keeps the complete Evidence
-  in its private retained-Evidence cache and prints the same three fields,
-  with `retained: "cache-file"`. `evidence_bundle` gives the bundle file's path
-  and size, and `record_sha256`, the digest of the complete record it holds
-  (the file is the bundle around that record, so its own digest differs). `delivery.next` pages it with
-  `rea inspect-analysis-view`, so the analysis never has to run again.
-  Composed commands keep the source records the bundle needs, as they do
-  for `--evidence_output`.
+- On the CLI, an over-budget result can include `summary` and `delivery`.
+  When the summary exceeds the budget, the output omits `summary` and keeps
+  the delivery facts and any bundle receipt. Follow `delivery.next` when
+  present to page the complete record with `rea inspect-analysis-view`.
+- Use `--evidence_output` to save complete Evidence at a chosen path. Without
+  that option, the one-shot CLI normally saves it in its private
+  retained-Evidence cache with `delivery.retained: "cache-file"`. A saved
+  bundle's `evidence_bundle` receipt gives the path, size and `record_sha256`,
+  the digest of the complete record inside the bundle. Composed commands
+  also save the source records the bundle needs.
   - **Location:** `rea/evidence` under the user cache directory
     (`~/Library/Caches` on macOS, `XDG_CACHE_HOME` or `~/.cache` elsewhere).
     The directory is created `0700` and must be a real directory the user
@@ -591,20 +595,20 @@ summary exceeds the budget or cannot be retained:
     a directory inside it, the CLI skips automatic retention so the read
     does not change the input. Use `--detail complete` or choose an
     `--evidence_output` path outside the input to keep the full result.
-  - **Fallback:** when nothing is kept (opted out, too large, a cache path
-    that holds a value marked sensitive, or the save failed), the CLI writes
-    nothing and prints `{"summary", "delivery"}`
-    with `retained: "not-retained"`. `delivery.retention_failure` says why a
-    save failed, and `delivery.rerun` gives the arguments to add to the
-    original command as argv arrays: `complete` (`["--detail", "complete"]`)
-    and `retained` (`["--evidence_output", "<new-bundle-path>"]`). The
-    analysis never fails because of retention. A save that published the
+  - **Fallback:** if the CLI saves no copy for a repeatable command, it
+    reports `delivery.retained: "not-retained"`. The summary appears when it
+    fits. `delivery.retention_failure` can explain why a save failed. Add
+    `delivery.rerun.complete` (`["--detail", "complete"]`) to the original
+    command to print the result inline, or add `delivery.rerun.retained`
+    (`["--evidence_output", "<new-bundle-path>"]`) to save it. If a rerun
+    cannot recover the result and the cache cannot save it, the CLI returns
+    complete Evidence inline. A save that published the
     file but then failed (staging cleanup or cancellation) reports that
     failure and its cleanup state, as `--evidence_output` does; unfinished
     staging cleanup before commit likewise reports `cleanup_incomplete` with
     its remaining resources, and an oversized bundle whose post-write removal
-    fails keeps its receipt, paging cursor, and `retention_failure`. Caller inputs are never
-    echoed, since they can carry access credentials; the note names both.
+    fails keeps its receipt, paging cursor, and `retention_failure`. The
+    rerun arrays contain only recovery flags, so reuse the original inputs.
 
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
@@ -747,18 +751,19 @@ release has no runtime override. See
 A producer that refuses a request types the refusal instead of leaving
 recovery to the resource kind. The domain owner is
 [`analysisRefusal.ts`](https://github.com/morluto/rea/blob/main/src/domain/analysisRefusal.ts).
-It has three variants. Each one projects under `details.refusal` with the
+It has four variants. Each one projects under `details.refusal` with the
 `operation` the error is attributed to:
 
 | Variant              | Producer fact                                                                                                                            | Projected fields                                                                                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fixed_ceiling`      | `fixedAllowanceOptions(name, kind, { limit, unit, narrowing })`, or an artifact reader's `artifactFixedLimitFailure(allowance, outcome)` | `allowance`, `allowance_kind`, `limit`, `unit`, `narrowing`                                                                                         |
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
+| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity: { effectiveBytes, requiredBytes, derivation, recovery: "node-heap-startup" }` | `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                                                 |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
 Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
-caller's lifetime, or the selector field and its candidates. A resource refusal
+caller's lifetime, a launch-derived host capacity and its restart recovery, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An
 ambiguous selector conforms to the input contract, so it does not ask the
 caller to inspect the schema.

@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const element = (tag, onAttribute) => ({
+  tag,
+  className: "",
+  children: [],
+  attributes: {},
+  style: {},
+  textContent: "",
+  classList: { add() {} },
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+    onAttribute?.(name, value);
+  },
+  hasAttribute(name) {
+    return Object.hasOwn(this.attributes, name);
+  },
+  appendChild(child) {
+    this.children.push(child);
+    return child;
+  },
+  addEventListener() {},
+});
+
+await test(
+  "reading helpers keep English labels when translations fail",
+  { timeout: 5000 },
+  async (t) => {
+    const titles = ["Alpha", "Beta"];
+    const headings = titles.map((text) => {
+      const heading = element("h2");
+      heading.textContent = text;
+      heading.section = {
+        id: text.toLowerCase(),
+        querySelector: (selector) => (selector === "h2" ? heading : null),
+        getBoundingClientRect: () => ({ top: 0 }),
+      };
+      return heading;
+    });
+    const body = element("body");
+    const document = {
+      body,
+      documentElement: { scrollHeight: 1000, clientHeight: 500 },
+      createElement: element,
+      getElementById: (id) =>
+        id === "website-messages" ? { textContent: "{" } : null,
+      querySelector: () => null,
+      querySelectorAll: (selector) =>
+        selector === ".article-section[id]"
+          ? headings.map((heading) => heading.section)
+          : [],
+    };
+    const window = {
+      addEventListener() {},
+      clearTimeout() {},
+      setTimeout: () => 0,
+      requestAnimationFrame: (callback) => callback(),
+      scrollY: 0,
+      innerHeight: 800,
+      location: { hash: "" },
+      history: { replaceState() {} },
+    };
+    const saved = { document: globalThis.document, window: globalThis.window };
+    globalThis.document = document;
+    globalThis.window = window;
+    const { promise: translationFailure, resolve: reportFailure } =
+      Promise.withResolvers();
+    t.mock.method(console, "error", (message, cause) =>
+      reportFailure({ message, cause }),
+    );
+    t.after(() => {
+      globalThis.document = saved.document;
+      globalThis.window = saved.window;
+    });
+
+    await import("./public/assets/page.js");
+    const { message, cause } = await translationFailure;
+
+    assert.ok(
+      body.children.some((child) => child.className === "scroll-progress"),
+    );
+    assert.deepEqual(
+      headings.map((heading) => heading.children[0]?.attributes["aria-label"]),
+      ["Copy link to section: Alpha", "Copy link to section: Beta"],
+    );
+    assert.equal(message, "Page label translation failed");
+    assert.ok(cause instanceof SyntaxError);
+  },
+);
+
+await test(
+  "helpers start before translations",
+  { timeout: 5000 },
+  async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "rea-page-"));
+    const source = new URL("./public/assets/page.js", import.meta.url);
+    cpSync(source, join(directory, "page.js"));
+    const fake = 'await gate;\nexport const t = () => "translated";\n';
+    const translationModule = pathToFileURL(join(directory, "i18n.js"));
+    writeFileSync(translationModule, fake);
+    const { promise: labelsUpdated, resolve: recordLabelUpdate } =
+      Promise.withResolvers();
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    globalThis.gate = gate;
+    const heads = ["A", "B"].map((text) => {
+      const heading = Object.assign(element("h2"), { textContent: text });
+      heading.section = { id: text, querySelector: () => heading };
+      return heading;
+    });
+    const sections = heads.map((heading) => heading.section);
+    const body = element("body");
+    const saved = { document: globalThis.document, window: globalThis.window };
+    globalThis.document = {
+      body,
+      documentElement: { scrollHeight: 500, clientHeight: 500 },
+      createElement: (tag) =>
+        element(tag, (name, value) => {
+          if (name === "aria-label" && value === "translated")
+            recordLabelUpdate();
+        }),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: (selector) =>
+        selector === ".article-section[id]" ? sections : [],
+    };
+    globalThis.window = { addEventListener() {} };
+    t.after(async () => {
+      release();
+      try {
+        await import(translationModule.href);
+      } finally {
+        Object.assign(globalThis, saved);
+        delete globalThis.gate;
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    await import(pathToFileURL(join(directory, "page.js")).href);
+    const labels = () =>
+      heads.map((h) => h.children[0]?.attributes["aria-label"]);
+    const label = (text) => `Copy link to section: ${text}`;
+    assert.equal(body.children[0].className, "scroll-progress");
+    assert.deepEqual(labels(), [label("A"), label("B")]);
+    release();
+    await labelsUpdated;
+    assert.deepEqual(labels(), ["translated", "translated"]);
+  },
+);
