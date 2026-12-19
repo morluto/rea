@@ -370,5 +370,22 @@ class TranslatedStyleReferenceChecks(unittest.TestCase):
             )
 
 
+class OmittedTableGroupChecks(unittest.TestCase):
+    def test_omitted_colgroup_end_tags_keep_following_cells_translatable(self):
+        source = (
+            '<table><colgroup><col><colgroup><col>'
+            '<tbody><tr><th>Name</th><td>Ada</td></tr></tbody></table>'
+            '<table><colgroup><col></table>'
+        )
+        document = I18N.Document(source)
+        groups = [node for node in document.nodes if node.tag == "colgroup"]
+        self.assertEqual(len(groups), 3)
+        self.assertEqual([node.parent.tag for node in groups], ["table"] * 3)
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Name", "Ada"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

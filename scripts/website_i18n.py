@@ -322,6 +322,8 @@ class Document(HTMLParser):
             self._close_implied_definition_item(start)
         if namespace == "html" and tag in P_CLOSING_STARTS:
             self._close_paragraph(start)
+        if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS, "colgroup", "caption"):
+            self._close_implied_item(start, ("colgroup",), TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS):
             self._close_implied_item(start, TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_ROWS, *TABLE_SECTIONS):
@@ -393,6 +395,8 @@ class Document(HTMLParser):
             self._close_implied_item(self.position(), ("option",), OPTION_SCOPE_BOUNDARIES)
         if tag in ("datalist", "select"):
             self._close_implied_item(self.position(), ("optgroup",), OPTGROUP_SCOPE_BOUNDARIES)
+        if tag == "table":
+            self._close_implied_item(self.position(), ("colgroup",), TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_ROWS, *TABLE_SECTIONS, "table"):
             self._close_implied_item(self.position(), TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_SECTIONS, "table"):
