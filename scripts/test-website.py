@@ -3433,6 +3433,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
+    def test_localized_figure_styles_resolve_shared_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from xml.etree import ElementTree
+
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg><g style="filter:url(../filters.svg#shadow)">'
+                      '<rect style="fill:url(#local);stroke:url(../colors.svg#red)"/></g>'
+                      '<g xml:base="https://example.org/"><path style="fill:url(colors.svg#red)"/></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../filters.svg#shadow", svg[0].get("style"))
+            self.assertIn("../../../colors.svg#red", svg[0][0].get("style"))
+            self.assertIn("#local", svg[0][0].get("style"))
+            self.assertEqual(svg[1][0].get("style"), "fill:url(colors.svg#red)")
+
     def test_localized_figure_links_reach_shared_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
