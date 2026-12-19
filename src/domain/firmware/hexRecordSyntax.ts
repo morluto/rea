@@ -95,9 +95,12 @@ const decodeHexDigits = (
   line: Uint8Array,
   from: number,
   scratch?: Uint8Array,
-  atEndOfFile = false,
 ): Result<
-  { readonly bytes: Uint8Array; readonly sum: number },
+  {
+    readonly bytes: Uint8Array;
+    readonly sum: number;
+    readonly trailingDigit: boolean;
+  },
   HexRecordSyntaxFailure
 > => {
   const digits = line.length - from;
@@ -118,16 +121,21 @@ const decodeHexDigits = (
     sum += byte;
   }
   const trailing = from + byteLength * 2;
-  if (trailing < line.length) {
-    if (HEX_VALUES[line[trailing]!] === -1)
-      return invalidHexDigit(line, trailing);
-    return shortRecord(
-      atEndOfFile,
-      `odd number of hex digits (${String(digits)})`,
-    );
-  }
-  return ok({ bytes, sum });
+  const trailingDigit = trailing < line.length;
+  if (trailingDigit && HEX_VALUES[line[trailing]!] === -1)
+    return invalidHexDigit(line, trailing);
+  return ok({ bytes, sum, trailingDigit });
 };
+
+const oddDigitFailure = (
+  atEndOfFile: boolean,
+  byteLength: number,
+  requiredBytes: number,
+) =>
+  shortRecord(
+    atEndOfFile && byteLength < requiredBytes,
+    `odd number of hex digits (${String(byteLength * 2 + 1)})`,
+  );
 
 const startCharacterFailure = (line: Uint8Array, expected: string): string =>
   `invalid character 0x${hex(line[0] ?? 0, 2)} at column 1; a record starts with '${expected}'`;
@@ -143,21 +151,24 @@ const parseIntelRecord = (
   atEndOfFile = false,
 ): Result<HexRecord, HexRecordSyntaxFailure> => {
   if (line[0] !== COLON) return malformed(startCharacterFailure(line, ":"));
-  const decoded = decodeHexDigits(line, 1, scratch, atEndOfFile);
+  const decoded = decodeHexDigits(line, 1, scratch);
   if (!decoded.ok) return decoded;
-  const { bytes, sum } = decoded.value;
+  const { bytes, sum, trailingDigit } = decoded.value;
+  const count = bytes[0] ?? 0;
+  const requiredBytes = count + 5;
+  if (trailingDigit)
+    return oddDigitFailure(atEndOfFile, bytes.length, requiredBytes);
   if (bytes.length < 5)
     return shortRecord(
       atEndOfFile,
       `record holds ${String(bytes.length)} bytes; count, address, type and checksum need 5`,
     );
-  const count = bytes[0] ?? 0;
   const typeCode = bytes[3] ?? 0;
   const recordType = INTEL_RECORD_TYPES[typeCode];
   const type = recordType?.name ?? hex(typeCode, 2);
-  if (bytes.length !== count + 5)
+  if (bytes.length !== requiredBytes)
     return shortRecord(
-      atEndOfFile && bytes.length < count + 5,
+      atEndOfFile && bytes.length < requiredBytes,
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} data bytes, but the line holds ${String(bytes.length - 5)}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;
@@ -198,13 +209,16 @@ const parseSrecRecord = (
       `invalid record type character 0x${hex(line[1] ?? 0, 2)} at column 2`,
     );
   const type = `S${String(digit)}`;
-  const decoded = decodeHexDigits(line, 2, scratch, atEndOfFile);
+  const decoded = decodeHexDigits(line, 2, scratch);
   if (!decoded.ok) return decoded;
-  const { bytes, sum } = decoded.value;
+  const { bytes, sum, trailingDigit } = decoded.value;
   const count = bytes[0] ?? 0;
-  if (bytes.length === 0 || bytes.length !== count + 1)
+  const requiredBytes = count + 1;
+  if (trailingDigit)
+    return oddDigitFailure(atEndOfFile, bytes.length, requiredBytes);
+  if (bytes.length !== requiredBytes)
     return shortRecord(
-      atEndOfFile && (bytes.length === 0 || bytes.length < count + 1),
+      atEndOfFile && bytes.length < requiredBytes,
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} bytes after the count, but the line holds ${String(Math.max(bytes.length - 1, 0))}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;

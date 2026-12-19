@@ -266,6 +266,28 @@ describe("Hex record truncation at end of file", () => {
     },
   );
 
+  it.each([
+    ["intel-hex", intelHexRecord(0, 0, [0]), intelHexRecord(1, 0, [])],
+    ["srec", srecRecord(1, 0, [0x2a]), srecRecord(9, 0, [])],
+  ] as const)(
+    "checks the declared size of a final %s record with an odd digit",
+    (encoding, first, last) => {
+      expect(
+        decode(`${first}\n${last.slice(0, -1)}`, encoding, 1),
+      ).toMatchObject({
+        ok: false,
+        error: { kind: "truncated" },
+      });
+      expect(decode(`${first}\n${last}0`, encoding, 1)).toMatchObject({
+        ok: false,
+        error: {
+          kind: "malformed",
+          message: expect.stringContaining("odd number of hex digits"),
+        },
+      });
+    },
+  );
+
   it("keeps a newline-terminated short record malformed", () => {
     expect(decode(":02000004\n")).toEqual({
       ok: false,

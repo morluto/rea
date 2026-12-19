@@ -26,6 +26,8 @@
 
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
+- Report incomplete final Intel HEX and S-record lines as truncated when they end before the declared byte count.
+
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
