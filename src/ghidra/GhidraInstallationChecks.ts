@@ -373,7 +373,7 @@ const javaRemediation = (
   platform: NodeJS.Platform,
 ): string => {
   if (requirement.unresolved !== null)
-    return `The Ghidra installation's Java bounds could not be read (${requirement.unresolved}). Install a 64-bit full JDK inside the declared application.java.min and application.java.max.`;
+    return `The Ghidra installation's Java bounds could not be read (${requirement.unresolved}), so no JDK can be selected yet. Point GHIDRA_INSTALL_DIR at the root of an extracted official Ghidra release, whose Ghidra/application.properties declares application.java.min, then run doctor again for the JDK range to install.`;
   return configuredHome === undefined
     ? `Select ${range} on PATH, or set JAVA_HOME to its installation root before starting REA.${platform === "darwin" ? " Homebrew OpenJDK can be keg-only: set JAVA_HOME to the selected formula's libexec/openjdk.jdk/Contents/Home (for example /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home or /usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home). The installed JDK must satisfy the declared Ghidra Java bounds." : ""}`
     : `Update JAVA_HOME to the root of ${range} installation.`;

@@ -1852,10 +1852,12 @@ Input-pair refusals, an occupied destination, a missing package tarball, and
 invalid labels fail before writing output. Host permission failures identify
 whether reading or writing was denied and retain the affected path.
 
-A failure during writing can leave a partial folder. Inspect it before removing
-it and retrying; the next attempt refuses a non-empty destination. When one
-file caused the failure, the diagnostic names that file. A folder-sync failure
-can report only its cause.
+A failure during writing, before the bundle is published, attempts to remove
+the partial folder. When that removal is verified the destination can be
+retried; when it cannot be verified the error reports the incomplete cleanup,
+and the destination must be inspected before retrying because a non-empty
+destination is refused. When one file caused the failure, the diagnostic
+names that file. A folder-sync failure can report only its cause.
 
 If `details.partial_observation.kind` is `environment-bundle-publication`, the
 bundle was already published. Its `directory` and `files` record the committed
@@ -2039,6 +2041,11 @@ for a zero offset. Use `--filter-output` or command pagination instead.
 redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
+
+In `--format md` headings, dots separate nested keys. REA quotes a key as a
+JSON string if it is empty, contains a dot, or starts with a double quote.
+For example, a literal key named `build.id` appears as `"build.id"`, while
+`id` under `build` appears as `build.id`.
 
 `--format md` escapes backslashes, pipes, and inline Markdown syntax in table
 headers and cells so source text is displayed literally, and renders cell line

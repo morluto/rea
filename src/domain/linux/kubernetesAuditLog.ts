@@ -107,6 +107,33 @@ const isUnsupportedVersion = (value: unknown): boolean =>
   value !== undefined &&
   (typeof value !== "string" || !AUDIT_VERSIONS.includes(value));
 
+const fieldRetainer = (fieldBudget: Budget) => {
+  let omitted = false;
+  const reserve = (bytes: number): boolean => {
+    if (fieldBudget.tryCharge(bytes)) return true;
+    omitted = true;
+    return false;
+  };
+  return {
+    text: (value: unknown): string | null => {
+      const valid = stringOrNull(value);
+      return valid !== null && reserve(retainedTextBytes(valid))
+        ? detachText(valid)
+        : null;
+    },
+    list: (value: unknown): readonly string[] | null => {
+      const valid = stringArrayOrNull(value);
+      if (valid === null) return null;
+      const bytes = valid.reduce(
+        (total, item) => total + retainedTextBytes(item),
+        0,
+      );
+      return reserve(bytes) ? valid.map(detachText) : null;
+    },
+    omitted: () => omitted,
+  };
+};
+
 const summarizeEvent = (
   event: Record<string, unknown> | undefined,
   auditId: string,
@@ -115,45 +142,38 @@ const summarizeEvent = (
   fieldBudget: Budget,
 ): KubernetesAuditEventSummary => {
   const user = isRecord(event?.user) ? event.user : undefined;
+  const impersonatedUser = isRecord(event?.impersonatedUser)
+    ? event.impersonatedUser
+    : undefined;
   const object = isRecord(event?.objectRef) ? event.objectRef : undefined;
-  let requestFieldsOmitted = false;
-  const reserve = (bytes: number): boolean => {
-    if (fieldBudget.tryCharge(bytes)) return true;
-    requestFieldsOmitted = true;
-    return false;
-  };
-  const text = (value: unknown): string | null => {
-    const valid = stringOrNull(value);
-    return valid !== null && reserve(retainedTextBytes(valid))
-      ? detachText(valid)
-      : null;
-  };
-  const list = (value: unknown): readonly string[] | null => {
-    const valid = stringArrayOrNull(value);
-    if (valid === null) return null;
-    const bytes = valid.reduce(
-      (total, item) => total + retainedTextBytes(item),
-      0,
-    );
-    return reserve(bytes) ? valid.map(detachText) : null;
-  };
+  const responseStatus = isRecord(event?.responseStatus)
+    ? event.responseStatus
+    : undefined;
+  const retained = fieldRetainer(fieldBudget);
   return {
     audit_id: auditId,
-    request_uri: text(event?.requestURI),
-    verb: text(event?.verb),
-    username: text(user?.username),
-    user_groups: list(user?.groups),
-    source_ips: list(event?.sourceIPs),
-    user_agent: text(event?.userAgent),
-    resource: text(object?.resource),
-    namespace: text(object?.namespace),
-    object_name: text(object?.name),
+    request_uri: retained.text(event?.requestURI),
+    verb: retained.text(event?.verb),
+    username: retained.text(user?.username),
+    user_groups: retained.list(user?.groups),
+    impersonated_username: retained.text(impersonatedUser?.username),
+    impersonated_groups: retained.list(impersonatedUser?.groups),
+    source_ips: retained.list(event?.sourceIPs),
+    user_agent: retained.text(event?.userAgent),
+    api_group: retained.text(object?.apiGroup),
+    api_version: retained.text(object?.apiVersion),
+    resource: retained.text(object?.resource),
+    subresource: retained.text(object?.subresource),
+    namespace: retained.text(object?.namespace),
+    object_name: retained.text(object?.name),
     response_code: stageRecord.response_code,
     response_code_line:
       stageRecord.response_code === null ? null : stageRecord.line,
+    response_status: retained.text(responseStatus?.status),
+    response_reason: retained.text(responseStatus?.reason),
     stages: [stageRecord],
     omitted_stage_lines: 0,
-    request_fields_omitted: requestFieldsOmitted,
+    request_fields_omitted: retained.omitted(),
     depth_limited: false,
     unsupported_version: unsupported,
   };
@@ -163,6 +183,8 @@ type SampledRequest = {
   summary: KubernetesAuditEventSummary;
   readonly seenStages: Set<KubernetesAuditStage>;
   fieldsRecorded: boolean;
+  impersonatedRecorded: boolean;
+  responseStatusRecorded: boolean;
 };
 
 const stagesBeforeAppend = (
@@ -302,7 +324,7 @@ class KubernetesAuditScanner extends AuditLogLines {
         "some sampled timestamp strings exceeded the text budget. Use the stage source ranges to read the original lines",
       );
     limitations.push(
-      "events are inventoried by the declared request, user, object reference and response code: request and response object bodies, annotations, impersonation metadata and audit policy are not interpreted, and the log is not treated as complete or authentic",
+      "events are inventoried by the declared request, user, impersonated user, object reference and response status: request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted, and the log is not treated as complete or authentic",
     );
     return limitations;
   }
@@ -443,6 +465,10 @@ class KubernetesAuditScanner extends AuditLogLines {
         ),
         seenStages: new Set([stage]),
         fieldsRecorded: !suppressFields,
+        impersonatedRecorded:
+          !suppressFields && isRecord(event.impersonatedUser),
+        responseStatusRecorded:
+          !suppressFields && isRecord(event.responseStatus),
       };
       if (depthLimited || budgetOmitted)
         created.summary = {
@@ -457,6 +483,7 @@ class KubernetesAuditScanner extends AuditLogLines {
 
     if (alreadySeen) this.#sampleDuplicateStageLines += 1;
     else sampled.seenStages.add(stage);
+    let previous = sampled.summary;
     if (!suppressFields && !sampled.fieldsRecorded) {
       const filled = summarizeEvent(
         suppressFields ? undefined : event,
@@ -466,21 +493,78 @@ class KubernetesAuditScanner extends AuditLogLines {
         this.#sampleFields,
       );
       sampled.fieldsRecorded = true;
+      sampled.impersonatedRecorded = isRecord(event.impersonatedUser);
+      sampled.responseStatusRecorded = isRecord(event.responseStatus);
       sampled.summary = {
         ...sampled.summary,
         request_uri: filled.request_uri,
         verb: filled.verb,
         username: filled.username,
         user_groups: filled.user_groups,
+        impersonated_username: filled.impersonated_username ?? null,
+        impersonated_groups: filled.impersonated_groups ?? null,
         source_ips: filled.source_ips,
         user_agent: filled.user_agent,
+        api_group: filled.api_group ?? null,
+        api_version: filled.api_version ?? null,
         resource: filled.resource,
+        subresource: filled.subresource ?? null,
         namespace: filled.namespace,
         object_name: filled.object_name,
+        response_status: filled.response_status ?? null,
+        response_reason: filled.response_reason ?? null,
         request_fields_omitted: filled.request_fields_omitted,
       };
+      previous = sampled.summary;
+    } else if (!suppressFields) {
+      const needsImpersonated =
+        !sampled.impersonatedRecorded && isRecord(event.impersonatedUser);
+      const takesFirstCode =
+        previous.response_code === null && stageRecord.response_code !== null;
+      const needsResponseStatus =
+        takesFirstCode ||
+        (!sampled.responseStatusRecorded &&
+          previous.response_code === null &&
+          isRecord(event.responseStatus));
+      if (needsImpersonated || needsResponseStatus) {
+        if (takesFirstCode && sampled.responseStatusRecorded) {
+          for (const replaced of [
+            previous.response_status,
+            previous.response_reason,
+          ]) {
+            if (typeof replaced === "string")
+              this.#sampleFields.refund(retainedTextBytes(replaced));
+          }
+        }
+        const retained = fieldRetainer(this.#sampleFields);
+        const impersonatedUser = needsImpersonated
+          ? (event.impersonatedUser as Record<string, unknown>)
+          : undefined;
+        const responseStatus =
+          needsResponseStatus && isRecord(event.responseStatus)
+            ? event.responseStatus
+            : undefined;
+        if (needsImpersonated) sampled.impersonatedRecorded = true;
+        if (needsResponseStatus) sampled.responseStatusRecorded = true;
+        previous = {
+          ...previous,
+          impersonated_username: needsImpersonated
+            ? retained.text(impersonatedUser?.username)
+            : (previous.impersonated_username ?? null),
+          impersonated_groups: needsImpersonated
+            ? retained.list(impersonatedUser?.groups)
+            : (previous.impersonated_groups ?? null),
+          response_status: needsResponseStatus
+            ? retained.text(responseStatus?.status)
+            : (previous.response_status ?? null),
+          response_reason: needsResponseStatus
+            ? retained.text(responseStatus?.reason)
+            : (previous.response_reason ?? null),
+          request_fields_omitted:
+            previous.request_fields_omitted || retained.omitted(),
+        };
+      }
     }
-    const previous = sampled.summary;
     const stages =
       prefix === undefined ? previous.stages : [...prefix, stageRecord];
     sampled.summary = {

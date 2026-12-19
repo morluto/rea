@@ -24,6 +24,7 @@ import {
   electronFuseName,
   electronFuseState,
   ELECTRON_FUSE_SENTINEL,
+  ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES,
   type ElectronFuseSentinel,
   type ElectronFuseSlice,
 } from "../domain/electron/electronFuses.js";
@@ -294,6 +295,10 @@ const scanSlices = async (
     position += read.bytesRead;
   }
   if (position !== size) throw new RegularFileChangedError(path);
+  for (const state of states) {
+    const offset = trailingSentinelPrefix(state, size);
+    if (offset !== undefined) recordSentinelHit(state, offset);
+  }
   const slices: ElectronFuseSlice[] = [];
   for (const state of states) {
     const sentinels: ElectronFuseSentinel[] = [];
@@ -323,6 +328,37 @@ const scanSlices = async (
 };
 
 const BOUNDARY_BRIDGE = Buffer.allocUnsafe(2 * (SENTINEL.length - 1));
+
+const trailingSentinelPrefix = (
+  state: {
+    readonly slice: SliceRange;
+    readonly carry: Buffer;
+    readonly hits: readonly number[];
+  },
+  fileSize: number,
+): number | undefined => {
+  const sliceEnd = state.slice.fileOffset + state.slice.size;
+  if (sliceEnd !== fileSize) return undefined;
+  for (
+    let length = Math.min(state.carry.length, SENTINEL.length - 1);
+    length >= ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES;
+    length -= 1
+  ) {
+    if (
+      !state.carry
+        .subarray(state.carry.length - length)
+        .equals(SENTINEL.subarray(0, length))
+    )
+      continue;
+    const offset = sliceEnd - length;
+    if (
+      state.hits.some((hit) => offset >= hit && offset < hit + SENTINEL.length)
+    )
+      return undefined;
+    return offset;
+  }
+  return undefined;
+};
 
 const recordSentinelHit = (
   state: {

@@ -110,8 +110,15 @@ unreferenced blobs, unknown media types, unsupported digest algorithms, symlink
 blobs, nested-index depth exceeded, malformed nested JSON, and blob oversize.
 Those conditions do not crash the inventory.
 
-Child symbolic links are not followed. A blob that is a symlink is a
-`symlink_blob` finding. Paths that leave the selected root are refused by the
+For a referenced blob with `present: false`, check `kind` before concluding
+the file is missing. REA skips symbolic links even when they point inside
+the layout. If the blob itself or a parent such as `blobs/sha256` is a
+symlink, the row shows `kind: "symlink"` and `hashed: false`. Look for
+`symlink_blob` in `findings` to identify the skipped path. A missing image
+manifest has `kind: "missing"` and a `missing_blob` finding.
+
+To verify the digest, inspect a layout with regular files under real
+directories. Paths that leave the selected root are refused by the
 directory admission helpers.
 
 ## Limits and failures

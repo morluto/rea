@@ -23,6 +23,133 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_table_headers_require_live_header_cell_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th headers="group missing">Name</th><th id="group">Group</th></tr>'
+                '<tr><td headers="group&#9;price inert cell">Value</td><td id="cell">Other</td></tr>'
+                '<tr><th id="price">Price</th></tr></table>'
+                '<template><table><tr><th id="inert" headers="ignored"></th></tr></table></template>'
+                '<div headers="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "headers]" in error], [
+            "index.html: missing th[headers] target: missing",
+            "index.html: missing td[headers] target: inert",
+            "index.html: td[headers] requires a header cell: cell",
+        ])
+
+    def test_image_maps_resolve_to_live_maps_in_the_same_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img usemap="#named"><map name="named"></map>'
+                '<img usemap="#by-id"><map id="by-id"></map>'
+                '<img usemap="#ordinary"><div id="ordinary"></div>'
+                '<img usemap="#inert"><template><map name="inert"></map>'
+                '<img usemap="#ignored"></template><img usemap="#Named">'
+                '<div usemap="#ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "image map" in error], [
+            "index.html: missing image map: #ordinary",
+            "index.html: missing image map: #inert",
+            "index.html: missing image map: #Named",
+        ])
+
+    def test_command_buttons_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-modal" commandfor="settings">Settings</button>'
+                '<dialog id="settings"></dialog>'
+                '<button command="--refresh" commandfor="panel">Refresh</button><div id="panel"></div>'
+                '<button command="show-modal" commandfor="missing">Open</button>'
+                '<button command="--update" commandfor="inert">Update</button>'
+                '<button command="close" commandfor>Close</button>'
+                '<template><dialog id="inert"></dialog><button commandfor="ignored"></button></template>'
+                '<div commandfor="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: missing commandfor target: missing",
+            "index.html: missing commandfor target: inert",
+            "index.html: empty commandfor",
+        ])
+
+    def test_popover_controls_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button popovertarget="missing">Open</button>'
+                '<input type="BUTTON" popovertarget="inert">'
+                '<input type="SUBMIT" popovertarget="missing-submit">'
+                '<input type="RESET" popovertarget="missing-reset">'
+                '<input type="IMAGE" popovertarget="missing-image">'
+                '<button popovertarget="ordinary">Ordinary</button><div id="ordinary"></div>'
+                '<button popovertarget>Empty</button>'
+                '<button popovertarget="">Empty value</button><div popover id=""></div>'
+                '<button popovertarget="menu">Menu</button><div popover id="menu"></div>'
+                '<input type="reset" popovertarget="menu">'
+                '<template><div popover id="inert"></div><button popovertarget="ignored"></button></template>'
+                '<input type="text" popovertarget="unused"><div popovertarget="unused"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "popovertarget" in error], [
+            "index.html: missing popovertarget target: missing",
+            "index.html: missing popovertarget target: inert",
+            "index.html: missing popovertarget target: missing-submit",
+            "index.html: missing popovertarget target: missing-reset",
+            "index.html: missing popovertarget target: missing-image",
+            "index.html: popovertarget requires a popover element: ordinary",
+            "index.html: empty popovertarget",
+            "index.html: empty popovertarget",
+        ])
+
+    def test_explicit_labels_require_labelable_html_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<label for="panel">Panel</label><div id="panel"></div>'
+                '<label for="secret">Secret</label><input type="HIDDEN" id="secret">'
+                '<label for="drawing">Drawing</label><svg id="drawing"></svg>'
+                '<label for="query">Query</label><input id="query">'
+                '<label for="total">Total</label><output id="total"></output>'
+                '<label for="custom">Custom</label><custom-input id="custom"></custom-input>'
+                '<label for="first-invalid">First invalid</label><div id="first-invalid"></div><input id="first-invalid">'
+                '<label for="first-valid">First valid</label><input id="first-valid"><div id="first-valid"></div>'
+                '<template><label for="panel">Inert</label></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            f"index.html: form association label[for] requires a labelable element: {target}"
+            for target in ("panel", "secret", "drawing", "first-invalid")
+        ])
+
+    def test_output_for_requires_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<output for="missing&#9;also-missing">Total</output>'
+                '<input id="quantity" value="2"><output id="result" for="quantity">2</output>'
+                '<output for="missing&#10;quantity">Mixed</output>'
+                '<input id="route&nbsp;hint"><output for="route&nbsp;hint">Hint</output>'
+                '<template><output for="inert">Inert</output></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            "index.html: missing form association output[for]: missing",
+            "index.html: missing form association output[for]: also-missing",
+            "index.html: missing form association output[for]: missing",
+        ])
+
     def test_accessible_names_and_descriptions_require_live_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -37,6 +164,42 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-labelledby target: missing",
             "index.html: missing aria-describedby target: inert",
             "index.html: missing aria-describedby target: named",
+        ])
+
+    def test_remaining_aria_reference_attributes_require_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<input aria-invalid="true" aria-errormessage="error&#9;missing-error">'
+                '<button aria-details="missing-details&#10;details">Details</button>'
+                '<span id="error">Required</span><span id="details">More</span>'
+                '<span id="route&nbsp;hint">Route hint</span>'
+                '<nav aria-flowto="missing-next details&#13;route&nbsp;hint"></nav>'
+                '<template><a aria-details="inert-details">Inert</a></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "aria-" in error], [
+            "index.html: missing aria-errormessage target: missing-error",
+            "index.html: missing aria-details target: missing-details",
+            "index.html: missing aria-flowto target: missing-next",
+        ])
+
+    def test_copy_targets_cannot_use_attribute_values_or_template_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button data-copy="command">Copy</button><input id="command" value="rea setup">'
+                '<button data-copy="example">Copy</button><template id="example">rea setup</template>'
+                '<img id="picture" alt="rea setup"><button data-copy="picture">Copy</button>'
+                '<button data-copy="valid">Copy</button><code id="valid"><span>rea setup</span></code>'
+                '<template><button data-copy="command">Inert</button></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "copy target" in error], [
+            "index.html: copy target command cannot supply textContent: <input>",
+            "index.html: copy target example cannot supply textContent: <template>",
+            "index.html: copy target picture cannot supply textContent: <img>",
         ])
 
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
@@ -162,13 +325,14 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1><svg>'
                 '<script>const docs = "https://rea.tools/api/missing/";</script>'
-                '<style>path{fill:url("https://rea.tools/assets/missing.svg")}</style>'
+                '<style>path{fill:url("https://rea.tools/assets/missing.svg");content:"https://rea.tools/css/text-only/"}</style>'
                 '</svg><p>https://rea.tools/visible-missing.html</p></body></html>',
                 encoding="utf-8",
             )
             errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.svg",
         ])
 
     def test_foreign_text_elements_do_not_hide_live_references(self):
@@ -430,7 +594,8 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
                 "[Dot](../docs/guide.md/.#guide) [Encoded](/docs/guide.md/%2e) "
                 "[Parent](/docs/guide.md/child/..) "
                 "[Blob](https://github.com/morluto/rea/blob/main/docs/guide.md/.) "
-                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.)",
+                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.) "
+                "[Encoded directory](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.)",
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
@@ -442,6 +607,7 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
             "website/index.md: missing repository directory: /docs/guide.md/child/..",
             "website/index.md: missing repository file: https://github.com/morluto/rea/blob/main/docs/guide.md/.",
             "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.",
         ])
 
 
@@ -629,6 +795,37 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 7)
 
+    def test_standalone_svg_requires_an_svg_document_element(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "error.svg").write_text("<html><body>Not found</body></html>")
+            (site / "plain.svg").write_text("<svg/>")
+            (site / "group.svg").write_text('<g xmlns="http://www.w3.org/2000/svg"/>')
+            (site / "valid.svg").write_text(
+                '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:image href="missing.png"/></s:svg>')
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if ".svg:" in error], [
+            "error.svg: expected an svg root in the SVG namespace",
+            "group.svg: expected an svg root in the SVG namespace",
+            "plain.svg: expected an svg root in the SVG namespace",
+            "valid.svg: missing local target: missing.png",
+        ])
+
+    def test_standalone_svg_ids_must_be_nonempty_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path id=""/><g id="two words"/>'
+                '<symbol id="bad&#9;tab"/><path id="café"/><path id="icon&#160;"/>'
+                '<use href="#missing"/></svg>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+            "sprite.svg: invalid SVG ID ''",
+            "sprite.svg: invalid SVG ID 'two words'",
+            "sprite.svg: invalid SVG ID 'bad\\ttab'",
+            "sprite.svg: missing SVG fragment: #missing",
+        ])
+
     def test_svg_use_requires_a_local_symbol_target(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -714,6 +911,30 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 5)
+
+
+class WebsiteSitemapStructureChecks(unittest.TestCase):
+    def test_sitemap_locations_are_text_only_and_have_no_stray_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            page = VERIFY.HtmlReferences()
+            page.feed('<html lang="en"><head><title>Guide</title></head></html>')
+            pages = {site / "index.html": page}
+            location = "<loc>https://rea.tools/</loc>"
+            for body, valid in (
+                (f"<url>\n  {location}\n</url>\n", True),
+                ("<url><loc>https://rea.tools/<extra/>wrong</loc></url>", False),
+                (f"<url>unexpected{location}</url>", False),
+                (f"<url>{location}unexpected</url>", False),
+                (f"<url>{location}</url>unexpected", False),
+                (f"unexpected<url>{location}</url>", False),
+            ):
+                with self.subTest(body=body):
+                    (site / "sitemap.xml").write_text(
+                        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
+                    )
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual(not any(e.startswith("sitemap.xml:") for e in errors), valid)
 
 
 class WebsiteAlternateRouteChecks(unittest.TestCase):
@@ -923,6 +1144,24 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
 
 
 class WebsiteRepositoryFragmentChecks(unittest.TestCase):
+    def test_repository_owner_and_name_ignore_case_without_folding_refs_or_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            repo = "https://github.com/Morluto/REA"
+            raw = "https://raw.githubusercontent.com/MORLUTO/Rea"
+            (root / "website/guide.md").write_text(
+                f"[File]({repo}/blob/main/Absent.md) [Folder]({repo}/tree/main/Absent) "
+                f"[Download]({repo}/raw/main/Absent.txt) [Raw]({raw}/refs/heads/main/Absent.txt) "
+                f"[Other ref]({repo}/blob/Main/Other.md) [Other project]({repo}der/blob/main/Other.md)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository target: {repo}/blob/main/Absent.md",
+                f"website/guide.md: missing repository target: {repo}/tree/main/Absent",
+                f"website/guide.md: missing repository file: {repo}/raw/main/Absent.txt",
+                f"website/guide.md: missing repository file: {raw}/refs/heads/main/Absent.txt",
+            ])
+
     def test_repository_links_accept_browser_top_and_text_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -944,6 +1183,21 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
             self.assertEqual(VERIFY.check_repository_links(root), [
                 "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
                 "website/index.md: missing repository target: ../docs/missing.md#top",
+            ])
+
+    def test_markdown_headings_in_html_text_do_not_claim_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                "<iframe>\n\n## Example\n\n## Setup\n\n</iframe>\n\n## Setup\n"
+            )
+            (root / "website/index.md").write_text(
+                "[Hidden](guide.md#example) [Live](guide.md#setup) [Extra](guide.md#setup-1)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: guide.md#example",
+                "website/index.md: missing Markdown fragment: guide.md#setup-1",
             ])
 
     def test_repository_links_ignore_headings_inside_inert_templates(self):
@@ -1113,6 +1367,20 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
 
 
 class WebsiteLanguageTagChecks(unittest.TestCase):
+    def test_root_rtl_direction_matches_the_html_keyword_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for code, direction, valid in (("ar", "RTL", True), ("fa", "RtL", True),
+                                           ("ar", "ltr", False), ("fa", None, False)):
+                with self.subTest(code=code, direction=direction):
+                    attribute = f' dir="{direction}"' if direction else ""
+                    page = VERIFY.HtmlReferences()
+                    page.feed(f'<html lang="{code}"{attribute}><head><title>Guide</title>'
+                              '<meta name="robots" content="noindex"></head><body><h1>Guide</h1></body></html>')
+                    _, errors = VERIFY.check_search_metadata(site, {site / code / "index.html": page})
+                    self.assertEqual([e for e in errors if "needs dir=rtl" in e],
+                                     [] if valid else [f"{code}/index.html: needs dir=rtl"])
+
     def test_language_tags_compare_case_insensitively(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

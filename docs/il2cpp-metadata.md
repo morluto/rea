@@ -573,6 +573,8 @@ target. The file is atomically published with exclusive creation; an existing de
 
 A file whose magic is not `0xFAB11BAF` fails as an unsupported target with
 `unrecognized-magic`. The file may be encrypted or may not be IL2CPP metadata.
+A file of one to three bytes that match the start of the magic reports
+`truncated-header` instead, with the available and required byte counts.
 For version 108, check the file size before interpreting the failure. If the
 magic and version are present but the file ends before the assumed 500-byte
 header is complete, REA reports `truncated-header`. Retrieve the complete
