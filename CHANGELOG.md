@@ -1039,6 +1039,8 @@
 
 - Pin the Node.js 24.24.0 security release for repository tooling, desktop builds, and agent-environment exports. [#20781](https://github.com/morluto/rea/pull/20781). Thanks @nevespvasco.
 
+- Roll back unpublished files from failed environment exports so the destination can be reused. [#21705](https://github.com/morluto/rea/pull/21705). Thanks @PCTEJA and @WoWHellgarve-HolyDeeW.
+
 - Reduce packaged MCP startup work by omitting unused code from its runtime bundles.
 
 - Build and verify source-owned conformance fixtures once per CI run as part of reconstruction readiness.
