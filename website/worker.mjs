@@ -34,13 +34,11 @@ function prefersMarkdown(accept) {
       let parametersMatch = true;
       for (const parameter of parameters) {
         const separator = parameter.indexOf("=");
-        const name = (
-          separator < 0 ? parameter : parameter.slice(0, separator)
-        ).trim();
         if (separator < 0) {
-          if (name && quality === undefined) return null;
+          if (parameter.trim() && quality === undefined) return null;
           continue;
         }
+        const name = parameter.slice(0, separator).trim();
         const value = parameter.slice(separator + 1).trim();
         if (name === "q" && quality === undefined) {
           if (!/^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(value))
