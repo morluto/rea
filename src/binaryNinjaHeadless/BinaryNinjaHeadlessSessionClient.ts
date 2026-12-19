@@ -256,7 +256,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
         path: this.#options.target.path,
         entry_point: started.overview.entry_point,
         function_count: started.overview.function_count,
-        string_count: started.overview.string_count,
+        string_count: health.string_count,
         load_and_analysis_ms: started.overview.load_and_analysis_ms ?? null,
       },
     };

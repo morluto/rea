@@ -188,6 +188,7 @@ describe("Binary Ninja headless inventories", () => {
           user_settings_disabled: true,
         },
         function_count: 2,
+        string_count: 2,
       });
       const documents = unwrap(await client.execute("list_documents", {}));
       expect(documents.result).toEqual([target.path]);

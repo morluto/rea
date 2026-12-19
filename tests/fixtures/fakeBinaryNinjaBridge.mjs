@@ -246,6 +246,7 @@ const handle = (request) => {
           ? {
               analysis_state: "IdleState",
               path: mode === "health-path" ? "wrong" : openPath,
+              string_count: strings.length,
             }
           : {}),
       });
@@ -286,7 +287,6 @@ const handle = (request) => {
           endianness: "LittleEndian",
           analysis_state: "IdleState",
           function_count: functions.length,
-          string_count: strings.length,
           segment_count: 3,
           has_symbols: true,
           relocatable: true,
