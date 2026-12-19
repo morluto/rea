@@ -15458,17 +15458,17 @@ msgstr ""
 "Bij vermenigvuldigen wordt 10 gelijk aan 0.1. Druk op = om te "
 "vermenigvuldigen."
 
-#: website/public/assets/main.js:213
+#: website/public/assets/main.js:221
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Sectie kopiëren als Markdown"
 
-#: website/public/assets/main.js:234
+#: website/public/assets/main.js:242
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Handmatig kopiëren"
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:222
+#: website/public/assets/main.js:71 website/public/assets/main.js:230
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Gekopieerd"

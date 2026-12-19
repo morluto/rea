@@ -9845,17 +9845,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Başa dön"
 
-#: website/public/assets/main.js:213
+#: website/public/assets/main.js:221
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Bölümü Markdown olarak kopyala"
 
-#: website/public/assets/main.js:234
+#: website/public/assets/main.js:242
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Elle kopyala"
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:222
+#: website/public/assets/main.js:71 website/public/assets/main.js:230
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Kopyalandı"

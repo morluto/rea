@@ -141,15 +141,23 @@ async function initializeWebsite() {
     !event.altKey;
 
   function initializeLinkedDetails() {
+    const findTarget = (name) =>
+      document.getElementById(name) ??
+      Array.from(document.getElementsByName(name)).find(
+        (element) => element instanceof HTMLAnchorElement,
+      );
+
     const revealTarget = (fragment) => {
-      if (!fragment.startsWith("#")) return;
-      let id;
-      try {
-        id = decodeURIComponent(fragment.slice(1));
-      } catch {
-        return;
+      const name = fragment.slice(1).split(":~:", 1)[0];
+      if (!fragment.startsWith("#") || !name) return;
+      let target = findTarget(name);
+      if (!target) {
+        try {
+          target = findTarget(decodeURIComponent(name));
+        } catch {
+          return;
+        }
       }
-      const target = document.getElementById(id);
       let opened = false;
       for (let element = target; element; element = element.parentElement) {
         if (element instanceof HTMLDetailsElement && !element.open) {
@@ -164,7 +172,7 @@ async function initializeWebsite() {
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
       link.addEventListener("click", (event) => {
-        if (isPlainClick(event)) revealTarget(link.getAttribute("href"));
+        if (isPlainClick(event)) revealTarget(link.hash);
       });
     });
     revealTarget(window.location.hash);
