@@ -135,14 +135,19 @@ partial coverage; readable chunks are still inventoried. Both endpoint identifie
 and each record must carry a matching trailing size. Child identifiers include
 the source digest, so identical paths or positions do not conflate different logs.
 
-A wrapped log leaves stale bytes after its last record. Those bytes are not
-reported as a truncation, and they do not discard the events the chunk did
-contain.
+The chunk's last-record offset bounds the last record's start. The free-space
+offset marks the end of the used region. Stale bytes at or beyond that
+boundary can remain after a log wraps. REA skips those bytes.
 
-The chunk's last-record offset bounds the last record's start, and the
-free-space offset bounds its end. Bytes after the last record are not
-inventoried. Invalid or inconsistent offsets leave the live region unknown and
-make coverage partial. An incomplete final chunk is also reported and skipped.
+If the last declared record ends before the free-space offset, REA accepts
+zero padding in the gap. Nonzero bytes there trigger `invalid-chunk` and
+partial coverage even when the chunk checksum matches. REA keeps the records
+it read, leaves `last_event_record_id` and `last_timestamp_ms` null and
+does not count another record in the gap. Check the byte range in the
+diagnostic before treating the last listed event as the chunk's final event.
+
+Invalid or inconsistent offsets leave the live region unknown and make
+coverage partial. An incomplete final chunk is also reported and skipped.
 
 ## Structure and bounds
 
