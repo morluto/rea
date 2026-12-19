@@ -1,3 +1,15 @@
+function headingLabel(heading) {
+  if (!heading.childNodes) return heading.textContent.trim();
+  const collect = (node) => {
+    if (node.nodeType === 3) return node.textContent;
+    if (node.nodeType !== 1 || node.hidden) return "";
+    if (node.tagName === "BR") return " ";
+    if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+    return Array.from(node.childNodes, collect).join("");
+  };
+  return collect(heading).replace(/\s+/g, " ").trim();
+}
+
 function createElement(tag, className, attributes) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -60,7 +72,7 @@ function initializeSectionEnhancements(t) {
     .map((section) => {
       const heading = section.querySelector("h2");
       if (heading === null) return null;
-      return { section, heading, text: heading.textContent.trim() };
+      return { section, heading, text: headingLabel(heading) };
     })
     .filter(Boolean);
 
