@@ -3,6 +3,7 @@ import type { ByteSource } from "../domain/byteSource.js";
 import {
   hasGodotPckHeader,
   readGodotPckTrailerFacts,
+  startsGodotPck,
   type GodotPckTrailerFacts,
 } from "../domain/godotPckFormat.js";
 import { readExactArtifactSource } from "./ArtifactFileRange.js";
@@ -61,11 +62,12 @@ export const locateGodotPck = async (
 ): Promise<GodotPckLocation | undefined> => {
   assertArtifactReadActive(signal);
   const { size } = source;
-  if (!Number.isSafeInteger(size) || size < 4) return undefined;
+  if (!Number.isSafeInteger(size) || size === 0) return undefined;
   const read = (offset: number, length: number, end: number) =>
     readExactArtifactSource("godot-pck", source, offset, length, end, signal);
-  const magic = await read(0, 4, size);
-  if (hasGodotPckHeader(magic)) return { start: 0, end: size, embedded: false };
+  const magic = await read(0, Math.min(size, 4), size);
+  if (startsGodotPck(magic, size))
+    return { start: 0, end: size, embedded: false };
   if (size < 12) return undefined;
   const observation = await observeEmbeddedGodotPck(size, 4, read);
   if (observation.state !== "located") return undefined;
