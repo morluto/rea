@@ -430,8 +430,6 @@
 
 - Preserve literal placeholder text inside code examples in website translations. [#20917](https://github.com/morluto/rea/pull/20917). Thanks @ShuaixinHuang.
 
-- Reject duplicate translation keys before refreshing any catalog, including obsolete entries. [#21524](https://github.com/morluto/rea/pull/21524). Thanks @ShuaixinHuang.
-
 - Translate live website text and labels after HTML exits SVG or MathML content.
 
 - Preserve pipes in evidence tables in published Markdown and copied website sections. [#21204](https://github.com/morluto/rea/pull/21204). Thanks @2SinceJuly.
@@ -453,6 +451,8 @@
 - Keep quotation and edit citation URLs reachable from translated website pages. [#21500](https://github.com/morluto/rea/pull/21500). Thanks @ShuaixinHuang.
 
 - Publish translated website pages when authored HTML uses valid unquoted attributes. [#21061](https://github.com/morluto/rea/pull/21061). Thanks @XiaoBinGan.
+
+- Reject duplicate translation keys before refreshing any catalog, including obsolete entries. [#21524](https://github.com/morluto/rea/pull/21524). Thanks @ShuaixinHuang.
 
 - Publish sharing metadata on website pages with an implied HTML head, including pages where body text ends the head. [#21151](https://github.com/morluto/rea/pull/21151). Thanks @XiaoBinGan.
 
