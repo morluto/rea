@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Report unknown UEFI inventory coverage for non-erased bytes outside every located firmware volume instead of claiming complete coverage. [#21696](https://github.com/morluto/rea/issues/21696).
-
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
@@ -1110,6 +1108,8 @@
 - Settle pending reads when the UEFI LZMA frame reader closes. [#19654](https://github.com/morluto/rea/pull/19654). Thanks @ShuaixinHuang01.
 
 - Honor cancellation of queued and active UEFI analysis when another listener stops abort propagation.
+
+- Report unknown UEFI inventory coverage when non-erased bytes lie outside every located firmware volume. [#21703](https://github.com/morluto/rea/pull/21703). Thanks @PCTEJA.
 
 - Give unreadable results and cancelled analysis a separate recovery action. [#4815](https://github.com/morluto/rea/issues/4815), [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
 
