@@ -315,6 +315,10 @@ await test("quoted Accept parameters do not split media ranges", async () => {
 
 await test("Accept media parameters must match the selected representation", async () => {
   for (const [accept, markdown] of [
+    ["text/markdown;charset;q=0.9, text/html;q=0.5", false],
+    ["text/html;level;q=0.9, text/markdown;q=0.5", true],
+    ["text/markdown;;q=0.9, text/html;q=0.5", true],
+    ["text/markdown;q=0.9;extension, text/html;q=0.5", true],
     ["text/html;level=1;q=0.9, text/markdown;q=0.5", true],
     ["text/markdown;level=1;q=0.9, text/html;q=0.5", false],
     ["text/*;level=1;q=0.9, text/html;q=0.1", false],
@@ -419,6 +423,7 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
       const fetch = env.ASSETS.fetch;
       const [header, value] = Object.entries(condition)[0];
       const htmlConditions = [];
+      let metadataReleased = false;
       env.ASSETS.fetch = async (request) => {
         if (!request.url.endsWith(".md")) {
           htmlConditions.push(request.headers.get(header));
@@ -431,7 +436,14 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         }
         if (request.method === "HEAD") {
           assert.equal(request.headers.has(header), false);
-          return new Response(null, { headers: { "Content-Type": type } });
+          return new Response(
+            new ReadableStream({
+              cancel() {
+                metadataReleased = true;
+              },
+            }),
+            { headers: { "Content-Type": type } },
+          );
         }
         return new Response(null, { status });
       };
@@ -442,6 +454,7 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         env,
       );
       const fallback = type === "text/html";
+      assert.equal(metadataReleased, true);
       assert.deepEqual(htmlConditions, fallback ? [null, value] : [null]);
       assert.equal(
         response.status,

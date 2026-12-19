@@ -18,6 +18,24 @@ delivery retains the complete Evidence; use `parent_evidence_id` with
 `inspect_analysis_view` to read selected regions and fields. `extract_artifact`
 returns a fresh `output_root` containing one raw file per region.
 
+## Delivery
+
+`inspect_artifact` is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
+when `detail` is omitted. Complete inventory Evidence returns inline when it
+fits the budget. Above it, a retaining MCP session that offers
+`inspect_analysis_view` returns the retained summary in `summary`; if that
+summary cannot be returned, MCP reports `resource_constraint` with
+`details.reported_limits.agent_budget.next` to page the complete record. Other
+MCP sessions return complete Evidence within the transport limit.
+
+On the CLI, an over-budget omitted-detail result prints delivery facts instead
+of the complete inline record. Follow `delivery.next` to page saved Evidence,
+or use `delivery.rerun` when no copy was saved. Explicit `--detail complete`
+prints the complete record inline. Explicit `--detail summary` retains the
+complete Evidence and requires `--evidence_output PATH` so that a later
+`inspect_analysis_view` call can page it through `parent_evidence_id`.
+
 ## Recognition
 
 A UF2 inventory requires a complete first block of 512 bytes with

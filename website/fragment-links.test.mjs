@@ -336,3 +336,83 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
   await page.getByRole("link", { name: "Read here" }).click();
   await page.locator("#entry").waitFor({ timeout: 3000 });
 });
+
+await test("home navigation preserves the tab order of focusable destinations", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#entry">Entry</a>
+    </details>
+    <section id="entry"><h2 tabindex="0">Entry</h2></section>
+    <button>After</button>
+    <script type="module" src="home.js"></script>`,
+  );
+  await page.locator("summary").press("Enter");
+  await page.getByRole("link").press("Enter");
+  await page.locator("h2:focus").waitFor({ timeout: 3000 });
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "After");
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(
+    await page
+      .locator("h2")
+      .evaluate((node) => document.activeElement === node),
+  );
+});
+
+for (const [kind, markup] of [
+  ["explicit", '<a href="#entry" target="_blank">Entry</a>'],
+  ["inherited", '<base target="_blank" /><a href="#entry">Entry</a>'],
+]) {
+  await test(`new-tab home navigation (${kind} target) keeps the overlay and focus in place`, async (t) => {
+    const browser = await chromium.launch({
+      executablePath: process.env.REA_BROWSER_EXECUTABLE,
+    });
+    t.after(() => browser.close());
+    const page = await openFragmentPage(
+      browser,
+      `<!doctype html><head>${kind === "inherited" ? '<base target="_blank" />' : ""}</head>
+      <details data-home-nav><summary><span data-home-nav-current>Entry</span></summary>${markup}</details>
+      <section id="entry"><h2>Entry</h2></section>
+      <script type="module" src="home.js"></script>`,
+    );
+    await page.context().route("https://rea.tools/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<p id="entry">Entry</p>',
+      }),
+    );
+    const menu = page.locator("[data-home-nav]");
+    await menu.locator("summary").click();
+    assert.equal(await menu.evaluate((node) => node.open), true);
+    const popup = page.waitForEvent("popup", { timeout: 5000 });
+    await menu.locator("a").click();
+    const tab = await popup;
+    assert.equal(new URL(tab.url()).hash, "#entry");
+    await tab.close();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    assert.equal(
+      await menu.evaluate((node) => node.open),
+      true,
+      "the overlay stays open in the current tab",
+    );
+    assert.equal(
+      await page
+        .locator("#entry h2")
+        .evaluate((node) => node === document.activeElement),
+      false,
+      "the current tab keeps its focus",
+    );
+  });
+}

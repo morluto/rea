@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import polib
+
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -204,6 +206,21 @@ class OmittedHeadStartChecks(unittest.TestCase):
 
 
 class DuplicateSharingAttributeChecks(unittest.TestCase):
+    def test_link_relations_split_only_on_html_ascii_whitespace(self):
+        verify = load_script("verify-website")
+        page = verify.HtmlReferences()
+        page.feed(
+            '<head><link rel="canonical&nbsp;alternate" hreflang="fr" href="ignored.html">'
+            '<link rel="preload&#x2003;icon" as="image" imagesrcset="ignored.png 2x">'
+            '<link rel="icon&#10;PRELOAD" as="image" imagesrcset="recognized.png 2x">'
+            '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
+            '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
+        )
+        self.assertNotIn(("ignored.png", False), page.references)
+        self.assertIn(("recognized.png", False), page.references)
+        self.assertEqual(page.canonicals, ["guide.html"])
+        self.assertEqual(page.alternates, {"de": "de.html"})
+
     def test_indexing_metadata_uses_the_first_duplicate_attribute(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -279,6 +296,95 @@ class DuplicateTranslationAttributeChecks(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Expected one explicit content attribute"):
             I18N.render_attributes(source, "guide/index.html", messages)
+
+
+class TranslatedStyleReferenceChecks(unittest.TestCase):
+    def test_localized_style_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/hero.png").touch()
+            source = (
+                '<p style="background: url(../assets/hero.png)">Hero</p>'
+                '<p style="background: url(https://example.com/hero.png)">Remote</p>'
+                '<p style="background-image: image(\'../assets/hero.png\')">Image</p>'
+                '<div style="--cover: url(../assets/hero.png); color: red">Cover</div>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "zh-CN"})
+        self.assertEqual(
+            output,
+            '<p style="background: url(&quot;../../assets/hero.png&quot;)">Hero</p>'
+            '<p style="background: url(https://example.com/hero.png)">Remote</p>'
+            '<p style="background-image: image(&quot;../../assets/hero.png&quot;)">Image</p>'
+            '<div style="--cover: url(&quot;../../assets/hero.png&quot;); color: red">Cover</div>',
+        )
+
+
+    def test_root_relative_style_urls_remain_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            source = '<p style="background: url(/assets/hero.png)">Hero</p>'
+            self.assertEqual(
+                I18N.rewrite_edition_tags(root, page, source, {"code": "fr"}),
+                source,
+            )
+
+    def test_style_figure_references_require_its_translation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<p style="background: image-set(\'../assets/figures/flow.svg\' 1x)">Flow</p>'
+                '<template><p style="background: url(../assets/figures/inert.svg)">Inert</p></template>',
+                encoding="utf-8",
+            )
+            template = [
+                polib.POEntry(msgctxt="figure:flow.svg", msgid="A label"),
+                polib.POEntry(msgctxt="figure:inert.svg", msgid="An inert label"),
+            ]
+            required = I18N.required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:flow.svg", "A label"), required)
+            self.assertNotIn(("figure:inert.svg", "An inert label"), required)
+            output = I18N.rewrite_edition_tags(
+                root, page, page.read_text(encoding="utf-8"), {"code": "fr"},
+                figures={"assets/figures/flow.svg", "assets/figures/inert.svg"},
+            )
+            self.assertIn("image-set(&quot;../../assets/localized/fr/figures/flow.svg&quot; 1x)", output)
+            self.assertIn("url(../assets/figures/inert.svg)", output)
+
+    def test_style_rewrite_keeps_ignored_declaration_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            source = '<p style="background: url(../assets/hero.png); invalid">Hero</p>'
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr"})
+            self.assertEqual(
+                output,
+                '<p style="background: url(&quot;../../assets/hero.png&quot;); invalid">Hero</p>',
+            )
+
+
+class OmittedTableGroupChecks(unittest.TestCase):
+    def test_omitted_colgroup_end_tags_keep_following_cells_translatable(self):
+        source = (
+            '<table><colgroup><col><colgroup><col>'
+            '<tbody><tr><th>Name</th><td>Ada</td></tr></tbody></table>'
+            '<table><colgroup><col></table>'
+        )
+        document = I18N.Document(source)
+        groups = [node for node in document.nodes if node.tag == "colgroup"]
+        self.assertEqual(len(groups), 3)
+        self.assertEqual([node.parent.tag for node in groups], ["table"] * 3)
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Name", "Ada"],
+        )
 
 
 if __name__ == "__main__":

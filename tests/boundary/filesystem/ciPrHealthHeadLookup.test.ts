@@ -264,3 +264,137 @@ it("uses confirmed head mergeability without spending the detail budget on the s
   expect(result.counts.merge_conflict).toBe(2);
   expect(result.counts.completed_success).toBe(38);
 });
+
+it("finds conflicts beyond the REST detail cap with a complete PR inventory", async () => {
+  const pulls = Array.from({ length: 45 }, (_, i) => ({
+    ...pull(i + 1, "topic-" + String(i + 1)),
+    mergeable: null,
+  }));
+  const otherBase = {
+    ...pull(100, "topic-1"),
+    base: { ref: "maintenance", repo: { id: repositoryId } },
+  };
+  const details: string[] = [];
+  const batches: string[][] = [];
+  const result = await collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) return [...pulls, otherBase];
+      if (endpoint.includes("/runs?"))
+        return {
+          total_count: 1,
+          workflow_runs: [
+            {
+              id: 1,
+              event: "pull_request",
+              run_attempt: 1,
+              head_branch: "topic-1",
+              head_repository: { id: forkId },
+              head_sha: sha,
+              status: "completed",
+              conclusion: "success",
+              created_at: createdAt,
+              pull_requests: [],
+            },
+          ],
+        };
+      details.push(endpoint);
+      const number = Number(endpoint.split("/").at(-1));
+      return pull(number, "topic-" + String(number));
+    },
+    apiHeadLookup: async (_repository, batch) => {
+      batches.push([...batch]);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            ...Object.fromEntries(
+              batch.map((ref, index) => {
+                const number = Number(ref.slice("topic-".length));
+                return [
+                  "head" + String(index),
+                  connection([
+                    {
+                      ...graphHead(number, ref),
+                      headRefOid: number === 2 ? otherSha : sha,
+                      mergeable: number === 45 ? "CONFLICTING" : "MERGEABLE",
+                    },
+                  ]),
+                ];
+              }),
+            ),
+          },
+        },
+      };
+    },
+  });
+  expect(result.counts.merge_conflict).toBe(1);
+  expect(result.pullRequests[44]?.ci.category).toBe("merge_conflict");
+  expect(result.pullRequests[0]?.ci).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_identity_ambiguous",
+    runs: [{ id: 1, identityBasis: "ambiguous_head_identity" }],
+  });
+  expect(batches.map((batch) => batch.length)).toEqual([16, 16, 13]);
+  expect(details).toEqual(["repos/owner/rea/pulls/2"]);
+});
+
+it.each([true, false])(
+  "checks pending REST mergeability against the exact head (moved=%s)",
+  async (moved) => {
+    const refsRead: string[][] = [];
+    const result = await collectPrCiHealth({
+      repository: "owner/rea",
+      repositoryId,
+      defaultBranch: "main",
+      now: observedAt,
+      apiRequest: async (_method, endpoint) => {
+        if (endpoint.includes("/pulls?"))
+          return ["first", "second", "known", "draft"].map((ref, i) => ({
+            ...pull(i + 1, ref),
+            mergeable: null,
+          }));
+        if (endpoint.includes("/runs?"))
+          return { total_count: 0, workflow_runs: [] };
+        const n = Number(endpoint.split("/").at(-1));
+        return {
+          ...pull(n, ["first", "second", "known", "draft"][n - 1]!, n === 4),
+          mergeable: n === 3 ? true : null,
+        };
+      },
+      apiHeadLookup: async (_repository, refs) => {
+        refsRead.push([...refs]);
+        return {
+          data: {
+            repository: {
+              databaseId: repositoryId,
+              head0: connection([
+                {
+                  ...graphHead(1, "first"),
+                  headRefOid: moved ? otherSha : sha,
+                  mergeable: "CONFLICTING",
+                },
+              ]),
+              head1: connection([
+                { ...graphHead(2, "second"), mergeable: "MERGEABLE" },
+              ]),
+            },
+          },
+        };
+      },
+    });
+    expect(refsRead).toEqual([["first", "second"]]);
+    expect(result.pullRequests.map(({ ci }) => ci.category)).toEqual([
+      moved ? "unknown" : "merge_conflict",
+      "missing",
+      "missing",
+      "unknown",
+    ]);
+    expect(
+      result.scan.errors.includes("pull_request_mergeability_unknown"),
+    ).toBe(moved);
+  },
+);

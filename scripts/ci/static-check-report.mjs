@@ -3,8 +3,11 @@ import { statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import path, { dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { parseArgs } from "node:util";
 import { z } from "zod";
+
+import { duplicateReportPath } from "./duplicate-report-path.mjs";
 
 const require = createRequire(import.meta.url);
 const mode = process.argv[2];
@@ -85,35 +88,54 @@ const parseChangedLintFiles = () => {
   return files;
 };
 
-const ordinaryWindowsPath = (value) => {
-  const normalized = path.win32.normalize(value);
-  const { root } = path.win32.parse(normalized);
-  if (root.toLowerCase() === "\\\\?\\unc\\")
-    return `\\\\${normalized.slice(root.length)}`;
-  return /^\\\\\?\\[A-Za-z]:\\$/u.test(root) ? normalized.slice(4) : normalized;
+const oxlintOptionTypes = {
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "V" },
+  config: { type: "string", short: "c" },
+  allow: { type: "string", short: "A" },
+  deny: { type: "string", short: "D" },
+  warn: { type: "string", short: "W" },
+  format: { type: "string", short: "f" },
+  debug: { type: "string" },
 };
+const informationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--rules",
+  "--print-config",
+]);
 
-export const duplicateReportPath = (root, filename, paths = path) => {
-  if (paths.sep !== "\\") return paths.relative(root, filename);
-  const from = ordinaryWindowsPath(root);
-  const to = ordinaryWindowsPath(filename);
-  const differentVolume =
-    paths.isAbsolute(to) &&
-    paths.parse(from).root.toLowerCase() !== paths.parse(to).root.toLowerCase();
-  return (
-    differentVolume ? paths.normalize(filename) : paths.relative(from, to)
-  )
-    .split(paths.sep)
-    .join("/");
-};
-
-const main = async () => {
-  await mkdir(reportRoot, { recursive: true });
+try {
+  const lintWithArguments = mode === "lint" || mode === "typed-lint";
+  const separator = extraArguments.indexOf("--");
+  const options =
+    separator < 0 ? extraArguments : extraArguments.slice(0, separator);
+  const paths = separator < 0 ? [] : extraArguments.slice(separator);
+  const { values } = lintWithArguments
+    ? parseArgs({ args: options, options: oxlintOptionTypes, strict: false })
+    : { values: {} };
+  const informationQuery =
+    lintWithArguments &&
+    (options.some((argument) => informationFlags.has(argument)) ||
+      values.help !== undefined ||
+      values.version !== undefined ||
+      (typeof values.debug === "string" &&
+        values.debug.split(",").includes("files")));
+  if (!informationQuery) await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
   const changedFiles = changed ? parseChangedLintFiles() : null;
-  if (changedFiles?.length === 0) {
+  if (informationQuery) {
+    const result = run("oxlint", "bin/oxlint", [
+      ...(mode === "typed-lint" ? ["--type-aware"] : []),
+      ...extraArguments,
+    ]);
+    process.stdout.write(result.stdout);
+    process.exitCode = result.status;
+  } else if (changedFiles?.length === 0) {
     console.log("Typed lint: 0 changed files to check.");
   } else if (mode === "lint" || mode === "typed-lint" || changed) {
     const typed = mode !== "lint";
@@ -126,10 +148,6 @@ const main = async () => {
       console.log(
         "Changed file list exceeds the CI output limit. Running full typed lint.",
       );
-    const hasExplicitThreads = extraArguments.some(
-      (argument) =>
-        argument === "--threads" || argument.startsWith("--threads="),
-    );
     const configuredThreads = Number(process.env.REA_OXLINT_THREADS);
     const defaultUntypedThreads = Math.min(
       process.env.GITHUB_ACTIONS === "true" ? 4 : 2,
@@ -145,12 +163,12 @@ const main = async () => {
       [
         ...(typed
           ? ["--type-aware", "--threads", "1"]
-          : hasExplicitThreads
+          : values.threads !== undefined
             ? []
             : ["--threads", String(untypedThreads)]),
-        ...(changed ? [] : extraArguments),
-        "--format",
-        "json",
+        ...(changed ? [] : options),
+        ...(values.format === "json" ? [] : ["--format", "json"]),
+        ...(changed ? [] : paths),
         ...(changedFiles === null
           ? []
           : [
@@ -250,10 +268,7 @@ const main = async () => {
       "Expected lint, typed-lint, typed-lint-changed or duplicates",
     );
   }
-};
-
-if (import.meta.main)
-  await main().catch((cause) => {
-    console.error(cause instanceof Error ? cause.message : String(cause));
-    process.exitCode = 1;
-  });
+} catch (cause) {
+  console.error(cause instanceof Error ? cause.message : String(cause));
+  process.exitCode = 1;
+}

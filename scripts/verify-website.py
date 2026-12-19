@@ -26,13 +26,16 @@ from website_references import (
     reference_attributes,
     refresh_references,
     split_reference,
+    url_path_requires_directory,
     srcset_attribute,
     srcset_references,
     svg_css_references,
+    svg_presentation_urls,
     svg_reference_attributes,
 )
 
 LEGACY_ORIGIN = "morluto.github.io"
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
     "raw.githubusercontent.com": "/morluto/rea/",
     "github.com": "/morluto/rea/raw/",
@@ -104,9 +107,7 @@ def checked_reference(reference, label, errors, *, obsolete_hint=""):
     if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
         errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
         return None
-    final_segment = unquote(url.path.rsplit("/", 1)[-1])
-    requires_directory = bool(url.path) and final_segment in ("", ".", "..")
-    return reference, url, requires_directory
+    return reference, url, url_path_requires_directory(url.path)
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
@@ -169,6 +170,8 @@ def check_repository_links(root):
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
             raw_prefix = RAW_REPOSITORY_ROUTES.get(url.hostname)
+            if raw_prefix is not None:
+                url = url._replace(path=re.sub(r"^/(?ai:morluto/rea)/", "/morluto/rea/", url.path))
             if raw_prefix is not None and url.path.startswith(raw_prefix):
                 match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
                 if match:
@@ -176,7 +179,7 @@ def check_repository_links(root):
                     target = resolve_target(root / file_path, label, reference)
                     if target is None:
                         continue
-                    if not file_path or requires_directory or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
+                    if not file_path or requires_directory or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
             repository_kind = None
@@ -202,7 +205,7 @@ def check_repository_links(root):
                 continue
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif repository_kind == "blob" and (requires_directory or repository_path.endswith("/") or not target.is_file()):
+            elif repository_kind == "blob" and (requires_directory or not target.is_file()):
                 errors.append(f"{label}: missing repository file: {reference}")
             elif (repository_kind == "tree" or requires_directory) and not target.is_dir():
                 errors.append(f"{label}: missing repository directory: {reference}")
@@ -236,8 +239,12 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
+        self.command_targets = []
+        self.popover_targets = []
+        self.popover_ids = set()
         self.form_ids = set()
         self.datalist_ids = set()
+        self.non_labelable_ids = set()
         self.empty_asset_attributes = []
         self.style_references = []
 
@@ -253,8 +260,9 @@ class HtmlReferences(PageMetadata):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
+        input_type = (attributes.get("type") or "").lower()
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
-            tag == "input" and (attributes.get("type") or "").lower() == "image"
+            tag == "input" and input_type == "image"
         )
         candidate_attribute = srcset_attribute(tag, attributes)
         for attribute, applies in (
@@ -273,6 +281,12 @@ class HtmlReferences(PageMetadata):
         if identifier is not None:
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
+            elif namespace != "html" or (
+                "-" not in tag
+                and tag not in ("button", "meter", "output", "progress", "select", "textarea")
+                and (tag != "input" or input_type == "hidden")
+            ):
+                self.non_labelable_ids.add(identifier)
             self.ids.add(identifier)
         selected_use_href = None
         elements = self._elements.elements
@@ -284,9 +298,19 @@ class HtmlReferences(PageMetadata):
                 self.references.append((reference, attribute == selected_use_href))
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
+        if namespace == "svg":
+            self.style_references.extend(svg_presentation_urls(attributes))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and "popover" in attributes:
+                self.popover_ids.add(identifier)
+            if "popovertarget" in attributes and (
+                tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
+            ):
+                self.popover_targets.append(attributes["popovertarget"] or "")
+            if tag == "button" and "commandfor" in attributes:
+                self.command_targets.append(attributes["commandfor"] or "")
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -295,21 +319,25 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append((f"{tag}[form]", attributes["form"]))
             if tag == "label" and attributes.get("for"):
                 self.form_targets.append(("label[for]", attributes["for"]))
+            if tag == "output" and attributes.get("for"):
+                for target in HTML_IDREF_TOKENS.findall(attributes["for"]):
+                    self.form_targets.append(("output[for]", target))
             if tag == "input" and attributes.get("list"):
                 self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
-        for attribute in ("aria-labelledby", "aria-describedby", "aria-controls", "aria-owns"):
+        for attribute in (
+            "aria-labelledby", "aria-describedby", "aria-controls", "aria-owns",
+            "aria-details", "aria-errormessage", "aria-flowto",
+        ):
             if value := attributes.get(attribute):
-                for target in re.findall(r"[^ \t\n\r\f]+", value):
+                for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
 
-    def handle_data(self, data):
-        if not self.template_depth and self.cdata_elem == "style":
-            self.style_references.extend(css_references(data))
-        super().handle_data(data)
+    def handle_stylesheet(self, text):
+        self.style_references.extend(css_references(text))
 
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
@@ -588,6 +616,7 @@ def check_site(site):
             continue
         parser = HtmlReferences()
         parser.feed(source)
+        parser.close()
         pages[path] = parser
         if parser.has_named_anchors:
             parser.named_anchors = html_named_anchors(source)
@@ -619,10 +648,24 @@ def check_site(site):
         for attribute, target in page.form_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing form association {attribute}: {target}")
+            elif attribute == "label[for]" and target in page.non_labelable_ids:
+                errors.append(f"{label}: form association {attribute} requires a labelable element: {target}")
             elif attribute.endswith("[form]") and target not in page.form_ids:
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        for target in page.command_targets:
+            if not target:
+                errors.append(f"{label}: empty commandfor")
+            elif target not in page.ids:
+                errors.append(f"{label}: missing commandfor target: {target}")
+        for target in page.popover_targets:
+            if not target:
+                errors.append(f"{label}: empty popovertarget")
+            elif target not in page.ids:
+                errors.append(f"{label}: missing popovertarget target: {target}")
+            elif target not in page.popover_ids:
+                errors.append(f"{label}: popovertarget requires a popover element: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")
@@ -675,6 +718,7 @@ def check_publisher(root):
     """Detect a second Pages action that could replace the website."""
     expected = root / ".github/workflows/website-pages.yml"
     workflows = root / ".github/workflows"
+    errors = []
     publishers = []
     for path in sorted(workflows.iterdir()):
         if path.suffix not in (".yml", ".yaml"):
@@ -682,7 +726,8 @@ def check_publisher(root):
         try:
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError) as error:
-            return [f"Cannot check publisher in {path.relative_to(root)}: {error}"]
+            errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
+            continue
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
         if not isinstance(jobs, dict):
             continue
@@ -692,10 +737,10 @@ def check_publisher(root):
             for step in job["steps"]
         ):
             publishers.append(path)
-    if publishers != [expected]:
+    if publishers != [expected] and (publishers or not errors):
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
-        return [f"Pages must have one publisher, website-pages.yml; found: {actual}"]
-    return []
+        errors.append(f"Pages must have one publisher, website-pages.yml; found: {actual}")
+    return errors
 
 
 def check_example_archive(site):

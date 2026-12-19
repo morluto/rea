@@ -141,6 +141,10 @@ function initializeHomeNavigation() {
   };
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    (
+      event.currentTarget.getAttribute("target") ??
+      document.querySelector("base[target]")?.target
+    )?.toLowerCase() !== "_blank" &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -151,7 +155,8 @@ function initializeHomeNavigation() {
       if (!isPlainClick(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
-      heading.setAttribute("tabindex", "-1");
+      if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
+        heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
         heading.focus({ preventScroll: true }),
       );
@@ -203,7 +208,9 @@ function initializeShowcaseTabs() {
   };
 
   const stop = () => {
-    animation?.cancel();
+    if (animation === null) return;
+    animation.onfinish = null;
+    animation.cancel();
     animation = null;
   };
 
