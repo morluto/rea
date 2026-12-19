@@ -246,6 +246,7 @@ class HtmlReferences(PageMetadata):
         self.form_targets = []
         self.header_ids = {}
         self.header_targets = []
+        self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
         self.command_targets = []
@@ -327,8 +328,15 @@ class HtmlReferences(PageMetadata):
                 if tag == "th" and identifier:
                     self.header_ids[identifier] = table
             if tag in ("td", "th") and attributes.get("headers"):
+                seen = set()
                 for target in HTML_IDREF_TOKENS.findall(attributes["headers"]):
-                    self.header_targets.append((tag, target, table))
+                    if target in seen:
+                        self.header_errors.append(f"repeated {tag}[headers] target: {target}")
+                    elif tag == "th" and target == identifier:
+                        self.header_errors.append(f"th[headers] references itself: {target}")
+                    else:
+                        self.header_targets.append((tag, target, table))
+                    seen.add(target)
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
             if "popovertarget" in attributes and (
@@ -696,6 +704,7 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        errors.extend(f"{label}: {error}" for error in page.header_errors)
         for tag, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
