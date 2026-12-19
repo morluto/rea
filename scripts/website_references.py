@@ -71,14 +71,14 @@ def parse_markdown(source):
 
 def reference_attributes(tag):
     attributes = ("href", "xlink:href", "src")
-    if tag == "form":
-        return (*attributes, "action")
-    if tag in ("button", "input"):
-        return (*attributes, "formaction")
     if tag == "video":
         return (*attributes, "poster")
     if tag == "object":
         return (*attributes, "data")
+    if tag == "form":
+        return (*attributes, "action")
+    if tag in ("button", "input"):
+        return (*attributes, "formaction")
     return attributes
 
 

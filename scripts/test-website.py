@@ -2658,7 +2658,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('action="results/?q=a#hit"', output)
             self.assertIn('formaction="../export"', output)
             self.assertIn('action=""', output)
-            self.assertIn("https://example.org/send", AUDIT.external_links(root))
+            self.assertIn("https://example.org/send", AUDIT.external_links(root).links)
             errors = VERIFY.check_site(page.parent)[3]
             self.assertIn("index.html: missing local target: export", errors)
             self.assertIn("index.html: missing local target: results/?q=a#hit", errors)
