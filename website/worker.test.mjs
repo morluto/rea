@@ -573,3 +573,40 @@ await test("multipart Markdown ranges retain their boundary and verify the sidec
     assert.equal(await response.text(), fallback ? "<h1>Guide</h1>" : body);
   }
 });
+
+await test("a failed discard cannot replace the selected representation", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const markdown of [false, true]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    let canceled = false;
+    env.ASSETS.fetch = async (request) => {
+      if (request.url.endsWith(".md") === markdown) return fetch(request);
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            canceled = true;
+            throw new Error("asset stream already disconnected");
+          },
+        }),
+        { headers: { "Content-Type": "text/html" } },
+      );
+    };
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", {
+        headers: { Accept: "text/markdown" },
+      }),
+      env,
+    );
+    assert.equal(canceled, true);
+    assert.equal(
+      warn.mock.calls.at(-1).arguments[0],
+      "Unused asset cancellation failed",
+    );
+    warn.mock.resetCalls();
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+    );
+  }
+});

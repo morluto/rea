@@ -99,9 +99,17 @@ function advertiseMarkdown(response, path) {
   return response;
 }
 
+async function discard(response) {
+  try {
+    await response?.body?.cancel();
+  } catch (error) {
+    console.warn("Unused asset cancellation failed", error);
+  }
+}
+
 const htmlFallback = async (original, request, probeChanged, env) => {
   if (!probeChanged) return original;
-  await original.body?.cancel();
+  await discard(original);
   return env.ASSETS.fetch(request);
 };
 
@@ -130,7 +138,7 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
       ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
       : candidate;
   if (!metadata?.ok || mediaType(metadata) === "text/html") {
-    await candidate?.body?.cancel();
+    await discard(candidate);
     return null;
   }
   return candidate;
@@ -179,11 +187,11 @@ export default {
       useMarkdown ? candidate : original,
     );
     if (useMarkdown) {
-      await original.body?.cancel();
+      await discard(original);
       if (candidate.status < 400 && !multipartRanges(candidate))
         response.headers.set("Content-Type", "text/markdown; charset=utf-8");
     } else {
-      await candidate.body?.cancel();
+      await discard(candidate);
     }
     return advertiseMarkdown(response, markdown.pathname);
   },
