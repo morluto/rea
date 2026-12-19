@@ -49,6 +49,8 @@ function initializePercentDemo() {
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
+      if (stage === "result" && document.activeElement === equals)
+        demo.querySelector('[data-percent-key="reset"]').focus();
       render();
     });
   });
