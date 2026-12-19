@@ -12,6 +12,6 @@ export const packageFactsView = {
 
 export const ipcChannelGroupsView = {
   kind: "javascript-fact-groups",
-  where: { paths: ["preload.js"], kinds: ["ipc-channel"] },
+  where: { kinds: ["ipc-channel"] },
   group_by: ["operation", "channel"],
 } as const satisfies z.input<typeof javascriptFactGroupsViewRequestSchema>;

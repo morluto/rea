@@ -148,7 +148,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         packageFactsView,
       ),
       retainedViewExample(
-        "Count distinct IPC channels per operation in one retained source",
+        "Count distinct IPC channels per operation across the retained application",
         ipcChannelGroupsView,
       ),
       retainedViewExample(

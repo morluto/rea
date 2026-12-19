@@ -78,8 +78,17 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     );
   };
 
-  const groups = await view(ipcChannelGroupsView);
-  const { where } = ipcChannelGroupsView;
+  const allChannels = await view(ipcChannelGroupsView);
+  if (allChannels.kind !== "javascript-fact-groups")
+    throw new Error("Expected application-wide fact groups");
+  expect(allChannels.rows.map((row) => row.properties)).toEqual(
+    expect.arrayContaining([
+      { operation: "on", channel: "ready" },
+      { operation: "send", channel: "ready" },
+    ]),
+  );
+  const where = { ...ipcChannelGroupsView.where, paths: ["preload.js"] };
+  const groups = await view({ ...ipcChannelGroupsView, where });
   if (groups.kind !== "javascript-fact-groups")
     throw new Error("Expected fact groups");
   expect(groups.rows).toEqual([
@@ -107,9 +116,8 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
   expect(groups.coverage).toMatchObject({ total: 4, exhausted: true });
 
   const firstGroup = await view({
-    kind: "javascript-fact-groups",
+    ...ipcChannelGroupsView,
     where,
-    group_by: ["operation", "channel"],
     limit: 1,
   });
   if (firstGroup.kind !== "javascript-fact-groups")
