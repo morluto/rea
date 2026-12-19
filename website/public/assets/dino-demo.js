@@ -201,6 +201,8 @@ function initializeDinoDemo(demo) {
   demo.querySelector("[data-dino-jump]").addEventListener("click", jump);
   demo.querySelector("[data-dino-reset]").addEventListener("click", reset);
   canvas.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     if (event.code === "Space" || event.code === "ArrowUp") {
       event.preventDefault();
       if (!event.repeat) jump();
