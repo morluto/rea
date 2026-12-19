@@ -351,6 +351,55 @@ it("keeps a dependency's requested category separate from its containing variant
   }
 });
 
+it("marks dependency and constraint rows of a platform variant as platform rows", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "io.micronaut.platform",
+        module: "micronaut-platform",
+        version: "4.6.3",
+      },
+      variants: [
+        ["apiElements", "platform"],
+        ["enforcedApiElements", "enforced-platform"],
+        ["libraryElements", "library"],
+      ].map(([name, category]) => ({
+        name,
+        attributes: { "org.gradle.category": category },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+        ],
+        dependencyConstraints: [
+          {
+            group: "io.micronaut",
+            module: "micronaut-core",
+            version: { requires: "4.6.5" },
+          },
+        ],
+      })),
+    }),
+  );
+  const platformRows = (variant: string) =>
+    [...report.dependencies, ...report.dependency_management]
+      .filter((row) => row.variant === variant)
+      .map(({ origin, platform }) => ({ origin, platform }));
+  for (const variant of ["apiElements", "enforcedApiElements"])
+    expect(platformRows(variant)).toEqual([
+      { origin: "variant-dependencies", platform: true },
+      { origin: "variant-constraints", platform: true },
+    ]);
+  expect(platformRows("libraryElements")).toEqual([
+    { origin: "variant-dependencies", platform: false },
+    { origin: "variant-constraints", platform: false },
+  ]);
+});
+
 it("lists every property in a compound CI-friendly version", () => {
   const report = parse(`<project>
   <groupId>com.example</groupId>
