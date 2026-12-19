@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **elf:** ELF unwind per-page symbol-name text refusals now report details.limit for max_text_bytes (control_kind: parameter, applies_at: next_call, retryable: false, omitting required_value) instead of fixed_ceiling, and omitted defaulted parameters (including max_text_bytes) are omitted from Evidence parameters across CLI and MCP.
 * **objc:** list classes decoded from the Mach-O class list in get_objc_classes ([#15176](https://github.com/morluto/rea/issues/15176))
 * **cli:** require decimal slice bounds in --filter-output expressions ([#19715](https://github.com/morluto/rea/issues/19715))
 * **ghidra:** Ghidra now refuses Xtensa ELF files whose .xtensa.info section declares absolute literals (USE_ABSOLUTE_LITERALS=1), declares a literal or ABI value other than 0 or 1, cannot be read, or is missing. Main opened them and decoded every L32R as PC-relative. No setting restores the old behavior.
@@ -30,6 +31,7 @@
 * **artifacts:** inventory Amiga Hunk executables and extract code hunks offline ([#14932](https://github.com/morluto/rea/issues/14932)) ([6ba5caa](https://github.com/morluto/rea/commit/6ba5caa5ca8b936e2594e7af62c8805e82d86dd3))
 * **artifacts:** inventory and extract Linux romfs filesystem images offline ([#15138](https://github.com/morluto/rea/issues/15138)) ([2b7c92e](https://github.com/morluto/rea/commit/2b7c92e2cdbaa4657c7ffdba06bd0d9e74775e6e))
 * **artifacts:** preserve source ranges and timestamp text for Kubernetes audit stages ([#19309](https://github.com/morluto/rea/issues/19309)) ([c7cf0d3](https://github.com/morluto/rea/commit/c7cf0d32f34883623bb35e8324c5e213f855a4a4))
+* **artifacts:** retain impersonation, object-reference and response-status facts in Kubernetes audit logs ([#21948](https://github.com/morluto/rea/issues/21948)) ([34213f1](https://github.com/morluto/rea/commit/34213f1c5c971807b0b0b208fca2968deffdd74c)), refs [#11352](https://github.com/morluto/rea/issues/11352)
 * **artifacts:** summarize comparisons and page retained changes ([#20095](https://github.com/morluto/rea/issues/20095)) ([714212b](https://github.com/morluto/rea/commit/714212b697498c5ec57fe92d43c1ddb3f0d50cdd))
 * **browser:** add screenshot bounds and region comparisons ([#2988](https://github.com/morluto/rea/issues/2988)) ([bb0941f](https://github.com/morluto/rea/commit/bb0941fcf3dd2f2dde9e1dfca1564a6359b7fe59))
 * **browser:** list and capture file: pages at caller-allowed paths ([#17041](https://github.com/morluto/rea/issues/17041)) ([ddbbcfb](https://github.com/morluto/rea/commit/ddbbcfb26474bf7744544cd1ac0899ccd3c82fbd))
@@ -40,6 +42,7 @@
 * **desktop:** parse .deps.json manifests for NuGet DLL package lookup ([#15793](https://github.com/morluto/rea/issues/15793)) ([f72c39f](https://github.com/morluto/rea/commit/f72c39f8748ae7a4bb7bb509d5aac533b9be2e40))
 * **doctor:** report the configured workflow beside an audit-wide result ([#7004](https://github.com/morluto/rea/issues/7004)) ([7e7fb5b](https://github.com/morluto/rea/commit/7e7fb5b3e0fc819a32f5a0b0fe16d3646313c18c))
 * **elf:** add per-call max_candidate_bytes budget to inspect_elf_debug_link ([#14863](https://github.com/morluto/rea/issues/14863)) ([56cca5f](https://github.com/morluto/rea/commit/56cca5fd3ca905a308c3419873ff696156a1e596))
+* **elf:** give inspect_elf_unwind_ranges a per-call max_text_bytes ([#21990](https://github.com/morluto/rea/issues/21990)) ([e515910](https://github.com/morluto/rea/commit/e5159102d57eb57c5dc11c0d9a15b7f81d3361d5)), refs [#14235](https://github.com/morluto/rea/issues/14235)
 * **elf:** inspect kernel symbol strings and extended modversions ([#14394](https://github.com/morluto/rea/issues/14394)) ([b473ee4](https://github.com/morluto/rea/commit/b473ee46c60f395944227880d959afc4eeb4980d))
 * **evidence:** cluster artifacts from retained Evidence references and summaries ([#4589](https://github.com/morluto/rea/issues/4589)) ([7878d98](https://github.com/morluto/rea/commit/7878d98f302bb33db38055cb206eeffb00f98ce5))
 * **evidence:** summarize bundle comparisons and page retained changes ([#20096](https://github.com/morluto/rea/issues/20096)) ([7a8c39d](https://github.com/morluto/rea/commit/7a8c39dcf0ebd59acbcebd16e8b75ce2be75f64d))
@@ -57,6 +60,7 @@
 * **javascript:** record AudioWorklet and CSS worklet module loads ([#9550](https://github.com/morluto/rea/issues/9550)) ([67454cc](https://github.com/morluto/rea/commit/67454cc68a7cbfb44a12b7d24ac9c24099a3cacf))
 * **javascript:** resolve package exports and imports wildcard patterns ([#2018](https://github.com/morluto/rea/issues/2018)) ([770ff69](https://github.com/morluto/rea/commit/770ff6979f71df5ec93276ff2fe5543e1d6d5b3a))
 * **jvm:** identify class files in artifact inspection ([#20812](https://github.com/morluto/rea/issues/20812)) ([ca2428d](https://github.com/morluto/rea/commit/ca2428d12b91cb6f892c8b21a59aedddca242a05))
+* **macos-pkg:** report stapled notarization ticket SHA-256 and offline verification caveats ([#21926](https://github.com/morluto/rea/issues/21926)) ([19f046c](https://github.com/morluto/rea/commit/19f046cd2460b0664701d093c46f5af33538125b)), refs [#4305](https://github.com/morluto/rea/issues/4305)
 * **managed:** retain switch branch destinations ([#14137](https://github.com/morluto/rea/issues/14137)) ([beb999f](https://github.com/morluto/rea/commit/beb999f8d01ee3585d43082cd46a81e6e1e4a797))
 * **mcp:** preview discovery matches before loading ([#20244](https://github.com/morluto/rea/issues/20244)) ([ed9abd1](https://github.com/morluto/rea/commit/ed9abd1c32a6b4794d641b4e4b8fee283a551d80))
 * **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772)) ([5fd5d43](https://github.com/morluto/rea/commit/5fd5d4396070f6782062f29ee00ef7eaa5432cf8))
@@ -102,6 +106,8 @@
 * **analysis-view:** read a summary's parent from the summary's own ID ([#19463](https://github.com/morluto/rea/issues/19463)) ([bfd5826](https://github.com/morluto/rea/commit/bfd582630a61beb4f0d51c93acd042d3b24e4f5f))
 * **analysis-view:** resolve a bundled summary's parent from the same file ([#19479](https://github.com/morluto/rea/issues/19479)) ([c471e19](https://github.com/morluto/rea/commit/c471e19d0f799a7ce53beb3eef1c833b97c00f6a))
 * **android-boot-image:** report a cut boot signature as truncated ([#21548](https://github.com/morluto/rea/issues/21548)) ([5e06caa](https://github.com/morluto/rea/commit/5e06caad8f2fa6bbb7a46080a245acd08266b2eb))
+* **android-boot:** reject AVB footers whose major version libavb does not support ([e4219ca](https://github.com/morluto/rea/commit/e4219ca1ed404602bb2ec4b251f6ef657db417f5))
+* **android-boot:** reject AVB footers with an unsupported major version ([#22013](https://github.com/morluto/rea/issues/22013)) ([e4219ca](https://github.com/morluto/rea/commit/e4219ca1ed404602bb2ec4b251f6ef657db417f5))
 * **android-boot:** report truncated header and component extents ([#21167](https://github.com/morluto/rea/issues/21167)) ([47b5a01](https://github.com/morluto/rea/commit/47b5a016458d69a3c8f11359bd021175cd10e33c))
 * **android-dtbo:** report a cut DTBO signature as truncated ([#21577](https://github.com/morluto/rea/issues/21577)) ([fd66920](https://github.com/morluto/rea/commit/fd6692094697f2beacde0919b470380502deef3b))
 * **android-ota:** report a cut CrAU magic as truncated ([#21964](https://github.com/morluto/rea/issues/21964)) ([9eeef03](https://github.com/morluto/rea/commit/9eeef03a14a833ae9efa0bb5b5838ee2c23ae6c3))
@@ -777,6 +783,7 @@
 * **model:** preserve Python 2 OrderedDict tensor names ([#18637](https://github.com/morluto/rea/issues/18637)) ([35c2a12](https://github.com/morluto/rea/commit/35c2a122655e282aa98eefb27e520df677f37452))
 * **model:** read legacy torch.save storage counts little-endian regardless of sys_info ([#19761](https://github.com/morluto/rea/issues/19761)) ([8c70c91](https://github.com/morluto/rea/commit/8c70c91219d370c0693b6fd8228380e1dcc7a123))
 * **model:** read tensors PyTorch writes through _rebuild_tensor_v3 ([1daa36f](https://github.com/morluto/rea/commit/1daa36f8534a4a454bc8bb65d651cbdb6550ee3a))
+* **model:** reject a PyTorch byteorder record that torch.load rejects instead of trimming it ([#22009](https://github.com/morluto/rea/issues/22009)) ([42de5e1](https://github.com/morluto/rea/commit/42de5e1c18953866502603405d756d144c391821))
 * **model:** replace equal integer and float keys when walking pickle dictionaries ([#20522](https://github.com/morluto/rea/issues/20522)) ([f3cd065](https://github.com/morluto/rea/commit/f3cd0654df5601e9b74b88df99e63666c5101303))
 * **model:** report a cut GGUF magic as truncated ([#21909](https://github.com/morluto/rea/issues/21909)) ([42c165a](https://github.com/morluto/rea/commit/42c165ae7778e41cf05c907aad3380200de2e4a8))
 * **model:** report a cut PyTorch ZIP signature as truncated ([#21925](https://github.com/morluto/rea/issues/21925)) ([db06a5a](https://github.com/morluto/rea/commit/db06a5a14d293f74e4869ab2bf90458032a29cb8))
@@ -929,6 +936,7 @@
 * **romfs:** claim a superblock cut after its magic ([#21074](https://github.com/morluto/rea/issues/21074)) ([56c54dc](https://github.com/morluto/rea/commit/56c54dc04e10d14b8d0412e49c810b9b76ba78f5))
 * **romfs:** keep filenames that contain percent escapes ([#19538](https://github.com/morluto/rea/issues/19538)) ([4198273](https://github.com/morluto/rea/commit/41982736ef149cdd6f2cdf00dde2265d964f6621))
 * **romfs:** report a cut romfs magic as truncated ([#21915](https://github.com/morluto/rea/issues/21915)) ([2a4fc41](https://github.com/morluto/rea/commit/2a4fc41d7ef30bb414b711bf1b9bcbb032643fcf))
+* **romfs:** show the full end of a file data range past 4 GiB ([#22003](https://github.com/morluto/rea/issues/22003)) ([462b8a8](https://github.com/morluto/rea/commit/462b8a880299441484226a7390002d706223f020))
 * **rust:** report a cut dependency zlib stream as truncated ([#21503](https://github.com/morluto/rea/issues/21503)) ([f2f5b16](https://github.com/morluto/rea/commit/f2f5b164021d4ac2e110a176d851501035ecf133))
 * **rust:** report a cut WebAssembly preamble as truncated ([#21961](https://github.com/morluto/rea/issues/21961)) ([95803d6](https://github.com/morluto/rea/commit/95803d622618c04709fcab81b9d8aba16ae6b8d5))
 * **search:** report only applicable regex worker limits ([#20340](https://github.com/morluto/rea/issues/20340)) ([cd7cfb4](https://github.com/morluto/rea/commit/cd7cfb48a07bd87c929924ab4e7279563ebdc23e))
@@ -2361,6 +2369,7 @@
 * simplify the desktop draft zero-change check ([#19013](https://github.com/morluto/rea/issues/19013)) ([d28208b](https://github.com/morluto/rea/commit/d28208b67443fdd13751a0f39cd2d5f88742e30b))
 * **source-map:** append source declarations directly ([#18966](https://github.com/morluto/rea/issues/18966)) ([7f3628f](https://github.com/morluto/rea/commit/7f3628f791fb100e10757bf0c0f5f8a292bbe84c))
 * **source-map:** share embedded content checks ([#18937](https://github.com/morluto/rea/issues/18937)) ([a0438ee](https://github.com/morluto/rea/commit/a0438eeb934f4eb9198f9cee3ae61380ce7f2ccc))
+* **source-maps:** use addAbortListener for codec deadline subscription ([#21368](https://github.com/morluto/rea/issues/21368)) ([0f5ce68](https://github.com/morluto/rea/commit/0f5ce6855d7209214a840c94d483545f713e1ce7))
 * **state:** share the create and update echo projection ([#18547](https://github.com/morluto/rea/issues/18547)) ([4a696df](https://github.com/morluto/rea/commit/4a696dfcbb23c221bdaa85f2d1a19a163884af47))
 * tally managed native verification statuses once ([#19017](https://github.com/morluto/rea/issues/19017)) ([f93e9f3](https://github.com/morluto/rea/commit/f93e9f3bdfb27c22330198ef28880f2e52ac1a9c))
 * **test:** share desktop task draft expectations ([#18933](https://github.com/morluto/rea/issues/18933)) ([6af2a23](https://github.com/morluto/rea/commit/6af2a235222d237b56a9598d18e9ceeb52cc6496))
