@@ -112,13 +112,16 @@ describe("IDA registration and MCP result boundaries", () => {
           "\r\n",
         ),
       );
-    for (const bytes of [
-      registration("python"),
-      Buffer.concat([signature, registration("python")]),
-      Buffer.concat([signature, registration("E:/工具/idalib-mcp.exe")]),
-    ]) {
+    for (const [bytes, command] of [
+      [registration("python"), "python"],
+      [Buffer.concat([signature, registration("python")]), "python"],
+      [
+        Buffer.concat([signature, registration("E:/工具/idalib-mcp.exe")]),
+        "E:/工具/idalib-mcp.exe",
+      ],
+    ] as const) {
       await writeFile(path, bytes);
-      expect(await read(path)).toMatchObject({ ok: true });
+      expect(await read(path)).toMatchObject({ ok: true, value: { command } });
     }
     for (const bytes of [
       Buffer.concat([signature, signature, registration("python")]),
