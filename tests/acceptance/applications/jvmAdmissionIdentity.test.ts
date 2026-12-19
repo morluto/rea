@@ -75,6 +75,14 @@ const inspectedInventory = (raw: unknown) => {
 
 const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
 
+const memberPage = (value: unknown, sha256: string) => {
+  const evidence = parseEvidence(value);
+  expect(evidence.subject).toMatchObject({
+    identity: { format: "jvm-class", sha256 },
+  });
+  return jvmMemberResultSchema.parse(evidence.normalized_result);
+};
+
 const javacReleases = async (root: string) => {
   const releases = (await readdir(root))
     .filter((name) => /^[1-9][0-9]*$/u.test(name))
@@ -240,13 +248,6 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       const bytes = await readFile(path);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       await callOk(call, "open_binary", { path });
-      const page = (value: unknown) => {
-        const evidence = parseEvidence(value);
-        expect(evidence.subject).toMatchObject({
-          identity: { format: "jvm-class", sha256 },
-        });
-        return jvmMemberResultSchema.parse(evidence.normalized_result);
-      };
       const compare = async (
         table: "methods" | "references" | "class_constants",
         filters: Record<string, string | boolean>,
@@ -267,8 +268,8 @@ cliTest.skipIf(realFixtureRoot === undefined)(
           ],
         });
         expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
-        const result = page(reply.structuredContent);
-        expect(page(listed.json)).toEqual(result);
+        const result = memberPage(reply.structuredContent, sha256);
+        expect(memberPage(listed.json, sha256)).toEqual(result);
         expect(result).toMatchObject({
           table,
           internal_name: "fixtures/Probe",
@@ -344,6 +345,155 @@ cliTest.skipIf(realFixtureRoot === undefined)(
     }
   },
 );
+
+const libraryRoot = process.env.REA_TEST_JVM_LIBRARIES;
+
+for (const { title, root, internalName, name, declarations } of [
+  {
+    title:
+      "distinguishes a Java 8 bridge method from its typed declaration through CLI and MCP",
+    root:
+      realFixtureRoot === undefined ? undefined : join(realFixtureRoot, "8"),
+    internalName: "sample/Word",
+    name: "compareTo",
+    declarations: [
+      [
+        "(Lsample/Word;)I",
+        ["public"],
+        {
+          byte_length: 12,
+          bytes_hex: expect.stringMatching(
+            /^2ab4([0-9a-f]{4})2bb4\1b6[0-9a-f]{4}ac$/u,
+          ),
+        },
+      ],
+      [
+        "(Ljava/lang/Object;)I",
+        ["public", "bridge", "synthetic"],
+        {
+          byte_length: 9,
+          bytes_hex: expect.stringMatching(
+            /^2a2bc0[0-9a-f]{4}b6[0-9a-f]{4}ac$/u,
+          ),
+        },
+      ],
+    ],
+  },
+  {
+    title:
+      "reads Kotlin Pair's getter behind the first property through CLI and MCP",
+    root: libraryRoot,
+    internalName: "kotlin/Pair",
+    name: "getFirst",
+    declarations: [
+      [
+        "()Ljava/lang/Object;",
+        ["public", "final"],
+        { byte_offset: 1959, byte_length: 5, bytes_hex: "2ab40011b0" },
+      ],
+    ],
+  },
+  {
+    title:
+      "reads Kotlin Pair's static synthetic default helper through CLI and MCP",
+    root: libraryRoot,
+    internalName: "kotlin/Pair",
+    name: "copy$default",
+    declarations: [
+      [
+        "(Lkotlin/Pair;Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/Object;)Lkotlin/Pair;",
+        ["public", "static", "synthetic"],
+        {
+          byte_offset: 2413,
+          byte_length: 29,
+          sha256:
+            "40526f2b4528a9595e5ffd54f5f255f97f29a495a17aa564599a55d566fc85e3",
+        },
+      ],
+    ],
+  },
+  {
+    title: "reads Scala Some's instance default helper through CLI and MCP",
+    root: libraryRoot,
+    internalName: "scala/Some",
+    name: "copy$default$1",
+    declarations: [
+      [
+        "()Ljava/lang/Object;",
+        ["public"],
+        {
+          byte_offset: 3453,
+          byte_length: 5,
+          sha256:
+            "059c854ea766d895e107d7f9b485b913b96401236616c582ab00790a673080d0",
+        },
+      ],
+    ],
+  },
+] as const) {
+  cliTest.skipIf(root === undefined)(title, async ({ cli }) => {
+    const path = join(root!, `${internalName}.class`);
+    const bytes = await readFile(path);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(bytes.readUInt16BE(6)).toBe(52);
+    const listed = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "methods",
+        "--name",
+        name,
+        "--include-bytecode",
+        "--json",
+      ],
+    });
+    expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const reply = await callOk(call, "inspect_jvm_members", {
+      table: "methods",
+      name,
+      include_bytecode: true,
+    });
+    const page = memberPage(reply.structuredContent, sha256);
+    expect(memberPage(listed.json, sha256)).toEqual(page);
+    expect(page).toMatchObject({
+      internal_name: internalName,
+      coverage: { total: declarations.length, exhausted: true },
+      filter_coverage: { unresolved: 0 },
+      limitations: [],
+    });
+    if (page.table !== "methods") throw new Error("Expected methods");
+    expect(page.items).toHaveLength(declarations.length);
+    for (const [descriptor, flags, expectedCode] of declarations) {
+      const method = page.items.find((item) => item.descriptor === descriptor);
+      if (method?.bytecode?.status !== "present")
+        throw new Error(
+          `Missing ${internalName}.${name}${descriptor} bytecode`,
+        );
+      expect(method.name).toBe(name);
+      expect(method.access_flags).toBe(bytes.readUInt16BE(method.byte_offset));
+      expect(method.access_flag_names).toEqual(flags);
+      const code = method.bytecode;
+      expect(code).toMatchObject(expectedCode);
+      expect(code.byte_offset).toBeGreaterThan(method.byte_offset);
+      expect(code.byte_offset + code.byte_length).toBeLessThanOrEqual(
+        method.byte_offset + method.byte_length,
+      );
+      const original = bytes.subarray(
+        code.byte_offset,
+        code.byte_offset + code.byte_length,
+      );
+      expect(code.bytes_hex).toBe(original.toString("hex"));
+      expect(code.sha256).toBe(
+        createHash("sha256").update(original).digest("hex"),
+      );
+    }
+    await callOk(call, "close_binary", {});
+    expect((await readFile(path)).equals(bytes)).toBe(true);
+  });
+}
 
 cliTest(
   "identifies standalone JVM class bytes with a digest through CLI and stdio MCP",

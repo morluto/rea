@@ -19,7 +19,6 @@ import {
   artifactEdgeId,
   artifactIdForNode,
   occurrenceIdForLocation,
-  logicalPathNfc,
 } from "../../domain/artifactIdentity.js";
 import type {
   ArtifactEntry,
@@ -57,6 +56,7 @@ export const createOccurrence = (
   parent: string | null,
   options: {
     readonly duplicateOrdinal?: number;
+    readonly pathBeforeNormalization?: string;
     readonly sourceFormat?: ArtifactReader["format"];
   } = {},
 ): ArtifactOccurrence => {
@@ -80,7 +80,7 @@ export const createOccurrence = (
     parent_occurrence_id: parent,
     logical_path: path,
     ...(entry.sourcePath !== undefined ||
-    entry.path !== logicalPathNfc(entry.path)
+    (options.pathBeforeNormalization ?? entry.path) !== path
       ? { source_path: entry.sourcePath ?? entry.path }
       : {}),
     entry_kind: entry.kind,
@@ -566,9 +566,7 @@ export const classifyArtifactContent = (
         asarHeader.admission,
         asarHeader.extents?.headerBytes,
       );
-    if (asarHeader.state === "matched")
-      role = { kind: "container", format: "asar" };
-    else role = artifactRoleForFormat(path, contentFormat, byPath);
+    role = { kind: "container", format: "asar" };
   } else role = artifactRoleForFormat(path, contentFormat, byPath);
   return { ...role, contentFormat, contentArchitecture, ...observations };
 };

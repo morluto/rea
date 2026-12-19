@@ -13,13 +13,21 @@ Detection reads the bytes, so the file name does not matter:
 | ----------------------- | ---------------------------------------------------------- | -------------------------------------------- |
 | `ogg-opus`              | `OggS` page whose first packet starts with `OpusHead`      | RFC 7845 Opus in Ogg                         |
 | `riff-xma2`             | `RIFF`…`WAVE` with `fmt ` tag `0x166` (`WAVE_FORMAT_XMA2`) | RIFF WAVE plus XMA2WAVEFORMATEX              |
-| `bink2`                 | `KB2` plus a lowercase revision letter                     | Bink 2 leading header and frame-offset table |
+| `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
-Each signature needs only the bytes that carry it: the RIFF claim stops at the
-fmt tag (22 bytes), Bink at the revision letter (4 bytes) and Vulkan at the
-size and version words (8 bytes). A file cut off after its signature is
-recognized, and inspection refuses it as truncated with the bytes it needs.
+The shortest recognized prefix ends at the RIFF format tag (22 bytes) or
+the Bink 2 magic (3 bytes). Vulkan recognition reads the size and version
+words (8 bytes). A file of exactly 7 bytes that matches the first 7 bytes of
+the VersionOne signature is recognized as a truncated Vulkan pipeline cache
+with 7 available bytes and 32 required bytes. Longer files need both
+signature words for recognition.
+Inspection reports a file cut off after its signature as truncated with its
+available and required byte counts. A Bink 2 file containing only `KB2`, for
+example, needs 44 bytes for its fixed header. For a selected `.xma` or `.xma2`
+file, inspection also reports a short RIFF/XMA2 header when the bytes end
+before the format tag and the observed fields match. A generic RIFF prefix
+does not establish an XMA2 codec.
 
 ## What each format reports
 
@@ -74,8 +82,11 @@ recognized, and inspection refuses it as truncated with the bytes it needs.
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
   both demuxers.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
-  `vendorID`, `deviceID` and `pipelineCacheUUID`. Regions are `header.bin`
-  and opaque `opaque.bin`.
+  `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
+  32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,
+  `extent_check` is `consistent` and inventory coverage is complete.
+  `opaque.bin` appears only when bytes follow the header, starting at
+  `opaque_offset` 32.
 
 ## Declared extents that disagree
 

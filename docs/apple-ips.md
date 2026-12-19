@@ -25,8 +25,15 @@ requires an absolute filesystem path and preserves that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `metadata` is the first-line JSON object. `bug_type` stays a string. The crash
-body is parsed only when that string is `"309"`. Other types, including `"288"`
-stackshots, return no crash result.
+body is parsed only when that string is `"309"`. If the CLI reports
+`unsupported_target`, check `details.failure_kind` before selecting another file.
+
+- A stackshot with `"bug_type":"288"` returns `unsupported`. Select a crash
+  report to inspect its threads and images.
+- A numeric `"bug_type":309` returns `malformed`. The same diagnosis applies
+  when the type is `"309"` but the crash body ends inside a JSON array.
+  In these cases `details.partial_observation` retains the selected file's
+  path, byte count and SHA-256 so you can identify the rejected copy.
 
 `process`, `exception`, `termination`, `faulting_thread`, `threads`, and
 `images` reproduce documented body fields when present, including each image's
@@ -146,6 +153,16 @@ allowances bound JSON nesting (64 levels), unlisted key names per object
 (1024), and `termination.reasons` entries (256). Malformed metadata, a
 truncated crash body, invalid UTF-8, a NUL in the text, and exhausted budgets
 fail without partial success.
+
+`--max-frames` and `--max-registers` each count across all threads. Two
+threads with one frame each exceed `--max-frames 1`. Raising `--max-threads`
+does not increase either allowance. On a `resource_constraint` error for one
+of these counts, check `details.limit.cli_flag` and `details.limit.maximum`
+in the JSON reply. Retry with a larger value for that flag, for example:
+
+```bash
+rea inspect-apple-ips /absolute/path/to/report.ips --max-frames 16384 --json
+```
 
 `max_integer_text_bytes` (`--max-integer-text-bytes` in the CLI) separately
 bounds retained decimal and hexadecimal integer text, including every derived

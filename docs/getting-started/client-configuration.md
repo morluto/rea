@@ -49,13 +49,17 @@ If a runtime manager removes the registered executable, run
 `rea doctor --client <client-id> --json` before editing the configuration.
 Check `command_identity` separately from the registration's readiness `state`:
 
+- **`missing` state:** there is no registration to refresh. For example,
+  `rea doctor --client claude_code --json` can report an empty `command` and
+  `command_identity: "unknown"` when the user configuration has no REA entry.
+  Preview the addition with `rea setup --client claude_code --skill=false --dry-run`.
 - **`owned` and `stale`:** the launcher may point to another REA installation
   or runtime. Even if Node or Bun is gone, REA can recognize the saved script
   as the declared CLI of an installed `rea-agents` package. Preview the scoped
   setup plan above, approve the new launcher and restart the client. For a
   removed npm cache entry, see
   [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
-- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+- **Existing entry with `unknown` or `foreign` ownership:** setup leaves it alone. Back up
   the configuration and verify the launcher before following doctor's recovery
   instructions. A script argument alone does not identify an arbitrary missing
   executable as Node.
@@ -208,9 +212,15 @@ rea setup --client codex --tool-catalog-profile hot-cold
 The plan shows `REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` before approval. This
 selects server catalog loading; enable and verify the client's catalog refresh
 separately. Setup preserves its existing feature flags and tool approval lists.
-To restore upfront advertisement, use `--tool-catalog-profile full`, then
-reconnect. Omitting the option preserves the saved profile and keeps `full` for
-a new registration. Existing explicit environment selections are also retained.
+To advertise all tools in the selected families upfront, use
+`--tool-catalog-profile full`, then reconnect. Omitting the option preserves
+the saved profile and keeps `full` for a new registration.
+
+Changing the profile leaves the family selection in place. For example, if you
+previously selected `--tool-families session`, switching to `full` still exposes
+only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
+from REA's registration and restart the client. Omitting `--tool-families`
+during setup preserves the saved selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit
@@ -1153,6 +1163,14 @@ Git repository. A same-named server there overrides the user entry, and doctor
 reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
 row from the workspace file in `DIR`.
 
+REA can inspect and remove an existing Amp workspace entry, but
+`rea mcp add --agent amp --no-global` cannot create one. Including Amp in a
+project-only request rejects the entire selection with
+`AMP_PROJECT_SCOPE_UNSUPPORTED` before any client settings change. Keep
+`--no-global` and omit `--agent amp` to register the other project clients.
+If you want a user-wide Amp registration, run `rea mcp add --agent amp`
+separately.
+
 Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
 block a server. Doctor reports workspace approval as unknown. Run
 `amp mcp doctor rea` from the project to check approval and startup. When a
@@ -1686,7 +1704,14 @@ and their source (`env`, `config`, or `auto`) under
 Hopper and ILSpy. Setup leaves values from the saved file in that file so a
 later edit takes effect at the next MCP start.
 
-An edit to an existing file retains its original contents in
-`rea.json.rea.backup`. If doctor reports malformed or unreadable configuration,
+REA accepts UTF-8 JSON with or without a single leading byte order mark
+(BOM). If `rea config --get NAME --json` reports `configuration_invalid`
+after an editor change, check for a second BOM or one after whitespace.
+Setting a value to its current value leaves the original bytes untouched
+and creates no backup. A change to an existing file preserves its original
+bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
+without a BOM.
+
+If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the
 same file error.

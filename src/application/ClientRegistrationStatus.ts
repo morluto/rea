@@ -252,7 +252,13 @@ export const readClientRegistrationInspections = async (
         path = selectedConfigPath,
         scope = selectedScope,
         commandIdentity = "unknown",
-        message = remediation(client, path, scope),
+        message = remediation(
+          client,
+          path,
+          scope,
+          undefined,
+          state === "missing" ? "add" : "refresh",
+        ),
       }: {
         readonly path?: string;
         readonly scope?: ClientRegistrationScope | undefined;
@@ -887,16 +893,19 @@ const remediation = (
   configPath?: string,
   scope?: ClientRegistrationScope,
   setupCommand = `${PRODUCT_IDENTITY.cliBinary} setup`,
+  action: "add" | "refresh" = "refresh",
 ): string => {
   if (scope === "project") {
     const target = configPath ?? client.configPath;
     return `REA setup writes only user-level client configuration and does not modify project-scoped configuration at ${target}. Update or remove the rea registration in ${target}, then restart the client.`;
   }
   const inline = inlineRegistrationRemediation(client);
+  const repair =
+    action === "add" ? "add the REA registration" : "refresh this registration";
   if (client.quitBeforeSetup !== true)
-    return `Run ${setupCommand} to refresh this registration, then restart the client.${inline}`;
+    return `Run ${setupCommand} to ${repair}, then restart the client.${inline}`;
   const name = client.displayName ?? client.name;
-  return `Quit ${name} fully, run ${setupCommand} to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
+  return `Quit ${name} fully, run ${setupCommand} to ${repair}, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
 };
 
 const inlineRegistrationRemediation = (client: SetupClient): string => {
