@@ -128,14 +128,14 @@ def prepare_discovery(root, site):
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
-def index_guide(site, path, soup, main, indexes):
+def has_edition_prefix(parts, soup):
+    language = (soup.html.get("lang") or "").lower() if soup.html else ""
+    return bool(parts and language and language != "en" and parts[0].lower() == language)
+
+
+def index_guide(site, edition, path, main, indexes):
     """Return the index URL relative to this guide, including on project Pages."""
-    parts = path.parent.relative_to(site).parts
-    language = soup.html.get("lang", "en") if soup.html else "en"
-    edition = site
-    if parts and language != "en" and parts[0] == language:
-        edition /= language
-        parts = parts[1:]
+    parts = path.parent.relative_to(edition).parts
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
     title = main.select_one("h1:not([hidden], [hidden] *)")
@@ -195,7 +195,12 @@ def prepare_markdown(site):
         sidecar = path.with_suffix(".md")
         if sidecar.exists():
             raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site)}")
-        index = index_guide(site, path, soup, main, indexes)
+        edition = site
+        parts = path.relative_to(site).parts
+        if has_edition_prefix(parts, soup):
+            edition /= parts[0]
+            parts = parts[1:]
+        index = index_guide(site, edition, path, main, indexes)
         canonical = page_url(site, path)
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
@@ -214,9 +219,6 @@ def prepare_markdown(site):
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
-        parts = path.relative_to(site).parts
-        if parts[0] == (soup.html or {}).get("lang"):
-            parts = parts[1:]
         alternate = page_url(site, sidecar)
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
