@@ -11,6 +11,7 @@ import {
   abortIfNeeded,
   assertArtifactSelectedSource,
   artifactFormatFailure,
+  truncatedArtifact,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -25,6 +26,7 @@ import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../../domain/firmware/espFlashLocation.js";
+import { espPartitionTableTruncationAt } from "../../domain/firmware/espPartitionTable.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
 import { isTruncatedQualcommMbnSelection } from "../../domain/artifactFormatRecognition.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
@@ -450,12 +452,29 @@ const classifyRootFormat = async (
       explicit,
       ...(signal === undefined ? {} : { signal }),
     });
+  const truncatedFlashTable = async (selection: EspFlashSelection) => {
+    const shortfall = await espPartitionTableTruncationAt(
+      archiveBytes,
+      read,
+      selection,
+    );
+    return shortfall === undefined
+      ? undefined
+      : truncatedArtifact(
+          "esp-flash-image",
+          `ESP flash partition table entry at file offset ${String(shortfall.offset)} is truncated`,
+          { ...shortfall, field: "partition_table" },
+        );
+  };
   if (espFlashSelection !== undefined) {
     const selected = await locateFlash(espFlashSelection, true);
     if (!selected.ok)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `ESP flash image layout is not recognized: ${selected.error}`,
+      throw (
+        (await truncatedFlashTable(espFlashSelection)) ??
+        new ArtifactReaderFailure(
+          "unavailable",
+          `ESP flash image layout is not recognized: ${selected.error}`,
+        )
       );
     return {
       admission: { kind: "esp-flash-image", source, location: selected.value },
@@ -524,6 +543,8 @@ const classifyRootFormat = async (
       admission: { kind: "esp-flash-image", source, location: flash.value },
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
+  const truncated = await truncatedFlashTable({});
+  if (truncated !== undefined) throw truncated;
   const headerEvidence = await readRootHeaderEvidence(
     handle,
     evidence,

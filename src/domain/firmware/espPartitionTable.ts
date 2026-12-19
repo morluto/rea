@@ -150,6 +150,36 @@ export const decodeEspPartitionTable = (
   );
 };
 
+export const espPartitionTableTruncationAt = async (
+  fileSize: number,
+  read: (position: number, length: number) => Promise<Uint8Array>,
+  selection: {
+    readonly flashOffset?: number | undefined;
+    readonly partitionTableOffset?: number | undefined;
+  } = {},
+) => {
+  const fileOffset =
+    (selection.partitionTableOffset ?? ESP_PARTITION_TABLE_DEFAULT_OFFSET) -
+    (selection.flashOffset ?? 0);
+  if (
+    !Number.isSafeInteger(fileOffset) ||
+    fileOffset < 0 ||
+    fileOffset >= fileSize
+  )
+    return undefined;
+  const bytes = await read(fileOffset, ESP_PARTITION_TABLE_MAX_BYTES);
+  if (bytes.length < 2 || u16(bytes, 0) !== PARTITION_MAGIC) return undefined;
+  const decoded = decodeEspPartitionTable(bytes);
+  if (decoded.ok || !decoded.error.startsWith("the bytes end at "))
+    return undefined;
+  const at = Math.floor(bytes.length / ENTRY_BYTES) * ENTRY_BYTES;
+  return {
+    offset: fileOffset + at,
+    availableBytes: bytes.length - at,
+    requiredBytes: ENTRY_BYTES,
+  };
+};
+
 const TYPE_NAMES: Readonly<Record<number, string>> = {
   0x00: "app",
   0x01: "data",

@@ -106,6 +106,7 @@ import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../domain/firmware/espFlashLocation.js";
+import { espPartitionTableTruncationAt } from "../domain/firmware/espPartitionTable.js";
 import { espFlashSelectionError } from "../domain/firmware/espFlashSelection.js";
 import { zipDeclaresAndroidPackage } from "../domain/zip/androidPackageDirectory.js";
 import {
@@ -893,15 +894,18 @@ const detectArtifactFormat = async (
         ...(signal === undefined ? {} : { signal }),
       });
       kubernetesAuditEvent = probe.finish(initial.size) ?? false;
-    } else
-      espFlashLayout = (
-        await locateEspFlashLayout(
-          initial.size,
-          readCachedRange,
-          {},
-          { explicit: false, ...(signal === undefined ? {} : { signal }) },
-        )
-      ).ok;
+    } else {
+      const located = await locateEspFlashLayout(
+        initial.size,
+        readCachedRange,
+        {},
+        { explicit: false, ...(signal === undefined ? {} : { signal }) },
+      );
+      espFlashLayout =
+        located.ok ||
+        (await espPartitionTableTruncationAt(initial.size, readCachedRange)) !==
+          undefined;
+    }
     recognition = recognizeArtifactFormat(
       recognitionInput(),
       recognition.index,
