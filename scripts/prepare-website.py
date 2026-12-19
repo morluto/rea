@@ -13,6 +13,7 @@ from website import (
     head_meta_keys, indexable_pages, page_url, write_download_member,
 )
 from website_agents import prepare_discovery, prepare_markdown
+from website_references import first_attributes
 
 
 SITEMAP_PATH = "sitemap.xml"
@@ -172,6 +173,7 @@ class SharingHeadParser(HeadTitleParser):
         self.feed(source)
 
     def handle_starttag(self, tag, attrs):
+        attrs = first_attributes(attrs)
         if (
             tag == "html" and self.lang is None and self.head_end_position is None
             and not self.body_started and not self.template_depth
