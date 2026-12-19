@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 
-/** Static LabVIEW RSRC inspection is independent of a LabVIEW installation. */
 export const LABVIEW_TOOL_CONTRACTS = [
   {
     name: "inspect_labview_artifact",
@@ -19,7 +18,7 @@ export const LABVIEW_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_labview_artifact", evidenceEffects),
     kind: "artifact-provider",
     description:
-      "Inspect the RSRC container of a local LabVIEW artifact: a .vi/.ctl/.llb file, or a LabVIEW-built PE whose VI tree is stored in a resource. Returns artifact identity, container header facts, the LabVIEW version recorded by its vers block, and the block inventory with each section's coding and decoded byte count. zlib-coded sections are decoded for their byte count only; no section payload is returned. A missing block-diagram heap (BDH*) or front-panel heap (FPH*) is reported as an explicit limitation rather than reconstructed. Complete detail returns the block inventory inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind labview-artifact (collections blocks and sections, filterable by block) or evidence-json. Reads existing files only and starts no process; malformed or oversized containers fail rather than return a partial inventory.",
+      "Inspect the RSRC container of a local LabVIEW artifact: a .vi/.ctl/.llb file, or a LabVIEW-built PE whose VI tree is stored in a resource. Returns artifact identity, container header facts, the LabVIEW version recorded by its vers block, and the block inventory with each section's coding and decoded byte count. zlib-coded sections are decoded for their byte count only; no section payload is returned. A missing block-diagram heap (BDH*) or front-panel heap (FPH*) is reported as an explicit limitation rather than reconstructed. Omitted detail follows the agent result budget when the session retains Evidence and offers inspect_analysis_view. Oversized results return a retained summary when it fits and can be retained, or paging instructions. Sessions without retention or paging return complete Evidence within the transport limit. detail complete requests the full Evidence inline. detail summary retains complete Evidence for inspect_analysis_view kind labview-artifact (collections blocks and sections, filterable by block) or evidence-json. Reads existing files only and starts no process; malformed or oversized containers fail rather than return a partial inventory.",
     inputSchema: inspectLabviewArtifactInputSchema.extend({
       detail: analysisDetailSchema,
     }),

@@ -219,8 +219,6 @@ describe("passive network inventory changes", () => {
       expect(compare(limited, two)).toMatchObject(expected);
       expect(compare(two, limited)).toMatchObject(expected);
 
-      // A partial inventory can still contain more equal samples than the
-      // complete peer. Matching sets of values would lose this contradiction.
       const retainedTwo = {
         ...limited,
         network: { ...limited.network, requests: two.network.requests },

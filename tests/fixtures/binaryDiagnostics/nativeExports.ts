@@ -1,7 +1,6 @@
 import * as integer from "../../../src/native/BinaryInteger.fixture.js";
 import { writePeFixtureHeaders } from "./peFixtureHeaders.js";
 
-/** One PE export-address-table slot: code RVA, forwarder text, or unused. */
 type PeFixtureFunction =
   | { readonly rva: number }
   | { readonly forwarder: string }
@@ -10,26 +9,19 @@ type PeFixtureFunction =
 const SECTION_RVA = 0x1000;
 const SECTION_OFFSET = 0x400;
 const SECTION_BYTES = 0x400;
-/** SizeOfHeaders; header RVAs map to the same file offsets. */
 const HEADER_BYTES = 0x400;
 
-/**
- * Minimal PE32/PE32+ image whose only section holds an export directory at
- * RVA 0x1000. Name entries point at `functions` by index.
- */
 export const peExportImage = (options: {
   readonly bits?: 32 | 64;
   readonly ordinalBase?: number;
   readonly functions?: readonly PeFixtureFunction[];
   readonly names?: readonly { readonly name: string; readonly index: number }[];
-  /** Replace one name's RVA, e.g. with an unmapped one. */
   readonly nameRvaOverride?: {
     readonly position: number;
     readonly rva: number;
   };
   readonly exportDirectory?: boolean;
   readonly declaredFunctions?: number;
-  /** Store the export directory and its tables in the PE headers. */
   readonly inHeaders?: boolean;
 }): Buffer => {
   const bits = options.bits ?? 64;
@@ -52,8 +44,6 @@ export const peExportImage = (options: {
   const base = options.inHeaders === true ? 0x200 : SECTION_RVA;
   const functions = options.functions ?? [];
   const names = options.names ?? [];
-  // Directory, address table, name table, ordinals, then strings; forwarders
-  // stay inside the 0x200-byte declared directory range.
   const eat = base + 0x40;
   const nameTable = base + 0x80;
   const ordinalTable = base + 0xc0;
@@ -100,7 +90,6 @@ export const peExportImage = (options: {
   return bytes;
 };
 
-/** PE whose section stores every declared export-address-table slot. */
 export const peStoredExportTableImage = (declared: number): Buffer => {
   const bytes = Buffer.alloc(SECTION_OFFSET + 0x40 + declared * 4);
   peExportImage({ functions: [], declaredFunctions: declared }).copy(bytes);
@@ -110,7 +99,6 @@ export const peStoredExportTableImage = (declared: number): Buffer => {
   return bytes;
 };
 
-/** Compact PE whose name-table aliases all select one shared 4096-byte name. */
 export const peRepeatedExportNamesImage = (
   targetRva: number,
   count = 4100,
@@ -133,7 +121,6 @@ export const peRepeatedExportNamesImage = (
   return bytes;
 };
 
-/** One `.dynsym` entry; `version` is its raw `.gnu.version` half-word. */
 interface ElfFixtureSymbol {
   readonly name: string;
   readonly binding?: number;
@@ -143,7 +130,6 @@ interface ElfFixtureSymbol {
   readonly value?: bigint;
   readonly size?: bigint;
   readonly version?: number;
-  /** Replace the symbol's string-table offset. */
   readonly nameOffset?: number;
 }
 
@@ -252,10 +238,6 @@ const writeElfSymbol = (input: {
   }
 };
 
-/**
- * Minimal ELF image with `.dynsym`, `.dynstr`, `.gnu.version`, definitions and
- * requirements, laid out in order.
- */
 export const elfExportImage = (options: {
   readonly bits?: 32 | 64;
   readonly little?: boolean;
@@ -263,15 +245,10 @@ export const elfExportImage = (options: {
   readonly symbols: readonly ElfFixtureSymbol[];
   readonly versionDefinitions?: readonly string[];
   readonly versionRequirements?: readonly ElfFixtureVersionRequirement[];
-  /** End the definition chain before its declared record count. */
   readonly truncatedVersionDefinitions?: boolean;
-  /** Declare a `.gnu.version` table that is one entry short. */
   readonly truncatedVersions?: boolean;
-  /** Shorten the GNU version-requirement section by one byte. */
   readonly truncatedVersionRequirements?: boolean;
-  /** Point `.gnu.version` past the end of the file. */
   readonly versionsOutsideFile?: boolean;
-  /** Declare a zero-byte `.dynsym`, without its null entry. */
   readonly emptyDynamicSymbols?: boolean;
   readonly sectionHeaders?: boolean | "null-only";
   readonly dynamicSegment?: boolean;
@@ -403,7 +380,6 @@ export const elfExportImage = (options: {
   return bytes;
 };
 
-/** Small source table whose headers replay one shared maximum-length auxiliary chain. */
 export const elfAliasedVersionImage = (
   kind: "requirements" | "definitions",
   nameLength = 1,
@@ -430,7 +406,6 @@ export const elfAliasedVersionImage = (
   bytes.writeBigUInt64LE(BigInt(start), section + 24);
   bytes.writeBigUInt64LE(BigInt(tableBytes), section + 32);
   bytes.writeUInt32LE(headers, section + 44);
-  // The other version table is absent, so a refusal cannot recover through it.
   const other = sectionAt + (kind === "requirements" ? 4 : 5) * 64;
   bytes.writeUInt32LE(0, other + 4);
   for (let index = 0; index < headers; index++) {
@@ -469,7 +444,6 @@ type ElfSectionRow = readonly [
   entsize: number,
 ];
 
-/** Section header rows for the fixture layout, with the requested defects. */
 const elfSectionRows = (
   options: Parameters<typeof elfExportImage>[0],
   layout: {
@@ -537,7 +511,6 @@ const elfSectionRows = (
   [60, 3, layout.shstrtabAt, layout.shstrtab, 0, 0, 0],
 ];
 
-/** Two program headers: an empty load segment followed by a dynamic segment. */
 const writeElfDynamicSegment = (
   bytes: Buffer,
   bits: 32 | 64,

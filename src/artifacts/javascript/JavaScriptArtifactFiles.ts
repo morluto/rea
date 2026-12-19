@@ -17,7 +17,10 @@ import {
 import { hashReadableToCompletion } from "../ArtifactHash.js";
 import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
 import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
 
 import type {
@@ -67,7 +70,6 @@ interface ReadTextInput {
   readonly expected: ExpectedFile;
 }
 
-/** Verify inventoried entries; acquire text only inside the caller's scope. */
 export const readJavaScriptArtifactFiles = async (
   reader: ArtifactReader,
   snapshot: ArtifactInventorySnapshot,
@@ -261,15 +263,9 @@ const visitReader = async (
           `Nested ASAR was not present in inventory: ${path}`,
           { integrityCheck: "inventory-node" },
         );
-      // Inventory expands an ASAR-named file only when its bytes are an ASAR.
-      // Bytes it recorded as another format, such as a Hermes bundle, are an
-      // ordinary file whatever their suffix.
       const nestedAsar = container !== null && container.format === "asar";
       context.registry.add(path, nestedAsar ? "directory" : entry.kind);
       if (nestedAsar) {
-        // Inventory deliberately does not expand unverified or unavailable
-        // nested archives. Keep the same boundary here when reconstruction
-        // reads the active entries again.
         if (container.hash_status === "mismatched") continue;
         if (container.hash_status === "unavailable") continue;
         if (container.hash_status !== "verified")
@@ -303,7 +299,6 @@ const visitReader = async (
           context.signal,
           inventory.bytes,
         );
-        // Safe to mutate local Set initialized in readJavaScriptArtifactFiles.
         (context.verifiedAsarReaders as Set<AsarArtifactReader>).add(nested);
         stack.push({
           reader: nested,
@@ -375,7 +370,6 @@ const readText = async (
   context: ReadContext,
   input: ReadTextInput,
 ): Promise<JavaScriptArtifactFile["text"]> => {
-  // Compiled bytecode is never source, whatever the caller selected.
   if (input.expected.kind === "hermes-bytecode") {
     await verifyUnselectedOrBinaryEntry(context, input);
     return { included: false, reason: "not-applicable" };
@@ -384,8 +378,6 @@ const readText = async (
     context.selectedPaths !== undefined &&
     !context.selectedPaths.has(input.expected.path)
   ) {
-    // Keep the inventory/acquisition identity check without allocating or
-    // decoding an unrelated source's text.
     await verifyUnselectedOrBinaryEntry(context, input);
     return { included: false, reason: "outside-analysis-scope" };
   }
@@ -416,7 +408,6 @@ const readText = async (
       ),
     };
   } catch (cause: unknown) {
-    // Non-UTF8 bytes are counted; the fixed reason preserves the schema.
     void cause;
     context.invalidUtf8 += 1;
     return { included: false, reason: "invalid-utf8" };
@@ -471,7 +462,10 @@ const expectedInventory = (
   readonly unavailableFiles: ReadonlySet<string>;
   readonly ambiguousPath: string | undefined;
 } => {
-  const nodes = new Map(snapshot.nodes.map((node) => [node.artifact_id, node]));
+  // Scoped analysis still validates the entire inventory. Avoid materializing
+  // a second array and an entry tuple per node while building this index.
+  const nodes = new Map<string, (typeof snapshot.nodes)[number]>();
+  for (const node of snapshot.nodes) nodes.set(node.artifact_id, node);
   const files = new Map<string, ExpectedFile>();
   const containers = new Map<string, ExpectedContainer>();
   const unavailableFiles = new Set<string>();
@@ -490,9 +484,6 @@ const expectedInventory = (
       const available = occurrence.artifact_id !== null;
       const priorAvailable = seenPaths.get(occurrence.logical_path);
       if (priorAvailable !== undefined) {
-        // Unavailable siblings cannot bind content to the wrong occurrence.
-        // Keep them as unknown; any available sibling makes the shared path
-        // ambiguous for acquisition, regardless of encounter order.
         if (priorAvailable || available)
           ambiguousPath ??= occurrence.logical_path;
         continue;
@@ -544,7 +535,6 @@ const expectedInventory = (
   return { files, containers, unavailableFiles, ambiguousPath };
 };
 
-/** Canonical snapshot arrays are already ordered by code-point identity. */
 const lowerBound = <T>(
   rows: readonly T[],
   key: string,
@@ -756,9 +746,8 @@ const isFilesystemAsar = (entry: ArtifactEntry, path: string): boolean =>
   path.toLowerCase().endsWith(".asar") &&
   isAbsolute(entry.adapterKey);
 
-/** Stop reconstruction at the current stage with the original caller reason. */
 export const assertReconstructionActive = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "JavaScript artifact reconstruction cancelled",

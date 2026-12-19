@@ -380,12 +380,19 @@ JavaScript sources (`.js`, `.jsx`, `.mjs`, `.cjs`, and the React Native iOS
 `.jsbundle`) and TypeScript sources (`.ts`, `.tsx`, `.mts`, and `.cts`) are
 parsed as inert text; analysis does not execute them.
 
-Inventory recognizes Hermes bytecode, the compiled bundle React Native ships,
-from its magic header under any file name, including `main.jsbundle` and
-`index.android.bundle`. Such a file is reported with `file_kind`
+JavaScript application analysis recognizes Hermes bytecode, the compiled
+bundle React Native ships, by its eight-byte magic under any file name,
+including `main.jsbundle` and `index.android.bundle`. It reports `file_kind`
 `hermes-bytecode` and a limitation that names it. REA does not decompile or
 disassemble Hermes bytecode, so application coverage stays partial and the
 logic the bundle holds remains unknown, not absent.
+
+When inspecting a standalone bundle with `inspect-artifact`, the Hermes
+reader also needs the four-byte version after the magic. A file ending
+immediately after the magic fails with a `truncated` header at offset 0,
+with 8 bytes available and 12 required. Obtain the complete bundle before
+retrying. Passing this header check does not validate the bytecode body
+or recover JavaScript source.
 
 JavaScript and HTML source ranges retain an initial UTF-8 BOM as one UTF-16
 code unit, matching the original bytes identified by the artifact digest.
@@ -461,7 +468,11 @@ Selected bounded text is then parsed as inert data to recover:
   AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
   tables written as sparse arrays (an element's index, plus any
   `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
-  tables; standalone bootstrap tables are recovered only in object form.
+  tables; standalone bootstrap tables are recovered only in object form, and
+  only when a parameterless function called with no arguments declares the
+  table in its own body, as webpack 5 emits. A webpack 4 bootstrap receives its
+  table as the argument, `!function(modules){...}({...})`, so its table is not
+  recovered.
   Array offsets require unchanged native `Array` intrinsics and prototype
   chains; unknown bindings, visible hook changes and invalid array lengths
   remain unresolved.
@@ -482,6 +493,18 @@ Selected bounded text is then parsed as inert data to recover:
   inferred-anchor limitation. When a Node Worker's options may set `eval` to
   a truthy value, which runs a string as code and rejects a URL, both forms
   keep their expression; omitted or provably falsy `eval` still resolves);
+- worklet modules loaded through `addModule` on `CSS.paintWorklet`,
+  `CSS.layoutWorklet`, `CSS.animationWorklet`, or the `audioWorklet` of a
+  context that an unmodified `AudioContext` or `OfflineAudioContext`
+  constructor created, directly or through stable bindings. As for service
+  workers, only a `new URL(path, import.meta.url)` argument resolves, and a
+  string keeps its expression. A context of unproven origin, such as a
+  parameter or a `this` property, records no reference. Neither does a load
+  after an earlier call that receives the bound context or its `audioWorklet`,
+  including a previous `addModule`, or after `eval` or `Function` code, because
+  that code may have replaced the method. A source that visibly writes to, or
+  passes on, the `Worklet` or `AudioWorklet` prototype or the global object
+  (as an argument or a method receiver) records none either;
 - Vite preload dependency tables (`__vite__mapDeps`): `./` entries resolve
   relative to the importing chunk; base-relative entries such as
   `assets/chunk.js` carry a `vite-output:` specifier and resolve under the one
@@ -663,7 +686,10 @@ roles or storage observations. Path `join`, `resolve`, and `fileURLToPath` use
 proven Node imports, as does a `worker_threads` Worker reached through a
 CommonJS or default-import module object; source-relative URL conversion
 additionally requires an unmodified global or proven Node `url.URL` constructor
-and `import.meta.url`.
+and `import.meta.url`. The source directory is an unmodified `__dirname` or
+`import.meta.dirname`, or a proven `path.dirname` of `__filename`,
+`import.meta.filename` or `fileURLToPath(import.meta.url)`; a visible write to
+that global or `import.meta` property keeps the expression unknown.
 Native constructor aliases retain that identity; their local spelling does not
 determine URL semantics, and replaced exports or local constructors remain unknown.
 Relative results of native path operations retain filesystem-expression context;
@@ -701,6 +727,16 @@ with `state: unavailable`; it is not treated as evidence that modules or source
 are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
+
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
+truncated before its line terminator. If a newline follows the prefix
+and the remaining text is just `{`, REA reports invalid JSON instead.
+Retrieve the complete map before drawing conclusions about original
+sources. Both cases leave the map unavailable in the application graph.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
@@ -898,8 +934,9 @@ For `.node` bindings, member names mean “requested by JavaScript syntax.” A
 resolved add-on path does not convert them into verified native exports. Native
 symbol verification remains a separate deep-analysis claim.
 
-Exact endpoint values preserve useful local diagnostics, including query values
-and fragments, while removing URL username/password credentials when the value
+Exact endpoint values, and the renderer path an Electron `loadURL` call
+reports, preserve useful local diagnostics, including query values and
+fragments, while removing URL username/password credentials when the value
 parses as a URL, including a scheme-relative `//user:password@host/path` that a
 page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
 be resolved exactly, the endpoint's partial resolution retains the original
@@ -1346,7 +1383,9 @@ ESM, HTML, and URL references apply URL dot segments to empty path segments:
 such as `./assets//app.js` stays unavailable. CommonJS keeps filesystem path
 semantics and selects `app.js` for the same text.
 Unresolved HTML references retain their declaration, source range, and resolution
-reason in the renderer observations.
+reason in the renderer observations. Reported script `src` and base `href`
+values keep their written authority, port, query, and fragment, with only URL
+username/password credentials removed.
 HTML script source ranges follow the HTML parser across LF, CRLF, and bare CR
 line endings, preserving UTF-16 columns.
 Inline JavaScript in local HTML, meaning classic or module `<script>` bodies

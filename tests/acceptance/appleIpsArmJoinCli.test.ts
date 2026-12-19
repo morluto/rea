@@ -11,10 +11,9 @@ import { appleIpsBytes } from "../fixtures/binaryDiagnostics/appleIps.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-/** Actual 32-bit framing; the displayed family alone cannot identify its subtype. */
 const armImage = (subtype: number, withUuid = true): Uint8Array => {
   const text = Buffer.alloc(56);
-  text.writeUInt32LE(1, 0); // LC_SEGMENT, not LC_SEGMENT_64.
+  text.writeUInt32LE(1, 0);
   text.writeUInt32LE(text.length, 4);
   text.write("__TEXT", 8);
   text.writeUInt32LE(0x1000, 24);

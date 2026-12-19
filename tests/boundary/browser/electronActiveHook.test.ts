@@ -464,8 +464,6 @@ process.stdout.write(JSON.stringify({ application_continued: primary }) + "\\n")
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    // A refused launch belongs to the running instance: application code
-    // after the lock request must not run, and the process stays readable.
     expect(lines).toEqual([
       ...(held ? [{ application_continued: true }] : []),
       {
@@ -1021,7 +1019,6 @@ process.stdout.write(JSON.stringify({
 });
 
 it("preserves native bulk removal through application decorators", async () => {
-  // The readonly registration is irreversible within this child.
   const modes = ["stable", "replaced", "getter", "proxy", "readonly"];
   const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
   const seen = [];
@@ -1205,7 +1202,6 @@ console.log(JSON.stringify(${JSON.stringify(modes)}.map(mode => ({
     hooked: Record<string, unknown>;
   }[];
   expect(rows.map(({ mode }) => mode)).toEqual(modes);
-  // Node owns whether it consults call/apply. Compare the whole trace.
   for (const { mode, plain, hooked } of rows) {
     expect(plain.remaining, mode).toBe(
       mode === "multiple-on" ? 2 : mode === "single-on" ? 1 : 0,
@@ -1303,8 +1299,6 @@ console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenar
   };
   expect(plain).toEqual({
     calls: 1,
-    // Newer runtimes bypass custom apply entirely. If native calls it, the
-    // callback's guard still requires its exact Arguments representation.
     argumentObject: expect.any(Boolean),
     correctReceiver: true,
     failure: null,
@@ -2185,8 +2179,6 @@ console.log(JSON.stringify({ reads, sameFailure: failure === marker,
     readonly gaps: readonly Record<string, unknown>[];
     readonly hook_error: boolean;
   };
-  // Pinned Node24.18 removes the exact callback without reading its public
-  // metadata when no removeListener observer is registered.
   expect(result).toMatchObject({
     reads: 0,
     sameFailure: false,
@@ -3314,7 +3306,6 @@ it("rejects a file URL whose hostname is not empty", async () => {
   );
   const result = await runNode(script, root);
   expect(result.code, result.stderr).toBe(0);
-  // The URL standard ignores a localhost file host, so this URL is a local path.
   expect(JSON.parse(result.stdout)).toEqual({
     remote: "External navigation is blocked",
     localhost: "allowed",
@@ -3404,7 +3395,6 @@ it.each([
   `,
   );
 
-  // Establish Electron's observed argv before loading the hook.
   const result = await runNode(script, root, undefined, [], false);
   expect(result.code, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual({

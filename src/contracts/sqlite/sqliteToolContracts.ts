@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** Snapshot inspection is independent of any active native-analysis target. */
 export const SQLITE_TOOL_CONTRACTS = [
   {
     name: "inspect_sqlite_database",

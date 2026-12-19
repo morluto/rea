@@ -14,7 +14,6 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 
-/** A literal module table dispatched by a standalone CommonJS-style runtime. */
 interface JavaScriptBootstrap {
   readonly body: t.BlockStatement;
   readonly table: t.ObjectExpression;
@@ -23,7 +22,6 @@ interface JavaScriptBootstrap {
   readonly tableBindingId: string;
 }
 
-/** Recognize syntax, never invoke a bootstrap or infer it from variable names. */
 export const javascriptBootstrapAt = (
   call: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -104,7 +102,6 @@ export const javascriptBootstrapAt = (
   return undefined;
 };
 
-/** Yield directly evaluated values in statement order without entering branches or calls. */
 function* startupExpressionValues(
   expression: t.Expression,
 ): Generator<t.Expression> {
@@ -145,21 +142,11 @@ const startupMemberBinding = (
     ? identifierBindingId(state, member.object)
     : undefined;
 
-/**
- * Writes that may select each runtime member of a bootstrap loader, from the
- * shared identity-write scanner: assignment, delete, destructuring, and
- * Object/Reflect mutators.
- */
 export type WebpackLoaderMemberWrites = ReadonlyMap<
   string,
   ReadonlySet<t.Node>
 >;
 
-/**
- * Webpack's startup chunk dependencies module replaces `x` with a wrapper that
- * calls the startup function it read before, or passes it to `.then` after
- * loading the startup chunks. Any other use of the saved function does not run it.
- */
 const delegatesToStartup = (
   write: t.Node,
   binding: string,
@@ -180,7 +167,6 @@ const delegatesToStartup = (
       startupMemberBinding(initializer, "x", state) === binding
     );
   };
-  // `loader.e(id)` or `Promise.all([...])` loads the chunks the startup needs.
   const loadsChunks = (node: t.Node): boolean =>
     t.isCallExpression(node) &&
     (startupMemberBinding(node.callee, "e", state) === binding ||
@@ -215,17 +201,11 @@ const delegatesToStartup = (
   return false;
 };
 
-/** A bootstrap loader's bindings and the writes that may select its members. */
 export interface WebpackStartupLoader {
   readonly bindingIds: ReadonlySet<string>;
   readonly selectingWrites: () => WebpackLoaderMemberWrites;
 }
 
-/**
- * Accept `x` when every write that may select it installs this startup
- * function or delegates to the one it saved, and `O` when its only write may
- * install the runtime helper before the entry is queued.
- */
 const keepsStartupMember = (
   wrapper: t.CallExpression | t.AssignmentExpression,
   binding: string,
@@ -240,11 +220,6 @@ const keepsStartupMember = (
     : writes.size <= 1 &&
       [...writes].every((write) => (write.end ?? 0) <= (wrapper.start ?? 0));
 
-/**
- * Match the later startup dispatch in the same statement list: `loader.x()`
- * after `loader.x = startup`, or the `loader.O(result)` drain after
- * `loader.O(undefined, chunks, entry)`.
- */
 const hasStartupDispatch = (
   wrapper: t.CallExpression | t.AssignmentExpression,
   loader: WebpackStartupLoader,
@@ -276,8 +251,6 @@ const hasStartupDispatch = (
         return true;
     return false;
   };
-  // A minifier can join the registration and dispatch in one statement.
-  // Later statements may install helpers or queue other startup entries.
   let dispatched = hasDispatch(values.slice(wrapperIndex + 1));
   if (!dispatched && !t.isReturnStatement(statement)) {
     for (const later of block.body.slice(index + 1)) {
@@ -297,7 +270,6 @@ const hasStartupDispatch = (
   );
 };
 
-/** Match loader calls reached through directly evidenced Webpack startup dispatch. */
 export const runsAtBootstrapStartup = (
   ancestors: readonly t.Node[],
   loader: WebpackStartupLoader,

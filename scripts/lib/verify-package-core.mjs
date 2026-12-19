@@ -1,16 +1,13 @@
 import { lstat } from "node:fs/promises";
-import { Ajv2020 } from "ajv/dist/2020.js";
 
-/**
- * Verify canonical names, converted JSON Schemas, and session catalog metadata.
- * Only this operation needs built contracts; path checks remain source-only.
- */
 export const verifyCompleteToolCatalog = async (client, options) => {
   const [
+    { Ajv2020 },
     { requireMcpLifecycleResult, sortVerifierNames },
     { TOOL_CONTRACTS },
     dialect,
   ] = await Promise.all([
+    import("ajv/dist/2020.js"),
     import("./mcp-verifier-results.mjs"),
     import("../../dist/contracts/toolContracts.js"),
     import("../../dist/contracts/advertisedDialect.js"),
@@ -60,8 +57,6 @@ export const verifyCompleteToolCatalog = async (client, options) => {
     throw new Error("packaged MCP omitted the binary_session definition");
   const status = await client.callTool(
     { name: "binary_session", arguments: {} },
-    // The SDK otherwise compiles every listed output schema on the first call.
-    // Keep its default validation for the actual named tool being exercised.
     { ...options, toolDefinition: sessionDefinition },
   );
   const expanded = requireMcpLifecycleResult(status, "binary_session");
@@ -74,7 +69,6 @@ export const verifyCompleteToolCatalog = async (client, options) => {
   return observed;
 };
 
-/** Check whether a path exists on disk. */
 export const pathExists = async (path) => {
   try {
     await lstat(path);
@@ -86,10 +80,6 @@ export const pathExists = async (path) => {
   }
 };
 
-/**
- * Run bounded concurrent work, stop taking new items after the first failure,
- * and wait for every started worker to settle before propagating failures.
- */
 export const runSettledConcurrent = async (items, concurrency, worker) => {
   if (items.length === 0) return;
   let index = 0;

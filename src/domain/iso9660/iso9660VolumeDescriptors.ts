@@ -46,19 +46,11 @@ export interface Iso9660VolumeDescriptorSet extends Omit<
 > {
   readonly jolietLevel: 1 | 2 | 3 | null;
   readonly jolietRoot: Iso9660DirectoryRecord | null;
-  /** The root of the tree to walk: Joliet when one was admitted. */
   readonly treeRoot: Iso9660DirectoryRecord;
   readonly nameSource: "primary" | "joliet";
   readonly elTorito: boolean;
   readonly bootCatalogSector: number | null;
-  /** Descriptors in the set, including the terminator. */
   readonly descriptorCount: number;
-  /**
-   * `complete` only when the walked tree is the image's only directory tree.
-   * The primary, Joliet and other supplementary hierarchies are separate and
-   * may list different files; equivalence is not established, so any tree
-   * left unwalked makes image-wide coverage `unknown`.
-   */
   readonly treeCoverage: "complete" | "unknown";
   readonly limitations: readonly string[];
 }
@@ -67,29 +59,18 @@ const EL_TORITO_IDENTIFIER = "EL TORITO SPECIFICATION";
 const ROOT_RECORD_OFFSET = 156;
 const ROOT_RECORD_BYTES = 34;
 
-/** A fixed-width a-character or d-character field without its space padding. */
 const textField = (bytes: Buffer, start: number, end: number): string =>
   bytes
     .subarray(start, end)
     .toString("latin1")
     .replace(/[ \0]+$/u, "");
 
-/**
- * The descriptor's 34-byte root record: a directory with identifier 0x00,
- * in one extent, on the volume the descriptor declares. A Joliet descriptor
- * may store that identifier as the UCS-2 bytes 00 00. Unlike records inside
- * directory extents, both halves of its data length must agree, as libarchive
- * requires of a descriptor's root record.
- */
 const rootRecord = (
   sector: Buffer,
   base: number,
   volume: Iso9660VolumeSetMember,
   kind: "primary" | "joliet",
 ): Iso9660DirectoryRecord => {
-  // The root field is 34 bytes and the volume set identifier starts on the
-  // next byte, so a longer length byte does not extend the record. Below 34
-  // the fixed fields do not fit.
   const declaredLength = sector[ROOT_RECORD_OFFSET] ?? 0;
   if (declaredLength < ROOT_RECORD_BYTES)
     throw iso9660Malformed(
@@ -97,9 +78,6 @@ const rootRecord = (
       base + ROOT_RECORD_OFFSET,
       "root_directory_record",
     );
-  // Joliet may store the root NUL as UCS-2: identifier length 2, bytes
-  // 00 00. The second byte is the first byte after the field. That form is
-  // the one-byte identifier 0x00. A primary root must already be that byte.
   const identifierLengthAt =
     ROOT_RECORD_OFFSET + ISO9660_DIRECTORY_RECORD_HEADER_BYTES - 1;
   const identifierAt =
@@ -154,7 +132,6 @@ const admitFileStructureVersion = (sector: Buffer, base: number): void => {
     );
 };
 
-/** The volume set size and this volume's sequence number within it. */
 const volumeSet = (sector: Buffer, base: number): Iso9660VolumeSetMember => {
   const size = readBothEndian16(sector, 120, base, "volume_set_size");
   const sequence = readBothEndian16(
@@ -211,7 +188,6 @@ const primaryVolume = (sector: Buffer, base: number) => {
   admitFileStructureVersion(sector, base);
   const set = volumeSet(sector, base);
   return {
-    /** Absolute image offset of the primary descriptor. */
     offset: base,
     systemIdentifier: textField(sector, 8, 40),
     volumeIdentifier: textField(sector, 40, 72),
@@ -232,20 +208,17 @@ const primaryVolume = (sector: Buffer, base: number) => {
   };
 };
 
-/** The supplementary descriptor fields that must repeat the primary's. */
 const SHARED_VOLUME_FIELDS = [
   ["volumeSpaceSize", 80, "volume_space_size"],
   ["volumeSetSize", 120, "volume_set_size"],
   ["volumeSequenceNumber", 124, "volume_sequence_number"],
 ] as const;
 
-/** What the descriptors before the terminator established. */
 interface DescriptorState {
   primarySector?: Buffer;
   primary: PrimaryVolume | undefined;
   joliet: {
     readonly level: 1 | 2 | 3;
-    /** Absolute image offset of the Joliet descriptor. */
     readonly offset: number;
     readonly volumeSpaceSize: number;
     readonly volumeSetSize: number;
@@ -253,17 +226,10 @@ interface DescriptorState {
     readonly root: Iso9660DirectoryRecord;
   } | null;
   bootCatalogSector: number | null;
-  /** Joliet descriptors skipped as ineligible; the fallback follows selection. */
   readonly skippedJoliet: string[];
-  /** Other supplementary descriptors whose trees are not walked. */
   readonly unwalkedTrees: string[];
 }
 
-/**
- * A Joliet tree is used only from a version-1 supplementary descriptor whose
- * volume flags declare registered escape sequences (bit 0 clear). Otherwise
- * the UCS-2 encoding is not established, so the primary tree is kept.
- */
 const jolietIneligibility = (sector: Buffer): string | null => {
   if (sector[6] !== 1)
     return `its descriptor version is ${String(sector[6])}, not 1`;
@@ -363,7 +329,6 @@ const completedSet = (
       base,
       "type",
     );
-  // The volume space must hold at least the system area and this set.
   const setEnd =
     ISO9660_DESCRIPTOR_OFFSET / ISO9660_SECTOR_BYTES + descriptorCount;
   if (volume.volumeSpaceSize < setEnd)
@@ -373,7 +338,6 @@ const completedSet = (
       "volume_space_size",
     );
   const { joliet } = state;
-  // A Joliet tree describes this volume only if it declares the same volume.
   if (joliet !== null)
     for (const [key, at, field] of SHARED_VOLUME_FIELDS)
       if (joliet[key] !== volume[key])
@@ -383,7 +347,6 @@ const completedSet = (
           field,
         );
   const { offset: _offset, ...facts } = volume;
-  // Only one tree is walked; each other tree may list different files.
   const unwalked = [
     ...(joliet === null
       ? []
@@ -422,10 +385,6 @@ const completedSet = (
   };
 };
 
-/**
- * Decode the volume descriptor set. `bytes` begins at sector 16 and holds
- * whole sectors; `fileSize` is the image size.
- */
 export const parseIso9660VolumeDescriptors = (
   bytes: Buffer,
   fileSize: number,

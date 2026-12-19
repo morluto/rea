@@ -65,7 +65,6 @@ cliTest(
         });
       }
       expect((await readFile(path)).equals(bytes)).toBe(true);
-      // Unknown or differently sized writes must not expose the stored zero.
       for (const kind of [0x7f, bits === 64 ? 1 : 2]) {
         const unknown = Buffer.from(bytes);
         if (bits === 64) unknown.writeBigUInt64LE(BigInt(kind), 0x408);

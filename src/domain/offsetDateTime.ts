@@ -7,7 +7,6 @@ const trimFraction = (digits: string): string =>
 
 export interface OffsetDateTimeInstant {
   readonly epochSecond: number;
-  /** Exact fractional second with insignificant trailing zeroes removed. */
   readonly fraction: string;
 }
 
@@ -28,7 +27,6 @@ export const offsetDateTimeSchema = z
     "Use an ISO-8601 date-time with an explicit UTC offset",
   );
 
-/** The same established timestamp grammar with the UTC `Z` designator only. */
 export const utcDateTimeSchema = z
   .string()
   .regex(
@@ -36,7 +34,6 @@ export const utcDateTimeSchema = z
     "Use an ISO-8601 date-time in UTC",
   );
 
-/** Parse an already validated offset timestamp without losing sub-millisecond precision. */
 export const parseOffsetDateTimeInstant = (
   value: string,
 ): OffsetDateTimeInstant => {
@@ -70,7 +67,6 @@ export interface RecordedDateTimeReading {
   };
 }
 
-/** Distinguish invalid supported spellings from formats this reader does not interpret. */
 const inspectRecordedDateTime = (
   value: string,
 ):
@@ -106,7 +102,6 @@ const inspectRecordedDateTime = (
   };
 };
 
-/** Parse recorded ISO spelling once, retaining its exact instant and formatting facts. */
 export const readRecordedDateTime = (
   value: string,
 ): RecordedDateTimeReading | undefined => {
@@ -114,7 +109,6 @@ export const readRecordedDateTime = (
   return inspected.kind === "valid" ? inspected.reading : undefined;
 };
 
-/** Interpret recorded starts once, preserving exact ISO facts and legacy native-Date admission. */
 export const readRecordedStart = (
   value: string,
 ):
@@ -139,7 +133,6 @@ export const readRecordedStart = (
     : undefined;
 };
 
-/** Convert a Date.now-style integer into the same exact comparison shape. */
 export const offsetDateTimeInstantFromEpochMilliseconds = (
   epochMilliseconds: number,
 ): OffsetDateTimeInstant => {
@@ -180,7 +173,6 @@ const secondsFromMilliseconds = (
   };
 };
 
-/** Add a recorded nonnegative decimal millisecond duration without rounding away either fraction. */
 export const addOffsetDateTimeMilliseconds = (
   start: OffsetDateTimeInstant,
   milliseconds: number,
@@ -212,7 +204,6 @@ export const addOffsetDateTimeMilliseconds = (
     : undefined;
 };
 
-/** Compare instants exactly while treating absent fraction digits as zeroes. */
 export const compareOffsetDateTimeInstants = (
   left: OffsetDateTimeInstant,
   right: OffsetDateTimeInstant,

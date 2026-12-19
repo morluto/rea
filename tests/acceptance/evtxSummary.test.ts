@@ -21,8 +21,6 @@ cliTest.for(["complete-within-scope", "partial"] as const)(
       const firstRecordOffset = 0x200;
       const secondRecordOffset =
         firstRecordOffset + chunk.readUInt32LE(firstRecordOffset + 4);
-      // Declare event 2 as the final record while leaving event 3 inside the
-      // free-space boundary.
       chunk.writeBigUInt64LE(2n, 0x20);
       chunk.writeUInt32LE(secondRecordOffset, 0x2c);
       chunk.writeUInt32LE(evtxChunkChecksum(chunk), 0x7c);

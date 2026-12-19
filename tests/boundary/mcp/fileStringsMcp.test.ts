@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
@@ -11,6 +11,8 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   fileStringsSchema,
   MAX_FILE_STRINGS,
@@ -199,10 +201,79 @@ it("summarizes many strings and pages the retained list", async () => {
   );
 });
 
+it("continues a byte-limited page of retained printable strings without rescanning", async () => {
+  const root = await createTestTempDirectory("rea-file-strings-large-view-");
+  const path = join(root, "strings.bin");
+  const names = Array.from(
+    { length: 1500 },
+    (_, index) => `entry_${String(index).padStart(4, "0")}_${"🦊".repeat(240)}`,
+  );
+  const bytes = Buffer.from(names.join("\0") + "\0");
+  await writeFile(path, bytes);
+  const { client } = await connect("file-strings-byte-pages");
+  const summary = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { path, encodings: ["utf-8"], detail: "summary" },
+  });
+  expect(summary.isError).not.toBe(true);
+  const report = analysisViewResultSchema.parse(
+    parseEvidence(summary.structuredContent).normalized_result,
+  );
+  expect(report).toMatchObject({
+    kind: "summary",
+    summary: { string_count: names.length },
+  });
+  if (report.kind !== "summary")
+    throw new Error("Expected file strings summary");
+  const parentId = report.parent_evidence_id;
+  await unlink(path);
+  const received: { offset: number; byte_length: number; value: string }[] = [];
+  let offset = 0;
+  for (let pageIndex = 0; pageIndex < names.length; pageIndex++) {
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parentId },
+        view: { kind: "file-strings", offset, limit: names.length },
+      },
+    });
+    expect(reply.isError).not.toBe(true);
+    const page = analysisViewResultSchema.parse(
+      parseEvidence(reply.structuredContent).normalized_result,
+    );
+    if (page.kind !== "file-strings")
+      throw new Error("Expected file strings page");
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(page.coverage.total).toBe(names.length);
+    expect(page.parent_evidence_id).toBe(parentId);
+    received.push(
+      ...page.items.map(({ offset, byte_length, value }) => ({
+        offset,
+        byte_length,
+        value,
+      })),
+    );
+    const next = page.coverage.next_offset;
+    if (pageIndex === 0) expect(next).toBeGreaterThan(0);
+    if (next === null) break;
+    expect(next).toBe(offset + page.items.length);
+    offset = next;
+  }
+  const byteLength = Buffer.byteLength(names[0]!);
+  expect(received).toEqual(
+    names.map((value, index) => ({
+      offset: index * (byteLength + 1),
+      byte_length: byteLength,
+      value,
+    })),
+  );
+});
+
 it("refuses a window over the string cap and names a length that fits", async () => {
   const root = await createTestTempDirectory("rea-file-strings-cap-");
   const path = join(root, "dense.bin");
-  // Five bytes per string: one more string than the cap.
   await writeFile(
     path,
     Buffer.from("abcd\0".repeat(MAX_FILE_STRINGS + 1), "latin1"),

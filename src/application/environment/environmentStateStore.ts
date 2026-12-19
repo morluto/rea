@@ -7,7 +7,7 @@ import {
   type StateEntity,
   type StateType,
 } from "../../domain/analysisView/environmentStateRules.js";
-import { nextSequence } from "../../domain/analysisView/environmentStateWriteValues.js";
+import { nextSequence } from "../../domain/environment/environmentStateWriteValues.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -26,7 +26,6 @@ import {
   type StateContent,
 } from "./environmentStateDocument.js";
 
-/** Maximum logical budget for collection spellings added by served creates since reset/load. */
 const ENVIRONMENT_COLLECTION_HISTORY_LIMIT_BYTES = 1024 * 1024;
 
 const collectionHistoryCost = (
@@ -34,7 +33,6 @@ const collectionHistoryCost = (
   type: string,
   collection: string,
 ): number => {
-  // Account key bytes without building temporary key strings or a Set.
   let sequenceBytes = 0;
   for (const plan of state.writes.values()) {
     if (!plan.served || plan.target !== type) continue;
@@ -60,7 +58,6 @@ const collectionHistoryCost = (
   return 64 + Buffer.byteLength(collection, "utf8") + sequenceBytes;
 };
 
-/** What `data/get` reports: the current state as a `rea-state/v1` document. */
 export interface StateSnapshot {
   readonly rea_state: {
     readonly version: 1;
@@ -71,12 +68,10 @@ export interface StateSnapshot {
   };
 }
 
-/** The bytes JSON writes for these array items and the commas between them. */
 const itemsBytes = (items: readonly unknown[]): number =>
   items.reduce<number>((sum, item) => sum + jsonByteLength(item), 0) +
   Math.max(0, items.length - 1);
 
-/** What `data/get` reports for some content of a state. */
 const snapshotOf = (
   state: EnvironmentState,
   entities: readonly StateEntity[],
@@ -91,19 +86,11 @@ const snapshotOf = (
   },
 });
 
-/** What `data/get` writes for a state as the Evidence holds it, in UTF-8 bytes, summed item by item. */
 export const initialStateBytes = (state: EnvironmentState): number =>
   jsonByteLength(snapshotOf(state, [], [])) +
   itemsBytes(state.entities) +
   itemsBytes(state.documents);
 
-/**
- * The live state one served environment answers from, shared by every MCP
- * session and the data plane. Mutations are synchronous and swap the whole
- * state, so every answer reads one consistent state. A mutation that would take
- * what `data/get` reports past the size `data/add` loads is refused, so that
- * report always loads back.
- */
 export class EnvironmentStateStore {
   #entities: Map<string, StateEntity> = new Map();
   #storedDeleted: Map<string, StateEntity> = new Map();
@@ -115,28 +102,17 @@ export class EnvironmentStateStore {
   #entityIds: ReadonlySet<string> | undefined;
   readonly #types: ReadonlyMap<string, StateType>;
   readonly #clockStart: number;
-  /** What `data/get` writes for the current state, in UTF-8 bytes; kept by each mutation rather than reserialized. */
   #bytes = 0;
-  /** The bytes of `data/get` with no entities or documents. */
   readonly #frameBytes: number;
   readonly #initialBytes: number;
-  /** Served writes since the state was last reset or loaded: the clock's seconds and the generators' counter. */
   #writes = 0;
-  /** The largest value each sequence has generated since the last reset or load, so a deleted entity's value is not reused. */
   readonly #sequences = new Map<string, number>();
-  /** The entities the state held when it was last reset or loaded, whose values no sequence reuses either. */
   #started: readonly StateEntity[] = [];
-  /** The types a served create has added an entity to since the last reset or load. */
   readonly #createdTypes = new Set<string>();
-  /** Baseline and post-start spellings kept known after their entities are deleted. */
   readonly #knownCollections = new Map<string, Set<string>>();
-  /** Logical UTF-8 key bytes plus a 64-byte allowance per collection and potential sequence-key record. */
   #collectionHistoryBytes = 0;
-  /** The collections of the Evidence's own state, which stay known after any load. */
   #evidenceCollections: ReadonlyMap<string, readonly string[]> = new Map();
-  /** Entities served deletes kept for an application that still answers a deleted record by id, oldest first. */
   readonly #deleted = new Map<string, StateEntity>();
-  /** Their UTF-8 bytes, kept within what `data/add` loads by dropping the oldest. */
   readonly #deletedBytes = new Budget(STATE_INTAKE_LIMIT_BYTES);
 
   constructor(readonly state: EnvironmentState) {
@@ -150,19 +126,16 @@ export class EnvironmentStateStore {
     this.reset();
   }
 
-  /** Restore the initial state the Evidence holds; the clock and counter start again. */
   reset(): void {
     this.#install(this.state, this.#initialBytes);
     this.#evidenceCollections = new Map(this.#typeCollections);
     this.#restart();
   }
 
-  /** Validate a caller-owned document and copy its JSON values before retaining them; the clock and counter start again. */
   replace(document: unknown): Result<void, AnalysisInputError> {
     return this.#replace(document, false);
   }
 
-  /** Validate and retain a JSON document created exclusively by the serving boundary. */
   replaceOwnedDocument(document: unknown): Result<void, AnalysisInputError> {
     return this.#replace(document, true);
   }
@@ -173,7 +146,6 @@ export class EnvironmentStateStore {
   ): Result<void, AnalysisInputError> {
     const content = parseStateDocument(this.state, document, owned);
     if (!content.ok) return content;
-    // data/get writes members a document may omit, so the state it reports must still be one data/add loads.
     const bytes = this.#contentBytes(content.value);
     if (bytes > STATE_INTAKE_LIMIT_BYTES)
       return err(
@@ -197,18 +169,15 @@ export class EnvironmentStateStore {
     return ok(undefined);
   }
 
-  /** The write a served call would be: its number since the last reset or load, and its clock instant, one second past the previous applied write. */
   pendingWrite(): { readonly count: number; readonly clockMs: number } {
     const count = this.#writes + 1;
     return { count, clockMs: this.#clockStart + count * 1000 };
   }
 
-  /** Count an applied write and keep the sequence values it took, so a refused call takes none. */
   commitWrite(sequences: ReadonlyMap<string, number>): void {
     this.#writes += 1;
     for (const [key, value] of sequences) {
       const taken = this.#sequences.get(key);
-      // No earlier value leaves this one in place, including when it is negative.
       this.#sequences.set(
         key,
         taken === undefined ? value : Math.max(taken, value),
@@ -216,7 +185,6 @@ export class EnvironmentStateStore {
     }
   }
 
-  /** The next value of a sequence: the next held integer, else one past the later of that and the last value taken. */
   sequenceAfter(key: string, held: number | undefined): number {
     return nextSequence(held, this.#sequences.get(key));
   }
@@ -244,8 +212,6 @@ export class EnvironmentStateStore {
     this.#knownCollections.set(type, known);
   }
 
-  /** The entities of a type the state held when it was last reset or loaded. */
-  /** Whether a served create has added an entity of the type since the last reset or load. */
   createdInto(type: string): boolean {
     return this.#createdTypes.has(type);
   }
@@ -254,14 +220,12 @@ export class EnvironmentStateStore {
     return this.#started.filter((entity) => entity.type === type);
   }
 
-  /** Every held entity of a type, in state order. */
   ofType(type: string): readonly StateEntity[] {
     return this.#content.entities.filter(
       (entity) => entity.type === type && !markedDeleted(entity.fields),
     );
   }
 
-  /** Add an entity at `index` of its collection's order, unless the state would outgrow what `data/add` loads. */
   insert(
     entity: StateEntity,
     index: number,
@@ -297,7 +261,6 @@ export class EnvironmentStateStore {
               collection_history_bytes: historyBytes,
             },
             {
-              // Collections added since the last reset occupy the budget.
               measuredExhaustion: true,
               retryable: false,
               remediationAction:
@@ -355,15 +318,10 @@ export class EnvironmentStateStore {
     return ok(undefined);
   }
 
-  /** Replace a held entity's values in place, unless the state would outgrow what `data/add` loads. */
   update(entity: StateEntity): Result<void, AnalysisResourceConstraintError> {
     return this.updateAll([entity]);
   }
 
-  /**
-   * Replace held entities in one step, unless the state would outgrow what `data/add` loads; a refusal changes nothing.
-   * `order` puts held entities, the replacements among them, in that order in the places they hold.
-   */
   updateAll(
     entities: readonly StateEntity[],
     order: readonly StateEntity[] = [],
@@ -374,7 +332,6 @@ export class EnvironmentStateStore {
       if (held !== undefined) replaced.set(held, entity);
     }
     if (replaced.size === 0) return ok(undefined);
-    // Sized from the replacements installed, so an entity named twice counts once.
     let delta = 0;
     for (const [held, entity] of replaced)
       delta += jsonByteLength(entity) - jsonByteLength(held);
@@ -434,7 +391,6 @@ export class EnvironmentStateStore {
     this.removeAll([entity], keep);
   }
 
-  /** Remove held entities in one step; with `keep`, a later item read can still find each as deleted. */
   removeAll(entities: readonly StateEntity[], keep = false): void {
     const held = new Set(
       entities.flatMap((entity) => {
@@ -464,7 +420,6 @@ export class EnvironmentStateStore {
           count: 1,
         });
     }
-    // Each removed entity takes its separator, except the last one an emptied list had none for.
     bytes -= held.size - (kept.length === 0 ? 1 : 0);
     const typesToReorder = new Set<string>();
     for (const [collKey, { type, collection, count }] of touchedCollections) {
@@ -509,7 +464,6 @@ export class EnvironmentStateStore {
     if (keep) for (const entity of held) this.#keepDeleted(entity);
   }
 
-  /** An entity a served delete removed and kept, unless the state holds one under its key again. */
   deleted(
     type: string,
     collection: string,
@@ -540,7 +494,6 @@ export class EnvironmentStateStore {
     if (kept) this.#deleted.set(key, entity);
   }
 
-  /** Lazily cached set of entity IDs currently held in the store (invalidated on entity mutations). */
   entityIds(): ReadonlySet<string> {
     if (this.#entityIds === undefined) {
       const ids = new Set<string>();
@@ -550,7 +503,6 @@ export class EnvironmentStateStore {
     return this.#entityIds;
   }
 
-  /** Set a held document's value, unless the state would outgrow what `data/add` loads; a value that is not the Evidence's cites no record. */
   setDocument(
     tool: string,
     value: JsonValue,
@@ -571,7 +523,6 @@ export class EnvironmentStateStore {
     return ok(undefined);
   }
 
-  /** The state's bytes after a change of `delta`, or a refusal when a change that grows it would pass the intake limit. */
   #grown(delta: number): Result<number, AnalysisResourceConstraintError> {
     const bytes = this.#bytes + delta;
     if (delta <= 0 || bytes <= STATE_INTAKE_LIMIT_BYTES) return ok(bytes);
@@ -582,7 +533,6 @@ export class EnvironmentStateStore {
         "The write would take the served state past the size data/add loads",
         { max_state_bytes: STATE_INTAKE_LIMIT_BYTES, state_bytes: bytes },
         {
-          // The held state occupies the intake size; deleting makes room.
           measuredExhaustion: true,
           retryable: false,
           remediationAction:
@@ -604,19 +554,16 @@ export class EnvironmentStateStore {
     return this.#entities.get(environmentEntityKey(type, collection, id));
   }
 
-  /** One collection's entities in state order. */
   inCollection(type: string, collection: string): readonly StateEntity[] {
     return (
       this.#collections.get(environmentCollectionKey(type, collection)) ?? []
     );
   }
 
-  /** The collections holding entities of one type, in state order of their first entity. */
   collectionsOf(type: string): readonly string[] {
     return this.#typeCollections.get(type) ?? [];
   }
 
-  /** Every collection spelling in the active, baseline, Evidence, or generated history, with active entities first. */
   knownCollectionsOf(type: string): readonly string[] {
     const known = new Set<string>();
     for (const collection of this.collectionsOf(type))
@@ -639,12 +586,10 @@ export class EnvironmentStateStore {
     );
   }
 
-  /** What `data/get` writes for the current state, in UTF-8 bytes. */
   byteLength(): number {
     return this.#bytes;
   }
 
-  /** What `data/get` writes for some content, summed item by item so the whole state is never one string. */
   #contentBytes(content: StateContent): number {
     return (
       this.#frameBytes +
@@ -653,7 +598,6 @@ export class EnvironmentStateStore {
     );
   }
 
-  /** Build current-state indexes without copying baseline collections into generated history. */
   #install(content: StateContent, bytes: number): void {
     const entities = new Map<string, StateEntity>();
     const storedDeleted = new Map<string, StateEntity>();

@@ -5,21 +5,14 @@ import {
 } from "./ElfSectionTable.fixture.js";
 import { gnuBuildIdNote } from "./ElfNotes.fixture.js";
 
-/** 20-byte GNU build-id used by the synthetic debug-link images. */
 export const FIXTURE_BUILD_ID_HEX = "0123456789abcdef0123456789abcdef01234567";
 
-/** Debuglink file name used when a fixture does not supply one. */
 export const FIXTURE_DEBUG_NAME = "prog.debug";
 
-/** xz magic plus two payload bytes. The payload is not a decoded stream. */
 export const XZ_DEBUGDATA_STUB = Buffer.from([
   0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x01, 0x02,
 ]);
 
-/**
- * `.gnu_debuglink` payload: NUL-terminated name, pad to 4, CRC32 in the
- * requested endianness.
- */
 export const debuglinkSection = (
   name: string,
   crc: number,
@@ -34,7 +27,6 @@ export const debuglinkSection = (
   return bytes;
 };
 
-/** `.gnu_debugaltlink` payload: NUL-terminated name, then raw build-id bytes. */
 export const debugaltlinkSection = (name: string, buildId: Buffer): Buffer =>
   concat(Buffer.from(`${name}\0`, "latin1"), buildId);
 
@@ -43,25 +35,19 @@ export interface ElfDebugLinkFixtureOptions {
   readonly little?: boolean;
   readonly type?: number;
   readonly machine?: number;
-  /** Null omits the section. Undefined uses the synthetic default. */
   readonly debuglink?: Buffer | null;
   readonly debugaltlink?: Buffer | null;
   readonly debugdata?: Buffer | null;
-  /** Null omits the note section. Undefined uses one GNU build-id note. */
   readonly notes?: Buffer | null;
   readonly debugInfo?: Buffer | null;
-  /** When true, name the debug-info body `.zdebug_info`. */
   readonly zdebugInfo?: boolean;
   readonly symtab?: Buffer | null;
-  /** When false, e_shstrndx is 0 and section names stay unreadable. */
   readonly sectionNames?: boolean;
   readonly debuglinkFlags?: number;
   readonly debuglinkType?: number;
-  /** Declare a second `.gnu_debuglink` section with the same bytes. */
   readonly repeatDebuglink?: boolean;
 }
 
-/** Synthetic ELF32/ELF64 image with separate-debug sections and an optional note. */
 export const elfDebugLinkFixture = (
   options: ElfDebugLinkFixtureOptions = {},
 ): Buffer => {
@@ -120,17 +106,14 @@ export const elfDebugLinkFixture = (
   });
 };
 
-/** Separate debug file: optional GNU build-id, `.debug_info`, and `.symtab`. */
 export const elfDebugCandidateFixture = (
   options: {
     readonly bits?: 32 | 64;
     readonly little?: boolean;
     readonly machine?: number;
     readonly type?: number;
-    /** Null omits the build-id note. Undefined uses the fixture build-id. */
     readonly buildIdHex?: string | null;
     readonly debugInfo?: Buffer | null;
-    /** When true, name debug info `.zdebug_info` instead of `.debug_info`. */
     readonly zdebugInfo?: boolean;
     readonly symtab?: Buffer | null;
   } = {},

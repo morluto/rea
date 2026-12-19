@@ -8,11 +8,9 @@ const EXTRACTOR = {
   executable_sha256: null,
 } as const;
 
-/** Coverage shape accepted by reconstruction evidence helpers. */
 export type ReconstructionEvidenceCoverage =
   ApplicationGraphEvidence["coverage"];
 
-/** Shared exact artifact location and bounded coverage for static evidence. */
 export interface EvidenceInput {
   readonly sha256: string;
   readonly path: string;
@@ -58,7 +56,6 @@ const createGraphEvidence = (
   evidence_ids: [],
 });
 
-/** Exact artifact-byte evidence for one safely inventoried local file. */
 export const artifactObservationEvidence = (
   input: EvidenceInput,
 ): ApplicationGraphEvidence =>
@@ -68,7 +65,6 @@ export const artifactObservationEvidence = (
     confidence: "exact",
   });
 
-/** Exact AST syntax evidence with an actionable source range. */
 export const astObservationEvidence = (
   input: EvidenceInput & { readonly range: JavaScriptSourceRange },
 ): ApplicationGraphEvidence =>
@@ -87,7 +83,6 @@ export const astObservationEvidence = (
     ],
   });
 
-/** Explicit static relationship inference; never promoted to observation. */
 export const staticInferenceEvidence = (
   input: EvidenceInput & {
     readonly confidence?: "high" | "medium" | "low";
@@ -104,7 +99,6 @@ export const staticInferenceEvidence = (
     ],
   });
 
-/** Unavailable static fact with the authority of its applicable processing phase. */
 export const unavailableStaticEvidence = (
   input: EvidenceInput & {
     readonly authority: JavaScriptArtifactAnalysisScope["authority"];

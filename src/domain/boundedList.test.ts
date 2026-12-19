@@ -13,7 +13,6 @@ it("retains up to the maximum and counts every item past it", () => {
     items: [1, 2, 3],
     omitted: 2,
   });
-  // Re-bounding a list keeps the count an earlier bound recorded.
   expect(boundedList([0, 1, 2, 3], 3, 2)).toEqual({
     items: [0, 1, 2],
     omitted: 3,
@@ -33,7 +32,6 @@ it("names the retained items and counts the rest", () => {
   expect(describeBoundedList(boundedList(["a", "b", "c", "d"], 2), ", ")).toBe(
     "a, b, and 2 more",
   );
-  // Nothing retained: no leading separator.
   expect(describeBoundedList(boundedList(["a", "b"], 0), ", ")).toBe(
     "and 2 more",
   );
@@ -44,8 +42,6 @@ it("keeps the leading items whose compact JSON array fits the bytes", () => {
     Buffer.byteLength(JSON.stringify(items));
   const items = ["a", 'quote"d', "é✓", { name: "x\n" }, "tail"];
   for (let maximum = 0; maximum <= bytes(items) + 1; maximum += 1) {
-    // The retained prefix is the longest whose array serialization fits,
-    // separators and escapes included, and every other item is counted.
     let fits = 0;
     while (fits < items.length && bytes(items.slice(0, fits + 1)) <= maximum)
       fits += 1;
@@ -54,7 +50,6 @@ it("keeps the leading items whose compact JSON array fits the bytes", () => {
       omitted: items.length - fits,
     });
   }
-  // An oversized first item ends the list rather than being skipped.
   expect(byteBoundedList(["x".repeat(20), "y"], 10)).toEqual({
     items: [],
     omitted: 2,

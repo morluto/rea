@@ -294,7 +294,6 @@ it("retains binary names and exact numbers alongside partial command fields", ()
       true,
     );
   }
-  // Names that decode as UTF-8 carry no exact-byte fields.
   expect(inspectMachoSchema.safeParse(report).success).toBe(true);
   expect(report.segments.items[0]).not.toHaveProperty("name_bytes_hex");
 });
@@ -362,7 +361,6 @@ describe("Mach-O analysis views", () => {
     expect(first.value.limitations).toContain(
       "nm output may omit stripped symbols.",
     );
-    // Rows whose keys include an earlier row shape's keys stay whole.
     for (const facet of ["architectures", "segments", "encryption"] as const) {
       const page = projectAnalysisView(parent(), machoPage(facet));
       if (!page.ok) throw page.error;

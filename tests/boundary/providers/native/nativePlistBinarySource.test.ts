@@ -83,7 +83,6 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
       },
     },
   });
-  // Guidance comes from the refusal's owning formatter, not a fixed sentence.
   expect(projected.remediation.action).toBe(
     analysisRefusalRemediation({
       kind: "fixed_ceiling",
@@ -105,8 +104,6 @@ const nested = (depth: number): PlistValue =>
 it.each([
   {
     budget: "decode",
-    // Three times the source length exceeds the 64 MiB decode estimate while
-    // the source stays below the separate 64 MiB input ceiling.
     value: { data: Buffer.alloc(22 * 1024 * 1024, 0x78) },
     limits: { boundary: "plist-decode-bytes", maximum: 64 * 1024 * 1024 },
     refusal: {
@@ -193,7 +190,6 @@ it("rejects a reachable binary date with an invalid marker before projection", a
   const bytes = Buffer.from(
     buildBinary({ date: new Date("2001-01-01T00:00:00.100Z") }),
   );
-  // Date marker followed by 0.1 seconds since the 2001 plist epoch.
   const encodedDate = Buffer.from("333fb999999999999a", "hex");
   const offset = bytes.indexOf(encodedDate);
   expect(offset).toBeGreaterThanOrEqual(0);

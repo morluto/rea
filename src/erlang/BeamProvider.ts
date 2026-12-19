@@ -23,7 +23,6 @@ import { parseErlangBeamFromHandle } from "./BeamParser.js";
 
 const OPERATION = "inspect_erlang_beam";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class BeamProvider implements BeamPort {
   readonly identity = ERLANG_BEAM_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -72,7 +71,6 @@ export class BeamProvider implements BeamPort {
   }
 }
 
-/** The per-call count budgets the parser names in its limit. */
 const BEAM_COUNT_BUDGETS = [
   "max_chunks",
   "max_atoms",
@@ -110,7 +108,7 @@ const beamFailure = (
             legacyMaximumKey: limit.name,
             retryable: false,
             ...(parameter === undefined
-              ? {}
+              ? { limit: undefined }
               : {
                   limit: {
                     ...erlangBeamBudgetLimit(parameter, limit.maximum),
@@ -131,18 +129,16 @@ const beamFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedLimits,
-            {
-              cause: failure,
-              ...(failure.boundary === "file-size"
-                ? {
-                    retryable: false,
-                    limit: erlangBeamBudgetLimit(
-                      "max_file_bytes",
-                      input.max_file_bytes,
-                    ),
-                  }
-                : {}),
-            },
+            failure.boundary === "file-size"
+              ? {
+                  cause: failure,
+                  retryable: false,
+                  limit: erlangBeamBudgetLimit(
+                    "max_file_bytes",
+                    input.max_file_bytes,
+                  ),
+                }
+              : { cause: failure },
           );
         return undefined;
       },

@@ -10,24 +10,19 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/** Format identity for typed BAML parse failures. */
 export const BAML_FORMAT = "baml";
 
-/** The 4-byte length, UTF-16 "MSBAML" and three version pairs. */
 export const BAML_HEADER_BYTES = 28;
 
-/** The FormatVersion prefix every BAML stream starts with: 12, then UTF-16 "MSBAML". */
 const BAML_SIGNATURE = Buffer.concat([
   Buffer.of(12, 0, 0, 0),
   Buffer.from("MSBAML", "utf16le"),
 ]);
 
-/** Whether bytes start with the BAML FormatVersion signature. */
 export const hasBamlHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= BAML_SIGNATURE.length &&
   BAML_SIGNATURE.equals(prefix.subarray(0, BAML_SIGNATURE.length));
 
-/** Each per-call budget's schema bounds and omitted value. */
 export const BAML_READ_BUDGETS = {
   max_file_bytes: {
     minimum: BAML_HEADER_BYTES,
@@ -52,7 +47,6 @@ const bamlBudget = (parameter: BamlReadBudget): ParameterBudget => ({
       : "count",
 });
 
-/** The per-call control that stopped BAML inspection, with the bounds the next call accepts. */
 export const bamlBudgetLimit = (
   parameter: BamlReadBudget,
   effectiveValue: number,
@@ -88,7 +82,6 @@ export type InspectBamlInput = z.infer<typeof inspectBamlInputSchema>;
 const id = z.int().min(-32768).max(32767);
 const count = z.int().nonnegative();
 
-/** How an element's property got its value. */
 export const BAML_VALUE_KINDS = [
   "literal",
   "converted",
@@ -102,12 +95,9 @@ export const BAML_VALUE_KINDS = [
 ] as const;
 
 const bamlPropertySchema = z.strictObject({
-  /** `Owner.Name`, or `x:Name` for a XAML directive. */
   property: z.string(),
   value_kind: z.enum(BAML_VALUE_KINDS),
-  /** The value as XAML would spell it; null when the bytes have no text form here. */
   value: z.string().nullable(),
-  /** Type converter or binary serializer, when the record names one. */
   converter: z.string().nullable(),
 });
 
@@ -115,20 +105,14 @@ const bamlElementSchema = z.strictObject({
   index: count,
   parent: count.nullable(),
   depth: count,
-  /** Full type name: WPF's known types by name, others from the document's type table. */
   type: z.string(),
-  /** The property element that holds this element, such as `Window.Resources`. */
   property: z.string().nullable(),
-  /** `element` for content, `key` for a dictionary key, `static-resource` for a key's resource value. */
   role: z.enum(["element", "key", "static-resource"]),
   name: z.string().nullable(),
-  /** Its resource dictionary key, from the deferred key section. */
   key: z.string().nullable(),
   uid: z.string().nullable(),
-  /** The code-behind connection ID; `IComponentConnector.Connect` switches on it. */
   connection_id: z.int().nullable(),
   properties: z.array(bamlPropertySchema),
-  /** Text content and constructor arguments, in order. */
   content: z.array(z.string()),
 });
 
@@ -140,9 +124,7 @@ export const bamlDocumentSchema = z.strictObject({
     updater_version: z.string(),
     writer_version: z.string(),
   }),
-  /** The dotnet/wpf revision WPF's known type, property and string names come from. */
   known_types_source: z.string(),
-  /** `x:Class`, or the root element's type when the document declares it, as compiled BAML does. */
   class_name: z.string().nullable(),
   assemblies: z.array(z.strictObject({ id, name: z.string() })),
   types: z.array(
@@ -166,7 +148,6 @@ export const bamlDocumentSchema = z.strictObject({
   bindings: z.array(
     z.strictObject({
       element: count,
-      /** The target property, such as `TextBlock.Text`. */
       property: z.string().nullable(),
       kind: z.enum(["Binding", "TemplateBinding"]),
       path: z.string().nullable(),

@@ -294,7 +294,6 @@ it("reuses a failed constructor shape check without rescanning its pair list", (
     Buffer.from("0"),
     pairList(pairList(op.unicode("w"), op.none), op.none),
     op.binput(1),
-    // Expose the inert list through a recorded persistent ID, not a private walker field.
     op.binpersid,
     Buffer.from("0"),
     op.binget(0),
@@ -729,9 +728,31 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
-// torch.save writes dtypes without a typed storage class through
-// UntypedStorage and _rebuild_tensor_v3: byte storages, a trailing dtype
-// global, and offset and stride in the tensor's own elements.
+it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
+  const { bytes, dataStart } = legacyCheckpointFixture();
+  const key = Buffer.from("little_endian");
+  const keyOffset = bytes.indexOf(key);
+  expect(keyOffset).toBeGreaterThanOrEqual(0);
+  const flagOffset = keyOffset + key.length;
+  expect(bytes[flagOffset]).toBe(0x88); // NEWTRUE
+  bytes[flagOffset] = 0x89; // NEWFALSE
+
+  const report = await inspected(bytes);
+  expect(report).toMatchObject({
+    byte_order: "big",
+    pytorch: {
+      storages: [
+        { key: "0", file_offset: dataStart + 8, validation: "consistent" },
+        {
+          key: "1",
+          file_offset: dataStart + 8 + 24 + 8,
+          validation: "consistent",
+        },
+      ],
+    },
+  });
+});
+
 const V3_TENSORS = [
   {
     name: "weight",
@@ -908,7 +929,6 @@ it("reports tensors PyTorch rebuilds with functions REA does not read, keeping t
     bytes.writeDoubleBE(value, 1);
     return bytes;
   };
-  // torch.save's quantized and sparse COO tensor shapes (torch 2.12).
   const report = await inspected(
     pickle(
       op.proto(2),
@@ -975,7 +995,6 @@ it("reports tensors PyTorch rebuilds with functions REA does not read, keeping t
 });
 
 it("reports a non-allow-listed GLOBAL with its offset as an observation of what loading would call", async () => {
-  // A protocol 2 pickle of posix.system("id"): the classic __reduce__ shape.
   const bytes = pickle(
     op.proto(2),
     op.global("posix", "system"),
@@ -1081,6 +1100,32 @@ it.each([
   });
 });
 
+it("reports a lone pickle protocol marker as a truncated pickle header", async () => {
+  const error = await refusal(Buffer.from([0x80]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      reason: "Pickle PROTO at file offset 0 is truncated",
+      failure_kind: "truncated",
+      format: "model",
+      offset: 0,
+    },
+  });
+});
+
+it("keeps a one-byte non-pickle prefix malformed", async () => {
+  const error = await refusal(Buffer.from([0x7f]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      failure_kind: "malformed",
+      format: "model",
+    },
+  });
+});
+
 it("names the archive record of a malformed opcode inside data.pkl", async () => {
   const error = await refusal(
     pytorchZipFixture({
@@ -1131,9 +1176,8 @@ it.each([
 );
 
 it("names tensors unknown when a shared container hides their key path", async () => {
-  // The same list sits under two keys, so its tensor has no single path.
   const tensor = stateDictPickle([SAMPLE_TENSORS[0]!]);
-  const body = tensor.subarray(2, tensor.length - 1); // drop PROTO and STOP
+  const body = tensor.subarray(2, tensor.length - 1);
   const report = await inspected(
     pickle(
       op.proto(2),
@@ -1402,6 +1446,54 @@ it("marks tensor coverage partial when a rebuild call cannot be read", async () 
   });
 });
 
+it.each([
+  {
+    case: "references constant storages",
+    constants: [
+      ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/constants/0", Buffer.alloc(24)],
+      ["archive/constants/1", Buffer.alloc(8)],
+    ],
+  },
+  {
+    case: "is the empty tuple torch.jit.save writes without constant tensors",
+    constants: [
+      ["archive/constants.pkl", pickle(op.proto(2), op.emptyTuple, op.stop)],
+    ],
+  },
+] as const)(
+  "keeps data tensors available at the data opcode budget when constants.pkl $case",
+  async ({ constants }) => {
+    const members = [
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ["archive/version", Buffer.from("3\n")],
+    ] as const;
+    const control = await inspected(storedZip(members));
+    expect(control.coverage).toMatchObject({
+      storage_sizes: "complete",
+      tensor_ranges: "complete",
+    });
+    const opcodeBudget = control.pickle?.streams[0]?.opcode_count;
+    if (opcodeBudget === undefined)
+      throw new Error("Missing data pickle facts");
+    const report = await inspected(storedZip([...members, ...constants]), {
+      max_pickle_opcodes: opcodeBudget,
+    });
+    expect(report.tensors.map((row) => row.name)).toEqual(
+      control.tensors.map((row) => row.name),
+    );
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "REA skipped archive/constants.pkl. Tensor and storage coverage excludes that stream.",
+    );
+  },
+);
+
 it("classifies a model whose first positional read returns fewer bytes", async () => {
   const root = await createTestTempDirectory("rea-model-short-peek-");
   const path = join(root, "model.bin");
@@ -1424,7 +1516,6 @@ it("classifies a model whose first positional read returns fewer bytes", async (
     length: number,
     position: number,
   ) {
-    // The first read of the file returns three bytes, as a positional read may.
     return originalRead.call(
       this,
       buffer,
@@ -1521,7 +1612,6 @@ it("keeps an astral character and its surrogate pair as distinct dict keys", asy
       ],
     ),
   );
-  // Both tensors survive; their equal display names are not unambiguous.
   expect(report.tensors).toMatchObject([
     { name: "#0", parameter_count: "6" },
     { name: "#1", parameter_count: "3" },
@@ -1681,8 +1771,6 @@ it("does not report BUILD or EXT references as foreign callables", async () => {
   ).toBe(false);
 });
 
-// Python loads this list only after copyreg.add_extension registers codes
-// 240, 4464 and 0x7fffffff; otherwise it refuses code 240.
 const extensionCalls = pickle(
   op.proto(2),
   op.emptyList,

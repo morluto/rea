@@ -37,7 +37,6 @@ it("keeps a directory inspection's failed cleanup retryable by the caller's life
   ]);
   expect(retained).toHaveLength(1);
   const [owner] = retained;
-  // The owner stays retained while its cleanup keeps failing.
   await expect(owner!.close()).rejects.toMatchObject({
     reason: "unavailable",
     cleanup: expect.objectContaining({
@@ -45,7 +44,6 @@ it("keeps a directory inspection's failed cleanup retryable by the caller's life
     }),
   });
   close.mockRestore();
-  // A later close of the caller's lifetime releases exactly what remained.
   await expect(owner?.close()).resolves.toBeUndefined();
 });
 

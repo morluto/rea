@@ -19,6 +19,7 @@ const fixture = (
     jobMemoryLimit?: unknown;
     runtimeWriteTransient?: unknown;
     processSample?: unknown;
+    configPathOwnership?: unknown;
     nativeUi?: unknown;
     privateBridgeDescriptorAccess?: unknown;
   } = {},
@@ -94,7 +95,6 @@ describe("packaged Windows native compatibility", () => {
       available: true,
       authority: { inspection: { jobMemoryLimit: true } },
     });
-    // Earlier artifacts omit the control; callers must refuse a limit then.
     const earlier = loadWindowsNativeAuthority(fixture().host);
     if (!earlier.available) throw new Error(earlier.reason);
     expect(earlier.authority.inspection.jobMemoryLimit).toBeUndefined();
@@ -189,6 +189,27 @@ describe("packaged Windows native compatibility", () => {
         available: false,
         failureStage: "inspection",
         reason: expect.stringContaining("processSample"),
+      });
+    }
+  });
+  it("admits configPathOwnership when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ configPathOwnership: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { configPathOwnership: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.configPathOwnership).toBeUndefined();
+    for (const configPathOwnership of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ configPathOwnership }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("configPathOwnership"),
       });
     }
   });
@@ -477,7 +498,6 @@ describe("packaged Windows native artifact validation", () => {
 });
 
 describe("system authority cache", () => {
-  // Each case starts from an empty module-level cache.
   beforeEach(() => {
     vi.resetModules();
   });

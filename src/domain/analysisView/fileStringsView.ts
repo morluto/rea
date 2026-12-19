@@ -9,15 +9,11 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
-/** Strings the summary lists in offset order before the view pages the rest. */
 export const SUMMARY_STRING_LIMIT = 64;
 
-/** Index pages of the retained strings, in offset order. */
 export const fileStringsViewRequestSchema = z.strictObject({
   kind: z.literal("file-strings"),
   offset: z
@@ -30,7 +26,6 @@ export const fileStringsViewRequestSchema = z.strictObject({
   limit: z.int().positive().default(256),
 });
 
-/** Shared facts of the parent scan, without its string rows. */
 const fileStringsContextSchema = fileStringsSchema
   .omit({ strings: true, limitations: true })
   .extend({ string_count: z.number().int().nonnegative() });
@@ -45,11 +40,6 @@ export const fileStringsPageContextSchema = fileStringsContextSchema;
 
 export const fileStringsViewItemsSchema = fileStringsSchema.shape.strings;
 
-/**
- * Summarize the string list or page it. The summary answers which encodings
- * hold text and where it starts; the view reads any later range without
- * rerunning the scan.
- */
 export const projectFileStringsView = (
   parent: AnalysisViewParent,
   report: FileStrings,
@@ -90,14 +80,20 @@ export const projectFileStringsView = (
       },
       coverage: completeWithinViewCoverage(report.strings.length),
     });
-  return ok({
+  const envelope = {
     ...shared,
     kind: "file-strings" as const,
     view,
     file_strings: context,
-    ...selectedViewPage(view.offset, {
-      rows: report.strings.slice(view.offset, view.offset + view.limit),
-      total: report.strings.length,
-    }),
+  };
+  return ok({
+    ...envelope,
+    ...selectViewPageWithSingleRowFallback(
+      report.strings,
+      view,
+      { matches: undefined, project: (row) => row },
+      envelope,
+      "file strings",
+    ),
   });
 };

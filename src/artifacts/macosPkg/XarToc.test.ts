@@ -120,7 +120,6 @@ it("refuses TOC files past the file allowance without claiming a total", () => {
       limit: { name: "macos_pkg_toc_files", maximum: MACOS_PKG_MAX_TOC_FILES },
     },
   });
-  // The walk stops at the first excess file, so the TOC's count is unknown.
   expect(parsed.error).not.toHaveProperty("failure.limit.required");
 });
 

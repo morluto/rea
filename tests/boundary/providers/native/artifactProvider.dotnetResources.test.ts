@@ -23,6 +23,45 @@ import { artifactExtractionResultSchema } from "../../../../src/domain/artifactG
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
+it.each([
+  ["Int32", resourceInt32(42), "unknown", "partial"],
+  [
+    "serialized",
+    resourceSerialized("Contoso.Point", Buffer.from("DATA")),
+    "complete",
+    "complete-within-substeps",
+  ],
+] as const)(
+  "preserves %s byte coverage through artifact inspection",
+  async (_name, value, status, inspectionStatus) => {
+    const directory = await createTestTempDirectory(
+      "rea-dotnet-resources-gap-",
+    );
+    const path = join(directory, "Values.resources");
+    const original = dotnetResourcesFile({ a: value });
+    await writeFile(path, Buffer.concat([original, Buffer.from("HIDDEN")]));
+    const inspection = parseArtifactInspectionEvidence(
+      await runProviderAnalysis(path, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    );
+    const inventory = parseArtifactInventorySubstep(inspection);
+    expect(inventory.coverage.status).toBe(status);
+    expect(inspection.coverage.status).toBe(inspectionStatus);
+    expect(inventory.occurrences).toHaveLength(2);
+    expect(
+      inventory.occurrences.find(({ logical_path }) => logical_path === "a"),
+    ).toMatchObject({
+      hash_status: "verified",
+      declared_size: status === "complete" ? 10 : 4,
+    });
+    if (status === "unknown")
+      expect(inventory.limitations).toContain(
+        `6 byte(s) in 1 range(s), the first at offset ${String(original.length)}, lie outside every resource value encoding and were not exposed as entries.`,
+      );
+  },
+);
+
 const BAML = Buffer.concat([
   Buffer.of(0x0c, 0, 0, 0),
   Buffer.from("MSBAML", "utf16le"),
@@ -99,7 +138,6 @@ it("retains Local DateTime boundary instants in public inspection Evidence", asy
   await writeFile(
     path,
     dotnetResourcesFile({
-      // ResourceWriter on UTC-05:00 stores Local DateTime.MaxValue with these ticks.
       LocalMax: resourceDateTime(3_155_379_155_999_999_999n, 2),
       LocalBeforeEpoch: resourceDateTime((1n << 62n) - 1n, 2),
       UtcMax: resourceDateTime(3_155_378_975_999_999_999n, 1),

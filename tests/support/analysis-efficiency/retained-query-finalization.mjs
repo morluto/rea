@@ -18,7 +18,6 @@ const writeReceipt = (stream, text) =>
     try {
       stream.write(text, (cause) => {
         if (cause !== null && cause !== undefined) {
-          // A Writable emits its error after notifying the write callback.
           reject(cause);
         } else {
           stream.off("error", onError);
@@ -31,7 +30,6 @@ const writeReceipt = (stream, text) =>
     }
   });
 
-/** Preserve task costs through independent cleanup and receipt-output failures. */
 export const finalizeRetainedQueryReceipt = async ({
   report,
   client,
@@ -71,7 +69,6 @@ export const finalizeRetainedQueryReceipt = async ({
   return publishRetainedQueryReceipt({ report, output, transcript, stdout });
 };
 
-/** Share atomic publication and failure accounting with non-MCP phase probes. */
 export const publishRetainedQueryReceipt = async ({
   report,
   output,
@@ -97,7 +94,6 @@ export const publishRetainedQueryReceipt = async ({
   const stdoutWritten = await attempt(report.receipt_failures, "stdout", () =>
     writeReceipt(stdout, JSON.stringify(report) + "\n"),
   );
-  // Preserve a broken stdout diagnostic in the file that may already exist.
   if (!stdoutWritten)
     await attempt(report.receipt_failures, "report-file-retry", saveReport);
   return (

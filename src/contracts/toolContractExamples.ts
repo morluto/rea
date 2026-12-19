@@ -8,7 +8,6 @@ import {
   PROCESS_CAPTURE_RECONSTRUCTION,
 } from "./investigationExamples.js";
 
-/** Canonical examples for contracts whose required inputs have no defaults. */
 export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
@@ -96,7 +95,6 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
           evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
         },
       },
-      // The same artifact inspected twice: a family, without inventing bytes.
       {
         label: "left-repeat",
         evidence: {

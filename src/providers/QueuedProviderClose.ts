@@ -7,12 +7,10 @@ export class QueuedProviderClose {
   #requested = false;
   readonly #closeAttempt = new RetryableClose();
 
-  /** Admission stays closed even when cleanup needs another attempt. */
   get requested(): boolean {
     return this.#requested;
   }
 
-  /** Serialize work and check admission both before and after the wait. */
   run<Value>(
     operation: () => Promise<Value>,
     onClosed: () => Value,
@@ -21,7 +19,6 @@ export class QueuedProviderClose {
     return this.#queue.run(() => (this.#requested ? onClosed() : operation()));
   }
 
-  /** Reserve a turn for a caller that must wait with its own cancellation policy. */
   reserveTurn() {
     return this.#queue.reserveTurn();
   }

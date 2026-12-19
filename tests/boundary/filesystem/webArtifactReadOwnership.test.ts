@@ -278,7 +278,6 @@ it.each([
           file: fileIdentity(input.manifest_path, manifestBytes),
           admission: "manifest-validated",
         },
-        // Descriptor-finalization cancellation precedes selected-source digest/length admission.
         ...(!readFails
           ? [
               {

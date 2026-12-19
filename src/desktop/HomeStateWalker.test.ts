@@ -41,6 +41,27 @@ describe("walkHomeState", () => {
     expect(walk.truncated).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps child paths under a root that traverses a symlink before ..",
+    async () => {
+      const home = await createTestTempDirectory("desktop-walk-link-");
+      const profiles = join(home, "profiles");
+      await mkdir(join(profiles, "child"), { recursive: true });
+      await mkdir(join(profiles, "settings"));
+      await writeFile(join(profiles, "settings/prefs"), "state");
+      await symlink(join(profiles, "child"), join(home, "current"));
+      const root = `${home}/current/../settings`;
+
+      const walk = await walkHomeState([root], [], 100);
+
+      expect(walk.entries.get(`${root}/prefs`)).toMatchObject({
+        type: "file",
+        size: 5,
+      });
+      expect(walk.listed.has(root)).toBe(true);
+    },
+  );
+
   it("stops at the entry limit and reports truncation", async () => {
     const home = await createTestTempDirectory("desktop-walk-limit-");
     for (const name of ["a", "b", "c", "d"])
@@ -75,7 +96,6 @@ describe("walkHomeState", () => {
     expect(walk.uncheckedPaths).toBe(0);
   });
 
-  // Root reads every path, so the unreadable entries exist only for other users.
   it.skipIf(process.getuid?.() === 0)(
     "counts entries and roots whose state it could not read as unchecked",
     async () => {
@@ -83,7 +103,6 @@ describe("walkHomeState", () => {
       const sealed = join(home, "sealed");
       await mkdir(sealed);
       await writeFile(join(sealed, "books.db-wal"), "wal");
-      // Listable but not searchable: names read, but no entry can be stated.
       await chmod(sealed, 0o600);
       try {
         const walk = await walkHomeState(
@@ -100,7 +119,6 @@ describe("walkHomeState", () => {
     },
   );
 
-  // Linux mounts devpts, shm and mqueue under /dev, a root on its own device.
   it.skipIf(process.platform !== "linux")(
     "records a directory on another device without entering it",
     async () => {
@@ -145,4 +163,36 @@ it("reports the actual walk checkpoint cancellation with the exact caller reason
   if (!(failure instanceof ArtifactReaderFailure))
     throw new Error("expected actual checkpoint cancellation");
   expect(failure.cause).toBe(reason);
+});
+
+it("counts a selected subtree only once when the home root includes it", async () => {
+  const home = await createTestTempDirectory("desktop-overlap-");
+  const selected = join(home, "settings");
+  await mkdir(selected);
+  const file = join(selected, "prefs");
+  await writeFile(file, "state");
+  for (const roots of [
+    [home, selected],
+    [selected, home],
+    [home, selected, home],
+  ]) {
+    const walk = await walkHomeState(roots, [], 3);
+    expect(walk.truncated).toBe(false);
+    expect(walk.entries.size).toBe(3);
+    expect(walk.listed).toEqual(new Set(roots));
+    expect(walk.roots).toEqual(new Set(roots));
+  }
+});
+
+it("observes cancellation while reading a file-only root", async () => {
+  const path = join(await createTestTempDirectory("desktop-single-"), "state");
+  await writeFile(path, "value");
+  const caller = new AbortController();
+  const pending = walkHomeState([path], [], 1, caller.signal);
+  const reason = new Error("cancel file checkpoint");
+  caller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
 });

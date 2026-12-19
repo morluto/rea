@@ -66,8 +66,6 @@ const metadataOf = async (text: string) => {
   const reader = new KubernetesAuditLogArtifactReader(
     await writeLog("audit.log", text),
   );
-  // The log declares no members, so the traversal only builds the inventory
-  // and reports what it could not establish through the coverage callback.
   try {
     const { coverage } = await collectEntriesWithCoverage(reader);
     const limitations = coverage.flatMap((traversal) => traversal.limitations);
@@ -240,7 +238,6 @@ it("retains the first late terminal stage and accounts for every discarded repea
     [5, 403],
   ]);
   expect(event?.omitted_stage_lines).toBe(2);
-  // The displaced and skipped repeats must not consume retained text space.
   expect(event?.stages.at(-1)?.request_received_timestamp_raw).toBe(
     longTimestamp,
   );

@@ -3,7 +3,7 @@ import {
   functionProcedureFixture as procedure,
   functionSnapshotFixture,
 } from "./functionDossierEvidence.fixture.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
@@ -643,7 +643,6 @@ describe("function comparison ordering controls", () => {
       expect(
         comparison.dimensions.find((item) => item.dimension === dimension),
       ).toMatchObject({ status: "unchanged" });
-    // Unnamed endpoints in different artifacts have no stable identity.
     expect(
       comparison.dimensions.find((item) => item.dimension === "references"),
     ).toMatchObject({
@@ -982,6 +981,35 @@ describe("function comparison", () => {
 });
 
 describe("function comparison normalization and provenance", () => {
+  it("keeps one-line changes exact when the comparison clock advances", () => {
+    const left = FUNCTION_COMPARISON_EXAMPLE.left;
+    const right = FUNCTION_COMPARISON_EXAMPLE.right;
+    const multilineLeft = observe("0", dossier("int x;\nreturn 0;", "0x1000"));
+    const multilineRight = observe("1", dossier("int x;\nreturn 1;", "0x1000"));
+    const pseudocode = (before: Evidence, after: Evidence) =>
+      compareFixtureEvidence(before, after).dimensions.find(
+        ({ dimension }) => dimension === "pseudocode",
+      );
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 101));
+
+    try {
+      expect(pseudocode(left, right)).toMatchObject({
+        status: "changed",
+        text_delta: { added_lines: 1, removed_lines: 1, hunks: 2 },
+      });
+      expect(pseudocode(multilineLeft, multilineRight)).toMatchObject({
+        status: "unknown",
+        text_delta: null,
+        limitations: expect.arrayContaining([
+          "Bounded line diff exceeded its time or edit-distance limit.",
+        ]),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("normalizes CFG relocation but preserves changed edges and constants", () => {
     const left = observe("2", dossier("return 0x10; /* 🎨 */", "0x1000"));
     const relocated = observe("3", dossier("return 0x10; /* 🎨 */", "0x2000"));
@@ -1035,7 +1063,6 @@ describe("function comparison normalization and provenance", () => {
     expect(
       compareFunctions(left, at("0x0", "return 1;\n")).function_match,
     ).toMatchObject({ status: "matched", method: "same-entry" });
-    // The same bytes opened at another entry point do not share coordinates.
     expect(
       compareFunctions(left, at("0x100", "return 1;\n")).function_match.method,
     ).not.toBe("same-entry");
@@ -1126,8 +1153,6 @@ describe("function comparison raw-load coordinates", () => {
       basis: "vector-table",
     });
     const left = at(reset, "return 0;\n");
-    // Reset read from the vector table and an entry the caller named load the
-    // same bytes at the same base, so their addresses agree.
     expect(
       compareFunctions(
         left,
@@ -1325,7 +1350,6 @@ describe("function comparison Swift string literals", () => {
           { address: "0x9000", source_address: base, value },
         ],
       });
-    // A name read from below the procedure start has no function offset.
     const unplaced = functionDossierSchema.parse({
       ...withString("0x1000", "before"),
       referenced_names: [
@@ -1776,7 +1800,6 @@ describe("function comparison unnamed reference endpoints", () => {
     expect(reference("0x1010", "0x1010")).toMatchObject({
       status: "unchanged",
     });
-    // Across artifacts the same address does not identify the same target.
     expect(reference("0x1010", "0x1010", ["a", "b"])).toMatchObject({
       status: "unknown",
     });

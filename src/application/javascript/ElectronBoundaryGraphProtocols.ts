@@ -18,7 +18,6 @@ const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*$/u;
 const REGISTRATION_LIMITATION =
   "A registration call is present in source; successful registration, control-flow reachability and operating-system or session routing are not established.";
 
-/** Project custom URL scheme registrations as schemes the application claims. */
 export const addElectronProtocolBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -41,7 +40,6 @@ const addProtocolRegistration = (
     literal && typeof raw === "string" && URL_SCHEME.test(raw)
       ? raw.toLowerCase()
       : null;
-  // A non-string or malformed literal is observed exactly but names no scheme.
   const invalid = literal && scheme === null;
   const facts = {
     scheme,
@@ -69,9 +67,6 @@ const addProtocolRegistration = (
             REGISTRATION_LIMITATION,
             "The scheme expression is dynamic; its runtime value remains unknown.",
           ];
-  // Scheme names are case-insensitive; retain their spelling separately from
-  // canonical identity. One node per scheme across the artifact, so one both
-  // privileged and handled is one entry point with several registrations.
   const node = context.accumulator.addNode({
     kind: "url-scheme",
     identity:
@@ -81,8 +76,6 @@ const addProtocolRegistration = (
             value.loader_authority === "candidate"
               ? "electron-candidate-url-scheme"
               : "electron-dynamic-url-scheme",
-            // Identical bytes at two paths are separate occurrences whose
-            // expressions can resolve differently.
             `${file.path}:${value.api}:${javascriptSourceRangeKey(value.location)}`,
           )
         : electronObservationIdentity(
@@ -114,7 +107,6 @@ const addProtocolRegistration = (
     file,
     range: value.location,
     coverage,
-    // Granting privileges exposes the scheme; the other roles claim its links.
     relation: value.role === "privileged-scheme" ? "exposes" : "handles",
     operation: "map-protocol-registration",
     loaderAuthority: value.loader_authority,

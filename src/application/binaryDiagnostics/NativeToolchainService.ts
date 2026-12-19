@@ -22,7 +22,6 @@ import { artifactRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "identify_native_toolchain";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class NativeToolchainService extends BinaryDiagnosticService<NativeToolchainPort> {
   inspect(
     rawInput: unknown,

@@ -14,7 +14,6 @@ const diagnosticsHost = {
   getNewLine: () => ts.sys.newLine,
 };
 
-// Stryker's range selectors read source paths relative to the repository.
 process.chdir(root);
 
 const fileKey = (path) =>
@@ -41,8 +40,6 @@ for (const configName of configNames) {
     if (project.errors.length > 0)
       throw new Error(ts.formatDiagnostics(project.errors, diagnosticsHost));
 
-    // TypeScript silently drops unmatched include entries. Require literal paths
-    // in this project to exist while allowing globs and directory includes.
     for (const entry of project.raw.include ?? []) {
       const path = resolve(dirname(projectPath), entry);
       if (
@@ -58,8 +55,6 @@ for (const configName of configNames) {
     );
   }
 
-  // A transitive import can be in the program without a Stryker file watcher.
-  // Check the compiler's root file list. Both configs emit concrete line ranges.
   const targets = new Set(
     config.mutate.map((target) => {
       const match = /^(.+):\d+-\d+$/u.exec(target);

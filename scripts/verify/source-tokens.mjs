@@ -1,18 +1,9 @@
-// Splits TypeScript source into code tokens and comments without loading a
-// compiler (CI runs the architecture guards before installing dependencies).
-// Strings, template text, regular expressions and comments are separate
-// tokens, and template substitutions are tracked through nested `${…}` with a
-// brace stack, so guards count only executable code and read markers only
-// from comments.
-
 const identifier = /[\p{ID_Start}$_#][\p{ID_Continue}$‌‍]*/uy;
 const number =
   /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?/uy;
 const punctuator =
   /\?\?=|\?\?|\?\.(?!\d)|\.\.\.|=>|[!=]==?|[<>]=?|&&=?|\|\|=?|\*\*=?|[-+*%&|^/]=|\+\+|--|[{}()[\];,.<>+\-*/%&|^!~?:=@]/uy;
 
-// After these keywords an expression starts, so `/` opens a regular expression.
-// A property name such as `row.return` is not a keyword.
 const expressionKeywords = new Set([
   "await",
   "case",
@@ -31,14 +22,8 @@ const expressionKeywords = new Set([
   "yield",
 ]);
 
-// A parenthesised head after these keywords ends where a statement starts.
 const controlKeywords = new Set(["if", "while", "for", "with"]);
 
-// After a closing bracket, `++`, `--`, a TypeScript non-null assertion `!`,
-// an operand or a complete template an expression has ended, so `/` divides.
-// An expression starts after any other punctuator, an expression keyword, the
-// `)` that closes a control head such as `if (…)`, and template text that
-// opens a `${` substitution.
 const regexAllowedAfter = (token) =>
   token === undefined ||
   token.opensSubstitution === true ||
@@ -49,23 +34,68 @@ const regexAllowedAfter = (token) =>
     token.nonNullAssertion !== true &&
     !/^(?:[)\]}]|\+\+|--)$/u.test(token.text));
 
-// A `{` opens a statement block at the start of a statement, after the `)`
-// of a control or function head, an arrow, another brace or `;`, a block
-// keyword, or a declaration name or return type (`class A {`,
-// `function f(): T {`). Anywhere else it opens an object literal or type,
-// whose `}` ends an operand, so a `/` after it divides.
-const opensBlock = (previous) =>
+const beforeTypeArguments = (tokens, end) => {
+  let index = end;
+  if (tokens[index]?.kind === "punct" && tokens[index].text === ">") {
+    let depth = 0;
+    for (; index >= 0; index -= 1) {
+      const token = tokens[index];
+      if (token.kind !== "punct") continue;
+      if (token.text === ">") depth += 1;
+      else if (token.text === "<") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    if (depth !== 0) return undefined;
+    index -= 1;
+  }
+  return index;
+};
+
+const typeReferenceStart = (tokens, end) => {
+  let index = beforeTypeArguments(tokens, end);
+  if (index === undefined || tokens[index]?.kind !== "id") return undefined;
+  while (
+    tokens[index - 1]?.kind === "punct" &&
+    tokens[index - 1].text === "." &&
+    tokens[index - 2]?.kind === "id"
+  )
+    index -= 2;
+  return index;
+};
+
+const closesDeclarationHeritage = (tokens, end) => {
+  let index = typeReferenceStart(tokens, end);
+  for (;;) {
+    if (index === undefined) return false;
+    const previous = tokens[index - 1];
+    if (
+      previous?.kind === "id" &&
+      (previous.text === "class" || previous.text === "interface")
+    )
+      return true;
+    if (!(
+      (previous?.kind === "id" &&
+        (previous.text === "extends" || previous.text === "implements")) ||
+      (previous?.kind === "punct" && previous.text === ",")
+    ))
+      return false;
+    index = typeReferenceStart(tokens, index - 2);
+  }
+};
+
+const opensBlock = (previous, tokens) =>
   previous === undefined ||
   (previous.kind === "punct" && /^(?:[);{}]|=>)$/u.test(previous.text)) ||
+  (previous.kind === "punct" &&
+    previous.text === ">" &&
+    closesDeclarationHeritage(tokens, tokens.length - 1)) ||
   (previous.kind === "id" &&
     (previous.keyword !== true ||
       previous.text === "do" ||
       previous.text === "else"));
 
-/**
- * End of a template's text from `at` (after a backtick or a substitution's
- * `}`), and whether that text opens a `${` substitution.
- */
 const templateEnd = (source, at, braces) => {
   while (at < source.length) {
     if (source[at] === "\\") at += 2;
@@ -78,7 +108,6 @@ const templateEnd = (source, at, braces) => {
   return { end: at, opens: false };
 };
 
-/** End of a quoted string opened at `at`. */
 const quotedEnd = (source, at) => {
   const quote = source[at];
   at += 1;
@@ -87,7 +116,16 @@ const quotedEnd = (source, at) => {
   return at + 1;
 };
 
-/** End of a regular expression literal (with flags) opened at `at`. */
+export const quotedSourceText = (source, token) => {
+  const quote = source[token.start];
+  if (token.kind !== "string" || (quote !== '"' && quote !== "'"))
+    return undefined;
+  const end = quotedEnd(source, token.start);
+  return source[end - 1] === quote
+    ? source.slice(token.start + 1, end - 1)
+    : undefined;
+};
+
 const regexEnd = (source, at) => {
   at += 1;
   let inClass = false;
@@ -103,7 +141,6 @@ const regexEnd = (source, at) => {
   return identifier.test(source) ? identifier.lastIndex : at + 1;
 };
 
-/** End of a comment opened at `at`, or undefined when none starts there. */
 const commentEnd = (source, at) => {
   if (source[at] !== "/") return undefined;
   if (source[at + 1] === "/") {
@@ -115,9 +152,51 @@ const commentEnd = (source, at) => {
   return end === -1 ? source.length : end + 2;
 };
 
-/** Whether a name after this token is a property name, not a keyword. */
-const isMemberAccess = (token) =>
+export const callReceiverEnd = (tokens, open) => {
+  const end = beforeTypeArguments(tokens, open - 1);
+  if (end === undefined) return undefined;
+  const previous = tokens[end];
+  if (previous?.kind === "punct" && previous.text === "?.") return end - 1;
+  return regexAllowedAfter(previous) ? undefined : end;
+};
+
+export const opensCallArguments = (tokens, open) =>
+  callReceiverEnd(tokens, open) !== undefined;
+
+export const isMemberAccess = (token) =>
   token?.kind === "punct" && (token.text === "." || token.text === "?.");
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} start
+ */
+export const afterTypeArguments = (tokens, start) => {
+  let at = start;
+  if (tokens[at]?.kind === "punct" && tokens[at].text === "<") {
+    let depth = 1;
+    at += 1;
+    while (at < tokens.length && depth > 0) {
+      const token = tokens[at];
+      if (token.kind === "punct") {
+        if (token.text === "<") depth += 1;
+        if (token.text === ">") depth -= 1;
+      }
+      at += 1;
+    }
+  }
+  return at;
+};
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} start
+ */
+export const callOpenAfterTypeArguments = (tokens, start) => {
+  const at = afterTypeArguments(tokens, start);
+  return tokens[at]?.kind === "punct" && tokens[at].text === "("
+    ? at
+    : undefined;
+};
 
 const whitespace = /\s+/uy;
 const isWhitespace = (char) =>
@@ -129,7 +208,6 @@ const wordPatterns = [
   ["punct", punctuator],
 ];
 
-/** An identifier, number or punctuator token at `at`. */
 const wordToken = (source, at) => {
   for (const [tokenKind, pattern] of wordPatterns) {
     pattern.lastIndex = at;
@@ -143,19 +221,21 @@ const wordToken = (source, at) => {
   return undefined;
 };
 
-/**
- * Mark what a word token means for the tokens after it, from the tokens
- * before it, and track the open parentheses and braces it opens or closes.
- */
+const controlHead = (tokens) => {
+  const previous = tokens.at(-1);
+  if (previous?.kind !== "id") return false;
+  if (controlKeywords.has(previous.text)) return !isMemberAccess(tokens.at(-2));
+  return (
+    previous.text === "await" &&
+    tokens.at(-2)?.kind === "id" &&
+    tokens.at(-2)?.text === "for" &&
+    !isMemberAccess(tokens.at(-3))
+  );
+};
+
 const markToken = (token, tokens, parens, braces) => {
   const previous = tokens.at(-1);
-  if (token.text === "(")
-    // `x.if(…)` and `x?.for(…)` are member calls, not control heads.
-    parens.push(
-      previous?.kind === "id" &&
-        controlKeywords.has(previous.text) &&
-        !isMemberAccess(tokens.at(-2)),
-    );
+  if (token.text === "(") parens.push(controlHead(tokens));
   else if (token.text === ")" && parens.pop() === true)
     token.controlHead = true;
   else if (
@@ -164,25 +244,17 @@ const markToken = (token, tokens, parens, braces) => {
     !isMemberAccess(previous)
   )
     token.keyword = true;
-  // A `!` after a completed operand is a non-null assertion (`value!`),
-  // which leaves the operand complete; elsewhere it negates.
   else if (token.text === "!" && !regexAllowedAfter(previous))
     token.nonNullAssertion = true;
   if (token.text === "{")
-    braces.push(opensBlock(previous) ? "block" : "object");
-  // After a statement block a new statement starts.
+    braces.push(opensBlock(previous, tokens) ? "block" : "object");
   else if (token.text === "}" && braces.pop() === "block")
     token.closesBlock = true;
 };
 
-/**
- * Scans source into code tokens and comments. The scanner reads only the last
- * two tokens, so a caller that needs only comments keeps no more than those.
- */
 const scan = (source, keepTokens) => {
   /** @type {import("./source-tokens.d.mts").SourceToken[]} */
   const tokens = [];
-  // One entry per open `(`: whether it opens a control head.
   const parens = [];
   /** @type {{ text: string, end: number }[]} */
   const comments = [];
@@ -206,7 +278,6 @@ const scan = (source, keepTokens) => {
       if (char === "}") braces.pop();
       const text = templateEnd(source, at + 1, braces);
       at = text.end;
-      // Template text after a substitution's `}` closes that substitution.
       tokens.push({
         kind: char === "}" ? "substitution-end" : "string",
         text: "",
@@ -231,10 +302,6 @@ const scan = (source, keepTokens) => {
   return { tokens, comments };
 };
 
-/**
- * Splits TypeScript source into code tokens and comments. Template literals
- * are tracked through nested `${…}` substitutions with a brace stack.
- */
 export const tokenize = (source) => scan(source, true);
 
 /**
@@ -253,7 +320,6 @@ export const blankComments = (
   let last = 0;
   for (const { text, end } of comments) {
     parts.push(source.slice(last, end - text.length));
-    // One space per UTF-16 unit, so offsets after the comment stay the same.
     parts.push(text.replace(/[^\n]+/gu, (run) => " ".repeat(run.length)));
     last = end;
   }

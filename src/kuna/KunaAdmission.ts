@@ -10,22 +10,14 @@ import {
 import { KUNA_COMMAND_REMEDIATION } from "./KunaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Why Kuna is not admitted: its settings, or a command REA cannot run. */
 export interface KunaAdmissionRefusal {
   readonly code: KunaConfigurationFailure["code"] | "executable_missing";
   readonly reason: string;
   readonly remediation: string;
-  /** The setting whose value was refused, when one was. */
   readonly setting: string | null;
   readonly diagnostics: Readonly<Record<string, JsonValue>>;
 }
 
-/**
- * Kuna's readiness: valid settings and a configured command that is an
- * executable regular file. Runtime availability and `rea doctor` both project
- * this one decision. It launches nothing and touches no cache; doctor's
- * version probe and cache inspection are health checks reported beside it.
- */
 export const admitKunaCommand = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,

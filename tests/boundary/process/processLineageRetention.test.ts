@@ -123,8 +123,6 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
             ),
         };
         const omitted = await cleanupOwnedProcessGroup(ownership, omittedHost);
-        // The incomplete table cannot authorize signaling. It also cannot erase
-        // a retained native candidate and certify cleanup while it is alive.
         expect(omitted).toMatchObject({ cleaned: false });
         expect(lineage.status).toBe("unavailable");
         expect(retainedPids).toContain(descendantPid);
@@ -135,8 +133,6 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           lifecycle: { state: "observed", lifecycle: "non-zombie" },
         });
 
-        // Restore the complete native table and retry the same retained owner.
-        // The run token, native generation and current group authorize cleanup.
         await expect(
           cleanupOwnedProcessGroup(ownership, native),
         ).resolves.toMatchObject({ cleaned: true, signaled: true });

@@ -13,8 +13,6 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { withKunaProjectDeadline } from "./kunaProjectRequest.js";
 
-// Reproduce concurrent eviction's shared directory snapshot while retaining
-// real exports, publication, hashing and file removal underneath it.
 const listing = vi.hoisted(() => ({
   directory: "",
   names: [] as string[],
@@ -227,6 +225,9 @@ it("keeps a shared progress callback registered for the remaining waiter", async
   const { kuna, cache, request } = await fixture();
   const input = await request("program");
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const statuses: KunaExportStatus[] = [];
   const onStatus = (status: KunaExportStatus) => {
     statuses.push(status);
@@ -270,6 +271,9 @@ it("lets a joining request cancel from the status replayed to it", async () => {
   await decompiling.promise;
 
   const leaving = new AbortController();
+  leaving.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const replayed: KunaExportStatus[] = [];
   const second = await cache.build(
     withKunaProjectDeadline({
@@ -286,7 +290,6 @@ it("lets a joining request cancel from the status replayed to it", async () => {
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
   });
-  // The second request left without waiting for, or stopping, the first.
   expect(firstSettled).toBe(false);
   expect((await first).ok).toBe(true);
   expect(await cache.close()).toEqual({ ok: true, value: null });

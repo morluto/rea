@@ -2,10 +2,8 @@ const OPTIONAL_HEADER_OFFSET = 0x98;
 const PE32_OPTIONAL_BYTES = 224;
 const PE32_PLUS_OPTIONAL_BYTES = 240;
 const SECTION_HEADER_BYTES = 40;
-/** IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ. */
 const CODE_CHARACTERISTICS = 0x60000020;
 
-/** One COFF section the overlay fixture writes into the section table. */
 export interface PeOverlayFixtureSection {
   readonly name?: string;
   readonly virtualSize?: number;
@@ -15,13 +13,11 @@ export interface PeOverlayFixtureSection {
   readonly characteristics?: number;
 }
 
-/** IMAGE_DIRECTORY_ENTRY_SECURITY as a file offset and byte length. */
 export interface PeOverlayFixtureSecurity {
   readonly offset: number;
   readonly size: number;
 }
 
-/** Synthetic PE32/PE32+ image whose on-disk tail is the caller's overlay. */
 export interface PeOverlayFixtureOptions {
   readonly plus?: boolean;
   readonly sectionAlignment?: number;
@@ -30,7 +26,6 @@ export interface PeOverlayFixtureOptions {
   readonly sections?: readonly PeOverlayFixtureSection[];
   readonly security?: PeOverlayFixtureSecurity | null;
   readonly trailing?: Buffer;
-  /** Exact file length. A section raw range may extend past it. */
   readonly fileSize?: number;
 }
 
@@ -43,10 +38,6 @@ const defaultSection = (): PeOverlayFixtureSection => ({
   characteristics: CODE_CHARACTERISTICS,
 });
 
-/**
- * Minimal PE image. The default file ends at the one `.text` raw range, so
- * it has no overlay. `trailing` is appended after the declared raw end.
- */
 export const peOverlayImage = (
   options: PeOverlayFixtureOptions = {},
 ): Buffer => {
@@ -109,14 +100,12 @@ export const peOverlayImage = (
   return bytes;
 };
 
-/** ZIP local-file header. Four signature bytes are enough to name the format. */
 export const ZIP_LOCAL_HEADER = Buffer.from([
   0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00,
 ]);
 
-/** 7z signature plus a short header. No recognizer names this format. */
 export const SEVEN_ZIP_HEADER = Buffer.from([
   0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00,

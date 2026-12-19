@@ -466,6 +466,54 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("counts a single configuration or keybinding object as one entry", async () => {
+  const configuration = {
+    title: "Demo",
+    order: 1,
+    properties: { "demo.a": { type: "string" }, "demo.b": { type: "string" } },
+  };
+  const keybinding = {
+    command: "demo.run",
+    key: "ctrl+d",
+    when: "editorFocus",
+  };
+  const single = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration,
+          keybindings: keybinding,
+          menus: {
+            "editor/title": [{ command: "demo.run" }],
+            commandPalette: [],
+          },
+        },
+      }),
+    }),
+  );
+  expect(single.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+    { name: "keybindings", count: 1 },
+    { name: "menus", count: 2 },
+  ]);
+  const listed = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: [configuration, configuration],
+          keybindings: [keybinding],
+        },
+      }),
+    }),
+  );
+  expect(listed.contributes.keys).toEqual([
+    { name: "configuration", count: 2 },
+    { name: "keybindings", count: 1 },
+  ]);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
@@ -482,8 +530,6 @@ it(
   "stops decoding members once the package-wide decode budget is spent",
   { tags: ["long-running"] },
   async () => {
-    // Seventeen highly compressible 16 MiB members expand past the 256 MiB
-    // package floor while each stays within its own member budget.
     const member = new Uint8Array(MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES);
     const extraBinaryMembers = Object.fromEntries(
       Array.from({ length: 17 }, (_, index) => [
@@ -517,10 +563,6 @@ it(
 );
 
 it("charges members that inflate past an understated size to the package budget", async () => {
-  // Each member declares one byte but its decoder keeps producing output, so
-  // every read fails after decoding its full 16 KiB allowance. Three such
-  // failures spend the 48 KiB package budget; later members must not get a
-  // fresh allowance.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -583,9 +625,6 @@ it("charges members that inflate past an understated size to the package budget"
 });
 
 it("skips zero-declared members once the package budget is spent", async () => {
-  // Each member declares zero bytes and inflates to its full 16 KiB
-  // allowance. After three members spend the 48 KiB package budget, later
-  // members must not start their decoders at all.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -814,8 +853,6 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
   const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
   await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
-  // Bytes without a ZIP signature are another format: the refusal carries
-  // only the unrecognized-format fact, no partial inventory.
   await expect(parsed).rejects.toSatisfy(
     (error: ParseFailureError) =>
       Object.keys(error).sort().join(",") === "_tag,failure,name",
@@ -918,7 +955,6 @@ const packageJsonWithMain = (main: string): string =>
     main,
   });
 
-/** A package.json whose unused `padding` array alone fills the value allowance. */
 const manyValuesPackageJson = (main: string): string =>
   `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)}0]}`;
 
@@ -1833,6 +1869,37 @@ it("matches entry points by exact member case, reporting a case-only match", asy
       "extension/out/web.js",
     ),
   );
+});
+
+it("reports a case-only match for a directory's declared main before its index", async () => {
+  const files = {
+    "extension/out/package.json": JSON.stringify({ main: "./Start" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/Index.js": "exports.activate = () => {};",
+  };
+  const entry = packageJsonWithMain("./out/");
+  const missing = await parseFixtureReport(
+    await vsixWithMainFiles(entry, files),
+  );
+  expect(missing.entry_points.main).toEqual(missingOutEntryPoint());
+  expect(
+    missing.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([
+    VSIX_LIMITATIONS.entryPointCaseOnlyMatch(
+      "extension/out/Start",
+      "extension/out/start.js",
+    ),
+  ]);
+  const fallback = await parseFixtureReport(
+    await vsixWithMainFiles(entry, {
+      ...files,
+      "extension/out/index.js": "exports.activate = () => {};",
+    }),
+  );
+  expectResolvedMain(fallback, "extension/out/index.js");
+  expect(
+    fallback.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([]);
 });
 
 it("does not blame case when a malformed directory package.json stops main", async () => {

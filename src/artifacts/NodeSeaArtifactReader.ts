@@ -38,7 +38,6 @@ const ASSET_FALLBACK_PREFIX = "__node_sea__/assets/";
 
 type NodeSeaRole = "main-script" | "snapshot" | "code-cache" | "asset";
 
-/** Read a Node.js SEA blob out of a Mach-O, ELF, or PE carrier without running it. */
 export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetadata> {
   override readonly format = "node-sea" as const;
   #admission: NodeSeaAdmission | undefined;
@@ -61,13 +60,11 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     }));
   }
 
-  /** Also drop the admitted decode, which only a completed preparation releases. */
   override async close(): Promise<void> {
     await super.close();
     this.#admission = undefined;
   }
 
-  /** Reuse only the decode admitted under this accepted policy. */
   async #readBlob(
     source: StableRegularFileDescriptor,
     signal?: AbortSignal,

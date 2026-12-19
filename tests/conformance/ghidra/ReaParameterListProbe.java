@@ -20,15 +20,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Real x86-64 decoding, function signatures and decompilation. Two functions
- * keep Ghidra's default signature, one without and one with used argument
- * registers; four get user-defined int f(void), int f(...), int f(int x) and
- * int f(int x, ...) signatures, as an analyst would author them. The production
- * bridge must report each HighFunction's parameter-list basis and varargs flag,
- * with the value-flow parameters matching the API boundary, and keep the named
- * parameter's storage before an ellipsis. The bytes are never executed.
- */
 public class ReaParameterListProbe extends GhidraScript {
     @Override
     public void run() throws Exception {
@@ -42,12 +33,12 @@ public class ReaParameterListProbe extends GhidraScript {
         require(currentProgram.getLanguageID().getIdAsString().equals("x86:LE:64:default"),
             "x86-64 fixture language");
         Address base = currentProgram.getMemory().getMinAddress();
-        Function defaultEmpty = function(base);           // mov eax, 1; ret
-        Function userVoid = function(base.add(0x08));      // mov eax, 1; ret
-        Function userVarargs = function(base.add(0x10));   // mov eax, 1; ret
-        Function userOne = function(base.add(0x18));       // mov eax, 1; ret
-        Function defaultUsed = function(base.add(0x20));   // lea eax, [rdi + rcx]; ret
-        Function userOneVarargs = function(base.add(0x28)); // mov eax, 1; ret
+        Function defaultEmpty = function(base);
+        Function userVoid = function(base.add(0x08));
+        Function userVarargs = function(base.add(0x10));
+        Function userOne = function(base.add(0x18));
+        Function defaultUsed = function(base.add(0x20));
+        Function userOneVarargs = function(base.add(0x28));
         author(userVoid, false);
         author(userVarargs, true);
         author(userOne, false, new ParameterImpl("x", IntegerDataType.dataType, currentProgram));
@@ -68,14 +59,11 @@ public class ReaParameterListProbe extends GhidraScript {
         Method boundary = method(bridge, "nativeApiBoundary", Function.class, DecompileResults.class, List.class);
         Method flow = method(bridge, "nativeValueFlow", DecompileResults.class);
         try {
-            // -1 requires at least one recovered parameter; its basis is the fact under test.
             check(bridge, decompile, boundary, flow, defaultEmpty, "recovered", false, 0);
             check(bridge, decompile, boundary, flow, userVoid, "signature", false, 0);
             check(bridge, decompile, boundary, flow, userVarargs, "signature", true, 0);
             JsonObject one = check(bridge, decompile, boundary, flow, userOne, "signature", false, 1);
             check(bridge, decompile, boundary, flow, defaultUsed, "recovered", false, -1);
-            // A named parameter before the ellipsis keeps its type-locked
-            // storage; only the variable arguments have none.
             JsonObject oneVarargs = check(bridge, decompile, boundary, flow, userOneVarargs, "signature", true, 1);
             require(parameterStorage(oneVarargs).equals(parameterStorage(one)),
                 "Fixed parameter storage before the ellipsis: " + parameterStorage(oneVarargs));

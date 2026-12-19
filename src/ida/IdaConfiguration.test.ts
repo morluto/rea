@@ -17,7 +17,6 @@ const resourceScope: RetainedResourceScope = {
   retain: () => undefined,
   run: (operation) => operation(),
 };
-/** An attached registration names its upstream protocol. */
 const ATTACHED_REGISTRATION = JSON.stringify({
   command: "python",
   protocol: "native",

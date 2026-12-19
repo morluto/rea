@@ -7,10 +7,8 @@ import {
   pythonPycHeader,
 } from "../../python/PythonPyc.fixture.js";
 
-// PyInstaller CArchiveWriter's on-disk cookie signature, independent of REA's reader.
 export const CARCHIVE_COOKIE_MAGIC = Buffer.from("4d45490c0b0a0b0e", "hex");
 
-/** Final CPython 3.9 bytecode magic, little-endian with the CR LF trailer. */
 export const PYTHON_39_MAGIC = Buffer.from("610d0d0a", "hex");
 
 const ELF_PREFIX = (() => {
@@ -26,7 +24,6 @@ const ELF_PREFIX = (() => {
   return bytes;
 })();
 
-/** One CArchive member supplied as uncompressed bytes. */
 export interface CArchiveFixtureMember {
   readonly name: string;
   readonly typeCode: string;
@@ -34,9 +31,9 @@ export interface CArchiveFixtureMember {
   readonly compress: boolean;
   readonly compressedSuffix?: Buffer;
   readonly declaredUncompressedSize?: number;
+  readonly gapBefore?: number;
 }
 
-/** Build a tiny native carrier with an appended CArchive and optional trailer. */
 export const cArchiveExecutable = (input: {
   readonly carrier?: "elf" | "pe";
   readonly peHeaderOffset?: number;
@@ -51,6 +48,10 @@ export const cArchiveExecutable = (input: {
   const entries: Buffer[] = [];
   let dataLength = 0;
   for (const member of input.members) {
+    if ((member.gapBefore ?? 0) > 0) {
+      payloads.push(Buffer.alloc(member.gapBefore ?? 0, 0x41));
+      dataLength += member.gapBefore ?? 0;
+    }
     const stored = member.compress
       ? Buffer.concat([
           deflateSync(member.payload),
@@ -90,7 +91,6 @@ export const cArchiveExecutable = (input: {
   ]);
 };
 
-/** Inert code fixtures model the legacy full-pyc and modern marshal-only writers. */
 export const cArchiveBytecodeExecutable = () => {
   const timestampPyc = pythonPycFixture("py38", {
     magic: 3439,
@@ -167,7 +167,6 @@ export const cArchiveBytecodeExecutable = () => {
   };
 };
 
-/** Cookie whose package range starts before the file. */
 export const cookieRangeOutsideFile = (): Buffer => {
   const cookie = Buffer.alloc(88);
   CARCHIVE_COOKIE_MAGIC.copy(cookie, 0);
@@ -178,7 +177,6 @@ export const cookieRangeOutsideFile = (): Buffer => {
   return Buffer.concat([ELF_PREFIX, cookie]);
 };
 
-/** PYZ image. Module bodies are zlib-compressed. Namespace entries have no body. */
 export const pyzArchive = (input: {
   readonly magic: Buffer;
   readonly modules: readonly PyzFixtureModule[];
@@ -212,7 +210,6 @@ export const pyzArchive = (input: {
   return Buffer.concat([header, ...blobs, toc]);
 };
 
-/** A PYZ archive stored directly in the CArchive without outer compression. */
 export const storedPyzMember = (
   input: Parameters<typeof pyzArchive>[0],
 ): CArchiveFixtureMember => ({
@@ -222,7 +219,6 @@ export const storedPyzMember = (
   compress: false,
 });
 
-/** Type 3 normally stores no body; older producers can write a namespace payload. */
 export interface PyzFixtureModule {
   readonly internedName?: boolean;
   readonly legacyNamespacePayload?: boolean;

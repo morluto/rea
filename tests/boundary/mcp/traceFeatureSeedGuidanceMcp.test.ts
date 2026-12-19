@@ -43,9 +43,6 @@ const advertisedSeed = async (
   return properties?.seed;
 };
 
-// The compact profile reduces this schema to shallow properties, which drops
-// the seed union and its kind enums. The field description must still name
-// every accepted kind so an agent can form a valid seed without the source.
 it.each([
   ["compact", false],
   ["compact", true],

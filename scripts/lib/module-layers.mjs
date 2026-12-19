@@ -1,13 +1,3 @@
-/**
- * Declared layer of every top-level `src/` unit: each directory, and each
- * root-level source file. Dependencies may point to the same or a lower
- * layer. An undeclared unit fails the check, so a new directory must choose
- * its layer when it is added.
- *
- * The order starts with dependency-free kernel helpers that every layer may
- * use, then the domain, contracts, process/filesystem foundation, and ports.
- * Providers implement the ports and application workflows consume them.
- */
 export const LAYER_ORDER = Object.freeze([
   "kernel",
   "domain",
@@ -42,11 +32,7 @@ export const UNIT_LAYERS = Object.freeze(
       "logger.ts",
     ]),
     ...units("ports", ["ports"]),
-    // The shared provider core (src/providers): deferred client owners and
-    // failure attribution that every provider folder may import. It may not
-    // import a provider folder.
     ...units("providerCore", ["providers"]),
-    // Every unit here is a provider folder; see layerGraphFacts.
     ...units("providers", [
       "adb",
       "android",
@@ -117,15 +103,9 @@ export const UNIT_LAYERS = Object.freeze(
   ]),
 );
 
-/**
- * Single file-to-file imports that may point up the layer order. Each one is
- * a deliberate decision, not a baseline debt: it is not counted, and any other
- * import between the same units still is. Keep the list short and say why.
- */
 export const LAYER_EXCEPTIONS = Object.freeze([]);
 
 const sourcePath = (path) => path.replace(/\.js$/u, ".ts");
-/** Whether one resolved import is a declared layer exception. */
 export const isLayerException = (file, target) =>
   LAYER_EXCEPTIONS.some(
     (exception) =>
@@ -136,17 +116,14 @@ export const isLayerException = (file, target) =>
 const PRODUCTION_SOURCE = /^src\/.+\.(?:ts|js)$/u;
 const NON_PRODUCTION = /\.(?:test|spec|fixture)\.(?:ts|js)$|\.d\.ts$/u;
 
-/** The top-level unit of a production `src/` file, or undefined. */
 export const sourceUnit = (path) => {
   if (!PRODUCTION_SOURCE.test(path) || NON_PRODUCTION.test(path))
     return undefined;
-  // A root-level source file is its own unit; built .js specifiers name .ts files.
   return path.split("/")[1].replace(/\.js$/u, ".ts");
 };
 
 const rank = (unit) => LAYER_ORDER.indexOf(UNIT_LAYERS[unit]);
 
-/** Unit pairs that import each other, the shortest import cycles. */
 const mutualPairs = (edges) =>
   [...edges.keys()]
     .map((key) => key.split(" -> "))
@@ -154,11 +131,6 @@ const mutualPairs = (edges) =>
     .map(([from, to]) => `${from} <-> ${to}`)
     .sort();
 
-/**
- * Collect unit-level facts for declared layers, imports and provider boundaries.
- * Each upward, cross-provider and past-entry import counts once per unit pair.
- * Longer cycles need no separate report because they contain an upward edge.
- */
 export const layerGraphFacts = (imports, files = []) => {
   const edges = new Map();
   const cross = new Map();
@@ -182,7 +154,6 @@ export const layerGraphFacts = (imports, files = []) => {
     if (from === undefined || to === undefined || from === to) continue;
     const key = `${from} -> ${to}`;
     countProviderBoundary(from, to, target, key);
-    // Layer exceptions govern upward edges and cycles. Provider counts stand.
     if (isLayerException(file, target)) continue;
     for (const unit of [from, to])
       if (UNIT_LAYERS[unit] === undefined) undeclared.add(unit);
@@ -205,7 +176,6 @@ export const layerGraphFacts = (imports, files = []) => {
   };
 };
 
-/** Whether a unit is a provider folder. */
 export const isProviderUnit = (unit) => UNIT_LAYERS[unit] === "providers";
 
 const ENTRY_IMPORTER_LAYERS = new Set([
@@ -214,23 +184,6 @@ const ENTRY_IMPORTER_LAYERS = new Set([
   "adapters",
 ]);
 
-/**
- * Declared entry files of each unit, relative to `src/<unit>/`: the only
- * files that outside code may import.
- *
- * - `src/resources`, the shared provider toolkit (stable reads, artifact
- *   readers, resource scopes, cleanup leases and their failure projections),
- *   is reached from every other unit through its `index.ts`.
- * - A provider folder is reached from application, composition and the CLI/MCP
- *   adapters through the files listed here: the provider classes, identities,
- *   metadata, worker servers, doctors and commands that composition wires.
- *   There is no per-provider barrel, because composition, the capability
- *   declarations and the CLI load single provider files lazily or for metadata
- *   only, and a barrel would pull in the whole provider.
- *
- * Adding a file here widens that unit's public surface; review it as such.
- * Imports of any other file are counted in the baseline's `entry` map.
- */
 export const ENTRY_FILES = Object.freeze(
   Object.fromEntries(
     Object.entries({
@@ -248,12 +201,8 @@ export const ENTRY_FILES = Object.freeze(
         "ArtifactProvider.ts",
         "ArtifactProviderMetadata.ts",
         "DesktopApplicationReader.ts",
-        // inspect_analysis_view's record-header pages re-read a root file
-        // through its format reader under the view's resource scope.
         "formatRecordHeaderPage.ts",
         "ReleaseExposureReader.ts",
-        // JavaScript reconstruction owns one resource scope across the
-        // inventory scan, the format reader and the source read.
         "inventory/scanCanonical.ts",
         "javascript/JavaScriptArtifactFiles.ts",
         "javascript/JavaScriptArtifactReader.ts",
@@ -293,14 +242,12 @@ export const ENTRY_FILES = Object.freeze(
         "DesktopBuildSetupHost.ts",
         "DesktopCaptureProvider.ts",
         "DesktopSessionRequests.ts",
-        // Build-computer workflows in src/application/desktop drive these owners.
         "AgentEnvComputerHelper.ts",
         "AgentEnvSolveHelper.ts",
         "BuildComputerController.ts",
         "BuildComputerLongRuns.ts",
         "BuildSecretFiles.ts",
         "ScreenJudgeProcess.ts",
-        // Build-computer composition (`capabilityServices`) wires `readHostFile` into `DesktopBuildComputers`.
         "HostFileRead.ts",
       ],
       dotnet: [
@@ -430,13 +377,13 @@ export const ENTRY_FILES = Object.freeze(
         "PcapProvider.ts",
         "PcapProviderIdentity.ts",
       ],
-      python: ["PythonPycProvider.ts", "PythonPycProviderIdentity.ts"],
+      python: [
+        "PythonPycProvider.ts",
+        "PythonPycProviderIdentity.ts",
+        "PythonWheelProvider.ts",
+        "PythonWheelProviderIdentity.ts",
+      ],
       reference: [
-        // The reference-source import workflow (src/application/ReferenceSource*)
-        // runs the reader and consumes its result and failure types. It reports
-        // its own root and VCS reads with the reader's two failure builders, so
-        // both kinds of failure share one shape and wording. Traversal state,
-        // symlink reconciliation and the per-entry failure helpers stay private.
         "ReferenceSourceFailureBuilders.ts",
         "ReferenceSourceReader.ts",
         "ReferenceSourceReaderTypes.ts",
@@ -457,30 +404,16 @@ export const ENTRY_FILES = Object.freeze(
   ),
 );
 
-/**
- * Whether an import from `from` into `to` must use one of `to`'s entry
- * files: every import of a non-provider unit that declares entry files, and
- * every application, composition or adapter import of a provider folder (a
- * provider without declared entry files has none).
- */
 const requiresEntry = (from, to) =>
   isProviderUnit(to)
     ? ENTRY_IMPORTER_LAYERS.has(UNIT_LAYERS[from])
     : ENTRY_FILES[to] !== undefined;
 
-/** Whether a resolved target is one of its unit's declared entry files. */
 const isEntryFile = (unit, target) =>
   (ENTRY_FILES[unit] ?? []).some(
     (file) => sourcePath(target) === `src/${unit}/${file}`,
   );
 
-/**
- * Declared provider-to-provider dependencies: files of one provider folder,
- * relative to `src/<to>/`, that another provider folder may import. Each one
- * is a deliberate decision, not baseline debt: imports of these files are not
- * counted in `crossProvider`, and any other import between the same folders
- * still is. Keep the list short and say why.
- */
 export const PROVIDER_DEPENDENCIES = Object.freeze([
   Object.freeze({
     from: "artifacts",
@@ -509,11 +442,6 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
       "ElectronFileScope.ts",
       "protocol/CdpEvents.ts",
     ]),
-    // The V8 inspector speaks the Chrome DevTools Protocol. It reuses
-    // browser's CDP client (endpoint discovery, connection, target sessions
-    // and captured value projection) instead of keeping a second client.
-    // For Electron targets it authorizes script files inside app.asar with
-    // browser's Electron file scope, which owns the ASAR descriptors.
     reason:
       "the V8 inspector reuses the browser provider's CDP client and Electron file scope",
   }),
@@ -525,10 +453,6 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
       "ElectronFusePath.ts",
       "ElectronFuseReader.ts",
     ]),
-    // Active Electron capture launches the target with inspect arguments,
-    // which the EnableNodeCliInspectArguments fuse can silently disable.
-    // The preflight reads that fuse with the electron provider's fuse reader
-    // and reports its failures, instead of parsing the fuse wire twice.
     reason:
       "active Electron capture checks the inspect-arguments fuse with the electron provider's fuse reader",
   }),
@@ -536,9 +460,6 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
     from: "desktop",
     to: "electron",
     files: Object.freeze(["ElectronFuseReader.ts"]),
-    // The Linux application inventory marks an executable as Electron when
-    // it carries a fuse sentinel. It locates the sentinel with the electron
-    // provider's fuse reader instead of searching the fuse wire again.
     reason:
       "the Linux application inventory detects Electron executables with the electron provider's fuse reader",
   }),
@@ -546,16 +467,11 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
     from: "captures",
     to: "pcap",
     files: Object.freeze(["PcapConfiguration.ts"]),
-    // Live packet capture runs the same Wireshark tshark that the pcap
-    // provider runs. It locates, selects, versions and identity-checks it
-    // through pcap's Wireshark tool configuration, so REA_TSHARK_COMMAND and
-    // the executable identity rules have one owner.
     reason:
       "live packet capture selects and verifies tshark with the pcap provider's Wireshark tool configuration",
   }),
 ]);
 
-/** Whether one provider-to-provider import is a declared dependency. */
 const isDeclaredProviderDependency = (from, to, target) =>
   PROVIDER_DEPENDENCIES.some(
     (dependency) =>
@@ -571,20 +487,12 @@ const sortedCounts = (counts) =>
     [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 
-/** Counted pair maps a baseline ratchets, with the wording of each finding. */
 const COUNTED = Object.freeze([
   ["upward", "upward import"],
   ["crossProvider", "cross-provider import"],
   ["entry", "import past the entry file"],
 ]);
 
-/**
- * Compare facts with the recorded baseline. Growth fails: a new counted pair
- * (upward, cross-provider, or past a provider entry), more imports on a
- * recorded pair, or a cycle group not recorded. Shrinkage is returned
- * separately: the caller fails on it too, so the baseline is lowered in the
- * change that removes the imports and can never grow back silently.
- */
 export const compareLayerBaseline = (facts, baseline) => {
   const failures = [];
   const lowerable = [];
@@ -625,12 +533,6 @@ const lowerCounts = (observed = {}, recorded = {}) =>
     }),
   );
 
-/**
- * The baseline lowered to the observed facts: each recorded counted pair
- * keeps the smaller of its recorded and observed counts, and only recorded
- * cycles that are still present remain. Nothing is added, so growth still
- * fails.
- */
 export const lowerLayerBaseline = (facts, baseline) => ({
   upward: lowerCounts(facts.upward, baseline.upward),
   cycles: baseline.cycles.filter((group) => facts.cycles.includes(group)),

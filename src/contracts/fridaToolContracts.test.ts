@@ -5,7 +5,6 @@ import { FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION } from "./fridaToolContracts.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
 import { resolve } from "node:path";
 
-/** The contract admits only an absolute script file; the CLI resolves a relative one first. */
 const script = resolve("script.js");
 
 const contract = (name: string) => {

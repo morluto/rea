@@ -15,52 +15,22 @@ import {
 
 export type { N64RomMetadata };
 
-/**
- * Nintendo 64 cartridge image. Dumps circulate as big-endian z64
- * (`80 37 12 40`), 16-bit byte-swapped v64 (`37 80 40 12`) and 32-bit
- * little-endian n64 (`40 12 37 80`). Header fields follow the big-endian
- * layout: PI DOM1 at 0x00, clock rate at 0x04, boot address at 0x08, libultra
- * release at 0x0C, CRC1/CRC2 at 0x10/0x14, title at 0x20, media at 0x3B,
- * cartridge ID at 0x3C, destination at 0x3E and version at 0x3F. IPL3 occupies
- * 0x40..0x1000. The cartridge CRC covers the 1 MiB window at 0x1000..0x101000.
- * Nothing here is executed or patched.
- */
 export const N64_FORMAT = "n64-rom";
 
-/** Bytes of the cartridge header. */
 export const N64_HEADER_BYTES = 0x40;
-/** First byte of IPL3, immediately after the header. */
 export const N64_IPL3_OFFSET = 0x40;
-/** First byte after IPL3. The checksum window starts here. */
 export const N64_IPL3_END = 0x1000;
-/** Length of the cartridge checksum window, in bytes. */
 export const N64_CHECKSUM_LENGTH = 0x10_0000;
-/** First byte after the checksum window. */
 export const N64_CHECKSUM_END = N64_IPL3_END + N64_CHECKSUM_LENGTH;
-/**
- * Largest cartridge image REA normalizes. Retail masks stop at 64 MiB
- * (512 Mbit). A larger file is refused before its bytes are swapped.
- */
 export const N64_MAX_ROM_BYTES = 64 * 1024 * 1024;
-/** Named limit {@link n64RomSizeFailure} raises above {@link N64_MAX_ROM_BYTES}. */
 export const N64_ROM_BYTES_LIMIT = "n64.rom_bytes";
 
-/**
- * First-word magic of each dump order: the big-endian PI DOM1 configuration
- * word `80 37 12 40` as each order stores it (mupen64plus-core `is_valid_rom`).
- */
 export const N64_MAGIC: Readonly<Record<N64ByteOrder, number>> = {
   z64: 0x8037_1240,
   v64: 0x3780_4012,
   n64: 0x4012_3780,
 };
 
-/**
- * Header field offsets in the big-endian image. Ranges are `[start, end)`.
- * Sources: mupen64plus-core `m64p_rom_header` (`src/api/m64p_types.h`) for
- * the words, title, cartridge ID, destination and version; libdragon
- * `tools/n64tool.c` (`CATEGORY_OFFSET`) for the media category at 0x3B.
- */
 export const N64_HEADER_FIELD = {
   piDom1Config: 0x00,
   clockRate: 0x04,
@@ -77,13 +47,8 @@ export const N64_HEADER_FIELD = {
   version: 0x3f,
 } as const;
 
-/**
- * File offset of the 256-byte boot-code table CIC 6105/7105 mixes into its
- * checksum: IPL3 offset 0x710 (Project64 `CalculateRomCrc`, n64crc).
- */
 export const N64_CIC_6105_TABLE_OFFSET = 0x750;
 
-/** KSEG0 and KSEG1 together: the unmapped segments IPL3 can jump to. */
 const N64_KSEG0_START = 0x8000_0000;
 const N64_KSEG1_END = 0xbfff_ffff;
 
@@ -97,7 +62,6 @@ type N64KnownCicId = Exclude<N64CicId, "unknown">;
 type N64MediaName = NonNullable<N64RomMetadata["media_name"]>;
 type N64DestinationName = NonNullable<N64RomMetadata["destination_name"]>;
 
-/** A listed byte range and the normalized bytes it serves. */
 export interface N64RomRegion {
   readonly path: string;
   readonly offset: number;
@@ -105,23 +69,16 @@ export interface N64RomRegion {
   readonly metadata: N64RomEntryMetadata;
 }
 
-/** Header facts, limitations and the ranges a reader lists. */
 export interface N64RomImage {
   readonly metadata: N64RomMetadata;
   readonly limitations: readonly string[];
   readonly entries: readonly N64RomRegion[];
 }
 
-/** One known IPL3 image: its CRC32, checksum seed and whether it uses the 6105 table. */
 export interface N64CicVariant {
   readonly id: N64KnownCicId;
   readonly ipl3Crc32: number;
-  /** Initial value of every checksum accumulator. */
   readonly seed: number;
-  /**
-   * CIC 6105/7105 adds each window word XOR a boot-code word at 0x750 to t1
-   * instead of the word XOR t5.
-   */
   readonly usesLut: boolean;
 }
 
@@ -189,7 +146,6 @@ const readBe = (bytes: Uint8Array, offset: number): number => {
   );
 };
 
-/** First-word byte order, or undefined when the word is not an N64 magic. */
 export const n64ByteOrder = (prefix: Uint8Array): N64ByteOrder | undefined => {
   if (prefix.length < 4) return undefined;
   const word = readBe(prefix, N64_HEADER_FIELD.piDom1Config);
@@ -198,12 +154,6 @@ export const n64ByteOrder = (prefix: Uint8Array): N64ByteOrder | undefined => {
   return undefined;
 };
 
-/**
- * Bytes each order swaps as one unit: v64 swaps 16-bit halves and n64
- * reverses 32-bit words, so a v64 dump needs an even length and an n64 dump a
- * multiple of 4. A z64 dump is already big-endian and has no unit. This
- * matches mupen64plus-core's `is_valid_rom`.
- */
 export const N64_SWAP_UNIT: Readonly<Record<N64ByteOrder, number>> = {
   z64: 1,
   v64: 2,
@@ -223,6 +173,24 @@ const n64AlignmentFailure = (
   );
 };
 
+const assertN64SwapAlignment = (length: number, order: N64ByteOrder): void => {
+  const alignment = n64AlignmentFailure(length, order);
+  if (alignment !== undefined) throw alignment;
+};
+
+const swapN64Words = (
+  bytes: Buffer,
+  order: Exclude<N64ByteOrder, "z64">,
+): Buffer => (order === "v64" ? bytes.swap16() : bytes.swap32());
+
+export const swapOwnedN64Bytes = (
+  bytes: Buffer,
+  order: N64ByteOrder,
+): Buffer => {
+  assertN64SwapAlignment(bytes.length, order);
+  return order === "z64" ? bytes : swapN64Words(bytes, order);
+};
+
 /**
  * Return `bytes` in big-endian order. z64 is already big-endian and is
  * returned as-is, so callers must not mutate the result. v64 swaps each pair
@@ -233,31 +201,13 @@ export const swapN64Bytes = (
   bytes: Uint8Array,
   order: N64ByteOrder,
 ): Uint8Array => {
-  const alignment = n64AlignmentFailure(bytes.length, order);
-  if (alignment !== undefined) throw alignment;
+  assertN64SwapAlignment(bytes.length, order);
   if (order === "z64") return bytes;
-  const out = new Uint8Array(bytes.length);
-  if (order === "v64") {
-    for (let index = 0; index < bytes.length; index += 2) {
-      out[index] = bytes[index + 1] ?? 0;
-      out[index + 1] = bytes[index] ?? 0;
-    }
-    return out;
-  }
-  for (let index = 0; index < bytes.length; index += 4) {
-    out[index] = bytes[index + 3] ?? 0;
-    out[index + 1] = bytes[index + 2] ?? 0;
-    out[index + 2] = bytes[index + 1] ?? 0;
-    out[index + 3] = bytes[index] ?? 0;
-  }
+  const out = new Uint8Array(bytes);
+  swapN64Words(Buffer.from(out.buffer), order);
   return out;
 };
 
-/**
- * Rotate `value` left by `bits` (mod 32). A multiple of 32 returns the word
- * unchanged. JavaScript `>>> 32` masks the shift to 0, so the zero case is
- * explicit.
- */
 const rol32 = (value: number, bits: number): number => {
   const word = value >>> 0;
   const shift = bits & 31;
@@ -265,15 +215,6 @@ const rol32 = (value: number, bits: number): number => {
   return ((word << shift) | (word >>> (32 - shift))) >>> 0;
 };
 
-/**
- * The bytes the checksum routine reads: the image through
- * {@link N64_CHECKSUM_END}, with every byte past the end of a shorter image
- * taken as zero. Only missing bytes are filled, so a final word the file ends
- * inside keeps its present bytes. The references define no value for bytes a
- * cartridge does not hold (Project64 reads the window unbounded; libdragon's
- * n64tool zero-pads the images it writes), so zero is an assumption the
- * parser reports as a limitation.
- */
 export const n64ChecksumWindow = (normalized: Uint8Array): Uint8Array => {
   if (normalized.length >= N64_CHECKSUM_END) return normalized;
   const window = new Uint8Array(N64_CHECKSUM_END);
@@ -281,14 +222,6 @@ export const n64ChecksumWindow = (normalized: Uint8Array): Uint8Array => {
   return window;
 };
 
-/**
- * Cartridge CRC pair over the 1 MiB window, as the IPL3 checksum routine and
- * the public n64crc reference compute it, read through
- * {@link n64ChecksumWindow}.
- * Every CIC runs the same six accumulators. Only 6105/7105 replaces the t1
- * step with a word from its boot-code table at 0x750. 6103 and 6106 combine
- * the accumulators with an add or a multiply; the rest XOR them.
- */
 export const n64CartridgeCrc = (
   normalized: Uint8Array,
   variant: N64CicVariant,
@@ -330,16 +263,11 @@ export const n64CartridgeCrc = (
   };
 };
 
-/** KSEG0/KSEG1 and 4-byte aligned: the boot address IPL3 jumps to. */
 export const n64BootAddressPlausible = (bootAddress: number): boolean =>
   (bootAddress & 3) === 0 &&
   bootAddress >= N64_KSEG0_START &&
   bootAddress <= N64_KSEG1_END;
 
-/**
- * The one boot-address decision recognition and parsing share, read from a
- * big-endian header.
- */
 const bootAddressFailure = (
   header: Uint8Array,
 ): ParseFailureError<"malformed"> | undefined => {
@@ -352,12 +280,6 @@ const bootAddressFailure = (
   );
 };
 
-/**
- * Structural size check. A file above 64 MiB is a named limit. A short header
- * is truncated. When the byte order is known, a length that is not a whole
- * number of its swap unit is malformed; without it only the order-free checks
- * run, so a caller can refuse before reading the first word.
- */
 export const n64RomSizeFailure = (
   fileSize: number,
   order?: N64ByteOrder,
@@ -399,27 +321,21 @@ export const n64RomSizeFailure = (
   return undefined;
 };
 
-/** Recognition refusals are clauses; the target resolver ends the sentence. */
 const refusalReason = (detail: string): string => detail.replace(/\.$/u, "");
 
 export type N64RomClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
-/**
- * Claim an N64 image from a prefix. A prefix shorter than the header does not
- * claim the format. A length the byte order cannot normalize or an
- * implausible boot address is refused.
- * A file above the 64 MiB ceiling is still recognized when the header is
- * plausible, so the reader can report that fixed ceiling.
- */
 export const n64RomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): N64RomClaim | undefined => {
   const order = n64ByteOrder(prefix);
-  if (order === undefined || prefix.length < N64_HEADER_BYTES) return undefined;
+  if (order === undefined) return undefined;
   const size = n64RomSizeFailure(fileSize, order);
+  if (size?.kind === "truncated") return { state: "recognized" };
+  if (prefix.length < N64_HEADER_BYTES) return undefined;
   if (size !== undefined && size.kind !== "limit")
     return { state: "refused", reason: refusalReason(size.message) };
   const boot = bootAddressFailure(
@@ -493,11 +409,6 @@ const entryFor = (
   },
 });
 
-/**
- * The members of a ROM of `fileSize` bytes. The layout depends only on the
- * file size and byte order, so a reader can charge its allowance before it
- * reads the checksum window.
- */
 export const n64RomRegions = (
   fileSize: number,
   order: N64ByteOrder,
@@ -517,11 +428,6 @@ export const n64RomRegions = (
   entryFor(N64_PROGRAM_ENTRY, 0, fileSize, order, "program"),
 ];
 
-/**
- * Bytes the members of a ROM of `fileSize` bytes hold when served. Each member
- * is hashed on its own, including the program range that overlaps the header
- * and IPL3, and a v64 or n64 dump also holds a decoded copy of each member.
- */
 export const n64RomMemberBytes = (
   fileSize: number,
   order: N64ByteOrder,
@@ -532,13 +438,6 @@ export const n64RomMemberBytes = (
   return bytes;
 };
 
-/**
- * Interpret a cartridge image. `bytes` must cover the file, or the first
- * {@link N64_CHECKSUM_END} bytes when the file is longer. The result is the
- * big-endian header. A known CIC variant recomputes the CRC pair; a short
- * window is read as zero and named in a limitation. A mismatch is reported
- * and left unchanged.
- */
 export const parseN64Rom = (
   bytes: Uint8Array,
   fileSize: number,

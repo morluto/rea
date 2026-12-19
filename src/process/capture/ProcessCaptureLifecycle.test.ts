@@ -9,8 +9,6 @@ import { awaitTerminalExit } from "./ProcessCaptureLifecycle.js";
 import type { ProcessTimer } from "./ProcessTimer.js";
 import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
 
-// Keep native promise timers. Capture their outcomes so even an unref'ed
-// grace wait has observable cancellation.
 vi.mock("node:timers/promises", async (importOriginal) => {
   const timers = await importOriginal<typeof import("node:timers/promises")>();
   return { ...timers, setTimeout: vi.fn(timers.setTimeout) };
@@ -23,11 +21,6 @@ interface FakeExit {
   readonly signal?: number;
 }
 
-/**
- * Terminal whose exit notification the test delivers when it chooses, plus
- * the identity-checked signaller that finalization uses instead of a bare
- * terminal kill. Both record into `signals`.
- */
 const fakeTerminal = (
   deliveries: Partial<Record<"SIGTERM" | "SIGKILL", Delivery>> = {},
   hold?: Promise<void>,
@@ -169,7 +162,6 @@ it("records attempts when a self-exit notification arrives after escalation", as
   fakePollingClock();
   const fake = fakeTerminal();
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-  // Let several more polls run after escalation before the PTY emits exit.
   await vi.advanceTimersByTimeAsync(350);
   expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 0 });
@@ -197,7 +189,6 @@ it("kills at once when cancelled during the finalization interval", async () => 
   await vi.advanceTimersByTimeAsync(100);
   expect(fake.signals).toEqual(["SIGTERM"]);
   controller.abort();
-  // A few polls are enough for cancellation. The 60s interval stays open.
   await vi.advanceTimersByTimeAsync(100);
   expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
@@ -489,8 +480,6 @@ it("stops waiting when the escalation delivery never settles and no exit arrives
   );
   await escalation.reached(pending, "SIGKILL delivery");
 
-  // The production grace timer is already scheduled. Race it against the
-  // independent test bound so time spent reaching escalation cannot fail the test.
   const watchdog = new AbortController();
   const result = await Promise.race([
     pending,

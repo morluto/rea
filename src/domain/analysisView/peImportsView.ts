@@ -7,11 +7,6 @@ import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
-/**
- * Serialized bytes the DLL list may use: half the default 32 KiB agent result
- * budget, leaving the rest for the summary's identity, coverage and delivery
- * facts. Up to max_dlls (4096) descriptors would otherwise exceed it.
- */
 const DLL_LIST_BYTES = 16 * 1024;
 
 const count = z.int().nonnegative();
@@ -22,7 +17,6 @@ const dllRowSchema = z.strictObject({
   function_count: count,
 });
 
-/** Image identity, import hash, coverage and one row per DLL; function rows stay in the parent. */
 export const peImportsSummarySchema = peImportsSchema
   .pick({
     artifact: true,
@@ -43,7 +37,6 @@ export const peImportsSummarySchema = peImportsSchema
     limitation_count: count,
   });
 
-/** Summarize retained PE import facts without reopening the image. */
 export const projectPeImportsView = createSummaryReportProjector(
   peImportsSchema,
   "PE import Evidence supports the summary view.",

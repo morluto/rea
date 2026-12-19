@@ -198,7 +198,6 @@ const filterRows = (entry: Checked, view: MatchRequest): readonly number[] => {
       )
         rows.push(index);
     });
-  // One recent selector and at most one row index per source occurrence.
   const count = entry.report.left.functions + entry.report.right.functions;
   if (key.length <= Math.max(256, count * 8)) entry.recent = { key, rows };
   return rows;
@@ -299,7 +298,6 @@ const selectMatchPage = <Base extends { readonly parent_evidence_id: string }>(
   );
 };
 
-/** Query immutable matching facts without copying full alias groups into selected pages. */
 export const projectNativeFunctionMatchingView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

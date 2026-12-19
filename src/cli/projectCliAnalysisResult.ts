@@ -27,14 +27,7 @@ import {
 interface CliInputFieldBinding {
   readonly operation: string;
   readonly fields: Readonly<Record<string, string>>;
-  /** Each contract field, or `field.member`, the command takes as a flag. */
   readonly flags: Readonly<Record<string, string>>;
-  /**
-   * Operations the selected command route runs, including its session-target
-   * opener and Evidence-target source. When supplied, recovery flags fall back
-   * across these operations when an error omits `details.operation` or names
-   * its opener.
-   */
   readonly operations?: readonly CliCommandOperation[] | undefined;
 }
 
@@ -56,7 +49,6 @@ const projectedCommand = (
     context.recordedCommands,
   );
 
-/** Flatten a finalized outcome only when returning the command's JSON output. */
 export const projectCliAnalysisResult = <Value>(
   result: Result<Value, JsonValue>,
 ): Value | JsonValue => (result.ok ? result.value : result.error);
@@ -95,16 +87,6 @@ const withProjectedErrorDetails = (
   };
 };
 
-/**
- * Name a contract command's input fields by their CLI spelling in its
- * output: a direct failure, a delivered failure or a refused publication.
- * Issue paths owned by this operation take the CLI key, and a per-call
- * control a failure reports (`details.limit.parameter`, which services name
- * by contract field) gains `cli_flag`, the option that sets it on this
- * command, and the fields its recovery names (`details.related_parameters`)
- * gain `related_cli_flags`, each field's option. Any other output is returned
- * unchanged.
- */
 export const projectCliInputFields = <Output>(
   output: Output,
   binding: CliInputFieldBinding,
@@ -136,12 +118,6 @@ export const projectCliInputFields = <Output>(
   ) as Output;
 };
 
-/**
- * Render `cli_flag`, `related_cli_flags`, and `related_cli_commands` on any
- * CLI command's error output from its registered operations and the CLI's
- * command registry. Preserves existing route-specific bindings and untouched
- * references.
- */
 export const projectCliCommandOutput = <Output>(
   output: Output,
   context: CliCommandOutputProjectionContext,
@@ -215,10 +191,6 @@ const targetInputFields = (details: Record<string, JsonValue>): string[] =>
       )
     : [];
 
-/**
- * Rewrite a conflict failure's recovery text with CLI input spellings before
- * `renamedTargetInputs` replaces the source field names in `details.inputs`.
- */
 const cliConflictRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
@@ -265,21 +237,12 @@ const cliConflictRemediation = (
       };
 };
 
-/**
- * A target failure's recovery in CLI spelling: the projection table renders
- * the same facts with commands and options in place of MCP tool names. Only
- * the table's own MCP text is replaced, so appended guidance survives.
- */
 const cliTargetFailureRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
   const { remediation, retry_class: retryClass } = error;
-  // `io` is the only kind whose table text depends on the retry class. A
-  // cleanup_incomplete error keeps the target recovery but its retry class
-  // is the cleanup's, so its `io` text is left as produced; the other kinds
-  // still rewrite when the action starts with that table text.
   if (
     !isRecord(remediation) ||
     typeof remediation.action !== "string" ||
@@ -333,12 +296,6 @@ const cliTargetFailureRemediation = (
       };
 };
 
-/**
- * An input refusal's recovery in CLI spelling. Presentation renders the MCP
- * sentence from the same facts; this replaces that rendering with the command
- * and drops the catalog-refresh clause. A prefixed argument hint stays ahead
- * of the sentence.
- */
 const cliInputSchemaRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
@@ -388,10 +345,6 @@ const projectedSecondaryFailures = (
   return changed ? mapped : undefined;
 };
 
-/**
- * The option of each field a failure names for its recovery, keyed by contract
- * field, or undefined when the command takes none of them.
- */
 const relatedCliFlagsFromOperations = (
   details: Record<string, JsonValue>,
   operations: readonly CliCommandOperation[],
@@ -421,7 +374,6 @@ const relatedCliCommands = (
   return Object.keys(commands).length === 0 ? undefined : commands;
 };
 
-/** Issue paths renamed to CLI keys, or undefined when none changes. */
 const renamedIssues = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
@@ -448,15 +400,9 @@ const renamedIssues = (
     changed = true;
     return { ...issue, path: [alias, ...issue.path.slice(1)] };
   });
-  // Keep retained output, partial Evidence and cleanup history by reference;
-  // their source fields are not CLI parameter names.
   return changed ? issues : undefined;
 };
 
-/**
- * A target conflict's inputs, each named by the request field that selected
- * it, take this command's CLI spelling of that field.
- */
 const renamedTargetInputs = (
   details: Record<string, JsonValue>,
   binding: CliInputFieldBinding,
@@ -476,11 +422,6 @@ const renamedTargetInputs = (
   return changed ? inputs : undefined;
 };
 
-/**
- * The request parameter a limit names, when a caller selects it per call: a
- * parameter control, or a registered setting a request argument can also
- * select.
- */
 const limitParameter = (limit: JsonValue | undefined): string | undefined =>
   isRecord(limit) &&
   typeof limit.parameter === "string" &&
@@ -488,12 +429,6 @@ const limitParameter = (limit: JsonValue | undefined): string | undefined =>
     ? limit.parameter
     : undefined;
 
-/**
- * The option that sets a contract field or member on this command, or
- * undefined when it takes no flag for it. The longest bound prefix of the
- * parameter path names the flag: a flattened member option, else the option
- * of the whole field (such as `--producer-limits` JSON).
- */
 const cliFlagFor = (
   parameter: string,
   { flags }: Pick<CliInputFieldBinding, "flags">,
@@ -517,14 +452,9 @@ const cliFlagForOperations = (
   return undefined;
 };
 
-/**
- * How this command names a refusal's per-call control and next request: the
- * option that sets the control, or the whole field's JSON option that carries
- * a member, and the command that runs the operation. A CLI caller's runtime
- * ends with the invocation, so a setting's route is its launch environment.
- */
 export const cliRefusalSpelling = (
   context: CliCommandOutputProjectionContext,
+  selectedCommand?: string,
 ): AnalysisRefusalSpelling => {
   const controls = orderedOperations(context.operations, undefined);
   return {
@@ -539,7 +469,11 @@ export const cliRefusalSpelling = (
         : `${parameter} (in ${flag})`;
     },
     call: (operation) => {
-      const command = projectedCommand(context, operation);
+      const selected = controls.find(({ name }) => name === operation);
+      const command =
+        selectedCommand !== undefined && selected !== undefined
+          ? `${context.cliName ?? "rea"} ${selectedCommand}${selected.selector === undefined ? "" : ` ${selected.selector}`}`
+          : projectedCommand(context, operation);
       return command === undefined
         ? `the next ${operation} call`
         : `the next ${command} run`;
@@ -552,7 +486,6 @@ export const cliRefusalSpelling = (
   };
 };
 
-/** The reported per-call control with the flag that sets it. */
 const flaggedLimit = (
   limit: JsonValue | undefined,
   operations: readonly CliCommandOperation[],
@@ -567,7 +500,6 @@ const flaggedLimit = (
     : { ...limit, cli_flag: flag };
 };
 
-/** Wrappers whose value is their inner schema's value. */
 const WRAPPER_TYPES = new Set([
   "optional",
   "nonoptional",
@@ -583,7 +515,6 @@ type SchemaDef = Record<string, unknown> & { readonly type: string };
 const schemaDef = (node: z.ZodType): SchemaDef =>
   node._zod.def as unknown as SchemaDef;
 
-/** The schemas the walk enters below a node, for each type it enters. */
 const enteredChildren = (def: SchemaDef): readonly z.ZodType[] => {
   if (WRAPPER_TYPES.has(def.type)) return [def.innerType as z.ZodType];
   if (def.type === "pipe") return [def.out as z.ZodType];
@@ -594,16 +525,8 @@ const enteredChildren = (def: SchemaDef): readonly z.ZodType[] => {
   return [];
 };
 
-// Output schemas are fixed module-level values, so whether a node can reach
-// a recorded control is computed once per node.
 const controlReach = new WeakMap<z.ZodType, boolean>();
 
-/**
- * Whether a control lies at or below `node`, and the shallowest node still
- * being visited that its subtree refers back to. A result that depends on an
- * unfinished ancestor of a recursive schema is not cached until that
- * ancestor finishes.
- */
 const visitControlReach = (
   node: z.ZodType,
   visiting: Map<z.ZodType, number>,
@@ -633,16 +556,9 @@ const visitControlReach = (
   return { reaches, lowest: reaches ? Infinity : lowest };
 };
 
-/** Whether a recorded control position lies at or below this schema node. */
 const reachesRecordedControl = (node: z.ZodType): boolean =>
   visitControlReach(node, new Map()).reaches;
 
-/**
- * Whether a value cannot satisfy an option, judged without parsing it: an
- * object option rejects a non-object, a missing required key, a key a strict
- * object does not declare, or a key whose literal values exclude the value's;
- * a union rejects what every option rejects. Anything else may satisfy it.
- */
 const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
   const def = schemaDef(option);
   if (def.type === "union")
@@ -665,13 +581,6 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
   );
 };
 
-/**
- * The option a union value was produced with, when it can hold a control:
- * the first option the value satisfies. Options the value's keys and literal
- * values rule out are not parsed; when one option remains, it is the only
- * shape the value can have and is followed without parsing it. Options after
- * the last one that can hold a control are never parsed.
- */
 const producedUnionOption = (
   value: unknown,
   options: readonly z.ZodType[],
@@ -686,13 +595,6 @@ const producedUnionOption = (
   return undefined;
 };
 
-/**
- * The schema nodes of a value, following the result schema: each position
- * the schema declares a recorded control yields that value. Positions the
- * schema leaves open (records, unknown JSON, lazy or custom types) are not
- * entered, so captured content cannot supply a control, and subtrees whose
- * schema declares no control are skipped without reading them.
- */
 const recordedControlValues = (
   output: unknown,
   schema: z.ZodType,
@@ -725,12 +627,6 @@ const recordedControlValues = (
   return found;
 };
 
-/**
- * A failure's partial observation, when it is Evidence of the command's own
- * operation. The command's output schema describes that Evidence, so its
- * declared control positions are read as a success result's are. A retained
- * reference, or Evidence of a source step or another operation, is not read.
- */
 export const failurePartialObservation = (
   output: unknown,
   operation: string,
@@ -743,13 +639,6 @@ export const failurePartialObservation = (
     : undefined;
 };
 
-/**
- * Each per-call control a result records by contract field (a `limit` in a
- * partial result's unknowns, coverage or retained Evidence), with the option
- * that sets it on this command. Only positions the command's output schema
- * declares as recorded controls count. The result is read, never changed:
- * the CLI renders these flags in its own envelope.
- */
 export const cliResultControlsIn = (
   output: unknown,
   schema: z.ZodType,

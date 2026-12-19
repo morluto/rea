@@ -19,7 +19,6 @@ import {
 } from "../domain/apple/machoContainer.js";
 import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
 
-/** DWARF member inside a caller-selected sibling dSYM bundle. */
 export const companionDwarfPath = (sourcePath: string): string =>
   join(
     `${sourcePath}.dSYM`,
@@ -29,7 +28,6 @@ export const companionDwarfPath = (sourcePath: string): string =>
     basename(sourcePath),
   );
 
-/** Cancellation must escape optional-companion skip semantics. */
 export const companionCancelled = (cause: unknown): boolean =>
   cause instanceof ArtifactReaderFailure && cause.reason === "cancelled";
 
@@ -41,7 +39,6 @@ export const companionCancelled = (cause: unknown): boolean =>
 export const companionCleanupFailure = (cause: unknown): boolean =>
   cause instanceof ArtifactFileCleanupFailure;
 
-/** One measured Mach-O prefix, with container ranges validated by the shared reader. */
 const readMachOLayout = async (file: FileHandle, signal?: AbortSignal) => {
   const { size } = await file.stat();
   const readPrefix = (length: number): Promise<Buffer> =>
@@ -66,11 +63,6 @@ const readMachOLayout = async (file: FileHandle, signal?: AbortSignal) => {
   };
 };
 
-/**
- * Select the companion DWARF range matching the admitted universal slice.
- * Ghidra resolves DWARF only against a thin companion, so a fat dSYM must be
- * read at the same CPU identity as the target slice the snapshot imports.
- */
 export const selectCompanionDwarfRange = async (
   target: FileHandle,
   companion: FileHandle,
@@ -97,13 +89,6 @@ export const selectCompanionDwarfRange = async (
     : null;
 };
 
-/**
- * Commit the companion dSYM's content digest, or null when no readable, stable
- * sibling stages. For a universal target the digest covers the DWARF slice
- * matching the admitted architecture, the same bytes staging copies. The
- * analysis profile owns this commitment so snapshots and checkpoints cannot
- * reuse results built without those symbols.
- */
 export const ghidraCompanionDsymDigest = async (
   sourcePath: string,
   resources: ArtifactResourceScope,
@@ -130,9 +115,6 @@ export const ghidraCompanionDsymDigest = async (
                 async ({ handle: target }) =>
                   selectCompanionDwarfRange(target, source, slice, signal),
               );
-        // An empty companion carries no DWARF; treat it like an absent one so
-        // the digest probe and staging agree instead of committing a digest
-        // staging would compute as the empty-file hash.
         if (range === null || range.size === 0) return null;
         const hash = createHash("sha256");
         const input = readArtifactFileChunks(source, {
@@ -157,9 +139,6 @@ export const ghidraCompanionDsymDigest = async (
     );
   } catch (cause: unknown) {
     if (companionCancelled(cause)) throw cause;
-    // A failed, retained close stays visible: the scope owner owns its
-    // retry, and a null here would commit a companion-less profile even
-    // when the sibling was readable and only its cleanup failed.
     if (companionCleanupFailure(cause)) throw cause;
     return null;
   }

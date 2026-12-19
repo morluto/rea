@@ -101,7 +101,6 @@ await withVerifierCleanup(async () => {
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
-      // npm installs put only a claude.cmd shim on PATH, which Node does not spawn without a shell.
       const windowsHint =
         process.platform === "win32"
           ? " On Windows, select claude.exe; npm installs provide it under node_modules/@anthropic-ai/claude-code/bin."
@@ -118,7 +117,6 @@ await withVerifierCleanup(async () => {
     });
     const decodeClaudeResult = (text) =>
       JSON.parse(
-        // Native Claude appends this resource hint. Original bodies remain in request artifacts.
         text.replace(
           /\n\n<system-reminder>\n<total_tokens>\d+ tokens left<\/total_tokens>\n<\/system-reminder>$/u,
           "",
@@ -143,7 +141,6 @@ await withVerifierCleanup(async () => {
           mode === "scoped-chat" &&
           tools.some((tool) => tool.name === "ToolSearch")
         ) {
-          // Claude advertises deferred names in its own reminder before loading schemas.
           const prefix = "mcp__rea__";
           const names = new Set(
             tools
@@ -172,7 +169,6 @@ await withVerifierCleanup(async () => {
           }
         }
         if (!analysis) {
-          // Native automatic discovery can begin the conversation while MCP is still connecting.
           const wait = tools.find((t) => t.name === "WaitForMcpServers");
           assert(
             wait,

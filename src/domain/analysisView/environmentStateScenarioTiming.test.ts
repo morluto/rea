@@ -16,7 +16,6 @@ import { scenarioCaptureRecords } from "./scenarioCaptureRecords.js";
 
 const START = Date.parse("2026-10-17T18:00:00.000Z");
 
-/** The book session the HAR fixture times one second apart, as browser scenario exchanges. */
 const EXCHANGES: readonly ScenarioExchange[] = BOOK_ROWS.map(
   ([method, path, body = null, status = 200, sent]) => ({
     method,
@@ -35,10 +34,6 @@ const EXCHANGES: readonly ScenarioExchange[] = BOOK_ROWS.map(
 
 const at = (ms: number): string => new Date(ms).toISOString();
 
-/**
- * The same capture as the browser reports it: each request started when the HAR fixture starts it and finished 5 ms
- * later, observed by the provider 15 ms after its start.
- */
 const timed = (capture: BrowserScenarioCapture): BrowserScenarioCapture => {
   let transaction = 0;
   const items = capture.events.items.map((event) =>
@@ -87,7 +82,6 @@ const verdicts = (state: ReturnType<typeof environmentStateViewOf>) =>
 it("times scenario records from when each request was observed and how long the browser took", () => {
   const capture = scenarioCaptureFixture(EXCHANGES.slice(0, 2));
   const records = scenarioCaptureRecords(timed(capture), "manifest");
-  // The browser's start, not the provider's later observation.
   expect(records.records[1]?.reported).toMatchObject({
     startedDateTime: "2026-10-17T18:00:01.000Z",
     time: 5,

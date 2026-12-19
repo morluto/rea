@@ -16,7 +16,6 @@ import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import type { CliInstance } from "./types.js";
 
-/** Expose the same explicit Apktool requests through one-shot CLI commands. */
 export const registerApktoolCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -45,8 +44,6 @@ export const registerApktoolCommands = (
     {
       description:
         "Decode one APK's manifest, metadata, and string resources with apktool",
-      // The contract admits a relative path, resolved by the provider from
-      // the working directory, so the CLI passes it on as spelled.
       positionals: ["path"],
       jsonText: ["producer_limits"],
       fields: {
@@ -69,7 +66,6 @@ export const registerApktoolCommands = (
       viewDelivery: { invalidJson: "view must be valid JSON" },
     },
     (input, { operation, signal, delivery }) => {
-      // Delivery fields select the reply; the decode takes the rest.
       const owned = run("decode_android_resources")();
       const analyze = () => owned.inspect(input, { signal });
       if (delivery === undefined)

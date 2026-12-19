@@ -21,7 +21,6 @@ import { artifactRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_dwarf_units";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class DwarfUnitsService extends BinaryDiagnosticService<DwarfUnitsPort> {
   inspect(
     rawInput: unknown,

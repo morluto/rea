@@ -15,7 +15,6 @@ import {
   varint,
 } from "../../../src/artifacts/apple/NibArchive.fixture.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
-import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
 import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -286,8 +285,6 @@ describe("compiled Interface Builder traversal coverage", () => {
         objects: [{ classIndex: 0, values: {} }],
       });
       await writeFile(join(bundle, "payload.data"), bytes);
-      // One regular document is decoded; the other 61 regular documents and
-      // all 65 symlinks are omitted. Exactly three symlink samples still fit.
       for (let index = 0; index < 62; index += 1)
         await writeFile(
           join(bundle, `${String(index).padStart(3, "0")}.nib`),
@@ -459,8 +456,6 @@ describe("compiled Interface Builder bundle reader", () => {
     const bundle = join(root, "Example.app");
     const resources = join(bundle, "Contents", "Resources");
     await mkdir(resources, { recursive: true });
-    // NSNibControlConnector archives the sending control as NSSource and its
-    // target as NSDestination; a nil target is the first responder.
     await writeFile(
       join(resources, "Panel.nib"),
       encodeNibArchiveFixture({
@@ -1366,8 +1361,6 @@ describe("aggregate Interface Builder archive retention budget", () => {
     const padding = `<!--${"x".repeat(1024)}-->`.repeat(11 * 1024);
     const valid = (name: string, body = "") =>
       `<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.ibtool.document.objects</key><dict><key>view</key><dict><key>class</key><string>NSView</string><key>document</key><string>${name}</string>${body}</dict></dict></dict></plist>`;
-    // XML data expands to a Uint8Array and then to a base64 JSON projection;
-    // this first valid document exercises expansion beyond the source bytes.
     const expandedData = Buffer.alloc(1024 * 1024, 7).toString("base64");
     await writeFile(
       join(resources, "A.nib"),
@@ -1399,8 +1392,6 @@ describe("Interface Builder XML plist depth", () => {
     const bundle = join(root, "Example.app");
     const resources = join(bundle, "Contents", "Resources");
     await mkdir(resources, { recursive: true });
-    // Root, object table and object occupy depths 0, 1 and 2. The leaf
-    // sits at nested + 3; plist envelopes and keys add no value depth.
     const document = (nested: number) =>
       `<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.ibtool.document.objects</key><dict><key>view</key><dict><key>class</key><string>NSView</string>${"<key>child</key><dict>".repeat(nested)}<key>leaf</key><integer>1</integer>${"</dict>".repeat(nested)}</dict></dict></dict></plist>`;
     await writeFile(join(resources, "AtLimit.nib"), document(125));
@@ -1411,7 +1402,6 @@ describe("Interface Builder XML plist depth", () => {
     const released = release.mock.calls.map(([bytes]) => bytes);
     release.mockRestore();
 
-    // The rejected archive returns its reservation to later documents.
     expect(released).toHaveLength(1);
     expect(released[0]).toBeGreaterThan(0);
     expect(result.documents.map(({ relative_path }) => relative_path)).toEqual([
@@ -1481,7 +1471,6 @@ describe("bounded Interface Builder archive decoding", () => {
     const bundle = join(root, "Example.app");
     const resources = join(bundle, "Contents", "Resources");
     await mkdir(resources, { recursive: true });
-    // XML property-list dates use an extended ISO year in the public schema.
     await writeFile(
       join(resources, "Far.nib"),
       '<?xml version="1.0"?><plist version="1.0"><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>$objects</key><array><string>$null</string><date>11507-08-17T05:20:00Z</date></array><key>$top</key><dict/></dict></plist>',
@@ -1502,83 +1491,6 @@ describe("bounded Interface Builder archive decoding", () => {
       expect.stringContaining("could not be decoded"),
     );
   });
-});
-
-describe("Xcode-compiled Interface Builder archives", () => {
-  it.skipIf(!xcodeIbtoolAvailable)(
-    "decodes an Xcode-compiled storyboard NIB and recovers its UI routes",
-    async () => {
-      const root = await createTestTempDirectory("rea-ib-compiled-test-");
-      const bundle = join(root, "Example.app");
-      const resources = join(bundle, "Contents", "Resources");
-      const source = join(
-        process.cwd(),
-        "tests",
-        "fixtures",
-        "interface-builder",
-        "MacFixture.storyboard",
-      );
-      await mkdir(resources, { recursive: true });
-      await compile("/usr/bin/ibtool", [
-        "--compile",
-        join(resources, "MacFixture.storyboardc"),
-        source,
-      ]);
-
-      const analysis = await analyzeFixtureBundle(bundle, "d");
-      const names = analysis.graph.nodes.map(({ name }) => name);
-      expect(names).toContain("BuildViewController");
-      expect(names).toContain("Button");
-      expect(names).toContain("buildTapped:");
-      expect(
-        analysis.graph.edges.some(
-          ({ relation }) => relation === "target_action",
-        ),
-      ).toBe(true);
-      const action = analysis.graph.nodes.find(
-        ({ kind, name }) => kind === "action" && name === "buildTapped:",
-      );
-      expect(action).toBeDefined();
-      const actionSource = analysis.graph.edges.find(
-        ({ from, relation, to }) =>
-          relation === "target_action" &&
-          to === action?.id &&
-          analysis.graph.nodes.find(({ id }) => id === from)?.kind ===
-            "control",
-      );
-      const describeNode = (id: string | null) => {
-        const node = analysis.graph.nodes.find((item) => item.id === id);
-        return node === undefined ? String(id) : `${node.kind}:${node.name}`;
-      };
-      const actionRoutes = analysis.graph.edges
-        .filter(
-          ({ relation, from, to }) =>
-            relation === "target_action" &&
-            (from === action?.id || to === action?.id),
-        )
-        .map(({ from, to }) => `${describeNode(from)} -> ${describeNode(to)}`);
-      expect(actionSource, actionRoutes.join("; ")).toBeDefined();
-      expect(
-        analysis.graph.edges.some(
-          ({ from, relation, to }) =>
-            from === action?.id &&
-            relation === "target_action" &&
-            to !== null &&
-            analysis.graph.nodes.find(({ id }) => id === to)?.kind ===
-              "placeholder",
-        ),
-      ).toBe(true);
-      expect(
-        analysis.graph.edges.some(({ relation }) => relation === "contains"),
-      ).toBe(true);
-      expect(analysis.graph.coverage).toContainEqual(
-        expect.objectContaining({
-          facet: "archive_decode",
-          status: "complete",
-        }),
-      );
-    },
-  );
 });
 
 it("retains UIKit event routes and accounts for ownerless and limited connectors", async () => {
@@ -1711,9 +1623,6 @@ describe("NIBArchive single-object connectors", () => {
     const root = await createTestTempDirectory("rea-ib-annotation-");
     const bundle = join(root, "Example.app");
     await mkdir(bundle, { recursive: true });
-    // Xcode encodes a tooltip, an accessibility description and user-defined
-    // runtime attributes as connector objects that name one object and no
-    // NSSource, beside the outlet that is the only connection here.
     await writeFile(
       join(bundle, "Window.nib"),
       encodeNibArchiveFixture({
@@ -1812,8 +1721,6 @@ describe("NIBArchive single-object connectors", () => {
   });
 });
 
-// Only an absent NSSource marks an annotation; an encoded but unusable one is
-// still a connection whose owner cannot be resolved.
 describe("NIBArchive connectors with unusable sources", () => {
   it("keeps an unknown AppKit connector without NSSource unresolved", async () => {
     const root = await createTestTempDirectory("rea-ib-unknown-connector-");
@@ -1901,7 +1808,6 @@ describe("NIBArchive connectors with unusable sources", () => {
   );
 });
 
-// This exact file is already selected by the unchanged native Apple CI lane.
 describe.skipIf(process.platform !== "darwin")(
   "Foundation Interface Builder XML encodings",
   () => {

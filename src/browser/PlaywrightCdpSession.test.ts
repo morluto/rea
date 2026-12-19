@@ -25,7 +25,6 @@ it("keeps a listener failure inside the session and rejects later commands with 
   });
   session.on("Runtime.executionContextsCleared", listener);
 
-  // Playwright emits from its connection callback; nothing may escape here.
   raw.emit("Runtime.executionContextsCleared", {});
   raw.emit("Runtime.executionContextsCleared", {});
 

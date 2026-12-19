@@ -1,3 +1,4 @@
+import { isPrintableAsciiByte } from "../printableAscii.js";
 import { hexBytes } from "../../kernel/byteToHex.js";
 import type { HexRecordsMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
@@ -27,19 +28,13 @@ import {
   type HexRecordEncoding,
 } from "./hexRecordSyntax.js";
 
-/**
- * Fixed whole-file ceiling; configurable ceilings are tracked in #6176. Every
- * data byte needs two hex digits, so decoded bytes stay below half of it.
- */
 export const HEX_RECORD_MAX_FILE_BYTES = 128 * 1024 * 1024;
-/** Address-adjacent record runs retained before regions are merged. */
 export const HEX_RECORD_MAX_RUNS = 65_536;
 
 export const HEX_RECORD_ENCODING_LABELS: Readonly<
   Record<HexRecordEncoding, string>
 > = { "intel-hex": "Intel HEX", srec: "S-record" };
 
-/** Decoded bytes for one address-contiguous range; `end` is inclusive. */
 export interface HexRecordRegion {
   readonly start: number;
   readonly end: number;
@@ -51,7 +46,6 @@ export interface HexRecordRegion {
 
 export interface HexRecordImage {
   readonly metadata: HexRecordsMetadata;
-  /** Ascending by address; gaps between regions are unwritten, not zero. */
   readonly regions: readonly HexRecordRegion[];
   readonly terminated: boolean;
   readonly limitations: readonly string[];
@@ -62,10 +56,6 @@ interface DeclaredValue<Value> {
   readonly line: number;
 }
 
-/**
- * Recognize a file only by a fully valid first record at byte 0. A byte-order
- * mark, a leading blank line or an invalid first record is not recognized.
- */
 export const detectHexRecordEncoding = (
   prefix: Uint8Array,
 ): HexRecordEncoding | undefined => {
@@ -82,7 +72,6 @@ export const detectHexRecordEncoding = (
   return parseRecord(encoding, line).ok ? encoding : undefined;
 };
 
-/** Start a streaming decoder whose arena is bounded by the admitted file size. */
 export const createHexRecordDecoder = (
   encoding: HexRecordEncoding,
   fileBytes: number,
@@ -119,7 +108,6 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
 
   constructor(encoding: HexRecordEncoding, fileBytes: number) {
     this.#encoding = encoding;
-    // One extra byte holds the CR of a CRLF line at the maximum length.
     const maxChars = maxLineChars(encoding);
     this.#line = new Uint8Array(maxChars + 1);
     this.#scratch = new Uint8Array(Math.ceil(maxChars / 2));
@@ -179,7 +167,6 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     this.#lineNumber += 1;
     let length = this.#lineLength;
     this.#lineLength = 0;
-    // Only CRLF ends a line; a lone CR remains an invalid character.
     if (lfTerminated && this.#line[length - 1] === CR) length -= 1;
     if (length > maxLineChars(this.#encoding))
       return err(this.#overlong(this.#lineNumber));
@@ -189,8 +176,13 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       this.#encoding,
       this.#line.subarray(0, length),
       this.#scratch,
+      !lfTerminated,
     );
-    if (!parsed.ok) return this.#invalidRecord(parsed.error);
+    if (!parsed.ok)
+      return err({
+        kind: parsed.error.kind,
+        message: `line ${String(this.#lineNumber)}: ${parsed.error.detail}`,
+      });
     if (this.#termination !== undefined)
       return this.#invalidRecord(
         `record follows the termination record at line ${String(this.#termination.line)}`,
@@ -226,7 +218,6 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         return this.#declareStartSegment([value >>> 16, value & 0xffff]);
       }
       default: {
-        // "05": the start linear address.
         const value = readBigEndian(record.data);
         this.#linearRecords = true;
         return this.#declareStart(value, record.type);
@@ -238,15 +229,11 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     this.#dataRecordCount += 1;
     const start = this.#base + address;
     if (this.#baseRecord === "04") {
-      // Extended linear addresses wrap modulo 4 GiB. Only split a run
-      // when the record crosses the end of that address space.
       const beforeWrap = 0x1_0000_0000 - start;
       if (data.length <= beforeWrap) return this.#addData(start, data);
       const first = this.#addData(start, data.subarray(0, beforeWrap));
       return first.ok ? this.#addData(0, data.subarray(beforeWrap)) : first;
     }
-    // Without an extended linear base, keep rejecting records whose
-    // interpretation differs between segmented and linear consumers.
     if (address + data.length > 0x1_0000)
       return this.#invalidRecord(
         `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
@@ -372,7 +359,6 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       if (this.#linearRecords) return "I32HEX";
       return this.#segmentRecords ? "I16HEX" : "I8HEX";
     }
-    // Data record types S1, S2 and S3 each imply a distinct width.
     if (this.#dataTypes.size > 1) return "mixed";
     const [dataType] = this.#dataTypes;
     const type = dataType ?? this.#termination?.value;
@@ -429,7 +415,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       start_segment_ip: this.#startSegment?.value[1] ?? null,
       header_hex: header === undefined ? null : hexBytes(header),
       header_text:
-        header?.every((byte) => byte >= 0x20 && byte <= 0x7e) === true
+        header?.every(isPrintableAsciiByte) === true
           ? String.fromCharCode(...header)
           : null,
       declared_data_record_count: this.#declaredCount?.value ?? null,

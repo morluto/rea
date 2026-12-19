@@ -10,11 +10,9 @@ import {
   createWebScreenshotArtifact,
 } from "../../dist/domain/webScreenshot.js";
 
-// Parse through the tool's input schema so its defaults apply.
 const compareScreenshots = (input) =>
   comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
 
-/** Exercise the production capture boundary on a real, undersized surface. */
 export async function verifyViewportScreenshotE2e(endpoint, origin) {
   const browser = await chromium.connectOverCDP(endpoint);
   const context = await browser.newContext({
@@ -51,8 +49,6 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
         deviceScaleFactor: 0,
         mobile: false,
       });
-      // A capture on another CDP session can restore its own device metrics.
-      // Establish the fixture independently for each page-scale case.
       await emulation.send("Emulation.clearDeviceMetricsOverride");
       await emulation.send("Emulation.setDeviceMetricsOverride", {
         width: 1280,
@@ -149,7 +145,6 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
         "identical",
         `Viewport capture must retain every control pixel: ${JSON.stringify({ scale, compared })}`,
       );
-      // A stable, same-session viewport must still return a normal screenshot.
       await connection.send("Emulation.setDeviceMetricsOverride", {
         width: 1280,
         height: 720,

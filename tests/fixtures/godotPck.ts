@@ -18,7 +18,6 @@ export interface GodotPckMember {
 const pad4 = (bytes: Buffer): Buffer =>
   Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)]);
 
-/** Godot 3.5 exporter layout: 84-byte header, no flags, absolute member offsets. */
 export const buildGodotPck1 = (
   members: readonly GodotPckMember[],
   options: { carrierBytes?: number; fileCount?: number } = {},
@@ -64,28 +63,23 @@ export const buildGodotPck1 = (
   ]);
 };
 
-/**
- * Build a pack with the layout Godot's exporter writes (and GDRE Tools
- * reproduces): format 2 places the directory after a 96-byte header and
- * members after it. Formats 3 and 4 add an eight-byte directory offset to
- * the header and store members before the directory.
- */
 export const buildGodotPck = (
   version: 2 | 3 | 4,
   members: readonly GodotPckMember[],
-  options: { packFlags?: number; fileCount?: number } = {},
+  options: { packFlags?: number; fileCount?: number; dataGap?: number } = {},
 ): Buffer => {
   const data: Buffer[] = [];
   const offsets: number[] = [];
   const memberBytes: Buffer[] = [];
   let dataBytes = 0;
   for (const member of members) {
-    offsets.push(dataBytes);
-    const bytes = pad4(Buffer.from(member.data));
-    memberBytes.push(Buffer.from(member.data));
+    offsets.push((options.dataGap ?? 0) + dataBytes);
+    const bytes = Buffer.from(member.data);
+    memberBytes.push(bytes);
     data.push(bytes);
     dataBytes += bytes.length;
   }
+  const gap = Buffer.alloc(options.dataGap ?? 0);
   const directory = Buffer.concat([
     pckU32(options.fileCount ?? members.length),
     ...members.flatMap((member, index) => {
@@ -113,15 +107,15 @@ export const buildGodotPck = (
     pckU32(1),
     pckU32(options.packFlags ?? (version >= 3 ? 2 : 0)),
     pckU64(fileBase),
-    ...(version >= 3 ? [pckU64(headerBytes + dataBytes)] : []),
+    ...(version >= 3 ? [pckU64(headerBytes + gap.length + dataBytes)] : []),
   ]);
   const paddedHeader = Buffer.concat([
     header,
     Buffer.alloc(headerBytes - header.length),
   ]);
   return version === 2
-    ? Buffer.concat([paddedHeader, directory, ...data])
-    : Buffer.concat([paddedHeader, ...data, directory]);
+    ? Buffer.concat([paddedHeader, directory, gap, ...data])
+    : Buffer.concat([paddedHeader, gap, ...data, directory]);
 };
 
 export const embedGodotPck = (pack: Buffer): Buffer =>
@@ -132,7 +126,6 @@ export const embedGodotPck = (pack: Buffer): Buffer =>
     Buffer.from("GDPC"),
   ]);
 
-/** Repeated physical ranges are valid aliases but multiply plaintext I/O per path. */
 export const buildAliasedGodotPck = (
   version: 2 | 3 | 4,
   count: number,

@@ -125,7 +125,6 @@ cliTest(
       status: "exported",
       directory,
       name: "grafana-example",
-      // The served read tools of the state the export derived, as the bundle's server serves them.
       tool_count: 14,
       evidence_id: capture.evidence_id,
       manifest_evidence_id: manifest.evidence_id,
@@ -362,7 +361,6 @@ cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
       await createTestTempDirectory("rea-export-long-path-"),
     );
     const files = await writeEnvironmentServeFiles(root);
-    // Shorter bundle paths fit; the 41-byte nested verifier path reaches the host limit.
     const length = limit - 40;
     let parent = join(root, "long");
     while (Buffer.byteLength(parent) + 1 + 200 < length - 1)

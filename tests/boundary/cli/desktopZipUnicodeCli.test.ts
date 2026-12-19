@@ -101,8 +101,6 @@ cliTest(
         "--json",
       ],
     });
-    // A complete-looking empty view once made this false removal task pass
-    // against the captured end, despite the file still being present.
     expect(absent.exitCode, absent.stdout).toBe(1);
     expect(absent.json).toMatchObject({ code: "invalid_request" });
     const inspected = await cli.run({
@@ -160,7 +158,6 @@ cliTest(
     expect(parseEvidence(exported.json).normalized_result).toMatchObject({
       tasks: [{ name: "zoom", failing_on_seed: ["zoom"] }],
     });
-    // Run the exact emitted reader, without the unavailable AgentEnv framework.
     const module = await readFile(
       join(bundle, "envs/notes/notes_app.py"),
       "utf8",

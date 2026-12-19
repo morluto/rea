@@ -100,7 +100,6 @@ it.each([
         },
       },
     });
-    // Bun ignores the decoder's V8 heap flags, so no fixed heap is reported.
     const heapLimits = {
       old_generation_heap_mib: 192,
       old_generation_heap_source: "default",
@@ -117,9 +116,6 @@ it.each([
   },
 );
 
-// Measured Bun 1.4.2 outcomes at a Job Object commit limit: a 512 MiB limit
-// panicked with exit 3 and a 256 MiB limit threw a JavaScript out-of-memory
-// exception with exit 1. Only the job notification identifies both.
 it.each([
   { label: "a runtime panic", exitCode: 3, stderr: "panic: out of memory" },
   {
@@ -168,7 +164,6 @@ it.each([
         captured_output: { stderr },
       },
     });
-    // The enforced limit is reported only where Bun runs on Windows.
     if (NODE_CAPTURE_PROCESS_MEMORY_LIMIT_BYTES === null)
       expect(projected.details?.reported_limits).not.toHaveProperty(
         "process_memory_limit_bytes",
@@ -181,7 +176,6 @@ it.each([
           },
         },
       });
-    // The same exit without the job notification remains an ordinary failure.
     expect(
       projectAnalysisError(
         historicalCaptureFailure(

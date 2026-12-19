@@ -15,7 +15,6 @@ import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 
 const OPERATION = "inspect_v8_code_cache";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class V8CodeCacheService extends ArtifactProviderService<V8CodeCachePort> {
   inspect(
     rawInput: unknown,

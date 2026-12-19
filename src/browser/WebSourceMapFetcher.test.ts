@@ -72,8 +72,6 @@ it("pipelines the next fetch against decode but admits in request order", async 
   }
   const result = await pending;
   if (!result.ok) throw result.error;
-  // Host fetches stay sequential (one chain at a time, in request order);
-  // the overlap is the next fetch against the current decode.
   expect(maxActive).toBe(1);
   expect(started).toEqual([0, 1, 2, 3, 4, 5]);
   expect(result.value.items.map((item) => item.status)).toEqual([
@@ -218,8 +216,6 @@ it("keeps an included map when an unadmitted sibling cleanup fails", async () =>
   const physical = new Error("sibling response cancellation failed");
   const requests = lookaheadRequests;
   const siblingUrl = requests[1]!.fetchUrl;
-  // Large enough to include this map and to start the next fetch, and too
-  // small to admit that fetch once the included text is charged.
   const fatMap = JSON.stringify({
     version: 3,
     sources: ["map0.js"],
@@ -510,6 +506,9 @@ it("cancels a response body that arrives after its fetch host aborts synchronous
 
 it("retains cleanup when a response arrives after fetch cancellation", async () => {
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = new Error("caller cancelled during fetch");
   const fetching = phaseGate<void, Response>();
   const [body, sibling] = new ReadableStream<Uint8Array>({
@@ -789,7 +788,16 @@ it.each([
         source_map_limits: { fetch_bytes: 1 },
       },
       controller.signal,
-      { fetch: async () => new Response(body) },
+      {
+        fetch: async (_url, options) => {
+          options?.signal?.addEventListener(
+            "abort",
+            (event) => event.stopImmediatePropagation(),
+            { once: true },
+          );
+          return new Response(body);
+        },
+      },
     );
     try {
       await reading;
@@ -1377,3 +1385,46 @@ it.each([
     });
   },
 );
+
+it("cancels a stalled source-map request when the fetch host stops abort propagation", async () => {
+  const controller = new AbortController();
+  const fetching = phaseGate<void, Response>();
+  const reason = new Error("stop before headers");
+  let cancellationReason: unknown;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      cancel(cause) {
+        cancellationReason = cause;
+      },
+    }),
+  );
+  const pending = fetchWebSourceMaps(
+    [request],
+    approvedInput,
+    controller.signal,
+    {
+      fetch: (_url, options) => {
+        options?.signal?.addEventListener(
+          "abort",
+          (event) => event.stopImmediatePropagation(),
+          { once: true },
+        );
+        return fetching.hold();
+      },
+    },
+  );
+  try {
+    await fetching.reached(pending, "waiting for source-map headers");
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation before headers");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    fetching.release(response);
+    await expect.poll(() => cancellationReason).toBe(reason);
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+  } finally {
+    fetching.release(response);
+    await pending;
+  }
+});

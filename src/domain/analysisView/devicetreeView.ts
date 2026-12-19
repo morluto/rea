@@ -2,7 +2,8 @@ import { completeSummaryView } from "./analysisViewBase.js";
 import { indexedRow } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
-import { devicetreeSchema } from "../firmware/devicetree.js";
+import { devicetreeSchema, type Devicetree } from "../firmware/devicetree.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { ok } from "../result.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -49,7 +50,6 @@ export const devicetreeSummarySchema = z.strictObject({
   coverage,
   ...counts,
 });
-/** Fixed-size page context; unbounded summary strings stay in the summary view. */
 export const devicetreePageContextSchema = z.strictObject({
   artifact,
   header,
@@ -57,6 +57,33 @@ export const devicetreePageContextSchema = z.strictObject({
   ...counts,
   alias_count: z.int().nonnegative(),
 });
+const countUnresolvedReferences = (
+  references: Devicetree["references"],
+): number => {
+  let count = 0;
+  for (const { target } of references) {
+    if (target === null) count += 1;
+  }
+  return count;
+};
+
+const unresolvedReferences = cachedImmutableJsonIndex((report: Devicetree) =>
+  countUnresolvedReferences(report.references),
+);
+const nodeIndexes = cachedImmutableJsonIndex((report: Devicetree) => {
+  const indexes = new Map<string, number>();
+  for (const [index, node] of report.nodes.entries())
+    indexes.set(node.path, index);
+  return indexes;
+});
+
+const findNodeIndex = (report: Devicetree, path: string): number => {
+  const indexes = nodeIndexes(report);
+  return indexes === undefined
+    ? report.nodes.findIndex((node) => node.path === path)
+    : (indexes.get(path) ?? -1);
+};
+
 export const projectDevicetreeView = createReportProjector(
   devicetreeSchema,
   ["summary", "devicetree"],
@@ -72,9 +99,8 @@ export const projectDevicetreeView = createReportProjector(
       coverage: r.coverage,
       reservation_count: r.reservations.length,
       reference_count: r.references.length,
-      unresolved_reference_count: r.references.filter(
-        (ref) => ref.target === null,
-      ).length,
+      unresolved_reference_count:
+        unresolvedReferences(r) ?? countUnresolvedReferences(r.references),
     };
     const shared = {
       ...artifactReportContext(parent, "inspect_devicetree", r),
@@ -100,9 +126,7 @@ export const projectDevicetreeView = createReportProjector(
     )
       return invalidAnalysisView("path selects only nodes or properties.");
     const nodeIndex =
-      view.path === undefined
-        ? -1
-        : r.nodes.findIndex((n) => n.path === view.path);
+      view.path === undefined ? -1 : findNodeIndex(r, view.path);
     const node = r.nodes[nodeIndex];
     if (view.collection === "properties" && node === undefined)
       return invalidAnalysisView(

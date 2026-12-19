@@ -51,6 +51,32 @@ it.each(["loadFile", "loadURL"])(
   },
 );
 
+it.each([
+  ["http", "80"],
+  ["https", "443"],
+])(
+  "removes URL userinfo from a %s BrowserWindow loadURL renderer path",
+  (scheme, port) => {
+    const raw = `${scheme}://fixture:placeholder@app.example.test:${port}/index.html?page=1#top`;
+    const clean = `${scheme}://app.example.test:${port}/index.html?page=1#top`;
+    const analysis = analyzeCommonJsStaticFixture(
+      `const{BrowserWindow}=require('electron');const win=new BrowserWindow();win.loadURL(${JSON.stringify(raw)});new BrowserWindow().loadURL("https://app.example.test/users/@me");`,
+    );
+    expect(analysis.role_paths.map(({ path }) => path)).toEqual([
+      clean,
+      "https://app.example.test/users/@me",
+    ]);
+    expect(analysis.endpoints.map(({ value }) => value)).toEqual([
+      clean,
+      "https://app.example.test/users/@me",
+    ]);
+    const intended = new URL(raw);
+    intended.username = "";
+    intended.password = "";
+    expect(new URL(clean).href).toBe(intended.href);
+  },
+);
+
 const absoluteParts = [
   ["/app", "/shared/preload.js"],
   ["ignored", "/app", "preload.js"],
@@ -471,8 +497,6 @@ it("retains Worker URL references through their separate URL-aware producer", ()
   expect(analysis.role_paths).toEqual([]);
 });
 
-// Node reads `options.eval` as a truthiness test: any falsy value loads the
-// URL filename, and any truthy value rejects it with ERR_INVALID_ARG_VALUE.
 it.each([
   ["no options", "", true],
   ["an explicit false", ", { eval: false }", true],

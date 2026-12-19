@@ -25,17 +25,10 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-// The Game Boy global checksum sums the whole file in bounded reads.
 const CHECKSUM_CHUNK_BYTES = 1024 * 1024;
 
 type ExactRead = ReturnType<typeof createExactArtifactRead>;
 
-/**
- * Shared shape of the Game Boy and Game Boy Advance readers: header facts
- * from the domain parser, and members that are stored ranges of the file.
- * Nothing is decrypted, decompressed or executed; checksum and logo
- * disagreements stay limitations.
- */
 abstract class HandheldRomArtifactReader<
   Image extends GameBoyRomImage | GbaRomImage,
 > extends PositionalArtifactReader<Image["metadata"]> {
@@ -48,10 +41,8 @@ abstract class HandheldRomArtifactReader<
     super(path, label, admitted);
   }
 
-  /** Bytes the header occupies; a shorter file is refused by the parser. */
   protected abstract readonly headerEnd: number;
 
-  /** Member ranges, which depend only on the file size. */
   protected abstract memberRegions(
     fileSize: number,
   ): readonly { readonly length: number }[];
@@ -67,8 +58,6 @@ abstract class HandheldRomArtifactReader<
   ): Promise<PositionalArtifactEntries<Image["metadata"]>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
-    // The members follow from the size alone, so the allowance is charged
-    // before the Game Boy checksum reads the whole file.
     if (fileSize >= this.headerEnd) this.#admitMembers(fileSize);
     let image: Image;
     try {
@@ -95,7 +84,6 @@ abstract class HandheldRomArtifactReader<
     };
   }
 
-  /** The program member repeats the header range; each is hashed separately. */
   #admitMembers(fileSize: number): void {
     admitPositionalRegionBytes(
       this.memberRegions(fileSize),
@@ -105,11 +93,6 @@ abstract class HandheldRomArtifactReader<
   }
 }
 
-/**
- * Game Boy and Game Boy Color cartridge ROM. `header.bin` is 0x100..0x150 and
- * `program.bin` is the whole file. The global checksum is summed over the
- * file in bounded reads.
- */
 export class GameBoyRomArtifactReader extends HandheldRomArtifactReader<GameBoyRomImage> {
   override readonly format = GAME_BOY_FORMAT;
 
@@ -144,10 +127,6 @@ export class GameBoyRomArtifactReader extends HandheldRomArtifactReader<GameBoyR
   }
 }
 
-/**
- * Game Boy Advance cartridge ROM. `header.bin` is 0x00..0xC0 and
- * `program.bin` is the whole file.
- */
 export class GbaRomArtifactReader extends HandheldRomArtifactReader<GbaRomImage> {
   override readonly format = GBA_FORMAT;
 

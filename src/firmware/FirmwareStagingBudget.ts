@@ -16,7 +16,6 @@ const joinRawPath = (directory: Buffer, name: Uint8Array): Buffer =>
     ? Buffer.concat([directory, name])
     : Buffer.concat([directory, SEP_BYTES, name]);
 
-/** Parameters for lightweight staging-budget verification while extraction runs. */
 export interface FirmwareStagingBudgetCheck {
   readonly root: string;
   readonly maxBytes: number;
@@ -27,7 +26,6 @@ export interface FirmwareStagingBudgetCheck {
   readonly deadline?: FirmwareDeadline | undefined;
 }
 
-/** Observed entry count and regular-file bytes in the staging directory. */
 export interface FirmwareStagingUsage {
   readonly bytes: number;
   readonly entries: number;
@@ -74,11 +72,6 @@ const flushStagingBudgetStats = async (
   }
 };
 
-/**
- * Lightweight staging-budget check used during command execution: counts
- * entries and regular-file bytes without decoding names, sorting, or reading
- * symlink targets.
- */
 export const checkFirmwareStagingBudget = async (
   options: FirmwareStagingBudgetCheck,
 ): Promise<FirmwareStagingUsage> => {

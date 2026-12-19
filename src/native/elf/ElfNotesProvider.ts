@@ -25,7 +25,6 @@ import { parseElfNotesFromHandle } from "./ElfNoteParser.js";
 
 const OPERATION = "inspect_elf_notes";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class ElfNotesProvider implements ElfNotesPort {
   readonly identity = ELF_NOTES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

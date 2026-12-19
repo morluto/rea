@@ -32,7 +32,6 @@ export const FUNCTIONS = [
   },
 ] as const;
 
-/** Write the fixture target without opening a provider session. */
 export const writeKunaTarget = async (
   root: string,
   bytes: Uint8Array | string = elfNoteFixture({ bits: 64, type: 2 }),
@@ -74,7 +73,6 @@ export const session = async (
       ...(singleFunctionRuns === undefined ? {} : { singleFunctionRuns }),
     },
   );
-  // Finished hooks run in reverse order: clients, shared cache, then root.
   onTestFinished(async () => {
     const closed = await provider.closeOwnedResources();
     if (!closed.ok) throw closed.error;
@@ -116,10 +114,6 @@ export const exportsOf = async (kuna: string) =>
     ({ argv }) => argv[0] === "decompile-project",
   );
 
-/**
- * Launch for real, but have cleanup of the selected subcommand report an
- * unproven stop until `release` is called, as a lost ownership proof would.
- */
 export const unprovenCleanupLauncher = (subcommand: string) => {
   let proven = false;
   const launcher: KunaProcessLauncher = async (options) => {
@@ -138,7 +132,6 @@ export const unprovenCleanupLauncher = (subcommand: string) => {
   return { launcher, release: () => (proven = true) };
 };
 
-/** Wait for a real child invocation, while preserving an early operation failure. */
 export const awaitKunaCommand = async (
   kuna: string,
   command: string,

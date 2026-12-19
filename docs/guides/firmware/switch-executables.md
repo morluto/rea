@@ -51,7 +51,7 @@ larger value on the next `inspect_artifact` or `extract_artifact` call, for
 example `rea inspect-artifact main.nso --artifact-limits '{"expanded_bytes":1073741824}' --json`.
 
 For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
-`observed_sha256` is the digest REA computed. `hash_status` is:
+`observed_sha256` is the digest REA computed. `format_metadata.hash_status` is:
 
 - `match` or `mismatch` when the header's flag asks for a check;
 - `not-checked` when it does not (both digests are still reported);
@@ -60,11 +60,20 @@ For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
 A mismatch is a limitation on that entry and on the inventory. It does not
 drop the segment.
 
+Bytes after the fixed NSO header and the last non-empty stored segment leave
+coverage `unknown`, including NUL bytes. The limitation gives their count and
+starting file offset; segments remain available. [`elf2nso`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nso.c) writes its header
+and three compressed segments without final padding. Qualifying unexplained
+bytes is REA's coverage policy, not a rule enforced by that producer.
+
 ## Truncated and malformed files
 
-A missing magic or a header shorter than `0x100` bytes (NSO) or `0x80` bytes
-(NRO) refuses the file as malformed. So does an NSO segment that overlaps the
-header, or an NRO segment that ends past the declared image size.
+A missing magic refuses the file as malformed. A file with the magic that ends
+before the `0x100`-byte NSO header or the `0x80`-byte NRO header is refused as
+truncated, and the refusal names the available and required byte counts. An
+NSO segment that overlaps the header, an NRO that declares an image size
+smaller than its header, and an NRO segment that ends past the declared image
+size are refused as malformed.
 
 A segment or asset whose stored range ends past the end of the file is listed
 with a `truncated` limitation, and opening it is refused while the rest of the
@@ -76,6 +85,24 @@ ranges also leave coverage `unknown`. The inventory reports that suffix's file
 offset and length while retaining the declared assets. A non-empty asset
 whose start falls inside the ASET header is omitted and named in a
 limitation. Other assets and executable segments remain available.
+
+## Extract an intact segment from a short NRO
+
+Run `rea inspect-artifact main.nro --detail complete --json` and check the
+occurrences in the `inventory_artifact` step. A truncated `assets/icon.jpg`
+can have `hash_status: "unavailable"` while `text.bin` has
+`hash_status: "verified"`. The latter means REA hashed the available text.
+Its `format_metadata.hash_status` remains `not-checked` because the NRO
+supplies no segment digest to compare.
+
+To extract just the text, replace `occ_EXAMPLE` with the `occurrence_id` of
+`text.bin` and choose a fresh output directory. Selecting the truncated
+icon fails with `details.reason: "unavailable"`. Obtain the complete file
+if you need that asset.
+
+```sh
+rea extract-artifact main.nro --occurrence-id occ_EXAMPLE --output-root /absolute/nro-text --json
+```
 
 ## CLI
 

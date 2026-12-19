@@ -37,6 +37,13 @@ const failureOf = (run: () => unknown) => {
   throw new Error("expected a parse failure");
 };
 
+it("does not produce empty resource-gap ranges", () => {
+  const layout = layoutOf(
+    mqlProgram({ resources: [{ name: "a", payload: Buffer.alloc(8) }] }),
+  );
+  expect(layout.unclaimedRanges ?? []).toEqual([]);
+});
+
 describe("MetaTrader program header", () => {
   it("reads the EX5 program type, build and property slots", () => {
     const { metadata, regions, limitations } = layoutOf(
@@ -120,7 +127,6 @@ describe("MetaTrader program header", () => {
 
   it("keeps an unknown program type code and empty or ill-formed slots", () => {
     const bytes = mqlProgram({ programType: 7, copyright: "" });
-    // A lone high surrogate in the link slot.
     bytes.writeUInt16LE(0xd800, 0x1a8);
     bytes.writeUInt16LE(0x0041, 0x1aa);
     const { metadata } = layoutOf(bytes);
@@ -224,6 +230,27 @@ describe("MetaTrader program resources", () => {
     expect(limitations).toEqual([
       expect.stringContaining("record 1 payload of 65535 bytes"),
     ]);
+  });
+
+  it("reports a resource section cut before its declared end as truncated", () => {
+    const bytes = mqlProgram({
+      resources: [{ name: "a", payload: Buffer.alloc(16, 1) }],
+    });
+    const declaredEnd = bytes.readUInt32LE(0x18) + bytes.readUInt32LE(0x1c);
+    const cut = bytes.subarray(0, bytes.length - 8);
+    const header = parseMqlProgramHeader(
+      cut.subarray(0, MQL_PROGRAM_HEADER_BYTES),
+      cut.length,
+    );
+    expect(
+      failureOf(() => mqlProgramResourceTableRange(header, cut.length)),
+    ).toMatchObject({
+      kind: "truncated",
+      format: "mql-program",
+      offset: 0x1c,
+      field: "resource_section",
+      extent: { availableBytes: cut.length, requiredBytes: declaredEnd },
+    });
   });
 
   it("refuses a resource table that is inconsistent with the file", () => {

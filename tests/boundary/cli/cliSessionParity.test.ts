@@ -6,8 +6,6 @@ import {
   definedCliEnvironment,
 } from "../../support/cli/cliFixture.js";
 
-// The file session and the executable run one shared one-shot owner. Compare
-// a fresh process with the session itself: `cli.run` may route either way.
 cliTest.for([
   { name: "a formatted version report", arguments: ["--version", "--json"] },
   {
@@ -19,8 +17,6 @@ cliTest.for([
     arguments: ["capabilities", "--json", "--token-limit", "5"],
   },
   {
-    // The session's own stdin carries its frames; a command that reads
-    // stdin must see the same empty input a fresh process does.
     name: "a command reading absent stdin",
     arguments: ["compare-wasm-interfaces", "-", "--json"],
   },

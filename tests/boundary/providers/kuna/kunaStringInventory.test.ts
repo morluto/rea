@@ -40,7 +40,6 @@ const document = () => ({
 const wire = (value: unknown) =>
   JSON.stringify(value).replace(/"@(\d+)"/gu, "$1");
 
-/** Stream `text` through a reader in `chunkBytes` pieces, as Kuna's stdout arrives. */
 const read = async (text: string, chunkBytes = 64 * 1024) => {
   const bytes = Buffer.from(text);
   const chunks: Buffer[] = [];
@@ -242,7 +241,6 @@ it("signals the first contradiction while Kuna is still writing", async () => {
 
 it("refuses retention beyond live heap headroom and stops the scan", async () => {
   const heap = v8.getHeapStatistics();
-  // The first retained row samples headroom.
   vi.mocked(v8.getHeapStatistics).mockReturnValueOnce({
     ...heap,
     total_available_size: 1024,
@@ -270,7 +268,6 @@ it("refuses a kept string while it is assembled, before Kuna finishes it", async
     ...heap,
     total_available_size: 1024,
   });
-  // One sampling interval of text, still inside one unterminated string.
   reader.write(Buffer.from("x".repeat(64 * 1024)));
   await new Promise((resolve) => setImmediate(resolve));
   expect(reader.rejection).toMatchObject({
@@ -304,7 +301,6 @@ it("drops ignored strings unassembled, without sampling headroom", async () => {
     wire({ ...document(), padding: "x".repeat(4 * 1024 * 1024) }),
   );
   expect(result.ok).toBe(true);
-  // Only the one retained row's admission is sampled.
   expect(vi.mocked(v8.getHeapStatistics).mock.calls.length - sampled).toBe(1);
 });
 

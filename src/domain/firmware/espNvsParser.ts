@@ -1,3 +1,4 @@
+import { hex32Literal as hex32 } from "../hex32Literal.js";
 import { setImmediate } from "node:timers/promises";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { BinaryReader, readUint32At } from "../binaryContainer.js";
@@ -7,6 +8,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  truncatedInput,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -31,9 +33,6 @@ import {
 } from "./espNvsItemDecoder.js";
 import { reassembleNvsV2Blobs } from "./espNvsBlobReassembly.js";
 
-const hex32 = (value: number): string => `0x${(value >>> 0).toString(16)}`;
-
-/** ESP-IDF `Page::PageState` values; see `nvs_constants.h`. */
 const PAGE_STATES: ReadonlyMap<number, EspNvsPageState> = new Map([
   [0xffff_ffff, "empty"],
   [0xffff_fffe, "active"],
@@ -43,14 +42,12 @@ const PAGE_STATES: ReadonlyMap<number, EspNvsPageState> = new Map([
   [0x0000_0000, "invalid"],
 ]);
 
-/** Page states whose entries ESP-IDF reads. */
 const READABLE_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
   "active",
   "full",
   "freeing",
 ]);
 
-/** Initialized ESP-IDF page states whose 32-byte header carries version and CRC32. */
 const INITIALIZED_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
   "active",
   "full",
@@ -61,31 +58,33 @@ const INITIALIZED_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
 const ENTRIES_PER_PAGE = ESP_NVS_ENTRY_COUNT;
 const PAGES_PER_YIELD = 16;
 
-/**
- * Whether `prefix` begins a standalone 4096-byte-multiple ESP-IDF v1/v2 NVS
- * partition: an initialized page state, v1/v2 format byte (`0xff`/`0xfe`),
- * ESP-IDF's 19 `0xff` reserved header bytes, and a matching header CRC32.
- */
+const espNvsPageExtent = (prefix: Uint8Array): number | undefined => {
+  if (prefix.length < 9) return undefined;
+  const state = PAGE_STATES.get(readUint32At(prefix, 0, true));
+  if (state === undefined || !INITIALIZED_PAGE_STATES.has(state))
+    return undefined;
+  const versionByte = prefix[8]!;
+  if (versionByte !== 0xfe && versionByte !== 0xff) return undefined;
+  for (let i = 9; i < Math.min(prefix.length, 28); i += 1)
+    if (prefix[i] !== 0xff) return undefined;
+  const headerBytes = Math.min(prefix.length, ESP_NVS_ENTRY_TABLE_OFFSET);
+  if (headerBytes > 28) {
+    const crc = espIdfCrc32(prefix.subarray(4, 28));
+    for (let i = 28; i < headerBytes; i += 1)
+      if (prefix[i] !== ((crc >>> ((i - 28) * 8)) & 0xff)) return undefined;
+  }
+  return headerBytes === ESP_NVS_ENTRY_TABLE_OFFSET
+    ? ESP_NVS_PAGE_BYTES
+    : ESP_NVS_ENTRY_TABLE_OFFSET;
+};
+
 export const hasEspNvsHeader = (
   prefix: Uint8Array,
   fileSize: number,
-): boolean => {
-  if (
-    fileSize < ESP_NVS_PAGE_BYTES ||
-    fileSize % ESP_NVS_PAGE_BYTES !== 0 ||
-    prefix.length < ESP_NVS_ENTRY_TABLE_OFFSET
-  ) {
-    return false;
-  }
-  const state = PAGE_STATES.get(readUint32At(prefix, 0, true));
-  if (state === undefined || !INITIALIZED_PAGE_STATES.has(state)) return false;
-  const versionByte = prefix[8]!;
-  if (versionByte !== 0xfe && versionByte !== 0xff) return false;
-  for (let i = 9; i < 28; i += 1) {
-    if (prefix[i] !== 0xff) return false;
-  }
-  return espIdfCrc32(prefix.subarray(4, 28)) === readUint32At(prefix, 28, true);
-};
+): boolean =>
+  fileSize >= ESP_NVS_PAGE_BYTES &&
+  fileSize % ESP_NVS_PAGE_BYTES === 0 &&
+  espNvsPageExtent(prefix) === ESP_NVS_PAGE_BYTES;
 
 interface PageWalkAccumulator {
   readonly pages: EspNvsPageSummary[];
@@ -129,7 +128,6 @@ const undecodedReason = (
   return "its state is not an ESP-IDF page state";
 };
 
-/** Decode the written entries of a page whose header and state ESP-IDF reads. */
 const walkPageEntries = (
   page: {
     readonly pageBytes: Buffer;
@@ -272,8 +270,6 @@ const decodeSinglePage = (
         acc,
       )
     : { inconsistentItems: 0, consistentItems: 0 };
-  // NVS encryption (XTS-AES) leaves the page header and entry-state bitmap in
-  // plaintext and encrypts each 32-byte entry, so every item header fails.
   if (inconsistentItems > 0 && consistentItems === 0)
     recordAnomaly(
       acc,
@@ -299,19 +295,11 @@ const decodeSinglePage = (
   });
 };
 
-/** The type class under which ESP-IDF looks an item up; both blob forms share one. */
 const lookupClass = (entry: PendingNvsEntry): string =>
   entry.data_type === "blob_v1" || entry.data_type === "blob_v2"
     ? "blob"
     : String(entry.raw_type_code);
 
-/**
- * Mark every copy of a namespace, key and type older than its newest copy.
- * A rewrite writes the new item before erasing the old one, and a page move
- * copies items before the freeing page is erased, so an interruption leaves
- * both. The newest copy has the higher page sequence number, or the later
- * slot on the same page. Orphan blob chunks are not lookup targets.
- */
 const markSuperseded = (
   entries: PendingNvsEntry[],
   seqByPage: ReadonlyMap<number, number>,
@@ -370,13 +358,14 @@ export interface ParseEspNvsOptions {
   readonly onCheckpoint?: (() => void) | undefined;
 }
 
-/** Decode a complete ESP-IDF v1/v2 Non-Volatile Storage partition slice. */
 export const parseEspNvsPartition = async (
   options: ParseEspNvsOptions,
 ): Promise<
   Result<
     EspNvsReport,
-    ParseFailureError<"malformed"> | ParseFailureError<"limit">
+    | ParseFailureError<"malformed">
+    | ParseFailureError<"truncated">
+    | ParseFailureError<"limit">
   >
 > => {
   const {
@@ -387,14 +376,11 @@ export const parseEspNvsPartition = async (
     maxDecodedBytes = DEFAULT_ESP_NVS_MAX_DECODED_BYTES,
     onCheckpoint,
   } = options;
-  if (
-    partitionOffset >= artifact.bytes ||
-    sliceBytes.length < ESP_NVS_PAGE_BYTES
-  ) {
+  if (partitionOffset >= artifact.bytes) {
     return err(
       malformedInput(
         "esp-nvs",
-        `partition_offset ${String(partitionOffset)} leaves fewer than ${String(ESP_NVS_PAGE_BYTES)} bytes (one NVS page) in the ${String(artifact.bytes)}-byte file.`,
+        `partition_offset ${String(partitionOffset)} starts at or beyond the end of the ${String(artifact.bytes)}-byte file.`,
       ),
     );
   }
@@ -407,6 +393,32 @@ export const parseEspNvsPartition = async (
       malformedInput(
         "esp-nvs",
         `Requested partition_bytes (${String(partitionBytes)}) at partition_offset ${String(partitionOffset)} exceeds the ${String(artifact.bytes)}-byte file.`,
+      ),
+    );
+  }
+  if (sliceBytes.length < ESP_NVS_PAGE_BYTES) {
+    const requiredBytes =
+      partitionBytes === undefined &&
+      sliceBytes.length === artifact.bytes - partitionOffset
+        ? espNvsPageExtent(sliceBytes)
+        : undefined;
+    if (requiredBytes !== undefined)
+      return err(
+        truncatedInput(
+          "esp-nvs",
+          `ESP-IDF NVS page is truncated: the slice holds ${String(sliceBytes.length)} of its ${String(requiredBytes)} bytes.`,
+          {
+            offset: partitionOffset,
+            field:
+              requiredBytes === ESP_NVS_PAGE_BYTES ? "page" : "page_header",
+            extent: { availableBytes: sliceBytes.length, requiredBytes },
+          },
+        ),
+      );
+    return err(
+      malformedInput(
+        "esp-nvs",
+        `partition_offset ${String(partitionOffset)} leaves fewer than ${String(ESP_NVS_PAGE_BYTES)} bytes (one NVS page) in the ${String(artifact.bytes)}-byte file.`,
       ),
     );
   }

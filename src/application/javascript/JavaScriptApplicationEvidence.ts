@@ -18,7 +18,6 @@ import {
 } from "../../domain/jsonValue.js";
 import type { ProgressReporter } from "../../ports/ProgressReporter.js";
 
-/** Create owned analysis Evidence while allowing request cancellation during sealing and hashing. */
 export const createOwnedJavaScriptApplicationEvidenceCooperatively = async (
   input: AnalyzeJavaScriptApplicationInput,
   result: JavaScriptApplicationAnalysisResult,
@@ -39,7 +38,6 @@ export const createOwnedJavaScriptApplicationEvidenceCooperatively = async (
     "validate_javascript_application_evidence",
     "Validating the immutable application Evidence JSON",
   );
-  // The Evidence envelope consumes the completed immutable validation cache.
   await completeJavaScriptAnalysisSteps(
     jsonValueValidationSteps(snapshot),
     signal,

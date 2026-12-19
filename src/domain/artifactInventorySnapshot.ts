@@ -5,7 +5,6 @@ import type {
   IntegrityContradiction,
 } from "./artifactGraph.js";
 
-/** Immutable inventory produced by one complete artifact scan. */
 export type ArtifactInventorySnapshot = {
   readonly manifest: ArtifactInventoryResult["manifest"];
   readonly root_digest?: ArtifactInventoryResult["root_digest"];

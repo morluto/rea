@@ -63,6 +63,55 @@ cliTest(
 );
 
 cliTest(
+  "persists the Kuna command and reports its origin to the Kuna probe",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-kuna-config-");
+    const xdg = join(home, ".config");
+    const saved = join(home, "saved", "kuna");
+    const override = join(home, "override", "kuna");
+    const setting = "REA_KUNA_COMMAND";
+    const run = (args: readonly string[], kuna?: string) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          [setting]: kuna,
+        },
+        freshProcess: true,
+      });
+
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+    expect(
+      JSON.parse(await readFile(join(xdg, "rea", "rea.json"), "utf8")),
+    ).toMatchObject({ [setting]: saved });
+
+    for (const [kuna, value, source] of [
+      [undefined, saved, "config"],
+      [override, override, "env"],
+    ] as const) {
+      expect(
+        (await run(["config", "--get", setting], kuna)).json,
+      ).toMatchObject({ setting, value, source });
+      expect(
+        (await run(["doctor", "--provider", "kuna"], kuna)).json,
+      ).toMatchObject({
+        providerInspections: expect.arrayContaining([
+          expect.objectContaining({
+            id: "kuna",
+            configured: true,
+            providerSettings: { [setting]: { value, source } },
+          }),
+        ]),
+      });
+    }
+  },
+);
+
+cliTest(
   "reports persisted setting origins and keeps startup recovery actionable",
   async ({ cli }) => {
     const home = await createTestTempDirectory("rea-user-config-cli-");
@@ -75,6 +124,7 @@ cliTest(
       USERPROFILE: home,
       XDG_CONFIG_HOME: xdg,
       JAVA_HOME: undefined,
+      GHIDRA_INSTALL_DIR: undefined,
       HOPPER_LAUNCHER_PATH: undefined,
     };
     const run = (
@@ -100,6 +150,18 @@ cliTest(
     ).toMatchObject({
       value: override,
       source: "env",
+    });
+
+    const unsetGhidra = await run([
+      "config",
+      "--get",
+      "GHIDRA_INSTALL_DIR",
+      "--json",
+    ]);
+    expect(unsetGhidra.json).toEqual({
+      setting: "GHIDRA_INSTALL_DIR",
+      value: null,
+      source: "none",
     });
 
     const emptyOverride = { ...environment, JAVA_HOME: "" };
@@ -436,8 +498,6 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-// Linux verifies a launcher against authenticated publisher metadata. The macOS
-// fixture can exercise selection with a local executable and no publisher access.
 cliTest.runIf(process.platform === "darwin")(
   "doctor uses the selected client file for Hopper and ILSpy probes",
   async ({ cli }) => {

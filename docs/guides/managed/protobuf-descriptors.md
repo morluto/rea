@@ -24,8 +24,8 @@ For each recovered file the report lists:
 - `services` with each method's input and output types and streaming flags;
 - its `bytes` and `sha256`.
 
-`descriptor_set` is a `FileDescriptorSet` of every recovered file, base64
-encoded:
+When no descriptors are recovered, `descriptor_set` is `null`. Otherwise,
+`descriptor_set.base64` encodes a `FileDescriptorSet` of all recovered files.
 
 - files come dependencies first;
 - well-known protobuf imports (`google/protobuf/*.proto`) are added from
@@ -33,14 +33,55 @@ encoded:
 - imports that are neither recovered nor bundled are listed in
   `missing_dependencies`, and coverage is then `partial`.
 
-Request complete delivery, since a large result otherwise returns its summary,
-and write the set to a file to decode captured gRPC or protobuf payloads with
-[web network captures](../web/web-network-captures.md)
-`protobuf.schema.descriptor_set_path`:
+Repeated file names keep the first descriptor and its original bytes.
+Identical repeats do not lower coverage. Different decoded bytes make coverage
+`partial` and add a limitation with the number of conflicting copies. Other
+recovered files remain available in the descriptor set.
+
+## Delivery when detail is omitted
+
+`recover_protobuf_descriptors` uses the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+when you omit `detail`. The CLI returns complete Evidence inline when it fits.
+A larger result can return a per-file summary with `delivery` facts about the
+budget and complete size. The summary omits the `descriptor_set` base64 data.
+If the summary and delivery metadata also exceed the budget, the CLI omits
+`summary` and returns the delivery facts and any bundle receipt.
+
+When the CLI retains the complete record, `evidence_bundle.path` gives the
+bundle path. Follow `delivery.next` when present to page the complete record
+without rescanning. With `--no-retain` or an unavailable cache, delivery reports
+`retained: "not-retained"`. Follow `delivery.rerun` to request the full report
+inline or save it with `--evidence_output`.
+
+An MCP server that retains Evidence and offers `inspect_analysis_view` can
+page the complete report with kind `evidence-json`. If its summary also exceeds
+the budget, look for the paging request at
+`details.reported_limits.agent_budget.next` in the `resource_constraint`
+error. An MCP server without retention returns the complete report when
+`detail` is omitted and refuses explicit summary before scanning.
+
+`--detail complete` / `detail: "complete"` requests the full report inline.
+With `--detail summary` the CLI requires
+`--evidence_output /absolute/path/app.evidence.json` to save the complete
+report at a path you choose.
+
+To decode gRPC or protobuf payloads in
+[web network captures](../web/web-network-captures.md), save the set and use
+its path as `protobuf.schema.descriptor_set_path`. Choose a new output path.
+This example requests `--detail complete` and stops before writing if the set
+is missing or the file already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
-  | jq -er '.normalized_result.descriptor_set.base64' | base64 -d > /absolute/app.pb
+  | node --input-type=module -e '
+    import { json } from "node:stream/consumers"
+    import { writeFile } from "node:fs/promises"
+    const report = await json(process.stdin)
+    const data = report.normalized_result?.descriptor_set?.base64
+    if (!data) throw new Error(report.message ?? "No descriptor set recovered")
+    await writeFile(process.argv[1], data, { encoding: "base64", flag: "wx" })
+  ' /absolute/app.pb
 ```
 
 A `FromBase64String` site whose literals are not base64, or do not decode to a

@@ -1,4 +1,3 @@
-/** Codecs Linux kernel images and modules are compressed with. */
 export type KernelCompressionCodec =
   | "gzip"
   | "bzip2"
@@ -27,7 +26,6 @@ const MAGICS: readonly {
   { codec: "zstd", magic: Buffer.from([0x28, 0xb5, 0x2f, 0xfd]) },
 ];
 
-/** The first of `accepted` whose magic starts at `offset`, or null. */
 export const kernelCompressionCodecAt = <C extends KernelCompressionCodec>(
   bytes: Buffer,
   offset: number,

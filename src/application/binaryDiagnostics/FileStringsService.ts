@@ -23,7 +23,6 @@ import {
 
 const OPERATION = "inspect_file_strings";
 
-/** Printable strings of any local file, shared by CLI and MCP, with one file-wide read. */
 export class FileStringsService {
   readonly #inspection;
 
@@ -60,7 +59,6 @@ export class FileStringsService {
           });
           return {
             chunk: (bytes, position, selected) => {
-              // After the cap is reached the rest is hashed but not decoded.
               if (selected && !scanner.overflowed)
                 scanner.push(bytes, position);
             },

@@ -1,4 +1,3 @@
-// Keep the theme in sync with user choices after the initial paint.
 (() => {
   const root = document.documentElement;
   const storageKey = "rea-theme";
@@ -14,11 +13,12 @@
   }
 
   const applyTheme = () => {
-    // Dark unless the visitor picked light with the switch.
     const theme = choice ?? "dark";
     root.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#0b0e11" : "#ffffff";
+    const metadata = document.querySelector('meta[name="theme-color" i]');
+    if (metadata !== null) {
+      metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
+    }
     window.dispatchEvent(new Event("website-theme-change"));
   };
 
@@ -30,7 +30,6 @@
       (event.key === storageKey || event.key === null)
     ) {
       try {
-        // Another tab may have written a newer choice while this event waited.
         choice = parseChoice(storage.getItem(storageKey));
       } catch {
         return;
@@ -40,7 +39,7 @@
   });
 
   const initializeToggle = async (button) => {
-    const { t } = await import("./i18n.js");
+    let t = (message) => message;
     const updateLabel = () => {
       const label =
         root.dataset.theme === "dark"
@@ -60,14 +59,26 @@
       applyTheme();
     });
     updateLabel();
+    try {
+      const { t: translate } = await import("./i18n.js");
+      t = translate;
+      updateLabel();
+    } catch (cause) {
+      console.error("Theme label translation failed", cause);
+    }
   };
-  document.addEventListener("DOMContentLoaded", () => {
+  const setupToggle = () => {
     const button = document.querySelector("[data-theme-toggle]");
     if (button === null) return;
     initializeToggle(button).catch((cause) => {
-      // Without its label and handler the switch would do nothing.
       button.hidden = true;
       console.error("Theme toggle initialization failed", cause);
     });
-  });
+  };
+  if (
+    document.readyState === "interactive" ||
+    document.readyState === "complete"
+  )
+    setupToggle();
+  else document.addEventListener("DOMContentLoaded", setupToggle);
 })();

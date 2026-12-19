@@ -45,9 +45,6 @@ const fixture = async (existingRoot?: string) => {
   });
   let starts = 0;
   let reads = 0;
-  // Real Hopper profile/capability owners, session, snapshot files and MCP
-  // delivery. Execution replies are injected at AnalysisClient; no native
-  // Hopper process or bridge is exercised.
   const provider: AnalysisProvider = {
     identity: () => hopper.identity(),
     capabilities: () => hopper.capabilities(),

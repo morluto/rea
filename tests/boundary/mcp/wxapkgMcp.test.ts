@@ -49,7 +49,6 @@ it.each(["compact"] as const)(
         ),
       ).toBe(true);
       await call("close_binary", {});
-      // Encrypted PC-client packages remain represented without member guesses.
       await writeFile(path, wxapkgEncryptedBytes());
       await call("open_binary", { path });
       const unknownReply = await call("inspect_artifact", {});
@@ -106,8 +105,6 @@ it("refuses a wxapkg member table above artifact_limits.wxapkg.table_bytes and a
       },
     },
   });
-  // Raising the control admits the table; its zero-filled rows are then
-  // reported as malformed rather than as an admission limit.
   const raised = await call("extract_artifact", {
     artifact_limits: { wxapkg: { table_bytes: declaredTableBytes } },
   });

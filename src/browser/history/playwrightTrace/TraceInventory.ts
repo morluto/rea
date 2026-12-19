@@ -12,7 +12,6 @@ import {
   type TraceStream,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
 
-/** Retain only bounded producer facts; ZIP directory occurrences own member identity. */
 export class TraceInventory {
   readonly members: TraceMember[] = [];
   readonly streams: TraceStream[] = [];
@@ -100,7 +99,6 @@ export class TraceInventory {
     this.retain(row);
     this.diagnostics.push(row);
   }
-  /** References establish directory presence only; payload decoding and image validity stay unknown. */
   finish(incomplete = false): PlaywrightTrace {
     let unavailable = 0;
     let actionBefore = 0;

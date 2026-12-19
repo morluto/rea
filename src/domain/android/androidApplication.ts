@@ -25,7 +25,6 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { ok, type Result } from "../result.js";
 import { isV1SignatureMetadataName } from "../apkSignature/apkV1MetadataName.js";
 
-/** Deterministic, execution-free Android application inventory projection. */
 export const androidApplicationProjectionResultSchema = z.strictObject({
   projection_id: prefixedDigestSchema("adp"),
   root_sha256: digestSchema,
@@ -71,7 +70,6 @@ export type AndroidApplicationProjectionResult = z.infer<
 >;
 type Component = z.infer<typeof projectedComponentSchema>;
 
-/** Project exact APK paths and hashes without decoding or executing target code. */
 export const projectAndroidInventory = (
   source: ParsedInventorySet,
 ): Result<AndroidApplicationProjectionResult, AnalysisInputError> => {

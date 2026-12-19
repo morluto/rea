@@ -11,7 +11,6 @@ import {
   nativeAotPeHydrationFixture,
 } from "../../../tests/fixtures/nativeaotPe.js";
 
-/** The parser's first output allocation; larger streams must grow it. */
 const INITIAL_OUTPUT = 64 * 1024;
 const TARGET = 0x140001010n;
 const fill = (length: number, value = 0xa5): Buffer =>
@@ -25,7 +24,6 @@ const hydrate = (commands: readonly NativeAotHydrationCommand[]) => {
     digest,
     NATIVE_AOT_MAX_REPORT_BYTES,
   );
-  // The overlay is parser-owned; the captured snapshot must stay unchanged.
   expect(nativeAotPeDigest(bytes)).toBe(digest);
   return { summary, expected };
 };
@@ -181,15 +179,11 @@ describe("NativeAOT hydration pointer domain", () => {
       ]);
       const fixtureBase = 0x140000000n;
       bytes.writeBigUInt64LE(imageBase, 0x98 + 24);
-      // Directory rows store absolute VAs. Move them with the image base so
-      // the directory stays admitted and hydration still runs.
       for (const offset of [0x618, 0x620, 0x630, 0x638]) {
         const value = bytes.readBigUInt64LE(offset);
         if (value >= fixtureBase)
           bytes.writeBigUInt64LE(value - fixtureBase + imageBase, offset);
       }
-      // The first inline pointer is at RVA 0x3005. Image base 0x10000 makes
-      // that VA 0x13005, and delta -0x80000000 leaves the unsigned domain.
       bytes.writeInt32LE(delta, 0x1605);
       const summary = parseNativeAotPe(
         bytes,

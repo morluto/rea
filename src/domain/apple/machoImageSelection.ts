@@ -18,13 +18,6 @@ import { readByteSourceSlice, type ByteSource } from "../byteSource.js";
 
 type UniversalMachoHeader = Extract<FatContainerHeader, { state: "parsed" }>;
 
-/**
- * The universal file's own failure, raised once here. `failure.kind` is
- * truncated only where this reader measured bytes ending inside a structure,
- * changed where a read came up short of the measured file, unsupported where
- * the container reader classified the form as outside coverage, and
- * malformed otherwise. `message` is the failure's detail.
- */
 export interface MachoImageSelectionFailure {
   readonly kind: "target";
   readonly message: string;
@@ -39,19 +32,11 @@ const targetFailure = (
   failure,
 });
 
-/**
- * The universal file's own failure for a FAT header the container reader did
- * not parse. A header or table past the file's measured end carries that
- * reader's extent; `needs-data` remains only when a read returned fewer bytes
- * than the measured size admits.
- */
 const unparsedHeaderFailure = (
   fat: Exclude<FatContainerHeader, { state: "parsed" | "not-fat" }>,
 ): MachoImageSelectionFailure => {
   if (fat.state === "malformed")
     return targetFailure(machoFailure.malformed(fat.reason));
-  // The measured size admits the header, so bytes still missing after the
-  // read mean the file changed while it was read.
   if (fat.state === "needs-data")
     return targetFailure(
       machoFailure.changed(
@@ -63,12 +48,6 @@ const unparsedHeaderFailure = (
   );
 };
 
-/**
- * Check one selected declaration against its slice's observed header prefix.
- * The table entry and the slice header are two records in the same file, so
- * their disagreement breaks the container's own rule: malformed, never the
- * caller's selection.
- */
 const sliceFailure = (
   slice: FatSliceDeclaration,
   containerSize: number,
@@ -102,8 +81,6 @@ const admitUniversalMachoImage = (
   );
   if (identity.state === "failed") return err(targetFailure(identity.failure));
   if (identity.state !== "mach-o") return ok(null);
-  // Every range is valid here; aliased declarations are a malformed container,
-  // as the artifact reader also rules, not slices to choose between.
   const overlap = findOverlappingFatSlices(fat.slices);
   return overlap === null
     ? ok(fat)
@@ -112,10 +89,6 @@ const admitUniversalMachoImage = (
       );
 };
 
-/**
- * Admit a complete in-memory universal image whose slices do not overlap;
- * FAT-shaped JVM data remains unselected.
- */
 export const readUniversalMachoImage = (
   bytes: Uint8Array,
 ): Result<UniversalMachoHeader | null, MachoImageSelectionFailure> => {
@@ -125,7 +98,6 @@ export const readUniversalMachoImage = (
   return admitUniversalMachoImage(fat, bytes);
 };
 
-/** Validate the selected declaration against the complete embedded CPU identity. */
 export const readUniversalMachoSlice = (
   bytes: Buffer,
   header: UniversalMachoHeader,
@@ -141,10 +113,6 @@ export const readUniversalMachoSlice = (
   return failure === null ? ok(image) : err(failure);
 };
 
-/**
- * Admit a universal Mach-O header over a random-access source without buffering
- * slice payloads; returns both the parsed header and the raw container table bytes.
- */
 export const readUniversalMachoImageFromReader = async (
   source: ByteSource,
 ): Promise<
@@ -164,7 +132,6 @@ export const readUniversalMachoImageFromReader = async (
   let fat = readFatContainerHeader(initial, source.size);
   let tableBytes = initial;
   if (fat.state === "needs-data" && initial.length < source.size) {
-    // A large FAT table can exceed 4 KiB (up to 8 + nfat_arch * 32 bytes).
     if (initial.length >= 8) {
       const headerReader = new BinaryReader(initial, false, "macho");
       const magic = headerReader.u32(0);
@@ -210,7 +177,6 @@ export const readUniversalMachoImageFromReader = async (
   );
 };
 
-/** Validate one FAT slice by reading only its 16-byte Mach-O header prefix. */
 export const validateUniversalMachoSliceFromReader = async (
   source: ByteSource,
   header: UniversalMachoHeader,

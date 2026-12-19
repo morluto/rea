@@ -1,9 +1,5 @@
 import { crc32 } from "node:zlib";
 
-/**
- * Raw pickle opcodes, written from the CPython pickle opcode table
- * (Lib/pickletools.py) so fixtures need neither Python nor torch.
- */
 export const op = {
   proto: (version: number) => Buffer.of(0x80, version),
   stop: Buffer.from("."),
@@ -63,10 +59,6 @@ interface TensorSpec {
   readonly name: string;
   readonly storage: string;
   readonly storageType?: string;
-  /**
-   * A dtype torch.save writes through `torch.storage.UntypedStorage` and
-   * `_rebuild_tensor_v3`, such as `float8_e4m3fn`; `elements` then counts bytes.
-   */
   readonly dtype?: string;
   readonly elements: number;
   readonly offset?: number;
@@ -77,11 +69,6 @@ interface TensorSpec {
 const ints = (values: readonly number[]) =>
   pickle(op.mark, ...values.map(op.int), op.tuple);
 
-/**
- * `_rebuild_tensor_v2(persistent storage, offset, size, stride, False, OrderedDict())`,
- * or `_rebuild_tensor_v3` with a trailing dtype global for a tensor with a `dtype`.
- * The callable and OrderedDict default to GLOBALs; a caller may pass memo reads.
- */
 export const tensorRebuild = (
   tensor: TensorSpec,
   options: {
@@ -122,7 +109,6 @@ export const tensorRebuild = (
     op.reduce,
   );
 
-/** The OrderedDict state dict torch.save pickles, with each value a {@link tensorRebuild}. */
 export const stateDictPickle = (
   tensors: readonly TensorSpec[],
   options: { readonly legacy?: boolean } = {},
@@ -139,7 +125,6 @@ export const stateDictPickle = (
       op.unicode(tensor.name),
       tensorRebuild(tensor, {
         ...options,
-        // torch.save memoizes _rebuild_tensor_v2; a v3 tensor names its own rebuilder.
         ...(tensor.dtype === undefined
           ? {
               rebuild: tensors
@@ -156,7 +141,6 @@ export const stateDictPickle = (
       }),
     ]),
     op.setitems,
-    // state_dict() carries a _metadata attribute that BUILD sets on the OrderedDict.
     op.emptyDict,
     op.unicode("_metadata"),
     op.binget(0),
@@ -186,7 +170,6 @@ export const SAMPLE_TENSORS: readonly TensorSpec[] = [
   },
 ];
 
-/** CPython 2.7 OrderedDict.__reduce__: one list argument containing key/value lists. */
 export const python2StateDictPickle = (
   tensors: readonly TensorSpec[],
 ): Buffer =>
@@ -210,7 +193,6 @@ export const python2StateDictPickle = (
     op.stop,
   );
 
-/** A stored (uncompressed) ZIP, as PyTorch's writer produces, from PKWARE APPNOTE records. */
 export const storedZip = (
   members: readonly (readonly [string, Buffer])[],
 ): Buffer => {
@@ -254,7 +236,6 @@ export const storedZip = (
   return Buffer.concat([...locals, directory, end]);
 };
 
-/** A torch.save ZIP checkpoint of {@link SAMPLE_TENSORS}. */
 export const pytorchZipFixture = (
   options: {
     readonly dataPickle?: Buffer;
@@ -285,7 +266,6 @@ const STORAGE_ITEMSIZES: Readonly<Record<string, number>> = {
   HalfStorage: 2,
 };
 
-/** torch.save's legacy format: five pickles, then `[u64 element count][bytes]` per storage key. */
 export const legacyCheckpointFixture = (
   options: {
     readonly tensors?: readonly TensorSpec[];

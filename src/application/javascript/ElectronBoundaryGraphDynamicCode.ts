@@ -20,11 +20,6 @@ import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution
 const CACHED_DATA_COMPILATION_LIMITATION =
   "Source syntax declares or may supply cachedData to a V8 compilation API. Static analysis does not establish valid cache bytes, V8 acceptance, or execution; logic inside a possible cache remains unknown.";
 
-/**
- * Project `node:vm` compilations. A `cachedData` handoff becomes an explicit
- * unknown carrying the inventoried cache artifact, so a thin wrapper whose
- * preload logic lives in a bytecode cache is not read as an empty preload.
- */
 export const addElectronDynamicCodeBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -106,11 +101,6 @@ const addDynamicCodeSite = (
   });
 };
 
-/**
- * The cache artifact the handoff names, when the path is inert syntax. The
- * cache often is not a file this analysis reads, so lookup uses the full
- * inventory map rather than the relevant-file projection.
- */
 const resolveCache = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,

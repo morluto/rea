@@ -22,7 +22,6 @@ const createManagedBinarySession = async () => {
   return binary.createManagedBinarySession();
 };
 
-/** Bind one-shot analysis and status commands to one caller-selected environment. */
 export const createDirectAnalysis = (
   selectedEnvironment: Readonly<Record<string, string | undefined>>,
 ) => {
@@ -57,7 +56,6 @@ export const createDirectAnalysis = (
   return bindDirectAnalysis(dependencies);
 };
 
-/** Bind one-shot analysis and status commands to the given session owners. */
 export const bindDirectAnalysis = (
   dependencies: DirectAnalysisDependencies,
 ) => {
@@ -97,10 +95,8 @@ export const bindDirectAnalysis = (
   };
 };
 
-/** Bound operations used by CLI command registration. */
 export type DirectAnalysis = ReturnType<typeof bindDirectAnalysis>;
 
-/** Execute managed metadata without configuration or native provider candidates. */
 export const runManagedProviderExecution: BoundOperation<
   DirectAnalysisRuntime["runManagedProviderExecution"]
 > = async (...args) => {

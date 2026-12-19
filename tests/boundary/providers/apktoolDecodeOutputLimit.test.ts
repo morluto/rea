@@ -26,13 +26,8 @@ const MANIFEST = [
   '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.rea.apktool.probe"/>',
   "",
 ].join("\n");
-// One byte more progress output than the omitted budget admits.
 const DECODE_OUTPUT_BYTES = DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES + 1;
 
-// A launcher that answers the version probe, writes the decoded files a real
-// `apktool d -o <dir>` leaves, and prints more progress than the default
-// budget. The POSIX launcher shape is the one the sibling apktool boundary
-// tests use.
 it.skipIf(process.platform === "win32")(
   "refuses decode output above the default producer_limits.output_bytes with details.limit and decodes it once raised",
   async () => {
@@ -98,7 +93,6 @@ it.skipIf(process.platform === "win32")(
         kind: "adjustable_budget",
         control: "producer_limits.output_bytes",
       });
-      // Capture stops at the budget, so no required value is claimed.
       expect(projected.details?.refusal).not.toHaveProperty("required_value");
       const raised = await decode({ output_bytes: DECODE_OUTPUT_BYTES });
       if (!raised.ok) throw raised.error;

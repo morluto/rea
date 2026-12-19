@@ -6,7 +6,6 @@ import { hasStableNativeSymbol } from "./nativeSymbol.js";
 import { assessFunctionCallCoverage } from "../functionCallCoverage.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 
-/** An observed structural signature proposes candidates; it never proves identity. */
 export const functionStructuralCandidate = (
   evidence: Evidence,
   dossier: FunctionDossier,
@@ -39,7 +38,6 @@ export const functionStructuralCandidate = (
     ...dossier.referenced_strings.map((value) => value.value),
     ...(dossier.swift_string_literals ?? []).map((value) => value.value),
   ].sort(compareUnicodeCodePoints);
-  // Empty leaf functions otherwise produce huge uninformative CFG-only buckets.
   if (calls.length === 0 && strings.length === 0) return null;
   return digestCanonicalValue({
     algorithm: "observed-cfg-calls-strings-v2",

@@ -23,7 +23,6 @@ describe("parseClientConfiguration shape diagnostics", () => {
     expect(result.error.detail).toContain("object");
   });
 
-  // The diagnostic syntax name must describe what the reader actually admits.
   it.each([
     ["json", "JSONC"],
     ["vscode", "JSONC"],
@@ -74,8 +73,6 @@ describe("parseClientConfiguration shape diagnostics", () => {
       legacyServers: [],
     });
 
-    // Removing from the effective parent leaves an earlier repeated parent
-    // inactive. Its members are not registrations the client would reveal.
     const inactiveParent =
       `{"mcpServers":{"rea":{"command":"/usr/bin/false"}},` +
       `"mcpServers":{"rea":${owned}}}`;

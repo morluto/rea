@@ -93,7 +93,6 @@ it("charges unowned debug symbol names to the existing shared name allowance", (
 
 it("ends file-level debug ownership when the next real hunk begins", () => {
   const plain = load();
-  // One size-table entry places the BSS body after the 24-byte header.
   const file = parseAmigaHunk(
     Buffer.concat([plain.subarray(0, 24), debug, plain.subarray(24)]),
   );

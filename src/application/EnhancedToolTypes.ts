@@ -10,11 +10,9 @@ import {
   type EnhancedToolName,
 } from "../contracts/enhancedInputs.js";
 
-/** A failure that stopped a workflow after it admitted part of its result. */
 export interface PartialEnhancedFailure {
   readonly ok: false;
   readonly error: AnalysisError;
-  /** The workflow's own result shape, holding only work admitted before the stop. */
   readonly partialResult: JsonValue;
 }
 export type EnhancedOutcome =
@@ -22,14 +20,12 @@ export type EnhancedOutcome =
   | PartialEnhancedFailure;
 export type EnhancedResult = Promise<EnhancedOutcome>;
 
-/** Keep the stopping failure primary while retaining the admitted result. */
 export const failedWithPartialResult = (
   error: AnalysisError,
   partialResult: JsonValue,
 ): PartialEnhancedFailure => ({ ok: false, error, partialResult });
 export type TraceReference = LiteralFeatureReference;
 
-/** One enhanced call whose input was parsed at its owning adapter boundary. */
 export type ValidatedEnhancedCall = {
   [Name in EnhancedToolName]: {
     readonly name: Name;

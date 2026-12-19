@@ -61,7 +61,6 @@ const updateInput = (unknown: ResidualUnknown) =>
     resolution: unknown.resolution,
   });
 
-/** A completed unrestricted control supplies admission boundaries without repeating the estimator. */
 const recordCost = (evidence: Evidence): number => {
   const records = new InvestigationRecords({
     maximumRepresentationBytes: Number.MAX_SAFE_INTEGER,
@@ -342,6 +341,37 @@ it("preserves the current Unknown revision and mutation history when an update e
   ).toBe(false);
   expect(records.statistics()).toEqual(before);
   expect(records.exportEvidenceBundle()).toEqual(base);
+});
+
+it("refreshes the immutable bundle after importing and updating Unknown history", () => {
+  const source = new InvestigationRecords();
+  const created = source.recordUnknown(unknownInput);
+  if (!created.ok) throw created.error;
+
+  const records = new InvestigationRecords();
+  const retained = observe(41);
+  expect(records.recordEvidence(retained).ok).toBe(true);
+  const before = records.immutableEvidenceBundle();
+
+  expect(records.mergeEvidenceBundle(source.immutableEvidenceBundle()).ok).toBe(
+    true,
+  );
+  const imported = records.immutableEvidenceBundle();
+  expect(imported.records.map((record) => record.evidence_id)).toContain(
+    retained.evidence_id,
+  );
+  expect(imported.records).toHaveLength(2);
+  expect(imported.unknowns).toEqual([created.value]);
+  expect(records.immutableEvidenceBundle()).toBe(imported);
+  expect(before.unknowns).toEqual([]);
+
+  const updated = records.updateUnknown(updateInput(created.value));
+  if (!updated.ok) throw updated.error;
+  expect(records.immutableEvidenceBundle().unknowns).toEqual([
+    created.value,
+    updated.value,
+  ]);
+  expect(imported.unknowns).toEqual([created.value]);
 });
 
 it("rejects metadata growth atomically even when the import also carries existing Unknown history", () => {

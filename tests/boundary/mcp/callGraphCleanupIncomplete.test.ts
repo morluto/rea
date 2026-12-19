@@ -58,7 +58,6 @@ const childFailure = (operation: string, cleanup: boolean) =>
       : undefined,
   );
 
-/** Answer each selector's relationship read and record every read in order. */
 const relationshipPort = (
   relationships: Relationships,
   reads: string[],
@@ -155,7 +154,6 @@ describe.each(directions)("%s relationship reads", (direction, operation) => {
           execution_failure: "capability_unavailable",
         },
       });
-      // Without an Evidence writer the admitted result stays inline.
       const partial = parseEvidence(error.details?.partial_observation);
       expect(partial).toMatchObject({
         operation: tool,
@@ -166,7 +164,6 @@ describe.each(directions)("%s relationship reads", (direction, operation) => {
             ? { address: "0x1", direction }
             : { start: "0x1", goal: "0x4", direction },
       });
-      // The stop names 0x2 and its one queued sibling; the formatter owns prose.
       const stopped = cleanupStoppedTraversal("0x2", 1);
       if (tool === "get_call_graph")
         expect(partial.normalized_result).toEqual({
@@ -303,7 +300,6 @@ it.each(tools)(
   },
 );
 
-/** Serve one fixed provider through a production session with a committed profile. */
 const openSession = async (port: AnalysisOperationPort) => {
   const directory = await createTestTempDirectory("rea-call-graph-cleanup-");
   const target = join(directory, "fixture.com");
@@ -315,7 +311,6 @@ const openSession = async (port: AnalysisOperationPort) => {
       close: async () => ok(null),
     }),
     {
-      // A committed profile lets the session retain each admitted read.
       resolveAnalysisProfile: async () =>
         ok({ profile: createAnalysisProfile(provider, { fixture: true }) }),
     },
@@ -334,7 +329,6 @@ const openSession = async (port: AnalysisOperationPort) => {
   return { client, session };
 };
 
-/** Resolve a failure's retained partial and prove a complete export keeps it. */
 const retainedPartial = async (
   client: Client,
   session: ReturnType<typeof createTestBinarySession>,
@@ -392,7 +386,6 @@ it.each(tools)(
           ? { graph: { "0": [{ address: "0x1", status: "ok" }] } }
           : { goal_status: "unknown", truncated: true },
     });
-    // The admitted read stays linked as the partial result's source.
     expect(retained?.evidence_links).toHaveLength(1);
     expect(
       session.evidenceForAnalysis(retained?.evidence_links?.[0] ?? ""),

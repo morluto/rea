@@ -29,7 +29,6 @@ interface FindingInput<Value> extends ElectronFindingInput<Value> {
   readonly source: ApplicationNode;
 }
 
-/** Project BrowserWindow, contextBridge, preload, and utility-process facts. */
 export const addElectronWindowBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {

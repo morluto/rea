@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { crc32, gzipSync } from "node:zlib";
+import { crc32, gzipSync, zstdCompressSync } from "node:zlib";
 
-import { arArchive } from "../domain/arFormat.fixture.js";
+import { arArchive, arMemberHeader } from "../domain/arFormat.fixture.js";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
-import { inspectDebPackageInputSchema } from "../domain/deb/debPackage.js";
+import {
+  debPackageSchema,
+  inspectDebPackageInputSchema,
+} from "../domain/deb/debPackage.js";
 import { projectDebPackageView } from "../domain/analysisView/debPackageView.js";
 import {
   DebPackageAllowanceFailure,
@@ -297,6 +300,60 @@ it("refuses a truncated xz control member", async () => {
   expect(error.partial?.control).toBeNull();
 });
 
+it.each(["gzip", "zstd"] as const)(
+  "refuses a truncated %s control member",
+  async (compression) => {
+    const tar = tarArchive([
+      { name: "./control", content: DEFAULT_CONTROL_TEXT },
+    ]);
+    const packed =
+      compression === "gzip" ? gzipSync(tar) : zstdCompressSync(tar);
+    const error = await expectFailure(
+      () =>
+        parse(
+          debPackageFixture({
+            controlCompression: compression,
+            controlMemberBytes: packed.subarray(0, packed.length - 4),
+          }),
+        ),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("truncated");
+    expect(error.message).toMatch(
+      new RegExp(
+        `truncated ${compression === "zstd" ? "Zstandard" : "gzip"}`,
+        "u",
+      ),
+    );
+    expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
+      "debian-binary",
+      `control.tar.${compression === "zstd" ? "zst" : "gz"}`,
+      "data.tar.gz",
+    ]);
+    expect(error.partial?.control).toBeNull();
+  },
+);
+
+it("reports a corrupt gzip control member as malformed", async () => {
+  const tar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
+  const corrupt = Buffer.from(gzipSync(tar));
+  corrupt[0] = 0x00;
+  const error = await expectFailure(
+    () =>
+      parse(
+        debPackageFixture({
+          controlCompression: "gzip",
+          controlMemberBytes: corrupt,
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toMatch(/not a readable gzip stream/u);
+});
+
 it("refuses an xz control member that expands past max_control_bytes", async () => {
   const error = await expectFailure(
     () =>
@@ -329,7 +386,6 @@ it("refuses xz members when the native decoder cannot load", async () => {
 });
 
 it("reports a Zstandard frame above the decoder window as an allowance, not damage", async () => {
-  // Window descriptor 0x90 declares 256 MiB; the single raw block is valid.
   const { compressed } = zstandardWindowFrameFixture(0x90);
   const error = await expectFailure(
     () =>
@@ -440,7 +496,6 @@ it("refuses a truncated first member without inventing ar facts", async () => {
   expect(error.partial?.ar.members).toEqual([]);
 });
 
-/** A fixture whose final data.tar.gz member has an odd stored size. */
 const oddFinalMemberFixture = async (bsdNames: boolean): Promise<Buffer> => {
   for (let extra = 0; extra < 64; extra++) {
     const bytes = debPackageFixture({
@@ -472,8 +527,6 @@ it.for([false, true])(
 );
 
 it("aligns BSD extended-name members by their stored size", async () => {
-  // debian-binary (13 bytes) plus "2.0\n" stores 17 bytes, so the padding
-  // byte follows the stored extent even though the payload is even.
   const report = await parse(debPackageFixture({ bsdNames: true }));
   expect(report.ar.members.map((member) => member.name)).toEqual([
     "debian-binary",
@@ -524,6 +577,49 @@ it("reports partial coverage when control.tar holds no control file", async () =
   const report = await parse(debPackageFixture({ controlEntries: [] }));
   expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain("control.tar held no control file.");
+});
+
+it("distinguishes an unreadable control file from a missing one", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        { name: "./control", content: Buffer.from([0xff]) },
+        { name: "./conffiles", content: "/etc/hello.conf\n" },
+      ],
+    }),
+  );
+  expect(report.control).toMatchObject({
+    package: null,
+    conffiles: { present: true, count: 1 },
+  });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({ kind: "malformed", field: "control" }),
+  );
+  expect(report.limitations).not.toContain("control.tar held no control file.");
+});
+
+it("flags an unreadable conffiles file instead of reporting complete coverage", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        {
+          name: "./control",
+          content: "Package: hello\nVersion: 1.0\nArchitecture: all\n",
+        },
+        { name: "./conffiles", content: Buffer.from([0xff, 0xfe, 0x0a]) },
+      ],
+    }),
+  );
+  expect(report.control?.conffiles).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "conffiles",
+      detail: "conffiles is not valid UTF-8.",
+    }),
+  );
 });
 
 it("reports partial coverage when debian-binary is empty", async () => {
@@ -749,7 +845,15 @@ it("keeps the md5sums cross-check unknown when md5sums is not UTF-8", async () =
       ],
     }),
   );
-  expect(report.control?.md5sums.present).toBe(true);
+  expect(report.control?.md5sums).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "md5sums",
+      detail: "md5sums is not valid UTF-8.",
+    }),
+  );
   expect(report.md5sums_cross_check).toBeNull();
   expect(report.limitations).toContain(
     "md5sums is not readable UTF-8 text; the md5sums cross-check is unknown.",
@@ -773,8 +877,6 @@ it.each(["1:", "1:-1", "1.0-"])(
 );
 
 it("reads an Installed-Size with a long NUL run and continuation in linear time", async () => {
-  // A NUL run followed by a continuation line makes a NUL-to-end regex retry
-  // from every NUL; 128 KiB of this took over ten seconds before the fix.
   const value = `1${"\0".repeat(128 * 1024)}\n x`;
   const started = performance.now();
   const report = await parse(
@@ -1019,7 +1121,6 @@ it("applies PAX owner records over the fixed header fields", async () => {
   });
 });
 
-/** The fixture writes `/0/`; GNU ar writes a string-table reference as `/0`. */
 const gnuLongNameReferences = (bytes: Buffer): Buffer => {
   const copy = Buffer.from(bytes);
   for (
@@ -1083,7 +1184,6 @@ it.for([
         { name: reference, data: Buffer.alloc(0) },
       ],
     });
-    // The fixture writes `/40/`; GNU ar writes the reference as `/40`.
     const bytes = Buffer.from(fixture);
     bytes[bytes.indexOf(`${reference}/ `) + reference.length] = 0x20;
     const error = await expectFailure(
@@ -1165,7 +1265,6 @@ it("reads an entry whose PAX size record overrides its header size", async () =>
       type: "x",
       content: paxRecord("size", String(control.length)),
     }),
-    // The ustar header says 0 bytes; the PAX record carries the real size.
     tarMember({ name: "./control" }),
     block,
     Buffer.alloc(1024),
@@ -1177,7 +1276,6 @@ it("reads an entry whose PAX size record overrides its header size", async () =>
 });
 
 it("ignores the prefix region of GNU tar headers", async () => {
-  // GNU headers use "ustar  \0" and store atime at 345, not a path prefix.
   const gnu = (member: Buffer): Buffer => {
     const header = member.subarray(0, 512);
     header.write("ustar  \0", 257, "latin1");
@@ -1281,6 +1379,27 @@ it("parses a long global PAX owner once rather than per entry", async () => {
   expect(docs.every((entry) => entry.uid === 7 && entry.gid === 7)).toBe(true);
 });
 
+it("decodes fixed-width tar owners as UTF-8 and still honors PAX overrides", async () => {
+  const owner = { uname: "José", gname: "研发", uid: 501, gid: 20 };
+  const report = await parseDataEntries([
+    { name: "./usr/share/doc/fixed", ...owner },
+    globalPaxHeader(paxRecord("uname", "builder")),
+    { name: "./usr/share/doc/override", ...owner },
+    globalPaxHeader(paxRecord("uname", "")),
+    { name: "./usr/share/doc/cleared", ...owner },
+    { name: "./usr/share/doc/empty", uname: "", gname: "" },
+  ]);
+  const docs = report.data_entries.filter((entry) =>
+    entry.path.startsWith("usr/share/doc/"),
+  );
+  expect(docs).toMatchObject([
+    { user: "José", group: "研发", uid: 501, gid: 20 },
+    { user: "builder", group: "研发" },
+    { user: "José", group: "研发" },
+    { user: null, group: null },
+  ]);
+});
+
 it("restores header owners when a later global PAX record clears the override", async () => {
   const report = await parseDataEntries([
     globalPaxHeader(paxRecord("uname", "alice")),
@@ -1353,21 +1472,16 @@ const withHeaderField = (
 };
 
 it("reads GNU base-256 uid magnitude and sign bits without dropping the first byte", async () => {
-  // First byte 0x81 has base-256 bit 0x80 plus nonzero magnitude bit 0x01
-  // (2^56 + 7 > MAX_SAFE_INTEGER); dropping byte 0 would mis-read this as 7.
   const unsafeUid = withHeaderField(
     tarMember({ name: "./usr/bin/unsafe-uid", content: "" }),
     108,
     [0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07],
   );
-  // First byte 0xff is negative two's complement (-1); dropping byte 0 would
-  // mis-read it as a positive number.
   const negativeUid = withHeaderField(
     tarMember({ name: "./usr/bin/negative-uid", content: "" }),
     108,
     [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
   );
-  // Valid safe-integer base-256 uid (3_000_000 = 0x2dc6c0).
   const safeUid = withHeaderField(
     tarMember({ name: "./usr/bin/safe-uid", content: "" }),
     108,
@@ -1388,8 +1502,6 @@ it("reads GNU base-256 uid magnitude and sign bits without dropping the first by
 });
 
 it("refuses a GNU base-256 size whose first byte carries nonzero magnitude bits", async () => {
-  // First byte 0x81 encodes 2^88 (> MAX_SAFE_INTEGER); dropping byte 0 would
-  // mis-read this as size 0 and accept the entry.
   const hugeSize = withHeaderField(
     tarMember({ name: "./control", content: "" }),
     124,
@@ -1408,7 +1520,6 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   const base = Buffer.from(compressXz(Buffer.from("small payload")));
   const blockStart = 12;
   const headerSize = (base[blockStart]! + 1) * 4;
-  // Property byte 32 declares a 256 MiB LZMA2 dictionary (above 128 MiB).
   base[blockStart + 4] = 32;
   base.writeUInt32LE(
     crc32(base.subarray(blockStart, blockStart + headerSize - 4)) >>> 0,
@@ -1443,12 +1554,9 @@ it("resolves inherited, overridden and locally cleared PAX sizes before member f
   localBlock.set(localPayload);
 
   const dataTar = Buffer.concat([
-    // Global PAX sets size = globalPayload.length for subsequent members.
     tarMember(globalPaxHeader(paxRecord("size", String(globalPayload.length)))),
-    // First member declares 0 in ustar header; must frame using global PAX size.
     tarMember({ name: "./usr/share/inherited" }),
     globalBlock,
-    // Second member overrides size locally via `x` header; must frame using local PAX size.
     tarMember({
       name: "./PaxHeaders/local",
       type: "x",
@@ -1456,7 +1564,6 @@ it("resolves inherited, overridden and locally cleared PAX sizes before member f
     }),
     tarMember({ name: "./usr/share/local-override" }),
     localBlock,
-    // A local deletion uses the ustar size for this member only.
     tarMember({
       name: "./PaxHeaders/local-deletion",
       type: "x",
@@ -1552,9 +1659,6 @@ it.for([
 );
 
 it("does not skip following files when a directory or header-only tar entry declares a nonzero size", async () => {
-  // Directory header declaring 1024 bytes (octal 00000002000\0) with no body,
-  // followed immediately by a regular file and a symlink declaring 4096 bytes
-  // right before the end-of-archive blocks.
   const dirWithSize = withHeaderField(
     tarMember({ name: "./usr/", type: "5", mode: 0o755, content: "" }),
     124,
@@ -1637,4 +1741,63 @@ it("preserves GNU ar filename whitespace and rejects unterminated name tables", 
     DebPackageFormatFailure,
   );
   expect(error.message).toContain("Invalid GNU ar name reference");
+});
+
+it("records a malformed Depends issue instead of emitting schema-invalid empty architecture names", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        "Package: hello\nVersion: 1.0\nArchitecture: all\nDepends: foo [!], libc6 (>= 2.34)\n",
+    }),
+  );
+  expect(debPackageSchema.safeParse(report).success).toBe(true);
+  expect(report.control?.relationships.depends).toEqual([
+    [
+      {
+        name: "libc6",
+        arch_qualifier: null,
+        operator: ">=",
+        version: "2.34",
+        arch_restriction: null,
+      },
+    ],
+  ]);
+  expect(report.issues).toContainEqual({
+    kind: "malformed",
+    member: "control.tar",
+    field: "Depends",
+    detail: unreadableRelationshipsDetail("Depends", 1, "foo [!]"),
+    offset: null,
+  });
+});
+
+it("rejects empty short and BSD inline ar member names instead of emitting schema-invalid output", async () => {
+  const emptyShort = Buffer.concat([
+    debPackageFixture(),
+    arMemberHeader("", 1, true),
+    Buffer.from("x\n", "ascii"),
+  ]);
+  const shortError = await expectFailure(
+    () => parse(emptyShort),
+    DebPackageFormatFailure,
+  );
+  expect(shortError.kind).toBe("malformed");
+
+  const emptyBsd = debPackageFixture({
+    extraMembers: [{ name: "", data: Buffer.from("x"), bsdName: true }],
+  });
+  const bsdError = await expectFailure(
+    () => parse(emptyBsd),
+    DebPackageFormatFailure,
+  );
+  expect(bsdError.kind).toBe("malformed");
+
+  const nulBsd = debPackageFixture({
+    extraMembers: [{ name: "\0\0", data: Buffer.from("x"), bsdName: true }],
+  });
+  const nulBsdError = await expectFailure(
+    () => parse(nulBsd),
+    DebPackageFormatFailure,
+  );
+  expect(nulBsdError.kind).toBe("malformed");
 });

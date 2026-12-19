@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
   isJSONRPCResultResponse,
@@ -16,20 +16,14 @@ import {
 } from "../config/mcpToolsListPageBudget.js";
 import { createToolResultDelivery } from "./toolResult.js";
 import { paginateToolsList } from "./toolListPagination.js";
+import * as toolResultEncoding from "./toolResultEncoding.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
 import { canonicalJson } from "../domain/comparisonSemantics.js";
+import * as canonicalDigest from "../domain/canonicalDigest.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/**
- * The compact presentation strips field descriptions before advertising, so
- * one fixture tool advertises about 2 KiB and an 80-tool catalog about
- * 150 KiB: far under the default page budget. The paging tests set explicit
- * small budgets against the advertised size instead of growing prose that
- * gets removed.
- */
 const PAGING_TEST_PAGE_BUDGET_BYTES = 8_192;
 
-/** One fixture tool advertises about 2 KiB, so it exceeds this budget. */
 const OVERSIZED_TEST_PAGE_BUDGET_BYTES = 1_024;
 
 const bigInputSchema = (seed: string, fields = 40, repeats = 3) => {
@@ -132,6 +126,38 @@ const createPagedCatalogServer = () =>
   createCatalogServer(80, pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES));
 
 describe("tools/list pagination", () => {
+  it.each([
+    { label: "a single tool", following: [], measures: 1 },
+    {
+      label: "a following tool",
+      following: [{ name: "small_tool", inputSchema: { type: "object" } }],
+      measures: 2,
+    },
+  ])(
+    "measures each oversized page once with $label",
+    ({ following, measures }) => {
+      const message = toolsListMessage([
+        {
+          name: "oversized_tool",
+          description: "x".repeat(4096),
+          inputSchema: { type: "object" },
+        },
+        ...following,
+      ]);
+      const measure = vi.spyOn(
+        toolResultEncoding,
+        "measureMcpResultWithinBudget",
+      );
+      try {
+        const result = paginateToolsList(message, undefined, pageBudget(512));
+        expect("error" in result && result.error.code).toBe(-32000);
+        expect(measure).toHaveBeenCalledTimes(measures);
+      } finally {
+        measure.mockRestore();
+      }
+    },
+  );
+
   it("pages an oversized catalog into sub-limit events and returns the whole catalog", async () => {
     const { server } = createPagedCatalogServer();
     const { client, replies, close } = await connect(server);
@@ -163,13 +189,19 @@ describe("tools/list pagination", () => {
   it("returns a small catalog in one response without a cursor", async () => {
     const { server } = createCatalogServer(3);
     const { client, replies, close } = await connect(server);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
     try {
       const listed = await client.listTools();
       expect(listed.tools).toHaveLength(3);
       const pages = replies.filter(isToolsListReply);
       expect(pages).toHaveLength(1);
       expect(pages[0]?.result.nextCursor).toBeUndefined();
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list")
+          .length,
+      ).toBe(0);
     } finally {
+      digest.mockRestore();
       await close();
     }
   });
@@ -375,8 +407,6 @@ describe("tools/list cursor identity", () => {
     const second = listedTool("b", "b".repeat(16));
     const third = listedTool("c", "c".repeat(5));
     const whole = toolsListMessage([first, second, third]);
-    // The resumed page holds the last two tools exactly: the second tool
-    // plus a cursor exceeds the budget, but both tools without a cursor fit.
     const finalPage = toolsListMessage([second, third]);
     const budget = pageBudget(
       Buffer.byteLength(JSON.stringify(finalPage), "utf8"),

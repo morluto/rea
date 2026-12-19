@@ -27,7 +27,6 @@ import {
 
 const OPERATION = "inspect_elf_unwind_ranges";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class ElfUnwindRangesProvider implements ElfUnwindRangesPort {
   readonly identity = ELF_UNWIND_RANGES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

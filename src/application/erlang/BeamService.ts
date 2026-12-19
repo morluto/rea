@@ -19,7 +19,6 @@ import {
 
 const OPERATION = "inspect_erlang_beam";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class BeamService extends ArtifactProviderService<BeamPort> {
   inspect(
     rawInput: unknown,

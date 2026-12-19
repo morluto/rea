@@ -42,7 +42,6 @@ import {
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** Trusted composition callback; this provider owns framing and temporary I/O. */
 export interface JavaScriptSourceWorkerAnalyzer {
   (
     file: JavaScriptArtifactFile,
@@ -58,14 +57,8 @@ export interface JavaScriptSourceWorkerAnalyzer {
             readonly maximumTransferBytes: number;
           }
         | undefined;
-      /**
-       * Preload discovery computed these complete facts; keep their checkpoint
-       * so the normal pass of the same source can skip static analysis.
-       */
       readonly retainStatic: (facts: JavaScriptStaticAnalysis) => void;
-      /** Static facts that preload discovery retained for this exact request. */
       readonly reusedStatic: () => ReusedJavaScriptStatic | undefined;
-      /** Checkpoint retained facts exactly as the static phase would have. */
       readonly checkpointReused: (
         reused: ReusedJavaScriptStatic,
       ) => Promise<number>;
@@ -81,7 +74,6 @@ export interface JavaScriptSourceWorkerAnalyzer {
   } | null>;
 }
 
-/** The facts the normal pass reads after a reused static checkpoint. */
 export interface ReusedJavaScriptStatic {
   readonly parse_status: JavaScriptStaticAnalysis["parse_status"];
   readonly call_paths: JavaScriptStaticAnalysis["electron"]["call_paths"];
@@ -112,7 +104,6 @@ interface RetainedStaticEntry {
 const retainedStatics = new Map<string, RetainedStaticEntry>();
 let retainedStaticBytes = 0;
 
-/** Which source a checkpoint describes, and the package type it was read as. */
 export interface JavaScriptStaticReuseKey {
   readonly source: string;
   readonly packageType: string;
@@ -151,20 +142,16 @@ export const retainJavaScriptStaticCheckpoint = (
   facts: JavaScriptStaticAnalysis,
 ): void => {
   releaseRetainedStatic(key.source);
-  // Skip encoding where reuse is disabled or no capacity remains.
   const capacity = staticReuseCapacityBytes();
   if (retainedStaticBytes >= capacity) return;
   let text: string;
   let retainedBytes: number;
   try {
     text = encodeJavaScriptStaticCheckpoint(facts);
-    // UTF-16 strings and the retained call-path objects, conservatively.
     retainedBytes =
       2 * text.length +
       2 * (JSON.stringify(facts.electron.call_paths) ?? "").length;
   } catch {
-    // Reuse is only an optimization: the normal pass recomputes and reports
-    // the same refusal, so retention never fails preload discovery.
     return;
   }
   if (retainedStaticBytes + retainedBytes > capacity) return;
@@ -189,15 +176,12 @@ export const takeJavaScriptStaticCheckpoint = (
     : undefined;
 };
 
-/** Validate, fit and bound static facts as the checkpoint the parent reads. */
 export const encodeJavaScriptStaticCheckpoint = (
   facts: JavaScriptStaticAnalysis,
 ): string => {
   let value = javaScriptWorkerStaticAnalysisSchema.parse(facts);
   if (value.routes !== undefined) {
     const { routes, ...existing } = value;
-    // This is schema-checked, producer-owned JSON. Interface optional
-    // members can only make the size estimate conservative.
     const available =
       DEFAULTS.checkpointBytes -
       jsonValueByteLength(existing as JsonValue, DEFAULTS.checkpointBytes) -
@@ -230,7 +214,6 @@ const send = async (input: JavaScriptWorkerMessage): Promise<void> => {
   );
 };
 
-/** Serve sequential inert-source requests from a parent-owned private runtime root. */
 export const serveJavaScriptAnalysisWorker = async (
   analyze: JavaScriptSourceWorkerAnalyzer,
 ): Promise<void> => {
@@ -259,7 +242,6 @@ export const serveJavaScriptAnalysisWorker = async (
       }
       const raw: unknown = JSON.parse(next.value.value);
       const request = javaScriptWorkerRequestSchema.parse(raw);
-      // Function scope releases source AST/IR/results before accepting another job.
       await analyzeJob(root, request, analyze, requests);
       if (
         process.memoryUsage().heapUsed >
@@ -292,7 +274,6 @@ const analyzeJob = async (
         "JavaScript worker source text digest does not match its request",
       );
     const reuseKey = javaScriptStaticReuseKey(request);
-    // Write one checkpoint and wait for the parent's semantic admission.
     const writeStaticCheckpoint = async (text: string): Promise<number> => {
       const bytes = Buffer.byteLength(text);
       await writeFile(join(root, `${request.id}.static.json`), text, {
@@ -413,7 +394,6 @@ const analyzeJob = async (
         cause instanceof AnalysisResourceConstraintError
           ? cause.reportedLimits
           : null,
-      // The parent owns resource-error formatting; send its canonical reason.
       message:
         cause instanceof AnalysisResourceConstraintError
           ? cause.reason

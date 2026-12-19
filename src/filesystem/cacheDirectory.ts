@@ -14,7 +14,6 @@ const selectedXdgCacheRoot = (
   return xdg !== undefined && isAbsolute(xdg) ? xdg : undefined;
 };
 
-/** Settings consulted when selecting the default cache location. */
 export const reaCacheLocationSettings = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -25,14 +24,12 @@ export const reaCacheLocationSettings = (
     : []),
 ];
 
-/** Per-user cache directory that REA owns for Kuna on this host. */
 export const defaultKunaCacheDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
   home?: string,
 ): string => reaCacheDirectory(environment, platform, "kuna", home);
 
-/** A per-user cache directory REA owns on this host: `rea/<name>` under the platform's cache root. */
 export const reaCacheDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -49,11 +46,6 @@ export const reaCacheDirectory = (
   return appendCallerPath(root, `rea/${name}`, platform);
 };
 
-/**
- * Lexical directory identity. Keeps POSIX parent traversal distinct because
- * collapsing it can change directory identity across symbolic links.
- * On Darwin and Linux, `\` is a filename character, so only `/` is removed.
- */
 export const sameLexicalDirectory = (
   left: string,
   right: string,
@@ -61,11 +53,6 @@ export const sameLexicalDirectory = (
 ): boolean =>
   lexicalDirectory(left, platform) === lexicalDirectory(right, platform);
 
-/**
- * True when `child` is `parent` or is spelled below it. Parent traversal is
- * never collapsed, because after a symbolic link it leads somewhere else:
- * callers resolve such spellings through the filesystem instead.
- */
 export const withinLexicalDirectory = (
   child: string,
   parent: string,

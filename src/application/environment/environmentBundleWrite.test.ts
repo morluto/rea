@@ -404,7 +404,6 @@ it.skipIf(process.platform === "win32")(
     const directory = join(root, "bundle");
     const original = SafeOutputTree.prototype.write;
     let writes = 0;
-    // The real host refuses the second file once the directory is read-only.
     const writer = vi
       .spyOn(SafeOutputTree.prototype, "write")
       .mockImplementation(async function (this: SafeOutputTree, ...args) {
@@ -440,7 +439,6 @@ it.skipIf(process.platform === "win32")(
 it.each([
   {
     failure: "pathless descriptor failure",
-    // A disk-full `FileHandle.write()` reports a code and syscall, no path.
     error: () =>
       Object.assign(new Error("ENOSPC: no space left on device, write"), {
         code: "ENOSPC",

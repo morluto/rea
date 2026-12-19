@@ -22,7 +22,8 @@ stored CRC. Both checksums use CRC-16/MODBUS.
 - `logo_crc` and `header_crc`: the declared and computed values. A mismatch
   is a limitation, never assumed away.
 - Counts: FAT entries (`file_count`), directories reached from the root, and
-  ARM9 and ARM7 overlay entries.
+  complete overlay table rows (`arm9_overlay_count` and `arm7_overlay_count`).
+  Both overlay counts include rows that cannot produce a member.
 
 ## Members
 
@@ -38,6 +39,13 @@ file ID, and for overlays the overlay ID, RAM address, RAM and BSS sizes,
 static initializer range and flags word. An ARM9 binary's trailing
 module-parameter footer, if any, is not part of `arm9.bin`.
 
+To find extractable overlays, check the paths under `overlays/` and their
+`format_metadata.file_id` values. For example, a single ARM9 overlay row
+that names missing FAT file ID 9 still gives `arm9_overlay_count: 1` but
+produces no overlay member. Look for the reason in the inventory
+limitations. A valid FAT file without an overlay or filesystem name
+remains available by ID, such as `fat/00000.bin` for file ID 0.
+
 ## Comparison
 
 `compare-artifacts` / `compare_artifacts` reports a metadata change for a
@@ -51,8 +59,9 @@ layout fields excluded from metadata comparison.
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when both stored checksums agree, every table
-was read in full and every range fits in the file. Otherwise coverage is
-`unknown` and a limitation names the problem:
+was read in full, and every range fits in the file. For cartridge images,
+bytes beyond both the declared capacity and the last declared range also
+make coverage `unknown`. The reader names each problem in a limitation.
 
 - A logo or header CRC mismatch is named. A header CRC mismatch means the
   fields that locate every region may be corrupt.
@@ -84,6 +93,11 @@ was read in full and every range fits in the file. Otherwise coverage is
 - An overlay that names a file ID another entry already claimed is reported,
   and the earlier listing is kept.
 - An overlay that names a file with no valid FAT entry is not listed.
+- The declared cartridge capacity starts at 128 KiB and doubles for each
+  increment of `device_capacity`. A tail limitation reports the byte count
+  and first offset. Padding up to capacity can still receive `complete`
+  coverage. REA checks `nds` and `nds-dsi` headers, and `dsi` headers whose
+  game code starts with `D`.
 
 Repeated limitations of one kind, such as bad FAT entries or unsafe names,
 are itemized up to eight times; one more line counts the rest.
@@ -96,10 +110,11 @@ before paths are allocated or retained. Aggregate readable member bytes
 against `artifact_limits.expanded_bytes` before member bytes are hashed or
 extracted.
 
-A file shorter than the `0x160`-byte header, or one with an unknown unit
-code, is not detected as `nds`, so `inspect-artifact` reports an unsupported
-binary format. The reader refuses the same inputs as truncated or malformed
-when it is handed one directly.
+A file shorter than the `0x160`-byte detection prefix, or one with an unknown
+unit code, is not detected as `nds`, so `inspect-artifact` reports an unsupported
+binary format. A detected file shorter than the full `0x200`-byte cartridge
+header is reported as truncated, and the reader also refuses the shorter
+inputs as truncated or malformed when it is handed one directly.
 
 ## CLI
 

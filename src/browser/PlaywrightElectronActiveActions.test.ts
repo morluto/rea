@@ -1,6 +1,4 @@
 import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
-// Fixture-backed action coverage; real Electron verification lives in
-// `npm run verify:electron`.
 import { afterEach, expect, it, vi } from "vitest";
 import type { ElectronApplication } from "playwright-core";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -521,7 +519,6 @@ const finalState = {
   },
 };
 
-/** An application whose state read settles only when `release` runs. */
 const gatedStateApplication = () => {
   let release = (): void => undefined;
   const gate = new Promise<void>((resolve) => {
@@ -791,3 +788,19 @@ it.each([25, 26])(
     }
   },
 );
+
+it("honors caller cancellation before a late Electron action succeeds", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  const action = createDeferred<string>();
+  const pending = runWithExecutionLimits(action.promise, controller.signal);
+  const reason = new Error("stop action");
+  controller.abort(reason);
+  action.resolve("late");
+  await expect(pending).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});

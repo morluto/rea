@@ -28,7 +28,6 @@ import { observed as ok } from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
-// These fixtures exercise composition for providers without a native overview.
 const connect = (analysis: AnalysisOperationPort) =>
   connectTool({
     execute: (operation, parameters, options) =>
@@ -269,6 +268,41 @@ it.each(["aligned", "name", "version"] as const)(
                 result: {
                   db_save_result: null,
                   target_selection: targetSelection,
+                  objc_classes: [false, true].map((meta) => {
+                    const location = {
+                      address: meta ? "0x100008028" : "0x100008000",
+                      file_offset: null,
+                    };
+                    return {
+                      name: "Viewer",
+                      super_class: null,
+                      is_meta_class: meta,
+                      is_root_class: false,
+                      ivar_count: 0,
+                      instance_size: 16,
+                      location,
+                      list_membership: "established",
+                      evidence: [
+                        {
+                          kind: "binary_metadata",
+                          description:
+                            "Objective-C class and class_ro_t records",
+                          location,
+                          artifact_path: subject.path,
+                          artifact_sha256: subject.sha256,
+                        },
+                      ],
+                    };
+                  }),
+                  coverage: [
+                    {
+                      facet: "objc_class_list",
+                      status: "partial",
+                      reason: "max_records_reached",
+                      examined: 2,
+                      decoded: 2,
+                    },
+                  ],
                   objc_class_import_bindings: [
                     {
                       requested_address: "0x1000",
@@ -312,6 +346,10 @@ it.each(["aligned", "name", "version"] as const)(
           status: "unknown",
           reason: expect.stringContaining("producer identity"),
         },
+        class_list_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("did not prove"),
+        },
       });
       return;
     }
@@ -331,6 +369,15 @@ it.each(["aligned", "name", "version"] as const)(
         { address: "0x2000", name: "OBJC_CLASS_$_Document" },
       ],
       identity_coverage: { status: "complete", reason: null },
+      class_list_coverage: {
+        status: "partial",
+        reason: "max_records_reached",
+        examined: 2,
+        decoded: 2,
+      },
+      file_declared_classes: [
+        { name: "Viewer", file_declared_address: "0x100008000" },
+      ],
     });
   },
 );
@@ -474,7 +521,6 @@ describe("enhanced MCP binary overview", () => {
 });
 
 describe("enhanced MCP inventory validation", () => {
-  // Injected provider successes verify public MCP composition, not real-provider behavior.
   it.each(["list_procedures", "list_strings"] as const)(
     "rejects malformed successful %s inventory without manufacturing overview counts",
     async (operation) => {

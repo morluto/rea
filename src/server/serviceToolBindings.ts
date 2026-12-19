@@ -140,13 +140,11 @@ import {
 } from "./sessionStatusTool.js";
 import { jsonValueResult } from "./jsonValueResult.js";
 
-/** The runtime settings owner and the delivery whose limits it reports. */
 export interface AnalysisSettingsToolOptions {
   readonly settings: AnalysisSettings;
   readonly delivery: ToolResultDelivery;
 }
 
-/** objdump and Rizin commands, and the session a Rizin command may change. */
 export interface ReverseEngineeringToolOptions {
   readonly service: Pick<
     ReverseEngineeringService,
@@ -155,10 +153,6 @@ export interface ReverseEngineeringToolOptions {
   readonly session: ExternalMutationAdmission | undefined;
 }
 
-/**
- * Validate a Rizin request and settle earlier inspection cleanup before
- * external-mutation admission, so either refusal leaves the bound target open.
- */
 const prepareRizinCommand =
   (service: ReverseEngineeringToolOptions["service"]) =>
   async (input: unknown): Promise<Result<EvidenceCommand, AnalysisError>> => {
@@ -171,21 +165,17 @@ const prepareRizinCommand =
     );
   };
 
-/** The session native matching reads, and its allowance for each accepted call. */
 export interface NativeFunctionMatchingToolOptions {
   readonly session: BinarySessionPort;
   readonly allowance: () => Result<NativeMatchingAllowance, ConfigurationError>;
 }
 
-/** One family's provider operations and how they run. */
 export interface ProviderOperationToolOptions extends ProviderOperationOptions {
   readonly contracts: readonly ToolContract<ProviderOperation>[];
 }
 
-/** Artifact resources a selected view may read, when the server owns them. */
 export interface AnalysisViewToolOptions {
   readonly resources?: ArtifactResourceScope | undefined;
-  /** The delivery's agent result budget seed, which sizes evidence-json pages. */
   readonly agentBudgetSeed?: string | undefined;
 }
 
@@ -197,10 +187,6 @@ const viewInputSourceSchema = z.looseObject({
   source: analysisViewSourceSchema,
 });
 
-/**
- * The source overflow recovery may name again. An inline record cannot be
- * repeated within the response it just overflowed, so it has none.
- */
 const analysisViewOverflowSource = (input: unknown): JsonValue | undefined => {
   const parsed = viewInputSourceSchema.safeParse(input);
   return parsed.success && parsed.data.source.kind !== "inline"
@@ -213,11 +199,6 @@ type Bind<Service> = (
   retention: AnalysisViewRetention,
 ) => ContractToolBindings;
 
-/**
- * The MCP binding of every service-backed contract, keyed by the service that
- * runs it. Production composition and MCP tests both bind from this table,
- * so a test exercises the same handler kind, admission and dependencies.
- */
 const SERVICE_TOOL_BINDINGS = {
   ...OFFLINE_INSPECTION_TOOL_BINDINGS,
   packetCapture: ((service) => ({
@@ -282,7 +263,11 @@ const SERVICE_TOOL_BINDINGS = {
     },
   })) satisfies Bind<FlutterBuildAnalysisService>,
   androidAnalysis: ((service, retention) => ({
-    ...contractServiceBindings(service, ["search_android_classes"]),
+    ...contractServiceBindings(
+      service,
+      ["search_android_classes"],
+      "application",
+    ),
     trace_android_references: {
       admission: "sdk",
       run: (input, options) =>
@@ -410,9 +395,6 @@ const SERVICE_TOOL_BINDINGS = {
     const delivery = retainedSummaryDelivery(contract.name, retention);
     return {
       inspect_web_network_capture: {
-        // The workflow admits the raw request so caller-declared sensitivity
-        // also covers invalid arguments; SDK admission would emit unprojected
-        // issue paths as plain text.
         admission: "application",
         run: async (rawInput, options) => {
           const parsed = parseAnalysisInput(
@@ -477,11 +459,7 @@ const SERVICE_TOOL_BINDINGS = {
         jsonValueResult(await readGuidanceSection(input, resources)),
     },
   })) satisfies Bind<ArtifactResourceScope>,
-  // Cutter discovery reads only; an arbitrary command may change the bound
-  // artifact, so it runs under external-mutation admission.
   cutter: bindCutterTools satisfies Bind<CutterToolOptions>,
-  // Runtime settings remain usable without an active target or healthy
-  // provider, so they run outside analysis admission.
   analysisSettings: (({ settings, delivery }) => ({
     inspect_analysis_settings: {
       admission: "sdk",
@@ -502,8 +480,6 @@ const SERVICE_TOOL_BINDINGS = {
       value: async (input) => jsonValueResult(settings.update(input)),
     },
   })) satisfies Bind<AnalysisSettingsToolOptions>,
-  // A selected view of other Evidence; its overflow recovery can name the
-  // same retained source again.
   analysisView: (({ resources, agentBudgetSeed }, retention) => ({
     inspect_analysis_view: {
       admission: "application",
@@ -520,27 +496,14 @@ const SERVICE_TOOL_BINDINGS = {
   })) satisfies Bind<AnalysisViewToolOptions>,
   sessionDerived:
     bindSessionDerivedTools satisfies Bind<SessionDerivedToolOptions>,
-  // Managed-code workflows derive from session-held managed and native
-  // Evidence; the CLI runs the same owners without a session.
   managedWorkflows: bindManagedWorkflowTools satisfies Bind<BinarySessionPort>,
-  // Application workflows complete Evidence from session-held Evidence or
-  // caller-named files under analysis admission; a requested view or summary
-  // is staged against it.
   applicationWorkflows:
     bindApplicationWorkflowTools satisfies Bind<ApplicationWorkflowToolOptions>,
-  // Provider-backed workflows run on the analysis admission grants and
-  // complete their Evidence in the session, when the server has one.
   enhancedWorkflows: bindEnhancedWorkflowTools satisfies Bind<{
     readonly session: WorkflowSession | undefined;
   }>,
-  // The session's Evidence bundle and residual unknowns, read and written
-  // under session admission.
   sessionRecords:
     bindSessionRecordTools satisfies Bind<SessionDerivedToolOptions>,
-  // objdump inspects under analysis admission. A Rizin command may change
-  // the bound artifact, so it runs under external-mutation admission once
-  // its request is valid and earlier inspection cleanup has settled; a
-  // refusal before then leaves the bound target open.
   reverseEngineering: (({ service, session }, retention) => ({
     inspect_with_objdump: {
       admission: "sdk",
@@ -557,15 +520,8 @@ const SERVICE_TOOL_BINDINGS = {
       },
     },
   })) satisfies Bind<ReverseEngineeringToolOptions>,
-  // Rizin debugger sessions may change the bound artifact; each command
-  // runs under external-mutation admission and keeps a failed cleanup owned.
   rizinDebug: bindRizinDebugTools satisfies Bind<RizinDebugToolOptions>,
-  // Starting GDB may load a selected file without running it, outside mutation admission; a console
-  // command may change the bound artifact and runs under external-mutation
-  // admission, keeping a failed cleanup owned for the next retry.
   gdb: bindGdbTools satisfies Bind<GdbToolOptions>,
-  // Browser observation runs through an optional provider; when it failed
-  // to load, every call reports it unavailable before admission.
   browserObservation:
     bindBrowserObservationTools satisfies Bind<BrowserObservationToolOptions>,
   electronFuses: ((service) => ({
@@ -576,17 +532,11 @@ const SERVICE_TOOL_BINDINGS = {
   })) satisfies Bind<Pick<ElectronFuseService, "inspect">>,
   electronObservation:
     bindElectronObservationTools satisfies Bind<ElectronObservationToolOptions>,
-  // Keep active capture separate from passive observation and static analysis.
-  // Its existing service owns execution admission, effects and cleanup.
   electronScenario:
     bindElectronScenarioTools satisfies Bind<ElectronScenarioToolOptions>,
   javascriptApplication:
     bindJavaScriptApplicationTools satisfies Bind<JavaScriptApplicationToolOptions>,
-  // Frida sessions instrument a live process the caller selects, not the
-  // session's target; compose them without analysis admission.
   frida: bindFridaTools satisfies Bind<FridaInstrumentationService>,
-  // Opening a target orders itself in the session, so it runs outside
-  // analysis admission; a failed open reports the selection at failure.
   binaryTarget: ((session) => ({
     open_binary: {
       admission: "sdk",
@@ -636,7 +586,6 @@ const SERVICE_TOOL_BINDINGS = {
       },
     },
   })) satisfies Bind<BinarySessionPort>,
-  // Context reads query the analysis admission grants for the call.
   analysisContext: ((_options: Readonly<Record<string, never>>) => ({
     get_navigation_context: {
       admission: "sdk",
@@ -649,7 +598,6 @@ const SERVICE_TOOL_BINDINGS = {
         const inspected = await inspectAddressContext(analysis, input, signal);
         if (!inspected.ok) return inspected;
         const context = inspected.value;
-        // An oversized context drops its largest Evidence facets first.
         return ok(
           new DeclaredValue(context, {
             alternatives: (failure, budgetBytes) =>
@@ -667,8 +615,6 @@ const SERVICE_TOOL_BINDINGS = {
       },
     },
   })) satisfies Bind<Readonly<Record<string, never>>>,
-  // Process capture runs under session admission and records its Evidence
-  // and residual unknowns in the session itself.
   processCapture: ((options) => ({
     capture_process_scenario: {
       admission: "sdk",
@@ -677,8 +623,6 @@ const SERVICE_TOOL_BINDINGS = {
         captureSessionProcessScenario(options, input, request),
     },
   })) satisfies Bind<ProcessSessionCaptureOptions>,
-  // Close and reset order themselves in the session, so they run outside
-  // analysis admission; process-capture and artifact cleanup settle with them.
   sessionLifecycle: ((options) => {
     const { session } = options;
     const close = closeWithProcessResources(options);
@@ -688,8 +632,6 @@ const SERVICE_TOOL_BINDINGS = {
         value: async (input, { progress }) => {
           const snapshotPath = input.snapshot_path;
           if (snapshotPath === undefined) {
-            // Enqueue the transition before awaiting progress transport so a
-            // later open request cannot overtake this close.
             const closing = close(() =>
               session.close({ progress, cleanupRetry: CLOSE_RETRY }),
             );
@@ -714,7 +656,6 @@ const SERVICE_TOOL_BINDINGS = {
           return closed.ok ? ok({ ...closed.value }) : closed;
         },
       },
-      // The session owns admission, checkpoint publication and completion.
       reset_investigation: {
         admission: "sdk",
         value: (input, { signal }) =>
@@ -735,8 +676,6 @@ const SERVICE_TOOL_BINDINGS = {
       value: (input, { context }) => readSessionStatus(options, input, context),
     },
   })) satisfies Bind<SessionStatusToolOptions>,
-  // Native matching reads session-held Evidence and retains the sources it
-  // read; a summary retains the complete match behind it.
   nativeFunctionMatching: (({ session, allowance }) => {
     const evidenceById = session.evidenceForAnalysis.bind(session);
     const recordEvidence: BinarySessionPort["recordEvidence"] = (evidence) =>
@@ -771,8 +710,6 @@ const SERVICE_TOOL_BINDINGS = {
       },
     };
   }) satisfies Bind<NativeFunctionMatchingToolOptions>,
-  // Layout inspection validates its own request so a refusal names the
-  // field, and retains the complete Evidence behind a requested summary.
   binaryLayout: ((service, retention) => {
     const contract = toolContract("inspect_binary_layout");
     const delivery = retainedSummaryDelivery(contract.name, retention);
@@ -798,17 +735,10 @@ const SERVICE_TOOL_BINDINGS = {
       },
     };
   }) satisfies Bind<Pick<BinaryLayoutService, "inspect">>,
-  // The SDK admits the advertised structure; the scenario's own parser owns
-  // field-path diagnostics, shared with the CLI. A provider that failed to
-  // load is reported after the request is validated.
   browserScenario:
     bindBrowserScenarioTools satisfies Bind<BrowserScenarioToolOptions>,
-  // Passive Inspector tools stay registered when policy keeps the provider
-  // unavailable; every call then reports it before admission.
   javascriptRuntime:
     bindJavaScriptRuntimeTools satisfies Bind<JavaScriptRuntimeToolOptions>,
-  // Provider operations whose observation becomes atomic Evidence, run on
-  // the analysis admission grants; each family routes its own operations.
   providerOperations: (({ contracts, ...options }): ContractToolBindings =>
     Object.fromEntries(
       contracts.map((contract) => [
@@ -819,12 +749,7 @@ const SERVICE_TOOL_BINDINGS = {
         },
       ]),
     )) satisfies Bind<ProviderOperationToolOptions>,
-  // Build computer sessions and the build steps on them. Each tool parses
-  // its own request so a refusal names the field; long steps report a
-  // heartbeat so a client's request timeout can reset; no response, refusals
-  // included, shows a typed secret's value.
   desktopBuild: bindDesktopBuildTools satisfies Bind<DesktopBuildToolComputers>,
-  // Provider-free access to the guided prompts this server advertises.
   guidedWorkflows: ((prompts) => ({
     guided_workflows: {
       admission: "application",
@@ -836,12 +761,10 @@ const SERVICE_TOOL_BINDINGS = {
 
 type ServiceBindings = typeof SERVICE_TOOL_BINDINGS;
 
-/** Services that run service-backed contracts, keyed as in SERVICE_TOOL_BINDINGS. */
 export type ToolServices = {
   readonly [Key in keyof ServiceBindings]: Parameters<ServiceBindings[Key]>[0];
 };
 
-/** Bind the contracts of each supplied service from the shared table. */
 export const serviceToolBindings = (
   services: Partial<ToolServices>,
   retention: AnalysisViewRetention,
@@ -856,7 +779,6 @@ export const serviceToolBindings = (
     ),
   ) as ContractToolBindings;
 
-/** Register the contracts of each supplied service through the binding loop. */
 export const registerServiceTools = (
   server: EvidenceMcpServer,
   services: Partial<ToolServices>,

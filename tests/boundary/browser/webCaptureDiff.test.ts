@@ -503,7 +503,6 @@ it("preserves WebSocket stream correlation and compares only shared payload evid
       streams([numberShape, numberShape], [stringShape, stringShape]),
     ).status,
   ).toBe("unchanged");
-  // Both positions have the same marginal shapes, but the pairing within each connection changed.
   expect(
     compareNetwork(
       correlated,
@@ -879,7 +878,6 @@ it("compares partial source-map declarations against compatible script occurrenc
   ]);
   expect(compareScripts(omitted, absent)).toMatchObject(modified);
 
-  // The flexible declaration can use either slot. The second declaration must use the matching hash.
   const needs = capture([
     script(null, map("flexible")),
     script(hashA, map("constrained")),

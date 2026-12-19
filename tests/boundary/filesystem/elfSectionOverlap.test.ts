@@ -14,9 +14,7 @@ const ALLOC = 0x2;
 const WRITE_ALLOC = 0x3;
 const EXEC_ALLOC = 0x6;
 const SECTION_TABLE = 128;
-// Deliberately outside BinaryTargetResolver's 4 KiB probe.
 const PAYLOADS = 8192;
-// ESP-IDF's ESP32-C6 base string, which the ilp32 lane admits.
 const C6_ARCH =
   "rv32i2p1_m2p0_a2p1_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0";
 
@@ -42,7 +40,6 @@ const attributes = (): Buffer => {
   return Buffer.concat([header, vendor, scoped]);
 };
 
-// ELF header and section header field offsets of each class.
 const LAYOUTS = {
   32: {
     shoff: 32,
@@ -62,11 +59,6 @@ const LAYOUTS = {
   },
 } as const;
 
-/**
- * A RISC-V image with these sections, its attributes and, unless `names` is
- * false, a section-name table. ELF32 images declare the soft-float ABI and
- * ELF64 images the double-float ABI, so each reaches an admitted lane.
- */
 const elf = (
   sections: readonly Section[],
   options: {
@@ -122,11 +114,9 @@ const elf = (
   bytes.writeUInt16LE(243, 18); // EM_RISCV
   bytes.writeUInt32LE(1, 20);
   word(SECTION_TABLE, layout.shoff);
-  // RVC with the soft-float ABI, or with the double-float ABI.
   bytes.writeUInt32LE(elfClass === 64 ? 0x5 : 0x1, layout.flags);
   bytes.writeUInt16LE(layout.ehsize, layout.counts);
   bytes.writeUInt16LE(layout.shentsize, layout.counts + 6);
-  // From SHN_LORESERVE on, ELF counts sections through section zero's size.
   const count = 1 + all.length;
   bytes.writeUInt16LE(count < 0xff00 ? count : 0, layout.counts + 8);
   if (count >= 0xff00) word(count, SECTION_TABLE + layout.sh.size);
@@ -175,8 +165,6 @@ const resolve = async (bytes: Buffer) => {
   };
 };
 
-// The ESP-IDF v6.1 ESP32-C6 hello_world layout, scaled down: the NOBITS
-// reservation starts with the code and covers it, and rodata follows.
 const code: Section = {
   name: ".flash.text",
   type: SHT_PROGBITS,
@@ -300,7 +288,6 @@ describe("ELF section overlap refusals", () => {
       [code, { ...reservation, flags: EXEC_ALLOC }],
       `\`.flash_rodata_dummy\` (executable, NOBITS, 0x42000020, 0x100 bytes) and ${CODE}`,
     ],
-    // The pair of the verified shape is not the cause: the third section is.
     [
       "a reservation that also covers rodata",
       [code, reservation, { ...rodata, address: 0x42000100 }],
@@ -311,7 +298,6 @@ describe("ELF section overlap refusals", () => {
       [code, reservation, { ...rodata, address: 0x42000040 }],
       `${CODE} and \`.flash.rodata\` (0x42000040, 0x10 bytes)`,
     ],
-    // ESP-IDF v5.5.2's C5 and C61 builds also reserve the code and rodata for external RAM.
     [
       "a second reservation over the code and rodata",
       [
@@ -380,7 +366,6 @@ describe("ELF section tables at the reader's bounds", () => {
     );
   });
 
-  // Disjoint NOBITS sections, so only the number of records matters.
   const disjoint = (count: number): Section[] =>
     Array.from({ length: count }, (_, index) => ({
       ...reservation,
@@ -440,8 +425,6 @@ describe("ELF section tables at the reader's bounds", () => {
     expect(preparation?.code.address).toBe("0x142000020");
   });
 
-  // Double-float lanes read no ISA declaration; the resolver still refuses a
-  // table it cannot read before any lane sees the image.
   it("rejects a truncated section table of a double-float image", async () => {
     const path = await createTestTempFile(
       "rea-elf-overlap-test-",

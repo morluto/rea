@@ -26,7 +26,6 @@ const { metadata, link: facts } = readIl2cppMetadataForLinking(
 const link = (bytes: Buffer) => linkIl2cppBinary(bytes, metadata, facts);
 const open = (bytes: Buffer) => drain(openImageSteps(bytes));
 
-/** Replace PT_LOAD declarations, keeping the original PT_DYNAMIC and payload. */
 const withLoadRanges = (
   bytes: Buffer,
   ranges: readonly {
@@ -67,9 +66,6 @@ it.each([183, 62])(
   "keeps file-backed relocation writes on their virtual owner despite physical aliases (machine %s)",
   (machine) => {
     const original = createElfFixture(createIl2cppBinaryFixture(), { machine });
-    // RELA restores the zero stored at 0x308, but must not change the same
-    // file bytes independently mapped at base + 0x2000. A single file copy
-    // cannot represent those two different loader values.
     expect(original.readBigUInt64LE(0x308)).toBe(0n);
     for (const [offset, size] of [
       [0x308, 8],
@@ -173,7 +169,6 @@ it.each([183, 62])(
   "links agreeing split ELF RELA spans without changing input bytes (machine %s)",
   (machine) => {
     const original = createElfFixture(createIl2cppBinaryFixture(), { machine });
-    // Split the first Elf64_Rela after its destination and half its info word.
     const split = withLoadRanges(original, [
       { offset: 0, size: 0x100c },
       { offset: 0x100c, size: original.length - 0x100c },
@@ -313,8 +308,6 @@ it.each([183, 62])(
   "retains independent relocated values for two virtual aliases (machine %s)",
   (machine) => {
     const original = createElfFixture(createIl2cppBinaryFixture(), { machine });
-    // Redirect a separate existing RELA record to the alias, retaining the write
-    // to the original 0x308 slot and the same immutable source word.
     const dynamic = Number(original.readBigUInt64LE(128));
     const count = Number(original.readBigUInt64LE(dynamic + 24)) / 24;
     for (let i = 0; i < count; i++) {
@@ -365,8 +358,6 @@ it("composes a UInt32 crossing a known relocation edge with unchanged source byt
   expect(readUInt32(image, FIXTURE_BINARY_BASE + 0x306n)).toBe(
     bytes.readUInt16LE(0x306) + 0x02000000,
   );
-  // The relocated word at 0x308 is 0x0000000100000200. Its final two
-  // bytes are followed by the original dd cc bytes at 0x310.
   expect(readUInt32(image, FIXTURE_BINARY_BASE + 0x30en)).toBe(0xccdd0000);
   expect(readUInt32(image, FIXTURE_BINARY_BASE + 0x30cn)).toBe(1);
 });
@@ -388,8 +379,6 @@ it("reuses indexed executable mappings without rescanning container ranges", () 
 });
 
 it("keeps mapping verification before module-name matching and spans above 4 GiB", () => {
-  // Ambiguous mapping covering a duplicate module record's 8-byte name slot
-  // must skip that slot via readPointer rather than throwing malformed-container.
   const ambiguousMacho = createIl2cppBinaryFixture();
   ambiguousMacho.copy(ambiguousMacho, 0x480, 0x400, 0x418);
   ambiguousMacho.writeUInt32LE(2, 16);
@@ -406,9 +395,6 @@ it("keeps mapping verification before module-name matching and spans above 4 GiB
   ambiguousMacho.writeUInt32LE(1, seg2 + 60);
   expect(link(ambiguousMacho)).toEqual(link(createIl2cppBinaryFixture()));
 
-  // Move module 0's name string into a second Mach-O segment in another 4 GiB
-  // window (0x2_0000_0000) while module 1 stays in 0x1_0000_0000, exercising
-  // multi-high-32-bit lane pre-screening in findModules and findTypeTableByCode.
   const baseMacho = createIl2cppBinaryFixture({
     metadataRegistration: false,
     adrpAdd: [[0xc20, 0x900]],

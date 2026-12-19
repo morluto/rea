@@ -3,7 +3,7 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
@@ -21,6 +21,7 @@ import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js"
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { managedMemberComparisonResultSchema } from "../../../src/domain/managed/managedMemberComparison.js";
+import { managedReconstructionImportResultSchema } from "../../../src/domain/managed/managedReconstruction.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 
 type ManagedOutputAssertion = Awaited<ReturnType<typeof createOutputAssertion>>;
@@ -57,6 +58,106 @@ const assertFieldMemberRefToken = async (
     operand: "0x0a000001",
   });
 };
+
+it("imports out-of-order method locks from retained managed observations", async () => {
+  const directory = await createTestTempDirectory("rea-managed-batch-import-");
+  const path = join(directory, "methods.dll");
+  await writeFile(
+    path,
+    buildManagedPeFixture({
+      methodRowCount: 3,
+      distinctMemberNames: true,
+      ilBody: Buffer.from([0x06, 0x2a]),
+    }),
+  );
+  const { client } = await createApplicationMcpHarness({
+    session: createManagedStaticTestSession(),
+  });
+  const source = parseEvidence(
+    await callStructured(client, {
+      name: "inspect_managed_members",
+      arguments: { path },
+    }),
+  );
+  const members = managedMemberInspectionSchema.parse(source.normalized_result);
+  expect(members.methods.map(({ token }) => token)).toEqual([
+    "0x06000001",
+    "0x06000002",
+    "0x06000003",
+  ]);
+  const locks = [2, 0, 1].map((index) => {
+    const method = members.methods[index]!;
+    return {
+      token: method.token,
+      signature_sha256: method.signature.raw_sha256,
+      normalized_il_sha256: method.body.normalized_il_sha256,
+      reconstruction: {
+        kind: "decompiled-il",
+        language: "il",
+        text: "IL_0000: ret",
+      },
+    };
+  });
+  locks.push({
+    ...locks[0]!,
+    reconstruction: {
+      kind: "semantic-pseudocode",
+      language: "pseudocode",
+      text: "return;",
+    },
+  });
+  await rm(path);
+  const request = {
+    static_members: {
+      kind: "retained-evidence",
+      evidence_id: source.evidence_id,
+    },
+    decompiler: { name: "literal return fixture", family: "other" },
+    methods: locks,
+  };
+  const imported = parseEvidence(
+    await callStructured(client, {
+      name: "import_managed_reconstruction",
+      arguments: request,
+    }),
+  );
+  const result = managedReconstructionImportResultSchema.parse(
+    imported.normalized_result,
+  );
+  expect(result.static_observation.evidence_id).toBe(source.evidence_id);
+  expect(result.evidence_links).toEqual([source.evidence_id]);
+  expect(result.summary).toMatchObject({
+    imported_methods: 4,
+    decompiled_il_methods: 3,
+    pseudocode_methods: 1,
+  });
+  expect(
+    result.methods.map(({ token, reconstruction }) => [
+      token,
+      reconstruction.kind,
+    ]),
+  ).toEqual([
+    ["0x06000003", "decompiled-il"],
+    ["0x06000001", "decompiled-il"],
+    ["0x06000002", "decompiled-il"],
+    ["0x06000003", "semantic-pseudocode"],
+  ]);
+  const stale = await client.callTool({
+    name: "import_managed_reconstruction",
+    arguments: {
+      ...request,
+      methods: [locks[0], { ...locks[1], signature_sha256: "0".repeat(64) }],
+    },
+  });
+  expect(parseMcpToolError(stale).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: ["methods", 1, "signature_sha256"] }),
+      ]),
+    },
+  });
+});
 
 it("runs every managed static inspection independently of an active native target", async () => {
   const directory = await createTestTempDirectory(
@@ -128,8 +229,6 @@ it("runs every managed static inspection independently of an active native targe
     category: "unsupported_target",
     details: { operation: "inspect_managed_artifact", path: nativePath },
   });
-  // An earlier explicit path is not remembered: omitting it without an open
-  // managed target is refused with the two ways to supply one.
   expect(
     parseMcpToolError(
       await client.callTool({ name: "inspect_managed_members", arguments: {} }),
@@ -549,7 +648,6 @@ const verifyImport = async (
   });
 };
 
-/** Selected type names reach the provider and unmatched names stay visible. */
 const verifyManagedTypeSelection = async (
   client: Client,
   path: string,

@@ -1,13 +1,10 @@
 import { copyPlistUidIdentity, plistUidValue } from "./plistUid.js";
 import type { JsonValue } from "../jsonValue.js";
 
-/** Source element types needed to distinguish large integers from integral reals. */
 export interface PlistNumberLiterals {
   readonly integers: ReadonlyMap<number, ReadonlySet<string>>;
   readonly reals: ReadonlySet<number>;
-  /** Integer literals in the original serialized plist, not decoded graph slots. */
   readonly unsafeIntegerLiterals: number;
-  /** Source numeric facts could not all be established. */
   readonly incomplete: boolean;
 }
 
@@ -18,7 +15,6 @@ export const isSafePlistInteger = (value: bigint): boolean =>
   value >= BigInt(Number.MIN_SAFE_INTEGER) &&
   value <= BigInt(Number.MAX_SAFE_INTEGER);
 
-/** Collect facts at the decoder boundary before integer values are rounded. */
 export const createPlistNumberCollector = () => {
   const integers = new Map<number, Set<string>>();
   const reals = new Set<number>();
@@ -45,10 +41,6 @@ export const createPlistNumberCollector = () => {
   };
 };
 
-/**
- * Drop integer literals already decoded exactly from their source objects, so their
- * rounded values no longer collide with integral reals during value-based association.
- */
 export const withoutDecodedPlistIntegers = (
   literals: PlistNumberLiterals,
   decimals: Iterable<string>,
@@ -65,17 +57,11 @@ export const withoutDecodedPlistIntegers = (
   return { ...literals, integers };
 };
 
-/** One association established from source literals, before adapter projection. */
 type PlistNumberSource =
   | { readonly kind: "integer"; readonly decimal: string }
   | { readonly kind: "real" }
   | { readonly kind: "unknown" };
 
-/**
- * Associate a decoded number with its source type. A retained JSON literal can
- * narrow integer candidates that otherwise collide after numeric rounding.
- * Missing or incomplete metadata never establishes a source type.
- */
 export const resolvePlistNumberSource = (
   value: number,
   literals: PlistNumberLiterals | undefined,
@@ -97,8 +83,10 @@ export const resolvePlistNumberSource = (
     : { kind: "integer", decimal };
 };
 
-/** Preserve unambiguous exact integers; disclose rounded or unclassified numbers. */
-export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
+export const createPlistNumberProjection = (
+  literals: PlistNumberLiterals,
+  exactIntegers?: ReadonlyMap<unknown, JsonValue>,
+) => {
   let exactIntegerCount = 0;
   let ambiguousNumberCount = 0;
   const mapNumber = (item: number): JsonValue => {
@@ -115,10 +103,13 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
     if (typeof item === "number") return mapNumber(item);
     if (Array.isArray(item)) return item.map(map);
     if (item !== null && typeof item === "object") {
+      if (exactIntegers?.has(item)) {
+        exactIntegerCount += 1;
+        return item;
+      }
       const marker = plistUidValue(item);
       const reference = marker !== undefined;
       if (reference) {
-        // Keep malformed numeric reference markers recognizable by the graph reader.
         if (
           typeof marker === "number" &&
           !Number.isSafeInteger(marker) &&
@@ -137,7 +128,6 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
   };
   return {
     project: map,
-    /** `decodedExactIntegers` counts integers already decoded exactly from their source objects. */
     limitations: (decodedExactIntegers = 0) => [
       ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
       ...(literals.unsafeIntegerLiterals === 0

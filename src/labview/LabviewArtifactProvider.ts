@@ -44,12 +44,7 @@ import {
 } from "./LabviewRsrc.js";
 
 const OPERATION = "inspect_labview_artifact";
-/** Caller-selected complete artifact bound; this reader never truncates a container. */
 const MAX_BYTES = 256 * 1024 * 1024;
-/**
- * One limitation per reason a recognized zlib section stayed undecoded, so a
- * capacity omission is distinguishable from damaged or unsupported bytes.
- */
 export const decodeOmissionLimitations = (
   omissions: Readonly<Partial<Record<LabviewDecodeOmission, number>>>,
 ): string[] =>
@@ -73,7 +68,6 @@ export const decodeOmissionLimitations = (
     },
   );
 
-/** Release-fixed input ceiling, stated so the refusal keeps its recovery. */
 const INPUT_ALLOWANCE = {
   kind: "input",
   name: "The 256 MiB LabVIEW artifact input allowance",
@@ -81,11 +75,6 @@ const INPUT_ALLOWANCE = {
   unit: "bytes",
 } as const;
 
-/**
- * A selected file with no LabVIEW RSRC data is the target's format, not the
- * request. When part of the PE resource tree could not be read, a container
- * may still be present, so the PE itself is the malformed target.
- */
 const noRsrcRefusal = (
   path: string,
   examinedWholeTree: boolean,
@@ -104,7 +93,6 @@ const noRsrcRefusal = (
           "No embedded RSRC container was located, but part of the PE resource tree could not be read, so one may still be present. The tree is malformed or points outside the file-backed resource span.",
       });
 
-/** Display name for one deterministic parser or walk allowance. */
 const allowanceName = (name: string): string => {
   switch (name) {
     case "labview_rsrc_blocks":
@@ -126,7 +114,6 @@ const allowanceName = (name: string): string => {
   }
 };
 
-/** The limit this parse error stopped at, if it stopped at one. */
 const limitCause = (
   error: ParseFailureError,
 ): ParseFailureError<"limit"> | undefined =>
@@ -134,20 +121,13 @@ const limitCause = (
     ? (error as ParseFailureError<"limit">)
     : undefined;
 
-/**
- * How this reader classifies a failed read: the shared classifier owns
- * cancellation, cleanup retention, and path/format projection, and this
- * dialect supplies only the LabVIEW-specific raw causes.
- */
 export const labviewReadDialect = (path: string): ProviderFailureDialect => ({
   providerId: LABVIEW_PROVIDER_IDENTITY.id,
   operation: OPERATION,
   file: {
     path,
     description: "LabVIEW artifact",
-    // The read's identity survives a later refusal or a failed close.
     retainCompletedIdentity: true,
-    // Restate the release-fixed ceiling as an allowance with its recovery.
     fileSize: (_failure, details) =>
       translateArtifactFailure(
         OPERATION,
@@ -163,7 +143,6 @@ export const labviewReadDialect = (path: string): ProviderFailureDialect => ({
   unclassified: (cause) => translateArtifactFailure(OPERATION, path, cause),
 });
 
-/** One parser or walk limit, with the fixed allowance that owns its recovery. */
 const limitFailure = (cause: ParseFailureError<"limit">) => {
   const { format, limit } = cause.failure;
   return parseLimitConstraint(OPERATION, "capacity", cause, {
@@ -175,23 +154,16 @@ const limitFailure = (cause: ParseFailureError<"limit">) => {
   });
 };
 
-/** Stable in-process RSRC inspection without a LabVIEW installation or any execution. */
 export class LabviewArtifactProvider implements LabviewArtifactPort {
   readonly identity = LABVIEW_PROVIDER_IDENTITY;
   readonly #resources: ArtifactResourceScope;
   readonly #ownsResources: boolean;
 
-  /**
-   * The scope owns descriptor cleanup whose close could not be proved. A caller
-   * that already tracks artifact resources may pass theirs; otherwise this
-   * reader owns one, and closing the provider closes it.
-   */
   constructor(resources?: ArtifactResourceScope) {
     this.#resources = resources ?? new ArtifactResourceScope();
     this.#ownsResources = resources === undefined;
   }
 
-  /** Release an owned scope; a caller-supplied scope stays with its owner. */
   close(): Promise<void> {
     return this.#ownsResources ? this.#resources.close() : Promise.resolve();
   }
@@ -206,8 +178,6 @@ export class LabviewArtifactProvider implements LabviewArtifactPort {
     const firstCancellation = cancellation();
     if (firstCancellation !== undefined) return err(firstCancellation);
 
-    // One stable read binds identity and size to the bytes actually inspected,
-    // and rejects a replacement or in-place change between admission and read.
     let snapshot: { readonly bytes: Buffer; readonly sha256: string };
     try {
       snapshot = await this.#resources.run(() =>
@@ -220,13 +190,10 @@ export class LabviewArtifactProvider implements LabviewArtifactPort {
         ),
       );
     } catch (cause) {
-      // The stable read records its own cancellation and cleanup facts. Only
-      // the release-fixed input ceiling needs this provider's own allowance.
       return err(
         classifyProviderFailure(cause, labviewReadDialect(input.path)),
       );
     }
-    // A later refusal still belongs to the bytes already read.
     const withIdentity = (error: AnalysisError): AnalysisError => {
       const observation = completedStableArtifactObservation(
         error,
@@ -274,13 +241,6 @@ export class LabviewArtifactProvider implements LabviewArtifactPort {
     }
     const value = parsed.value;
 
-    // The parser owns these block facts; this layer decides only whether an
-    // unobserved heap can be called absent.
-    // A container that carries an embedded program tree, or a file whose other
-    // containers were not examined, cannot establish that a heap is absent.
-    // A direct RSRC file's content does not say whether it is a VI, a control,
-    // or an archive whose member VIs were not opened, so absence is not claimed
-    // there either; the caller's spelling is not evidence of format.
     const directContainer = chosen.offset === 0;
     const unexamined =
       containers.length > 1 ||

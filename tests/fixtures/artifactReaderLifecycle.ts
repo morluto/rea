@@ -79,8 +79,6 @@ const consumptionCases = ({ image, createReader }: LifecycleFixture): void => {
       const controller = new AbortController();
       const reason = new Error("cancel buffered member");
       try {
-        // Unread bytes buffer fully only below the readable high-water mark.
-        // Node's default is 16 KiB on Windows and 64 KiB elsewhere.
         const entry = (await collectEntries(reader)).find(
           ({ declaredSize }) =>
             declaredSize !== null &&
@@ -246,7 +244,6 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
   );
 };
 
-/** UnityFS and wxapkg admit four concurrent member streams per reader. */
 export const boundedArchiveStreamCases = (
   buildImage: (members: readonly { path: string; data: string }[]) => Buffer,
   createReader: LifecycleFixture["createReader"],
@@ -329,10 +326,6 @@ export const boundedArchiveStreamCases = (
   });
 };
 
-/** Stored-member readers share ownership and native I/O regression oracles.
- * The fixture must have a nonempty first entry with a physical byte range,
- * and a nonempty entry smaller than Node's default stream buffer.
- */
 export const artifactReaderLifecycleCases = (setup: LifecycleFixture): void => {
   describe("stored member lifecycle", () => {
     readerClosureCases(setup);
@@ -357,7 +350,6 @@ export const expectPreAdmissionCancellation = async (
   }
 };
 
-/** An interrupted preparation belongs to its caller, not concurrent readers. */
 export const artifactPreparationRecoveryCases = ({
   image,
   createReader,

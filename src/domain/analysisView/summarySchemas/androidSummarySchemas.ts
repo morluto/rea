@@ -45,7 +45,6 @@ import {
   androidReferenceTopClassRowSchema,
 } from "../androidReferencesView.js";
 
-/** Exact package declarations with retained decoded manifest text. */
 export const androidPackageSummaryViewResultSchema = producerSummarySchema(
   "inspect_android_package",
   androidPackageSummarySchema,
@@ -69,19 +68,16 @@ export const androidJniPageViewResultSchema = z.strictObject({
   }),
 });
 
-/** Class identity and counts; members page through the android-class view. */
 export const androidClassSummaryViewResultSchema = producerSummarySchema(
   "inspect_android_class",
   androidClassSummarySchema,
 );
 
-/** Exact selected method body, source coverage and optional mapping facts. */
 export const androidMethodSummaryViewResultSchema = producerSummarySchema(
   "inspect_android_method",
   androidMethodSummarySchema,
 );
 
-/** One page of the retained manifest text. */
 export const androidManifestViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("android"),
@@ -112,7 +108,6 @@ export const androidComponentSummaryViewResultSchema = z.strictObject({
   parent_operation: z.literal("inspect_android_package"),
 });
 
-/** Counts of one retained trace_android_references result. */
 export const androidReferencesSummaryViewResultSchema = producerSummarySchema(
   "trace_android_references",
   androidReferencesSummarySchema,
@@ -125,7 +120,6 @@ const referencesPageBase = {
   target: androidReferencesTargetSchema,
 };
 
-/** One page of retained using nodes, or of their distinct top classes. */
 export const androidReferencesPageViewResultSchema = z.discriminatedUnion(
   "facet",
   [
@@ -163,7 +157,6 @@ const classPage = <View extends z.ZodType, Row extends z.ZodType>(
     byte_limited: z.boolean(),
   });
 
-/** Dispatch by kind and validate each member page against its selected facet. */
 export const androidClassPageViewResultSchema = viewPageVariants(
   classPageBase.kind,
   classPage(androidClassMethodsViewRequestSchema, androidClassMethodRowSchema),

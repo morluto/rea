@@ -90,7 +90,6 @@ export const procedureReferenceSummarySchema = z.strictObject({
   reference_count: z.int().nonnegative(),
   unresolved_call_count: z.int().nonnegative(),
 });
-/** Page the retained result without re-querying the provider or changing source coverage. */
 export const projectNativeProcedureReferencesView = createReportProjector(
   procedureReferencesSchema,
   ["summary", "native-procedure-references"],
@@ -216,8 +215,6 @@ export const projectNativeProcedureReferencesView = createReportProjector(
         );
         const size = measured + comma;
         const exceedsBudget = bytes + extra + size > PAGE_BYTES;
-        // `measured` is a UTF-8 lower bound. It can skip canonicalization only
-        // when it already exceeds every stored identity's UTF-8 length.
         if (exceedsBudget && measured > longestIdentityBytes) {
           overflow = true;
           return undefined;

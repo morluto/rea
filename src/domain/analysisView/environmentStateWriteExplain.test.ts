@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JsonObject } from "./environmentStateRules.js";
@@ -19,6 +19,7 @@ import {
   callRenewal,
   unexplainedRenewals,
   renewedUuids,
+  renewedRule,
 } from "./environmentStateWriteGenerated.js";
 import {
   classifyWrite,
@@ -75,10 +76,6 @@ const updated = (
   ...context,
 });
 
-/**
- * The body behind a counting proxy: each member read counts, and a read past
- * `budget` fails at once, so searching the body again per field cannot finish.
- */
 const countedBody = (
   body: JsonObject,
   reads: { count: number; readonly budget: number },
@@ -317,7 +314,6 @@ it("accepts a create member stored under another name, and rebuilds text that em
     rule: "template",
     from: "code",
   });
-  // A member copied only in part (one value nested inside it) is still stored differently.
   expect(result.body).toMatchObject({
     accepted: ["handle", "name"],
     fixed: [{ member: "meta", sent: { label: "Lighthouse rota" } }],
@@ -352,7 +348,6 @@ it("explains an update that puts a fresh UUID in a sent or kept field as unique,
     fixed: [],
   });
   expect(result.unexplained).toEqual([]);
-  // A UUID another entity holds is a reference the update moved, not one it generated.
   const held = explainUpdate(
     updated(before, after, body, {
       others: [{ id: "7", versionId: FRESH[0], revisionId: FRESH[1] }],
@@ -959,7 +954,6 @@ it("explains many copied and slugged fields of a wide body without searching it 
       value(index),
     ]),
   );
-  // The read budget allows several passes over the body, and fails a scan per field.
   const reads = { count: 0, budget: 16 * n };
   const copied = explainCreate(
     created({ id: 1, ...copies }, countedBody(nested, reads)),
@@ -969,7 +963,6 @@ it("explains many copied and slugged fields of a wide body without searching it 
     rule: "copy",
     from: `/g${String(n - 1)}/s`,
   });
-  // Strings no member slugs to, in a body of many members, each tried as a slug.
   const flat = Object.fromEntries(
     Array.from({ length: n }, (_, index) => [
       `m${String(index)}`,
@@ -994,9 +987,6 @@ it("explains many copied and slugged fields of a wide body without searching it 
 });
 
 it("searches a wide request body for a copied value in linear time", () => {
-  // Shifting each value off the queue makes the search quadratic: about 18 s
-  // for 500,000 zeros and about a minute for this body, past the test's
-  // deadline, which is the guard. The linear walk takes well under a second.
   const wide = Array.from({ length: 1_000_000 }, () => 0);
   const result = explainCreate(
     created({ id: 1, note: "not anywhere in the body" }, { items: wide }),
@@ -1016,7 +1006,6 @@ it("finds the UUIDs a value renewed when nothing else in it changed", () => {
     pointers: ["/*/id"],
   });
   expect(renewedUuids(steps(1, 2), steps(1, 2))).toBeUndefined();
-  // Another text, another length, a UUID moved to another row, one UUID renewed twice.
   expect(
     renewedUuids(steps(1), [{ id: ID(3), text: "Step one" }]),
   ).toBeUndefined();
@@ -1035,7 +1024,6 @@ it("renews no UUID kept elsewhere, moved from elsewhere or kept at a pointer it 
   expect(renewedUuids([ID(1), ID(1)], [ID(2), ID(1)])).toBeUndefined();
   expect(renewedUuids([ID(1), ID(2)], [ID(3), ID(2)])).toBeUndefined();
   expect(renewedUuids([ID(1), ID(2)], [ID(3), ID(3)])).toBeUndefined();
-  // A reference kept beside renewed ids stays outside the renewal.
   expect(
     renewedUuids(
       [{ id: ID(1), author: ID(9) }],
@@ -1127,7 +1115,6 @@ it("explains a sent UUID stored in another letter case as stored otherwise, not 
   expect(result.body.accepted).toEqual([]);
 });
 
-/** A UUID of one repeated hex letter, so its letter case shows. */
 const LETTERED = (letter: string): string =>
   `${letter.repeat(8)}-${letter.repeat(4)}-4${letter.repeat(3)}-a${letter.repeat(3)}-${letter.repeat(12)}`;
 
@@ -1139,7 +1126,6 @@ it("generates no UUID into a field that holds one the call sent in another membe
       { sourceId: ID(3) },
     ),
   );
-  // The field follows the sent member, so serving keeps the two linked.
   expect(ruleFor(result.rules, "aliasId")).toEqual({
     field: "aliasId",
     rule: "slug",
@@ -1367,3 +1353,60 @@ it.each([
     expect(body.accepted.includes("dateEnd")).toBe(editable);
   },
 );
+
+it("checks peer ownership only for a possible UUID renewal", () => {
+  let reads = 0;
+  const peer = {
+    get tasks() {
+      reads++;
+      return steps(2);
+    },
+  };
+  expect(
+    renewedRule("tasks", { before: steps(1), after: [] }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBe(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(2) }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBeGreaterThan(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(3) }, [peer]),
+  ).toMatchObject({ rule: "renewed", field: "tasks" });
+});
+
+it("keeps the first matching composed hint per field for wide creates", () => {
+  const hints: FieldRule[] = [];
+  const entity: JsonObject = { id: 1 };
+  for (let i = 0; i < 3000; i += 1) {
+    const field = "label" + i;
+    const text = "item:" + i;
+    entity[field] = text;
+    hints.push(
+      { field, rule: "composed", parts: [{ text: "wrong" }] },
+      { field, rule: "composed", parts: [{ text }] },
+      {
+        field,
+        rule: "composed",
+        parts: [{ text: "item:" }, { text: String(i) }],
+      },
+    );
+  }
+  const { rules } = explainCreate(created(entity, {}, { hints }));
+  expect(rules.filter((rule) => rule.rule === "composed")).toEqual(
+    hints.filter((_, i) => i % 3 === 1),
+  );
+});
+
+it("scans composed hints directly when only one field is unexplained", () => {
+  const hints: FieldRule[] = [
+    { field: "title", rule: "composed", parts: [{ text: "label" }] },
+    { field: "other", rule: "composed", parts: [{ text: "unused" }] },
+  ];
+  const iterateHints = vi.spyOn(hints, Symbol.iterator);
+  const { rules } = explainCreate(
+    created({ id: 1, title: "label" }, {}, { hints }),
+  );
+  expect(rules).toContain(hints[0]);
+  expect(iterateHints).not.toHaveBeenCalled();
+});

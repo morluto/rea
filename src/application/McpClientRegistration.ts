@@ -80,10 +80,6 @@ export type McpClientRegistrationOutcome = OutcomeLabels &
     | { readonly status: "not_started" }
   );
 
-/**
- * Whether a registration's settings were published, including a failure that
- * arrived after publication (for example cancellation during verification).
- */
 export const mcpClientRegistrationWritten = (
   result: Result<McpClientRegistrationReceipt, McpClientRegistrationFailure>,
 ): boolean =>
@@ -91,13 +87,11 @@ export const mcpClientRegistrationWritten = (
     ? result.value.status === "configured"
     : result.error.diagnostics?.["configured"] === true;
 
-/** Preserve every selected client's outcome, including work never started after cancellation. */
 export const registerMcpClients = async (
   clients: readonly McpRegistrationClient[],
   launcher: ClientRegistrationCommand,
   signal: AbortSignal | undefined,
   resources: ArtifactResourceScope,
-  /** The host the clients were resolved for; it decides document semantics. */
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<readonly McpClientRegistrationOutcome[]> => {
@@ -129,7 +123,6 @@ export const registerMcpClients = async (
   return outcomes;
 };
 
-/** Project write authority comes from the resolved location, for every client. */
 const projectWriteRefusal = async (
   client: McpRegistrationClient,
   path: string,
@@ -173,7 +166,6 @@ const projectWriteRefusal = async (
   return undefined;
 };
 
-/** One selected document owner admits, merges and verifies exact launcher facts. */
 export const registerMcpClient = async (
   client: McpRegistrationClient,
   launcher: ClientRegistrationCommand,
@@ -210,7 +202,6 @@ export const registerMcpClient = async (
   };
   try {
     checkCancellation();
-    // The caller supplies canonical argv rather than a native client-shaped entry.
     if (launcher.command.length === 0)
       return retainFailure(
         new ConfigurationError("The registration needs a nonempty executable."),
@@ -290,7 +281,6 @@ export const registerMcpClient = async (
             : {}),
         },
       );
-      // Cancellation cannot abandon published bytes, verification or retained cleanup.
       const verified = await verifyRegistration(
         publication,
         prepared,
@@ -358,7 +348,6 @@ const registrationFailure = async (
   return error;
 };
 
-/** A semantic no-op is usable only while the admitted physical snapshot remains current. */
 const unchangedRegistration = async (
   prepared: PreparedRegistration,
   checkCancellation: () => void,

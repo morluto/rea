@@ -57,9 +57,6 @@ describe.skipIf(process.platform !== "darwin")(
                     : `<plist>${"<dict><key>level</key>".repeat(depth)}${data ? "<data>AAE=</data>" : "<integer>1</integer>"}${"</dict>".repeat(depth)}</plist>`,
                 );
           await writeFile(path, bytes);
-          // The decoder ceiling does not override native XML admission.
-          // Compare its upper-edge admission with the actual utility, while
-          // requiring the historical depth-129/200 controls to succeed below.
           const native =
             format === "xml" && depth === 997
               ? await processes.run("/usr/bin/plutil", ["-lint", "--", path], {
@@ -98,9 +95,6 @@ describe.skipIf(process.platform !== "darwin")(
           if (native !== undefined) expect(native.signal).toBeNull();
           if (native !== undefined && native.exitCode !== 0) {
             expect(output.exitCode, output.stderr).toBe(1);
-            // Native commands inspect a private snapshot, so their raw
-            // diagnostics can name a different operand. plutil writes them to
-            // stderr in Xcode 26 and to stdout in Xcode 16.
             const operandNeutral = (output: string) =>
               output.includes(path)
                 ? expect.stringContaining(output.replace(path, "").trim())
@@ -110,8 +104,6 @@ describe.skipIf(process.platform !== "darwin")(
               stdout: operandNeutral(native.stdout),
               stderr: operandNeutral(native.stderr),
             };
-            // The CLI selects the plist as its target; MCP selects it with
-            // the `path` input. Each failure names the input that chose it.
             expect(output.json).toMatchObject({
               code: "target_unavailable",
               retryable: false,
@@ -145,8 +137,6 @@ describe.skipIf(process.platform !== "darwin")(
             parseEvidence(response.structuredContent).normalized_result,
           );
           expect(mcpResult).toEqual(cliResult);
-          // Generic JSON text remains unclassified; a JSON conversion alone
-          // does not establish a source-format observation.
           expect(cliResult.format).toBe(format === "json" ? "unknown" : format);
           expect(cliResult.provenance.map((item) => item.tool)).toEqual([
             "file",

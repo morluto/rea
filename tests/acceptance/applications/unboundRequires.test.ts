@@ -816,7 +816,6 @@ const expectImportEqualsRelationships = (
   ).toHaveLength(0);
 };
 
-/** Source-module facts and semantic require edges of one analyzed source. */
 const sourceRequireFacts = (
   graph: ReturnType<
     typeof javascriptApplicationAnalysisResultSchema.parse
@@ -857,10 +856,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-package-type-requires-");
     const source = (dependency: string) =>
       `try { console.log(require(${JSON.stringify(dependency)})); } catch (error) { console.log(error.name); }\n`;
-    // The nearest package.json owns each .js file's scope (Node packages.md,
-    // "Determining module system"). Requiring Electron, directly, through a
-    // local loader, or in a bundler factory default that never runs, does not
-    // give a Node-loaded module a require.
     await writeFixtureFiles(root, {
       "package.json": JSON.stringify({ type: "module" }),
       "main.js": source("./dep.cjs"),

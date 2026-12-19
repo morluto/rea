@@ -5,7 +5,6 @@ import {
   assertStableRegularFileIdentity,
 } from "./RegularFile.js";
 
-/** Resource refusal carries the observed extent before allocating file bytes. */
 export class RegularFileCapacityError extends Error {
   readonly _tag = "RegularFileCapacityError";
   constructor(
@@ -23,7 +22,6 @@ interface StableReadOptions {
   readonly symlinks: "follow" | "reject";
 }
 
-/** Read an admitted descriptor completely, checking its extent and selected name. */
 export const readStableFileBytes = async (
   file: FileHandle,
   path: string,
@@ -52,7 +50,6 @@ export const readStableFileBytes = async (
   return bytes;
 };
 
-/** Read only the requested prefix, retaining the validated full file extent. */
 export const readStableFilePrefix = async (
   file: FileHandle,
   path: string,

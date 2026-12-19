@@ -58,7 +58,6 @@ const cases = [
   },
 ] as const;
 
-/** Inert gzip bytes and matching authored Unblob task reports; no engine runs. */
 const capture = async (selection: (typeof cases)[number]) => {
   const root = await createTestTempDirectory("rea-nested-firmware-coverage-");
   const staging = join(root, "staging");
@@ -143,7 +142,6 @@ const capture = async (selection: (typeof cases)[number]) => {
   };
 };
 
-/** Exercise actual file publication and the shared Evidence boundary. */
 const evidence = async (fixture: Awaited<ReturnType<typeof capture>>) => {
   const files = new FirmwareFileAccess();
   const output = join(fixture.root, "published");

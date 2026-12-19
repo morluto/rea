@@ -24,11 +24,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Nintendo DS cartridge ROM: the ARM9 and ARM7 binaries, overlay files and
- * the NitroROM filesystem listed as stored byte ranges. Nothing is decrypted,
- * decompressed or executed.
- */
 export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> {
   override readonly format = "nds" as const;
 
@@ -119,9 +114,6 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
       }
       throw cause;
     }
-    // Distinct FAT IDs may share one carrier range; every listed member is
-    // hashed and extractable separately, so admit aggregate readable bytes
-    // before building entries or reading member content.
     return budgetedPositionalEntries(
       layout,
       this.format,

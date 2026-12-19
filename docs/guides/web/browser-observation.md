@@ -29,8 +29,13 @@ authority are validated independently before selection and connection.
   rows, 200 buttons and three libraries, the complete result was 4.6 MB, mostly
   6,423 DOM nodes and 10,614 accessibility nodes; the summary was 12.5 KB.
   Page `dom` (`node_names`), `accessibility` (`roles`), `console` (`types`),
-  `network` (`methods`), `scripts` or `resources` with
+  `network` (`methods`), `scripts`, `resources`, `frames` or `workers` with
   `inspect_analysis_view` view `{"kind":"web-page","collection":...}`.
+  The `scripts` rows contain metadata and omit source text. When
+  `source.included` is true, pass the row's `script_key` with
+  `kind: "web-page"` and `collection: "script-source"` on the same capture.
+  Read `items[0].text` and continue at `coverage.next_offset` until it is
+  `null`. Source offsets and limits count UTF-16 code units.
   To compare a summarized capture, pass
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
@@ -133,12 +138,14 @@ correspondence merely from their different retained registrations.
 - `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
 - The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
-- By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
+- For MCP tools that accept `detail`, omitting it can return a retained summary with `delivery` metadata when the complete Evidence exceeds the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). Request `detail: "complete"` for inline Evidence with its ID. Selected summary views return a projection and retain the complete parent Evidence. Export session Evidence with `export_evidence_bundle`.
 
 Target discovery returns the complete eligible target array in one result.
-Browser pages must have a supported HTTP(S) URL, match any requested exact-origin
-filter, and have a validated CDP transport. Otherwise allowed pages without a
-validated transport are excluded and reported in the result limitations.
+Browser pages must have a supported HTTP(S) URL that matches any requested
+exact-origin filter, or a `file:` URL that names a path in `allowed_file_paths`
+(see [Local file pages](#local-file-pages)), and a validated CDP transport.
+Otherwise allowed pages without a validated transport are excluded and reported
+in the result limitations.
 
 ## Changed regions
 
@@ -150,8 +157,12 @@ reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
 line of text usually form one region; smaller cells split nearby changes
 apart, larger cells join them.
 
-Regions are sorted by box area, largest first. At most `max_regions` (default 32) are returned; `total` and `omitted` count the rest, and a limitation says
-the list was cut.
+Regions are sorted by box area, largest first. `total` counts all detected
+regions, including those returned in `items`. Only `omitted` counts the
+regions left out by `max_regions` (default 32). For example, with three
+regions and `max_regions: 1`, the result reports `total: 3`, `omitted: 2`
+and the largest region in `items`. Raise `max_regions` (CLI `--max-regions`)
+to see more regions without changing how pixels are grouped.
 
 `include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
 same size with changed pixels in red and unchanged pixels as light grey from
@@ -237,11 +248,14 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
@@ -376,10 +390,14 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, `inspect_electron_page`, and
+  `capture_browser_scenario` connect mode accept a browser socket.
+- Website runtime attribution, Electron tools, and scenario connect mode open
+  their own browser sockets for each call and close them when the call ends, so
+  Chrome may ask you to approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on

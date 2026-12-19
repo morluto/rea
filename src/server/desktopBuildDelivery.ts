@@ -4,17 +4,11 @@ import type { DesktopBuildComputers } from "../application/desktop/DesktopBuildC
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** The build computers the desktop build tools drive. */
 export type DesktopBuildToolComputers = Pick<
   DesktopBuildComputers,
   "start" | "act" | "close" | "steps" | "measure" | "redaction" | "progressMs"
 >;
 
-/**
- * Report progress every `intervalMs` while a long build step works, so a
- * client's request timeout can reset; the step reports on the same
- * reporter, whose notifications keep one order.
- */
 export const withHeartbeat = async <Value>(
   progress: ProgressReporter,
   phase: string,
@@ -39,10 +33,6 @@ export const withHeartbeat = async <Value>(
   }
 };
 
-/**
- * A result with each typed secret's value replaced by its handle, in its
- * text and structured content; images pass as they are.
- */
 export const redactedResult = (
   result: CallToolResult,
   redact: DesktopBuildComputers["redaction"],

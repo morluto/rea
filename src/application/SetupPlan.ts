@@ -5,7 +5,7 @@ import type { LinuxPackageFamily } from "./HopperReleaseFeed.js";
 import {
   hopperSetupSupport,
   linuxHopperInstallDisclosure,
-  type LinuxDistribution,
+  type HopperSetupSupport,
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
@@ -28,32 +28,18 @@ import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 
-/**
- * Whether automated Hopper installation can run on this host, and why not.
- * `unknown`: the host meets REA's own prerequisites, but the selected release
- * declares its minimum macOS version only in metadata the installer reads
- * after approval, so planning cannot claim the release supports this host.
- */
-export type HopperInstallEligibility =
-  | { readonly supported: true }
-  | { readonly supported: "unknown" }
-  | { readonly supported: false; readonly remediation: string };
-
-/** Read-only setup facts shared by client selection and preflight. */
 export interface SetupDiscovery {
   readonly initialDoctor: Awaited<ReturnType<SetupHost["doctor"]>>;
   readonly installHopper: boolean;
-  readonly hopperInstall: HopperInstallEligibility;
+  readonly hopperInstall: HopperSetupSupport;
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
-  /** The interactive picker's starting choice. */
   readonly pickerClientIds: readonly string[];
   readonly clientStates: readonly SetupClientState[];
   readonly linuxPackageFamily?: LinuxPackageFamily;
 }
 
-/** Discover supported clients and current registrations without mutation. */
 export const discoverSetupState = async (input: {
   readonly host: SetupHost;
   readonly providerConfigured: boolean;
@@ -76,8 +62,8 @@ export const discoverSetupState = async (input: {
     input.host.platform === "linux"
       ? await input.host.linuxDistribution()
       : undefined;
-  const hopperInstall = hopperInstallEligibility(
-    input.host.platform,
+  const hopperInstall = hopperSetupSupport(
+    input.host,
     input.host.platform === "darwin"
       ? await input.host.macosVersion()
       : undefined,
@@ -162,7 +148,6 @@ const blockedSetupPlan = (
   blocker,
 });
 
-/** Preflight exactly the selected clients and produce their concrete actions. */
 export const planSetupActions = async (input: {
   readonly discovery: SetupDiscovery;
   readonly host: SetupHost;
@@ -171,7 +156,6 @@ export const planSetupActions = async (input: {
   readonly clientIds: readonly string[];
   readonly skillClientIds: readonly string[];
   readonly installSkill: boolean;
-  /** Settings added to one client's registration only, by client id. */
   readonly clientEnvironments?:
     | Readonly<Record<string, SetupProviderEnvironment>>
     | undefined;
@@ -203,7 +187,6 @@ export const planSetupActions = async (input: {
       selectedClients,
       input.host.registrationCommandBlocker,
     );
-  // Selecting both Windsurf and Devin grants one write to the Cortex row.
   const registrationOwners = new Set<string>();
   const writeClients = selectedClients.filter((client) => {
     const owner = client.registrationOwner ?? client.name;
@@ -268,7 +251,6 @@ type ClientInspections = readonly {
   readonly inspection: ClientConfigurationInspection;
 }[];
 
-/** Inspect each selected client's registration; the first invalid one blocks the plan. */
 const inspectSelectedClients = async (
   input: Parameters<typeof planSetupActions>[0],
   selectedClients: readonly SetupClient[],
@@ -293,7 +275,6 @@ const inspectSelectedClients = async (
     : inspections;
 };
 
-/** A client's registration settings: the shared ones, then its own. */
 export const clientEnvironment = (
   input: {
     readonly providerEnvironment: SetupProviderEnvironment;
@@ -307,7 +288,6 @@ export const clientEnvironment = (
   ...input.clientEnvironments?.[client],
 });
 
-/** Selected clients whose registration setup writes, with the disclosed operation. */
 const plannedClientWrites = (
   inspections: ClientInspections,
   installHopper: boolean,
@@ -333,7 +313,6 @@ const plannedClientWrites = (
       : [],
   );
 
-/** Describe every selected setup mutation before user approval. */
 const setupPlan = (input: {
   readonly platform: NodeJS.Platform;
   readonly homeDirectory: string;
@@ -433,31 +412,12 @@ const linuxDisclosure = (family: LinuxPackageFamily) => {
   };
 };
 
-/** Refuse a selected Hopper installation this host cannot run, before mutation. */
 export const hopperInstallRefusal = (
   discovery: Pick<SetupDiscovery, "installHopper" | "hopperInstall">,
 ): string | undefined =>
   discovery.installHopper && discovery.hopperInstall.supported === false
     ? discovery.hopperInstall.remediation
     : undefined;
-
-/**
- * The setup-planning view of the shared Hopper install decision. Discovery
- * already read the platform facts; this collapses the macOS release-minimum
- * check into the `unknown` state setup planning carries.
- */
-const hopperInstallEligibility = (
-  platform: NodeJS.Platform,
-  macosVersion: string | undefined,
-  linuxDistribution: LinuxDistribution | undefined,
-): HopperInstallEligibility => {
-  const support = hopperSetupSupport(platform, macosVersion, linuxDistribution);
-  return support.supported === "unknown"
-    ? { supported: "unknown" }
-    : support.supported === true
-      ? { supported: true }
-      : { supported: false, remediation: support.remediation };
-};
 
 const clientConfigurationDetail = (
   client: SetupClient,
@@ -491,10 +451,6 @@ const clientConfigurationDetail = (
   return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${environmentDetail}${locatorDetail}${hopperDetail}${privateProfile}${persistence === undefined ? "" : ` ${persistence}`}`;
 };
 
-/**
- * The interactive picker starts from prior REA registrations plus agents
- * detected here that REA can connect; the reviewed plan still needs approval.
- */
 const pickerClientIds = (
   defaultClientIds: readonly string[],
   clientStates: readonly SetupClientState[],

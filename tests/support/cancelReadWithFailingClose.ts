@@ -6,13 +6,6 @@ type FileHandleRead = (
   ...args: unknown[]
 ) => Promise<{ readonly bytesRead: number; readonly buffer: unknown }>;
 
-/**
- * On the next read of `path`'s file, abort `controller` with `reason`. Every
- * close of that exact descriptor then fails until `release` is called, so the
- * read's owner must retain it; `closeAttempts` counts closes of it.
- * `closeStarted` settles when its first close begins; with `holdClose`, that
- * close waits for it before it fails.
- */
 export const cancelReadWithFailingClose = async (
   path: string,
   controller: AbortController,
@@ -39,7 +32,6 @@ export const cancelReadWithFailingClose = async (
       const current = await this.stat();
       if (current.dev === identity.dev && current.ino === identity.ino) {
         descriptor = this;
-        // FileHandle defines close on each instance, not its prototype.
         const close = this.close.bind(this);
         this.close = async () => {
           state.closeAttempts += 1;

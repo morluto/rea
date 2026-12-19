@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected BAML documents through the same shared workflow as MCP. */
 export const registerBamlCommands = (
   cli: CliInstance,
   logger: Logger,

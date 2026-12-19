@@ -21,7 +21,6 @@ const commandResult = z.strictObject({
   backend: z.string().nullable(),
 });
 
-/** Persistent Rizin debugger session contracts. */
 export const RIZIN_DEBUG_TOOL_CONTRACTS = [
   {
     name: "start_rizin_debug_session",

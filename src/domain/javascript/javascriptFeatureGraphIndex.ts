@@ -7,17 +7,14 @@ import type {
   ApplicationNode,
 } from "./javascriptApplicationGraphSchemas.js";
 
-/** Directed adjacency entry for deterministic JAG traversal. */
 export interface FeatureAdjacencyEntry {
   readonly edge: ApplicationEdge;
   readonly nextNodeId: string;
-  /** In "both", the step goes from a contained node up to its container. */
   readonly ascends: boolean;
 }
 
 export type FeatureTraversalDirection = "outgoing" | "incoming" | "both";
 
-/** Lazily populated immutable lookup index for one sealed JAG snapshot. */
 export interface FeatureGraphIndex {
   readonly nodesById: ReadonlyMap<string, ApplicationNode>;
   readonly nodesByKind: ReadonlyMap<
@@ -29,7 +26,6 @@ export interface FeatureGraphIndex {
   ): ReadonlyMap<string, readonly FeatureAdjacencyEntry[]>;
 }
 
-/** Return a cached structural index when `graph` is an authenticated immutable snapshot. */
 export const getFeatureGraphIndex = cachedImmutableJsonIndex(
   (graph: JavaScriptApplicationGraph): FeatureGraphIndex =>
     buildFeatureGraphIndex(graph),
@@ -64,7 +60,6 @@ const buildFeatureGraphIndex = (
   };
 };
 
-/** Build deterministic sorted adjacency lists for one traversal direction. */
 export const buildFeatureAdjacency = (
   edges: readonly ApplicationEdge[],
   direction: FeatureTraversalDirection,

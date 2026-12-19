@@ -27,8 +27,6 @@ it("recovers a missing retained closure by importing the originating bundle", as
   const requests = [
     {
       input,
-      // The inline comparison is already supplied; its missing dependencies
-      // still require their originating retained Evidence closure.
       missingIds: FUNCTION_COMPARISON_EVIDENCE.evidence_links,
     },
     {
@@ -91,7 +89,6 @@ it("recovers a missing retained closure by importing the originating bundle", as
 it.each(["compact"] as const)(
   "aggregates retained observations within the %s input profile budget",
   async (profile) => {
-    // Distinct authenticated observations may have identical derived contents.
     const comparisons = Array.from({ length: 12 }, (_, observation) =>
       createEvidence(
         unknownTarget("derived-from-linked-evidence"),
@@ -129,7 +126,6 @@ it.each(["compact"] as const)(
       REA_MCP_MAX_INPUT_ELEMENTS: "1024",
       REA_MCP_INPUT_SCHEMA_PROFILE: profile,
     });
-    // Both refusals happen before any call initializes the deferred runtime.
     const inline = await call("find_changed_behavior", { comparisons });
     expect(parseMcpToolError(inline).error).toMatchObject({
       code: "resource_constraint",

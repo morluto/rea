@@ -41,7 +41,6 @@ const namedType = (input: TypeNode): string => {
 const typeNames = (nodes?: readonly NamedTypeNode[]) =>
   nodes?.map((node) => node.name.value) ?? [];
 
-/** Declaration occurrences remain separate even if SDL model construction rejects duplicates. */
 export function* collectGraphqlSchemaFacts(
   document: DocumentNode,
   input: GraphqlSourceDocument,
@@ -58,6 +57,7 @@ export function* collectGraphqlSchemaFacts(
           "schema",
           graphqlSource(input.artifact, "schema", definition),
         );
+      if (++examined % 128 === 0) yield;
       continue;
     }
     const kind = typeKinds[definition.kind];

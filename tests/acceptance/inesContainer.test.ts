@@ -260,7 +260,6 @@ cliTest(
       );
       expect(reconstructed.equals(bytes)).toBe(true);
     } finally {
-      // The successful extraction transfers this exact output directory to the caller.
       await rm(extraction.output_root, { recursive: true, force: true });
     }
     await call("close_binary", {});

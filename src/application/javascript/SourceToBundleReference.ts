@@ -15,7 +15,6 @@ import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.
 import { err, ok, type Result } from "../../domain/result.js";
 import { readJsonFileWithSource } from "../JsonFiles.js";
 
-/** Historical facts plus the file-origin metadata supplied by the reader, if any. */
 export type ResolvedSourceToBundleReference = {
   readonly reference: HistoricalSourceGraph;
   readonly reference_source?: {
@@ -25,12 +24,10 @@ export type ResolvedSourceToBundleReference = {
   };
 };
 
-/** Resolve one caller-selected historical graph using the shared bounded regular-file reader. No file cache. */
 export const resolveSourceToBundleReference = async (
   reference: z.output<typeof compareSourceToBundleRequestSchema>["reference"],
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
-  /** The file path as the caller spelled it, when an adapter resolved it. */
   requestedPath?: string,
 ): Promise<Result<ResolvedSourceToBundleReference, AnalysisError>> => {
   if (isAborted(signal))
@@ -58,7 +55,6 @@ export const resolveSourceToBundleReference = async (
   );
   const commitmentHolds =
     parsed.success && historicalSourceGraphCommitmentHolds(parsed.data);
-  // Dispatch aborts queued while synchronous validation and commitment hashing ran.
   await setImmediate();
   if (isAborted(signal))
     return err(cancelledBy("compare_source_to_bundle", signal));
@@ -74,9 +70,6 @@ export const resolveSourceToBundleReference = async (
         { cause: parsed.error },
       ),
     );
-  // A well-formed graph whose entries disagree with its root commitment is
-  // an integrity failure of the selected file, like a snapshot whose
-  // binding does not match, not a request error.
   if (!commitmentHolds)
     return err(
       new EvidenceIntegrityError(

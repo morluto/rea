@@ -15,7 +15,6 @@ import {
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" };
 
-/** Serve one name inventory; every procedure lookup misses. */
 const names = (rows: JsonValue): AnalysisOperationPort => ({
   execute: async (operation) =>
     operation === "list_names"
@@ -71,7 +70,6 @@ it("matches an imported name only through the provider's external symbol fact", 
       value: "KERNEL32.DLL::VirtualAlloc",
       symbol: external,
     },
-    // A namespaced local function is not an import of its leaf name.
     {
       address: "0x20",
       value: "Pool::Reserve",

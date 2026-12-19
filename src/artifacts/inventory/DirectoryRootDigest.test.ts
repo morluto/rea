@@ -25,7 +25,6 @@ const inventory = async (
   }
 };
 
-/** A small build output: one executable and a shader folder. */
 const writeBuild = async (
   root: string,
   shader: Buffer,
@@ -163,7 +162,6 @@ describe("directory root digest", () => {
 });
 
 describe("directory root digest names and limits", () => {
-  // Linux file systems store both spellings; APFS, HFS+ and NTFS fold them.
   it.runIf(process.platform === "linux")(
     "keeps two names that differ only in Unicode normalization as two members",
     async () => {

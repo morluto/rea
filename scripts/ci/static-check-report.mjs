@@ -109,8 +109,6 @@ try {
         argument === "--threads" || argument.startsWith("--threads="),
     );
     const configuredThreads = Number(process.env.REA_OXLINT_THREADS);
-    // Match vitest.config.ts runner concurrency so untyped oxlint does not
-    // saturate every host core on shared developer or agent machines.
     const defaultUntypedThreads = Math.min(
       process.env.GITHUB_ACTIONS === "true" ? 4 : 2,
       availableParallelism(),
@@ -142,7 +140,6 @@ try {
       typed
         ? {
             ...process.env,
-            // Oxlint otherwise prefers tsrs-lint when both backends are installed.
             OXLINT_TSGOLINT_PATH:
               process.env.OXLINT_TSGOLINT_PATH ??
               join(
@@ -150,7 +147,6 @@ try {
                 "../../node_modules/.bin",
                 process.platform === "win32" ? "tsgolint.cmd" : "tsgolint",
               ),
-            // One worker reuses its checker caches across the full file queue.
             GOMAXPROCS: process.env.GOMAXPROCS ?? "1",
             GOMEMLIMIT: process.env.GOMEMLIMIT ?? "1024MiB",
           }
@@ -216,12 +212,9 @@ try {
     const report = duplicateReport.parse(
       JSON.parse(await readFile(reportPath, "utf8")),
     );
-    // jscpd otherwise strips each scan root, making src/ and tests/ names
-    // ambiguous. Normalize absolute producer paths once for portable reports.
     for (const clone of report.duplicates)
       for (const file of [clone.firstFile, clone.secondFile])
         file.name = relative(process.cwd(), file.name).split(sep).join("/");
-    // Record the actual checker result, including caller-selected thresholds.
     report.reaCheck = { exitCode: result.status };
     await writeFile(reportPath, JSON.stringify(report, null, 2));
     const { sources, clones, percentage } = report.statistics.total;

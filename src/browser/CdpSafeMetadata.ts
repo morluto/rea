@@ -23,7 +23,6 @@ type ParsedLink = {
   readonly contextMatchesResponse: boolean;
 };
 
-/** Normalize an allowlisted subset of response metadata and discard raw headers. */
 export const safeResponseMetadata = (
   requestId: string,
   url: string,
@@ -86,10 +85,6 @@ export const safeResponseMetadata = (
   };
 };
 
-/**
- * Lowercase header names and keep each field line. CDP joins repeated field
- * lines with LF, so each line is parsed on its own.
- */
 const normalizedHeaders = (
   value: unknown,
 ): ReadonlyMap<string, readonly string[]> => {
@@ -113,16 +108,9 @@ const normalizedHeaders = (
   return headers;
 };
 
-// CSP3 §2.3.1: base64-value is 1*(ALPHA / DIGIT / "+" / "/" / "-" / "_") *2("=").
 const cspNonceSource = /^'nonce-[a-z0-9+/_-]+={0,2}'$/u;
 const cspHashSource = /^'sha(?:256|384|512)-[a-z0-9+/_-]+={0,2}'$/u;
 
-/**
- * Each field line is a CSP3 serialized policy list, with policies separated by
- * commas. Directives of every policy are returned in order; the schema does not
- * record which policy a directive came from. Within one policy, CSP3 keeps the
- * first directive of each name and ignores its repeats.
- */
 const parseCsp = (
   lines: readonly string[] | undefined,
   baseUrl: string,
@@ -135,7 +123,6 @@ const parseCsp = (
   for (const policy of policies) {
     const names = new Set<string>();
     for (const rawDirective of policy.split(";")) {
-      // CSP3 rejects non-ASCII directives and uses Infra ASCII whitespace.
       if (/[^\x00-\x7f]/u.test(rawDirective)) continue;
       const [rawName, ...tokens] = trimEdges(
         rawDirective,
@@ -148,7 +135,6 @@ const parseCsp = (
         [];
       for (const token of tokens) {
         const lower = token.toLowerCase();
-        // A nonce or hash lookalike is never retained, even when it is not a source.
         if (
           lower.startsWith("'nonce-") ||
           lower.startsWith("'sha256-") ||
@@ -184,13 +170,6 @@ const cspSource = (
     : { kind: "external_origin", value: null };
 };
 
-/**
- * Resolve a CSP host-source (CSP3 §2.3.1) to the single origin it names. A
- * scheme-less source inherits the protected resource's scheme instead of being
- * resolved as a page-relative path. Returns `null` for a recognized wildcard
- * host or port, which denotes a set of origins rather than one origin, and
- * `undefined` when the token is not a host-source at all.
- */
 const cspHostSourceOrigin = (
   token: string,
   baseUrl: string,
@@ -218,7 +197,6 @@ const cspHostSourceOrigin = (
       ? parsed.origin
       : undefined;
   } catch (cause: unknown) {
-    // Authorities that are not a bare host[:port] are classified as other.
     void cause;
     return undefined;
   }
@@ -228,7 +206,6 @@ const schemeOf = (baseUrl: string): string | undefined => {
   try {
     return new URL(baseUrl).protocol.replace(/:$/u, "");
   } catch (cause: unknown) {
-    // An unparseable protected-resource URL cannot lend a scheme.
     void cause;
     return undefined;
   }
@@ -240,9 +217,7 @@ const parseLinks = (
   allowedOrigins: ReadonlySet<string>,
 ): ParsedLink[] => {
   const links: ParsedLink[] = [];
-  // Keep resolved identity separate from the credential-redacted display URL.
   const response = safeDestination(responseUrl, responseUrl, allowedOrigins);
-  // Quoted delimiters belong to one field line.
   for (const line of lines ?? []) {
     for (const entry of splitLinkHeader(line)) {
       const match = /^[\t ]*<([^>]*)>(.*)$/u.exec(entry);
@@ -317,7 +292,6 @@ const splitLinkHeader = (
   return entries;
 };
 
-// HTTP OWS/BWS never includes Unicode or HTML-only whitespace.
 const trimHttpWhitespace = (value: string): string =>
   trimEdges(value, isHttpWhitespace);
 
@@ -372,7 +346,6 @@ const safeDestination = (
       return { identity, url: sanitized, scope: "outside_policy" };
     return { identity, url: sanitized, scope: "approved" };
   } catch (cause: unknown) {
-    // Unparseable link values keep their raw text for the analyst.
     void cause;
     return { identity: undefined, url: value, scope: "unsupported" };
   }
@@ -397,7 +370,6 @@ const wellKnownHint = (url: string): AgentHint[] => {
       ? [agentHint("well_known_resource", path, sanitizeBrowserUrl(url).url)]
       : [];
   } catch (cause: unknown) {
-    // Non-URL input yields no well-known hint.
     void cause;
     return [];
   }
@@ -433,17 +405,12 @@ const referrerPolicy = (value: string | undefined): string | null => {
   for (const raw of (value ?? "").split(",")) {
     const token = trimHttpWhitespace(raw);
     if (token === "") continue;
-    // Fetch header extraction first validates Referrer-Policy's ABNF;
-    // only syntactically valid extension tokens can be ignored as unknown.
     if (!/^[A-Za-z\x2d]+$/u.test(token)) return null;
     if (referrerPolicies.has(token)) policy = token;
   }
   return policy;
 };
 
-// Fetch 3.7: `Cross-Origin-Resource-Policy = %s"same-origin" / %s"same-site" /
-// %s"cross-origin"`. The `%s` productions make the value case-sensitive, so `SAME-ORIGIN`
-// declares no policy rather than being folded into the enforced spelling.
 const crossOriginResourcePolicies: ReadonlySet<string> = new Set([
   "same-origin",
   "same-site",
@@ -457,9 +424,6 @@ const crossOriginResourcePolicy = (
   return crossOriginResourcePolicies.has(token) ? token : null;
 };
 
-// Fetch 3.6: `X-Content-Type-Options = "nosniff"` is case-insensitive, and "determine nosniff"
-// tests `values[0]` of the combined header. A response whose middleware and application each
-// send `nosniff` still declares it, and `nosniff, sniff` still takes the first member.
 const xContentTypeOptions = (value: string | undefined): string | null => {
   const [first = ""] = (value ?? "").split(",");
   return trimHttpWhitespace(first).toLowerCase() === "nosniff"

@@ -11,7 +11,6 @@ import { nativeResolvedToolFixture } from "../../../fixtures/nativeCommands.js";
 import { failedInspectionDescriptor } from "../../../fixtures/processInspectionCleanup.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-/** Each identity read rejects with this cause while it is set. */
 const rejections = vi.hoisted(() => ({
   startIdentity: undefined as unknown,
   exitIdentity: undefined as unknown,
@@ -45,11 +44,6 @@ const request: Parameters<NativeCallTracer["trace"]>[0] = {
   },
 };
 
-/**
- * A fake LLDB that publishes `FIXTURE_TARGET_PID` (or its own PID) as the
- * target, waits for the host's identity acknowledgement, and then publishes
- * `FIXTURE_RESULT` with empty capture files.
- */
 const fakeLldb = async (root: string): Promise<string> => {
   const path = join(root, "fake-lldb");
   await writeFile(

@@ -90,7 +90,14 @@ both exist: inventory lists both, and extraction refuses to write them
 together; select one at a time. A name that is not a safe relative path,
 such as one that is absolute or contains `..`, is omitted and counted in the
 coverage limitations, as are names that are not well-formed UTF-16 and values
-that overrun their data. Coverage is then unknown.
+that overrun their data. Coverage is then unknown. Bytes in the data section
+outside every resource value encoding also leave coverage unknown, with their
+count and first offset reported when every name and value could be checked.
+Malformed rows and reader-budget failures retain their own limitations.
+ResourceReader may still read the values;
+REA treats those extra bytes as unexplained. Header alignment is unchanged,
+and serialized values retain their entire opaque payload through the next
+value or end of file.
 
 Reader admission uses `artifact_limits.dotnet_resources`: `resource_count`
 (100,000 by default), `type_count` (4,096), `header_bytes` (16 MiB for the

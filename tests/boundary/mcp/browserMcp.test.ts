@@ -326,6 +326,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
     .spyOn(session, "close")
     .mockResolvedValueOnce(err(sessionFailure));
   try {
+    expect(browser.isListening()).toBe(true);
     const failure: unknown = await resources
       .retryCleanup()
       .catch((cause: unknown) => cause);
@@ -334,11 +335,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
         errors: expect.arrayContaining([sdkFailure, sessionFailure]),
       }),
     });
-    await expect(
-      fetch(`${browser.endpoint}/json/version`),
-    ).rejects.toMatchObject({
-      cause: { code: "ECONNREFUSED" },
-    });
+    expect(browser.isListening()).toBe(false);
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(sessionClose).toHaveBeenCalledTimes(1);
     await resources.retryCleanup();
@@ -463,8 +460,6 @@ it("exposes CLI-equivalent Evidence results and session tools", async () => {
       observations: { source_maps: { status: "not_requested" } },
     },
   });
-  // A page observation names the page URL the inspection reported; a target
-  // list names no single document.
   const page = {
     kind: "url",
     url: webPageInspectionSchema.parse(
@@ -968,7 +963,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
         resource: "memory",
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },

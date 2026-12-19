@@ -7,7 +7,6 @@ import {
 import { crc32 } from "node:zlib";
 import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
-/** Real ZIP filename carriers and their independent, format-defined readings. */
 const nupkgNameEncodingCases = [
   {
     encoding: "legacy",
@@ -35,7 +34,6 @@ const nupkgNameEncodingCases = [
   },
 ] as const;
 
-/** Inert ZIP members use independently selected names, EFS flags and Unicode Path extras. */
 export const nugetNupkgNameEncodingFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     encodeText: (text, type) =>
@@ -127,15 +125,12 @@ const addDemoDll = (writer: ZipWriter<Uint8Array>) =>
     { level: 0 },
   );
 
-/** Inert ZIP with OPC relationships, a .nuspec, and conventional folders. */
 export const nugetNupkgFixture = async (
   options: {
     readonly nuspec?: string;
-    /** Exact .nuspec bytes, for encodings other than UTF-8. */
     readonly nuspecBytes?: Uint8Array;
     readonly nuspecName?: string;
     readonly relsTarget?: string;
-    /** Exact OPC relationships document. Overrides `relsTarget`. */
     readonly relationships?: string;
     readonly extraMembers?: Readonly<Record<string, string>>;
     readonly includeRels?: boolean;
@@ -169,7 +164,6 @@ export const nugetNupkgFixture = async (
   return writer.close();
 };
 
-/** ZIP that is a valid archive but has no .nuspec. */
 export const nugetNupkgMissingNuspecFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await addText(writer, "[Content_Types].xml", CONTENT_TYPES);
@@ -177,7 +171,6 @@ export const nugetNupkgMissingNuspecFixture = async (): Promise<Uint8Array> => {
   return writer.close();
 };
 
-/** ZIP with two root .nuspec members and no OPC manifest relationship. */
 export const nugetNupkgAmbiguousNuspecFixture =
   async (): Promise<Uint8Array> => {
     const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -187,7 +180,6 @@ export const nugetNupkgAmbiguousNuspecFixture =
     return writer.close();
   };
 
-/** ZIP whose only .nuspec is not well-formed XML. */
 export const nugetNupkgMalformedNuspecFixture = async (): Promise<Uint8Array> =>
   nugetNupkgFixture({
     nuspec: "<package><metadata><id>Broken</id>",

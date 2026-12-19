@@ -8,28 +8,15 @@ import type {
   RegionDecoder,
 } from "../firmware/regionDecoder.js";
 
-/** Every systemd journal file begins with this signature. */
 const JOURNAL_SIGNATURE = "LPKSHHRH";
 const JOURNAL_SIGNATURE_BYTES = 8;
-/** The current header struct; later format revisions only append fields. */
 const JOURNAL_HEADER_BYTES = 272;
-/**
- * `ALIGN64(offsetof(Header, n_data))`: the oldest header systemd still accepts.
- * Everything before `n_data` is required; `n_data` and later fields are optional.
- */
 const JOURNAL_HEADER_MIN_BYTES = 208;
-/** `header_size` sits at offset 88; this prefix is what recognizing a header needs. */
 const JOURNAL_HEADER_SIZE_PROBE_BYTES = 96;
-/** Objects start at the header's end and are 8-byte aligned. */
 const JOURNAL_OBJECT_ALIGNMENT = 8;
 const JOURNAL_OBJECT_HEADER_BYTES = 16;
-/**
- * Object headers retained per window. The whole chain is still walked and
- * counted; a caller selects later windows with `objectHeaderStart`.
- */
 export const JOURNAL_INLINE_OBJECT_LIMIT = 32;
 
-/** Header flag bits that change how the object area must be read. */
 const INCOMPATIBLE_FLAGS = new Map<number, string>([
   [1 << 0, "compressed-xz"],
   [1 << 1, "compressed-lz4"],
@@ -37,19 +24,16 @@ const INCOMPATIBLE_FLAGS = new Map<number, string>([
   [1 << 3, "compressed-zstd"],
   [1 << 4, "compact"],
 ]);
-/** Bits this reader accounts for; any other set bit changes the on-disk layout. */
 const INCOMPATIBLE_FLAGS_KNOWN = [...INCOMPATIBLE_FLAGS.keys()].reduce(
   (known, bit) => known | bit,
   0,
 );
-/** `HEADER_COMPATIBLE_TAIL_ENTRY_BOOT_ID` in systemd's `journal-def.h`. */
 const COMPATIBLE_TAIL_ENTRY_BOOT_ID = 1 << 1;
 const COMPATIBLE_FLAGS = new Map<number, string>([
   [1 << 0, "sealed"],
   [COMPATIBLE_TAIL_ENTRY_BOOT_ID, "tail-entry-boot-id"],
   [1 << 2, "sealed-continuous"],
 ]);
-/** Object flags share their bit values with the compression algorithms. */
 const OBJECT_FLAG_NAMES = new Map<number, string>([
   [1 << 0, "compressed-xz"],
   [1 << 1, "compressed-lz4"],
@@ -75,7 +59,6 @@ const JOURNAL_STATES = new Map<number, string>([
   [2, "archived"],
 ]);
 
-/** Header field offsets, relative to the signature. */
 const HEADER = {
   compatibleFlags: 8,
   incompatibleFlags: 12,
@@ -110,7 +93,6 @@ const HEADER = {
   tailEntryOffset: 264,
 } as const;
 
-/** Numeric header declarations left unread when the header cannot be anchored. */
 const UNREAD_HEADER_FIELDS: readonly string[] = [
   "arena_size",
   "data_hash_table_offset",
@@ -153,7 +135,6 @@ const unsupported = (message: string): RegionDecodeFailure => ({
   message,
 });
 
-/** A 16-byte hexadecimal spelling of a 128-bit id; zeros stay distinguishable from all-ones. */
 const readId128 = (bytes: Uint8Array, offset: number): string =>
   Buffer.from(bytes.subarray(offset, offset + 16)).toString("hex");
 
@@ -166,26 +147,14 @@ const hasJournalSignature = (prefix: Uint8Array): boolean =>
     "latin1",
   ) === JOURNAL_SIGNATURE;
 
-/** A declared header length that can anchor the object area at all. */
 const isUsableHeaderSize = (declared: bigint, fileBytes: number): boolean =>
   declared >= BigInt(JOURNAL_HEADER_MIN_BYTES) &&
   declared % BigInt(JOURNAL_OBJECT_ALIGNMENT) === 0n &&
   declared <= BigInt(fileBytes);
 
-/**
- * Recognize a journal header by its signature alone. Whether `header_size`
- * anchors an object area is the owning reader's decision: a damaged header still
- * holds readable facts and deserves the reader's explicit limitation, so
- * rejecting it here would route the file to ordinary inventory instead.
- */
 export const hasSystemdJournalHeader = (prefix: Uint8Array): boolean =>
   hasJournalSignature(prefix);
 
-/**
- * Read a little-endian 64-bit field as a JS number. A value beyond
- * `Number.MAX_SAFE_INTEGER` cannot be held exactly, so the ceiling is reported
- * and the field name is recorded rather than claiming an exact source value.
- */
 const journalFields = (bytes: Uint8Array, length = bytes.byteLength) =>
   new BinaryReader(
     Buffer.from(bytes.buffer, bytes.byteOffset, length),
@@ -207,12 +176,10 @@ const readUint64 = (
   return Number(value);
 };
 
-/** One reading of the state byte, whether or not the object area is anchored. */
 const readState = (view: BinaryReader): string =>
   JOURNAL_STATES.get(view.bytes[HEADER.state]!) ??
   `unknown-${String(view.bytes[HEADER.state]!)}`;
 
-/** Fields observed even when the object area cannot be anchored. */
 const readHeaderProbeFacts = (view: BinaryReader) => {
   const { bytes } = view;
   const compatibleFlags = view.u32(HEADER.compatibleFlags);
@@ -225,7 +192,6 @@ const readHeaderProbeFacts = (view: BinaryReader) => {
     incompatible_flag_names: flagNames(incompatibleFlags, INCOMPATIBLE_FLAGS),
     file_id: readId128(bytes, HEADER.fileId),
     machine_id: readId128(bytes, HEADER.machineId),
-    // Bytes 56-71 are the legacy boot id unless tail-entry-boot-id is set.
     tail_entry_boot_id: hasTailBootId
       ? readId128(bytes, HEADER.tailEntryBootId)
       : null,
@@ -235,7 +201,6 @@ const readHeaderProbeFacts = (view: BinaryReader) => {
   };
 };
 
-/** Facts for a header too short to anchor its object area; only what was read holds. */
 const unanchoredHeader = (
   view: BinaryReader,
   declaredHeaderSize: number,
@@ -271,7 +236,6 @@ const unanchoredHeader = (
   overflowed_fields: [],
 });
 
-/** Every header field inside `declaredHeaderSize`; later fields stay absent. */
 const readHeaderFacts = (
   view: BinaryReader,
   declaredHeaderSize: number,
@@ -279,7 +243,6 @@ const readHeaderFacts = (
   const overflowed: string[] = [];
   const u64 = (offset: number, field: string): number =>
     readUint64(view, offset, field, overflowed);
-  /** `JOURNAL_HEADER_CONTAINS`: a field exists only inside the declared header. */
   const covers = (offset: number, size: number): boolean =>
     declaredHeaderSize >= offset + size;
   const optional = (offset: number, size: number, field: string) =>
@@ -327,7 +290,6 @@ const readHeaderFacts = (
       8,
       "field_hash_chain_depth",
     ),
-    // Added in 252 as two adjacent 32-bit members, unlike every other field here.
     tail_entry_array_offset: covers(HEADER.tailEntryArrayOffset, 4)
       ? view.u32(HEADER.tailEntryArrayOffset)
       : null,
@@ -340,7 +302,6 @@ const readHeaderFacts = (
   };
 };
 
-/** Map an object header's type byte to a stable name, never dropping unknown values. */
 const describeObjectType = (raw: number): string => {
   const type = raw & OBJECT_TYPE_MASK;
   return OBJECT_TYPES.get(type) ?? `unknown-${String(type)}`;
@@ -348,27 +309,16 @@ const describeObjectType = (raw: number): string => {
 
 type ScanPhase = "header" | "objects" | "skipping" | "closed";
 
-/**
- * Walk the object chain front to back as the file streams past.
- *
- * The chain is sequential, so payload bytes are discarded as they arrive
- * rather than retained: a multi-gigabyte journal inventories in chunk-sized
- * memory, and every `write` call does bounded work so cancellation between
- * chunks is never queued behind a whole-file parse.
- */
 class JournalScanner {
   readonly #fileBytes: number;
-  /** Index of the first object header this window retains. */
   readonly #objectHeaderStart: number;
   readonly #headerBytes = new Uint8Array(JOURNAL_HEADER_BYTES);
-  /** How many header bytes this reader consumes; the rest are discarded unread. */
   #headerTarget = JOURNAL_HEADER_SIZE_PROBE_BYTES;
+  #receivedBytes = 0;
   #headerFilled = 0; // not-an-allowance: cursor over the header bytes already read.
   #phase: ScanPhase = "header";
-  /** True while the just-filled bytes were the 96-byte probe, not the whole header. */
   #resolvingProbe = true;
 
-  /** Absolute file offset of the next object header, once the walk starts. */
   #offset = 0;
   #skipRemaining = 0; // not-an-allowance: bytes still to skip, not a resource allowance.
   readonly #objectHeader = new Uint8Array(JOURNAL_OBJECT_HEADER_BYTES);
@@ -385,17 +335,11 @@ class JournalScanner {
   #unknownTypeCount = 0;
   #compressedCount = 0;
   #overflowedObjectCount = 0;
-  /** Objects that declared fewer bytes than their own 16-byte header. */
   #undersizedObjectCount = 0;
-  /** True when the chain stopped because the declared tail object was reached. */
   #tailReached = false;
-  /** The header declared an empty object chain (n_objects 0, tail offset 0). */
   #emptyChainDeclared = false;
-  /** Objects whose declared extent reaches past the declared arena. */
   #outsideArenaCount = 0;
-  /** End of the last object that fit the file; the tail begins there or later. */
   #lastObjectEnd = 0;
-  /** Absolute offset the declared arena ends at, or null when unread. */
   #arenaEnd: number | null = null;
   #tailObjectOffset: bigint | null = null;
 
@@ -406,6 +350,7 @@ class JournalScanner {
   }
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
+    this.#receivedBytes += chunk.length;
     let index = 0;
     while (index < chunk.length) {
       if (this.#phase === "closed") return ok(undefined);
@@ -436,7 +381,6 @@ class JournalScanner {
     return ok(undefined);
   }
 
-  /** Consume header bytes and return the caller's chunk cursor. */
   #consumeHeader(chunk: Uint8Array, index: number): number {
     let cursor = index;
     for (;;) {
@@ -454,7 +398,6 @@ class JournalScanner {
       if (this.#resolvingProbe) {
         this.#resolvingProbe = false;
         this.#resolveHeaderTarget();
-        // A usable header is always longer than the probe, so keep reading.
         if (this.#header !== null || this.#refusal !== null) return cursor;
         if (this.#headerTarget > this.#headerFilled) continue;
         this.#finishHeader();
@@ -465,7 +408,6 @@ class JournalScanner {
     }
   }
 
-  /** Decide how much of the header this file declares, or stop the walk. */
   #resolveHeaderTarget(): void {
     const view = journalFields(
       this.#headerBytes,
@@ -493,30 +435,22 @@ class JournalScanner {
     const declared = readUint64(view, HEADER.headerSize, "header_size", []);
     const header = readHeaderFacts(view, declared);
     this.#header = header;
-    // Zero is a known arena size (an empty arena), not an absent one, so every
-    // read header bounds its objects; an overflowed size is not exact.
     this.#arenaEnd =
       header.unread_fields.length === 0 &&
       !header.overflowed_fields.includes("arena_size")
         ? declared + header.arena_size
         : null;
+    const rawTailObjectOffset = view.word(HEADER.tailObjectOffset, 64);
     this.#offset = declared;
     this.#lastObjectEnd = declared;
-    // `tail_object_offset` is 0 both for a journal whose object chain is empty
-    // and for one that never recorded a tail; only the declaration of zero
-    // objects makes it an empty chain. A non-empty chain with a zero tail is
-    // walked to its end, where its own object count bounds it.
     this.#emptyChainDeclared =
-      header.n_objects === 0 && header.tail_object_offset === 0;
+      header.n_objects === 0 && rawTailObjectOffset === 0n;
     this.#tailObjectOffset =
-      this.#emptyChainDeclared || header.tail_object_offset === 0
+      this.#emptyChainDeclared || rawTailObjectOffset === 0n
         ? null
-        : BigInt(header.tail_object_offset);
+        : rawTailObjectOffset;
     const unknownFlags = header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN;
     if (unknownFlags !== 0) {
-      // The file is complete: the header itself says its layout is one this
-      // reader does not implement. Truncation would misdirect the caller
-      // towards obtaining another copy instead of a compatible decoder.
       this.#refusal = unsupported(
         `the header sets incompatible flag bit(s) 0x${unknownFlags.toString(16)} outside the known set, so its object layout is not one this reader can interpret`,
       );
@@ -527,15 +461,12 @@ class JournalScanner {
       this.#limitations.push(
         `header field(s) ${header.overflowed_fields.join(", ")} declare a value above 2^53-1 and are reported as ${String(Number.MAX_SAFE_INTEGER)}`,
       );
-    // Header bytes past the current struct belong to a newer revision; skip them.
     this.#skipRemaining = declared - this.#headerTarget;
     this.#phase = this.#skipRemaining > 0 ? "skipping" : "objects";
   }
 
   #acceptObjectHeader(): void {
     const offset = this.#offset;
-    // A declared empty chain has no objects to walk; the first 16 bytes past
-    // the header are preallocated capacity, not an object header.
     if (this.#emptyChainDeclared) {
       this.#phase = "closed";
       return;
@@ -557,7 +488,6 @@ class JournalScanner {
     const view = journalFields(this.#objectHeader);
     const rawType = view.bytes[0]!;
     const flags = view.bytes[1]!;
-    /** An object's declared size counts its own 16-byte header. */
     const declaredSize = view.word(8, 64);
     const type = describeObjectType(rawType);
     const sizeOverflowed = declaredSize > BigInt(Number.MAX_SAFE_INTEGER);
@@ -583,9 +513,6 @@ class JournalScanner {
         this.#objectHeaders.push(object);
     }
 
-    // A declared size below the 16-byte header is a self-contradictory
-    // declaration, not a file cut short: no bytes are missing. Counting it as
-    // truncation would tell the analyst the writer was interrupted.
     if (declaredSize < BigInt(JOURNAL_OBJECT_HEADER_BYTES)) {
       this.#undersizedObjectCount += 1;
       this.#phase = "closed";
@@ -596,9 +523,6 @@ class JournalScanner {
       this.#phase = "closed";
       return;
     }
-    // The arena is the object area the header declares. An object that ends
-    // past its end describes bytes outside the arena, which the physical file
-    // alone cannot detect when the arena is short.
     if (
       this.#arenaEnd !== null &&
       offset + Number(declaredSize) > this.#arenaEnd
@@ -617,7 +541,6 @@ class JournalScanner {
       this.#phase = "closed";
       return;
     }
-    // systemd aligns the next object's start; the declared size stays unpadded.
     const nextOffset = align8(this.#lastObjectEnd);
     if (nextOffset + JOURNAL_OBJECT_HEADER_BYTES > this.#fileBytes) {
       this.#phase = "closed";
@@ -629,26 +552,28 @@ class JournalScanner {
   }
 
   finish(): Result<JournalInventory, RegionDecodeFailure> {
-    if (this.#refusal !== null) return err(this.#refusal);
-    if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES)
-      return err(
-        failure(
-          `file is ${String(this.#fileBytes)} bytes, shorter than the ${String(JOURNAL_HEADER_MIN_BYTES)}-byte journal header`,
-        ),
-      );
-    if (!hasJournalSignature(this.#headerBytes))
+    if (!hasJournalSignature(this.#headerBytes.subarray(0, this.#headerFilled)))
       return err(failure('file does not begin with the "LPKSHHRH" signature'));
+    if (this.#refusal !== null) return err(this.#refusal);
     const header = this.#header;
-    if (header === null)
-      return err(failure("stream ended before the journal header was read"));
-    // A declared tail the walk never reached: the chain stopped at a damaged
-    // or truncated object, or at EOF, before the offset the header names.
+    if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES || header === null) {
+      const availableBytes = Math.min(this.#fileBytes, this.#receivedBytes);
+      const requiredBytes = Math.max(
+        JOURNAL_HEADER_MIN_BYTES,
+        this.#headerTarget,
+      );
+      return err({
+        kind: "truncated",
+        message: `journal header needs ${String(requiredBytes)} bytes, but only ${String(availableBytes)} were available`,
+        extent: { availableBytes, requiredBytes },
+      });
+    }
     const tailUnreached =
       !this.#emptyChainDeclared &&
       this.#tailObjectOffset !== null &&
       this.#tailObjectOffset <= BigInt(Number.MAX_SAFE_INTEGER) &&
       !this.#tailReached &&
-      Number(this.#tailObjectOffset) > this.#lastObjectEnd;
+      Number(this.#tailObjectOffset) >= this.#lastObjectEnd;
 
     if (header.header_size > 0) {
       if (this.#objectCount !== header.n_objects)
@@ -667,9 +592,6 @@ class JournalScanner {
         this.#limitations.push(
           `${String(this.#overflowedObjectCount)} object(s) declare a size above 2^53-1 and are reported with that ceiling and \`size_overflowed: true\``,
         );
-      // `header_size + arena_size` is the used extent the writer declares; a
-      // file shorter than that is missing arena bytes even when every readable
-      // object and count agrees.
       if (this.#arenaEnd !== null && this.#arenaEnd > this.#fileBytes)
         this.#limitations.push(
           `the header declares an arena ending at ${String(this.#arenaEnd)}, past the ${String(this.#fileBytes)}-byte file; ${String(this.#arenaEnd - this.#fileBytes)} declared arena byte(s) are absent`,
@@ -726,18 +648,11 @@ class JournalScanner {
   }
 }
 
-/** Object headers describe the file's layout; field and entry semantics are a later step. */
 const objectPayloadLimitations = (limitations: readonly string[]) => [
   ...limitations,
   "object payloads are inventoried by header only: fields, entries, entry arrays and hash tables are not decoded, entry times and boot/session filters are not available",
 ];
 
-/**
- * The scan streams and retains a bounded window, so no whole-file ceiling is
- * needed: memory is one chunk plus `JOURNAL_INLINE_OBJECT_LIMIT` headers
- * whatever the file size. `objectHeaderStart` selects the window a page reads,
- * so headers past the first window stay retrievable without retaining them.
- */
 export const createJournalDecoder = (
   fileBytes: number,
   objectHeaderStart = 0,

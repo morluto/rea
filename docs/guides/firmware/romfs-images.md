@@ -50,9 +50,13 @@ coverage `unknown`.
   declared range extends past `full_size` or `file_size` remain listed with a
   truncation limitation and are refused on `open()`. Extracted regular files
   (such as uClinux `bflt` or ELF binaries) are classified by content.
-- **Symbolic links** (type `3`): target bytes up to 4,096 bytes are read into
-  `link_target` (`text` when strict UTF-8, plus raw `hex`) and are never
-  followed.
+- **Symbolic links** (type `3`): REA records a complete target of up to
+  4,096 bytes in `link_target` (raw `hex`, plus `text` for valid UTF-8).
+  If the target is longer or extends past the available image, the link
+  stays listed without `link_target`. Check the entry's limitations for
+  the reason. Even a 4,097-byte target yields no prefix. Inventory coverage becomes
+  `unknown`, and the walk continues. Extraction writes regular files
+  without creating or following symbolic links.
 - **Hard links** (type `0`, excluding `.` and `..`): listed as `metadata`
   entries with their target header offset in `spec_info` and a limitation,
   without dereferencing. `hardlink_target` names the logical path of the listed
@@ -66,11 +70,13 @@ coverage `unknown`.
   `7`): omitted via traversal omissions (`block-device`, `character-device`,
   `socket`, `fifo`) and counted in `special_node_count`.
 
-Unsafe filenames (empty, containing `/`, control characters, or non-canonical
-path syntax) are renamed to `entry-<index>`, and sibling collisions gain a
-numeric suffix. `source_path` and `format_metadata.source_name` keep the stored
-name. A filename that is not strict UTF-8 is shown as Latin-1 in `source_name`,
-and `format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
+Unsafe filenames (empty, containing `/`, `\`, or a control
+character, or a root directory such as `C:` that Windows reads as a drive) are
+renamed to `entry-<index>`, and sibling collisions gain a numeric suffix.
+Percent escapes such as `%2e` are literal filename text. `source_path` and
+`format_metadata.source_name` keep the stored name. A filename that is not
+strict UTF-8 is shown as Latin-1 in `source_name`, and
+`format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
 comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
 one stored as UTF-8 `c3a9` differ even though both read as `é`.
 

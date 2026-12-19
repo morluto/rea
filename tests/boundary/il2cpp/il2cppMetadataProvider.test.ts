@@ -39,7 +39,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** One-shot inspections keep the real reader's cleanup at one test boundary. */
 const inspectMetadata = async (path: string, limit?: number) => {
   const provider = new Il2cppMetadataProvider(limit);
   try {
@@ -110,7 +109,6 @@ it.each(["path", "binary_path"] as const)(
   },
 );
 
-/** Synthetic v108 header: checks bounded observations, not record-layout compatibility. */
 const version108Header = (stringBytes: Buffer) => {
   const header = Buffer.alloc(500);
   header.writeUInt32LE(0xfab11baf, 0);
@@ -286,7 +284,6 @@ it("yields during a large v108 string scan and honors cancellation before eviden
   }
 });
 
-/** Version 29 file whose methods all share one long name. */
 const sharedNameMetadata = (
   nameBytes: number | Buffer,
   methods: number,
@@ -308,7 +305,6 @@ const sharedNameMetadata = (
   ).bytes;
 };
 
-/** Fixed-width metadata whose literals share one span; no target code is involved. */
 const sharedLiteralMetadata = (literalBytes: Buffer, count: number) => {
   const records = Buffer.alloc(count * 8);
   for (let i = 0; i < count; i++)
@@ -378,25 +374,29 @@ it("counts an unclaimed parameter table before allocating any member rows", asyn
 it.each([
   {
     name: "shared-name row lower bound",
-    bytes: () => sharedNameMetadata(65_536, 1_100),
+    fixtureName: () => "A".repeat(65_536),
+    methods: 1_100,
     limit: undefined,
   },
   {
     name: "JSON escaping",
-    bytes: () => sharedNameMetadata(4096, 1, 0x01),
+    fixtureName: () => "\u0001".repeat(4096),
+    methods: 1,
     limit: 8192,
   },
   {
     name: "UTF-8 expansion",
-    bytes: () => sharedNameMetadata(Buffer.from("雪".repeat(4096)), 1),
+    fixtureName: () => "雪".repeat(4096),
+    methods: 1,
     limit: 8192,
   },
 ])(
   "refuses $name before allocating serialized text",
-  async ({ bytes, limit }) => {
+  async ({ fixtureName, methods, limit }) => {
     const root = await createTestTempDirectory("rea-il2cpp-text-budget-");
     const path = join(root, "global-metadata.dat");
-    await writeFile(path, bytes());
+    const methodName = fixtureName();
+    await writeFile(path, sharedNameMetadata(Buffer.from(methodName), methods));
     const stringify = vi.spyOn(JSON, "stringify");
     const result = await inspectMetadata(path, limit);
     expect(result.ok).toBe(false);
@@ -404,9 +404,19 @@ it.each([
       expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
     expect(
       stringify.mock.calls.some(
-        ([value]) =>
-          (typeof value === "string" && value.length >= 4096) ||
-          (typeof value === "object" && value !== null && "methods" in value),
+        ([value]: readonly unknown[]) =>
+          value === methodName ||
+          (typeof value === "object" &&
+            value !== null &&
+            "methods" in value &&
+            Array.isArray(value.methods) &&
+            value.methods.some(
+              (method: unknown) =>
+                typeof method === "object" &&
+                method !== null &&
+                "name" in method &&
+                method.name === methodName,
+            )),
       ),
     ).toBe(false);
   },
@@ -480,7 +490,6 @@ it("keeps observed source facts with a complete-report refusal", async () => {
 it("refuses from row counts before decoding any row", async () => {
   const root = await createTestTempDirectory("rea-il2cpp-provider-counts-");
   const path = join(root, "global-metadata.dat");
-  // A broken method name would fail as invalid-string if rows were decoded.
   const fixture = createIl2cppMetadataFixture();
   const bytes = Buffer.from(fixture.bytes);
   bytes.writeInt32LE(0x7fff, fixture.record("methods", 0));
@@ -761,7 +770,6 @@ it("accepts cancellation between binary linking batches and keeps the metadata s
   const fixture = createLinkedIl2cppMetadataFixture();
   await writeFile(path, fixture.bytes);
   await writeFile(binaryPath, createElfFixture(createIl2cppBinaryFixture()));
-  // Yields taken by the metadata decode alone; later ones belong to linking.
   let decodeYields = 0;
   const counting = new Il2cppMetadataProvider(undefined, async () => {
     decodeYields++;
@@ -794,7 +802,6 @@ it("accepts cancellation between binary linking batches and keeps the metadata s
   }
 });
 
-/** Add a compressed ELF64 .shstrtab outside the fixture's PT_LOAD. */
 const withCompressedElfNames = (image: Buffer): Buffer => {
   const names = Buffer.from("\0.shstrtab\0");
   const compressionHeader = Buffer.alloc(24);
@@ -806,7 +813,7 @@ const withCompressedElfNames = (image: Buffer): Buffer => {
   const tableOffset = image.length + padding.length;
   const table = Buffer.alloc(128);
   const namesHeader = table.subarray(64);
-  namesHeader.writeUInt32LE(1, 0); // ".shstrtab" offset in names
+  namesHeader.writeUInt32LE(1, 0);
   namesHeader.writeUInt32LE(3, 4); // SHT_STRTAB
   namesHeader.writeBigUInt64LE(0x800n, 8); // SHF_COMPRESSED
   namesHeader.writeBigUInt64LE(BigInt(tableOffset + table.length), 24);
@@ -959,8 +966,6 @@ it("refuses duplicate MethodDef tokens before publishing linked Evidence or Ghid
     );
     if (refused.ok)
       throw new Error("Duplicate MethodDef identity was accepted");
-    // The reused row is in the metadata's own records, so the metadata alone
-    // is malformed; the binary is not named.
     expect(projectAnalysisError(refused.error)).toMatchObject({
       code: "unsupported_target",
       details: {
@@ -1005,8 +1010,6 @@ it("retains both observed file identities and the selected architecture when nat
   try {
     const result = await provider.inspect({ path, binary_path });
     if (result.ok) throw new Error("Unresolved registration accepted");
-    // Both files parse; neither is called malformed. The conflict lists each
-    // selecting field and keeps each file's identity.
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "input_conflict",
       retryable: false,
@@ -1099,8 +1102,6 @@ it("states that an inferred type table's count is a run length", async () => {
   const root = await createTestTempDirectory("rea-il2cpp-inferred-types-");
   const path = join(root, "global-metadata.dat"),
     binary_path = join(root, "GameAssembly.dylib");
-  // A field typed as type 3 makes the metadata reference the whole
-  // four-entry table, as real builds reference most of theirs.
   const fixture = createLinkedIl2cppMetadataFixture();
   const metadata = Buffer.from(fixture.bytes);
   metadata.writeUInt8(3, fixture.section("fields").offset + 4);
@@ -1154,7 +1155,6 @@ it("reports generic method instances only when generic_instances is set", async 
   try {
     const plain = await provider.inspect({ path, binary_path: binaryPath });
     if (!plain.ok) throw plain.error;
-    // Not requested is unknown, not an empty table.
     expect(plain.value.generic_method_instances).toBeNull();
     expect(plain.value.binary?.generic_methods).toBeNull();
     const result = await provider.inspect({
@@ -1186,8 +1186,6 @@ it("names the metadata, not the binary, when linking reads a malformed metadata 
   const path = join(root, "global-metadata.dat"),
     binaryPath = join(root, "GameAssembly.dylib");
   const fixture = createLinkedIl2cppMetadataFixture({ version: 39 });
-  // One generic parameter whose name index points past the string table;
-  // only native linking reads it, through a field typed as that parameter.
   const parameterAt = fixture.bytes.length;
   const metadata = Buffer.concat([fixture.bytes, Buffer.alloc(13)]);
   metadata.writeInt32LE(fixture.section("strings").size, parameterAt + 1);
@@ -1240,7 +1238,6 @@ it("refuses generic rows that exceed the report budget and keeps the requested p
     binary_path,
     createIl2cppBinaryFixture({ genericMethods: {} }),
   );
-  // Budget the exact plain link: it fits, and the generic rows cannot.
   const plain = new Il2cppMetadataProvider();
   let limit: number;
   try {
@@ -1278,8 +1275,6 @@ it("bounds the ELF pointer index by the caller's max_native_index_bytes", async 
   await writeFile(binaryPath, createElfFixture(createIl2cppBinaryFixture()));
   const provider = new Il2cppMetadataProvider();
   try {
-    // One 2 KiB reservation admits a single relocated address; the fixture
-    // relocates several, so the selected allowance stops linking.
     const refused = await provider.inspect({
       path,
       binary_path: binaryPath,
@@ -1306,8 +1301,6 @@ it("bounds the ELF pointer index by the caller's max_native_index_bytes", async 
         applies_at: "next_call",
       },
     });
-    // The same complete pair links once the caller raises the allowance,
-    // and the default admits it without any selection.
     expect(
       (
         await provider.inspect({
@@ -1341,8 +1334,6 @@ it("reports the exceeded native-link maximum in the public refusal", async () =>
   const path = join(root, "global-metadata.dat");
   const binaryPath = join(root, "GameAssembly.dylib");
   await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-  // 80 copies of the two-slot module array exceed the 64 candidate arrays
-  // the fallback search compares; x86-64 makes that fallback run.
   const base = createIl2cppBinaryFixture({
     codeRegistration: false,
     codeReference: true,
@@ -1552,7 +1543,6 @@ it("applies max_structure_bytes to ELF PT_DYNAMIC and max_native_candidates to E
     elf.writeUInt16LE(64, 52);
     elf.writeUInt16LE(56, 54);
     elf.writeUInt16LE(phnum, 56);
-    // PT_LOAD covering whole file at VA 0x10000
     elf.writeUInt32LE(1, phoff);
     elf.writeUInt32LE(5, phoff + 4);
     elf.writeBigUInt64LE(0n, phoff + 8);
@@ -1561,7 +1551,6 @@ it("applies max_structure_bytes to ELF PT_DYNAMIC and max_native_candidates to E
     elf.writeBigUInt64LE(BigInt(total), phoff + 32);
     elf.writeBigUInt64LE(BigInt(total), phoff + 40);
     elf.writeBigUInt64LE(0x1000n, phoff + 48);
-    // PT_DYNAMIC
     const dynPh = phoff + 56;
     elf.writeUInt32LE(2, dynPh);
     elf.writeUInt32LE(6, dynPh + 4);
@@ -1580,13 +1569,11 @@ it("applies max_structure_bytes to ELF PT_DYNAMIC and max_native_candidates to E
     return elf;
   };
 
-  // PT_DYNAMIC size 512 bytes exceeds max_structure_bytes: 256 (phdr table is 112 bytes).
   await writeFile(
     dynamicElfPath,
     buildMinimalAarch64Elf([], Buffer.alloc(0), 512),
   );
 
-  // 4 unresolved R_AARCH64_GLOB_DAT (type 1025) RELA entries exceed max_native_candidates: 2.
   const relaEntries = Buffer.alloc(4 * 24);
   for (let i = 0; i < 4; i++) {
     relaEntries.writeBigUInt64LE(0x10000n + BigInt(i * 8), i * 24);
@@ -1676,11 +1663,6 @@ it("reports max_native_candidates when unresolvedPointerMatcher exhausts its bud
   const metadata = createLinkedIl2cppMetadataFixture();
   await writeFile(path, metadata.bytes);
 
-  // Append 50 extra copies of "Assembly-CSharp.dll\0" (52 total name addresses
-  // including original Assembly-CSharp.dll + mscorlib.dll) spaced by 273 (0x111)
-  // bytes so every byte lane varies, plus 5 aligned partial-bind slots at
-  // distinct byte overlaps (-3, +1, +2, +3, +4) without touching +8 (methodCount = 3).
-  // Setting raw slot bytes to 0xffffffffffffffff avoids accidental matches when raised.
   const base = createIl2cppBinaryFixture();
   const stride = 273;
   const extraNamesLen = Math.ceil((50 * stride) / 8) * 8;
@@ -1724,7 +1706,6 @@ it("reports max_native_candidates when unresolvedPointerMatcher exhausts its bud
     stream,
   ]);
   const streamOffset = baseSlotsStart + partialSlots.length;
-  // Widen segment vmsize/filesize and attach LC_DYLD_INFO_ONLY at offset 104.
   crafted.writeBigUInt64LE(BigInt(crafted.length), 64);
   crafted.writeBigUInt64LE(BigInt(crafted.length), 80);
   crafted.writeUInt32LE(2, 16);
@@ -1739,8 +1720,6 @@ it("reports max_native_candidates when unresolvedPointerMatcher exhausts its bud
 
   const provider = new Il2cppMetadataProvider();
   try {
-    // 51 name addresses pass nameAddresses (<= 55), giving matcher cap 8 * 55 = 440 entries.
-    // 5 distinct masks * (51 keys + 51 counts) = 510 entries > 440 -> typed max_native_candidates refusal.
     const refused = await provider.inspect({
       path,
       binary_path: binaryPath,
@@ -1786,8 +1765,6 @@ it("applies max_native_type_text_bytes to generic method instance naming", async
   );
   const provider = new Il2cppMetadataProvider();
   try {
-    // Plain linking fits within 48 UTF-8 bytes of rendered type text, while
-    // generic method instance naming exceeds it and recovers once raised.
     const plain = await provider.inspect({
       path,
       binary_path: binaryPath,

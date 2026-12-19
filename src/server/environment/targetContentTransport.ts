@@ -19,7 +19,6 @@ type RequestId = string | number;
 const requestId = (value: unknown): RequestId | undefined =>
   typeof value === "string" || typeof value === "number" ? value : undefined;
 
-/** Marks every tools/call result as target content, including errors the SDK builds before a replay callback runs. */
 export class TargetContentTransport extends ForwardingTransport {
   readonly #calls = new Map<RequestId, number>();
 
@@ -29,7 +28,6 @@ export class TargetContentTransport extends ForwardingTransport {
   ): void {
     if (isJSONRPCRequest(message) && message.method === "tools/call")
       this.#calls.set(message.id, (this.#calls.get(message.id) ?? 0) + 1);
-    // The SDK sends no reply after a cancellation, so release one reference here.
     if (
       isJSONRPCNotification(message) &&
       message.method === "notifications/cancelled"

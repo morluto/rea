@@ -1,12 +1,14 @@
 import { expect, it } from "vitest";
-import { blankComments } from "../../scripts/verify/source-tokens.mjs";
+import {
+  blankComments,
+  tokenize,
+} from "../../scripts/verify/source-tokens.mjs";
 
 const cliText = /--pool-policy/gu;
 const count = (source: string) =>
   [...blankComments(source).matchAll(cliText)].length;
 
 it("keeps code after a string that holds a comment opener", () => {
-  // Observed in #11477: a glob-like string hid the remediation text after it.
   const source = [
     'const missing = "No lib/*/libapp.so was found";',
     'const remediation = "(CLI --pool-policy JSON)";',
@@ -35,12 +37,60 @@ it("reads a regular expression after a statement block", () => {
         `${block} /[/*]/.test(v); const r = "--pool-policy"; /* real comment */`,
       ),
     ).toBe(1);
-  // An object literal's `}` ends an operand, so `/` after it divides.
   expect(
     count(
       'const r = { n: 1 } / 2; const h = "--pool-policy"; const g = "a/b";',
     ),
   ).toBe(1);
+});
+
+it("reads a regular expression after a generic declaration body", () => {
+  for (const declaration of [
+    "class Box<T> {}",
+    "interface Box<T> {}",
+    "class Box extends Base<Entry> {}",
+    "class Box extends Base<Entry> implements Readable<T> {}",
+    "interface Box<T> extends Base<Entry>, Other<T> {}",
+  ])
+    expect(
+      count(
+        `${declaration} /[/*]/.test(v); const r = "--pool-policy"; /* real comment */`,
+      ),
+    ).toBe(1);
+  const assertion =
+    'const value = <string>{} / 2; const r = "--pool-policy"; /* real comment */';
+  expect(count(assertion)).toBe(1);
+  expect(
+    tokenize(assertion).tokens.some(
+      (token) => token.kind === "punct" && token.text === "/",
+    ),
+  ).toBe(true);
+});
+
+it("reads a regular expression after a for-await statement head", () => {
+  for (const source of [
+    [
+      "for await (const item of items) /[/*]/.test(item);",
+      'const r = "--pool-policy";',
+    ],
+    [
+      "async function read(items) {",
+      "  for await (const item of items) /[/*]/.test(item);",
+      '  return "--pool-policy";',
+      "}",
+    ],
+  ]) {
+    const text = source.join("\n");
+    expect(count(text)).toBe(1);
+    expect(blankComments(text)).toContain("--pool-policy");
+  }
+});
+
+it("keeps division after an await expression", () => {
+  const { tokens } = tokenize("const q = await (load()) / 2;");
+  expect(
+    tokens.some((token) => token.kind === "punct" && token.text === "/"),
+  ).toBe(true);
 });
 
 it("blanks line and block comments in place", () => {

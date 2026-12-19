@@ -1,3 +1,4 @@
+import { stringOrNull as string } from "../../../domain/stringOrNull.js";
 import type { JsonValue } from "../../../domain/jsonValue.js";
 import type { TraceEvent } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { CaptureRedaction, captureObject } from "../CaptureRedaction.js";
@@ -5,13 +6,10 @@ import { projectRecordedHarEntry } from "../HarCapture.js";
 import { captureBudgets, withCaptureBudgets } from "../CaptureBudgets.js";
 import { readRecordedResponseDeclaration } from "../../../domain/analysisView/recordedResponseBody.js";
 
-const string = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;
 const number = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 const object = (value: unknown) => (captureObject(value) ? value : {});
 
-/** Action payload scope is explicit; omitted arguments/results are not alleged secrets. */
 const actionFacts = (
   raw: Record<string, unknown>,
   redactor: CaptureRedaction,
@@ -103,7 +101,6 @@ const selectedEvent = (
   return { kind, selected };
 };
 
-/** Recognize only pinned v10 event meanings; no live browser attribution or clock alignment. */
 export const projectTraceEvent = (
   raw: Record<string, unknown>,
   identity: Pick<TraceEvent, "event_id" | "stream_id" | "ordinal" | "source">,
@@ -113,8 +110,6 @@ export const projectTraceEvent = (
   const selected = selectedEvent(raw, redactor);
   if (selected === undefined) return undefined;
   const { kind } = selected;
-  // The projection walks the record the parser admitted, so it uses the same
-  // trace_limits.nesting_depth rather than the network capture's depth.
   const projected = withCaptureBudgets(
     { ...captureBudgets(), depth: nestingDepth },
     () => projectRecordedHarEntry(selected.selected, []),

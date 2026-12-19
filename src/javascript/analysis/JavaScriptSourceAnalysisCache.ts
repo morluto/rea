@@ -77,7 +77,6 @@ export interface JavaScriptSourceCacheKeyInput {
   readonly purpose: "analysis" | "preload-discovery" | "structure-only";
 }
 
-/** Derive a content-addressed key from every input that alters per-source analysis output. */
 export const javaScriptSourceAnalysisCacheKey = (
   input: JavaScriptSourceCacheKeyInput,
 ): string => {
@@ -127,16 +126,11 @@ export interface JavaScriptSourceAnalysisCacheOptions {
   readonly maxTotalBytes?: number;
 }
 
-/**
- * Scope-owned, content-addressed disk cache for completed per-source analysis results.
- * Retains only compact SHA-256 metadata in memory and revalidates digests on every read.
- */
 export class JavaScriptSourceAnalysisCache {
   readonly #entries = new Map<string, JavaScriptSourceCacheEntryMetadata>();
   readonly #maxEntryBytes: number;
   readonly #maxTotalBytes: number;
   #dir: string | undefined;
-  #dirCreation: Promise<string> | undefined;
   #pendingTemporaryFile: string | undefined;
   #closed = false;
   #mutationQueue: Promise<void> = Promise.resolve();
@@ -146,17 +140,14 @@ export class JavaScriptSourceAnalysisCache {
     this.#maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
   }
 
-  /** Temp cache directory path once created; undefined before first write or after close. */
   get directory(): string | undefined {
     return this.#dir;
   }
 
-  /** Return compact retained metadata for an indexed entry without decoding its file. */
   peek(key: string): JavaScriptSourceCacheEntryMetadata | undefined {
     return this.#entries.get(key);
   }
 
-  /** Retrieve and digest-verify a cached per-source result; corrupted or missing entries miss safely. */
   async get(
     key: string,
     signal?: AbortSignal,
@@ -195,7 +186,6 @@ export class JavaScriptSourceAnalysisCache {
         await this.#evict(key, meta);
         return undefined;
       }
-      // Refresh LRU insertion order while confirming entry still belongs to the index.
       if (this.#entries.get(key) === meta) {
         this.#entries.delete(key);
         this.#entries.set(key, meta);
@@ -207,7 +197,6 @@ export class JavaScriptSourceAnalysisCache {
     }
   }
 
-  /** Persist an analysis result atomically on disk under bounded capacity; failures are non-fatal. */
   async set(
     key: string,
     result: JavaScriptAnalyzedSource,
@@ -285,23 +274,14 @@ export class JavaScriptSourceAnalysisCache {
     });
   }
 
-  /** Delete the backing directory and clear the index; preserves directory reference on failure for retry. */
   async close(): Promise<void> {
     await this.#enqueue(async () => {
       this.#closed = true;
-      if (this.#dirCreation !== undefined) {
-        try {
-          await this.#dirCreation;
-        } catch {
-          // Ignore directory creation failure on close.
-        }
-      }
       this.#entries.clear();
       const dir = this.#dir;
       if (dir === undefined) return;
       await rm(dir, { recursive: true, force: true });
       this.#dir = undefined;
-      this.#dirCreation = undefined;
       this.#pendingTemporaryFile = undefined;
     });
   }
@@ -323,15 +303,8 @@ export class JavaScriptSourceAnalysisCache {
 
   async #ensureDir(): Promise<string> {
     if (this.#dir !== undefined) return this.#dir;
-    if (this.#dirCreation === undefined) {
-      this.#dirCreation = mkdtemp(join(tmpdir(), "rea-js-source-cache-")).then(
-        (created) => {
-          this.#dir = created;
-          return created;
-        },
-      );
-    }
-    return this.#dirCreation;
+    this.#dir = await mkdtemp(join(tmpdir(), "rea-js-source-cache-"));
+    return this.#dir;
   }
 
   async #evictNow(

@@ -9,7 +9,6 @@ import { evidenceResult } from "../support/mcp/toolResult.js";
 import { connectLocalToolsMcp } from "./localToolsMcp.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** Return the inventory Evidence that an artifact inspection retains. */
 export const inventoryEvidence = (inspection: unknown): Evidence => {
   const inventory = artifactInspectionResultSchema
     .parse(parseEvidence(inspection).normalized_result)
@@ -20,7 +19,6 @@ export const inventoryEvidence = (inspection: unknown): Evidence => {
   return parseEvidence(inventory);
 };
 
-/** Inspect artifact files and compare their inventories through MCP. */
 export async function connectArtifactComparisonMcp(
   environment?: Readonly<Record<string, string>>,
 ) {
@@ -39,7 +37,6 @@ export async function connectArtifactComparisonMcp(
   return { call, inspect, compare };
 }
 
-/** Write each encoded test artifact before inspecting it in a fresh MCP session. */
 export async function connectArtifactFixtureComparison<Input>(
   prefix: string,
   encode: (input: Input) => Uint8Array,

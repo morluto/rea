@@ -16,7 +16,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_certificates";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class PeCertificatesService extends BinaryDiagnosticService<PeCertificatesPort> {
   inspect(
     rawInput: unknown,

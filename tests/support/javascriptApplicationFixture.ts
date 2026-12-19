@@ -7,13 +7,11 @@ import type { JavaScriptApplicationGraph } from "../../src/domain/javascript/jav
 
 export { writeFixtureFiles } from "./workspace/writeFixtureFiles.js";
 
-/** Reconstruct one JavaScript artifact fixture directory. */
 export const reconstructJavaScriptFixture = (
   inputPath: string,
 ): Promise<Awaited<ReturnType<typeof reconstructJavaScriptArtifact>>> =>
   reconstructJavaScriptArtifact({ input_path: inputPath });
 
-/** Find a bundler chunk node by runtime and chunk key. */
 export const findChunkNode = (
   graph: JavaScriptApplicationGraph,
   runtime: string,
@@ -30,7 +28,6 @@ export const findChunkNode = (
       ),
   );
 
-/** Find a bundler module node by module key. */
 export const findModuleNodeByKey = (
   graph: JavaScriptApplicationGraph,
   moduleKey: string,
@@ -43,7 +40,6 @@ export const findModuleNodeByKey = (
       ),
   );
 
-/** Find one directed edge between two application nodes. */
 export const findGraphEdge = (
   graph: JavaScriptApplicationGraph,
   source: ApplicationNode | undefined,
@@ -59,7 +55,6 @@ export const findGraphEdge = (
       edgeRelation === relation,
   );
 
-/** Module-link facts used to query one import edge. */
 export interface RelationshipQuery {
   readonly kind: string;
   readonly specifier: string;
@@ -69,7 +64,6 @@ export interface RelationshipQuery {
   readonly exportedName?: string;
 }
 
-/** Find one module-link import edge matching the query. */
 export const findRelationshipEdge = (
   graph: JavaScriptApplicationGraph,
   query: RelationshipQuery,
@@ -89,7 +83,6 @@ export const findRelationshipEdge = (
         properties.exported_name === query.exportedName),
   );
 
-/** Find a source module node by logical path. */
 export const findSourceModule = (
   graph: JavaScriptApplicationGraph,
   path: string,
@@ -102,7 +95,6 @@ export const findSourceModule = (
       ),
   );
 
-/** Find one export-binding node by module path and export name. */
 export const findExportNode = (
   graph: JavaScriptApplicationGraph,
   path: string,
