@@ -44,6 +44,8 @@
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
+- Preserve browser shortcuts on in-page links and Back to top. [#21366](https://github.com/morluto/rea/pull/21366). Thanks @2SinceJuly.
+
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 
 ### Features

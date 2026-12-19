@@ -13,6 +13,7 @@ await test("modified fragment clicks leave the current page in place", async (t)
     route.fulfill({
       contentType: "text/html",
       body: `<!doctype html><body id="top" style="height:3000px">
+      <a class="brand" href="/">REA</a>
       <a href="#entry">Read</a>
       <details><summary>More</summary><p id="entry">Entry</p></details>
       <a class="back-to-top" href="#top">Top</a>
@@ -39,7 +40,7 @@ await test("modified fragment clicks leave the current page in place", async (t)
         event.preventDefault();
       };
       document.addEventListener("click", listener);
-      for (const link of document.links) {
+      for (const link of document.querySelectorAll('a[href^="#"]')) {
         link.dispatchEvent(
           new MouseEvent("click", {
             bubbles: true,
@@ -58,8 +59,16 @@ await test("modified fragment clicks leave the current page in place", async (t)
     );
     assert.equal(await page.evaluate(() => window.scrollY), 600);
   }
-  await top.evaluate((link) => link.click());
+  await top.press("Enter");
   await page.waitForFunction(() => window.scrollY === 0);
+  assert.equal(
+    await page
+      .locator(".brand")
+      .evaluate((link) => document.activeElement === link),
+    true,
+    "Enter on Back to top focuses the brand link",
+  );
+  assert.equal(new URL(page.url()).hash, "");
   await page.getByText("Read").click();
   await page.locator("#entry").waitFor();
 });
