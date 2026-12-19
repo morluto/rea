@@ -588,6 +588,18 @@ def check_site(site):
 
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
+        if "guide-search" in page.meta:
+            parts = path.parent.relative_to(site).parts
+            language = (page.lang or "").lower()
+            edition = site / parts[0] if parts and language != "en" and parts[0].lower() == language else site
+            expected = edition / "guide-search.json"
+            values = page.meta["guide-search"]
+            if len(values) != 1 or not values[0].strip():
+                errors.append(f"{label}: expected one nonempty guide-search URL")
+            else:
+                checked = checked_reference(values[0], label, errors)
+                if checked is None or check_local_reference(path, label, *checked) != expected:
+                    errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
