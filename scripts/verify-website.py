@@ -19,6 +19,7 @@ from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown
 from website_i18n import is_language_code
 from website_references import (
     css_references,
+    declaration_urls,
     first_attributes,
     markdown_references,
     parse_markdown,
@@ -198,6 +199,7 @@ class HtmlReferences(PageMetadata):
         self.text = []
         self.copy_targets = []
         self.empty_asset_attributes = []
+        self.style_references = []
 
     def handle_starttag(self, tag, attrs):
         attrs = first_attributes(attrs)
@@ -236,6 +238,8 @@ class HtmlReferences(PageMetadata):
                 self.references.append(reference)
         self.references.extend(srcset_references(tag, attributes))
         self.references.extend(refresh_references(tag, attrs))
+        if style := attributes.get("style"):
+            self.style_references.extend(declaration_urls(style))
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
 
@@ -507,6 +511,7 @@ def check_site(site):
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         check_local_references(path, label, page.references + text_urls, document_links=True, obsolete_hint="; use rea.tools")
+        check_local_references(path, label, page.style_references)
 
     for path in sorted(site.rglob("*.css")):
         label = path.relative_to(site).as_posix()
