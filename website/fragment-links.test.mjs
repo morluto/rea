@@ -280,6 +280,7 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
 
   await page.setViewportSize({ width: 1900, height: 900 });
   await link.waitFor();
+  assert.equal(await page.locator(":focus").textContent(), "Before");
   await link.press("Tab");
   assert.equal(await page.locator(":focus").textContent(), "After");
   assert.equal(await isOpen(), true);
@@ -296,6 +297,55 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
   await menu.locator("a").waitFor({ state: "hidden", timeout: 3000 });
   assert.ok(await summary.evaluate((node) => node === document.activeElement));
   assert.equal(await page.evaluate(() => window.scrollY), 600);
+});
+
+await test("a focused home navigation summary hands focus to the current sidebar link", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><link rel="stylesheet" href="styles.css">
+    <details class="home-page-nav" data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <nav class="home-nav-links">
+        <a href="#start">Start</a><a href="#middle">Middle</a>
+      </nav>
+    </details>
+    <section id="start" style="height: 900px">Start section</section>
+    <section id="middle" style="height: 1800px">Middle section</section>
+    <script type="module" src="home.js"></script>`,
+  );
+  const menu = page.locator("[data-home-nav]");
+  const summary = menu.locator("summary");
+  const currentLink = menu.locator('a[href="#middle"]');
+
+  for (const initiallyOpen of [false, true]) {
+    await t.test(initiallyOpen ? "open menu" : "closed menu", async () => {
+      await page.setViewportSize({ width: 1200, height: 900 });
+      await summary.waitFor();
+      await currentLink.waitFor({ state: "hidden" });
+      if (initiallyOpen) await summary.press("Enter");
+      else await summary.focus();
+      await page.evaluate(() => window.scrollTo(0, 1000));
+      await menu
+        .locator("[data-home-nav-current]")
+        .filter({ hasText: "Middle" })
+        .waitFor();
+      assert.equal(await menu.evaluate((node) => node.open), initiallyOpen);
+      assert.ok(
+        await summary.evaluate((node) => node === document.activeElement),
+      );
+
+      await page.setViewportSize({ width: 1900, height: 900 });
+      await currentLink.waitFor({ timeout: 3000 });
+      await currentLink.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+      assert.equal(await currentLink.getAttribute("aria-current"), "location");
+      assert.equal(await summary.isVisible(), false);
+      assert.equal(await page.evaluate(() => window.scrollY), 1000);
+    });
+  }
 });
 
 await test("new-tab fragment links leave disclosures closed in the current tab", async (t) => {
