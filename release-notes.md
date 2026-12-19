@@ -2446,6 +2446,7 @@
 * **contracts:** state read_bytes budgeted delivery and withheld-summary recovery ([#21691](https://github.com/morluto/rea/issues/21691)) ([7c3bd23](https://github.com/morluto/rea/commit/7c3bd2384c2024f31006a808fe37347e72e33714))
 * **contracts:** state xrefs budgeted delivery and withheld-summary recovery ([#21679](https://github.com/morluto/rea/issues/21679)) ([81011a1](https://github.com/morluto/rea/commit/81011a12394f65837c1e84012e679bf86ca622eb))
 * correct which artifact format registrations are enforced ([#19021](https://github.com/morluto/rea/issues/19021)) ([790b1bb](https://github.com/morluto/rea/commit/790b1bb15ea75a23e0c143e4db31bf3878072f6d))
+* **cyclonedx:** follow bom-ref when Package URLs repeat ([#21931](https://github.com/morluto/rea/issues/21931)) ([a8cfec4](https://github.com/morluto/rea/commit/a8cfec48ca3761c1a8f73f336d2f784d07032c6e))
 * **deb:** distinguish a cut ar magic from an incomplete first member ([#21866](https://github.com/morluto/rea/issues/21866)) ([d3a33c8](https://github.com/morluto/rea/commit/d3a33c82bf2d2c2feaf39a8dc6f6676e7bb2bbcc))
 * **deb:** state budgeted delivery when the summary is withheld ([#21220](https://github.com/morluto/rea/issues/21220)) ([16b8867](https://github.com/morluto/rea/commit/16b886708583618da29835aba57c818d17849b53))
 * **delivery:** clarify paging and reruns for oversized results ([#21136](https://github.com/morluto/rea/issues/21136)) ([222004b](https://github.com/morluto/rea/commit/222004b56b8d4a3b84b06a30d912a36af9f47d2a))
