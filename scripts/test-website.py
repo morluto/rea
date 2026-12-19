@@ -2088,6 +2088,31 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "leaves the website"):
                 website_i18n.rewrite_edition_tags(root, page, '<a href="../outside">Bad</a>', {"code": "fr"})
 
+    def test_localized_meta_refresh_targets_shared_assets(self):
+        from website_i18n import rewrite_edition_tags
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            page.parent.mkdir(parents=True)
+            (site / "downloads").mkdir()
+            (site / "downloads/guide.pdf").touch()
+            source = (
+                '<meta http-equiv="refresh" content="5; URL=../downloads/guide.pdf">'
+                '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
+                '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
+                '<meta http-equiv="refresh" content="5">'
+            )
+            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"})
+        self.assertEqual(
+            output,
+            '<meta http-equiv="refresh" content="5; URL=../../downloads/guide.pdf">'
+            '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
+            '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
+            '<meta http-equiv="refresh" content="5">',
+        )
+
     def test_attribute_catalog_is_reproducible_across_hash_seeds(self):
         import os
 
