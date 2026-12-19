@@ -954,6 +954,40 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual(urls, {"https://rea.tools/guide.html"})
             self.assertFalse(any("sitemap.xml:" in error for error in errors))
 
+    def test_publish_scans_html_once_and_keeps_sitemap_only_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "assets").mkdir()
+            (site / "assets/styles.css").write_text("body { color: black; }")
+            pages = {
+                "index.html": "<main>Home</main>",
+                "empty.html": "<main hidden>Hidden</main>",
+                "examples/notes-web/index.html": "<main>Fixture</main>",
+                "draft.html": '<meta name="robots" content="noindex"><main>Draft</main>',
+            }
+            for name, source in pages.items():
+                path = site / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source)
+            read_text = Path.read_text
+            with (
+                patch.object(PREPARE, "prepare_search_images"),
+                patch.object(PREPARE, "prepare_redirects"),
+                patch.object(PREPARE, "prepare_images"),
+                patch.object(PREPARE, "prepare_notes_example"),
+                patch.object(PREPARE, "prepare_discovery"),
+                patch.object(Path, "read_text", autospec=True, side_effect=read_text) as reads,
+            ):
+                PREPARE.prepare_assets(site)
+            html = [call.args[0] for call in reads.call_args_list if call.args[0].suffix == ".html"]
+            self.assertCountEqual(html, [site / name for name in pages])
+            sitemap = ET.parse(site / "sitemap.xml")
+            self.assertEqual(
+                [node.text for node in sitemap.findall(".//{*}loc")],
+                ["https://rea.tools/empty.html", "https://rea.tools/examples/notes-web/", "https://rea.tools/"],
+            )
+            self.assertEqual(list(site.rglob("*.md")), [site / "index.md"])
+
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

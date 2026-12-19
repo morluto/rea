@@ -201,7 +201,11 @@ def prepare_markdown(site):
 
     indexes = {}
     count = 0
-    for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
+    indexable_paths = []
+    for path, source, metadata in indexable_pages(site):
+        indexable_paths.append(path)
+        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
+            continue
         soup = BeautifulSoup(source, "html.parser")
         for template in soup.find_all("template"):
             if template.parent is not None:
@@ -258,3 +262,4 @@ def prepare_markdown(site):
     for edition, guides in indexes.items():
         write_json(edition / "guide-search.json", guides)
     print(f"Prepared Markdown for {count} reading pages.")
+    return indexable_paths
