@@ -68,6 +68,11 @@ class ReadingMarkdown(MarkdownConverter):
             text = escape_separator_lines(text)
         return super().convert_p(el, text, parent_tags)
 
+    def convert_img(self, el, text, parent_tags):
+        if not parent_tags.isdisjoint(("th", "td")):
+            parent_tags = parent_tags - {"_inline"}
+        return super().convert_img(el, text, parent_tags)
+
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
 
