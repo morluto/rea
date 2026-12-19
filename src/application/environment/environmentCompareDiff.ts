@@ -1,3 +1,4 @@
+import { jsonParts } from "../../domain/jsonSerialization.js";
 import { consumeCount, countValues } from "../../domain/valueCounts.js";
 import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
@@ -66,7 +67,12 @@ const TIME_FIELD_CAMEL =
   /(?:At|Time|Date|Timestamp|Created|Updated|Modified)$/u;
 
 const shown = (value: JsonValue | undefined): string => {
-  const text = value === undefined ? "<absent>" : JSON.stringify(value);
+  if (value === undefined) return "<absent>";
+  let text = "";
+  for (const part of jsonParts(value)) {
+    text += part.slice(0, VALUE_CHARS + 1 - text.length);
+    if (text.length > VALUE_CHARS) break;
+  }
   return ellipsisExcerpt(text, VALUE_CHARS);
 };
 

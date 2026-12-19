@@ -12,20 +12,11 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-/**
- * The Xtensa call0 ABI preserves a12-a15 across a call and lets the callee change a8-a11.
- * Ghidra's xtensa.cspec defines that as the `__call0` prototype, but its default
- * prototype models windowed calls, and a program cannot replace the default: the Decompiler
- * "Prototype Evaluation" option selects only the model of the function being decompiled. After
- * analysis, assign `__call0` to every function, external function and function definition, so
- * each call to them has the call0 register effects. A thunk takes its target's convention.
- */
 public final class ReaGhidraXtensaCall0 extends GhidraScript {
   static final String REPORT_KEY = "REA Xtensa calling convention";
   static final String POLICY = "call0-prototype-v1";
   static final String PROTOTYPE = "__call0";
 
-  /** Apply the active program policy to a newly parsed callback, before storage. */
   static void applyDefault(Program program, FunctionDefinitionDataType definition)
       throws InvalidInputException {
     if (!program.getLanguage().getProcessor().toString().equals("Xtensa")) return;
@@ -74,7 +65,6 @@ public final class ReaGhidraXtensaCall0 extends GhidraScript {
             "REA call0 prototype did not apply to " + definition.getPathName());
       definitions += 1;
     }
-    // Written last: any failure above leaves no report, and REA refuses the session.
     currentProgram.getOptions(Program.PROGRAM_INFO).setString(
         REPORT_KEY,
         "{\"policy\":\"" + POLICY + "\",\"functions\":" + functions +

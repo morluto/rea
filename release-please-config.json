@@ -3,6 +3,7 @@
   "release-type": "node",
   "versioning": "always-bump-minor",
   "include-v-in-tag": false,
+  "commit-batch-size": 50,
   "changelog-sections": [
     { "type": "feat", "section": "Features", "hidden": false },
     { "type": "fix", "section": "Bug Fixes", "hidden": false },

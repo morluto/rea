@@ -332,7 +332,6 @@ itOnPosix(
   },
 );
 
-/** One caller selection that purge must not delete, with the namespace that holds it. */
 interface NestedSelection {
   readonly label: string;
   readonly namespace: "kuna" | "cache";

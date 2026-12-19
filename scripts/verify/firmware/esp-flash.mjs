@@ -28,9 +28,7 @@ import {
   readOtadata,
 } from "./esp-flash-tools.mjs";
 
-// Refuse a host without the RISC-V toolchain before allocating anything.
 await requireLaneToolchain("esp");
-// The verifier's commands may use files under the workspace until they close.
 const fixture = await VerifierFixture.open({ prefix: "rea-esp-flash-proof-" });
 fixture.releaseAfter(() => commands.close());
 const workspace = fixture.path;
@@ -46,14 +44,11 @@ ota_0,app,ota_0,0x30000,0x20000,
 ota_1,app,ota_1,0x50000,0x20000,
 keys,data,nvs_keys,0x70000,0x1000,encrypted
 `;
-// Blank offsets: gen_esp32part places each partition after the moved table.
 const RELOCATED_CSV = `# Name, Type, SubType, Offset, Size, Flags
 nvs,data,nvs,,0x4000,
 otadata,data,ota,,0x2000,
 factory,app,factory,,0x20000,
 `;
-// ESP-IDF 5.3 entries over the bootloader region and the table sector;
-// gen_esp32part fills their ranges from --primary-bootloader-offset.
 const PRIMARY_CSV = `# Name, Type, SubType, Offset, Size, Flags
 PrimaryBTLDR,bootloader,primary,N/A,N/A,
 PrimaryPrtTable,partition_table,primary,N/A,N/A,
@@ -61,7 +56,6 @@ nvs,data,nvs,0x9000,0x4000,
 factory,app,factory,0x10000,0x20000,
 `;
 
-/** Nested ESP image facts, shaped like a top-level inventory for assertAgrees. */
 const nested = (facts) => ({
   inventory: { manifest: { root_format: "esp-image" } },
   root: facts.image,
@@ -78,7 +72,6 @@ const appFacts = (rea, label) => {
   )?.facts;
 };
 
-/** Every declared partition agrees with ESP-IDF's decoding of the table REA extracted. */
 const assertTableAgrees = async (name, rea, extraction) => {
   const decoded = await decodeTable(
     join(extraction.output_root, "partition-table.bin"),
@@ -104,7 +97,6 @@ const assertTableAgrees = async (name, rea, extraction) => {
   );
 };
 
-/** Each extracted file is the dump's bytes at its range; the source is unchanged. */
 const assertExtraction = async (name, file, rea, flags = []) => {
   const bytes = await readFile(file);
   const extraction = await extract(file, workspace, flags);
@@ -139,7 +131,6 @@ const build = async () => {
   const descriptor = ["--elf-sha256-offset", "0xb0"];
   await elf2image("esp32c3", app, path("app.bin"), descriptor);
   await elf2image("esp32c3", boot, path("boot.bin"));
-  // esptool converts the RISC-V ELF for any chip; these use ESP32 addresses.
   const app32 = await buildElf(
     "app.c",
     "esp32-app-riscv.ld",
@@ -211,13 +202,11 @@ const defaultLayout = async (report) => {
   );
   const extraction = await assertExtraction("c3", file, rea);
   await assertTableAgrees("c3", rea, extraction);
-  // A second switch writes the other record; the higher sequence selects ota_1.
   await otatool(file, 0, ["switch_ota_partition", "--slot", "1"]);
   const switched = await inspect(file);
   await assertOtaAgrees("c3 slot 1", file, switched);
   assert.equal(switched.root.boot_selection.slot, 1);
   assert.equal(switched.root.boot_selection.running_partition, "unknown");
-  // Erased records leave the bootloader's factory fallback.
   await otatool(file, 0, ["erase_otadata"]);
   const erased = await inspect(file);
   await assertOtaAgrees("c3 erased", file, erased);
@@ -261,7 +250,6 @@ const primaryEntries = async (report) => {
   );
   const extraction = await assertExtraction("primary", file, rea);
   await assertTableAgrees("primary", rea, extraction);
-  // Without otadata the bootloader selects the factory index.
   const factory = rea.inventory.occurrences.find(
     ({ format_metadata: m }) => m?.label === "factory",
   );
@@ -338,7 +326,6 @@ const esp32Origin = async (report) => {
     await imageInfo(path("app32.bin")),
     nested(appFacts(rea, "factory")),
   );
-  // esptool writes the same parts as a dump that starts at flash 0x1000.
   const partial = path("esp32-from-0x1000.bin");
   await mergeBin("esp32", partial, parts, ["--target-offset", "0x1000"]);
   const guessed = await inspect(partial);
@@ -347,7 +334,6 @@ const esp32Origin = async (report) => {
     "esp-image",
     "no origin, no layout",
   );
-  // The table at file offset 0x7000 shows where the dump was read from.
   assert.deepEqual(guessed.root.flash_dump, {
     flash_offset: 0x1000,
     table_file_offset: 0x7000,
@@ -374,7 +360,6 @@ const esp32Origin = async (report) => {
 const damaged = async (report) => {
   const bytes = await readFile(path("c3.bin"));
   const corrupt = Buffer.from(bytes);
-  // Flip a byte of the factory app's first segment data.
   corrupt[0x1_0000 + 0x18 + 8] ^= 0x01;
   await writeFile(path("corrupt.bin"), corrupt);
   const rea = await inspect(path("corrupt.bin"));
@@ -382,7 +367,6 @@ const damaged = async (report) => {
   assert.equal(appFacts(rea, "ota_0").image.checksum.status, "valid");
   await writeFile(path("truncated.bin"), bytes.subarray(0, 0x4_0000));
   const cut = await inspect(path("truncated.bin"));
-  // Partitions past the end of the file are entries holding no bytes.
   assert.equal(cut.inventory.coverage.status, "complete");
   assert.deepEqual(cut.root.partitions_outside_dump, []);
   const empty = cut.inventory.occurrences

@@ -94,7 +94,6 @@ it.each([
         artifact: { sha256: createHash("sha256").update(bytes).digest("hex") },
         coverage: { state: "complete" },
       });
-      // The warmed snapshot must not bypass a later caller's smaller admission.
       expect(
         await client.execute(operation, {
           max_snapshot_bytes: bytes.length - 1,

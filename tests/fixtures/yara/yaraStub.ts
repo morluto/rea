@@ -118,14 +118,6 @@ export const yaraStubService = (
     environment,
   );
 
-/**
- * A `yr` stand-in that replays a recorded yr run (`YR_STUB_RECORDING`, a JSON
- * `YaraXRecording` from `yaraXRecordings.ts`). Recorded `/snapshot/...` paths are rewritten to
- * the paths it was given: `target` to the scanned path, and each of
- * `YR_STUB_RULES` (recorded rule paths, in order) to the matching rule
- * argument without its `rea:` namespace. Its argv and working directory are
- * written to `YARA_STUB_ARGS` when set.
- */
 export const YARA_X_STUB = String.raw`
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -145,7 +137,6 @@ process.stderr.write(rewrite(recording.stderr));
 process.exitCode = recording.exitCode;
 `;
 
-/** Write the YARA-X stand-in as an executable node script named `yr`. */
 export const writeYaraXStub = async (root: string): Promise<string> => {
   const command = join(root, "yr");
   await writeFile(command, `#!${process.execPath}\n${YARA_X_STUB}`, {

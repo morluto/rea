@@ -69,11 +69,9 @@ assert.equal(installation.providerVersion, SUPPORTED_GHIDRA_VERSION);
 
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("riscv");
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-riscv-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
 });
 const workspace = workspaceFixture.path;
@@ -90,7 +88,6 @@ const env = {
 };
 for (const key of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"])
   if (process.env[key] !== undefined) env[key] = process.env[key];
-// Public CLI launches share one command owner. A timeout stops that process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -110,14 +107,12 @@ transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-65536);
 });
 
-// e_flags float-ABI bits, with RVC declared, and the policy each lane applies.
 const FLOAT_ABIS = {
   5: { floatAbi: "double" },
   1: { floatAbi: "soft", abi: "ilp32", policy: "ilp32-prototype-v1" },
   3: { floatAbi: "single", abi: "ilp32f", policy: "ilp32f-prototype-v1" },
 };
 
-/** The profile a lane must commit for these flags, from independent declarations. */
 const expectedLane = (fixture, flags = fixture.riscv.flags) => {
   const { floatAbi, policy } = FLOAT_ABIS[flags];
   const pie = fixture.riscv.type === 3;
@@ -151,11 +146,6 @@ const expectedLane = (fixture, flags = fixture.riscv.flags) => {
 const OUTCOME =
   /RISC-V calling-convention outcome: [1-9]\d* functions and (\d+) function definitions use (__rea_ilp32f?)\./u;
 
-/**
- * The same C build with its C compile units labelled Rust: both policies model
- * the C psABI, so each refuses the image and names the language. The unlabelled
- * builds above are the controls.
- */
 const verifyForeignLanguageRefusal = async (variant) => {
   const built = await buildRiscvFixture(workspace, 32, {
     variant,
@@ -201,12 +191,6 @@ const verifyForeignLanguageRefusal = async (variant) => {
   };
 };
 
-/**
- * A single-float build whose signatures __rea_ilp32f cannot express: its
- * headers are admitted and it opens, then the bridge refuses the policy after
- * analysis, and the first analysis call over MCP and the CLI fail with the
- * bridge's reason. The source bytes stay unchanged.
- */
 const verifyUnmodelledRefusal = async () => {
   const fixture = await buildRiscvFixture(workspace, 32, {
     variant: "unmodelled",
@@ -226,12 +210,8 @@ const verifyUnmodelledRefusal = async () => {
     "rea_riscv_abi_vector (rea_riscv_abi_lanes)",
     "rea_riscv_abi_complex (complex, rea_riscv_abi_wrapped, rea_riscv_abi_aligned)",
     "rea_riscv_abi_member (returns rea_riscv_abi_member, rea_riscv_abi_member)",
-    // Eight functions fill the eight examples; the count names the
-    // function-pointer type.
     "; and others.",
   ];
-  // The compiler passes the char after the empty member in bits 0-7 of a0,
-  // not where its byte lies in memory, and the float in fa0.
   const memberCalls = await inspectRiscvCallSites(
     fixture.path,
     ["rea_riscv_abi_member_caller"],
@@ -279,13 +259,9 @@ const verifyUnmodelledRefusal = async () => {
     requireMcpToolError(await callTool("list_procedures")),
   );
   for (const reason of reasons) assert.ok(error.includes(reason), error);
-  // An array in a structure flattens, a bit-field counts by its width, and two
-  // complex fields pass by reference, so these shapes fit.
   assert.ok(!error.includes("rea_riscv_abi_elements"), error);
   assert.ok(!error.includes("rea_riscv_abi_bits"), error);
   assert.ok(!error.includes("rea_riscv_abi_complexes"), error);
-  // Clang ignores transparent_union for a float first member and for members
-  // of another size, and an integer first member keeps a0: ordinary unions.
   assert.ok(!error.includes("rea_riscv_abi_float_first"), error);
   assert.ok(!error.includes("rea_riscv_abi_wider"), error);
   assert.ok(!error.includes("rea_riscv_abi_integer_first"), error);
@@ -371,7 +347,6 @@ try {
     );
     assertRiscvCallSites(abi, sites.calls);
     if (variant === "soft") {
-      // -mno-relax keeps each call to the no-return function as an auipc and a jalr.
       const { calls } = await inspectRiscvFarCalls(fixture.path, execOwned);
       assert.deepEqual(
         Object.fromEntries(
@@ -441,10 +416,6 @@ try {
     const assertEvidence = (evidence) => {
       assert.equal(evidence.subject.identity.architecture, "riscv");
       assert.equal(evidence.subject.identity.sha256, fixture.sha256);
-      // Composed workflows such as inspect_native_api commit the Ghidra
-      // profile as their upstream profile. The residual-unknown registry
-      // records what they could not establish, such as the types of a
-      // stripped function's parameters, without a profile of its own.
       if (evidence.provider.id === "rea-workflow")
         assertProfile(
           evidence.analysis_profile.parameters.upstream_analysis_profile,
@@ -527,7 +498,6 @@ try {
         `${name} missing from the readelf symbols`,
       );
     for (const name of names) {
-      // A stripped image has no names; the typed twin's addresses locate it.
       const procedure = procedures.find((value) =>
         stripped
           ? BigInt(value.address) === BigInt(addressFor(name))
@@ -542,7 +512,7 @@ try {
     assert.equal(probe.status, "decoded");
     assert.equal(probe.architecture, expectedLanguage);
     assert.equal(probe.length, 4);
-    assert.equal(probe.bytes, "13051501"); // addi a0, a0, 17
+    assert.equal(probe.bytes, "13051501");
     const mapping = await call("address_to_file_offset", {
       address: addressFor("rea_riscv_probe"),
     });
@@ -555,8 +525,6 @@ try {
     );
     const isaProbe = [];
     if (abi) {
-      // ESP32-C3's and H4's -march declare Zifencei and Zicsr, and H4's F;
-      // each must decode.
       for (const [offset, bytes, mnemonic] of [
         [0n, "0f100000", /^fence\.i$/iu],
         [4n, "f32200b0", /^csrr/iu],
@@ -626,7 +594,6 @@ try {
           stripped,
         });
       }
-      // Only DWARF declares rea_riscv_stop no-return, so the stripped build has no flag to apply.
       if (fixture.path === farCalls.fixture) {
         noReturn = [];
         for (const far of farCalls.calls) {
@@ -699,7 +666,6 @@ try {
       abi !== undefined,
       "Prototype outcome missing from, or unexpected in, retained Evidence",
     );
-    // DWARF supplies the typed build's function definitions; stripping removes them.
     if (abi)
       for (const match of outcomes) {
         assert.equal(Number(match[1]) > 0, !stripped, match[0]);
@@ -752,7 +718,6 @@ try {
     }
     const headers = [];
     if (pie) {
-      // Mutate program headers to clear PT_INTERP and verify shared library refusal.
       const is64 = bits === 64;
       const phoff = is64
         ? Number(sourceBytes.readBigUInt64LE(32))
@@ -791,7 +756,6 @@ try {
         reason: rejection.reason,
       });
     } else {
-      // Header-mutated copies test admission; they are not new compiler claims.
       for (const [flags, outcome] of stripped
         ? []
         : abiName === "ilp32"
@@ -843,8 +807,6 @@ try {
           maxBuffer: 16 * 1024 * 1024,
         };
         if (outcome === "admitted") {
-          // The double-float image now declares ilp32: refused before, admitted
-          // now through that lane with the image's own ISA string.
           assert.equal(
             requireMcpLifecycleResult(reply, "open_binary").sha256,
             createHash("sha256").update(mutatedBytes).digest("hex"),
@@ -918,10 +880,6 @@ try {
   reports.push(await verifyUnmodelledRefusal());
   for (const variant of ["soft", "single"])
     reports.push(await verifyForeignLanguageRefusal(variant));
-  // ESP-IDF's flash layout: the NOBITS .flash_rodata_dummy reserves
-  // .flash.text's addresses. Ghidra 12.2's loader puts such code in an overlay
-  // that DWARF import and default-space references never reach, unless REA
-  // prepares the memory map before analysis.
   const esp = await buildRiscvFixture(workspace, 32, {
     variant: "esp",
     execute: execOwned,
@@ -932,7 +890,6 @@ try {
   assert.deepEqual(resolvedEsp.value.riscv, esp.riscv);
   const { code, reservation } = esp.riscv.sectionOverlap;
   const plan = { policy: "nobits-reservation-overlay-v1", code, reservation };
-  // ESP-IDF's text bounds are absolute; the reservation's label is not.
   assert.equal(esp.linkerSymbols._text_start?.section, "ABS");
   assert.equal(esp.linkerSymbols._text_end?.section, "ABS");
   assert.equal(esp.linkerSymbols._etext?.section, code.index);
@@ -940,18 +897,12 @@ try {
     esp.linkerSymbols._flash_rodata_dummy_start?.section,
     reservation.index,
   );
-  /**
-   * MCP calls on an ESP layout, collecting the limitations Ghidra reports.
-   * The MCP session states session limitations, the load layout and the
-   * preparation outcome among them, once in a record that each result links.
-   */
   const layoutCaller = (fixture, limitations) => {
     const reply = async (name, args) => {
       const result = await client.callTool(
         { name, arguments: args },
         { timeout: 240000, signal: commandInterruption.signal },
       );
-      // A tool error fails at admission, with its message.
       if (result.isError !== true) {
         const validate = validators.get(name);
         assert.ok(
@@ -1006,7 +957,6 @@ try {
     ),
     "Initialized executable code remains in an overlay",
   );
-  // Only the moved block maps any of the code's file bytes.
   assert.deepEqual(
     espImage.observations.mappings
       .filter(
@@ -1018,9 +968,6 @@ try {
       .map((value) => value.block),
     [code.name],
   );
-  // Ghidra marks every global ELF symbol as an entry point. None remains in
-  // an overlay: flash entry points move with the code, and the reservation's
-  // label marks none.
   const entries = espImage.observations.entry_points;
   assert.ok(
     entries.every((value) => /^0x[\da-f]+$/u.test(value)),
@@ -1046,20 +993,17 @@ try {
     espNames
       .filter((value) => value.value === name)
       .map((value) => value.address);
-  // Pinned absolute symbols keep their default-space addresses.
   assert.deepEqual(nameAt("_text_start"), [code.address]);
   assert.deepEqual(nameAt("_text_end"), [esp.linkerSymbols._text_end.address]);
   assert.equal(
     esp.linkerSymbols._text_end.address,
     `0x${codeEnd.toString(16)}`,
   );
-  // A label past the code's last byte leaves the code's overlay space too.
   assert.deepEqual(nameAt("_etext"), [esp.linkerSymbols._text_end.address]);
   assert.deepEqual(nameAt("_flash_rodata_dummy_start"), [
     `${reservation.name}:${reservation.address}`,
   ]);
   const espProcedures = await espCall("list_procedures");
-  // Every procedure, flash code included, keeps its ELF address in the default space.
   assert.ok(
     espProcedures.every((value) => /^0x[\da-f]+$/u.test(value.address)),
     JSON.stringify(espProcedures.map((value) => value.address)),
@@ -1076,15 +1020,12 @@ try {
       esp.symbols[name],
       `${name} missing from the Ghidra inventory at its ELF address`,
     );
-  // The ELF address of flash code selects the procedure itself.
   const espMain = await espCall("procedure_pseudo_code", {
     procedure: esp.symbols.rea_riscv_esp_main,
   });
   assert.match(espMain, /\brea_riscv_esp_main\s*\(void\)/u);
   assert.match(espMain, /\brea_riscv_esp_restart\(\)/u);
-  // The no-return call ends the pseudocode before rea_riscv_esp_next's store.
   assert.doesNotMatch(espMain, /0x5a5a|23130/u);
-  // DWARF reaches flash code: the parameter names come from the image.
   assert.match(
     await espCall("procedure_pseudo_code", {
       procedure: esp.symbols.rea_riscv_esp_sum,
@@ -1106,7 +1047,6 @@ try {
     BigInt(esp.symbols.rea_riscv_esp_main) -
     BigInt(code.address);
   assert.equal(BigInt(espMapping.file_offset), mainOffset);
-  // One block maps each file offset, so a file-offset selector is not ambiguous.
   assert.match(
     await espCall("procedure_pseudo_code", {
       procedure: `file-offset:0x${mainOffset.toString(16)}`,
@@ -1128,7 +1068,6 @@ try {
   );
   const space = espImage.observations.default_address_space;
   const outcome = `RISC-V load preparation outcome: before analysis REA moved \`${code.name}\` from overlay space \`${code.name}\` into default space \`${space}\`, with the same file bytes and offsets, and kept \`${reservation.name}\` as uninitialized overlay space \`${reservation.name}\`. Functions in the moved block: 4; entry points: ${codeEntries}; labels in the overlay: 1.`;
-  // The fixture's four flash functions move; its IRAM entry stays.
   assert.ok(espLimitations.has(outcome), [...espLimitations].join("\n"));
   assert.ok(
     espSnapshot.evidence_bundle.records.some((record) =>
@@ -1178,7 +1117,6 @@ try {
     espCli.analysis_profile.parameters.elf_load_preparation,
     plan,
   );
-  // A reservation smaller than the code is not the verified shape.
   const shrunkPath = join(workspace, "rv32-esp-short-reservation.elf");
   const shrunk = Buffer.from(await readFile(esp.path));
   shrunk.writeUInt32LE(
@@ -1224,9 +1162,6 @@ try {
     join(workspace, "ghidra-home"),
     env,
   );
-  // The pre-analysis script refuses a code block whose file mapping is not the
-  // committed one; REA's admission would never commit this plan. Ghidra then
-  // skips auto-analysis of the program REA discards.
   const javaRefusal = join(workspace, "java-refusal");
   await mkdir(join(javaRefusal, "tmp"), { recursive: true });
   const headless = await execOwned(
@@ -1270,8 +1205,6 @@ try {
   );
   assert.equal(await sha256File(esp.path), esp.sha256);
 
-  // A reservation named like the default space still moves into an overlay
-  // space, named as Ghidra's memory map names overlay blocks.
   const named = await buildRiscvFixture(workspace, 32, {
     variant: "esp-reservation-named-ram",
     execute: execOwned,
@@ -1319,8 +1252,6 @@ try {
   assert.equal(namedOutcome.reservation.name, "ram");
   assert.equal(namedOutcome.reservation.space_after, "ram.1");
 
-  // Sections named like the temporary blocks, the reservation among them, do
-  // not refuse the image, and the move still takes place.
   const edge = await buildRiscvFixture(workspace, 32, {
     variant: "esp-edge-names",
     execute: execOwned,
@@ -1355,8 +1286,6 @@ try {
     [...edgeLimitations].join("\n"),
   );
 
-  // With the reservation first, Ghidra already loads the code in the default
-  // space, and the preparation changes nothing.
   const first = await buildRiscvFixture(workspace, 32, {
     variant: "esp-reservation-first",
     execute: execOwned,
@@ -1392,8 +1321,6 @@ try {
     ![...firstLimitations].some((value) => /REA (?:moves|moved)/u.test(value)),
   );
 
-  // A double-float lane reads no ISA declaration, but REA still refuses an
-  // image whose section table it cannot read.
   const [double32] = fixtures;
   const double32Bytes = await readFile(double32.path);
   const truncatedPath = join(workspace, "rv32-truncated-section-table.elf");

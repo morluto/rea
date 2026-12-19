@@ -416,20 +416,34 @@ const changesReadsAcross = (
       });
     else stretch.calls.push(call);
   }
-  for (const stretch of stretches.values())
-    if (changesInStretch(stretch, records, { position, response, chronology }))
+  const readsByInterval = new Map<string, StateRecordFacts[]>();
+  for (const stretch of stretches.values()) {
+    const interval = JSON.stringify([stretch.from, stretch.to]);
+    let reads = readsByInterval.get(interval);
+    if (reads === undefined) {
+      reads = [];
+      for (let index = stretch.from + 1; index < stretch.to; index += 1) {
+        const record = records[index]!;
+        if (
+          record.method === "GET" &&
+          (succeeded(record) || isAbsence(record.status))
+        )
+          reads.push(record);
+      }
+      readsByInterval.set(interval, reads);
+    }
+    if (changesInStretch(stretch, reads, { position, response, chronology }))
       return true;
+  }
   return false;
 };
 
 const changesInStretch = (
   stretch: {
-    readonly from: number;
-    readonly to: number;
     readonly path: string;
     readonly calls: readonly StateRecordFacts[];
   },
-  records: readonly StateRecordFacts[],
+  candidates: readonly StateRecordFacts[],
   {
     position,
     response,
@@ -439,14 +453,8 @@ const changesInStretch = (
   const shown = (record: StateRecordFacts): string | symbol =>
     succeeded(record) ? (response(record.ordinal) ?? UNKNOWN) : ABSENT;
   const lines = new Map<string, StateRecordFacts[]>();
-  for (let index = stretch.from + 1; index < stretch.to; index += 1) {
-    const record = records[index]!;
-    if (
-      record.method !== "GET" ||
-      !(succeeded(record) || isAbsence(record.status)) ||
-      !prefixRelated(stretch.path, record.path)
-    )
-      continue;
+  for (const record of candidates) {
+    if (!prefixRelated(stretch.path, record.path)) continue;
     const line = `${record.path}${record.query ?? ""}`;
     appendToMapList(lines, line, record);
   }

@@ -64,11 +64,9 @@ import {
 } from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** `kuna --version` exits before loading specs or an input; it needs no budget beyond this. */
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const VERSION_PROBE_MAX_OUTPUT_BYTES = 64 * 1024;
 
-/** Release CI prints exactly `kuna <MAJOR.MINOR>`; source builds print the Cargo version. */
 const VERSION_LINE = /^kuna (\d+\.\d+(?:\.\d+)?)\r?\n?$/u;
 
 const versionProbeOutput = (snapshot: ProviderProcessSnapshot | null) => ({
@@ -110,31 +108,17 @@ const versionProbeOutputDiagnostics = (
   output_truncated: output.truncated,
 });
 
-/** One observed Kuna executable, identified by its bytes as well as its version. */
 export interface KunaInstallation {
   readonly configuration: KunaConfiguration;
-  /** Canonical path of the probed executable. */
   readonly executable: string;
   readonly version: string;
-  /** Whether this release is the one REA verified. */
   readonly verified: boolean;
   readonly sha256: string;
   readonly bytes: number;
-  /**
-   * Whether the executable is a `#!` script, such as a package-manager shim.
-   * Its process then reports the interpreter as its command, so ownership
-   * checks cannot match the configured path by argv prefix.
-   */
   readonly script: boolean;
-  /**
-   * Content identity of each external specification tree selected by
-   * `configuration.externalSpecs`. Paths come from that snapshot; the digest
-   * covers the tree's bytes so an in-place rebuild is a different identity.
-   */
   readonly externalSpecIdentities: readonly KunaExternalSpecRecord[];
 }
 
-/** Why the selected Kuna installation cannot be used. */
 export interface KunaReadinessFailure {
   readonly code:
     | KunaConfigurationFailure["code"]
@@ -146,16 +130,10 @@ export interface KunaReadinessFailure {
 }
 
 export interface KunaInstallationOptions {
-  /** The host Kuna runs on; it decides launcher and path rules. */
   readonly platform: NodeJS.Platform;
   readonly signal?: AbortSignal;
-  /** Probe deadline; tests shorten it. */
   readonly probeTimeoutMs?: number;
   readonly resourceScope: RetainedResourceScope & {
-    /**
-     * Retain this owner and return that lease. The map key is the owner, so
-     * a file-cleanup failure can find the lease it must release.
-     */
     retainClose?(
       owner: {
         close(): Promise<void>;
@@ -164,22 +142,17 @@ export interface KunaInstallationOptions {
       resource: string,
     ): AnalysisCleanupLease;
   };
-  /** Profile records whose unknown fences this inspection reuses. */
   readonly committedSpecs?: JsonValue;
-  /** Test seam for the owned command launcher; production uses the verified default. */
   readonly processLauncher?: (
     options: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>;
 }
 
-/** Cancellation facts normalized by the installation inspection that observed them. */
 interface KunaInstallationCancellation {
   readonly reason: unknown;
   readonly diagnostics?: Readonly<Record<string, JsonValue>>;
 }
 
-// Annotations follow the exact failure's lifetime. Descriptor ownership stays
-// with the supplied resource scope, independently of this weak metadata.
 const installationFailureDiagnostics = new WeakMap<
   Error,
   Readonly<Record<string, JsonValue>>
@@ -192,7 +165,6 @@ export const kunaInstallationFailureDiagnostics = (
     ? installationFailureDiagnostics.get(cause)
     : undefined;
 
-/** Consumers project the owner's facts without reinterpreting generic file outcomes. */
 export const kunaInstallationCancellation = (
   cause: unknown,
 ): KunaInstallationCancellation | undefined => {
@@ -205,7 +177,6 @@ export const kunaInstallationCancellation = (
   };
 };
 
-/** One installation inspection's retained owners and originating errors. */
 export interface KunaResourceScope {
   readonly owner: KunaInstallationOptions["resourceScope"];
   readonly cleanupResources: readonly string[] | undefined;
@@ -218,7 +189,6 @@ export interface KunaResourceScope {
   bindRetainedFailure(error: AnalysisError): void;
 }
 
-/** Adapt retained resource owners into leases and bind errors to exact owners. */
 export const createKunaResourceScope = (
   parent: RetainedResourceScope,
 ): KunaResourceScope => {
@@ -294,11 +264,6 @@ export const createKunaResourceScope = (
   };
 };
 
-/**
- * Environment for every Kuna child. Kuna unpacks its built-in SLEIGH tree into
- * the per-user cache under HOME (macOS) or XDG_CACHE_HOME (Linux), so both
- * point inside REA's own cache root instead of the user's.
- */
 export const kunaChildEnvironment = (
   configuration: KunaConfiguration,
 ): NodeJS.ProcessEnv => {
@@ -343,7 +308,6 @@ type MutableInstallationFileObservation = {
   ]: InstallationFileObservation[Key];
 };
 
-/** Keep completed file facts attached when cancellation or close failure interrupts inspection. */
 const recordPartialInstallationFileOperation = (
   cause: unknown,
   facts: {
@@ -426,12 +390,6 @@ const recordPartialInstallationFileOperation = (
   return true;
 };
 
-/**
- * The spec walk uses the function timeout, the same configured budget a
- * single-function spawn spends (`REA_KUNA_TIMEOUT_MS`). When that timeout
- * cannot be read, the version probe's deadline is the budget this
- * installation already has. Neither clock is a new number.
- */
 const installationSpecDeadline = (
   configuration: KunaConfiguration,
   probeDeadlineMs: number,
@@ -448,12 +406,10 @@ const installationSpecDeadline = (
       };
 };
 
-/** Resolve, version-probe and fingerprint the configured executable. */
 export const inspectKunaInstallation = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   options: KunaInstallationOptions,
 ): Promise<Result<KunaInstallation, KunaReadinessFailure>> => {
-  // An already-cancelled caller keeps its cancellation, not a lookup result.
   assertRegularFileActive(options.signal);
   const admission = admitKunaCommand(environment, options.platform);
   if (!admission.ok) {
@@ -467,7 +423,6 @@ export const inspectKunaInstallation = async (
   const configuration = admission;
   const { command } = configuration.value;
 
-  // Admission established an executable regular file; resolve its identity.
   let executable: string;
   try {
     executable = await realpath(command);
@@ -523,7 +478,6 @@ export const inspectKunaInstallation = async (
           command,
           arguments: ["--version"],
           runId: `rea-kuna-version-${randomUUID()}`,
-          // The configured command may be an interpreter-driven shim.
           expectedCommand: null,
           hostEnvironment: kunaChildEnvironment(configuration.value),
         },

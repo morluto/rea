@@ -156,7 +156,6 @@ cliTest.skipIf(process.platform === "win32").for(
       child.once("close", () => resolve());
     });
     await expect.poll(() => stderr.includes("REA_TEST_STDIN_READ")).toBe(true);
-    // Keep the pipe open: EOF must not be what releases the pending read.
     child.kill(signal);
     expect(await waitForExit(child, 5_000), stderr).toBe(true);
     await closed;

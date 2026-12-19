@@ -995,7 +995,6 @@ it("captures only the scripts parsed before script capture starts", async () => 
     }),
     scripts,
     frameScopeForScript: (script) => {
-      // A script parsed while capture awaits must not join this capture.
       if (scripts.length === 1) scripts.push(draft(first, "2"));
       return { state: "unknown", frameId: script.frameId };
     },

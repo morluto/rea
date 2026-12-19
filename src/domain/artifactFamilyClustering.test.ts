@@ -542,7 +542,6 @@ describe("clusterArtifactFamilies coverage and paging", () => {
       member("beta", { rootSha: sha("a"), coverageScope: "container-entries" }),
     ]);
 
-    // A 1-1 tie has no majority, so code-point order must not pick a winner.
     expect(result.coverage.member_scope).toBeNull();
     expect(result.status).toBe("unknown");
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);

@@ -71,7 +71,6 @@ workspaceCliTest.for([
           },
         },
       );
-      // Deferred materialization must not replace the outer diagnostic owner.
       await transport.send({ jsonrpc: "2.0", id: 2.5, method: "ping" });
       await client.ping();
     } finally {

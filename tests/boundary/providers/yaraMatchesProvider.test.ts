@@ -61,7 +61,6 @@ const stubPid = async (args: string): Promise<number> => {
   }
 };
 
-/** A rule file under a directory whose name holds a colon, as `a:b`. */
 const colonRule = async (root: string, name: string): Promise<string> => {
   const directory = join(root, `rea-yara-ns:rea-yara-split-${randomUUID()}`);
   await mkdir(directory);
@@ -104,7 +103,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(snapshotRuleArg).not.toBe(`rea:${rule}`);
     expect(snapshotTarget).not.toBe(sample);
     expect(recorded.cwd).toBe(parse(snapshotTarget).root);
-    // The owned snapshot directory is removed before inspect returns.
     await expect(stat(dirname(snapshotTarget))).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -471,12 +469,33 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(report.rule_files.map((file) => file.path)).toEqual([rule]);
   });
 
+  it("restores a rule path containing dollar patterns literally in diagnostics", async () => {
+    const { root, command, sample, args } = await fixture("match");
+    const directory = join(root, "literal$&rules");
+    await mkdir(directory);
+    const rule = join(directory, "packers.yar");
+    await writeFile(rule, RULE);
+    const service = stubService(command, {
+      ...process.env,
+      YARA_STUB_MODE: "match",
+      YARA_STUB_ARGS: args,
+    });
+    const result = await service.inspect({ path: sample, rule_paths: [rule] });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    expect(report.warnings).toEqual([
+      expect.stringContaining(
+        `in ${rule}(2): string "$a" may slow down scanning`,
+      ),
+    ]);
+    expect(report.warnings[0]).not.toContain("rule-0.yar");
+  });
+
   it("never compiles another file when a colon rule path is replaced after hashing", async () => {
     const { root, command, sample, args } = await fixture("resolve");
     const rule = await colonRule(root, "HashedRule");
     const planted: string[] = [];
-    // Between hashing and launch the selected file disappears and a file
-    // appears where yara's NAMESPACE:FILE split of a bare path would point.
     const launcher: YaraLauncher = async (spawn) => {
       await rm(rule);
       const split = rule.slice(rule.indexOf(":") + 1);
@@ -500,9 +519,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         path: sample,
         rule_paths: [rule],
       });
-      // Because yara compiles the owned snapshot bound to the hashed digest,
-      // deleting the original rule path and planting a decoy after hashing
-      // still compiles HashedRule and never DecoyRule.
       expect(result.ok, JSON.stringify(result)).toBe(true);
       if (!result.ok) return;
       const report = yaraMatchesSchema.parse(result.value.normalized_result);
@@ -533,8 +549,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     );
     let swapped = false;
     const launcher: YaraLauncher = async (spawn) => {
-      // Simulate a POSIX parent-directory rename TOCTOU between hashing and
-      // yara opening the paths; restore the directory in finally below.
       await rename(liveDir, backupDir);
       await rename(decoyDir, liveDir);
       swapped = true;
@@ -584,8 +598,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       join(rulesDir, "common.yar"),
       "rule CommonRule { condition: true }\n",
     );
-    // Only lines 3 and 8 hold directives yara's lexer acts on; the others
-    // spell `include` inside a comment, string, regex or longer token.
     const mainRule = join(rulesDir, "main.yar");
     await writeFile(
       mainRule,
@@ -656,7 +668,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         ],
       },
     });
-    // yara never started.
     await expect(readFile(args)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -735,7 +746,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     if (first.ok) return;
     expect(first.error.cleanupIncomplete).toBe(true);
     expect(firstRootPath).toBeDefined();
-    // Completed matches survive failed snapshot cleanup as full Evidence.
     const partialEvidence = first.error.partialObservation as {
       normalized_result?: unknown;
       operation?: string;
@@ -748,7 +758,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       "Packed",
       "Plain",
     ]);
-    // Second scan retries removing the retained snapshot root before proceeding.
     const second = await service.inspect({ path: sample, rule_paths: [rule] });
     expect(second.ok, JSON.stringify(second)).toBe(true);
     expect(firstCloseAttempts).toBe(2);
@@ -1151,11 +1160,9 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(first.ok).toBe(false);
     if (first.ok) return;
     expect(first.error.cleanupIncomplete).toBe(true);
-    // The snapshot root must NOT be removed while a child handle failed to close.
     expect(events).toEqual(["handle-close-fail"]);
     expect(firstRootPath).toBeDefined();
     await expect(stat(firstRootPath!)).resolves.toBeDefined();
-    // Retry on close() must close the handle first, then remove the root.
     await expect(service.close()).resolves.toBeUndefined();
     expect(events).toEqual([
       "handle-close-fail",
@@ -1418,7 +1425,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         "Neither the yara command nor the YARA-X yr command was found on PATH.",
     },
     {
-      // An empty PATH names only the child's working directory, the root.
       name: "a bare name with an explicitly empty PATH",
       environment: () => ({ PATH: "", REA_YARA_COMMAND: "true" }),
       reason: "The yara command true was not found on PATH.",
@@ -1450,8 +1456,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
 
   it("searches Node's default /usr/bin:/bin for a bare name when PATH is unset", async () => {
     const { sample, rule } = await fixture("match");
-    // `true` ignores yara's arguments and prints no matches; it exists in
-    // /usr/bin on every supported POSIX host.
     const service = createYaraMatchesService({ REA_YARA_COMMAND: "true" });
     const result = await service.inspect({ path: sample, rule_paths: [rule] });
     expect(result.ok, JSON.stringify(result)).toBe(true);
@@ -1729,7 +1733,6 @@ describe("inspect_yara_matches with a yara stand-in", () => {
   });
 });
 
-/** A `yr` stand-in replaying `recording`, with the recorded rule sources. */
 const yaraXFixture = async (
   recording: YaraXRecording,
   rules: readonly (keyof typeof YARA_X_RECORDED_RULES)[],
@@ -1803,7 +1806,6 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
       string_matches: 6,
       listed_string_matches: 6,
     });
-    // yr names the snapshot it compiled; the warning names the caller's file.
     expect(report.warnings).toEqual([
       expect.stringContaining(`--> ${rulePaths[0]!}:26:42`),
     ]);
@@ -1897,7 +1899,6 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
   });
 
   it("refuses an include only YARA-X acts on before yr starts", async () => {
-    // yara 4.x needs a space between include and the path; YARA-X does not.
     const source = 'rule A { condition: true }\ninclude"other.yar"\n';
     const yaraX = await yaraXFixture(YARA_X_RECORDINGS.matches, []);
     const rule = join(yaraX.root, "glued.yar");
@@ -1932,7 +1933,6 @@ describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
 });
 
 describe("selecting the YARA implementation", () => {
-  /** A directory holding a copy of `true` under each name; `true` prints no matches. */
   const commandDirectory = async (names: readonly string[]) => {
     const root = await createTestTempDirectory("rea-yara-select-");
     const bin = join(root, "bin");

@@ -96,7 +96,6 @@ cliTest(
           section: null,
           resolution: "unresolved",
         });
-        // A bad extension must not erase an independent, ordinary symbol's facts.
         expect(report.entries[1], shape).toMatchObject({
           value_file_offset: 0x110,
           section: { name: ".text.local_ctor" },

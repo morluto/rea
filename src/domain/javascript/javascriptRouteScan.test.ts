@@ -188,8 +188,6 @@ it("keeps a navigation data path out of the route candidates", () => {
 });
 
 it("keeps unrelated routes that share the unisolated data object", () => {
-  // Rejecting the runtime identity must not claim the whole source object:
-  // the sibling route property is independent data and stays reported.
   const facts = analyze(
     "var SHARED={query:{path:'/data',Component:View},route:{path:'/independent',Component:View}};const HOLD=SHARED;router.push({pathname:'/reports',query:HOLD.query});",
   );

@@ -312,6 +312,7 @@ export function* decodeAppleDispatchMetadataSteps(
       categoriesExamined,
       objcListScanTruncated,
       objcClassListScanTruncated,
+      classList,
     } = decodeObjcDispatchFacets({
       sections,
       segments,
@@ -401,6 +402,7 @@ export function* decodeAppleDispatchMetadataSteps(
       categoriesExamined,
       objcListScanTruncated,
       objcClassListScanTruncated,
+      classList,
       truncated: budget.truncated,
       declarations,
       vtables: vtables.facts(),

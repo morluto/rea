@@ -252,7 +252,7 @@ export const waitForFrame = (
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<RizinFrame> => {
-  if (signal?.aborted)
+  if (isAborted(signal))
     return Promise.reject(cancelledBy("rizin_debug_command", signal));
   const queued = session.frames.shift();
   if (queued !== undefined) {
@@ -294,7 +294,7 @@ export const waitForFrame = (
       reject(cause);
       return;
     }
-    if (signal?.aborted) onAbort();
+    if (isAborted(signal)) onAbort();
   });
 };
 

@@ -93,6 +93,7 @@ const nativeFunctionEvidence = (
   format: "elf" | "mach-o" | "pe" | "file",
   name = "open_native",
   sha256 = "8".repeat(64),
+  displayName?: string,
 ) => {
   const native = exampleInput().native_observations[0];
   if (native === undefined) throw new Error("missing native provider");
@@ -124,12 +125,21 @@ const nativeFunctionEvidence = (
     native_value_flow: null,
     limitations: [],
   });
-  return createEvidence({ path: modulePath, sha256, format }, native.provider, {
-    operation: "analyze_function",
-    parameters: {},
-    result: dossier,
-    rawResult: null,
-  });
+  return createEvidence(
+    {
+      path: modulePath,
+      sha256,
+      format,
+      ...(displayName === undefined ? {} : { name: displayName }),
+    },
+    native.provider,
+    {
+      operation: "analyze_function",
+      parameters: {},
+      result: dossier,
+      rawResult: null,
+    },
+  );
 };
 
 const inputWithImportScope = (scope: string | null) => {
@@ -782,12 +792,34 @@ it("keeps POSIX backslashes literal in absolute module paths", () => {
 });
 
 it.each([
-  { scope: "/examples/nativehelper.so", path: "/", format: "elf" as const },
-  { scope: "nativehelper.dll", path: "C:\\", format: "pe" as const },
+  {
+    scope: "/examples/nativehelper.so",
+    path: "/",
+    format: "elf" as const,
+    displayName: "artifact",
+  },
+  {
+    scope: "nativehelper.dll",
+    path: "C:\\",
+    format: "pe" as const,
+    displayName: "artifact",
+  },
+  {
+    scope: "nativehelper.dll",
+    path: "C:\\",
+    format: "pe" as const,
+    displayName: "nativehelper.dll",
+  },
 ])(
-  "retains unknown identity for an empty module filename ($format)",
-  ({ scope, path, format }) => {
-    const unknown = nativeFunctionEvidence(path, format);
+  "retains unknown identity for an empty module filename ($format, display $displayName)",
+  ({ scope, path, format, displayName }) => {
+    const unknown = nativeFunctionEvidence(
+      path,
+      format,
+      undefined,
+      undefined,
+      displayName,
+    );
     const mismatch = nativeFunctionEvidence(
       "/examples/unrelated",
       format,

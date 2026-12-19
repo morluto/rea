@@ -1378,10 +1378,10 @@ export const semanticReferenceRoot = (
     t.isOptionalMemberExpression(current)
   ) {
     const key = semanticStaticPropertyKey(current.property, current.computed);
-    path.unshift(key ?? null);
+    path.push(key ?? null);
     current = unwrapJavaScriptExpression(current.object).node;
   }
-  return { root: current, path };
+  return { root: current, path: path.reverse() };
 };
 
 const semanticPathsOverlap = (

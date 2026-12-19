@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  jarEntryMetadataSchema,
+  jarManifestMetadataSchema,
+} from "./formatMetadata/jarMetadata.js";
+import {
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
+} from "./formatMetadata/applePefMetadata.js";
+import {
   dotnetAssemblyMetadataSchema,
   dotnetAssemblyResourceMetadataSchema,
 } from "./formatMetadata/dotnetAssemblyMetadata.js";
@@ -100,6 +108,7 @@ import {
   iso9660EntryMetadataSchema,
   iso9660MetadataSchema,
   ntfsMftMetadataSchema,
+  prefetchMetadataSchema,
   systemdJournalMetadataSchema,
 } from "./formatMetadata/androidAndSystemMetadata.js";
 import {
@@ -130,7 +139,10 @@ import {
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
+import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
+
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
+  jvmClassMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -141,6 +153,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  jarManifestMetadataSchema,
+  jarEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -179,6 +193,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   uf2MetadataSchema,
   uf2RegionMetadataSchema,
   ntfsMftMetadataSchema,
+  prefetchMetadataSchema,
   systemdJournalMetadataSchema,
   auditdLogMetadataSchema,
   kubernetesAuditLogMetadataSchema,
@@ -194,6 +209,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
   mqlProgramMetadataSchema,
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
@@ -265,6 +282,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "jvm-class":
+    "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
@@ -293,6 +312,13 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "jar-entry": {
+    ...declaredFields("stored_name"),
+    unreadable: (metadata) =>
+      metadata.stored_name === null ? ["stored_name"] : [],
+  },
+  "jar-manifest":
+    "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "dotnet-resources":
     "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
   "dotnet-resources-entry": declaredFields(
@@ -417,6 +443,8 @@ const declarationsByKind: {
     "Its familyID and addresses are in its path, family_name is REA's label for the familyID, and its block counts and positions are layout; content comparison covers its bytes.",
   "ntfs-mft":
     "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
+  "windows-prefetch":
+    "Its fields come from the Prefetch header's own bytes, which content comparison covers.",
   "systemd-journal":
     "Its fields come from the file's own header and object headers, which content comparison covers.",
   "auditd-log":
@@ -561,6 +589,10 @@ const declarationsByKind: {
     ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
+  "apple-pef":
+    "Its header, section table and loader table facts come from the container's own bytes, which content comparison covers.",
+  "apple-pef-entry":
+    "Role, section index and section kind restate the entry path and root section table; stored bytes are compared by content.",
 };
 
 export const COMPARED_FORMAT_METADATA_KINDS = Object.entries(

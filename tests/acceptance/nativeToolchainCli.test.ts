@@ -67,7 +67,6 @@ fileInspectionTest(
     expect(evidence.normalized_result.coverage.status).toBe("complete");
     expect(evidence.parameters).toEqual({ path });
     expect(evidence.subject?.identity).toMatchObject({ format: "elf" });
-    // The ELF header and three section headers precede the .rodata payload.
     const rodata = 64 + 3 * 64;
     expect(evidence.locations).toEqual([
       { kind: "artifact-path", path },
@@ -101,7 +100,6 @@ fileInspectionTest(
 fileInspectionTest(
   "reports partial coverage when max_scan_bytes stops before a marker across CLI and MCP",
   async ({ client }) => {
-    // SHF_ALLOC | SHF_EXECINSTR: an instruction section is searched last.
     const image = elfImage({
       sections: [
         { name: ".text", flags: 6n, body: strings("GHCRTS", "hs_init") },

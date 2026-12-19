@@ -1,29 +1,21 @@
 import { gzipSync } from "node:zlib";
 
-/** One tar member for {@link tarFixture}, written from the POSIX ustar layout. */
 export interface TarFixtureMember {
   readonly name: string;
   readonly data?: Buffer | string;
-  /** Typeflag character; `0` regular file by default. */
   readonly type?: string;
   readonly mode?: number;
   readonly linkname?: string;
-  /** `ustar` (POSIX, default) or `gnu` magic. */
   readonly dialect?: "ustar" | "gnu";
-  /** Split a long name into the ustar prefix field. */
   readonly prefix?: string;
-  /** Pax records written as a preceding `x` header. */
   readonly pax?: Readonly<Record<string, string>>;
-  /** Declared size, when it should differ from the data length. */
   readonly size?: number;
-  /** Use zero owner IDs and timestamp, and omit owner names. */
   readonly zeroMetadata?: true;
 }
 
 const octal = (value: number, width: number): string =>
   `${value.toString(8).padStart(width - 1, "0")}\u0000`;
 
-/** Write the unsigned tar checksum into a fixture header in place. */
 export const writeTarChecksum = (block: Buffer): Buffer => {
   block.fill(0x20, 148, 156);
   let sum = 0;
@@ -32,7 +24,6 @@ export const writeTarChecksum = (block: Buffer): Buffer => {
   return block;
 };
 
-/** One 512-byte ustar header with a correct checksum. */
 export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
   const block = Buffer.alloc(512);
   const ownerId = member.zeroMetadata ? 0 : 1000;
@@ -76,7 +67,6 @@ export const paxRecords = (records: Readonly<Record<string, string>>): Buffer =>
     }),
   );
 
-/** The member blocks, without the end-of-archive marker. */
 export const tarMembers = (members: readonly TarFixtureMember[]): Buffer =>
   Buffer.concat(
     members.flatMap((member) => {
@@ -94,7 +84,6 @@ export const tarMembers = (members: readonly TarFixtureMember[]): Buffer =>
     }),
   );
 
-/** A complete tar archive: members, two zero blocks and 10 KiB record padding. */
 export const tarFixture = (members: readonly TarFixtureMember[]): Buffer =>
   padded(Buffer.concat([tarMembers(members), Buffer.alloc(1024)]), 10240);
 
@@ -112,7 +101,6 @@ export const withGzipExtraField = (gzip: Buffer, size: number): Buffer => {
   return Buffer.concat([header, extra, gzip.subarray(10)]);
 };
 
-/** Add a gzip comment to a gzipSync fixture, after any extra field. */
 export const withGzipComment = (gzip: Buffer, comment: string): Buffer => {
   const prefixEnd = gzip[3] === 4 ? 12 + gzip.readUInt16LE(10) : 10;
   const header = Buffer.from(gzip.subarray(0, prefixEnd));
@@ -124,7 +112,6 @@ export const withGzipComment = (gzip: Buffer, comment: string): Buffer => {
   ]);
 };
 
-/** A small release-like tree: a `./` root, a directory, an executable and a symlink. */
 export const RELEASE_TAR_MEMBERS: readonly TarFixtureMember[] = [
   { name: "./", type: "5", mode: 0o755 },
   { name: "./app/", type: "5", mode: 0o755 },

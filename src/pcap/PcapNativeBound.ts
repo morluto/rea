@@ -9,6 +9,7 @@ import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.
 import type { ArtifactAnalysisResources } from "../process/ArtifactAnalysisResources.js";
 import {
   prepareLinuxLimiter,
+  PRLIMIT_COMMAND_ENV,
   type LimiterProbe,
 } from "../process/LinuxLimiterAdmission.js";
 import type { runPcapCommand } from "./PcapCommand.js";
@@ -88,6 +89,8 @@ export const preparePcapNativeBound = async (
   if (hostRefusal !== undefined) throw hostRefusal;
   const limiter = await prepareLinuxLimiter({
     environment,
+    configurationKey: PRLIMIT_COMMAND_ENV,
+    subject: "processing capture bytes",
     resources,
     probe,
     signal,

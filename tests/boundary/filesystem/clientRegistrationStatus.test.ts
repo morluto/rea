@@ -116,7 +116,9 @@ describe("client registration status", () => {
           client: "claude_code",
           state: "missing",
           command: [],
-          remediation: expect.stringMatching(/\S/u),
+          remediation: expect.stringContaining(
+            "rea setup to add the REA registration",
+          ),
         }),
       ]),
     );
@@ -238,7 +240,6 @@ describe("client registration environment validation", () => {
     );
 
     const byClient = new Map(statuses.map((status) => [status.client, status]));
-    // The failing resolver must not invalidate non-Kimi/Codex registrations.
     expect(byClient.has("cursor")).toBe(true);
     expect(byClient.get("cursor")?.state).not.toBe("invalid");
     expect(byClient.has("lm_studio")).toBe(true);
@@ -274,6 +275,9 @@ describe("client registration launcher identity", () => {
         command_identity: "owned",
         package_reference: "rea-agents",
         state: "stale",
+        remediation: expect.stringContaining(
+          "rea setup to refresh this registration",
+        ),
       }),
       expect.objectContaining({
         client: "codex",

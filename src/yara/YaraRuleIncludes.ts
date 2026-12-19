@@ -55,23 +55,14 @@
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { YaraImplementation } from "../domain/yara/yaraMatches.js";
 
-/** One directive, located in the rule file's bytes. */
 export interface YaraIncludeDirective {
-  /** 1-based line, counting LF as yara does. */
   readonly line: number;
-  /** 1-based byte column of the `i` in `include`. */
   readonly column: number;
-  /**
-   * The quoted path as UTF-8 text, or `null` when it is not valid UTF-8, is
-   * longer than {@link MAX_RETAINED_PATH_BYTES}, or the file ends inside it.
-   */
   readonly path: string | null;
 }
 
 export interface YaraIncludeScan {
-  /** The first {@link MAX_RETAINED_DIRECTIVES} directives, in file order. */
   readonly directives: readonly YaraIncludeDirective[];
-  /** Every directive found, including those not retained. */
   readonly total: number;
 }
 
@@ -80,9 +71,7 @@ export interface YaraIncludeScanner {
   finish(): YaraIncludeScan;
 }
 
-/** Directives retained per file; the rest are counted. */
 export const MAX_RETAINED_DIRECTIVES = 32;
-/** Path bytes retained per directive; a longer path is reported as `null`. */
 export const MAX_RETAINED_PATH_BYTES = 1024;
 
 type LexState =
@@ -109,7 +98,6 @@ type LexState =
   | "include_space"
   | "include_path"
   | "include_path_escape"
-  // YARA-X only.
   | "include_trivia"
   | "include_trivia_slash"
   | "include_line_comment"
@@ -142,16 +130,13 @@ const isHexDigit = (byte: number): boolean =>
   isDigit(byte) ||
   (byte >= 0x41 && byte <= 0x46) ||
   (byte >= 0x61 && byte <= 0x66);
-/** `({letter}|{digit}|_)` in lexer.l. */
 const isIdentifierChar = (byte: number): boolean =>
   isLetter(byte) || isDigit(byte) || byte === 0x5f;
-/** String identifier prefixes: `$`, `#`, `@`, `!`. */
 const isStringIdentifierPrefix = (byte: number): boolean =>
   byte === 0x24 || byte === 0x23 || byte === 0x40 || byte === 0x21;
 
-const INCLUDE = [0x69, 0x6e, 0x63, 0x6c, 0x75, 0x64, 0x65]; // "include"
+const INCLUDE = [0x69, 0x6e, 0x63, 0x6c, 0x75, 0x64, 0x65];
 
-/** yara passes the path bytes through unchanged, so a BOM is path data. */
 const decodePath = (bytes: readonly number[]): string | null =>
   decodeUtf8PreservingBomOrNull(Uint8Array.from(bytes));
 
@@ -162,13 +147,10 @@ export const createYaraIncludeScanner = (
   let state: LexState = "initial";
   let line = 1;
   let column = 0;
-  // The identifier being read and where it started; only its first eight
-  // bytes are kept, which is enough to tell `include` from a longer word.
   let word: number[] = [];
   let wordLength = 0;
   let wordLine = 0;
   let wordColumn = 0;
-  // The directive being read.
   let pending: { line: number; column: number } | undefined;
   let pathBytes: number[] = [];
   let pathOverflow = false;
@@ -188,7 +170,6 @@ export const createYaraIncludeScanner = (
     wordLength === INCLUDE.length &&
     word.every((byte, index) => byte === INCLUDE[index]);
 
-  /** The byte at a token start in the initial state. */
   const initial = (byte: number): void => {
     if (isLetter(byte) || byte === 0x5f) {
       state = "identifier";
@@ -217,24 +198,19 @@ export const createYaraIncludeScanner = (
     state = "initial";
   };
 
-  /** A YARA-X `include` token ended; the byte after it is `byte`. */
   const includeKeyword = (byte: number): void => {
     pending = { line: wordLine, column: wordColumn };
     state = "include_trivia";
     step(byte);
   };
 
-  /** Is `byte` separator text YARA-X skips between `include` and its path? */
   const isYaraXTrivia = (byte: number): boolean =>
     byte === SPACE ||
     byte === TAB ||
     byte === LF ||
     byte === CR ||
-    // Non-ASCII spaces such as U+00A0; any other non-ASCII byte here is not
-    // a token YARA-X accepts, so the file cannot compile.
     byte >= 0x80;
 
-  /** Starting an identifier on a letter that ended a number. */
   const identifierFrom = (byte: number): void => {
     state = "identifier";
     word = [byte];
@@ -271,7 +247,6 @@ export const createYaraIncludeScanner = (
         return;
       case "zero_radix":
         if (byte === 0x78 || byte === 0x6f) {
-          // `0x` or `0o` needs a digit of its radix next; decided there.
           state = byte === 0x78 ? "hex_digits" : "oct_digits";
           wordLength = 0;
           word = [byte];
@@ -289,11 +264,8 @@ export const createYaraIncludeScanner = (
           wordLength += 1;
           return;
         }
-        // YARA-X numbers may separate digits with `_` after the first one.
         if (yaraX && byte === 0x5f && wordLength > 0) return;
         if (wordLength === 0) {
-          // No digit after `0x`/`0o`: the number was `0`, and the letter
-          // starts an identifier that the current byte continues.
           identifierFrom(word[0]!);
           wordLine = line;
           wordColumn = column - 1;
@@ -306,8 +278,6 @@ export const createYaraIncludeScanner = (
       case "digits":
         if (isDigit(byte) || (yaraX && byte === 0x5f)) return;
         if (byte === 0x4d || byte === 0x4b) {
-          // `MB` or `KB` completes the number; otherwise the letter begins
-          // an identifier.
           state = "unit";
           word = [byte];
           wordLine = line;
@@ -335,7 +305,6 @@ export const createYaraIncludeScanner = (
           state = "fraction";
           return;
         }
-        // `5.` is `5` then `.`; the byte after the dot starts a token.
         initial(byte);
         return;
       case "fraction":
@@ -397,7 +366,6 @@ export const createYaraIncludeScanner = (
           pathOverflow = false;
           return;
         }
-        // `include` was only an identifier.
         pending = undefined;
         initial(byte);
         return;
@@ -408,7 +376,6 @@ export const createYaraIncludeScanner = (
           return;
         }
         if (yaraX && byte === LF) {
-          // An unterminated YARA-X string literal does not compile.
           record(null);
           state = "initial";
           return;
@@ -432,7 +399,6 @@ export const createYaraIncludeScanner = (
           pathOverflow = false;
           return;
         }
-        // The keyword alone is still reported; see the YARA-X notes above.
         record(null);
         initial(byte);
         return;
@@ -468,7 +434,6 @@ export const createYaraIncludeScanner = (
           state = "multiline_string";
           return;
         }
-        // `""` was an empty string.
         initial(byte);
         return;
       case "multiline_string":
@@ -485,7 +450,6 @@ export const createYaraIncludeScanner = (
             state === "multiline_close_1" ? "multiline_close_2" : "initial";
           return;
         }
-        // A lone `"` inside `"""` does not compile; scan on as code.
         initial(byte);
         return;
       case "regex_modifier_1":
@@ -516,7 +480,6 @@ export const createYaraIncludeScanner = (
       }
     },
     finish(): YaraIncludeScan {
-      // A directive whose path never closed was still started by yara's lexer.
       if (
         state === "include_path" ||
         state === "include_path_escape" ||
@@ -524,7 +487,6 @@ export const createYaraIncludeScanner = (
       )
         record(null);
       else if (state === "identifier" && yaraX && isIncludeWord()) {
-        // A YARA-X file may end on the keyword itself.
         pending = { line: wordLine, column: wordColumn };
         record(null);
       }

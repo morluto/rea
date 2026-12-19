@@ -2,7 +2,7 @@ import {
   isHighSurrogate,
   isLowSurrogate,
 } from "../../kernel/hasUnpairedSurrogate.js";
-import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
+import { jsonStringCharacterByteLength } from "../jsonStringByteLength.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
@@ -274,23 +274,47 @@ const splitsPair = (doc: SerializedEvidenceJson, boundary: number): boolean =>
   isHighSurrogate(codeUnitAt(doc, boundary - 1)) &&
   isLowSurrogate(codeUnitAt(doc, boundary));
 
-const escapedUnitBytes = (
-  unit: number,
+const budgetedPageEnd = (
   doc: SerializedEvidenceJson,
-  index: number,
+  offset: number,
+  pageBytes: number,
 ): number => {
-  if (unit === 0x22 || unit === 0x5c) return 2;
-  if (unit < 0x20) return jsonControlEscapeLength(unit);
-  if (unit < 0x80) return 1;
-  if (unit < 0x800) return 2;
-  if (isHighSurrogate(unit))
-    return index + 1 < doc.totalLength &&
-      isLowSurrogate(codeUnitAt(doc, index + 1))
-      ? 2
-      : 6;
-  if (isLowSurrogate(unit))
-    return index > 0 && isHighSurrogate(codeUnitAt(doc, index - 1)) ? 2 : 6;
-  return 3;
+  const last = Math.min(
+    doc.totalLength,
+    offset + MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS,
+  );
+  if (offset === last) return offset;
+  let end = offset;
+  let remaining = pageBytes;
+  let chunkIndex = locateChunk(doc, offset);
+  let inChunk = offset - doc.starts[chunkIndex]!;
+  while (end < last) {
+    const chunk = doc.chunks[chunkIndex]!;
+    const units = chunk.length - inChunk;
+    if (units <= remaining && units <= last - end) {
+      const text = inChunk === 0 ? chunk : chunk.slice(inChunk);
+      const bytes = Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+      if (bytes <= remaining) {
+        end += units;
+        remaining -= bytes;
+        chunkIndex += 1;
+        inChunk = 0;
+        continue;
+      }
+    }
+    const chunkLimit = Math.min(chunk.length, inChunk + last - end);
+    while (inChunk < chunkLimit) {
+      const bytes = jsonStringCharacterByteLength(chunk, inChunk);
+      const width = bytes === 4 ? 2 : 1;
+      if (end + width > last || (bytes > remaining && end > offset)) return end;
+      remaining -= bytes;
+      end += width;
+      inChunk += width;
+    }
+    chunkIndex += 1;
+    inChunk = 0;
+  }
+  return end;
 };
 
 const pageEnd = (
@@ -299,29 +323,8 @@ const pageEnd = (
   limit: number | undefined,
   pageBytes: number,
 ): number => {
-  let end = offset;
-  if (limit === undefined) {
-    if (offset < doc.totalLength) {
-      let chunkIndex = locateChunk(doc, offset);
-      let inChunk = offset - doc.starts[chunkIndex]!;
-      let bytes = 0;
-      while (
-        end < doc.totalLength &&
-        end - offset < MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS
-      ) {
-        const chunk = doc.chunks[chunkIndex]!;
-        const cost = escapedUnitBytes(chunk.charCodeAt(inChunk), doc, end);
-        if (bytes + cost > pageBytes && end > offset) break;
-        bytes += cost;
-        end += 1;
-        inChunk += 1;
-        if (inChunk === chunk.length) {
-          chunkIndex += 1;
-          inChunk = 0;
-        }
-      }
-    }
-  } else end = Math.min(doc.totalLength, offset + limit);
+  if (limit === undefined) return budgetedPageEnd(doc, offset, pageBytes);
+  const end = Math.min(doc.totalLength, offset + limit);
   if (!splitsPair(doc, end)) return end;
   return end - 1 > offset ? end - 1 : end + 1;
 };

@@ -116,9 +116,6 @@ it.each([1, 2, 3, "release"] as const)(
     );
     if (!initial.ok) throw initial.error;
     expect((await cache.close()).ok).toBe(true);
-    // Seed the previously shipped manifest and content-key format using a real
-    // authored export; omitted launcher identity must never be invented or reused.
-    // "release": the current entry format written by another REA release.
     const marker =
       layout === "release"
         ? { producer: { rea_version: "0.0.0-another-release" } }
@@ -272,7 +269,6 @@ it("publishes a verified export and serves later requests from the cache", async
       },
       functions: [
         { name: "main", address: "0x1000", error: null },
-        // A name may itself contain " @ "; the address is the last field.
         { name: "parse @ table", address: "0x1040", error: null },
         {
           name: "broken",
@@ -280,7 +276,6 @@ it("publishes a verified export and serves later requests from the cache", async
           error: "Exceeded the instruction budget",
         },
       ],
-      // The inventory also names imports Kuna does not decompile.
       inventory: [
         { name: "main", address: "0x1000", size: 16 },
         { name: "parse @ table", address: "0x1040", size: 16 },
@@ -303,7 +298,6 @@ it("publishes a verified export and serves later requests from the cache", async
     "// Function: broken @ 0x1080  (error: Exceeded the instruction budget)\n\n",
   );
 
-  // Kuna listed and decompiled a staged copy from REA's own HOME, in reference mode.
   const [listing] = await callsOf(kuna, "functions");
   const [exported] = await callsOf(kuna, "decompile-project");
   expect(exported?.argv[1]).toEqual(expect.any(String));
@@ -318,7 +312,6 @@ it("publishes a verified export and serves later requests from the cache", async
   expect(exported?.home).toBe(join(cacheRoot, "home"));
   expect(await entries(cacheRoot, "staging")).toEqual([]);
 
-  // The same process and a fresh one both reuse the published entry.
   await cache.build(withKunaProjectDeadline({ installation, ...input }));
   expect(await newCache(installation).lookup(built.value.key)).toMatchObject({
     functions: built.value.functions,
@@ -406,8 +399,6 @@ it.each(["success", "failure"] as const)(
     try {
       await initialClose.reached(firstLookup, "initial descriptor close");
       initialClose.reject(initialCloseFailure);
-      // The failed descriptor is retained before the first lookup binds its
-      // originating error, so this lookup begins the retry in that window.
       concurrentLookup = Promise.resolve().then(() =>
         warmCache.lookup(built.value.key).catch((cause: unknown) => cause),
       );
@@ -424,7 +415,6 @@ it.each(["success", "failure"] as const)(
 
       if (retryOutcome === "success") {
         expect(retryResult).toMatchObject({ key: built.value.key });
-        // Closing the retained owner resolves the already-bound operation error.
         expect(firstFailure.cleanupIncomplete).toBe(false);
       } else {
         expect(retryResult).toBeInstanceOf(ProviderCleanupError);
@@ -436,8 +426,6 @@ it.each(["success", "failure"] as const)(
         expect(retryCauses).toContain(firstFailure);
         expect(retryCauses).toContain(retryCloseFailure);
 
-        // The next confirmed close recovers both errors without admitting an
-        // extra read in between the failed retry and recovery.
         close.mockRestore();
         expect(await warmCache.lookup(built.value.key)).toMatchObject({
           key: built.value.key,
@@ -572,7 +560,6 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
       }
     }
 
-    // Each key retries its exact descriptor without admitting another read.
     expect(owners.size).toBe(2);
     expect(warmCache.hasPendingCleanup).toBe(true);
 
@@ -618,7 +605,6 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
   await cache.close();
 });
 
-// Root ignores the read-only staging directory, so the cleanup failure this case needs never happens.
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "keeps hash cleanup aggregates pending through retained staging removal",
   async () => {
@@ -761,7 +747,6 @@ it("stops the run only when every waiting request is cancelled", async () => {
     error: { _tag: "AnalysisCancelledError" },
   });
   if (firstResult.ok) throw new Error("Expected first waiter cancellation");
-  // The other request still owns the run.
   expect(await processHasStopped(pid)).toBe(false);
 
   const secondReason = { caller: "last waiter" };
@@ -946,7 +931,6 @@ it("evicts least recently used entries above the cap, never a pinned one", async
   const release = cache.pin(pinned);
   const newest = await build("newest", 0);
 
-  // Three ~400 KiB entries exceed 1 MiB: the oldest unpinned entry goes.
   expect((await entries(cacheRoot, "projects")).sort()).toEqual(
     [pinned, newest].sort(),
   );
@@ -994,7 +978,6 @@ it("keeps the first publication when another process exports the same key", asyn
   );
   const input = await target("program");
 
-  // Two cache instances stand in for two REA processes sharing one root.
   const [first, second] = await Promise.all([
     newCache(installation).build(
       withKunaProjectDeadline({ installation, ...input }),
@@ -1034,8 +1017,6 @@ it("reports each build phase to every waiting request", async () => {
     ["decompiling", 3],
     ["sealing", 3],
   ]);
-  // Waiters receive the export's own parsed inventory, and publishing keeps
-  // that one array rather than parsing a second copy.
   expect(statuses.at(-1)?.inventory).toBe(
     result.ok ? result.value.inventory : undefined,
   );
@@ -1067,7 +1048,6 @@ it("sweeps retired entries but preserves staging with unresolved process ownersh
   expect(await entries(cacheRoot, "trash")).toEqual([]);
 });
 
-// Root ignores the read-only retired directory, so the cleanup failure this case needs never happens.
 test
   .skipIf(process.platform === "win32" || process.getuid?.() === 0)
   .each(["sweep", "close"] as const)(
@@ -1118,7 +1098,6 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
     "rea-kuna-retained-",
     { project: "hang" },
   );
-  // Stop the process for real, but report that ownership could not be revalidated.
   const cache = new KunaProjectCache(cacheRoot, {
     maxBytes: 64 * 1024 ** 2,
     launcher: async (options) => {
@@ -1130,8 +1109,6 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
         ...spawned,
         cleanup: async () => {
           await cleanupOwnedProcessGroup(spawned.ownership);
-          // A full disk or lost directory write access can prevent a final
-          // lifecycle marker. Cleanup must remain fail-closed across instances.
           await chmod(workspace, 0o500);
           return {
             cleaned: false,
@@ -1159,7 +1136,6 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
   const closed = await cache.close();
   const staged = await entries(cacheRoot, "staging");
   const retained = join(cacheRoot, "staging", staged[0] ?? "missing");
-  // Restore access before assertions so the fixture can always remove it.
   await chmod(retained, 0o700);
 
   expect(closed).toMatchObject({
@@ -1188,8 +1164,6 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
     "program",
   );
   expect(await other.close()).toEqual({ ok: true, value: null });
-  // The fake process really stopped, so the test can remove its files. File
-  // absence still does not resolve the deliberately unproven process record.
   await rm(retained, { recursive: true });
   expect(await cache.close()).toMatchObject({
     ok: false,
@@ -1206,7 +1180,6 @@ it("rebuilds an entry another cache instance evicted after this one verified it"
     withKunaProjectDeadline({ installation, ...input }),
   );
   if (!built.ok) throw built.error;
-  // Another process retires the entry the way #discard does.
   await mkdir(join(cacheRoot, "trash"), { recursive: true });
   await rename(
     join(cacheRoot, "projects", built.value.key),
@@ -1236,7 +1209,6 @@ it("reports an abandoned build's unproven cleanup even after a retry replaced it
       const spawned = await spawnOwnedProviderProcess(options);
       if (options.arguments[0] !== "decompile-project" || ++exports > 1)
         return spawned;
-      // The first export stops slowly and cannot prove its group gone.
       return {
         ...spawned,
         cleanup: async () => {
@@ -1266,7 +1238,6 @@ it("reports an abandoned build's unproven cleanup even after a retry replaced it
     stopping = cache.settled(keyOf(installation, input));
     await exportCleanup.reached(stopping, "abandoned export cleanup");
 
-    // A retry for the same key starts while the first is still stopping.
     secondBuild = cache.build(
       withKunaProjectDeadline({
         installation,

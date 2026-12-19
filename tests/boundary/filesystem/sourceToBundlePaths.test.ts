@@ -365,7 +365,6 @@ it.each([
         .flatMap(({ signals }) => signals)
         .some(({ kind }) => kind === "current-path-exact"),
     ).toBe(false);
-    // A suffix alone must not claim a second map-relative original identity.
     expect(
       decoy?.candidates
         .flatMap(({ signals }) => signals)

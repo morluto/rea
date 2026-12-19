@@ -17,7 +17,7 @@ import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
-import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { isAborted, OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
 import { serverInstructions } from "./serverInstructions.js";
 
@@ -345,7 +345,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
 
   override close(): Promise<void> {
     this.closing = true;
-    if (!this.startup.signal.aborted)
+    if (!isAborted(this.startup.signal))
       this.startup.abort(OwnerCancellation.ownerClosed);
     this.closeAttempt ??= Promise.resolve()
       .then(() => this.finishClose())

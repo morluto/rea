@@ -160,9 +160,6 @@ describe("createYaraIncludeScanner for YARA-X", () => {
   const paths = (text: string) =>
     scanX(text).directives.map(({ path }) => path);
 
-  // Independent of this scanner: each case's `opened` list is what yr 1.25.0
-  // itself tried to open (see the fixture). A file yr opens that the scanner
-  // misses would be compiled without being hashed into the Evidence.
   it.each(YARA_X_INCLUDE_LEXER_CASES)(
     "reports every include yr opens, and refuses no file that compiles: $name",
     ({ text, opened, compiles }) => {
@@ -186,8 +183,6 @@ describe("createYaraIncludeScanner for YARA-X", () => {
       directives: [{ line: 1, column: 27, path: "x.yar" }],
       total: 1,
     });
-    // Anywhere else the keyword does not compile, so reporting it refuses
-    // nothing YARA-X would run.
     expect(scanX("rule A { meta: include = 1 condition: true }")).toEqual({
       directives: [{ line: 1, column: 16, path: null }],
       total: 1,

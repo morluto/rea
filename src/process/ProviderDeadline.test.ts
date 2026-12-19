@@ -232,8 +232,6 @@ it("keeps a full-budget wait pending until the absolute deadline when clocks are
   const caller = new AbortController();
   const deadline = new ProviderStartupDeadline(40, caller.signal);
   let outcome: string | undefined;
-  // Startup polling can be interrupted between sampling its start and
-  // checking the remaining budget. This must not shorten the deadline.
   now.mockReturnValueOnce(0).mockReturnValue(5);
   const pending = deadline.wait(500).then((result) => {
     outcome = result;
@@ -265,8 +263,6 @@ it("releases the timer and listener on dispose with a pending wait", async () =>
   try {
     const pending = deadline.wait(500);
     deadline.dispose();
-    // The external abort listener is removed: caller cancellation after
-    // dispose must not abort the deadline or classify it as cancelled.
     caller.abort(new Error("caller stopped startup"));
     expect(deadline.signal.aborted).toBe(false);
     expect(deadline.interruption).toBeUndefined();

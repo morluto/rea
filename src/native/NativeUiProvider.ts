@@ -13,6 +13,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -117,7 +118,7 @@ class NativeUiClient implements AnalysisClient {
           ),
         ),
       );
-    if (options?.signal?.aborted === true)
+    if (isAborted(options?.signal))
       return Promise.resolve(err(cancelledBy(operation, options.signal)));
     if (operation === "health") {
       return Promise.resolve(

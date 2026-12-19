@@ -64,7 +64,6 @@ it("retains and retries a source handle that fails close during admission", asyn
   } finally {
     blockClose = false;
     await resources.close();
-    // An ownership regression must not leave the test's actual descriptor open.
     if (source !== undefined && source.fd !== -1) await source.close();
     vi.restoreAllMocks();
     await root.close();

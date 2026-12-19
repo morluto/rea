@@ -1,3 +1,5 @@
+import { getEventListeners, once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
@@ -26,9 +28,13 @@ import {
   XML_ELEMENT_DEPTH_LIMIT,
 } from "../domain/xmlDocument.js";
 import { translateArtifactFailure } from "../resources/index.js";
-import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
+import {
+  ArtifactEntryContentUnavailable,
+  ArtifactReaderFailure,
+} from "../resources/ArtifactReader.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   createBoundedXarInflate,
   inflateXarMemberBytes,
@@ -61,6 +67,7 @@ import {
   buildProductArchive,
   buildSignedProductArchive,
   buildSpecialMemberPayloadPackage,
+  buildStapledTicketTrailer,
   buildTocPastEofPackage,
   truncatedPkgHeader,
   buildCpioOdc,
@@ -73,6 +80,8 @@ import {
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
   CPIO_ODC_HEADER_BYTES,
+  detectPayloadCompression,
+  inventoryCompressedArchive,
   parseCpioOdcPrefix,
 } from "./macosPkg/CpioOdc.js";
 
@@ -221,8 +230,6 @@ it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () 
     { ...linked, name: "original", data: Buffer.from("hello") },
     { ...linked, name: "._alias" },
   ]);
-  // Drop the trailer record: the alias record itself is complete, but its
-  // data sibling was never read.
   const parsed = parseCpioOdcPrefix(
     archive.subarray(0, archive.length - CPIO_ODC_HEADER_BYTES - 11),
   );
@@ -300,6 +307,203 @@ it("preserves a completed group before an ambiguous empty ._ file on a reused in
   expect(contents.get("._a2")).toBeNull();
   expect(contents.get("b1")?.toString()).toBe("B");
 });
+
+const gzipPayload = gzipCpio([
+  { name: "file", mode: 0o100644, data: Buffer.from("x") },
+]);
+
+it.each([
+  ["a gzip header cut after its magic", gzipPayload.subarray(0, 2)],
+  ["a gzip stream cut in its compressed data", gzipPayload.subarray(0, 20)],
+  ["a gzip stream cut in its trailer", gzipPayload.subarray(0, -1)],
+] as const)("reports %s as a truncated gzip payload", (_name, bytes) => {
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a corrupt gzip checksum malformed", () => {
+  const bytes = Buffer.from(gzipPayload);
+  const crcOffset = bytes.length - 8;
+  bytes.writeUInt32LE((bytes.readUInt32LE(crcOffset) ^ 1) >>> 0, crcOffset);
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a gzip decode limit distinct from truncation", () => {
+  expect(inventoryCompressedArchive(gzipPayload, 16)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: {
+        format: "macos-pkg",
+        field: "gzip",
+        limit: { name: "macos_pkg_cpio_archive_bytes", maximum: 16 },
+      },
+    },
+  });
+});
+
+it("reports a Payload cut inside its odc magic as a truncated cpio header", async () => {
+  const { reader, coverage } = await entriesOf(
+    buildXar({
+      files: [{ path: "Payload", bytes: Buffer.from("07070", "latin1") }],
+    }),
+    "short-odc-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "cpio-malformed",
+        path: "Payload",
+        message: "cpio odc header is truncated",
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports a Payload cut inside its gzip header as a gzip-inflate refusal", async () => {
+  const { reader, coverage } = await entriesOf(
+    buildXar({
+      files: [{ path: "Payload", bytes: Buffer.from([0x1f, 0x8b]) }],
+    }),
+    "short-gzip-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "gzip-inflate",
+        path: "Payload",
+        message: expect.stringContaining("truncated"),
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports a Payload cut inside its gzip magic as a truncated gzip stream", async () => {
+  const bytes = Buffer.from([0x1f]);
+  expect(detectPayloadCompression(bytes)).toBe("gzip-cpio-odc");
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        kind: "truncated",
+        format: "macos-pkg",
+        field: "gzip",
+        detail: "gzip payload is truncated before the gzip stream ends",
+      },
+    },
+  });
+  const { reader, coverage } = await entriesOf(
+    buildXar({ files: [{ path: "Payload", bytes }] }),
+    "cut-gzip-magic-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "gzip-inflate",
+        path: "Payload",
+        message: "gzip payload is truncated before the gzip stream ends",
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps a longer Payload that diverges inside the gzip magic unsupported", async () => {
+  const bytes = Buffer.concat([Buffer.from([0x1f, 0x00]), Buffer.alloc(32)]);
+  expect(detectPayloadCompression(bytes)).toBe("unsupported");
+  const { reader } = await entriesOf(
+    buildXar({ files: [{ path: "Payload", bytes }] }),
+    "diverged-gzip-magic-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "unsupported-compression",
+        path: "Payload",
+      }),
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("recognizes only the exact odc magic at the start of a raw payload", () => {
+  const bytes = buildCpioOdc([{ name: "file", mode: 0o100644 }]);
+  expect(detectPayloadCompression(bytes)).toBe("cpio-odc");
+  bytes[0] = 0xb0;
+  expect(detectPayloadCompression(bytes)).toBe("unsupported");
+  const parsed = parseCpioOdcPrefix(bytes);
+  expect(parsed.members).toEqual([]);
+  expect(parsed.failure?.failure).toMatchObject({
+    kind: "malformed",
+    field: "cpio",
+  });
+});
+
+it.each(["0", "07", "07070"] as const)(
+  "reports the cut odc magic %s as a truncated cpio header",
+  (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(detectPayloadCompression(bytes)).toBe("cpio-odc");
+    expect(inventoryCompressedArchive(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "macos-pkg",
+          field: "cpio",
+          detail: "cpio odc header is truncated",
+        },
+      },
+    });
+  },
+);
+
+it("keeps a short non-matching odc prefix unsupported", () => {
+  expect(detectPayloadCompression(Buffer.from("0707x", "latin1"))).toBe(
+    "unsupported",
+  );
+});
+
+it.each([
+  [0, "cpio"],
+  [18, "mode"],
+  [65, "filesize"],
+] as const)(
+  "keeps only the valid prefix before a high-bit byte at odc offset %i (%s)",
+  (offset, field) => {
+    const bytes = buildCpioOdc([
+      { name: "first.txt", mode: 0o100644, data: Buffer.from("first") },
+      { name: "second.txt", mode: 0o100644 },
+    ]);
+    const secondHeader = CPIO_ODC_HEADER_BYTES + "first.txt\0".length + 5;
+    const index = secondHeader + offset;
+    bytes[index] = bytes.readUInt8(index) | 0x80;
+    const parsed = parseCpioOdcPrefix(bytes);
+    expect(parsed.members.map((member) => member.name)).toEqual(["first.txt"]);
+    expect(parsed.failure?.failure).toMatchObject({ kind: "malformed", field });
+  },
+);
 
 it("refuses cpio files with malformed hard-link identity fields", () => {
   const archive = buildCpioOdc([
@@ -1150,6 +1354,7 @@ it("admits zlib XAR members in TOC order within one expansion allowance", async 
     );
     expect(coverage).toEqual(
       unknownCoverage([
+        ABSENT_STAPLE_LIMITATION,
         expect.stringMatching(/second\.bin.*artifact_limits\.expanded_bytes/u),
       ]),
     );
@@ -1172,6 +1377,7 @@ it("charges decoded payload bytes against the shared expansion budget", async ()
     expect(paths).toContain("B.pkg/Payload");
     expect(coverage).toEqual(
       unknownCoverage([
+        ABSENT_STAPLE_LIMITATION,
         expect.stringMatching(
           /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
         ),
@@ -1507,7 +1713,10 @@ it("reports a directory record's heap extent as unexposed instead of complete", 
       (await buffer(await reader.open(byPath.get("a.txt")!))).toString(),
     ).toBe("aaaa");
     expect(coverage).toEqual([
-      { status: "unknown", limitations: [limitation] },
+      {
+        status: "unknown",
+        limitations: [ABSENT_STAPLE_LIMITATION, limitation],
+      },
     ]);
   } finally {
     await reader.close();
@@ -1520,7 +1729,9 @@ it("reports a directory record's heap extent as unexposed instead of complete", 
     ),
   );
   try {
-    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(clean.coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
     expect(
       clean.entries.find((entry) => entry.path === "HiddenDir")?.limitations,
     ).toEqual([]);
@@ -1573,7 +1784,10 @@ it("classifies fifo and symlink records with heap data by their declared type", 
       "a.txt",
     );
     expect(coverage).toEqual([
-      { status: "unknown", limitations: [fifoLimitation, linkLimitation] },
+      {
+        status: "unknown",
+        limitations: [ABSENT_STAPLE_LIMITATION, fifoLimitation, linkLimitation],
+      },
     ]);
   } finally {
     await reader.close();
@@ -1592,7 +1806,9 @@ it("keeps a zero-length heap extent on a directory record complete", async () =>
     ),
   );
   try {
-    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
     expect(entries.find((entry) => entry.path === "EmptyDir")).toMatchObject({
       kind: "directory",
       compressedSize: 0,
@@ -1616,6 +1832,7 @@ it("keeps a zero-length heap extent on a directory record complete", async () =>
       {
         status: "unknown",
         limitations: [
+          ABSENT_STAPLE_LIMITATION,
           "XAR directory record EmptyDir declares heap data at heap offset 20 (archived length 0, extracted size 3, encoding application/octet-stream) that is not exposed as file contents.",
         ],
       },
@@ -1667,7 +1884,10 @@ it("exposes an original hard link's heap body and flags data on a reference", as
       ],
     });
     expect(coverage).toEqual([
-      { status: "unknown", limitations: [limitation] },
+      {
+        status: "unknown",
+        limitations: [ABSENT_STAPLE_LIMITATION, limitation],
+      },
     ]);
   } finally {
     await reader.close();
@@ -1686,7 +1906,9 @@ it("exposes an original hard link's heap body and flags data on a reference", as
     ),
   );
   try {
-    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(clean.coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
   } finally {
     await clean.reader.close();
   }
@@ -2666,20 +2888,15 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
   }
 });
 
-const stapled = (
-  ticket: Buffer,
-  { declaredLength = ticket.length, version = 1, terminatorVersion = 1 } = {},
-): Buffer => {
-  const trailer = (type: number, length: number): Buffer => {
-    const bytes = Buffer.alloc(16);
-    bytes.write("t8lr", 0, "latin1");
-    bytes.writeUInt16LE(type === 1 ? terminatorVersion : version, 4);
-    bytes.writeUInt16LE(type, 6);
-    bytes.writeUInt32LE(length, 8);
-    return bytes;
-  };
-  return Buffer.concat([trailer(1, 0), ticket, trailer(2, declaredLength)]);
-};
+const ABSENT_STAPLE_LIMITATION =
+  "No stapled notarization ticket was found; an absent staple does not prove the package was not notarized.";
+const STAPLED_TICKET_LIMITATION =
+  "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.";
+
+const sha256Hex = (bytes: Buffer): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+const stapled = buildStapledTicketTrailer;
 
 const storedFile = (offset: number, size: number, attributes = ""): string =>
   `<file id="1"><name>a.txt</name><type>file</type>${attributes}<data><offset>${String(offset)}</offset><size>${String(size)}</size><length>${String(size)}</length><encoding style="application/octet-stream"/></data></file>`;
@@ -2688,6 +2905,7 @@ const extendedAttribute = (offset: string, size: number): string =>
   `<ea id="0"><name>com.example.attribute</name><offset>${offset}</offset><size>${String(size)}</size><length>${String(size)}</length><encoding style="application/octet-stream"/></ea>`;
 
 const ticket = Buffer.from("TICKET");
+const ticketSha256 = sha256Hex(ticket);
 const component = buildComponentPackage();
 
 it.each([
@@ -2725,7 +2943,12 @@ it.each([
     name: "a stapled notarization ticket",
     bytes: Buffer.concat([component, stapled(ticket)]),
     gap: undefined,
-    stapledTicket: { offset: component.length + 16, length: ticket.length },
+    stapledTicket: {
+      offset: component.length + 16,
+      length: ticket.length,
+      sha256: ticketSha256,
+      magic: "unknown",
+    },
   },
   {
     name: "a ticket trailer whose length misses the terminator",
@@ -2758,6 +2981,8 @@ it.each([
     stapledTicket: {
       offset: component.length + 17,
       length: ticket.length,
+      sha256: ticketSha256,
+      magic: "unknown",
     },
   },
 ])(
@@ -2769,8 +2994,14 @@ it.each([
     try {
       const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
       expect(metadata.stapled_ticket).toEqual(stapledTicket);
+      const stapleLimitation =
+        stapledTicket === null
+          ? ABSENT_STAPLE_LIMITATION
+          : STAPLED_TICKET_LIMITATION;
       if (gap === undefined) {
-        expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+        expect(coverage).toEqual([
+          { status: "complete", limitations: [stapleLimitation] },
+        ]);
         return;
       }
       const first =
@@ -2781,6 +3012,7 @@ it.each([
         {
           status: "unknown",
           limitations: [
+            stapleLimitation,
             `${String(gap.bytes)} byte(s) in 1 range(s) of the XAR heap, the first at file offset ${String(first)}, lie outside the TOC checksum, signatures, extended attributes and every stored file and were not exposed as entries.`,
           ],
         },
@@ -2791,12 +3023,124 @@ it.each([
   },
 );
 
-it("reads package metadata recorded before stapled tickets were recognized", async () => {
-  const { reader } = await entriesOf(buildComponentPackage());
+it.each([
+  {
+    name: "small s8ch ticket",
+    payload: Buffer.from("s8ch-synthetic-ticket-payload"),
+    magic: "s8ch",
+  },
+  {
+    name: "multi-chunk s8ch ticket over 64 KiB",
+    payload: Buffer.concat([
+      Buffer.from("s8ch", "latin1"),
+      Buffer.alloc(131_072 + 123, 0x5a),
+    ]),
+    magic: "s8ch",
+  },
+  {
+    name: "short 2-byte ticket",
+    payload: Buffer.from("s8", "latin1"),
+    magic: "unknown",
+  },
+  {
+    name: "empty 0-byte ticket",
+    payload: Buffer.alloc(0),
+    magic: "unknown",
+  },
+] as const)(
+  "reports streamed SHA-256, magic, and offline caveat for $name",
+  async ({ payload, magic }) => {
+    const bytes = Buffer.concat([component, stapled(payload)]);
+    const { reader, coverage } = await entriesOf(bytes);
+    try {
+      const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+      expect(metadata.stapled_ticket).toEqual({
+        offset: component.length + 16,
+        length: payload.length,
+        sha256: sha256Hex(payload),
+        magic,
+      });
+      expect(coverage).toEqual([
+        { status: "complete", limitations: [STAPLED_TICKET_LIMITATION] },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("streams stapled ticket hashing in bounded 64 KiB chunks and honors AbortSignal", async () => {
+  const payload = Buffer.concat([
+    Buffer.from("s8ch", "latin1"),
+    Buffer.alloc(131_072 + 19, 0xa5),
+  ]);
+  const bytes = stapled(payload);
+  const readSizes: number[] = [];
+  const makeHandle = (
+    onRead: (length: number) => void,
+  ): Parameters<typeof xarHeapCoverage>[0]["handle"] =>
+    ({
+      read: async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number | null,
+      ) => {
+        onRead(length);
+        const start = position ?? 0;
+        const copied = bytes.copy(buffer, offset, start, start + length);
+        return { bytesRead: copied, buffer };
+      },
+    }) as Parameters<typeof xarHeapCoverage>[0]["handle"];
+  const coverage = await xarHeapCoverage({
+    handle: makeHandle((length) => readSizes.push(length)),
+    fileSize: bytes.length,
+    heapOffset: 0,
+    toc: { files: [], metadataRanges: [] },
+    signal: undefined,
+  });
+  expect(coverage.stapledTicket).toEqual({
+    offset: 16,
+    length: payload.length,
+    sha256: sha256Hex(payload),
+    magic: "s8ch",
+  });
+  expect(readSizes.length).toBeGreaterThanOrEqual(5);
+  expect(Math.max(...readSizes)).toBeLessThanOrEqual(64 * 1024);
+
+  const controller = new AbortController();
+  let calls = 0;
+  await expect(
+    xarHeapCoverage({
+      handle: makeHandle(() => {
+        calls += 1;
+        if (calls === 3) controller.abort(new Error("stop-ticket-hash"));
+      }),
+      fileSize: bytes.length,
+      heapOffset: 0,
+      toc: { files: [], metadataRanges: [] },
+      signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+  expect(calls).toBe(3);
+});
+
+it("reads package metadata recorded before stapled tickets or ticket digests were recognized", async () => {
+  const { reader } = await entriesOf(
+    Buffer.concat([component, stapled(Buffer.from("s8ch-ticket"))]),
+  );
   try {
-    const { stapled_ticket: _omitted, ...earlier } =
-      macosPkgMetadataSchema.parse(reader.formatMetadata());
-    expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
+    const current = macosPkgMetadataSchema.parse(reader.formatMetadata());
+    const { stapled_ticket: _omitted, ...beforeTickets } = current;
+    expect(macosPkgMetadataSchema.parse(beforeTickets)).toEqual(beforeTickets);
+    const beforeDigests = {
+      ...current,
+      stapled_ticket: {
+        offset: current.stapled_ticket!.offset,
+        length: current.stapled_ticket!.length,
+      },
+    };
+    expect(macosPkgMetadataSchema.parse(beforeDigests)).toEqual(beforeDigests);
   } finally {
     await reader.close();
   }
@@ -2841,6 +3185,7 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
           status: "unknown",
           limitations: [
             `64 byte(s) inside the declared compressed TOC extent, the first at file offset ${String(headerSize + tocCompressedLength)}, follow the TOC zlib stream and were not exposed as entries.`,
+            ABSENT_STAPLE_LIMITATION,
           ],
         },
       ],
@@ -2853,6 +3198,7 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
           status: "unknown",
           limitations: [
             `XAR toc_length_uncompressed declares ${String(tocUncompressedLength + 999)} bytes but the inflated TOC is ${String(tocUncompressedLength)} bytes.`,
+            ABSENT_STAPLE_LIMITATION,
           ],
         },
       ],
@@ -2865,12 +3211,21 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
           status: "unknown",
           limitations: [
             "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            ABSENT_STAPLE_LIMITATION,
           ],
         },
       ],
     ],
-    [headerPadding, ["hello.txt"], [{ status: "complete", limitations: [] }]],
-    [plain, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [
+      headerPadding,
+      ["hello.txt"],
+      [{ status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] }],
+    ],
+    [
+      plain,
+      ["hello.txt"],
+      [{ status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] }],
+    ],
     [
       headerExtraBadToc,
       [],
@@ -2906,5 +3261,52 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
     } finally {
       await result.reader.close();
     }
+  }
+});
+
+it("destroys a paused memory entry stream when another abort listener stops propagation", async () => {
+  const decoded = 1024 * 1024;
+  const { reader, entries } = await entriesOf(
+    buildExpandingPayloadsProductArchive(decoded),
+    "multi-abort.pkg",
+    decoded * 4,
+  );
+  const controller = new AbortController();
+  const waitController = new AbortController();
+  const reason = { stage: "pkg-paused-member" };
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const target = entries.find(
+    (entry) => entry.path === "A.pkg/Payload/big.bin",
+  );
+  expect(target).toBeDefined();
+  let stream: Awaited<ReturnType<MacosPkgArtifactReader["open"]>> | undefined;
+  try {
+    stream = await reader.open(target!, controller.signal);
+    const activeStream = stream;
+    while (activeStream.readableLength === 0) {
+      await once(activeStream, "readable");
+    }
+    const closed = new Promise<unknown>((resolve) => {
+      activeStream.once("close", () => resolve(activeStream.errored));
+    });
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      closed,
+      delay(1000, "timed-out", { signal: waitController.signal }),
+    ]);
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    const failure = outcome as ArtifactReaderFailure;
+    expect(failure.reason).toBe("cancelled");
+    expect(failure.cause).toBe(reason);
+    expect(activeStream.destroyed).toBe(true);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  } finally {
+    waitController.abort();
+    stream?.destroy();
+    await reader.close();
   }
 });

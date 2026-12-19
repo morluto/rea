@@ -18,6 +18,7 @@ import type {
   DotnetResourcesMetadata,
 } from "../domain/formatMetadata/dotnetResourcesMetadata.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
@@ -243,6 +244,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
 
     const window = new DataWindow(read, fileSize, this.format);
     const entries: ArtifactEntry[] = [];
+    const consumed: { offset: number; size: number }[] = [];
     let malformedValues = 0;
     let unsafeNames = 0;
     let serialized = 0;
@@ -271,6 +273,10 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
         continue;
       }
       const facts = value.value;
+      consumed.push({
+        offset,
+        size: facts.payloadStart + facts.payloadLength,
+      });
       if (facts.valueKind === "serialized") serialized += 1;
       const formatMetadata: DotnetResourcesEntryMetadata = {
         kind: "dotnet-resources-entry",
@@ -337,6 +343,14 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     ).filter(([count]) => count > 0);
     for (const [count, detail] of invalidRows)
       limitations.push(`${String(count)} ${detail}`);
+    const unaccounted =
+      terminalFailure === undefined && invalidRows.length === 0
+        ? unaccountedBytes(header.dataSectionOffset, fileSize, consumed)
+        : null;
+    if (unaccounted !== null && unaccounted.bytes > 0)
+      limitations.push(
+        `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside every resource value encoding and were not exposed as entries.`,
+      );
     if (terminalFailure !== undefined)
       limitations.push(terminalFailure.message);
 
@@ -345,7 +359,9 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          terminalFailure === undefined && invalidRows.length === 0
+          terminalFailure === undefined &&
+          invalidRows.length === 0 &&
+          (unaccounted?.bytes ?? 0) === 0
             ? "complete"
             : "unknown",
         limitations,

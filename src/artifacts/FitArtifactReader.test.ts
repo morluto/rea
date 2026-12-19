@@ -331,6 +331,40 @@ it("fails an embedded devicetree above 16 MiB with a fixed limit", async () => {
   });
 });
 
+it("reports a FIT devicetree header cut short after its magic as truncated", async () => {
+  const bytes = Buffer.alloc(32);
+  bytes.writeUInt32BE(0xd00dfeed, 0);
+  bytes.writeUInt32BE(64, 4);
+  bytes.writeUInt32BE(40, 8);
+  bytes.writeUInt32BE(40, 12);
+  bytes.writeUInt32BE(40, 16);
+  bytes.writeUInt32BE(17, 20);
+  bytes.writeUInt32BE(16, 24);
+  bytes.writeUInt32BE(0, 28);
+  const reader = new FitArtifactReader(
+    await writeFit("short-header.itb", bytes),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      message:
+        "FIT devicetree is truncated: FDT header is truncated: 32 bytes, expected 40",
+      parseFailure: {
+        kind: "truncated",
+        format: "fit",
+        offset: 0,
+        field: "devicetree-header",
+        extent: {
+          availableBytes: 32,
+          requiredBytes: 40,
+        },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails a devicetree totalsize past the end of the file", async () => {
   await expect(
     scanCanonicalArtifactInventory(
@@ -945,11 +979,6 @@ it.each([
 
 const GAP_DATA = Buffer.from("FIT-INTERIOR-GAP-PROBE", "latin1");
 
-/**
- * A position-mode FIT whose single image data starts `gap` bytes past the
- * aligned devicetree end, with the gap filled by `fill`. Cell values do not
- * change the blob size, so a placeholder build fixes the store position first.
- */
 const positionedKernel = (
   gap: number,
   fill = 0,
@@ -977,7 +1006,6 @@ const positionedKernel = (
   return { file, store };
 };
 
-/** Bytes mkimage never writes before positioned image data are unexamined. */
 it("reports a non-zero interior gap before the image data as unknown coverage", async () => {
   const gap = 4096;
   const { file, store } = positionedKernel(gap, 0x5a);
@@ -988,7 +1016,6 @@ it("reports a non-zero interior gap before the image data as unknown coverage", 
   const message = `${String(store + gap - start)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`;
   expect(snapshot.coverage).toMatchObject({ status: "unknown" });
   expect(snapshot.limitations).toContain(message);
-  // The image past the gap still reads from its declared position.
   const kernel = snapshot.occurrences.find(
     (row) => row.logical_path === "images/kernel.bin",
   );
@@ -1002,7 +1029,6 @@ it("reports a non-zero interior gap before the image data as unknown coverage", 
   );
 });
 
-/** `mkimage -p` seeks to the external offset, so the store reads as zeros up to it. */
 it.each([
   ["flush image data", 0],
   ["the zero fill mkimage -p leaves before the image data", 4096],
@@ -1117,11 +1143,6 @@ it("reports a gap between two external images as unknown coverage", async () => 
   expect(paths).toContain("images/second.bin");
 });
 
-/**
- * Two positioned images laid out as mkimage writes them: the 19-byte first
- * image is padded to the four-byte alignment of the second, with `padding`
- * filling the alignment bytes.
- */
 const alignedImagePair = (padding: number) => {
   const first = Buffer.from("first image payload", "latin1");
   const second = Buffer.from("second image payload", "latin1");

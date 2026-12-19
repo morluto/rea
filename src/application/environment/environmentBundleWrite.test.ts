@@ -162,53 +162,76 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps tarball ownership when the admitted inode grows during output", async () => {
-  const root = await createTestTempDirectory("rea-tarball-growth-");
-  const inputs = await readBundleInputs(root);
-  const tarball = join(root, "package.tgz");
-  await writeFile(tarball, Buffer.alloc(2 * 1024 * 1024, 0x41));
-  const directory = join(root, "bundle");
-  const original = SafeOutputTree.prototype.write;
-  let grown = false;
-  const writer = vi
-    .spyOn(SafeOutputTree.prototype, "write")
-    .mockImplementation(async function (
-      this: SafeOutputTree,
-      ...args: Parameters<SafeOutputTree["write"]>
-    ) {
-      const [relative] = args;
-      if (!grown && relative === "envs/grafana-example/rea-agents.tgz") {
-        grown = true;
-        await appendFile(tarball, Buffer.alloc(1024 * 1024, 0x42));
-      }
-      return original.apply(this, args);
-    });
-  try {
-    const result = await exportEnvironmentBundle({
-      ...inputs,
-      source: environmentServeSource(),
-      directory,
-      packageTarball: tarball,
-    });
-    expect(grown).toBe(true);
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisOutputError",
-        operation: "environment-export",
-        reason:
-          "Extracted content exceeds the inventoried size: envs/grafana-example/rea-agents.tgz",
-      },
-    });
-    if (result.ok)
-      throw new Error("Expected the changed tarball to be refused");
-    expect(result.error.cleanup).toBeUndefined();
-    expect(result.error.partialObservation).toBeUndefined();
-    expect(result.error.message).not.toContain("invalidated");
-  } finally {
-    writer.mockRestore();
-  }
-});
+it.each(["new", "existing"] as const)(
+  "rolls back the %s output directory when the admitted tarball grows",
+  async (destination) => {
+    const root = await createTestTempDirectory("rea-tarball-growth-");
+    const inputs = await readBundleInputs(root);
+    const tarball = join(root, "package.tgz");
+    await writeFile(tarball, Buffer.alloc(2 * 1024 * 1024, 0x41));
+    const directory = join(root, "bundle");
+    if (destination === "existing") await mkdir(directory);
+    const original = SafeOutputTree.prototype.write;
+    let grown = false;
+    const writer = vi
+      .spyOn(SafeOutputTree.prototype, "write")
+      .mockImplementation(async function (
+        this: SafeOutputTree,
+        ...args: Parameters<SafeOutputTree["write"]>
+      ) {
+        const [relative] = args;
+        if (!grown && relative === "envs/grafana-example/rea-agents.tgz") {
+          grown = true;
+          await appendFile(tarball, Buffer.alloc(1024 * 1024, 0x42));
+        }
+        return original.apply(this, args);
+      });
+    try {
+      const result = await exportEnvironmentBundle({
+        ...inputs,
+        source: environmentServeSource(),
+        directory,
+        packageTarball: tarball,
+      });
+      expect(grown).toBe(true);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisOutputError",
+          operation: "environment-export",
+          reason:
+            "Extracted content exceeds the inventoried size: envs/grafana-example/rea-agents.tgz",
+        },
+      });
+      if (result.ok)
+        throw new Error("Expected the changed tarball to be refused");
+      expect(result.error.cleanup).toBeUndefined();
+      expect(result.error.partialObservation).toBeUndefined();
+      expect(result.error.message).not.toContain("invalidated");
+      if (destination === "existing")
+        expect(await readdir(directory)).toEqual([]);
+      else
+        await expect(readdir(directory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+
+      const retry = await exportEnvironmentBundle({
+        ...inputs,
+        source: environmentServeSource(),
+        directory,
+        packageTarball: tarball,
+      });
+      expect(retry).toMatchObject({ ok: true, value: { status: "exported" } });
+      expect(
+        (
+          await readFile(join(directory, "envs/grafana-example/rea-agents.tgz"))
+        ).equals(await readFile(tarball)),
+      ).toBe(true);
+    } finally {
+      writer.mockRestore();
+    }
+  },
+);
 
 it("uses confirmed publication after the output owner's descriptor cleanup completes", async () => {
   const root = await createTestTempDirectory("rea-bundle-published-");
@@ -486,7 +509,9 @@ it.each([
         );
         expect(result.error.remediationAction).toContain("free disk space");
       } else expect(result.error.remediationAction).toBeUndefined();
-      expect(await readdir(directory)).not.toEqual([]);
+      await expect(readdir(directory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       writer.mockRestore();
     }
@@ -537,6 +562,9 @@ it
         ok: false,
         error: { operation: "environment-export" },
       });
+      if (result.ok) throw new Error("expected a publication refusal");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanup?.resources).toContain(directory);
       expect(await readdir(foreign)).toEqual([]);
       if (transition !== "symlink-parent")
         expect(await readFile(join(directory, "foreign.txt"), "utf8")).toBe(

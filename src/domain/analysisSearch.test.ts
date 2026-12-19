@@ -90,8 +90,6 @@ it("handles empty patterns and Unicode simple case folding boundaries", () => {
   expect(predicate("", "regex", false)("")).toBe(true);
   expect(literalSubstringPredicate("::123", false)("ns::123_fn")).toBe(true);
   expect(literalSubstringPredicate("::123", false)("ns:123_fn")).toBe(false);
-  // Kelvin sign (U+212A) and long s (U+017F) fold to k/s under ECMAScript iu,
-  // while İ (U+0130) must NOT match ASCII 'i'.
   expect(literalSubstringPredicate("sk", false)("\u017f\u212a")).toBe(true);
   expect(literalSubstringPredicate("i", false)("\u0130")).toBe(false);
 });

@@ -13,7 +13,6 @@ export const CAPINFOS_OUTPUT = [
   "Latest packet time:   1791728020.981978",
 ].join("\n");
 
-/** Synthetic complete UDP A response; bytes own identity, tree owns display. */
 export const dnsResponseLayers = (query: string, address: string) => {
   const name = Buffer.concat([
     ...query
@@ -93,7 +92,6 @@ export const TSHARK_DNS_JSON = JSON.stringify([
 export interface PcapStubToolsOptions {
   readonly failCapinfos?: boolean;
   readonly malformedDnsJson?: boolean;
-  /** The DNS wire pass exits 5 with a stderr diagnostic. */
   readonly failDnsPass?: boolean;
   readonly dnsJson?: string;
   readonly tsharkJson?: string;
@@ -121,7 +119,6 @@ export const pcapStubEnvironment = (
   REA_CAPINFOS_COMMAND: tools.capinfos,
 });
 
-/** Write caller-selected POSIX tool stubs for pcap provider and adapter tests. */
 export const writeStubTools = async (
   root: string,
   options: PcapStubToolsOptions = {},

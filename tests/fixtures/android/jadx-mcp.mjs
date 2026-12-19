@@ -12,11 +12,7 @@ const packagedBridgeVersion = () => {
   return identity.value.version;
 };
 
-// An actual child MCP server exercising the production stdio/process seam.
-// It is a protocol fixture, not evidence of JADX decompiler support.
 const mode = process.env.REA_FAKE_JADX_MODE ?? "normal";
-// A worker heap too small for the bridge stops the JVM before the handshake,
-// so the retained stderr is the only heap evidence.
 if (mode === "start-heap-exhausted") {
   process.stderr.write(
     'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n',
@@ -311,6 +307,4 @@ for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
     }),
   );
 await server.connect(new StdioServerTransport());
-// A refused cleanup must leave a live process for verified fixture teardown.
-// Otherwise stdin EOF races the ownership scan with the server's natural exit.
 if (mode === "cleanup-failure") setInterval(() => {}, 1000);

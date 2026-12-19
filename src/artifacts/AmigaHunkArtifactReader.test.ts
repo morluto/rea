@@ -219,3 +219,24 @@ it("extracts both load hunks across a file-level debug block", async () => {
     await resourceScope.close();
   }
 });
+
+it("reports a load header cut after its magic as a truncated Amiga Hunk", async () => {
+  const bytes = Buffer.from([0x00, 0x00, 0x03, 0xf3]);
+  const path = await createTestTempFile(
+    "rea-amiga-hunk-short-",
+    "program.hunk",
+    bytes,
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.manifest.root_format).toBe("amiga-hunk");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      kind: "amiga-hunk",
+      file_kind: "load",
+      limitations: [{ kind: "truncated" }],
+    },
+  });
+});

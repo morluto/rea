@@ -7,36 +7,10 @@ import {
 } from "./counted-baseline.mjs";
 import { fixedCeilingFacts } from "./fixed-ceiling-guard.mjs";
 
-// Every fixed ceiling a refusal declares (`fixedAllowanceOptions`,
-// `fixedProducerInputAllowance`, `artifactFixedLimitFailure` or an inline
-// `fixedAllowance: { ... }`) must be listed in fixed-ceiling-registry.json
-// under its file and allowance text, with the reason it cannot be adjusted:
-//
-// - `format`: a format or specification fact (a field width, a spec maximum).
-// - `protocol`: a transport or protocol frame REA does not own.
-// - `representation`: an exact runtime representation bound.
-// - `derived`: grows with the admitted input or another named control.
-// - `forwarding`: relays a ceiling declared at another site.
-// - `pending`: a resource limit that should become adjustable; it names the
-//   issue that tracks giving it a control.
-//
-// A resource or admission limit (bytes read, rows, nesting, worker heap,
-// expansion, index allowances) is not a fixed ceiling: give it a setting or
-// per-call parameter and report `details.limit` instead
-// (docs/reference/limits-and-recovery.md). An entry whose declaration is gone
-// is stale and fails, so the registry cannot hide a removed ceiling.
-//
-// The same scan counts refusals whose only recovery is an authored
-// `remediationAction` (no `limit`, `fixedAllowance` or `measuredExhaustion`)
-// against a shrink-only per-file baseline (#14234). Both checks parse
-// TypeScript, so they run from `npm run lint` after dependencies are
-// installed rather than from the dependency-free architecture guards.
-
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const registryPath = join(root, "scripts/verify/fixed-ceiling-registry.json");
 const BASELINE = "scripts/verify/untyped-budget-refusal-baseline.json";
 
-/** Classes that may justify a fixed ceiling, plus `pending`. */
 export const FIXED_CEILING_CLASSES = new Set([
   "format",
   "protocol",
@@ -84,7 +58,12 @@ export const compareFixedCeilings = (declarations, registry) => {
         );
       if (typeof entry.reason !== "string" || entry.reason.trim() === "")
         failures.push(`${path}: ${allowance} states no reason.`);
-      if (entry.class === "pending" && !Number.isSafeInteger(entry.issue))
+      if (
+        entry.class === "pending" &&
+        (typeof entry.issue !== "number" ||
+          !Number.isSafeInteger(entry.issue) ||
+          entry.issue < 1)
+      )
         failures.push(
           `${path}: pending ceiling ${allowance} names no tracking issue.`,
         );
@@ -93,12 +72,20 @@ export const compareFixedCeilings = (declarations, registry) => {
           `${path}: ${allowance} is ${String(entry.class)} and cannot name a pending issue.`,
         );
     }
-  for (const [path, entries] of Object.entries(registry))
-    for (const allowance of Object.keys(entries))
+  for (const [path, entries] of Object.entries(registry)) {
+    const allowances = Object.keys(entries);
+    if (allowances.length === 0) {
+      failures.push(
+        `scripts/verify/fixed-ceiling-registry.json lists ${path} with no fixed ceilings; remove the stale entry.`,
+      );
+      continue;
+    }
+    for (const allowance of allowances)
       if (!declarations.get(path)?.has(allowance))
         failures.push(
           `scripts/verify/fixed-ceiling-registry.json lists ${path}: ${allowance}, which no longer declares a fixed ceiling; remove the stale entry.`,
         );
+  }
   return failures;
 };
 
@@ -132,7 +119,6 @@ export const compareAuthoredOnlyRefusals = (counts, baseline, shrink) => {
   return { failures, baseline: compared.baseline };
 };
 
-/** The baseline file's text, or undefined once its last count was removed. */
 const readBaselineText = async (path) => {
   try {
     return await readFile(path, "utf8");

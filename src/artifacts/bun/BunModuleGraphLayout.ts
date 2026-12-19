@@ -417,7 +417,22 @@ const evaluateAppendedTrailer = async (
     outsideRejectedSlices(end - BUN_GRAPH_SUFFIX_BYTES, fileSize)
       ? readExact(input, end - BUN_TRAILER_BYTES, BUN_TRAILER_BYTES, signal)
       : null;
-  if (fileSize < BUN_GRAPH_SUFFIX_BYTES) return { status: "absent" };
+  if (fileSize < BUN_GRAPH_SUFFIX_BYTES) {
+    if (
+      fileSize < BUN_TRAILER_BYTES ||
+      !outsideRejectedSlices(fileSize - BUN_TRAILER_BYTES, fileSize)
+    )
+      return { status: "absent" };
+    const trailer = await readExact(
+      input,
+      fileSize - BUN_TRAILER_BYTES,
+      BUN_TRAILER_BYTES,
+      signal,
+    );
+    return trailer.equals(BUN_TRAILER)
+      ? presentFailure(bunTruncatedFailure("trailer is truncated"))
+      : { status: "absent" };
+  }
   let graphEnd = fileSize;
   let trailer = await readTrailer(graphEnd);
   if (!trailer?.equals(BUN_TRAILER)) {

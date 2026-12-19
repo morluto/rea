@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 const filesystem = vi.hoisted(() => ({
   readFile: vi.fn(),
   readlink: vi.fn(async (_path: string) => "user:[1]"),
-  // Host procfs ownership must never leak into fixture PIDs.
   stat: vi.fn(async () => {
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
   }),

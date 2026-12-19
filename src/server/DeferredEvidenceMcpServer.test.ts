@@ -597,7 +597,6 @@ it("cancels in-flight initialization when the server closes", async () => {
     new ToolResultDelivery(1024 * 1024),
     async (_target, signal) => {
       startupSignals.push(signal);
-      // Startup that only ends when cancelled: close must not wait it out.
       await new Promise<void>((resolve) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       });
