@@ -3,8 +3,16 @@
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
 list its top-level binary-data payloads. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
-An inventory request for ZWS returns an unsupported-format error. Supply an
-FWS or CWS copy to inspect it.
+If inspection fails, check `details.failure_kind` in the
+`inspect-artifact --json` error before choosing a replacement.
+
+- `truncated` means the reader ran out of bytes. REA checks the eight-byte
+  file header before refusing LZMA compression. Even a file containing only
+  `FW`, `CW`, or `ZW` is recognized as a short SWF file, with
+  `details.available_bytes` of 2 and `details.required_bytes` of 8.
+  Retrieve the complete file.
+- `unsupported` for a ZWS header means the reader cannot inventory LZMA
+  content. Supply an FWS or CWS copy.
 
 To choose a payload, list its logical path and occurrence ID together. A large
 inventory can return a summary without those IDs. Request complete output and
