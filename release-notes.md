@@ -1786,6 +1786,7 @@
 * **jvm:** load only the selected source summary for CLI delivery ([#22040](https://github.com/morluto/rea/issues/22040)) ([f0e1c59](https://github.com/morluto/rea/commit/f0e1c59996064d0c7923525197196508ae262f89))
 * **jvm:** reuse verified class identity during inventory ([#20816](https://github.com/morluto/rea/issues/20816)) ([275253a](https://github.com/morluto/rea/commit/275253ac5ce66ff93240fe05085c701e2ff7f27a))
 * **jvm:** select member overloads by exact name and descriptor ([#20858](https://github.com/morluto/rea/issues/20858)) ([ee526bd](https://github.com/morluto/rea/commit/ee526bd8d91949656dd6f9434c6cce0533a015ed))
+* **jvm:** select multiple classes in one JAR inventory ([#20911](https://github.com/morluto/rea/issues/20911)) ([c588cfd](https://github.com/morluto/rea/commit/c588cfdcd08ac433d6821c0f83a176e81347c648))
 * **jvm:** summarize source exports with retained Evidence ([#22029](https://github.com/morluto/rea/issues/22029)) ([e04221d](https://github.com/morluto/rea/commit/e04221dd605fd89aba18deaf41762bc7233d1fd6))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
