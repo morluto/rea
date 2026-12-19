@@ -238,6 +238,7 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
+        self.command_targets = []
         self.popover_targets = []
         self.popover_ids = set()
         self.form_ids = set()
@@ -305,6 +306,8 @@ class HtmlReferences(PageMetadata):
                 tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
             ):
                 self.popover_targets.append(attributes["popovertarget"] or "")
+            if tag == "button" and "commandfor" in attributes:
+                self.command_targets.append(attributes["commandfor"] or "")
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -649,6 +652,11 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        for target in page.command_targets:
+            if not target:
+                errors.append(f"{label}: empty commandfor")
+            elif target not in page.ids:
+                errors.append(f"{label}: missing commandfor target: {target}")
         for target in page.popover_targets:
             if not target:
                 errors.append(f"{label}: empty popovertarget")
