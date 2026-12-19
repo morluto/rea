@@ -37,9 +37,10 @@ class GitHubTarget(NamedTuple):
     endpoint: str
     raw_file: bool = False
     release_asset: str | None = None
+    kind: str | None = None
 
 
-def github_contents(repo, parts, raw_file=False):
+def github_contents(repo, parts, raw_file=False, kind=None):
     """Resolve the ref and source path shared by raw, blob and tree URLs."""
     namespace = None
     if len(parts) >= 2 and parts[0] == "refs" and parts[1] in ("heads", "tags"):
@@ -71,10 +72,12 @@ def github_contents(repo, parts, raw_file=False):
     path = suffix[len(ref):].removeprefix("/")
     if raw_file and not path:
         raise InvalidLink("Raw GitHub URL needs a file path")
+    if kind == "file" and not raw_file and not path:
+        raise InvalidLink("GitHub blob URL needs a file path")
     if namespace:
         ref = f"refs/{namespace}/{ref}"
     endpoint = f"{repo}/contents/{quote(path, safe='/')}?ref={quote(ref, safe='')}"
-    return GitHubTarget(endpoint, raw_file=raw_file)
+    return GitHubTarget(endpoint, raw_file=raw_file, kind=kind)
 
 
 def github_target(url):
@@ -89,12 +92,12 @@ def github_target(url):
         return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_file:
-        return github_contents(repo, parts[2:], raw_file=True)
+        return github_contents(repo, parts[2:], raw_file=True, kind="file")
     if len(parts) == 2:
         return GitHubTarget(repo)
     kind = parts[2]
     if kind in ("blob", "tree"):
-        return github_contents(repo, parts[3:])
+        return github_contents(repo, parts[3:], kind="file" if kind == "blob" else None)
     if kind in ("issues", "pull") and len(parts) == 4 and parts[3].isdigit():
         return GitHubTarget(f"{repo}/{'pulls' if kind == 'pull' else 'issues'}/{parts[3]}")
     if kind == "commit" and len(parts) == 4:
@@ -160,13 +163,14 @@ def probe_url(value):
             if target is None:
                 return dict(result, status="unknown", reason="GitHub UI route; check in a browser")
             data = github_api(target.endpoint)
-            if target.raw_file:
+            if target.kind == "file":
                 if isinstance(data, list):
-                    return dict(result, status="broken", reason="Raw GitHub URL points to a directory")
+                    label = "Raw GitHub URL" if target.raw_file else "GitHub blob URL"
+                    return dict(result, status="broken", reason=f"{label} points to a directory")
                 if not isinstance(data, dict):
                     return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
-                if data.get("type") == "submodule" or data.get("submodule_git_url"):
-                    return dict(result, status="broken", reason="Raw GitHub URL points to a submodule")
+            if target.raw_file and (data.get("type") == "submodule" or data.get("submodule_git_url")):
+                return dict(result, status="broken", reason="Raw GitHub URL points to a submodule")
             if target.release_asset is not None:
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
