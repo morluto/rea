@@ -179,8 +179,9 @@ def probe_url(value):
                     return dict(result, status="broken", reason=f"{label} points to a directory")
                 if not isinstance(data, dict):
                     return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
-                if target.file_route == "raw" and (data.get("type") == "submodule" or data.get("submodule_git_url")):
-                    return dict(result, status="broken", reason="Raw GitHub URL points to a submodule")
+            if isinstance(data, dict) and (data.get("type") == "submodule" or data.get("submodule_git_url")):
+                label = FILE_ROUTE_LABELS.get(target.file_route, "GitHub tree URL")
+                return dict(result, status="broken", reason=f"{label} points to a submodule")
             if target.release_asset is not None:
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):

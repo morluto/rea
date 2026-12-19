@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +21,7 @@ def load_script(name):
 
 VERIFY = load_script("verify-website")
 I18N = load_script("website_i18n")
+AUDIT = load_script("audit-website-links")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
@@ -1348,6 +1350,34 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
             [text for _, text, *_ in I18N.prose_units(source, "guide")],
             ["Live text", "After nested SVG"],
         )
+
+
+class WebsiteGitHubSubmoduleRouteChecks(unittest.TestCase):
+    def test_source_routes_reject_a_submodule_target(self):
+        sha = "a" * 40
+        repo = "https://github.com/morluto/rea"
+        submodule = {
+            "type": "submodule",
+            "submodule_git_url": "https://github.com/example/library",
+        }
+        cases = (
+            (f"{repo}/blob/{sha}/third_party/library", "GitHub blob URL"),
+            (f"{repo}/tree/{sha}/third_party/library", "GitHub tree URL"),
+            (f"{repo}/raw/{sha}/third_party/library", "Raw GitHub URL"),
+            (
+                f"https://raw.githubusercontent.com/morluto/rea/{sha}/third_party/library",
+                "Raw GitHub URL",
+            ),
+        )
+        for value, label in cases:
+            with self.subTest(value=value), patch.object(
+                AUDIT, "github_api", return_value=submodule
+            ):
+                report = AUDIT.probe_url(value)
+            self.assertEqual(report["status"], "broken", report)
+            self.assertEqual(
+                report["reason"], f"{label} points to a submodule"
+            )
 
 
 if __name__ == "__main__":
