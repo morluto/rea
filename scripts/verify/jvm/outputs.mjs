@@ -59,7 +59,7 @@ export async function verifyOutput(result, scenario, output) {
     if (scenario.overrides)
       assert.match(text, /@Override\s+public String read\(String /u);
   }
-  if (scenario.name === "prefix") {
+  if (scenario.class_prefix !== undefined) {
     assert.ok(
       result.sources.every(({ relative_path }) =>
         relative_path.startsWith("sources/fixture/Probe"),
