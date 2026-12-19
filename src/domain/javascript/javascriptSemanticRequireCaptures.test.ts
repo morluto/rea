@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { analyzeCommonJsStaticFixture } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 it("keeps a self-defaulted module delegate as a possible load", () => {
@@ -50,6 +51,45 @@ it.each([
       (reference) => !("resolution_base_path" in reference),
     ),
   ).toBe(true);
+});
+
+const commonJsCreateRequireLoads = (base: string, before = "", after = "") =>
+  analyzeCommonJsStaticFixture(
+    `const{createRequire}=require('node:module');${before}const load=createRequire(${base});load('./dep.cjs');load.resolve('./dep.cjs');${after}`,
+  )
+    .references.filter(({ specifier }) => specifier !== "node:module")
+    .map(({ kind, operation, specifier }) => ({ kind, operation, specifier }));
+
+it.each(["__filename", "(__filename)"])(
+  "anchors a CommonJS createRequire(%s) at the source file",
+  (base) => {
+    expect(commonJsCreateRequireLoads(base)).toEqual([
+      { kind: "require", operation: "load", specifier: "./dep.cjs" },
+      { kind: "require", operation: "resolve", specifier: "./dep.cjs" },
+    ]);
+  },
+);
+
+it("keeps an unbound filename anchor unknown in an ES module", () => {
+  const { references } = analyzeJavaScriptStaticSource(
+    'import { createRequire } from "node:module"; const load = createRequire(__filename); load("./dep.cjs"); load.resolve("./dep.cjs");',
+  );
+  expect(references.filter(({ kind }) => kind === "require")).toMatchObject([
+    { operation: "load", specifier: null },
+    { operation: "resolve", specifier: null },
+  ]);
+});
+
+it.each([
+  ["__dirname", "", ""],
+  ["globalThis.__filename", "", ""],
+  ["__filename", "__filename='/elsewhere/main.js';", ""],
+  ["__filename", "{let __filename='/elsewhere/main.js';", "}"],
+])("keeps createRequire(%s) unknown with %j", (base, before, after) => {
+  expect(commonJsCreateRequireLoads(base, before, after)).toEqual([
+    { kind: "require", operation: "load", specifier: null },
+    { kind: "require", operation: "resolve", specifier: null },
+  ]);
 });
 
 it.each([
