@@ -42,8 +42,8 @@ def escape_markdown_label(text):
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
-def escape_separator_lines(text):
-    return re.sub(r"^([ \t]*)(?=([-_])(?:[ \t]*\2){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
+def escape_dash_lines(text):
+    return re.sub(r"^([ \t]*)(?=-(?:[ \t]*-){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
 
 
 class ReadingMarkdown(MarkdownConverter):
@@ -60,12 +60,12 @@ class ReadingMarkdown(MarkdownConverter):
             text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
-                text = escape_separator_lines(text)
+                text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
 
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
-            text = escape_separator_lines(text)
+            text = escape_dash_lines(text)
         return super().convert_p(el, text, parent_tags)
 
     def convert_hN(self, n, el, text, parent_tags):
@@ -102,7 +102,7 @@ def remove_hidden_descendants(node):
 
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
-    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-")
     sections = {}
     remove_hidden_descendants(main)
     for section in main.select("section.article-section[id]"):
@@ -212,7 +212,7 @@ def index_guide(site, edition, path, main, indexes):
 
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
-    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-")
     excluded_tags = {"script", "style", "nav", "button", "svg"}
     flow_classes = {"flow-label", "flow-node", "flow-note"}
 

@@ -15299,18 +15299,18 @@ msgid ""
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:83
+#: website/public/assets/aegis-demo.js:84
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:99
+#: website/public/assets/aegis-demo.js:100
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:107
+#: website/public/assets/aegis-demo.js:108
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
@@ -15415,18 +15415,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:80
+#: website/public/assets/guide-search.js:81
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr ""
 
-#: website/public/assets/guide-search.js:85
+#: website/public/assets/guide-search.js:86
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:91
+#: website/public/assets/guide-search.js:92
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
@@ -15472,7 +15472,7 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:234
+#: website/public/assets/main.js:235
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""

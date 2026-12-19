@@ -214,6 +214,14 @@ await test("contents and copy labels keep heading image alternatives and line br
         .locator('.toc a[href="#quick"][aria-current]')
         .waitFor({ timeout: 3000 });
       assert.equal(await page.evaluate(() => scrollY), 0);
+      await page.evaluate(() => {
+        location.hash = "#%6Beys";
+      });
+      assert.equal(await page.locator(":target").getAttribute("id"), "keys");
+      await page
+        .locator('.toc a[href="#keys"][aria-current]')
+        .waitFor({ timeout: 2000 });
+      assert.equal(await page.evaluate(() => scrollY), 0);
     },
   );
 });

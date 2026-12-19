@@ -597,10 +597,11 @@ const readPytorchArchive = async (
         );
         bytesRead += entry.compressedSize ?? bytes.length;
         try {
-          value = decodeStrictUtf8(bytes, "preserve").trim();
+          value = decodeStrictUtf8(bytes, "preserve");
         } catch {
           rejectModel(`PyTorch archive record ${entry.path} is not UTF-8 text`);
         }
+        if (role !== "byteorder") value = value.trim();
       } else
         limitations.push(
           `PyTorch archive record ${entry.path} exceeds ${String(RECORD_TEXT_BYTES)} bytes; its value was not read.`,

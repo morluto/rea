@@ -124,9 +124,10 @@ examined by default. Retained string payload bytes across StringData,
 LinkInfo, and ExtraData are limited to 64 KiB by default (1 MiB maximum).
 Malformed `HeaderSize` or `LinkCLSID`, and exhausted budgets, fail without
 partial success. A file shorter than the 76-byte header whose first 20 bytes
-still carry a valid `HeaderSize` and `LinkCLSID` is reported as `truncated`
-with `details.available_bytes` and `details.required_bytes`; a shorter file
-with a wrong `HeaderSize` or `LinkCLSID` stays `malformed`. Truncation after a
+still carry a valid `HeaderSize` and `LinkCLSID`, or that ends inside those 20
+bytes while matching them, is reported as `truncated` with
+`details.available_bytes` and `details.required_bytes`; a shorter file with a
+wrong `HeaderSize` or `LinkCLSID` stays `malformed`. Truncation after a
 valid header, ExtraData size overruns, and odd Unicode lengths return partial
 coverage with `coverage.failing_offset`.
 A LinkInfo, VolumeID, or network-name string offset that points inside its

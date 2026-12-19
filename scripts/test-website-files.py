@@ -185,6 +185,23 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-flowto target: missing-next",
         ])
 
+    def test_copy_targets_cannot_use_attribute_values_or_template_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button data-copy="command">Copy</button><input id="command" value="rea setup">'
+                '<button data-copy="example">Copy</button><template id="example">rea setup</template>'
+                '<img id="picture" alt="rea setup"><button data-copy="picture">Copy</button>'
+                '<button data-copy="valid">Copy</button><code id="valid"><span>rea setup</span></code>'
+                '<template><button data-copy="command">Inert</button></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "copy target" in error], [
+            "index.html: copy target command cannot supply textContent: <input>",
+            "index.html: copy target example cannot supply textContent: <template>",
+            "index.html: copy target picture cannot supply textContent: <img>",
+        ])
+
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1166,6 +1183,21 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
             self.assertEqual(VERIFY.check_repository_links(root), [
                 "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
                 "website/index.md: missing repository target: ../docs/missing.md#top",
+            ])
+
+    def test_markdown_headings_in_html_text_do_not_claim_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                "<iframe>\n\n## Example\n\n## Setup\n\n</iframe>\n\n## Setup\n"
+            )
+            (root / "website/index.md").write_text(
+                "[Hidden](guide.md#example) [Live](guide.md#setup) [Extra](guide.md#setup-1)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: guide.md#example",
+                "website/index.md: missing Markdown fragment: guide.md#setup-1",
             ])
 
     def test_repository_links_ignore_headings_inside_inert_templates(self):

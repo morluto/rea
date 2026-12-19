@@ -187,3 +187,9 @@ const isXmlWhitespace = (character: string): boolean =>
 
 export const hasNibArchiveSignature = (bytes: Uint8Array): boolean =>
   NIB_ARCHIVE_MAGIC.every((byte, index) => bytes[index] === byte);
+
+export const hasNibArchiveMagicPrefix = (bytes: Uint8Array): boolean =>
+  bytes.length > 0 &&
+  NIB_ARCHIVE_MAGIC.every(
+    (byte, index) => index >= bytes.length || bytes[index] === byte,
+  );
