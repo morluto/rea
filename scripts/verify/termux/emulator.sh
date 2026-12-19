@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Host-side orchestration. Root is used only to stage/read files and send the
-# intent; TermuxService launches all package, build and verification steps as the app UID.
 set -euo pipefail
 
 staging="${RUNNER_TEMP:?}/rea-termux"
@@ -18,8 +16,6 @@ adb root
 adb wait-for-device
 adb install "$staging/termux-app_v0.118.3+github-debug_x86_64.apk"
 adb shell am start -n com.termux/.app.TermuxActivity
-# First launch unpacks the APK's bundled bootstrap. Do not replace it with a
-# root-installed userland: that would miss Termux's own initialization.
 deadline=$((SECONDS + 180))
 until adb shell test -x "$prefix/bin/bash"; do
   if (( SECONDS >= deadline )); then
@@ -55,7 +51,6 @@ if [[ "${VERIFY_JVM:-false}" == true ]]; then
 fi
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
-# Reload the external-command policy and wait for Termux to finish launching.
 adb shell am force-stop com.termux
 launch=$(adb shell am start -W -n com.termux/.app.TermuxActivity)
 printf '%s\n' "$launch"
@@ -63,8 +58,6 @@ if ! grep -qx 'Status: ok' <<< "${launch//$'\r'/}"; then
   echo 'Termux did not finish launching after reloading its settings' >&2
   exit 1
 fi
-# Root may send this permission-protected intent; the service executes as the
-# application, rather than running Node/Chromium through adb shell or su.
 adb shell am startservice \
   -n com.termux/.app.RunCommandService \
   -a com.termux.RUN_COMMAND \

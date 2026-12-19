@@ -4,15 +4,11 @@ set -euo pipefail
 report="$HOME/rea-ci"
 if [[ "${1:-}" != --verify ]]; then
   exec </dev/null > "$report/run.log" 2>&1
-  # Publish the result only after all commands have settled. The host reads it as
-  # root; no shared-storage permission or helper Android application is needed.
   trap 'printf "%s\n" "$?" > "$report/status"' EXIT
   set -x
   [[ "$(id -u)" != 0 ]]
   export DEBIAN_FRONTEND=noninteractive
   export HUSKY=0
-  # The fresh emulator has no user configuration to preserve. apt's -y alone
-  # still lets dpkg ask which version of openssl.cnf to keep.
   pkg_options=(-y -o Dpkg::Options::=--force-confnew)
   pkg update -y
   pkg upgrade "${pkg_options[@]}"
@@ -22,8 +18,6 @@ if [[ "${1:-}" != --verify ]]; then
     pkg install "${pkg_options[@]}" nodejs-lts npm git x11-repo termux-exec
     pkg install "${pkg_options[@]}" chromium
   fi
-  # RUN_COMMAND does not start through Termux's login launcher. Re-enter through
-  # it after installation so it loads interpreter translation for npm scripts.
   "$PREFIX/bin/login" "$0" --verify "${1:-browser}"
   exit
 fi
@@ -32,8 +26,6 @@ set -x
 mkdir -p "$report/source"
 tar -xf "$report/source.tar" -C "$report/source"
 cd "$report/source"
-# Termux supplies a rolling Android build. Use REA's runtime check before
-# installing the exact npm version from packageManager.
 node --input-type=module -e '
   import pkg from "./package.json" with { type: "json" };
   import { unsupportedRuntimeMessage } from "./scripts/lib/runtime-admission.mjs";
