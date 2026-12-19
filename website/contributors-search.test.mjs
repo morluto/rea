@@ -12,12 +12,12 @@ const body =
   '<ul><li data-contributor="alice">alice</li><li data-contributor="bob">bob</li></ul>' +
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
 
-async function contributorsPage(t, translations) {
+async function contributorsPage(t, translations, locale) {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale });
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -133,7 +133,7 @@ await test("contributors match the query restored on history navigation", async 
 });
 
 await test("contributors can be filtered when the document language is unknown", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort());
+  const page = await contributorsPage(t, (route) => route.abort(), "ar-EG");
   await page.route(origin + "/", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -145,5 +145,12 @@ await test("contributors can be filtered when the document language is unknown",
   assert.ok(await input.isVisible());
   await input.fill("@bob");
   assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
-  assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
+  const status = page.getByRole("status");
+  assert.equal(await status.textContent(), "Contributors: ١");
+
+  await page.evaluate(() => {
+    document.documentElement.lang = "en";
+  });
+  await input.fill("@alice");
+  assert.equal(await status.textContent(), "Contributors: 1");
 });
