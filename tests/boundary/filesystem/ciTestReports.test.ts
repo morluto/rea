@@ -698,6 +698,7 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   const root = await createTestTempDirectory("rea-ci-report-mixed-windows-");
   const portable = "tests/portable.test.ts";
   const windows = "tests/windows.test.ts";
+  const windowsConditional = "tests/windows-conditional.test.ts";
   const windowsTable = "tests/windows-table.test.ts";
   const macos = "tests/macos.test.ts";
   const optional = "tests/optional.test.ts";
@@ -712,6 +713,10 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
     [
       windowsTable,
       'const empty = [] as const; const windows = ["windows"] as const; const rows = process.platform === "win32" ? windows : empty; it.for(rows)("%s", () => {});',
+    ],
+    [
+      windowsConditional,
+      'it.skipIf(process.platform === "win32" ? process.arch !== "x64" : true)("Windows", () => {});',
     ],
     [macos, 'it.runIf(process.platform === "darwin")("Mac only", () => {});'],
     [
@@ -752,6 +757,7 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   const selection = await plan([
     portable,
     windows,
+    windowsConditional,
     windowsTable,
     ...optionalFiles,
   ]);
@@ -763,6 +769,7 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   await inspect(selection, { windows: "true" });
   expect(JSON.parse(await readFile(output, "utf8"))).toEqual([
     windows,
+    windowsConditional,
     windowsTable,
   ]);
   await inspect(await plan([portable, ...optionalFiles]));
