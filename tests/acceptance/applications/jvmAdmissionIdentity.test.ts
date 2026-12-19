@@ -256,13 +256,29 @@ cliTest.skipIf(realFixtureRoot === undefined)(
 );
 
 const libraryRoot = process.env.REA_TEST_JVM_LIBRARIES;
+const java8Root =
+  realFixtureRoot === undefined ? undefined : join(realFixtureRoot, "8");
 
 for (const { title, root, internalName, name, declarations } of [
   {
     title:
+      "retains both Java 8 overloads without the interface JAR through CLI and MCP",
+    root: java8Root,
+    internalName: "sample/Document",
+    name: "read",
+    declarations: [
+      [
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        ["public"],
+        { byte_length: 2, bytes_hex: "2bb0" },
+      ],
+      ["(I)I", ["public"], { byte_length: 2, bytes_hex: "1bac" }],
+    ],
+  },
+  {
+    title:
       "distinguishes a Java 8 bridge method from its typed declaration through CLI and MCP",
-    root:
-      realFixtureRoot === undefined ? undefined : join(realFixtureRoot, "8"),
+    root: java8Root,
     internalName: "sample/Word",
     name: "compareTo",
     declarations: [
