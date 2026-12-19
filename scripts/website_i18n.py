@@ -601,8 +601,12 @@ def runtime_units(root):
         if len(calls) != len(re.findall(call_start, source)):
             raise ValueError(f'{path.name}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
+        line = 1
+        offset = 0
         for call in calls:
-            yield script, json.loads(call[1]), "website/public/" + script, source.count("\n", 0, call.start()) + 1
+            line += source.count("\n", offset, call.start())
+            offset = call.start()
+            yield script, json.loads(call[1]), "website/public/" + script, line
 
 
 def read_runtime(root, page=None, *, units=None):
