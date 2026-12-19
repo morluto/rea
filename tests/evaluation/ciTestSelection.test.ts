@@ -754,6 +754,38 @@ it("selects static URL template consumers alongside quoted fixture URLs", () => 
   expect(selectedFiles(result)).toEqual([direct, indirect]);
 });
 
+it("keeps the full plan when fixture consumers exist only in examples", () => {
+  const fixture = "tests/fixtures/card.json";
+  const test = "tests/boundary/mcp/example.test.ts";
+  for (const example of [
+    '// new URL("../../fixtures/card.json", import.meta.url);',
+    '/* import "../../fixtures/card.json"; */',
+    "const sample = 'import data from \"../../fixtures/card.json\";';",
+    "const sample = 'import(\"../../fixtures/card.json\");';",
+  ]) {
+    expectFullPlan(
+      plan([fixture], { [fixture]: "{}", [test]: example }),
+      `Input is not traced to tests: ${fixture}`,
+    );
+  }
+});
+
+it("keeps the full plan for quoted examples and dynamic fixture arguments", () => {
+  const fixture = "tests/fixtures/card.json";
+  const test = "tests/boundary/mcp/example.test.ts";
+  const examples = [
+    '// readFileSync("tests/fixtures/card.json");',
+    "const example = 'readFileSync(\"tests/fixtures/card.json\");';",
+    'new URL("../../fixtures/card.json" + suffix, import.meta.url);',
+    'vi.doMock("../../fixtures/card.json" + suffix);',
+  ];
+  for (const source of examples)
+    expectFullPlan(
+      plan([fixture], { [fixture]: "{}", [test]: source }),
+      "Input is not traced to tests: tests/fixtures/card.json",
+    );
+});
+
 it("requires the complete fixture path on direct and transitive consumer edges", () => {
   const fixture = "tests/fixtures/card.json";
   const helper = "tests/fixtures/loadCard.ts";
