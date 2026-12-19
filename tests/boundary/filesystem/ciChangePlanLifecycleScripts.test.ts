@@ -66,17 +66,35 @@ it.each(["jscpd:details", "prejscpd:details", "postjscpd:details"])(
   },
 );
 
-it.each(["jscpd:details:unknown", "prejscpd:unknown", "postjscpd:unknown"])(
-  "keeps the runtime fallback for an unknown script %s",
-  (name) => {
-    const plan = classifyScript(name, "node old-hook.mjs", "node new-hook.mjs");
-    expect(plan).toMatchObject({ code: true, runtime: true });
-    expect(plan.reasons).toContain(`Shared or unknown package script: ${name}`);
-  },
-);
+it.each([
+  "jscpd:details:unknown",
+  "prejscpd:unknown",
+  "postjscpd:unknown",
+  "prebuild:termux:unknown",
+  "postcompile:termux:run",
+])("keeps the runtime fallback for an unknown script %s", (name) => {
+  const plan = classifyScript(name, "node old-hook.mjs", "node new-hook.mjs");
+  expect(plan).toMatchObject({ code: true, runtime: true });
+  expect(plan.reasons).toContain(`Shared or unknown package script: ${name}`);
+});
 
 it("keeps routing a test lifecycle hook that selects its own lane", () => {
   expect(
     classifyScript("pretest:python", "python -m pytest", "python -m pytest -q"),
   ).toMatchObject({ code: true, python: true, runtime: false });
+});
+
+it.each([
+  "precompile:termux",
+  "postcompile:termux",
+  "prebuild:termux",
+  "postbuild:termux",
+  "prebuild:termux:run",
+  "postbuild:termux:run",
+])("keeps %s with the Android build workflow", (name) => {
+  const plan = classifyScript(name, "node old-hook.mjs", "node new-hook.mjs");
+  expect(plan).toMatchObject({ code: true, workflows: true, runtime: false });
+  expect(plan.reasons).toContain(
+    `Android build script changed; real Android verification remains manual: ${name}`,
+  );
 });
