@@ -470,7 +470,12 @@ async function workflowContract() {
 
 async function requiredRun(
   changes: Record<string, string>,
-  overrides: { failed?: string; runAttempt?: string; event?: string } = {},
+  overrides: {
+    failed?: string;
+    runId?: string;
+    runAttempt?: string;
+    event?: string;
+  } = {},
 ) {
   const directory = await createTestTempDirectory("rea-ci-receipt-");
   await workflowGit(directory, ["init", "--initial-branch=main"]);
@@ -506,7 +511,7 @@ async function requiredRun(
     CI_QUALIFICATION_DIRECTORY: receiptDirectory,
     GITHUB_EVENT_NAME: overrides.event ?? "schedule",
     GITHUB_SHA: head,
-    GITHUB_RUN_ID: "100",
+    GITHUB_RUN_ID: overrides.runId ?? "100",
     GITHUB_RUN_ATTEMPT: overrides.runAttempt ?? "1",
     GITHUB_REPOSITORY: repository,
     GITHUB_OUTPUT: output,
@@ -781,3 +786,44 @@ it("preserves the qualification lookup budget across overlapping artifact pages"
     ),
   ).toHaveLength(1);
 });
+
+it.each([
+  ["GITHUB_RUN_ID", ""],
+  ["GITHUB_RUN_ID", "007"],
+  ["CI_REPOSITORY_ID", "1e0"],
+] as const)(
+  "requires fresh validation for a noncanonical %s=%s",
+  async (key, value) => {
+    const fixture = await admissionFixture();
+    const result = await executeWorkflowFixture(
+      process.execPath,
+      [qualificationScript],
+      { cwd: fixture.directory, env: { ...fixture.env, [key]: value } },
+    );
+    expect(JSON.parse(result.stdout)).toMatchObject({ run_full: true });
+    await expect(
+      readFile(join(fixture.directory, "requests.log"), "utf8"),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+it.each(["", "007"])(
+  "rejects reused receipts when the current workflow identity is ambiguous (%s)",
+  async (runId) => {
+    const { CI_FLAGS } = await import(
+      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    );
+    const outcome = await requiredRun(
+      {
+        ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
+        tier: "reused",
+        qualification_run_id: "7",
+      },
+      { runId },
+    );
+    await expect(outcome.result).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("scheduled admission receipt"),
+    });
+  },
+);
