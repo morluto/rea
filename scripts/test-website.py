@@ -739,6 +739,23 @@ class WebsiteSearchChecks(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), b"authored")
                 self.assertEqual(stylesheet.read_text(), "a { color: red; }")
 
+    def test_redirects_reject_a_draft_destination_before_writing_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for target, _ in PREPARE.REDIRECT_ROUTES.values():
+                page = site / target / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text("<html><head></head></html>")
+            page.write_text('<html><head><meta name="robots" content="noindex, follow"></head></html>')
+            with self.assertRaisesRegex(ValueError, "noindex"):
+                PREPARE.prepare_redirects(site)
+            self.assertFalse((site / "_redirects").exists())
+            for alias in PREPARE.REDIRECT_ROUTES:
+                self.assertFalse((site / alias).exists())
+            page.write_text('<html><head><template><meta name="robots" content="noindex"></template></head></html>')
+            PREPARE.prepare_redirects(site)
+            self.assertTrue((site / "_redirects").is_file())
+
     def test_late_redirect_failure_leaves_no_partial_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

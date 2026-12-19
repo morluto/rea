@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from website import (
-    HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
+    PageMetadata, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
     head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
 )
 from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
@@ -169,7 +169,7 @@ def breadcrumb_list(source, url):
     }
 
 
-class SharingHeadParser(HeadTitleParser):
+class SharingHeadParser(PageMetadata):
     """Collect the active metadata used by search images and redirect pages."""
 
     def __init__(self, source):
@@ -187,6 +187,7 @@ class SharingHeadParser(HeadTitleParser):
         super().handle_element_start(tag, attrs)
 
     def handle_head_tag(self, tag, attrs):
+        super().handle_head_tag(tag, attrs)
         if tag == "meta":
             attributes = {name: value or "" for name, value in attrs}
             name, property_key = head_meta_keys(attributes)
@@ -256,6 +257,8 @@ def prepare_redirects(site):
         if directory.exists() or directory.is_symlink():
             raise FileExistsError(f"Cannot replace existing redirect directory: {directory}")
         destination = SharingHeadParser((site / target / "index.html").read_text(encoding="utf-8"))
+        if destination.noindex:
+            raise ValueError(f"Cannot publish permanent redirect /{alias}/ to noindex destination /{target}/")
         sharing = "\n".join(str(serializer.new_tag("meta", attrs=attrs)) for _, attrs in destination.meta_tags)
         pages[directory] = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
