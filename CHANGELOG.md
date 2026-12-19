@@ -808,6 +808,8 @@
 
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
 
+- Report bytes between an NRO ASET header and its declared icon, NACP and RomFS ranges, or between two of those ranges, as unknown coverage instead of complete. Thanks @Plastic-time.
+
 - Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
 
 - Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
