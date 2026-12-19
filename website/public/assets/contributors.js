@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+let t = (message, { count }) => message.replace("{count}", () => count);
 
 const search = document.querySelector("[data-contributors-search]");
 const input = document.getElementById("contributor-search");
@@ -28,4 +28,13 @@ if (search && input && status && empty) {
   input.addEventListener("search", filterContributors);
   filterContributors();
   search.hidden = false;
+  import("./i18n.js").then(
+    ({ t: translateLabel }) => {
+      t = translateLabel;
+      filterContributors();
+    },
+    (cause) => {
+      console.error("Contributor label translation failed", cause);
+    },
+  );
 }

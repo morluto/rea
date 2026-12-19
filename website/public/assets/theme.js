@@ -57,9 +57,13 @@
       applyTheme();
     });
     updateLabel();
-    const { t: translate } = await import("./i18n.js");
-    t = translate;
-    updateLabel();
+    try {
+      const { t: translate } = await import("./i18n.js");
+      t = translate;
+      updateLabel();
+    } catch (cause) {
+      console.error("Theme label translation failed", cause);
+    }
   };
   document.addEventListener("DOMContentLoaded", () => {
     const button = document.querySelector("[data-theme-toggle]");

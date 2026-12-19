@@ -347,9 +347,17 @@ when the resulting allowance covers the answer. This is a launch-derived
 capacity, not a fixed release ceiling or an `update_analysis_settings` control.
 Incorrect guest size reports keep their separate correction guidance.
 
-An ASAR admission error supplies `details.limit` with the exact setting,
+Check the ASAR inventory error before raising a limit. When
+`inspect_artifact` reports `details.format: "asar"`, `field: "header"` and
+`failure_kind: "truncated"`, the declared header extends past the end of
+the archive. Obtain a complete copy and retry. Raising
+`asar.max_header_bytes` cannot restore missing bytes.
+
+An ASAR budget refusal supplies `details.limit` with the exact setting,
 effective value, units, bounds, scope, application point, `update_mode`,
-`pending_restart` and, when known, required bytes and value source. The agent can immediately call:
+`pending_restart` and, when known, required bytes and value source.
+For example, if the reported setting is `asar.max_header_bytes` and
+32 MiB covers the required size, call `update_analysis_settings` with:
 
 ```json
 {

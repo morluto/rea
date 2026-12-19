@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from collections import Counter
+from dataclasses import dataclass
 from html import escape, unescape
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
@@ -285,6 +286,16 @@ class Document(HTMLParser):
         if self.dom_stack[-1] is node:
             self.dom_stack.pop()
 
+    def handle_comment(self, data):
+        start = self.position()
+        opener_length = 4 if self.source.startswith("<!--", start) else 2
+        closer = self.source.find(">", start + opener_length + len(data))
+        end = len(self.source) if closer == -1 else closer + 1
+        node = Node("!--", [], start, end, self.getpos()[0], parent=self.dom_stack[-1])
+        node.end_start = start
+        node.parent.children.append(node)
+        self.nodes.append(node)
+
     def handle_data(self, data):
         self.dom_stack[-1].children.append((self.position(), self.position() + len(data)))
 
@@ -324,7 +335,7 @@ def translatable(text):
 
 
 def inline(node):
-    return all(not isinstance(child, Node) or (child.tag in INLINE and inline(child)) for child in node.children)
+    return all(not isinstance(child, Node) or child.tag == "!--" or (child.tag in INLINE and inline(child)) for child in node.children)
 
 
 def unit_text(document, node):
@@ -339,7 +350,7 @@ def unit_text(document, node):
     def visit(child):
         if not isinstance(child, Node):
             parts.append(unescape(document.source[child[0]:child[1]]))
-        elif child.tag in {"code", "kbd"} or translation_disabled(child):
+        elif child.tag == "!--" or child.tag in {"code", "kbd"} or translation_disabled(child):
             parts.append(slot(document.source[child.start:child.end]))
         else:
             parts.append(slot(document.source[child.start:child.open_end]))
@@ -476,13 +487,21 @@ def document_runtime(root, page, document, units):
 def figure_units(source, name):
     """Yield gettext keys and source nodes for translatable SVG labels."""
     context = "figure:" + name
-    for node in Document(source).nodes:
+    document = Document(source)
+    for node in document.nodes:
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
-        if not any(isinstance(child, Node) for child in node.children):
-            text = unescape(source[node.open_end:node.end_start]).strip()
-            if translatable(text):
-                yield (context, text), node
+        children = [child for child in node.children if isinstance(child, Node)]
+        if any(child.tag != "!--" for child in children):
+            continue
+        if children:
+            text, slots = unit_text(document, node)
+            visible = PLACEHOLDER.sub("", text).strip()
+        else:
+            text = visible = unescape(source[node.open_end:node.end_start]).strip()
+            slots = {}
+        if translatable(visible):
+            yield (context, text), node, slots
 
 
 def source_catalog(root):
@@ -516,8 +535,8 @@ def source_catalog(root):
         entries[("runtime", text)].comment = note
     for path in sorted((site / "assets/figures").glob("*.svg")):
         source = path.read_text(encoding="utf-8")
-        for (context, text), node in figure_units(source, path.name):
-            add(context, text, {}, "website/public/assets/figures/" + path.name, node.line)
+        for (context, text), node, slots in figure_units(source, path.name):
+            add(context, text, slots, "website/public/assets/figures/" + path.name, node.line)
     return catalog
 
 
@@ -645,10 +664,12 @@ def apply_edits(source, edits):
     return "".join(reversed(parts))
 
 
-def render_prose(source, relative, messages):
+def render_prose(source, relative, messages, *, units=None):
     """Translate complete units and restore validated original inline markup."""
+    if units is None:
+        units = prose_units(source, relative)
     edits = []
-    for context, text, slots, start, end, _ in prose_units(source, relative):
+    for context, text, slots, start, end, _ in units:
         translated = messages[(context, text)]
         if fields(text) != fields(translated):
             raise ValueError(f"{relative}: changed placeholders")
@@ -798,14 +819,14 @@ def render_attributes(source, relative, messages):
     return apply_edits(source, replacements)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None):
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None, authored=None):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
     site = root / "website/public"
     relative = source_path.relative_to(site).as_posix()
     code = language["code"]
-    source = source_path.read_text(encoding="utf-8")
-    source = render_prose(source, relative, messages)
+    source = source_path.read_text(encoding="utf-8") if authored is None else authored.source
+    source = render_prose(source, relative, messages, units=None if authored is None else authored.prose)
     metadata = PageMetadata()
     source = render_attributes(source, relative, messages)
     metadata.feed(source)
@@ -823,18 +844,26 @@ def render_page(root, source_path, language, messages, available, figures, page_
     return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content, inventory=inventory)
 
 
+@dataclass(frozen=True)
+class PageTranslation:
+    source: str
+    prose: list[tuple[str, str, dict[str, str], int, int, int]]
+    required: set[tuple[str, str]]
+    runtime_labels: list[str]
+
+
 def required_messages(root, path, template, *, runtime_labels=None):
-    keys, _ = page_requirements(root, path, template, runtime_labels=runtime_labels)
-    return keys
+    return inspect_page_translation(root, path, template, runtime_labels=runtime_labels).required
 
 
-def page_requirements(root, path, template, *, runtime_labels=None, units=None):
+def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None):
     """Collect required keys and ordered runtime labels from the same page document."""
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
     source = path.read_text(encoding="utf-8")
     document = Document(source)
-    required = {(unit[0], unit[1]) for unit in document_prose_units(document, relative)}
+    prose = document_prose_units(document, relative)
+    required = {(unit[0], unit[1]) for unit in prose}
     required.update((unit[0], unit[1]) for unit in document_attribute_units(document, relative))
     if runtime_labels is None:
         if units is None:
@@ -856,14 +885,15 @@ def page_requirements(root, path, template, *, runtime_labels=None, units=None):
                     figures.add("figure:" + target.name)
     if figures:
         required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
-    return required, runtime_labels
+    return PageTranslation(source, prose, required, runtime_labels)
 
 
-def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None):
+def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None, source=None):
     """Expose a clear English fallback instead of a stale or partially translated article."""
     relative = path.relative_to(root / "website/public").as_posix()
     code = language["code"]
-    source = path.read_text(encoding="utf-8")
+    if source is None:
+        source = path.read_text(encoding="utf-8")
     source = rewrite_edition_tags(root, path, source, language)
     source = replace_language_markup(
         source, root, relative, code, page_languages, suggestions,
@@ -896,11 +926,13 @@ def build_translations(root, destination, finalize=None):
                 raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
     catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in editions}
     units = list(runtime_units(root))
-    runtime_labels, required = {}, {}
-    for path in pages:
-        keys, runtime_labels[path] = page_requirements(root, path, template, units=units)
-        required[path.relative_to(site).as_posix()] = keys
-    page_languages = {relative: {"en"} | {code for code, messages in catalogs.items() if keys <= messages.keys()} for relative, keys in required.items()}
+    authored = {path: inspect_page_translation(root, path, template, units=units) for path in pages}
+    page_languages = {
+        path.relative_to(site).as_posix(): {"en"} | {
+            code for code, messages in catalogs.items() if page.required <= messages.keys()
+        }
+        for path, page in authored.items()
+    }
     suggestions = {"en": (SUGGESTION_OFFER, SUGGESTION_DISMISS)}
     for code, messages in catalogs.items():
         offer, dismiss = (messages.get(("runtime", text)) for text in (SUGGESTION_OFFER, SUGGESTION_DISMISS))
@@ -912,11 +944,14 @@ def build_translations(root, destination, finalize=None):
         for path in pages:
             relative = path.relative_to(site).as_posix()
             output = staging / relative
-            output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative], suggestions, inventory=inventory), encoding="utf-8")
+            output.write_text(replace_language_markup(authored[path].source, root, relative, "en", page_languages[relative], suggestions, inventory=inventory), encoding="utf-8")
         figure_sources = {}
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
-            spans = [(key, node.open_end, node.end_start) for key, node in figure_units(source, path.name)]
+            spans = [
+                (key, node.open_end, node.end_start, slots)
+                for key, node, slots in figure_units(source, path.name)
+            ]
             figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
@@ -924,8 +959,8 @@ def build_translations(root, destination, finalize=None):
             figures = set()
             for path, (source, spans) in figure_sources.items():
                 edits = [
-                    (start, end, escape(messages[key], quote=False))
-                    for key, start, end in spans
+                    (start, end, restore_inline(messages[key], slots))
+                    for key, start, end, slots in spans
                     if key in messages
                 ]
                 translated = apply_edits(source, edits)
@@ -933,14 +968,20 @@ def build_translations(root, destination, finalize=None):
                 output.parent.mkdir(parents=True, exist_ok=True)
                 output.write_text(translated, encoding="utf-8")
                 figures.add(path.relative_to(site).as_posix())
-            for path in pages:
+            for path, page in authored.items():
                 relative = path.relative_to(site).as_posix()
                 output = staging / localized_path(relative, language["code"])
                 output.parent.mkdir(parents=True, exist_ok=True)
                 rendered = (
-                    render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions, runtime_labels=runtime_labels[path], inventory=inventory)
+                    render_page(
+                        root, path, language, messages, available, figures, page_languages[relative], suggestions,
+                        runtime_labels=page.runtime_labels, inventory=inventory, authored=page,
+                    )
                     if relative in available
-                    else render_fallback(root, path, language, page_languages[relative], messages, suggestions, inventory=inventory)
+                    else render_fallback(
+                        root, path, language, page_languages[relative], messages, suggestions,
+                        inventory=inventory, source=page.source,
+                    )
                 )
                 output.write_text(rendered, encoding="utf-8")
             fallback_count = len(pages) - len(available)

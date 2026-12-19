@@ -407,7 +407,9 @@ class AgentPublishingChecks(unittest.TestCase):
             page.write_text('''<html><head><title>REA: test</title></head><body>
               <nav>Outside navigation</nav><main><aside>Shortened display paths.</aside>
               <h1>Inspect a program</h1><nav>Contents navigation</nav>
-              <ol><li><span class="flow-label">Read</span><span class="flow-node"><code>input.exe</code></span><span class="flow-note">Keep evidence.</span></li></ol>
+              <div class="toolbar home-page-nav"><button>Nested control</button>Home page navigation</div>
+              <p aria-hidden="true">Decorative label</p><p aria-hidden="TRUE" class>Uppercase attribute value.</p>
+              <ol><li><span class="flow-label extra">Read</span><span class="flow-node"><code>input.exe</code></span><span class="flow-note">Keep evidence.</span></li></ol>
               <p><a href="../other/?q=a%2Fb#code">Another guide</a></p>
               <pre><code>const value = a &lt; b ? "x_y" : "&amp;";\n  keepIndent();</code></pre>
               <details><summary>Evidence</summary><p>Hidden evidence remains available.</p></details>
@@ -425,10 +427,14 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('const value = a < b ? "x_y" : "&";\n  keepIndent();', markdown)
             self.assertIn("Hidden evidence remains available.", markdown)
             self.assertIn("Shortened display paths.", markdown)
+            self.assertIn("Uppercase attribute value.", markdown)
             self.assertRegex(markdown, r"Read\s+`input\.exe`\s+Keep evidence\.")
             self.assertIn("https://rea.tools/zh-CN/guides/other/?q=a%2Fb#code", markdown)
             self.assertIn("https://rea.tools/assets/diagram.svg", markdown)
-            for text in ("Outside navigation", "Contents navigation", "Copy code", "doNotPublish"):
+            for text in (
+                "Outside navigation", "Contents navigation", "Copy code", "doNotPublish",
+                "Nested control", "Home page navigation", "Decorative label",
+            ):
                 self.assertNotIn(text, markdown)
             self.assertFalse(fixture.with_suffix(".md").exists())
             self.assertFalse(fallback.with_suffix(".md").exists())

@@ -1,24 +1,12 @@
 import {
+  afterTypeArguments,
   callOpenAfterTypeArguments,
   isMemberAccess,
   tokenize,
 } from "./source-tokens.mjs";
 
 const KEY_FIELDS = ["name", "type", "cmd", "command", "tag"];
-const KEY = `(?:${KEY_FIELDS.join("|")})`;
-const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*=>`;
-const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*=>`;
-const FIND = String.raw`\.find(?:Last)?\(\s*`;
-const FILTER = String.raw`\.filter\(\s*`;
-
-const PATTERNS = [
-  { predicate: PLAIN, member: true },
-  { predicate: DESTRUCTURED, member: false },
-].map(({ predicate, member }) => ({
-  find: new RegExp(FIND + predicate, "gu"),
-  filter: new RegExp(FILTER + predicate, "gu"),
-  member,
-}));
+const LOOKUP_NAMES = new Set(["find", "findLast", "filter"]);
 
 const GROUP_OPEN = new Set(["(", "[", "{"]);
 const GROUP_CLOSE = new Set([")", "]", "}"]);
@@ -74,13 +62,10 @@ const keyOperandEnd = (tokens, start, binding, member) => {
     : undefined;
 };
 
-const comparesKey = (tokens, positions, match, member) => {
-  const arrow = positions.get(match.index + match[0].length - 2);
-  if (arrow === undefined || tokens[arrow].text !== "=>") return false;
+const comparesKey = (tokens, arrow, { binding, member }) => {
   const start = arrow + 1;
   const equality = firstEquality(tokens, start);
   if (equality === undefined || equality === start) return false;
-  const binding = match[1];
   if (keyOperandEnd(tokens, start, binding, member) === equality) return true;
   const end = keyOperandEnd(tokens, equality + 1, binding, member);
   if (end === undefined) return false;
@@ -91,18 +76,81 @@ const comparesKey = (tokens, positions, match, member) => {
   );
 };
 
-const parenthesisPairs = (tokens) => {
+const groupPairs = (tokens) => {
   const pairs = new Map();
   const open = [];
-  for (const token of tokens) {
+  for (const [index, token] of tokens.entries()) {
     if (token.kind !== "punct") continue;
-    if (token.text === "(") open.push(token.start);
-    else if (token.text === ")") {
+    if (GROUP_OPEN.has(token.text)) open.push(index);
+    else if (GROUP_CLOSE.has(token.text)) {
       const start = open.pop();
-      if (start !== undefined) pairs.set(start, token.start + 1);
+      if (start !== undefined) pairs.set(start, index);
     }
   }
   return pairs;
+};
+
+const keyBinding = (tokens, start, groups) => {
+  const token = tokens[start];
+  if (token?.kind === "id")
+    return { binding: token.text, member: true, end: start + 1 };
+  if (token?.text !== "{") return undefined;
+  const close = groups.get(start);
+  if (close === undefined) return undefined;
+  for (let index = start + 1; index < close; index += 1) {
+    const field = tokens[index];
+    if (
+      field.kind === "id" &&
+      (index === start + 1 || tokens[index - 1].text === ",") &&
+      KEY_FIELDS.includes(field.text) &&
+      tokens[index + 1]?.text !== ":"
+    )
+      return { binding: field.text, member: false, end: close + 1 };
+    index = groups.get(index) ?? index;
+  }
+  return undefined;
+};
+
+const arrowAfterType = (tokens, start, end, groups) => {
+  for (let index = start; index < end; index += 1) {
+    const token = tokens[index];
+    if (token.kind !== "punct") continue;
+    if (token.text === "=>") return index;
+    if (token.text === "," || token.text === ";" || token.text === "=")
+      return undefined;
+    if (token.text === "<") index = afterTypeArguments(tokens, index) - 1;
+    else index = groups.get(index) ?? index;
+  }
+  return undefined;
+};
+
+const lookupPredicate = (tokens, open, groups) => {
+  const close = groups.get(open);
+  if (close === undefined) return undefined;
+  const first = open + 1;
+  const start =
+    tokens[first]?.text === "<" ? afterTypeArguments(tokens, first) : first;
+  const parenthesized = tokens[start]?.text === "(";
+  const paramEnd = parenthesized ? groups.get(start) : undefined;
+  if ((parenthesized || start !== first) && paramEnd === undefined)
+    return undefined;
+  const key = keyBinding(tokens, parenthesized ? start + 1 : start, groups);
+  if (key === undefined) return undefined;
+  const trailingComma =
+    key.end + 1 === paramEnd && tokens[key.end]?.text === ",";
+  if (
+    paramEnd !== undefined &&
+    key.end !== paramEnd &&
+    !trailingComma &&
+    tokens[key.end]?.text !== ":"
+  )
+    return undefined;
+  let arrow = paramEnd === undefined ? key.end : paramEnd + 1;
+  if (paramEnd !== undefined && tokens[arrow]?.text === ":")
+    arrow = arrowAfterType(tokens, arrow + 1, close, groups);
+  return arrow !== undefined && tokens[arrow]?.text === "=>"
+    ? { ...key, arrow }
+    : undefined;
 };
 
 const skipSpace = (content, index) => {
@@ -121,8 +169,8 @@ const skipNonNullAssertion = (content, index) => {
   return skipSpace(content, next + 1);
 };
 
-const indexesFirstResult = (content, open, pairs) => {
-  let end = pairs.get(open);
+const indexesFirstResult = (content, open, endOfGroup) => {
+  let end = endOfGroup(open);
   if (end === undefined) return false;
   end = skipNonNullAssertion(content, end);
   const mapCall = content.startsWith("?.map(", end)
@@ -131,7 +179,7 @@ const indexesFirstResult = (content, open, pairs) => {
       ? ".map("
       : undefined;
   if (mapCall !== undefined) {
-    end = pairs.get(end + mapCall.length - 1);
+    end = endOfGroup(end + mapCall.length - 1);
     if (end === undefined) return false;
     end = skipNonNullAssertion(content, end);
   }
@@ -144,17 +192,33 @@ export const countKeyedFirstMatches = (content) => {
   if (!/\.(?:find(?:Last)?|filter)\(/u.test(content)) return 0;
   const { tokens } = tokenize(content);
   const positions = new Map(tokens.map(({ start }, index) => [start, index]));
+  const groups = groupPairs(tokens);
+  const endOfGroup = (start) => {
+    const close = tokens[groups.get(positions.get(start))];
+    return close === undefined ? undefined : close.start + close.text.length;
+  };
   let total = 0;
-  let pairs;
-  for (const { find, filter, member } of PATTERNS) {
-    for (const match of content.matchAll(find))
-      if (comparesKey(tokens, positions, match, member)) total += 1;
-    for (const match of content.matchAll(filter)) {
-      if (!comparesKey(tokens, positions, match, member)) continue;
-      pairs ??= parenthesisPairs(tokens);
-      if (indexesFirstResult(content, match.index + ".filter".length, pairs))
-        total += 1;
-    }
+  for (let index = 0; index + 2 < tokens.length; index += 1) {
+    const name = tokens[index + 1];
+    const open = tokens[index + 2];
+    if (
+      !isMemberAccess(tokens[index]) ||
+      name.kind !== "id" ||
+      !LOOKUP_NAMES.has(name.text) ||
+      open.text !== "("
+    )
+      continue;
+    const predicate = lookupPredicate(tokens, index + 2, groups);
+    if (
+      predicate === undefined ||
+      !comparesKey(tokens, predicate.arrow, predicate)
+    )
+      continue;
+    if (
+      name.text !== "filter" ||
+      indexesFirstResult(content, open.start, endOfGroup)
+    )
+      total += 1;
   }
   return total;
 };

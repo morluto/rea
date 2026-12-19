@@ -5,6 +5,7 @@ from urllib.parse import unquote, urlsplit
 
 import html5lib
 from markdown_it import MarkdownIt
+from tinycss2 import parse_stylesheet
 import yaml
 
 from website import HeadTitleParser
@@ -21,6 +22,35 @@ _FRONT_MATTER = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
+
+
+def _css_component_urls(tokens):
+    for token in tokens:
+        if token.type == "url" and token.value:
+            yield token.value
+        elif token.type == "function":
+            if token.lower_name == "url":
+                arguments = [value for value in token.arguments if value.type not in ("comment", "whitespace")]
+                if len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
+                    yield arguments[0].value
+            else:
+                yield from _css_component_urls(token.arguments)
+        elif token.type in ("{} block", "[] block", "() block"):
+            yield from _css_component_urls(token.content)
+
+
+def css_references(source):
+    """Yield decoded CSS url() tokens and string @import destinations."""
+    for rule in parse_stylesheet(source, skip_comments=True, skip_whitespace=True):
+        if rule.type not in ("at-rule", "qualified-rule"):
+            continue
+        if rule.type == "at-rule" and rule.lower_at_keyword == "import":
+            first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
+            if first is not None and first.type == "string" and first.value:
+                yield first.value
+        yield from _css_component_urls(rule.prelude)
+        if rule.content is not None:
+            yield from _css_component_urls(rule.content)
 
 
 def parse_markdown(source):
@@ -81,6 +111,31 @@ def srcset_references(tag, value):
         yield reference
 
 
+def refresh_references(tag, attrs):
+    """Yield the URL carried by an HTML meta refresh directive."""
+    if tag != "meta":
+        return
+    attributes = dict(attrs)
+    if (attributes.get("http-equiv") or "").strip().lower() != "refresh":
+        return
+    content = attributes.get("content") or ""
+    delay, separator, target = content.partition(";")
+    delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
+    if not separator or not re.fullmatch(delay_pattern, delay):
+        return
+    match = re.match(r"\s*url\s*=\s*", target, re.IGNORECASE)
+    if match is None:
+        return
+    value = target[match.end():].lstrip(" \t\n\f\r")
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        if end == -1:
+            return
+        value = value[1:end]
+    if value:
+        yield value
+
+
 class _ReferenceParser(HeadTitleParser):
     def __init__(self):
         super().__init__()
@@ -96,6 +151,7 @@ class _ReferenceParser(HeadTitleParser):
                 reference for key, value in attrs if key == "srcset"
                 for reference in srcset_references(tag, value)
             )
+            self.references.extend(refresh_references(tag, attrs))
 
 
 def html_references(source):
@@ -130,6 +186,14 @@ def markdown_references(source):
 
 def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
+
+
+def svg_references(root):
+    """Yield URL-bearing href and src attributes from a parsed SVG document."""
+    for element in root.iter():
+        for name, value in element.attrib.items():
+            if name in ("href", "{http://www.w3.org/1999/xlink}href", "src") and value:
+                yield value
 
 
 def html_named_anchors(source):

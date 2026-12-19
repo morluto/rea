@@ -3,32 +3,21 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-await test("the theme switch works before its translated labels load", async (t) => {
+const origin = "https://rea.tools";
+const openThemePage = async (t, translations) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const origin = "https://rea.tools";
-  let releaseTranslations;
-  const translationsMayLoad = new Promise((resolve) => {
-    releaseTranslations = resolve;
-  });
-  let translationsRequested;
-  const requestStarted = new Promise((resolve) => {
-    translationsRequested = resolve;
-  });
   const page = await browser.newPage();
-  t.after(() => {
-    releaseTranslations();
-    return page.close();
-  });
+  t.after(() => page.close());
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/") {
       return route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><html lang="en"><head><meta name="theme-color" content="#0b0e11" /><script defer src="/assets/theme.js"></script></head><body><button type="button" data-theme-toggle>Theme</button></body></html>',
+        body: '<!doctype html><html lang="en"><head><meta name="theme-color" content="#0b0e11" /><script defer src="/assets/theme.js"></script><script type="application/json" id="website-messages">{"Switch to dark mode":"Passer au mode sombre"}</script></head><body><button type="button" data-theme-toggle>Theme</button></body></html>',
       });
     }
     if (url.pathname === "/assets/theme.js") {
@@ -38,14 +27,30 @@ await test("the theme switch works before its translated labels load", async (t)
       });
     }
     if (url.pathname === "/assets/i18n.js") {
-      translationsRequested();
-      await translationsMayLoad;
-      return route.fulfill({
-        contentType: "text/javascript",
-        path: fileURLToPath(new URL("public/assets/i18n.js", import.meta.url)),
-      });
+      return translations(route);
     }
     return route.abort();
+  });
+  return page;
+};
+
+await test("the theme switch works before its translated labels load", async (t) => {
+  let releaseTranslations;
+  const translationsMayLoad = new Promise((resolve) => {
+    releaseTranslations = resolve;
+  });
+  let translationsRequested;
+  const requestStarted = new Promise((resolve) => {
+    translationsRequested = resolve;
+  });
+  t.after(() => releaseTranslations());
+  const page = await openThemePage(t, async (route) => {
+    translationsRequested();
+    await translationsMayLoad;
+    return route.fulfill({
+      contentType: "text/javascript",
+      path: fileURLToPath(new URL("public/assets/i18n.js", import.meta.url)),
+    });
   });
   await page.goto(`${origin}/`);
   await requestStarted;
@@ -60,6 +65,38 @@ await test("the theme switch works before its translated labels load", async (t)
     await page.evaluate(() => document.documentElement.dataset.theme),
     "light",
     "an early click still changes the theme",
+  );
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("rea-theme")),
+    "light",
+  );
+  releaseTranslations();
+  await page.getByRole("button", { name: "Passer au mode sombre" }).waitFor({
+    timeout: 5000,
+  });
+});
+
+await test("the theme switch stays usable when translated labels fail to load", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  const failureHandled = page.waitForEvent("console", {
+    predicate: (message) =>
+      message.type() === "error" && /^Theme .* failed/u.test(message.text()),
+    timeout: 5000,
+  });
+  await page.goto(`${origin}/`);
+  await failureHandled;
+  const toggle = page.locator("[data-theme-toggle]");
+  assert.equal(
+    await toggle.isVisible(),
+    true,
+    "a translation failure keeps the theme switch visible",
+  );
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to light mode");
+  await toggle.click();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.theme),
+    "light",
+    "a translation failure keeps the theme switch functional",
   );
   assert.equal(
     await page.evaluate(() => localStorage.getItem("rea-theme")),

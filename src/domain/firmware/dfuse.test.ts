@@ -270,6 +270,11 @@ it.each([
     "byte offset 6: DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
+    "a larger image size contradicted by a complete suffix",
+    { targets: [], imageSize: 64 },
+    "byte offset 6: DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+  ],
+  [
     "bytes between the last target and the suffix",
     { targets: [], gap: Uint8Array.from([0]) },
     "byte offset 11: 0 target(s) end at byte 11, but the DFU suffix begins at byte 12",
@@ -300,6 +305,32 @@ it.each([
   expect(decode(dfuseFile(fixture))).toEqual({
     ok: false,
     error: { kind: "malformed", message },
+  });
+});
+
+it("reports a cut after the prefix whose declared extent exceeds the file as truncated", () => {
+  const full = dfuseFile(
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0x0800_0000, data: [1, 2, 3, 4] }],
+    }),
+  );
+  for (const availableBytes of [27, 30, full.length - 17]) {
+    expect(decode(full.subarray(0, availableBytes))).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: {
+          availableBytes,
+          requiredBytes: full.readUInt32LE(6),
+        },
+      },
+    });
+  }
+  const withoutSuffix = full.subarray(0, full.readUInt32LE(6));
+  expect(decode(withoutSuffix)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
 
