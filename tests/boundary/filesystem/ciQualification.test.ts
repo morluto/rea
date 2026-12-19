@@ -761,3 +761,23 @@ it("reuses a recent receipt uploaded after the rerun began", async () => {
   );
   expect(decision.run_full).toBe(false);
 });
+
+it("preserves the qualification lookup budget across overlapping artifact pages", async () => {
+  const missing = (id: number) =>
+    artifact({ id, workflow_run: { ...artifact().workflow_run, id } });
+  const unrelated = Array.from({ length: 98 }, (_, i) =>
+    artifact({ id: i + 100, expired: true }),
+  );
+  const { decision, directory } = await decide(undefined, undefined, {
+    artifactPages: [
+      { total_count: 102, artifacts: [...unrelated, missing(9), missing(8)] },
+      { total_count: 102, artifacts: [missing(8), artifact()] },
+    ],
+  });
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+  expect(
+    (await readFile(join(directory, "requests.log"), "utf8")).match(
+      /actions\/runs\/8/gu,
+    ),
+  ).toHaveLength(1);
+});
