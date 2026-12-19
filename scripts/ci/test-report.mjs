@@ -9,7 +9,7 @@ import {
   isWindowsX64GatedTestSource,
 } from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
-import { summaryCell } from "./summary-text.mjs";
+import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 const root = process.cwd();
@@ -206,7 +206,7 @@ const summary = [
   "",
   ...(selection
     ? [
-        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${selection.reason}.`,
+        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${summaryTextLine(selection.reason)}.`,
         "",
       ]
     : []),
