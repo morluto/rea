@@ -698,7 +698,15 @@ def extract_catalogs(root, check=False, *, inspect_catalog=None):
     for language in inventory[1:]:
         path = directory / language["code"] / "messages.po"
         catalog = polib.pofile(path, encoding="utf-8") if path.exists() else polib.POFile(wrapwidth=88)
-        active = {(entry.msgctxt, entry.msgid) for entry in catalog if not entry.obsolete}
+        active = set()
+        seen = set()
+        for entry in catalog:
+            key = entry.msgctxt, entry.msgid
+            if key in seen:
+                raise ValueError(f"{path}: Duplicate message: {key!r}")
+            seen.add(key)
+            if not entry.obsolete:
+                active.add(key)
         if active != expected:
             changed.append(path)
         if check and not changed and inspect_catalog is not None:
