@@ -511,7 +511,9 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             (site / "sprite.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
                 '<use href="#cafe%C3%A9"/><use xlink:href="#gone"/><use href="#missing"/>'
-                '<use href="#ok" xlink:href="#ignored"/><symbol id="cafeé"/><path id="ok"/></svg>')
+                '<use href="#ok" xlink:href="#ignored"/><a href="#gone"/>'
+                '<use href="#icon\u00a0"/><use href="#icon%C2%A0"/>'
+                '<symbol id="cafeé"/><path id="ok"/><path id="icon\u00a0"/></svg>')
             errors = VERIFY.check_site(site)[3]
             self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
                 "sprite.svg: missing SVG fragment: #gone",

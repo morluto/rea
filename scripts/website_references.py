@@ -221,12 +221,22 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
+def svg_reference_attributes(root):
+    """Yield each SVG URL with whether it selects a use target."""
+    xlink_href = "{http://www.w3.org/1999/xlink}href"
+    for element in root.iter():
+        use_href = None
+        if element.tag == "{http://www.w3.org/2000/svg}use":
+            use_href = "href" if "href" in element.attrib else xlink_href
+        for name, value in element.attrib.items():
+            if name in ("href", xlink_href, "src") and value:
+                yield value, name == use_href
+
+
 def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
-    for element in root.iter():
-        for name, value in element.attrib.items():
-            if name in ("href", "{http://www.w3.org/1999/xlink}href", "src") and value:
-                yield value
+    for value, _ in svg_reference_attributes(root):
+        yield value
 
 
 SVG_URL_PRESENTATION_ATTRIBUTES = {
