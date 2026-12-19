@@ -75,6 +75,10 @@ export const registerInventoryCommands = (
       sessionTarget: { description: "JVM class file" },
       fields: {
         table: { description: "Read fields, methods or symbolic references" },
+        owner: {
+          description:
+            "Exact symbolic owner for references, such as java/lang/StringBuilder",
+        },
         name: { description: "Exact JVM member name, case-sensitive" },
         include_bytecode: {
           description:

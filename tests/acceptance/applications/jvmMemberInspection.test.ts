@@ -435,6 +435,53 @@ cliTest(
     });
     expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
     expect(parseEvidence(selected.json).normalized_result).toEqual(first);
+    const owner = "sample/Targets";
+    const exact = await inspect({ ...query, owner });
+    expect(exact).toMatchObject({
+      items: [all.items[0], all.items[4]],
+      coverage: { total: 2, exhausted: true },
+      filter_coverage: { table_total: 5, unresolved: 0 },
+    });
+    expect((await inspect({ owner: "sample.Targets" })).items).toEqual([]);
+    const fromCli = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "references",
+        "--owner",
+        owner,
+        "--name",
+        query.name,
+        "--descriptor",
+        query.descriptor,
+        "--json",
+      ],
+    });
+    expect(fromCli.exitCode, fromCli.stdout + fromCli.stderr).toBe(0);
+    expect(parseEvidence(fromCli.json).normalized_result).toEqual(exact);
+    const rejection = {
+      code: "invalid_request",
+      details: { issues: [{ path: ["owner"], reason: "invalid_value" }] },
+    };
+    const invalid = await call("inspect_jvm_members", {
+      table: "fields",
+      owner,
+    });
+    expect(parseMcpToolError(invalid).error).toMatchObject(rejection);
+    const invalidCli = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "fields",
+        "--owner",
+        owner,
+        "--json",
+      ],
+    });
+    expect(invalidCli.exitCode).toBe(1);
+    expect(invalidCli.json).toMatchObject(rejection);
     expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );

@@ -193,13 +193,15 @@ it("preserves symbolic references when the owner or selected text is unreadable"
   }
   const identity = parseJvmClassMetadata(bytes);
   if (!identity) throw new Error("Expected JVM class");
-  const read = (name?: string) => {
+  const read = (
+    filters: { name?: string; descriptor?: string; owner?: string } = {},
+  ) => {
     const page = new JvmReferencePage(
       {
         table: "references",
         offset: 0,
         limit: 10,
-        ...(name === undefined ? {} : { name, descriptor: "()I" }),
+        ...filters,
       },
       identity,
     );
@@ -214,7 +216,15 @@ it("preserves symbolic references when the owner or selected text is unreadable"
     descriptor: "()I",
   });
   expect(all.limitations).toHaveLength(1);
-  expect(read("read")).toMatchObject({
+  expect(read({ owner: "sample/Targets" })).toMatchObject({
+    filter_coverage: { table_total: 5, unresolved: 1 },
+    coverage: { total: 4 },
+  });
+  expect(read({ owner: "missing", descriptor: "I" })).toMatchObject({
+    filter_coverage: { table_total: 5, unresolved: 0 },
+    coverage: { total: 0 },
+  });
+  expect(read({ name: "read", descriptor: "()I" })).toMatchObject({
     filter_coverage: { table_total: 5, unresolved: 3 },
     coverage: { total: 0, exhausted: true },
     items: [],

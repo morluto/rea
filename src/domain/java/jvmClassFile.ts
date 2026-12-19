@@ -402,10 +402,11 @@ const readMemberReferences = (
     const kind = memberReferenceKind(pool.tags[slot]);
     if (kind === null) continue;
     const owner = pool.first[slot]!;
+    const ownerName = pool.first[owner]!;
     const pair = pool.second[slot]!;
     const name = pool.first[pair]!;
     const descriptor = pool.second[pair]!;
-    if (page.select(name, descriptor, read))
+    if (page.select(name, descriptor, read, ownerName))
       page.add(
         {
           index,
@@ -414,7 +415,7 @@ const readMemberReferences = (
           byte_offset: offsets[slot]!,
           byte_length: 5,
           class_index: owner,
-          owner_index: pool.first[owner]!,
+          owner_index: ownerName,
           name_and_type_index: pair,
           name_index: name,
           descriptor_index: descriptor,
