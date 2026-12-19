@@ -499,6 +499,7 @@
 * **firmware:** bound retained vector table pages by bytes ([#19087](https://github.com/morluto/rea/issues/19087)) ([09b43e2](https://github.com/morluto/rea/commit/09b43e2ac00fe4c48594d85117d204182d57561f))
 * **firmware:** honor queued predecessor cancellation when abort propagation stops ([#19767](https://github.com/morluto/rea/issues/19767)) ([d79ec1a](https://github.com/morluto/rea/commit/d79ec1a21754e73e08894e0d7eead6ec60658079))
 * **firmware:** keep AVR vector width ambiguous after padded jumps ([#20757](https://github.com/morluto/rea/issues/20757)) ([5e30767](https://github.com/morluto/rea/commit/5e3076748b35fa4710c2bce0fd29ceacf1adee44))
+* **firmware:** keep vector reads within the address space ([#21327](https://github.com/morluto/rea/issues/21327)) ([1659fcb](https://github.com/morluto/rea/commit/1659fcb64d7064c073cb4d8d19a60ef63021dc57))
 * **firmware:** report the expired phase budget and respect the publication timeout ceiling ([#19271](https://github.com/morluto/rea/issues/19271)) ([0d345aa](https://github.com/morluto/rea/commit/0d345aa29a5038392cdcca99be97ba632c8cd714))
 * **fit:** report a short devicetree header as truncated ([#21082](https://github.com/morluto/rea/issues/21082)) ([41673fd](https://github.com/morluto/rea/commit/41673fd5b6f7be36c8848390ee63e1f0d483bfe4))
 * **flutter:** bound retained Dart AOT string pages by bytes ([#19088](https://github.com/morluto/rea/issues/19088)) ([e91a183](https://github.com/morluto/rea/commit/e91a1839063be014ea8dd9184eab6c539390c75f))
@@ -534,6 +535,7 @@
 * **graphql:** preserve oversized retained contract rows ([#18608](https://github.com/morluto/rea/issues/18608)) ([57d6259](https://github.com/morluto/rea/commit/57d6259b1af9126b0ba2f3041d5d8c6c3a7f8e00))
 * **har:** accept captures from pinned Playwright 1.65.1 ([#18771](https://github.com/morluto/rea/issues/18771)) ([b9f157a](https://github.com/morluto/rea/commit/b9f157af17725e31f7f045ebbfcc069e94fd7a17))
 * **hardening:** read 8-byte DT_HASH entries on 64-bit s390 and Alpha ([#20451](https://github.com/morluto/rea/issues/20451)) ([9abfc44](https://github.com/morluto/rea/commit/9abfc44c35c1fb09641a6edb4371c6429f23cf74))
+* **hex-records:** report a cut final record as truncated ([#21349](https://github.com/morluto/rea/issues/21349)) ([63c6dea](https://github.com/morluto/rea/commit/63c6dea18a7b51862d2d21f40c33da1cd8f9c5f4))
 * **hopper-verifier:** restore npm run verify:hopper on current main ([#11800](https://github.com/morluto/rea/issues/11800)) ([25970da](https://github.com/morluto/rea/commit/25970da814db999d207396c2849e83397af6bca6))
 * **hopper:** cap bridge frames until authentication ([#19333](https://github.com/morluto/rea/issues/19333)) ([d6c0530](https://github.com/morluto/rea/commit/d6c0530d1cfbfd59a510ceb80df100edaaafed92))
 * **hopper:** drain synchronous bridge failures without recursive sends ([#19667](https://github.com/morluto/rea/issues/19667)) ([f03d2c0](https://github.com/morluto/rea/commit/f03d2c09968d9e42a1aacc4a426c335dcd4739d6))
@@ -2504,6 +2506,7 @@
 * **yara:** mark the CLI and MCP boundary suites as distinct adapters ([#20643](https://github.com/morluto/rea/issues/20643)) ([518a5f4](https://github.com/morluto/rea/commit/518a5f4ecc2000d7e1f45706c31c59cbf4138887))
 * **yara:** run real YARA-X provider cases on Windows ([#20419](https://github.com/morluto/rea/issues/20419)) ([c872741](https://github.com/morluto/rea/commit/c8727419e23c770b475270f54039d2fbefa5dc3d))
 * **zcode:** share the fallback status fixture ([#19369](https://github.com/morluto/rea/issues/19369)) ([3010ea3](https://github.com/morluto/rea/commit/3010ea325ffaf0b001e42b200db8458503905cf8))
+* **zip:** expect truncated fixed records through inventory ([#21351](https://github.com/morluto/rea/issues/21351)) ([bd14e4d](https://github.com/morluto/rea/commit/bd14e4dac49f8301ef0a4d11a27667dda2964809))
 
 
 ### Continuous Integration
