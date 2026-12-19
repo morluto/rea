@@ -23,8 +23,6 @@ it("requests complete Evidence only for budgeted tools that select neither detai
     expect(completeEvidenceArguments("inspect_managed_members", selected)).toBe(
       selected,
     );
-  // A tool whose omitted detail is not budgeted, and a forwarded upstream
-  // tool, are sent as written.
   const desktop = { path: "/apps/game" };
   expect(
     completeEvidenceArguments("inspect_desktop_application", desktop),

@@ -93,8 +93,6 @@ describe("PE import stable filesystem boundary", () => {
     const service = createPeImportsService();
     const dlls = await service.inspect({ path: threeDlls, max_dlls: 1 });
     if (dlls.ok) throw new Error("Expected DLL budget failure");
-    // Null-terminated descriptor and thunk tables declare no total, so the
-    // refusal states an unknown count rather than the stopping counter.
     expect(dlls.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       message: expect.stringContaining(

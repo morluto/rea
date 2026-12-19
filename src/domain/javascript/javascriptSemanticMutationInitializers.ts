@@ -64,12 +64,6 @@ interface ExpressionAncestry {
   readonly siblings: WeakMap<t.Node, ExpressionSiblings | null>;
 }
 
-/**
- * Initializer positions depend only on a node and its parent map, which one
- * analysis builds once and never changes. Different mutations and initializers
- * re-derive the same positions along shared ancestry, so retain the first
- * result for as long as its parent map is reachable.
- */
 interface InitializerPositionCache {
   readonly direct: WeakMap<t.Node, StatementPosition | null>;
   readonly topLevel: WeakMap<t.Node, StatementPosition | null>;
@@ -93,8 +87,6 @@ interface InitializerPositionCache {
     t.Node,
     ReadonlyMap<t.Node, number> | null
   >;
-  // One source context bounds retained ancestry facts to O(AST), even when
-  // an expression contains many distinct writes. Reuse its descendant paths.
   expressionAncestry: ExpressionAncestry | undefined;
 }
 
@@ -204,7 +196,6 @@ const sameStatementPosition = (
   left.index === right.index &&
   left.declaratorIndex === right.declaratorIndex;
 
-/** Statement position of a node evaluated once by the program, outside loops and functions. */
 const computeTopLevelStatementPosition = (
   node: t.Node | undefined,
   parents: WeakMap<t.Node, t.Node>,
@@ -233,8 +224,6 @@ const computeTopLevelStatementPosition = (
   return null;
 };
 
-// Effect ordering asks for the same capture and effect positions once per
-// candidate record, so a growing record set would repeat each ancestry walk.
 const cachedTopLevelStatementPosition = cachedStatementPosition(
   "topLevel",
   computeTopLevelStatementPosition,
@@ -245,7 +234,6 @@ const topLevelStatementPosition = (
 ): StatementPosition | null =>
   node === undefined ? null : cachedTopLevelStatementPosition(node, parents);
 
-/** Order effects only in a non-repeating top-level activation. */
 export const semanticTopLevelEffectFollowsCapture = (
   capture: t.Node,
   effect: t.Node | undefined,
@@ -299,19 +287,16 @@ const semanticScopeEffect = (
   return marker;
 };
 
-/** A derived scope-end effect keeps finalization separate from source evaluation. */
 export const semanticScopeExitEffect = (
   scope: t.Node,
   positionOwner = scope,
 ): t.Node => semanticScopeEffect(scope, positionOwner, "exit");
 
-/** An array's iterator acquisition precedes the pattern's element targets. */
 export const semanticArrayPatternAcquisitionEffect = (
   scope: t.ArrayPattern,
   positionOwner: t.Node | undefined,
 ): t.Node => semanticScopeEffect(scope, positionOwner ?? scope, "acquire");
 
-/** The array pattern that owns a recorded native iterator close. */
 export const semanticArrayPatternCloseScope = (
   effect: t.Node | undefined,
 ): t.ArrayPattern | undefined => {
@@ -322,7 +307,6 @@ export const semanticArrayPatternCloseScope = (
     : undefined;
 };
 
-/** Whether an effect belongs to the opening or closing of an array pattern. */
 export const isSemanticArrayPatternEffect = (
   effect: t.Node | undefined,
 ): boolean =>
@@ -355,7 +339,6 @@ const withinScopeExit = (
   return false;
 };
 
-/** Include expression order when a write operation contains the read site. */
 export const semanticEffectFollowsReference = (
   reference: t.Node,
   effect: t.Node | undefined,
@@ -374,8 +357,6 @@ export const semanticEffectFollowsReference = (
   let current: t.Node | undefined = reference;
   let child: t.Node | undefined;
   while (current !== undefined && current !== effect) {
-    // A function body or instance field value runs later, on its own
-    // activation, even when it is written inside the effect.
     if (t.isFunction(current) || delayedInstanceFieldValue(current, child))
       break;
     child = current;
@@ -427,7 +408,6 @@ export const semanticEffectTiming = (
       return exit.phase === "exit" || site === exit.scope ? "after" : "before";
     effect = exit.scope;
   }
-  // Invocation receives arguments after their values have been selected.
   if (
     site === effect &&
     (t.isCallExpression(site) ||
@@ -463,11 +443,6 @@ export const semanticEffectTiming = (
   return "unknown";
 };
 
-/**
- * Whether `node` runs when the program body itself runs: no function body or
- * instance field value, which run later, on a call or a construction, lies
- * between it and the program.
- */
 const runsInProgramActivation = (
   node: t.Node,
   program: t.Node,
@@ -486,7 +461,6 @@ const runsInProgramActivation = (
   return true;
 };
 
-/** The for-in/of loop whose body runs `node` in the same activation. */
 const semanticEnclosingIteration = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -506,7 +480,6 @@ const semanticEnclosingIteration = (
   return undefined;
 };
 
-/** Memoize descendant paths toward the currently compared source expression. */
 const expressionSiblings = (
   earlier: t.Node,
   later: t.Node,
@@ -553,7 +526,6 @@ const expressionSiblings = (
   return result;
 };
 
-/** Index existing child arrays once; wide literals/calls need no repeated copies. */
 const expressionChildIndices = (
   node: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -600,7 +572,6 @@ const expressionChildIndices = (
   return indices;
 };
 
-/** Unproved ordering stays distinct from proof that a write follows the read. */
 const expressionEvaluationOrder = (
   earlier: t.Node,
   later: t.Node | undefined,
@@ -709,7 +680,6 @@ const directMutationPosition = cachedStatementPosition(
   computeDirectMutationPosition,
 );
 
-/** Prove that an unconditional member replacement precedes this read. */
 export const semanticDefiniteEffectPrecedesReference = (
   effect: t.Node,
   reference: t.Node,
@@ -726,7 +696,6 @@ export const semanticDefiniteEffectPrecedesReference = (
   );
 };
 
-/** Order a selected value before a later effect in this non-repeating body. */
 export const semanticReadPrecedesEffectWithinActivation = (
   read: t.Node,
   effect: t.Node,
@@ -743,7 +712,6 @@ export const semanticReadPrecedesEffectWithinActivation = (
   );
 };
 
-/** Order straight-line source effects in one activation, preserving deferred/repeating unknowns. */
 export const semanticEffectTimingWithinActivation = (
   site: t.Node,
   effect: t.Node | undefined,
@@ -766,7 +734,6 @@ const computeReferenceInitializerPosition: StatementPositionResolver = (
   node,
   parents,
 ) => {
-  // Defaults live inside the declaration pattern rather than its initializer.
   let current = node;
   while (true) {
     const direct = directInitializerPosition(current, parents);
@@ -802,7 +769,6 @@ const referenceInitializerPosition = cachedStatementPosition(
   computeReferenceInitializerPosition,
 );
 
-/** Parameter-to-body copies and ordinary expressions share one position owner. */
 const initializerPosition = (
   initializer: JavaScriptSemanticBindingState["initializers"][number],
   parents: WeakMap<t.Node, t.Node>,
@@ -829,7 +795,6 @@ const positionedInitializers = (
   })),
 ];
 
-/** Resolve origins at their use or capture, never at a later transitive effect. */
 export const semanticMutationInitializers = (
   binding: JavaScriptSemanticBindingState,
   mutation: t.Node,
@@ -856,8 +821,6 @@ export const semanticMutationInitializers = (
     parents,
   );
   return {
-    // A proven earlier assignment replaces even an import-equals value. A
-    // capture before or inside an uncertain assignment retains the full binding.
     directOrigins: replacesEntry ? [] : binding.directOrigins,
     initializers: binding.initializers.filter((initializer) =>
       retained.has(initializer),
@@ -868,7 +831,6 @@ export const semanticMutationInitializers = (
   };
 };
 
-/** Function ownership is independent of uncertain ordering within a loop. */
 const bindingEnclosingFunction = (
   read: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -900,7 +862,6 @@ const bindingEnclosingFunction = (
   return result ?? undefined;
 };
 
-/** Reuse immutable ancestry facts across reads nested in the same expression. */
 const bindingReadPosition = (
   read: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -960,7 +921,6 @@ const bindingReadPosition = (
   return result;
 };
 
-/** Check whether declaration rules or known execution order can reject a write. */
 export const semanticBindingMayRejectAssignmentAt = (
   binding: JavaScriptSemanticBindingState,
   access: t.Node,
@@ -984,11 +944,7 @@ export const semanticBindingMayRejectAssignmentAt = (
   const { position, initializer } = bindingReadPosition(access, parentsByNode);
   const end = statementPosition(declaration, parentsByNode, declarator);
   if (position === null || end === null) return false;
-  // The RHS runs before any binding is initialized. Defaults inside the
-  // binding pattern itself can run after earlier targets are initialized.
   if (initializer === declarator) return true;
-  // A standalone block executes at its own position in the parent list.
-  // Stop at scopes that are not themselves statements in an ordered list.
   let before: StatementPosition | null = position;
   while (before !== null && before.owner !== end.owner) {
     before = t.isBlockStatement(before.owner)
@@ -998,12 +954,10 @@ export const semanticBindingMayRejectAssignmentAt = (
   return before !== null && positionPrecedes(before, end);
 };
 
-/** Repeated member reads share unknown ordering, while retaining their source sites. */
 export const semanticCaptureOrderingIdentity = (
   capture: t.Node,
   parents: WeakMap<t.Node, t.Node>,
 ): t.Node => {
-  // Calls can have a distinct invocation effect at their own selection site.
   if (!t.isMemberExpression(capture) && !t.isOptionalMemberExpression(capture))
     return capture;
   const loop = bindingReadPosition(capture, parents).repeatingLoop;
@@ -1015,7 +969,6 @@ export const semanticCaptureOrderingIdentity = (
     parent = parents.get(child)
   )
     child = parent;
-  // These inputs run once, before the repeating portion of the loop.
   if (
     (t.isForStatement(loop) && child === loop.init) ||
     ((t.isForInStatement(loop) || t.isForOfStatement(loop)) &&
@@ -1025,16 +978,12 @@ export const semanticCaptureOrderingIdentity = (
   return loop;
 };
 
-/** Select a local alias at its read, before any later straight-line reassignment. */
 type SemanticBindingRead = {
   readonly status: "ordered" | "unresolved";
-  /** A retained initializer executes on paths reaching this particular read. */
   readonly hasDefiniteInitializer: boolean;
-  /** Unresolved reads retain all possible origins for conservative alias effects. */
   readonly binding: JavaScriptSemanticBindingState;
 };
 
-/** A hoisted function needs a module-level use after initialization, not a later declaration. */
 const moduleFunctionFirstRead = (
   declaration: t.FunctionDeclaration,
   body: readonly t.Statement[],
@@ -1144,7 +1093,6 @@ const moduleFunctionFirstRead = (
         }
         if (globalReceivers.has(current)) continue;
         if (visiting.has(current)) {
-          // A back edge has no finite identity proof; retain uncertainty.
           globalReceivers.set(current, null);
           continue;
         }
@@ -1319,7 +1267,6 @@ const moduleFunctionFirstRead = (
       }
       return receiverBounds.get(root) ?? null;
     };
-    // A single owner-specific bound serves every literal read in this body.
     const prototypeBounds = new Map<
       SemanticPrototypeOwner,
       ReceiverBound | null
@@ -1345,7 +1292,6 @@ const moduleFunctionFirstRead = (
       prototypeBounds.set(owner, bound);
     }
     const receiverAtRead = (input: t.Node, read: t.Node): boolean | null => {
-      // Allocation provenance follows the same initializer DAG as receiver identity.
       const identity = globalReceiver(input);
       for (const owner of receiverPrototypeOwners.get(input) ?? []) {
         const bound = prototypeBounds.get(owner);
@@ -1407,7 +1353,6 @@ const moduleFunctionFirstRead = (
       if (fn == null || active.has(fn)) return;
       const current = indexedReads.get(fn);
       if (current === null || current === undefined) return;
-      // Indirect activations and live exports have no proven module timing.
       indexedReads.set(
         fn,
         active.size > 0 || t.isExportSpecifier(parent)
@@ -1435,8 +1380,6 @@ const moduleFunctionFirstRead = (
             definitionKeys.set(node, parent);
           }
           if (t.isFunction(node)) active.add(node);
-          // Direct eval sees lexical module/CommonJS bindings too. Its
-          // scope-owned sites are complete before ambient indexing starts.
           if (
             t.isCallExpression(node) &&
             state !== undefined &&
@@ -1466,8 +1409,6 @@ const moduleFunctionFirstRead = (
                 source.projection.length > 1;
               if (!projected && receiverAtRead(source.node, node) === false)
                 continue;
-              // Select the receiver through the shared property-reference owner.
-              // Unknown/iterated sources retain possible activation.
               if (projected && source.iterationSources === undefined) {
                 let receiver: t.Node | undefined = source.node;
                 for (const key of source.projection.slice(0, -1)) {
@@ -1572,8 +1513,6 @@ const moduleFunctionFirstRead = (
                       )
                     );
                   })()));
-            // Classic scripts expose hoisted functions through the global object.
-            // Property names are not referenced identifiers; keep their read timing too.
             if (!ownMethod && receiverAtRead(receiver, node) !== false) {
               name = selected;
               if (name === null) {
@@ -1595,7 +1534,6 @@ const moduleFunctionFirstRead = (
         },
       });
     }
-    // Unknown global keys share one timing fact across the module functions.
     for (const fn of functions.values()) {
       if (fn == null) continue;
       const current = indexedReads.get(fn);
@@ -1608,8 +1546,6 @@ const moduleFunctionFirstRead = (
         );
     }
   }
-  // Callee resolution can query timing during the ambient walk. Source reads
-  // stay fixed; consume each newly observed opaque call once without rescanning.
   const sites = state === undefined ? [] : semanticGlobalCodeSites(state);
   while (retained.opaqueSitesIndexed < sites.length) {
     const site = sites[retained.opaqueSitesIndexed++];
@@ -1662,8 +1598,6 @@ export const semanticBindingAtRead = (
     binding.referenceInitializers.length === 0 &&
     !binding.definitions.some(({ kind }) => kind === "assignment")
   ) {
-    // The class self name is initialized before fields/static blocks run and
-    // before a body method can be invoked, but not during heritage/key evaluation.
     const owner = soleInitializer.node;
     let child = read;
     let memberPart: t.Node | undefined;
@@ -1699,8 +1633,6 @@ export const semanticBindingAtRead = (
         : initializerPosition(reference, parents, true)
       : initializerPosition(initializer, parents);
   const { position, repeatingLoop } = bindingReadPosition(read, parents);
-  // Coverage and latest-value selection are independent. A preceding write
-  // can cover entry even when another write's order remains unknown.
   const initializerCoversRead = (
     entry: Parameters<typeof initializerPosition>[0],
     isReference: boolean,
@@ -1792,7 +1724,6 @@ export const semanticBindingAtRead = (
     position === null ||
     sourcePosition.owner !== position.owner;
   if (uncertainOrder && moduleConstInitializedBeforeActivation)
-    // Initialization coverage does not order a capture in another activation.
     return { status: "unresolved", binding, hasDefiniteInitializer: true };
   if (uncertainOrder)
     return { status: "unresolved", binding, hasDefiniteInitializer };
@@ -1813,7 +1744,6 @@ export const semanticBindingAtRead = (
     binding: {
       ...binding,
       ...selected.binding,
-      // Later assignment definitions do not describe the value captured here.
       definitions: binding.definitions.filter(
         ({ kind }) => kind !== "assignment",
       ),
@@ -1853,7 +1783,6 @@ const selectInitializers = (
         read,
         parents,
       );
-      // Failure to prove precedence is not proof that the write happens later.
       if (order === "unresolved") return undefined;
       if (order === "before") preceding.push(origin);
     }
@@ -1863,9 +1792,6 @@ const selectInitializers = (
     binding,
     parents,
   );
-  // Preserve the owner's identity when selection removes no facts. Consumers
-  // can then reuse the binding's dependency-aware provenance memo rather than
-  // treating every equivalent read as a new temporal snapshot.
   if (
     binding.initializers.every((initializer) => retained.has(initializer)) &&
     binding.referenceInitializers.every((initializer) =>
@@ -1886,9 +1812,6 @@ const selectInitializers = (
   };
 };
 
-/** Logical writes may keep prior aliases. An RHS fact alone does not prove an
- * empty local: the complete binding must exclude incoming/default/other writes.
- */
 const initializerMayRetainEntry = (
   initializer: JavaScriptSemanticBindingState["initializers"][number],
   binding: JavaScriptSemanticBindingState,
@@ -1921,7 +1844,6 @@ const initializerMayRetainEntry = (
   return !emptyLocal;
 };
 
-/** Certain writes replace prior origins; short-circuit writes retain both. */
 const retainedInitializerOrigins = (
   origins: readonly {
     readonly initializer: JavaScriptSemanticBindingState["initializers"][number];
@@ -1955,7 +1877,6 @@ const retainedInitializerOrigins = (
   };
 };
 
-/** Locate an initializer or completed return-expression capture in its body. */
 export const semanticCapturePosition = (
   node: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -1985,7 +1906,6 @@ export const semanticCapturePosition = (
   }
 };
 
-/** Intermediate values must themselves have been initialized before capture. */
 export const semanticBindingPrecedesCapture = (
   binding: JavaScriptSemanticBindingState,
   capture: t.Node,
@@ -2003,7 +1923,25 @@ export const semanticBindingPrecedesCapture = (
   );
 };
 
-/** A preceding initializer and capture in one body precede its later effect. */
+export const semanticBindingPrecedesInvocation = (
+  binding: JavaScriptSemanticBindingState,
+  call: t.CallExpression | t.OptionalCallExpression,
+  parents: WeakMap<t.Node, t.Node>,
+): boolean => {
+  const read = bindingReadPosition(call, parents);
+  if (read.position === null || read.repeatingLoop !== undefined) return false;
+  return binding.initializers.some((initializer) => {
+    const declaration = parents.get(initializer.node);
+    const initialized = initializerPosition(initializer, parents);
+    return (
+      t.isVariableDeclarator(declaration) &&
+      declaration.init === initializer.node &&
+      initialized !== null &&
+      positionPrecedes(initialized, read.position!)
+    );
+  });
+};
+
 export const semanticBindingEffectFollowsCapture = (
   binding: JavaScriptSemanticBindingState,
   capture: t.Node,
@@ -2018,7 +1956,6 @@ export const semanticBindingEffectFollowsCapture = (
   );
 };
 
-/** A local declaration resets its lexical value before an ordinary member read. */
 export const semanticBindingEffectFollowsRead = (
   binding: JavaScriptSemanticBindingState,
   read: t.Node,
@@ -2030,7 +1967,6 @@ export const semanticBindingEffectFollowsRead = (
     selected !== null &&
     binding.initializers.some((initializer) => {
       const declaration = parents.get(initializer.node);
-      // Later assignments do not undo the declaration's reset each activation.
       if (
         !t.isVariableDeclarator(declaration) ||
         declaration.init !== initializer.node
@@ -2043,7 +1979,6 @@ export const semanticBindingEffectFollowsRead = (
   );
 };
 
-/** Ignore later escapes only while reading earlier references in one activation. */
 export const semanticEscapeFollowsCapture = (
   binding: JavaScriptSemanticBindingState,
   capture: t.Node,
@@ -2057,8 +1992,6 @@ export const semanticEscapeFollowsCapture = (
     !semanticBindingPrecedesCapture(binding, capture, parents)
   )
     return false;
-  // A literal allocates here. Aliases are evaluated at the same capture point,
-  // so an outer/persistent origin still receives all of its own escape effects.
   const origin = unwrapJavaScriptExpression(initializer.node).node;
   if (
     !t.isObjectExpression(origin) &&
@@ -2071,8 +2004,6 @@ export const semanticEscapeFollowsCapture = (
   const capturePosition = semanticCapturePosition(capture, parents);
   const exit = scopeEffectOwners.get(escape);
   if (exit !== undefined) {
-    // Unlike a source-global ordering proof, this binding was initialized in
-    // the captured body. Its later sibling scope exits follow this activation.
     const { scope, positionOwner } = exit;
     const exitPosition = t.isStatement(scope)
       ? statementPosition(scope, parents)
@@ -2101,7 +2032,6 @@ export const semanticEscapeFollowsCapture = (
   );
 };
 
-/** Explicit wrapper facts and program `var` redeclarations retain their lexical identity. */
 export const commonJsWrapperBindingDeclaration = (
   node: t.Node,
   name: string,
@@ -2122,17 +2052,13 @@ export const commonJsWrapperBindingDeclaration = (
     ![...binding.declarationKinds].every((kind) => kind === "var")
   )
     return undefined;
-  // The index owns explicit wrapper parameters, including ones with no source
-  // redeclaration. Babel's module classification does not invalidate that fact.
   if (binding.hostOrigin === "commonjs-wrapper") return binding;
-  // A program var shares the wrapper binding only when the host is known.
   return javaScriptRuntimeContext(state.program) === "commonjs" &&
     binding.declarationKinds.size > 0
     ? binding
     : undefined;
 };
 
-/** Retained value and pattern stores share one source-ordered write boundary. */
 export const semanticBindingHasPriorValueWrite = (
   site: t.Node,
   binding: JavaScriptSemanticBindingState,
@@ -2175,7 +2101,6 @@ export const semanticBindingHasPriorValueWrite = (
   );
 };
 
-/** A program-level `var` redeclaration still denotes its untouched CJS wrapper parameter. */
 export const isUnmodifiedCommonJsWrapperBinding = (
   node: t.Node,
   name: string,
@@ -2188,7 +2113,6 @@ export const isUnmodifiedCommonJsWrapperBinding = (
   );
 };
 
-/** Identify a global name only when no lexical or dynamic environment shadows it. */
 export const isUnshadowedGlobal = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,

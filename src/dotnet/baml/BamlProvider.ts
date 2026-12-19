@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { BAML_PROVIDER_IDENTITY } from "./BamlProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -23,7 +23,6 @@ import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFa
 
 const OPERATION = "inspect_baml";
 
-/** The decoder's limits are named after the caller's budgets. */
 const isBudget = (name: string): name is BamlReadBudget =>
   name === "max_records" ||
   name === "max_elements" ||
@@ -72,14 +71,13 @@ const failureFor = (
   );
 };
 
-/** Portable BAML reader over one bounded, identity-checked regular file. */
 export class BamlProvider implements BamlPort {
   readonly identity = BAML_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       BAML_PROVIDER_IDENTITY,
       OPERATION,
     );

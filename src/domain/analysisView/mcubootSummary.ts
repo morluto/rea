@@ -9,11 +9,6 @@ import { offset } from "../formatMetadata/primitives.js";
 
 export const MCUBOOT_SUMMARY_SAMPLE_LIMIT = 8;
 
-/**
- * Compact root facts for an MCUboot image's summary view, replacing full TLV,
- * signature, digest, and dependency arrays with exact counts and bounded samples
- * while complete details remain in retained Evidence.
- */
 export const mcubootSummaryMetadataSchema = mcubootMetadataSchema
   .omit({
     encryption_tlvs: true,
@@ -46,7 +41,6 @@ export const mcubootSummaryMetadataSchema = mcubootMetadataSchema
     omitted_dependencies: offset,
   });
 
-/** Project compact MCUboot root metadata for summary views. */
 export const summarizeMcuboot = (
   metadata: McubootMetadata,
 ): z.infer<typeof mcubootSummaryMetadataSchema> => {

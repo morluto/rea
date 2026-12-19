@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "./ManagedFeatureInventoryProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -71,14 +71,13 @@ const failureFor = (
   );
 };
 
-/** Feature inventory over one bounded, identity-checked managed assembly. */
 export class ManagedFeatureInventoryProvider implements ManagedFeatureInventoryPort {
   readonly identity = MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY,
       OPERATION,
     );

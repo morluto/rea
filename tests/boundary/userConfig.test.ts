@@ -1,16 +1,20 @@
 import {
+  chmod,
+  link,
   mkdir,
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseConfig } from "../../src/config/parseConfig.js";
 import {
@@ -24,9 +28,49 @@ import {
   updateUserConfig,
 } from "../../src/application/UserConfigurationStore.js";
 
+const collision = vi.hoisted(() => ({
+  create: undefined as ((backup: string) => Promise<void>) | undefined,
+  swap: undefined as ((backup: string) => Promise<void>) | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    link: async (...args: Parameters<typeof actual.link>) => {
+      const [source, destination] = args;
+      if (
+        collision.create !== undefined &&
+        typeof destination === "string" &&
+        destination.endsWith(".rea.backup")
+      ) {
+        const create = collision.create;
+        collision.create = undefined;
+        await create(destination);
+      }
+      return actual.link(source, destination);
+    },
+    lstat: async (...args: Parameters<typeof actual.lstat>) => {
+      const [path] = args;
+      if (
+        collision.swap !== undefined &&
+        typeof path === "string" &&
+        path.endsWith(".rea.backup")
+      ) {
+        const swap = collision.swap;
+        collision.swap = undefined;
+        await swap(path);
+      }
+      return actual.lstat(path);
+    },
+  };
+});
+
 const roots: string[] = [];
 
 afterEach(async () => {
+  collision.create = undefined;
+  collision.swap = undefined;
   await Promise.all(
     roots.splice(0).map((path) => rm(path, { recursive: true, force: true })),
   );
@@ -97,9 +141,19 @@ describe("parseUserConfig", () => {
         ],
       }),
     });
-    // The environment value stays with the WASM provider, whose
-    // directory_not_absolute diagnostic does not disable unrelated tools.
     expect(parseConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" }).ok).toBe(true);
+  });
+
+  it("refuses to save a relative REA_KUNA_COMMAND that the Kuna lane leaves to its own admission", () => {
+    expect(parseUserConfig({ REA_KUNA_COMMAND: "bin/kuna" })).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          { setting: "REA_KUNA_COMMAND", constraint: "must be absolute" },
+        ],
+      }),
+    });
+    expect(parseConfig({ REA_KUNA_COMMAND: "bin/kuna" }).ok).toBe(true);
   });
 
   it("rejects non-string values", () => {
@@ -132,6 +186,97 @@ describe("applyUserConfigurationDefaults", () => {
     });
     expect([...merged.savedDefaults]).toEqual(["GHIDRA_INSTALL_DIR"]);
     expect(Object.isFrozen(merged.environment)).toBe(true);
+  });
+});
+
+describe("UTF-8 signature in REA user settings", () => {
+  const signature = Buffer.from([0xef, 0xbb, 0xbf]);
+  const writeConfig = async (bytes: Buffer) => {
+    const xdg = tempHome();
+    const environment = { XDG_CONFIG_HOME: xdg };
+    const path = userConfigFilePath(environment, process.platform);
+    await mkdir(join(xdg, "rea"));
+    await writeFile(path, bytes);
+    return { environment, path };
+  };
+
+  it.each([
+    ["without a signature", Buffer.alloc(0)],
+    ["with one signature", signature],
+  ] as const)(
+    "loads a file %s, preserving U+FEFF inside the value",
+    async (_, prefix) => {
+      const saved = join(tempHome(), "jdk\uFEFF25");
+      const original = Buffer.concat([
+        prefix,
+        Buffer.from(JSON.stringify({ JAVA_HOME: saved }) + "\r\n"),
+      ]);
+      const { environment, path } = await writeConfig(original);
+      expect(await loadUserConfigurationDefaults(environment)).toEqual({
+        ok: true,
+        value: { JAVA_HOME: saved },
+      });
+      expect(
+        await updateUserConfig(environment, { JAVA_HOME: saved }, []),
+      ).toEqual({
+        settings: { JAVA_HOME: saved },
+        removed: [],
+      });
+      expect((await readFile(path)).equals(original)).toBe(true);
+      await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
+  it.each(["set", "unset"] as const)(
+    "preserves the original bytes and writes JSON without a BOM on %s",
+    async (edit) => {
+      const saved = join(tempHome(), "old-jdk");
+      const replacement = join(tempHome(), "new-jdk");
+      const original = Buffer.concat([
+        signature,
+        Buffer.from(JSON.stringify({ JAVA_HOME: saved }, null, 2) + "\r\n"),
+      ]);
+      const { environment, path } = await writeConfig(original);
+      const expected = edit === "set" ? { JAVA_HOME: replacement } : {};
+      const result = await updateUserConfig(
+        environment,
+        expected,
+        edit === "set" ? [] : ["JAVA_HOME"],
+      );
+      expect(result).toMatchObject({ settings: expected });
+      expect((await readFile(`${path}.rea.backup`)).equals(original)).toBe(
+        true,
+      );
+      expect(await readFile(path, "utf8")).toBe(
+        JSON.stringify(expected, null, 2) + "\n",
+      );
+    },
+  );
+
+  it.each([
+    [
+      "two signatures",
+      Buffer.concat([signature, signature, Buffer.from("{}")]),
+      "valid JSON",
+    ],
+    ["a signature after whitespace", Buffer.from(" \uFEFF{}"), "valid JSON"],
+    ["an empty document", Buffer.alloc(0), "valid JSON"],
+    ["a signature with no JSON value", signature, "valid JSON"],
+    [
+      "invalid encoding after the signature",
+      Buffer.concat([signature, Buffer.from([0xff])]),
+      "valid UTF-8",
+    ],
+  ] as const)("rejects %s", async (_, bytes, reason) => {
+    const { environment, path } = await writeConfig(bytes);
+    const result = await loadUserConfigurationDefaults(environment);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining(reason) },
+    });
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   });
 });
 
@@ -365,6 +510,130 @@ describe("updateUserConfig", () => {
       JAVA_HOME: "/other",
     });
   });
+  it
+    .skipIf(process.platform === "win32")
+    .for(["directory", "symlink", "fifo", "hardlink"] as const)(
+    "refuses an edit when the backup path is a %s",
+    async (kind) => {
+      const root = tempHome();
+      const path = userConfigFilePath({ HOME: root }, "darwin");
+      const configDir = join(root, ".config", "rea");
+      const backup = `${path}.rea.backup`;
+      const target = join(root, "target");
+      const original = '{ "JAVA_HOME": "/original" }\n';
+      await mkdir(configDir, { recursive: true });
+      await writeFile(path, original);
+      await writeFile(target, "target bytes\n");
+      await chmod(target, 0o640);
+      if (kind === "directory") await mkdir(backup);
+      else if (kind === "symlink") await symlink(target, backup);
+      else if (kind === "hardlink") await link(target, backup);
+      else execFileSync("mkfifo", [backup]);
+
+      await expect(
+        updateUserConfig({ HOME: root }, { JAVA_HOME: "/new" }, [], "darwin"),
+      ).rejects.toThrow(
+        kind === "hardlink"
+          ? "The backup has multiple hard links"
+          : "The backup is not a regular file",
+      );
+      expect(await readFile(path, "utf8")).toBe(original);
+      expect(await readFile(target, "utf8")).toBe("target bytes\n");
+      expect((await stat(target)).mode & 0o777).toBe(0o640);
+      expect((await readdir(configDir)).sort()).toEqual([
+        "rea.json",
+        "rea.json.rea.backup",
+      ]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a regular first backup and restricts its mode",
+    async () => {
+      const root = tempHome();
+      const path = userConfigFilePath({ HOME: root }, "darwin");
+      const backup = `${path}.rea.backup`;
+      const snapshot = '{ "JAVA_HOME": "/first" }\n';
+      await mkdir(join(root, ".config", "rea"), { recursive: true });
+      await writeFile(path, '{ "JAVA_HOME": "/current" }\n');
+      await writeFile(backup, snapshot);
+      await chmod(backup, 0o640);
+
+      await updateUserConfig(
+        { HOME: root },
+        { JAVA_HOME: "/new" },
+        [],
+        "darwin",
+      );
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+        JAVA_HOME: "/new",
+      });
+      expect(await readFile(backup, "utf8")).toBe(snapshot);
+      expect((await stat(backup)).mode & 0o777).toBe(0o600);
+    },
+  );
+
+  it.for(["regular", "directory"] as const)(
+    "validates a %s backup that appears during the no-replace write",
+    async (kind) => {
+      const root = tempHome();
+      const path = userConfigFilePath({ HOME: root }, "darwin");
+      const backup = `${path}.rea.backup`;
+      const original = '{ "JAVA_HOME": "/original" }\n';
+      const snapshot = '{ "JAVA_HOME": "/collision" }\n';
+      await mkdir(join(root, ".config", "rea"), { recursive: true });
+      await writeFile(path, original);
+      collision.create = async (destination) => {
+        if (kind === "directory") await mkdir(destination);
+        else {
+          await writeFile(destination, snapshot);
+          await chmod(destination, 0o640);
+        }
+      };
+
+      const edit = updateUserConfig(
+        { HOME: root },
+        { JAVA_HOME: "/new" },
+        [],
+        "darwin",
+      );
+      if (kind === "directory") {
+        await expect(edit).rejects.toThrow("The backup is not a regular file");
+        expect(await readFile(path, "utf8")).toBe(original);
+      } else {
+        await edit;
+        expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+          JAVA_HOME: "/new",
+        });
+        expect(await readFile(backup, "utf8")).toBe(snapshot);
+        if (process.platform !== "win32")
+          expect((await stat(backup)).mode & 0o777).toBe(0o600);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses an edit when the backup is replaced while it is checked",
+    async () => {
+      const root = tempHome();
+      const path = userConfigFilePath({ HOME: root }, "darwin");
+      const backup = `${path}.rea.backup`;
+      const original = '{ "JAVA_HOME": "/original" }\n';
+      await mkdir(join(root, ".config", "rea"), { recursive: true });
+      await writeFile(path, original);
+      await writeFile(backup, '{ "JAVA_HOME": "/first" }\n');
+      collision.swap = async (destination) => {
+        await rm(destination);
+        await writeFile(destination, '{ "JAVA_HOME": "/replacement" }\n');
+      };
+
+      await expect(
+        updateUserConfig({ HOME: root }, { JAVA_HOME: "/new" }, [], "darwin"),
+      ).rejects.toThrow("The backup changed while it was being checked");
+      expect(await readFile(path, "utf8")).toBe(original);
+    },
+  );
+
   it("rejects a native-invalid value and a second writer without changing the current file", async () => {
     const root = tempHome();
     const environment = { HOME: root };

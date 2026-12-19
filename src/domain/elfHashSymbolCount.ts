@@ -1,9 +1,5 @@
 import { err, ok, type Result } from "./result.js";
 
-/**
- * Read one 32-bit word at a byte offset from the start of a hash table. The
- * caller owns address mapping and byte order; an error is its bounds reason.
- */
 export type ElfHashWordReader = (offset: number) => Result<number, string>;
 
 export type ElfHashCountFailure =
@@ -12,11 +8,9 @@ export type ElfHashCountFailure =
       readonly kind: "budget";
       readonly label: string;
       readonly count: number;
-      /** True when the walk stopped before reaching the end of the table. */
       readonly lowerBound?: true;
     };
 
-/** Yields between bounded steps so each driver owns scheduling and cancellation. */
 export type ElfGnuHashCountWalk = Generator<
   undefined,
   Result<number | null, ElfHashCountFailure>,
@@ -39,13 +33,18 @@ const overBudget = (
     ...(lowerBound === true ? { lowerBound: true } : {}),
   });
 
-/** A byte offset requests one word. An empty step is a cancellation checkpoint. */
+export interface ElfHashBoundsProbe {
+  readonly kind: "bounds";
+  readonly offset: number;
+}
+
+export type ElfHashCountStep = number | ElfHashBoundsProbe | undefined;
+
 export type ElfHashCountSteps<
   Count,
-  Step extends number | undefined = number | undefined,
+  Step extends ElfHashCountStep = ElfHashCountStep,
 > = Generator<Step, Result<Count, ElfHashCountFailure>, Result<number, string>>;
 
-/** The width of one DT_HASH entry and, for eight-byte entries, its byte order. */
 export type ElfHashEntryLayout = {
   readonly bytes: 4 | 8;
   readonly little: boolean;
@@ -55,7 +54,6 @@ const EM_S390 = 22;
 const EM_ALPHA = 0x9026;
 const EM_S390_OLD = 0xa390;
 
-/** binutils and glibc store 64-bit Alpha and s390x DT_HASH entries in eight bytes. */
 export const elfHashEntryLayout = ({
   machine,
   bits,
@@ -73,11 +71,10 @@ export const elfHashEntryLayout = ({
   little,
 });
 
-/** DT_HASH's nchain is the dynamic symbol count; the whole table must be readable. */
 export function* readElfHashSymbolCountSteps(
   maximum = Number.POSITIVE_INFINITY,
   entry: ElfHashEntryLayout = { bytes: 4, little: true },
-): ElfHashCountSteps<number, number> {
+): ElfHashCountSteps<number, number | ElfHashBoundsProbe> {
   function* header(index: number): ElfHashCountSteps<number, number> {
     const at = index * entry.bytes;
     if (entry.bytes === 4) {
@@ -100,7 +97,10 @@ export function* readElfHashSymbolCountSteps(
   if (!count.ok) return count;
   if (count.value > maximum)
     return overBudget("DT_HASH symbol table", count.value);
-  const end = yield entry.bytes * (2 + buckets.value + count.value) - 4;
+  const end = yield {
+    kind: "bounds",
+    offset: entry.bytes * (2 + buckets.value + count.value) - 4,
+  };
   return end.ok ? ok(count.value) : malformed(`DT_HASH table ${end.error}`);
 }
 
@@ -111,16 +111,14 @@ export const readElfHashSymbolCount = (
 ): Result<number, ElfHashCountFailure> => {
   const steps = readElfHashSymbolCountSteps(maximum, entry);
   let next = steps.next();
-  while (!next.done) next = steps.next(read(next.value));
+  while (!next.done) {
+    const offset =
+      typeof next.value === "object" ? next.value.offset : next.value;
+    next = steps.next(read(offset));
+  }
   return next.value;
 };
 
-/**
- * DT_GNU_HASH records the first hashed index and bounded buckets and chains.
- * The count is the end of the last chain, with no payload-to-EOF walk.
- * Empty buckets leave the count indeterminate: unhashed imports can extend
- * beyond symoffset. Return null rather than treating symoffset as exact.
- */
 export function* readElfGnuHashSymbolCountSteps(
   wordBytes: 4 | 8,
   maximum = Number.POSITIVE_INFINITY,
@@ -141,7 +139,7 @@ export function* readElfGnuHashSymbolCountSteps(
     return malformed("DT_GNU_HASH buckets are malformed");
   const bucketsAt = 16 + bloomWords * wordBytes;
   const prefixBytes = bucketsAt + buckets * 4;
-  const lastBucket = yield prefixBytes - 4;
+  const lastBucket = yield { kind: "bounds", offset: prefixBytes - 4 };
   if (!lastBucket.ok)
     return malformed(`DT_GNU_HASH buckets ${lastBucket.error}`);
   let last = 0;
@@ -164,7 +162,6 @@ export function* readElfGnuHashSymbolCountSteps(
   }
 }
 
-/** Drive the shared hash walk over synchronous words and expose its checkpoints. */
 export function* readElfGnuHashSymbolCount(
   read: ElfHashWordReader,
   wordBytes: 4 | 8,
@@ -177,7 +174,11 @@ export function* readElfGnuHashSymbolCount(
     if (next.value === undefined) {
       yield undefined;
       next = steps.next(checkpoint);
-    } else next = steps.next(read(next.value));
+    } else {
+      const offset =
+        typeof next.value === "object" ? next.value.offset : next.value;
+      next = steps.next(read(offset));
+    }
   }
   return next.value;
 }

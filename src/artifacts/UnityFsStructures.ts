@@ -17,8 +17,7 @@ import {
 } from "../domain/binaryContainer.js";
 import { setImmediate } from "node:timers/promises";
 import {
-  hasUnityFsHeader,
-  readUnityFsHeaderFacts,
+  observeUnityFsHeader,
   UNITYFS_COMPRESSION_LZ4,
   UNITYFS_COMPRESSION_LZ4HC,
   UNITYFS_COMPRESSION_LZMA,
@@ -31,8 +30,8 @@ import {
   unityFsLayoutFlags,
 } from "../domain/unityfsFormat.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { unityFsCoverageLimitations } from "./UnityFsCoverage.js";
 
-/** Per-decode resource limits, not format limits. Plain blocks are streamed. */
 const MAX_BLOCK_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 const MAX_BLOCK_ENCODED_BYTES =
   MAX_BLOCK_UNCOMPRESSED_BYTES +
@@ -68,6 +67,7 @@ export interface UnityFsHeader {
     | {
         readonly status: "available";
         readonly blocksInfoOffset: number;
+        readonly afterFixed: number;
         readonly afterHeader: number;
         readonly dataPadding: boolean;
       };
@@ -78,20 +78,13 @@ export interface UnityFsBlock {
   readonly compressedSize: number;
   readonly flags: number;
   readonly compression: number;
-  /**
-   * Why this block's content cannot be read, when it cannot. A block above the
-   * per-decode budget keeps the directory: only members inside it are refused.
-   */
   readonly unavailable:
     | "unsupported-compression"
     | "decoded-budget"
     | "encoded-budget"
     | undefined;
-  /** Prefix count lets range consumers identify unavailable content in O(1). */
   readonly unavailableCount: number;
-  /** Cumulative compressed byte offset inside the data area. */
   readonly compressedStart: number;
-  /** Cumulative uncompressed byte offset inside the virtual stream. */
   readonly streamStart: number;
 }
 
@@ -107,12 +100,13 @@ export interface UnityFsBlocksInfo {
   readonly blocks: readonly UnityFsBlock[];
   readonly nodes: readonly UnityFsNode[];
   readonly dataStart: number;
+  readonly limitations: readonly string[];
 }
 
 export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
 const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
+  truncatedArtifact("unityfs", `UnityFS is truncated: ${detail}`);
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
@@ -142,17 +136,14 @@ const blockUnavailability = (
     return undefined;
   if (unityFsBlockCodec(compression) === undefined)
     return "unsupported-compression";
-  // Name the bound that refused the block, decoded first.
   if (uncompressedSize > MAX_BLOCK_UNCOMPRESSED_BYTES) return "decoded-budget";
   if (compressedSize > MAX_BLOCK_ENCODED_BYTES) return "encoded-budget";
   return undefined;
 };
 
-/** The per-block decode budgets, for reporting a refused member read. */
 export const UNITYFS_BLOCK_DECODED_BUDGET_BYTES = MAX_BLOCK_UNCOMPRESSED_BYTES;
 export const UNITYFS_BLOCK_ENCODED_BUDGET_BYTES = MAX_BLOCK_ENCODED_BYTES;
 
-/** Decode header fields once; unsupported content does not erase observed headers. */
 export const readUnityFsHeader = async (
   handle: FileHandle,
   size: number,
@@ -166,10 +157,22 @@ export const readUnityFsHeader = async (
     size,
     signal,
   );
-  if (prefix.length < 20 || !hasUnityFsHeader(prefix)) return undefined;
-  const facts = readUnityFsHeaderFacts(prefix);
-  if (facts === undefined)
-    throw unityFsFormatFailure("header is truncated or exceeds its bounds");
+  const observed = observeUnityFsHeader(prefix);
+  if (observed === undefined) return undefined;
+  if (observed.state === "truncated")
+    throw truncatedArtifact(
+      "unityfs",
+      `UnityFS is truncated: header needs ${observed.lowerBound ? "at least " : ""}${String(observed.requiredBytes)} bytes; the file has ${String(observed.availableBytes)}`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: observed.availableBytes,
+        requiredBytes: observed.requiredBytes,
+      },
+    );
+  if (observed.state === "malformed")
+    throw unityFsFormatFailure(observed.detail);
+  const { facts } = observed;
   if (
     facts.formatVersion < UNITYFS_FORMAT_VERSION_MIN ||
     facts.formatVersion > UNITYFS_FORMAT_VERSION_MAX
@@ -237,6 +240,7 @@ export const readUnityFsHeader = async (
     ...common,
     layout: {
       status: "available",
+      afterFixed: facts.afterFixed,
       afterHeader: position,
       blocksInfoOffset,
       dataPadding: layout.dataPadding,
@@ -271,7 +275,6 @@ const decodeBlocksInfoTable = async (
   );
 };
 
-/** Translate decoder failures once, without erasing cancellation or resource reasons. */
 export const decodeUnityFsCompressedBlock = async (
   codec: "LZ4" | "LZMA",
   encoded: Buffer,
@@ -315,7 +318,6 @@ const parseBlocks = async (
   const blockCount = table.u32(16);
   if (20 + blockCount * 10 + 4 > table.bytes.length)
     throw unityFsFormatFailure("declared block count exceeds the table");
-  // Includes array slots, numeric fields and the retained lookup representation.
   budget.charge(blockCount * 256, directoryLimit);
   const blocks: UnityFsBlock[] = [];
   let cursor = 20;
@@ -362,7 +364,12 @@ const parseBlocks = async (
     compressedStart += compressedSize;
     streamStart += uncompressedSize;
   }
-  return { blocks, nodeOffset: cursor, streamSize: streamStart };
+  return {
+    blocks,
+    nodeOffset: cursor,
+    streamSize: streamStart,
+    compressedBytes: compressedStart,
+  };
 };
 
 const parseNodes = async (
@@ -370,7 +377,7 @@ const parseNodes = async (
   blockTable: { readonly nodeOffset: number; readonly streamSize: number },
   budget: Budget,
   signal?: AbortSignal,
-): Promise<UnityFsNode[]> => {
+) => {
   let cursor = blockTable.nodeOffset;
   if (cursor + 4 > table.bytes.length)
     throw unityFsFormatFailure("node count is missing from the table");
@@ -378,7 +385,6 @@ const parseNodes = async (
   cursor += 4;
   if (cursor + nodeCount * 21 > table.bytes.length)
     throw unityFsFormatFailure("declared node count exceeds the table");
-  // Covers parsed rows plus the reader's owned entries/map; paths are charged separately.
   budget.charge(nodeCount * 512, directoryLimit);
   const { streamSize } = blockTable;
   const nodes: UnityFsNode[] = [];
@@ -393,7 +399,6 @@ const parseNodes = async (
     cursor += 20;
     const nameEnd = table.bytes.indexOf(0, cursor);
     if (nameEnd === -1) throw unityFsFormatFailure("node path is unterminated");
-    // UTF-16 plus repeated JSON-escaped source/canonical path projections.
     budget.charge((nameEnd - cursor) * 24, directoryLimit);
     const name = table.range(cursor, nameEnd - cursor, "UnityFS node path");
     let path: string;
@@ -411,7 +416,6 @@ const parseNodes = async (
       );
     }
     cursor = nameEnd + 1;
-    // Preserve the source spelling; ArtifactPaths owns destination validation.
     if (path.length === 0) throw unityFsFormatFailure("empty member path");
     if (
       offsetBig > BigInt(streamSize) ||
@@ -425,7 +429,7 @@ const parseNodes = async (
       path,
     });
   }
-  return nodes;
+  return { nodes, tableEnd: cursor };
 };
 
 export const readUnityFsBlocksInfo = async (
@@ -473,11 +477,23 @@ export const readUnityFsBlocksInfo = async (
     "unityfs",
   );
   const parsed = await parseBlocks(table, dataEnd - dataStart, budget, signal);
-  const nodes = await parseNodes(table, parsed, budget, signal);
+  const { nodes, tableEnd } = await parseNodes(table, parsed, budget, signal);
   return {
     dataHash: table.range(0, 16, "UnityFS data hash").toString("hex"),
     blocks: parsed.blocks,
     nodes,
     dataStart,
+    limitations: await unityFsCoverageLimitations({
+      handle,
+      header,
+      layout,
+      unalignedDataStart,
+      dataStart,
+      compressedBytes: parsed.compressedBytes,
+      streamSize: parsed.streamSize,
+      nodes,
+      tableEnd,
+      signal,
+    }),
   };
 };

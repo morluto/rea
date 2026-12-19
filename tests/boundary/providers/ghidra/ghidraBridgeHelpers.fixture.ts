@@ -86,7 +86,6 @@ const probeToolchain = async (
   }
 };
 
-/** Locate a JDK 21+ compiler and runtime, returning undefined when absent. */
 export const discoverJdk21Toolchain = async (): Promise<
   JdkToolchain | undefined
 > => {
@@ -101,7 +100,6 @@ export const discoverJdk21Toolchain = async (): Promise<
   return undefined;
 };
 
-/** Encode a UTF-16 JS string (including lone surrogates) as comma-separated hex code units. */
 export const encodeUtf16Hex = (value: string): string => {
   const units: string[] = [];
   for (let index = 0; index < value.length; index += 1) {
@@ -1000,10 +998,10 @@ const JAVA_PROBE_DRIVER = String.raw`
         List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
-            out -> writeNameEntries(out, names),
+            out -> writeInventoryEntries(out, names, "symbol"),
             out -> writeProcedureEntries(out, List.of(proc1, proc2), Map.of()),
             out -> writeMatchedProcedures(out, matched),
-            out -> writeStringEntries(out, strings),
+            out -> writeInventoryEntries(out, strings, "string"),
         };
         for (int i = 0; i < streams.length; i++) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -1085,7 +1083,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
   );
   const streamingInventoryWriters = extractBridgeSlice(
     bridgeSource,
-    "    private static void writeNameEntries(",
+    "    private static void writeInventoryEntries(",
     "    private static JsonObject memoryRegion(",
   );
   const valueMatcherInterface = extractBridgeSlice(
@@ -1130,7 +1128,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     extractBridgeSlice(
       bridgeSource,
       "    private final class FunctionBoundaryLimitations {",
-      "    /**\n     * Ghidra's Non-Returning Functions",
+      "    private boolean discoveredNoReturn(",
     ),
     extractBridgeSlice(
       bridgeSource,
@@ -1142,7 +1140,6 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
   ].join("\n");
 };
 
-/** Compile the pure-JDK harness embedding production methods from ReaGhidraBridge.java. */
 export const compileBridgeProbe = async (
   jdk: JdkToolchain,
   workspaceRoot: string,
@@ -1174,7 +1171,6 @@ export const compileBridgeProbe = async (
   return { classesDir, jdk };
 };
 
-/** Execute one mode of the compiled bridge probe with optional stdin lines. */
 export const runBridgeProbe = (
   probe: CompiledBridgeProbe,
   mode: string,

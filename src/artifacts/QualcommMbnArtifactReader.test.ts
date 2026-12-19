@@ -199,7 +199,7 @@ it("keeps header.bin and decoded header metadata when an ELF hash table runs pas
 
 it("omits stored regions that exceed the hash segment p_filesz", async () => {
   const image = mbnElfWithHashSegment({ version: 5 });
-  image.writeUInt32LE(40, 52 + 32 + 16); // p_filesz of the second ELF32 program header
+  image.writeUInt32LE(40, 52 + 32 + 16);
   const path = await writeMbn("short-segment.mdt", image);
   const reader = new QualcommMbnArtifactReader(path);
   try {
@@ -352,6 +352,29 @@ it("fails an ELF without a hash segment when read directly", async () => {
     await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: { format: "qualcomm-mbn", field: "header" },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports a legacy header cut after the version as truncated", async () => {
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(21, 0);
+  header.writeUInt32LE(3, 4);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("short-header.mbn", header),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "qualcomm-mbn",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: 40 },
+      },
     });
   } finally {
     await reader.close();

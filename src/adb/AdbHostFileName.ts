@@ -1,4 +1,3 @@
-/** Why a device-reported path cannot be used as a host file name. */
 export type AdbHostFileNameReason =
   | "empty_file_name"
   | "not_absolute_path"

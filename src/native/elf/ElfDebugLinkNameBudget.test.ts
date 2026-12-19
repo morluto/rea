@@ -37,10 +37,6 @@ afterEach(() => {
   zlib.inflated = 0;
 });
 
-/**
- * Replace the trailing 64-bit little-endian `.shstrtab` with a compressed one
- * declaring 1 MiB; type 1 is zlib, anything else no decoder supports.
- */
 const withCompressedNames = (bytes: Buffer, compressionType = 1): Buffer => {
   const shoff = Number(bytes.readBigUInt64LE(40));
   const shnum = bytes.readUInt16LE(60);
@@ -64,10 +60,6 @@ const withCompressedNames = (bytes: Buffer, compressionType = 1): Buffer => {
 
 const EXTENDED_SECTION_COUNT = 0xff00;
 
-/**
- * Move the 64-bit little-endian section table to the end, padded with null
- * entries to an extended count that only section zero declares (e_shnum = 0).
- */
 const withExtendedSectionCount = (bytes: Buffer): Buffer => {
   const shoff = Number(bytes.readBigUInt64LE(40));
   const shnum = bytes.readUInt16LE(60);

@@ -41,16 +41,10 @@ const KUNA_FORMAT = "kuna-document";
 
 type KunaDocumentFacts = Readonly<Record<string, string | number>>;
 
-/**
- * Kuna document failure. `code` is the stable identity. A document larger
- * than its buffered allowance is a `limit`, a span that reads short is
- * `truncated`, and every other code is `malformed`.
- */
 export class KunaDocumentError extends ParseFailureError<
   "malformed" | "truncated" | "limit"
 > {
   readonly code: KunaDocumentCode;
-  /** Format-specific facts, such as the field that failed. */
   readonly facts: KunaDocumentFacts | undefined;
 
   constructor(

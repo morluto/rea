@@ -20,22 +20,16 @@ import {
 
 export const GHIDRA_LAUNCH_SUPPORT_CAPTURE_BYTES = 64 * 1024;
 
-/**
- * The -Xmx value REA passes to Ghidra's JVM and the setting that selected it.
- * This is configuration, not effective or observed JVM memory.
- */
 export interface GhidraConfiguredMaxHeap {
   readonly value: string;
   readonly source: (typeof GHIDRA_MAX_HEAP_SETTINGS)[number] | "default";
 }
 
-/** Heap settings in analyzeHeadless's precedence; the first nonempty wins. */
 export const GHIDRA_MAX_HEAP_SETTINGS = [
   "GHIDRA_HEADLESS_MAXMEM",
   "GHIDRA_MAXMEM",
 ] as const;
 
-/** Ghidra's analyzeHeadless default, which REA applies when neither setting is set. */
 const GHIDRA_DEFAULT_MAX_HEAP = "2G";
 type LaunchSupportPhase = "-envvars" | "-vmargs" | "JDK_JAVA_OPTIONS";
 type LaunchSupportOutcome = Omit<
@@ -72,7 +66,6 @@ export class GhidraLaunchSupportError extends Error {
   }
 }
 
-/** Launch coordinates obtained from Ghidra's own release configuration helper. */
 export const ghidraJavaLaunch = async (options: {
   readonly platform: NodeJS.Platform;
   readonly analyzeHeadlessPath: string;
@@ -91,7 +84,6 @@ export const ghidraJavaLaunch = async (options: {
   readonly arguments: readonly string[];
   readonly environment: NodeJS.ProcessEnv;
   readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
-  /** Frozen argfile references for wrappers which launch their own JVM. */
   readonly preparedJdkJavaOptions?: string;
 }> => {
   const supportRoot = dirname(options.analyzeHeadlessPath);
@@ -113,8 +105,6 @@ export const ghidraJavaLaunch = async (options: {
   ];
   const supportArguments = [
     ...isolatedProperties,
-    // Only identified HotSpot VMs have these unified-logging semantics. OpenJ9
-    // uses different -Xlog behavior; missing VM identity must stay unknown.
     ...(/^(?:OpenJDK|Java HotSpot\(TM\)) (?:64-Bit )?(?:Server|Client|Zero) VM$/u.test(
       options.javaVmName ?? "",
     )
@@ -133,7 +123,6 @@ export const ghidraJavaLaunch = async (options: {
       return await execFileOutput(command, [...supportArguments, phase], {
         env: environment,
         maxBuffer: GHIDRA_LAUNCH_SUPPORT_CAPTURE_BYTES,
-        // Wait for the helper's exit on abort so no probe outlives its owner.
         stopSignal: "SIGTERM",
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
@@ -159,14 +148,6 @@ export const ghidraJavaLaunch = async (options: {
       environment[key] = line.slice(separator + 1);
   }
   const configuredMaxHeap = selectedMaxHeap(environment);
-  // The merged environment becomes the analysis JVM's environment, and the
-  // JVM applies these options variables automatically. An injected
-  // -Dos.arch/-Dos.name there selects an unvalidated native directory without
-  // appearing in vmArguments, so reject the effective values as well.
-  // JDK_JAVA_OPTIONS is the only helper variable the launched JVM expands as
-  // argument files. Inspect those effective tokens with the same
-  // platform-override policy. JAVA_TOOL_OPTIONS and _JAVA_OPTIONS treat @file
-  // as an unrecognized option rather than expanding it.
   for (const key of ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS"] as const)
     rejectJvmPlatformOverrides(jvmEnvironmentArguments(environment[key] ?? ""));
   const preparedJdkJavaOptions = await prepareJdkJavaOptions(

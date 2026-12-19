@@ -2,7 +2,6 @@ import { z } from "zod";
 import { addressCoordinate } from "./addressCoordinate.js";
 import { unavailableNativeFactSchema } from "./nativeFactAvailability.js";
 
-/** Complete observed function-body ranges; every range endpoint is inclusive. */
 export const availableFunctionBodySchema = z
   .strictObject({
     available: z.literal(true),
@@ -87,7 +86,6 @@ export const functionBodySchema = z.discriminatedUnion("available", [
   availableFunctionBodySchema,
 ]);
 
-/** Check the declared entry membership against complete, inclusive body ranges. */
 export const functionBodyEntryAgrees = (
   body: z.infer<typeof functionBodySchema>,
   address: string,

@@ -108,7 +108,6 @@ const identity = {
 
 const SNAPSHOT_HASH = "65817c30a78bb44c3dc3771876b6010a";
 
-/** One shared target identity for both fake operation results. */
 const target = {
   path: "/targets/gallery.apk",
   bytes: 117817550,
@@ -199,7 +198,6 @@ const identifyExecution = () =>
     identity,
   );
 
-/** A recording-free provider answering both Flutter operations inline. */
 const fakeProvider = (): RequestAnalysisPort<FlutterRequest> => ({
   inspectAvailability: async () => availableFixtureProvider(),
   async close() {},
@@ -245,8 +243,6 @@ it("serves part of the Unicode selector grammar and enforces all of it through M
       ).isError,
     ).not.toBe(true);
   }
-  // The served schema states the minimum length and the "/" rule. The
-  // handler refuses every value; the catalog sweep tracks what is served.
   for (const [abi, reason, servedRejects] of [
     ["", "out_of_range", true],
     ["lib/x86_64", "invalid_format", true],

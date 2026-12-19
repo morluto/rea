@@ -8,13 +8,13 @@ import {
   PROCESS_CAPTURE_RECONSTRUCTION,
 } from "./investigationExamples.js";
 
-/** Canonical examples for contracts whose required inputs have no defaults. */
 export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
   ...UNKNOWN_CONTRACT_EXAMPLES,
   ...INVESTIGATION_EXAMPLES,
   inspect_byte_entropy: { path: "/artifacts/firmware.bin" },
+  inspect_file_strings: { path: "/artifacts/unknown.dat" },
   goto_address: { address: "0x1000" },
   procedure_address: { procedure: "main" },
   procedure_assembly: { procedure: "main" },
@@ -95,7 +95,6 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
           evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
         },
       },
-      // The same artifact inspected twice: a family, without inventing bytes.
       {
         label: "left-repeat",
         evidence: {

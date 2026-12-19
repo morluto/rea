@@ -442,7 +442,6 @@ it.each(["pending", "released"] as const)(
       ),
     );
     expect(failure.cleanupIncomplete).toBe(true);
-    // Let the owner confirm release after the audit observes the cleanup failure.
     const pending =
       settlement === "released"
         ? vi
@@ -996,7 +995,6 @@ describe("ReleaseExposureService Electron discovery identity", () => {
       ["Windows", "C:\\ship\\App", "C:\\real\\App", "\\"],
       ["POSIX", "/work/app", "/private/work/app", "/"],
     ].flatMap(([platform, selected, canonical, separator]) =>
-      // An unpacked app folder, named by its manifest, is the same layout.
       ["resources/app.asar", "resources/app/package.json"].map(
         (basis) =>
           [platform!, basis, selected!, canonical!, separator!] as const,
@@ -1038,7 +1036,6 @@ describe("ReleaseExposureService Electron discovery identity", () => {
         ),
       );
 
-      // The fake reader supplies either layout dialect. Input admission still uses this host.
       const selectedInput = isAbsolute(path) ? path : "/work/app";
       expect((await runAsNode(service, selectedInput))?.status).toBe(
         "not_observed",
@@ -1277,8 +1274,6 @@ describe("ReleaseExposureService Electron host identity", () => {
   });
 
   it("keeps safe fuses unknown when inventory stopped after the named root host", async () => {
-    // A second asar: false build under b/ names no layout, so an inventory
-    // that stopped after the root host may never have listed its launcher.
     const { service, desktop, electronFuses } = owners({
       ...directoryScan(["/work/app/app.exe"]),
       coverage: "unknown",
@@ -1603,7 +1598,6 @@ describe("ReleaseExposureService nested app layouts", () => {
   ])(
     "lets an app bundle read settle only its own layout (second layout host: %s)",
     async (_, nestedHost, expected) => {
-      // Four named outer hosts fill the sample ahead of the nested helper.
       const outer = [
         "/work/App.app/Contents/Frameworks/Electron Framework.framework/Electron Framework",
         "/work/App.app/Contents/MacOS/App",
@@ -1835,8 +1829,6 @@ describe("ReleaseExposureService Electron applicability", () => {
 
 describe("ReleaseExposureService asar: false bundle with partial inventory", () => {
   it("keeps safe fuses unknown when inventory stopped after the bundle framework", async () => {
-    // With no ASAR layout, an incomplete inventory may have stopped before a
-    // nested build's host, so the root framework cannot settle it alone.
     const framework =
       "/work/App.app/Contents/Frameworks/Electron Framework.framework/Electron Framework";
     const { service, desktop, electronFuses } = owners({
@@ -1974,6 +1966,30 @@ describe("ReleaseExposureService scanners and selected archives", () => {
 });
 
 describe("ReleaseExposureService cleanup", () => {
+  it("shares a failed close with concurrent and reentrant callers, then allows retry", async () => {
+    const { service, desktop, goBinaries } = owners(scan());
+    const failure = new Error("desktop cleanup interrupted");
+    let nested: Promise<void> | undefined;
+    desktop.close.mockImplementationOnce(() => {
+      nested = service.close();
+      throw failure;
+    });
+    const results = await Promise.allSettled([
+      service.close(),
+      service.close(),
+    ]);
+    expect(results).toEqual([
+      { status: "rejected", reason: failure },
+      { status: "rejected", reason: failure },
+    ]);
+    await expect(nested).rejects.toBe(failure);
+    expect(desktop.close).toHaveBeenCalledTimes(1);
+    expect(goBinaries.close).toHaveBeenCalledTimes(1);
+
+    await service.close();
+    expect(desktop.close).toHaveBeenCalledTimes(2);
+  });
+
   it("returns one typed owner close failure unchanged", async () => {
     const { service, desktop } = owners(scan());
     const denied = new ProviderCleanupError(

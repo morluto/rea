@@ -1,33 +1,32 @@
+import { compareBigInt as compareBig } from "../../domain/compareBigInt.js";
 import { lastAtOrBelow } from "../../domain/virtualFileMapping.js";
 
-/** One half-open `[low, high)` range owned by `value`. */
 export interface IndexedInterval<T> {
   readonly low: bigint;
   readonly high: bigint;
   readonly value: T;
 }
 
-const compareBig = (left: bigint, right: bigint): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-/**
- * Builds a lookup that returns, for any key, the highest-priority interval
- * containing it (`prefer(a, b) < 0` means `a` wins). Overlaps are resolved
- * once at build time, so each lookup is a binary search instead of a scan of
- * every interval.
- */
 export const buildIntervalIndex = <T>(
   intervals: readonly IndexedInterval<T>[],
   prefer: (left: T, right: T) => number,
 ): ((key: bigint) => T | undefined) => {
-  const usable = intervals.filter((interval) => interval.high > interval.low);
-  const boundaries = [
-    ...new Set(usable.flatMap((interval) => [interval.low, interval.high])),
-  ].sort(compareBig);
-  const segments = Math.max(0, boundaries.length - 1);
-  const owners: Array<T | undefined> = Array.from({ length: segments });
-  // next[i] is the first unpainted segment at or after i (path-compressed).
-  const next = Int32Array.from({ length: segments + 1 }, (_, index) => index);
+  const ordered: IndexedInterval<T>[] = [];
+  const endpointPositions = new Map<bigint, number>();
+  for (const interval of intervals) {
+    if (interval.high <= interval.low) continue;
+    ordered.push(interval);
+    endpointPositions.set(interval.low, 0);
+    endpointPositions.set(interval.high, 0);
+  }
+  if (ordered.length === 0) return () => undefined;
+  const boundaries = [...endpointPositions.keys()].sort(compareBig);
+  for (const [position, boundary] of boundaries.entries())
+    endpointPositions.set(boundary, position);
+  const segments = boundaries.length - 1;
+  const owners = new Array<T | undefined>(segments).fill(undefined);
+  const next = new Int32Array(segments + 1);
+  for (let index = 0; index < next.length; index += 1) next[index] = index;
   const find = (index: number): number => {
     let root = index;
     while (next[root] !== root) root = next[root]!;
@@ -39,13 +38,10 @@ export const buildIntervalIndex = <T>(
     }
     return root;
   };
-  const ordered = [...usable].sort((left, right) =>
-    prefer(left.value, right.value),
-  );
-  // Both endpoints are exact keys in the deduplicated boundary array.
+  ordered.sort((left, right) => prefer(left.value, right.value));
   for (const interval of ordered) {
-    const last = lastAtOrBelow(boundaries, interval.high);
-    let segment = find(lastAtOrBelow(boundaries, interval.low));
+    const last = endpointPositions.get(interval.high)!;
+    let segment = find(endpointPositions.get(interval.low)!);
     while (segment < last) {
       owners[segment] = interval.value;
       next[segment] = segment + 1;

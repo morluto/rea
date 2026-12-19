@@ -6,7 +6,6 @@ import { inspectWithService } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 
-/** Resolve operator paths and preserve explicit encoding through the shared workflow. */
 export const registerEvmCommands = (
   cli: CliInstance,
   logger: Logger,

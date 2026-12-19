@@ -57,7 +57,6 @@ const cases: readonly {
     nodeError: "MODULE_NOT_FOUND",
   },
   {
-    // Node reports ERR_UNSUPPORTED_DIR_IMPORT for import, MODULE_NOT_FOUND for require.
     name: "directory target does not load its index",
     exports: "./folder",
     expected: null,

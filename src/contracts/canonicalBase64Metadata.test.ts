@@ -36,8 +36,6 @@ it.each(["draft-2020-12", "draft-07"] as const)(
     expect($id).toBe(
       `urn:rea:tool-output:sha256:${digestCanonicalValue({ target, schema: withoutId }, "Tool output schema")}`,
     );
-    // The registered input keeps the canonical patterns; the client receives
-    // the dialect projection of it. The output presentation re-emits its own.
     const advertisedInput = advertiseToolInput(
       undefined,
       projectedInput as Record<string, unknown>,
@@ -52,8 +50,6 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       [projectedOutput, false],
     ] as const) {
       const validate = compile(schema);
-      // Neither advertisement keeps the negated pad-bit probe, so each admits
-      // `AB==` while the registered schema and the server still refuse it.
       for (const [encoded, valid] of [
         ["AA==", true],
         ["AB==", false],

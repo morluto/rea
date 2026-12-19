@@ -25,6 +25,7 @@ import {
   electronFindingEvidence,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
 } from "./ElectronBoundaryGraphContext.js";
 
 interface IpcGraphState {
@@ -44,7 +45,6 @@ interface IpcHandlerInput {
   readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
-/** Project IPC syntax, handler locations, validations, and exact pairings. */
 export const addElectronIpcBoundaries = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,
@@ -374,10 +374,7 @@ const addValidationObservations = (state: IpcGraphState): void => {
     if (record.finding.handler_location === null) continue;
     appendToMapList(handlersByPath, record.file.path, record);
   }
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     const fileHandlers = handlersByPath.get(file.path);
     for (const validation of javascript.electron.sender_validations) {
       const handlerRecord =
@@ -438,8 +435,6 @@ const containingHandler = (
     )
       continue;
     const previous = selected?.finding.handler_location;
-    // Parsed handler ranges nest: the innermost starts latest, then ends
-    // earliest. Columns have no fixed upper bound in minified JavaScript.
     if (
       previous == null ||
       compareJavaScriptSourcePoints(location.start, previous.start) > 0 ||

@@ -10,18 +10,9 @@ import type {
 } from "./firmware/regionDecoder.js";
 import { err, ok, type Result } from "./result.js";
 
-/**
- * Sega Mega Drive / Genesis ROM header at file offset 0x100, preceded by the
- * 68000 vector table. An SMD copier dump is a 512-byte header plus 16 KiB
- * blocks whose first half is the odd bytes and whose second half is the even
- * bytes. This module is the only place that interprets those bytes.
- */
-
-/** Linear cartridge window this reader admits. */
 export const MEGA_DRIVE_MAX_ROM_BYTES = 8 * 1024 * 1024;
 export const MEGA_DRIVE_SMD_HEADER_BYTES = 512;
 export const MEGA_DRIVE_SMD_BLOCK_BYTES = 16 * 1024;
-/** Same 8 MiB image, counted as 16 KiB SMD blocks. */
 export const MEGA_DRIVE_MAX_SMD_BLOCKS = 512;
 const VECTOR_BYTES = 0x100;
 const HEADER_BYTES = 0x100;
@@ -29,13 +20,6 @@ const MIN_IMAGE_BYTES = VECTOR_BYTES + HEADER_BYTES;
 const CHECKSUM_START = 0x200;
 const SEGA = [0x53, 0x45, 0x47, 0x41] as const;
 
-/**
- * Header text fields, as image offset and byte length. The layout is the
- * one in SGDK's `rom_head.c` and Genesis Plus GX's `getrominfo`. SGDK
- * declares 0x180 as one 14-byte serial; this reader keeps the common split
- * into a 12-byte serial and a 2-byte revision at 0x18C, and both keep their
- * raw bytes.
- */
 const TEXT_FIELDS = {
   system: { offset: 0x100, length: 16, label: "system type" },
   copyright: { offset: 0x110, length: 16, label: "copyright" },
@@ -51,18 +35,12 @@ const TEXT_FIELDS = {
 
 type TextFieldName = keyof typeof TEXT_FIELDS;
 
-/** Big-endian header words and longwords, as image offsets. */
 const CHECKSUM_OFFSET = 0x18e;
 const ROM_START_OFFSET = 0x1a0;
 const ROM_END_OFFSET = 0x1a4;
 const RAM_START_OFFSET = 0x1a8;
 const RAM_END_OFFSET = 0x1ac;
 
-/**
- * External (backup) RAM block: the `RA` marker, a type byte, then start and
- * end longwords, as in SGDK's `rom_head.c` and Genesis Plus GX's
- * `sram_init`. Offsets inside the block.
- */
 const EXTERNAL_RAM = {
   offset: 0x1b0,
   length: 12,
@@ -74,10 +52,8 @@ const EXTERNAL_RAM = {
 
 const SYSTEM_OFFSET = TEXT_FIELDS.system.offset;
 
-/** SMD copier header: the `AA BB` identification bytes at offset 8. */
 const SMD_MARK_OFFSET = 8;
 const SMD_MARK = [0xaa, 0xbb] as const;
-/** Copier header byte 2. This bit means more split parts follow. */
 const SMD_SPLIT_FOLLOWS = 0x40;
 
 const DEVICE_LETTERS = new Set([
@@ -100,20 +76,6 @@ const DEVICE_LETTERS = new Set([
 
 const REGION_LETTERS = new Set(["J", "U", "E", "A", "B"]);
 
-/**
- * The 68000 side of the Mega Drive memory map, and the only place header
- * addresses are interpreted. Metadata keeps every declared value; these
- * helpers decide only whether a declared address means what the header
- * field says.
- *
- * The MC68000 drives 24 address lines, so the top byte of a longword
- * address is ignored: SGDK headers declare work RAM as
- * `0xE0FF0000`-`0xE0FFFFFF`, and a reset vector of `0xFF000200` fetches
- * from `0x200`. The 64 KiB work RAM is mirrored every 64 KiB through
- * `0xE00000`-`0xFFFFFF` (Genesis Plus GX `gen_init` maps pages `0xE0`
- * through `0xFF` to it), so `0xE00000`-`0xE0FFFF` is the same RAM as
- * `0xFF0000`-`0xFFFFFF`.
- */
 const M68000_ADDRESS_MASK = 0x00ff_ffff;
 const WORK_RAM_BYTES = 0x1_0000;
 const WORK_RAM_MIRROR_START = 0x00e0_0000;
@@ -122,7 +84,6 @@ const WORK_RAM_MIRROR_END = 0x00ff_ffff;
 const busAddress = (declared: number): number =>
   (declared & M68000_ADDRESS_MASK) >>> 0;
 
-/** A declared range with the bus addresses the 68000 drives for it. */
 const busRange = (start: number, end: number) => ({
   start,
   end,
@@ -130,16 +91,9 @@ const busRange = (start: number, end: number) => ({
   bus_end: busAddress(end),
 });
 
-/**
- * Whether a declared range is in order on the bus. Every header range is
- * ordered by this, so endpoints that alias through different top bytes,
- * such as `0xE0FF0000`-`0x00FFFFFF`, compare as the addresses the 68000
- * drives.
- */
 const busOrdered = (start: number, end: number): boolean =>
   busAddress(end) >= busAddress(start);
 
-/** Whether `[start, end]` is an ordered bus range that `outer` contains. */
 const busRangeWithin = (
   start: number,
   end: number,
@@ -152,14 +106,12 @@ const busRangeWithin = (
   );
 };
 
-/** At most 64 KiB inside the work-RAM mirror, on the 24-bit bus. */
 const addressesWorkRam = (start: number, end: number): boolean =>
   busRangeWithin(start, end, {
     start: WORK_RAM_MIRROR_START,
     end: WORK_RAM_MIRROR_END,
   }) && busAddress(end) - busAddress(start) + 1 <= WORK_RAM_BYTES;
 
-/** Whether the 68000 fetches `address` from inside the declared ROM range. */
 const addressesRom = (
   address: number,
   romStart: number,
@@ -197,7 +149,6 @@ export interface MegaDriveFileLimit {
 
 export interface MegaDriveRegion {
   readonly path: string;
-  /** File offset when the bytes are one stored range; null when de-interleaved. */
   readonly fileOffset: number | null;
   readonly metadata: MegaDriveRomEntryMetadata;
   readonly bytes: Uint8Array;
@@ -207,7 +158,6 @@ export interface MegaDriveRom {
   readonly metadata: MegaDriveRomMetadata;
   readonly regions: readonly MegaDriveRegion[];
   readonly limitations: readonly string[];
-  /** False when any header fact could not be taken as declared. */
   readonly complete: boolean;
 }
 
@@ -216,14 +166,9 @@ const hasSegaAt = (bytes: Uint8Array, offset: number): boolean =>
   offset + SEGA.length <= bytes.length &&
   SEGA.every((byte, index) => bytes[offset + index] === byte);
 
-/**
- * Where an SMD block keeps each half of its 16 KiB: the odd image bytes
- * first, then the even ones. Recognition and de-interleaving both use this.
- */
 const SMD_ODD_HALF = 0;
 const SMD_EVEN_HALF = MEGA_DRIVE_SMD_BLOCK_BYTES / 2;
 
-/** SMD file offset of one linear-image byte, for the bytes a prefix can see. */
 const smdSegaFileOffset = (imageOffset: number): number => {
   const block = Math.floor(imageOffset / MEGA_DRIVE_SMD_BLOCK_BYTES);
   const within = imageOffset % MEGA_DRIVE_SMD_BLOCK_BYTES;
@@ -237,10 +182,6 @@ const smdSegaFileOffset = (imageOffset: number): number => {
   );
 };
 
-/**
- * Bytes that show `SEGA` at file offset 0x100, or the SMD odd half of that
- * marker at file offsets 640 and 641.
- */
 const LAYOUT_PROBE_BYTES = smdSegaFileOffset(SYSTEM_OFFSET + 3) + 1;
 
 const smdBlockCount = (fileBytes: number): number | undefined => {
@@ -274,13 +215,6 @@ const fileLimitFailure = (
   message: ceiling.message,
 });
 
-/**
- * Ceiling for one layout. A plain image, and a file whose layout is still
- * unknown, stops at 8 MiB. The 512-block allowance applies only when
- * `layout` is `"smd"` (the same image plus the 512-byte copier header).
- * A block count above 512 is the block ceiling before the layout is known,
- * because that size cannot be a plain image of at most 8 MiB either.
- */
 export const megaDriveFileCeiling = (
   fileBytes: number,
   layout?: MegaDriveLayout,
@@ -296,10 +230,13 @@ export const megaDriveFileCeiling = (
   }
   if (layout === "smd") {
     const blocks = smdBlockCount(fileBytes);
-    if (blocks !== undefined && blocks <= MEGA_DRIVE_MAX_SMD_BLOCKS)
-      return undefined;
-    if (blocks !== undefined) return smdBlockLimit(blocks);
-    return romByteLimit(fileBytes);
+    if (blocks === undefined)
+      return fileBytes <= MEGA_DRIVE_MAX_ROM_BYTES
+        ? undefined
+        : romByteLimit(fileBytes);
+    return blocks <= MEGA_DRIVE_MAX_SMD_BLOCKS
+      ? undefined
+      : smdBlockLimit(blocks);
   }
   if (fileBytes <= MEGA_DRIVE_MAX_ROM_BYTES) return undefined;
   const blocks = smdBlockCount(fileBytes);
@@ -308,11 +245,6 @@ export const megaDriveFileCeiling = (
   return romByteLimit(fileBytes);
 };
 
-/**
- * Size gate before the header is known. Above 8 MiB, a size that can still
- * be an SMD dump of at most 512 blocks is kept long enough to read the
- * header. The block allowance applies once that layout is SMD.
- */
 const ceilingBeforeHeader = (
   fileBytes: number,
 ): MegaDriveFileLimit | undefined => {
@@ -340,11 +272,6 @@ const plausibleSmd = (prefix: Uint8Array, fileSize: number): boolean => {
   return prefix[0] === (blocks & 0xff);
 };
 
-/**
- * Every SEGA byte the prefix actually holds must match, and the odd half
- * (`E` and `A`, file offsets 640 and 641) must be present. The even half
- * sits near file offset 8832, past a 4 KiB or 8 KiB classification prefix.
- */
 const smdSegaAgrees = (prefix: Uint8Array): boolean => {
   let seen = 0;
   for (let index = 0; index < SEGA.length; index += 1) {
@@ -358,11 +285,16 @@ const smdSegaAgrees = (prefix: Uint8Array): boolean => {
   return seen > 0 && oddE < prefix.length && oddA < prefix.length;
 };
 
-/**
- * `plain` when `SEGA` is at 0x100. Otherwise `smd` when the copier header and
- * the SEGA bytes this prefix holds agree. The caller yields to native
- * executable headers before using this.
- */
+const smdHeaderIsCut = (prefix: Uint8Array, fileSize: number): boolean =>
+  Number.isSafeInteger(fileSize) &&
+  fileSize >= 0 &&
+  fileSize >= prefix.length &&
+  fileSize < MEGA_DRIVE_SMD_HEADER_BYTES + MEGA_DRIVE_SMD_BLOCK_BYTES &&
+  prefix.length >= SMD_MARK_OFFSET + 2 &&
+  prefix[SMD_MARK_OFFSET] === SMD_MARK[0] &&
+  prefix[SMD_MARK_OFFSET + 1] === SMD_MARK[1] &&
+  smdSegaAgrees(prefix);
+
 export const recognizeMegaDriveRom = (
   prefix: Uint8Array,
   fileSize: number,
@@ -373,27 +305,17 @@ export const recognizeMegaDriveRom = (
     fileSize >= prefix.length
   )
     return "plain";
-  if (!plausibleSmd(prefix, fileSize) || !smdSegaAgrees(prefix))
-    return undefined;
-  return "smd";
+  if (plausibleSmd(prefix, fileSize) && smdSegaAgrees(prefix)) return "smd";
+  return smdHeaderIsCut(prefix, fileSize) ? "smd" : undefined;
 };
 
 export interface MegaDriveWordSum {
   readonly computed: number;
   readonly summedBytes: number;
-  /** ROM end is below the checksum window, so the sum is 0. */
   readonly empty: boolean;
-  /** ROM end runs past the image; only complete words inside the image were summed. */
   readonly bounded: boolean;
 }
 
-/**
- * 16-bit sum of big-endian words from image offset 0x200 through `romEnd`
- * inclusive. `romEnd` is a 24-bit bus address, which is also the image
- * offset. A word counts only when both of its bytes are inside that
- * window and inside the image. The loop never follows a ROM end past the
- * image.
- */
 export const megaDriveWordSum = (
   image: Uint8Array,
   romEnd: number,
@@ -445,7 +367,6 @@ interface TextField {
   readonly unprintable: boolean;
 }
 
-/** Trim trailing spaces. Bytes outside printable ASCII become `?`. */
 const textField = (bytes: Uint8Array): TextField => {
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === 0x20) end -= 1;
@@ -497,7 +418,6 @@ const deinterleaveSmd = (file: Uint8Array): Uint8Array | undefined => {
 
 interface SmdFacts {
   readonly blocks: number;
-  /** Copier header byte 2. Bit 0x40 means more split parts follow. */
   readonly splitFlag: number;
 }
 
@@ -571,8 +491,6 @@ const parseMegaDriveImage = (
   let regionMask: number | null = null;
   if (region.text.length === 0) regionStyle = "empty";
   else if (lettersOnly && hexDigit) {
-    // `A`, `B` and `E` are both a classic region letter and a one-digit
-    // mask, and the header does not say which form it uses.
     regionStyle = "ambiguous";
     regionMask = Number.parseInt(region.text, 16);
     note(
@@ -590,8 +508,6 @@ const parseMegaDriveImage = (
   const romEnd = readUint32At(image, ROM_END_OFFSET, false);
   const ramStart = readUint32At(image, RAM_START_OFFSET, false);
   const ramEnd = readUint32At(image, RAM_END_OFFSET, false);
-  // The 68000 drives 24 address lines, so ordering, extent and the checksum
-  // window use the bus addresses; metadata keeps the declared values.
   const romBusStart = busAddress(romStart);
   const romBusEnd = busAddress(romEnd);
   const romOrdered = busOrdered(romStart, romEnd);
@@ -754,7 +670,6 @@ const parseMegaDriveImage = (
   });
 };
 
-/** Decode one admitted file, plain or SMD, without allocating above the ceiling. */
 export const decodeMegaDriveRom = (
   bytes: Uint8Array,
 ): Result<MegaDriveRom, RegionDecodeFailure> => {
@@ -769,22 +684,25 @@ export const decodeMegaDriveRom = (
   if (layout === "plain") return parseMegaDriveImage(bytes, "plain");
   const image = deinterleaveSmd(bytes);
   if (image === undefined)
-    return err({
-      kind: "malformed",
-      message: "SMD blocks do not fill the file",
-    });
+    return err(
+      bytes.length < MEGA_DRIVE_SMD_HEADER_BYTES + MEGA_DRIVE_SMD_BLOCK_BYTES
+        ? {
+            kind: "truncated",
+            message: `SMD image is ${String(bytes.length)} bytes, shorter than the ${String(MEGA_DRIVE_SMD_HEADER_BYTES)}-byte copier header and one ${String(MEGA_DRIVE_SMD_BLOCK_BYTES)}-byte block`,
+            extent: {
+              availableBytes: bytes.length,
+              requiredBytes:
+                MEGA_DRIVE_SMD_HEADER_BYTES + MEGA_DRIVE_SMD_BLOCK_BYTES,
+            },
+          }
+        : { kind: "malformed", message: "SMD blocks do not fill the file" },
+    );
   return parseMegaDriveImage(image, "smd", {
     blocks: image.length / MEGA_DRIVE_SMD_BLOCK_BYTES,
     splitFlag: bytes[2] ?? 0,
   });
 };
 
-/**
- * Start a decoder that retains the admitted file and parses it on finish.
- * The ceiling is applied before the buffer is allocated. Above 8 MiB the
- * buffer waits until the header shows an SMD dump; a plain image stops at
- * the ROM byte ceiling.
- */
 export const createMegaDriveRomDecoder = (
   fileBytes: number,
 ): Result<RegionDecoder<MegaDriveRom>, RegionDecodeFailure> => {
@@ -808,10 +726,8 @@ const copyBytes = (bytes: Uint8Array): Uint8Array => {
 
 class RetainingMegaDriveDecoder implements RegionDecoder<MegaDriveRom> {
   readonly #fileBytes: number;
-  /** Present once the layout ceiling admits the file. */
   #bytes: Uint8Array | undefined;
   #length = 0;
-  /** Header bytes held until an over-8 MiB file is confirmed as SMD. */
   #pending: Uint8Array = new Uint8Array(0);
   #failure: RegionDecodeFailure | undefined;
 
@@ -850,10 +766,6 @@ class RetainingMegaDriveDecoder implements RegionDecoder<MegaDriveRom> {
     return ok(undefined);
   }
 
-  /**
-   * Above 8 MiB, keep only a header probe until the layout is SMD. A plain
-   * image is the ROM byte ceiling and its body is not buffered.
-   */
   #writeBeforeLayout(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
     if (this.#pending.length + chunk.length > this.#fileBytes)
       return err({

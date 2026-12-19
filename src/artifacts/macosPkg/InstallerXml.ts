@@ -60,7 +60,6 @@ const parseUtf8Xml = (
     );
   }
   const nodeLimit = Math.max(0, Math.floor(maxXmlNodes));
-  // Count nodes while streaming so dense documents cannot build an unbounded DOM.
   const document = parseXmlDocumentWithinNodeLimit(text, {
     maximumNodes: nodeLimit,
     lineEndings: "preserve",
@@ -110,7 +109,6 @@ const parseUtf8Xml = (
 
 const UINT32_MAX = 0xffff_ffff;
 
-/** Unsigned decimal attribute that fits the report's uint32 field, else unknown. */
 const uint32Attribute = (element: Element, name: string): number | null => {
   const text = attributeOf(element, name);
   if (text === null || !/^[0-9]+$/u.test(text)) return null;
@@ -159,7 +157,6 @@ const scriptLength = (parent: Element | undefined): number | null => {
   return Buffer.byteLength(text, "utf8");
 };
 
-/** Parse a product-archive `Distribution` document. JavaScript is length-only. */
 export const parseDistributionXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,
@@ -227,7 +224,6 @@ export const parseDistributionXml = (
   });
 };
 
-/** Parse a component `PackageInfo` / `pkg-info` document. */
 export const parsePackageInfoXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,

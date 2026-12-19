@@ -9,34 +9,43 @@ export function t(message, values = {}) {
   );
 }
 
-// A language chosen in the selector, accepted from the offer or declined by
-// dismissing it is the reader's choice; the offer never appears again.
 const LANGUAGE_CHOICE = "rea-language";
 
+function dismissSuggestion() {
+  const notice = document.querySelector(".language-suggestion");
+  const focused = notice?.contains(document.activeElement);
+  notice?.remove();
+  return focused;
+}
+
 function rememberLanguage(code) {
-  document.querySelector(".language-suggestion")?.remove();
+  const focused = dismissSuggestion();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
     // Without storage the choice lasts for this page only.
   }
+  return focused;
 }
 
 function followLanguage(link) {
-  const choose = () => {
+  const choose = (event) => {
+    if (event.defaultPrevented) return;
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
-    rememberLanguage(link.dataset.language);
+    if (rememberLanguage(link.dataset.language) && event.detail === 0)
+      picker.querySelector("summary")?.focus({ preventScroll: true });
   };
   link.addEventListener("click", choose);
-  // A middle click opens the edition in a new tab without a click event.
   link.addEventListener("auxclick", (event) => {
-    if (event.button === 1) choose();
+    if (event.button === 1) choose(event);
   });
 }
 
-document.querySelectorAll("[data-language]").forEach(followLanguage);
+document
+  .querySelectorAll("details.language-picker a[data-language]")
+  .forEach(followLanguage);
 
 const picker = document.querySelector(".language-picker");
 if (picker !== null) {
@@ -51,22 +60,35 @@ if (picker !== null) {
   });
 }
 
-// Match one browser preference to an edition: the exact tag first, then the
-// same base language. Chinese chooses its script from the preference and
-// never offers the other script.
-function matchLanguage(preference, codes) {
-  const tag = preference.toLowerCase();
-  const exact = codes.find((code) => code.toLowerCase() === tag);
-  if (exact !== undefined) return exact;
-  const base = tag.split("-")[0];
-  const sameBase = codes.filter(
-    (code) => code.toLowerCase().split("-")[0] === base,
-  );
-  if (base === "zh") {
-    const preferred = /^zh-(hant|tw|hk|mo)\b/.test(tag) ? "zh-TW" : "zh-CN";
-    return sameBase.find((code) => code === preferred);
+function matchLanguage(preference, editions) {
+  let locale;
+  try {
+    locale = new Intl.Locale(preference);
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
   }
-  return sameBase[0];
+  const exact = editions.find(
+    (edition) => edition.locale.baseName === locale.baseName,
+  );
+  if (exact !== undefined) return exact.link;
+  const sameLanguage = editions.filter(
+    (edition) => edition.locale.language === locale.language,
+  );
+  if (locale.language === "zh" && locale.script === undefined) {
+    const preferredRegion = ["TW", "HK", "MO"].includes(locale.region)
+      ? "TW"
+      : "CN";
+    return sameLanguage.find(
+      (edition) => edition.locale.region === preferredRegion,
+    )?.link;
+  }
+  if (locale.script !== undefined) {
+    return sameLanguage.find(
+      (edition) => edition.locale.maximize().script === locale.script,
+    )?.link;
+  }
+  return sameLanguage[0]?.link;
 }
 
 function offerLanguage(link, current) {
@@ -84,22 +106,22 @@ function offerLanguage(link, current) {
   dismiss.textContent = "×";
   dismiss.setAttribute("aria-label", link.dataset.dismiss ?? "Dismiss");
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
-  dismiss.addEventListener("click", () => {
+  dismiss.addEventListener("click", (event) => {
     rememberLanguage(current);
-    notice.remove();
+    if (event.detail === 0) picker.querySelector("summary")?.focus();
   });
   notice.append(offer, dismiss);
   document.body.append(notice);
 }
 
-// Offer the edition that matches the browser's languages when it differs from
-// this page. Only editions with a complete translation of this page qualify.
 function suggestLanguage() {
-  if (picker === null) return;
+  if (picker === null || typeof Intl.Locale !== "function") return;
+  let storage;
   try {
-    if (localStorage.getItem(LANGUAGE_CHOICE) !== null) return;
+    storage = localStorage;
+    if (storage.getItem(LANGUAGE_CHOICE) !== null) return;
   } catch {
-    return; // A choice that cannot be remembered would be offered on every page.
+    return;
   }
   const links = [...picker.querySelectorAll("a[data-language]")];
   const current = links.find(
@@ -107,19 +129,35 @@ function suggestLanguage() {
   );
   if (current === undefined) return;
   const translated = new Set(
-    [...document.querySelectorAll('link[rel="alternate"][hreflang]')].map(
-      (link) => link.hreflang,
-    ),
+    [...document.querySelectorAll("link[hreflang]")]
+      .filter((link) =>
+        link.rel
+          .toLowerCase()
+          .split(/[ \t\n\f\r]+/)
+          .includes("alternate"),
+      )
+      .map((link) => link.hreflang.toLowerCase()),
   );
-  const editions = links.filter(
-    (link) => link === current || translated.has(link.dataset.language),
-  );
-  const codes = editions.map((link) => link.dataset.language);
+  const editions = links
+    .filter(
+      (link) =>
+        link === current || translated.has(link.dataset.language.toLowerCase()),
+    )
+    .map((link) => ({ link, locale: new Intl.Locale(link.dataset.language) }));
   for (const preference of navigator.languages ?? [navigator.language]) {
-    const code = matchLanguage(preference, codes);
-    if (code === undefined) continue;
-    if (code !== current.dataset.language)
-      offerLanguage(editions[codes.indexOf(code)], current.dataset.language);
+    const link = matchLanguage(preference, editions);
+    if (link === undefined) continue;
+    if (link === current) return;
+    offerLanguage(link, current.dataset.language);
+    window.addEventListener("storage", (event) => {
+      if (
+        event.storageArea === storage &&
+        event.key === LANGUAGE_CHOICE &&
+        event.newValue !== null &&
+        dismissSuggestion()
+      )
+        picker.querySelector("summary")?.focus();
+    });
     return;
   }
 }

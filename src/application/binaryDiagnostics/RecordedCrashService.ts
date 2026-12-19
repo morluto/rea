@@ -15,9 +15,7 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 
 const OPERATION = "inspect_recorded_crash";
 
-/** Shared CLI/MCP validation and Evidence composition for recorded crash inspection. */
 export class RecordedCrashService extends BinaryDiagnosticService<RecordedCrashPort> {
-  /** Bind complete observations to the caller-selected artifact before creating Evidence. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -25,7 +23,6 @@ export class RecordedCrashService extends BinaryDiagnosticService<RecordedCrashP
     return this.#inspect(rawInput, options, "inspect");
   }
 
-  /** Complete the owned one-shot lifecycle before validating and publishing Evidence. */
   inspectAndClose(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -92,7 +89,6 @@ export class RecordedCrashService extends BinaryDiagnosticService<RecordedCrashP
               : { pwntools_timeout_ms: input.value.pwntools_timeout_ms }),
           },
           result: value,
-          // The decoded report is the only representation; do not repeat it.
           rawResult: null,
           confidence:
             value.debugger.status === "available" ? "derived" : "observed",

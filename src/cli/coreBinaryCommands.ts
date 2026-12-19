@@ -40,7 +40,6 @@ const patternSelectorGuidance = requiredSelectorGuidance(
   "the positional pattern or --pattern",
 );
 
-/** Register provider-neutral binary overview and procedure CLI commands. */
 export const registerCoreBinaryCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -63,7 +62,6 @@ export const registerCoreBinaryCommands = (
   registerContractBinaryCommands(cli, logger, run);
 };
 
-/** The CLI has no Hopper document selection; it opens one target per call. */
 const noDocument = {
   document:
     "The CLI opens one target per invocation and selects no Hopper document",
@@ -71,7 +69,6 @@ const noDocument = {
 
 const program = nativeTarget("App or program path", true);
 
-/** The positional procedure, or `--procedure` for a leading dash. */
 const procedureSelector = {
   positionals: ["procedure"],
   selectorOptions: {
@@ -89,7 +86,6 @@ const procedureSelector = {
   },
 } as const;
 
-/** Register the core binary commands derived from their contracts. */
 const registerContractBinaryCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -209,7 +205,6 @@ const registerOverviewCommands = (
         evidenceDelivery: true,
         viewDelivery: { invalidJson: "view must be valid JSON" },
       },
-      // Route JavaScript targets exactly like analyze-javascript-application.
       runJavaScriptApplicationCommand(environment, javascriptAnalysis),
       {
         takes: async ({ path }) =>
@@ -270,7 +265,6 @@ const registerDecompileCommand = (
   );
 };
 
-/** Select static JavaScript analysis only when no binary-analysis option applies. */
 export const isJavaScriptApplicationPath = async (
   path: string,
 ): Promise<boolean> => {
@@ -279,7 +273,6 @@ export const isJavaScriptApplicationPath = async (
     if (canonical.toLowerCase().endsWith(".asar")) return true;
     if (!(await stat(canonical)).isDirectory()) return false;
     const bundle = await findAppBundleResourceRoot(canonical);
-    // Unresolved native metadata must reach native admission's typed failure.
     return bundle.ok && bundle.value === undefined;
   } catch (cause: unknown) {
     void cause;
@@ -287,7 +280,6 @@ export const isJavaScriptApplicationPath = async (
   }
 };
 
-/** The complete procedure inventory, which function matching consumes. */
 const registerProcedureInventoryCommand = (
   cli: CliInstance,
   logger: Logger,

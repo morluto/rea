@@ -49,7 +49,6 @@ export const apiContractViewRequestSchema = z.discriminatedUnion("collection", [
   }),
 ]);
 
-/** Per-call document byte budget shared by the input schema and refusal limit. */
 export const API_CONTRACT_FILE_BYTES_BUDGET: ParameterBudget = {
   minimum: 1,
   maximum: API_CONTRACT_MAX_FILE_BYTES,
@@ -57,7 +56,13 @@ export const API_CONTRACT_FILE_BYTES_BUDGET: ParameterBudget = {
   unit: "bytes",
 };
 
-/** Build a structured per-call refusal limit using the input schema's own bounds. */
+export const API_CONTRACT_ALIAS_EXPANSIONS_BUDGET: ParameterBudget = {
+  minimum: 1,
+  maximum: 1_000_000,
+  default_value: 100,
+  unit: "count",
+};
+
 export const apiContractFileBytesLimit = (
   effectiveValue: number,
   requiredValue?: number,
@@ -70,14 +75,31 @@ export const apiContractFileBytesLimit = (
   ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 
+export const apiContractAliasExpansionsLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_alias_expansions",
+    API_CONTRACT_ALIAS_EXPANSIONS_BUDGET,
+    effectiveValue,
+  );
+
 const apiContractFileBytesSchema = z
   .int()
-  // Keep exclusiveMinimum: 0 so advertised JSON Schema output stays unchanged.
   .positive()
   .max(API_CONTRACT_FILE_BYTES_BUDGET.maximum)
   .default(API_CONTRACT_FILE_BYTES_BUDGET.default_value)
   .describe(
     "Maximum bytes per input document (up to 32 MiB); reply paging does not increase parser allowances",
+  );
+
+const apiContractAliasExpansionsSchema = z
+  .int()
+  .positive()
+  .max(API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.maximum)
+  .default(API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value)
+  .describe(
+    "Maximum YAML alias expansions for an OpenAPI YAML document; a document sharing an anchor across more nodes is refused as a resource limit",
   );
 const commonInput = {
   path: absoluteLocalPathStringSchema.describe(
@@ -92,7 +114,8 @@ export const inspectApiContractInputSchema = presentRootDiscriminator(
   z.union([
     z.strictObject({
       ...commonInput,
-      format: z.literal("openapi-json").default("openapi-json"),
+      format: z.enum(["openapi-json", "openapi-yaml"]).default("openapi-json"),
+      max_alias_expansions: apiContractAliasExpansionsSchema,
       view: apiContractViewRequestSchema
         .optional()
         .describe(selectionDescription),

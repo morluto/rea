@@ -38,7 +38,6 @@ it("advertises the same unsupported PTY environment name as runtime admission", 
       name,
     ).toBe(false);
   }
-  // Only the exact reserved name is refused, in the schema and at runtime.
   for (const name of [
     "REA_PROCESS_RUN_ID_2",
     "REA_PROCESS_RUN",
@@ -195,7 +194,6 @@ it("keeps scenario identity without finalization while versioning corrected port
     settle_ms: 50,
   });
 
-  // Digests computed from the compiled base commit before finalization_ms existed.
   expect(
     digestProcessCommitment(processScenarioCommitment(scenario)),
     "the full scenario commitment is unchanged",
@@ -381,7 +379,6 @@ it("keeps native and PTY environment admission distinct through Standard Schema 
 });
 
 const planWith = (events: unknown[]) => {
-  // `dry_run` selects the operation, not the scenario, so a plan omits it.
   const { dry_run: _dryRun, ...scenario } = processScenarioSchema.parse({
     ...baseScenario,
     events: [{ at_ms: 1, type: "signal", signal: "SIGINT" }],
@@ -394,8 +391,6 @@ const planWith = (events: unknown[]) => {
 };
 
 it("rejects a plan whose events are out of order, as the input contract does", () => {
-  // A plan says the scenario was validated, so it cannot accept an ordering
-  // the input contract refuses (codex review on rea#8469).
   expect(
     processScenarioPlanSchema.safeParse(
       planWith([

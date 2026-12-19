@@ -5,7 +5,6 @@ import { err, ok, type Result } from "./result.js";
 
 type FailureSite = { readonly offset?: number; readonly field?: string };
 
-/** iNES-family failures in the shared parser algebra, with where they were found. */
 const malformed = (detail: string, at: FailureSite = {}) =>
   err<ParseFailure>({
     kind: "malformed",
@@ -29,7 +28,6 @@ const unsupported = (detail: string, at: FailureSite = {}) =>
     ...at,
   });
 
-/** Byte signatures select a container family, never an executable architecture. */
 export const nesContainerFormat = (
   prefix: Buffer,
 ): "ines" | "nes-2.0" | "unif" | undefined => {
@@ -64,12 +62,9 @@ const NES_2_CONSOLE_TYPES = [
   "extended",
 ] as const;
 const NES_2_TIMINGS = ["ntsc", "pal", "multiple-region", "dendy"] as const;
-// Byte 13 is defined only for Vs. System and extended console types.
 const NES_2_BYTE_13_RESERVED = [0xff, 0, 0xff, 0xf0] as const;
 type TwoBits = 0 | 1 | 2 | 3;
-// The mask proves the index; the assertion only states it to the checker.
 const twoBits = (value: number): TwoBits => (value & 3) as TwoBits;
-// A nonzero shift count declares 64 << count bytes; zero declares none.
 const declaredRamBytesSchema = z
   .number()
   .int()
@@ -89,11 +84,6 @@ const classicInesHeaderSchema = z.strictObject({
   mirroring: mirroringSchema,
 });
 
-/**
- * NES 2.0 sizes, memory, timing, console and device codes are header
- * declarations. Unit counts are omitted when the exponent-multiplier form
- * declares a byte size instead.
- */
 const nes2HeaderSchema = z.strictObject({
   format: z.literal("nes-2.0"),
   header_hex: headerHexSchema,
@@ -124,7 +114,6 @@ const nes2HeaderSchema = z.strictObject({
   default_expansion_device: z.number().int().min(0).max(0x7f),
 });
 
-/** Verified concatenation is a byte identity claim, not an emulator claim. */
 export const inesInventorySchema = z.strictObject({
   header: z.discriminatedUnion("format", [
     classicInesHeaderSchema,
@@ -152,14 +141,11 @@ export interface InesLayout {
   readonly regions: readonly InesRegion[];
 }
 
-/** A declared ROM area; unit regions exist only when the header counts units. */
 interface RomArea {
-  /** Integer-valued; exponent-multiplier declarations can exceed safe integers. */
   readonly bytes: number;
   readonly unitBytes?: number;
 }
 
-/** Header facts plus the ROM areas they declare in file order. */
 interface HeaderDeclaration {
   readonly header: InesHeader;
   readonly prg: RomArea;
@@ -173,10 +159,6 @@ const classicMirroring = (flags6: number): z.infer<typeof mirroringSchema> =>
       ? "vertical"
       : "horizontal";
 
-/**
- * Classic iNES counts 16 KiB PRG and 8 KiB CHR file units. Those units do not
- * establish the mapper's runtime windows. Preserve all other bytes verbatim.
- */
 const classicDeclaration = (
   reader: BinaryReader,
 ): Result<HeaderDeclaration, ParseFailure> => {
@@ -189,8 +171,6 @@ const classicDeclaration = (
       offset: 7,
       field: "flags 7",
     });
-  // Dirty legacy headers make the upper mapper bits ambiguous. Do not repair
-  // them or claim a mapper that the observed header cannot establish.
   if (reader.range(12, 4, "reserved header bytes").some((byte) => byte !== 0))
     return malformed(
       "ambiguous iNES mapper: reserved header bytes 12..15 are nonzero",
@@ -219,7 +199,6 @@ const classicDeclaration = (
   });
 };
 
-/** NES 2.0 MSB nibble 0xF selects 2^E * (MM * 2 + 1) bytes from the LSB. */
 const nes2RomArea = (lsb: number, msb: number, unitBytes: number): RomArea =>
   msb === 0x0f
     ? { bytes: 2 ** (lsb >>> 2) * ((lsb & 3) * 2 + 1) }
@@ -228,11 +207,6 @@ const nes2RomArea = (lsb: number, msb: number, unitBytes: number): RomArea =>
 const declaredRamBytes = (shift: number): number =>
   shift === 0 ? 0 : 64 << shift;
 
-/**
- * NES 2.0 extends the classic file layout with 12-bit sizes, exponent sizes
- * and miscellaneous ROM bytes after CHR-ROM. Unused bits must be zero; nonzero
- * bits are refused rather than interpreted.
- */
 const nes2Declaration = (
   reader: BinaryReader,
 ): Result<HeaderDeclaration, ParseFailure> => {
@@ -281,7 +255,6 @@ const nes2Declaration = (
       flags_7: flags7,
       trainer_present: (flags6 & 4) !== 0,
       battery_flag: (flags6 & 2) !== 0,
-      // The mapper can override the hard-wired arrangement or give these bits a different meaning.
       nametable_layout_flags: {
         arrangement_bit: (flags6 & 1) !== 0,
         alternative_layout_bit: (flags6 & 8) !== 0,
@@ -302,11 +275,6 @@ const nes2Declaration = (
   });
 };
 
-/**
- * Own iNES-family header interpretation for every consumer. PRG/CHR units and
- * byte sizes describe file storage, not mapper windows; RAM sizes create no
- * regions.
- */
 export const parseInesLayout = (
   prefix: Buffer,
   fileSize: number,
@@ -340,7 +308,6 @@ export const parseInesLayout = (
   const label = header.format === "ines" ? "iNES" : "NES 2.0";
   const trainer = header.trainer_present;
   const miscRomCount = header.format === "ines" ? 0 : header.misc_rom_count;
-  // Exact arithmetic reports oversized exponent declarations without rounding.
   const declaredEnd =
     BigInt(16 + (trainer ? 512 : 0)) + BigInt(prg.bytes) + BigInt(chr.bytes);
   if (declaredEnd > BigInt(fileSize))
@@ -370,7 +337,6 @@ export const parseInesLayout = (
         area.unitBytes,
       );
   }
-  // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
   if (offset < fileSize)
     appendRegion(
       miscRomCount > 0 ? "misc-rom.bin" : "trailing.bin",

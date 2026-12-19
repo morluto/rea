@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { isGitAncestor } from "./git-ancestry.mjs";
 import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 const repository = process.env.CI_REPOSITORY;
 const branch = process.env.CI_DEFAULT_BRANCH;
@@ -22,8 +23,6 @@ function write(base, reason) {
 
 function findBaseline() {
   const deadline = Date.now() + 15_000;
-  // Most baselines are recent. Widen once to the original 100-run window
-  // when the short list contains only ineligible runs.
   for (const pageSize of [5, 100]) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error("Baseline lookup budget exhausted");
@@ -56,7 +55,7 @@ function findBaseline() {
         normalizeWorkflowRun(run).workflowPath?.file ===
           ".github/workflows/ci.yml" &&
         run?.head_branch === branch &&
-        run?.head_repository?.full_name === repository &&
+        sameGitHubRepository(run?.head_repository?.full_name, repository) &&
         typeof run?.head_sha === "string" &&
         shaPattern.test(run.head_sha) &&
         run.head_sha.toLowerCase() !== head.toLowerCase() &&

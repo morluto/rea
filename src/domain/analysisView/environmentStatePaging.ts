@@ -3,7 +3,6 @@ import {
   parseUrlQueryParameterNames,
 } from "../recordedTransportUrl.js";
 
-/** Paging parameters that bound how many items a page holds. */
 const PAGE_SIZE_PARAMETERS = new Set([
   "limit",
   "max_results",
@@ -24,16 +23,13 @@ const PAGING_PARAMETERS = new Set([
   "_end",
 ]);
 
-/** Whether a query parameter pages or bounds a list rather than filtering it. */
 export const isPagingParameter = (name: string): boolean =>
   PAGING_PARAMETERS.has(name.toLowerCase());
 
-/** Whether a query only pages its list: no parameters, or paging parameters alone. */
 export const pagesOnly = (query: string | undefined): boolean =>
   query === undefined ||
   [...parseUrlQueryParameterNames(query)].every(isPagingParameter);
 
-/** A paging-only line that can start at the collection's beginning. Positive page numbers are ambiguous (zero- or one-based); malformed or conflicting positions do not establish whole membership. */
 export const startsAtBeginning = (query: string | undefined): boolean => {
   if (!pagesOnly(query)) return false;
   for (const [name, value] of iterateUrlQueryParameters(query ?? "")) {
@@ -45,7 +41,6 @@ export const startsAtBeginning = (query: string | undefined): boolean => {
   return true;
 };
 
-/** The most items a line's call lists. A size of zero is no bound on a line whose own recording listed items under it, as an application reading zero as no limit does; every other size and range still bounds the page. */
 export const pageBound = (
   query: string | undefined,
   recorded: number,

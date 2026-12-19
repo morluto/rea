@@ -114,7 +114,6 @@ describe("withheld files", () => {
         ok: false,
         error: expect.stringContaining(CHECKPOINTS[at]?.name ?? ""),
       });
-    // A walk cut short after the window, or a change unconfirmed up to its start, leaves the window whole.
     expect(gapped(4, { truncated: true })).toMatchObject({ ok: true });
     expect(gapped(1, { unconfirmed_changes: 1 })).toMatchObject({ ok: true });
   });
@@ -228,4 +227,14 @@ describe("withheld file settings", () => {
     );
     expect(result).toBe("literal file bytes");
   });
+});
+
+it("keeps a shortened variable distinct from a matching ordinary filename", () => {
+  const long = "settings/".repeat(12) + "profile";
+  const [shortened] = withheldSettings("notes", [long]);
+  const ordinary = shortened!.variable.slice("REA_NOTES_".length);
+  const files = withheldSettings("notes", [ordinary, long]);
+  expect(new Set(files.map((item) => item.variable)).size).toBe(2);
+  expect(new Set(files.map((item) => item.handle)).size).toBe(2);
+  expect(files.every((item) => item.variable.length <= 60)).toBe(true);
 });

@@ -21,16 +21,13 @@ import {
   type UniffiNamespace,
 } from "./uniffiLibrary.js";
 
-/** One named export and the virtual address it resolves to, if any. */
 export interface UniffiExport {
   readonly name: string;
   readonly address: bigint | null;
 }
 
-/** Read `length` bytes at a virtual address, or fewer at the end of its mapping; null when unmapped. */
 export type UniffiByteRead = (address: bigint, length: number) => Buffer | null;
 
-/** Metadata buffer kind codes this reader decodes (uniffi_meta). */
 const METADATA_FIELDS: Readonly<
   Record<number, { kind: "namespace" | "udl_file"; fields: readonly string[] }>
 > = {
@@ -43,14 +40,8 @@ const BODY_WINDOW_BYTES = 16;
 // The shared native readers name 32-bit x86 `386`.
 const X86 = new Set(["amd64", "x86_64", "x86", "386", "i386", "i686"]);
 const ARM64 = new Set(["arm64", "aarch64"]);
-/** `endbr64` and `endbr32`, which CET builds put before a function body. */
 const ENDBR = [0xfa, 0xfb];
 
-/**
- * A function body that returns one constant, as UniFFI's contract-version
- * and checksum functions compile: `mov eax, imm32` or `mov ax, imm16` then
- * `ret` on x86, `movz w0, #imm16` then `ret` on arm64.
- */
 const constantReturn = (
   bytes: Buffer | null,
   architecture: string,
@@ -129,19 +120,12 @@ const metadataBuffer = (
   return { kind_code: code, kind: known.kind, fields, failed: false };
 };
 
-/** A prime modulus for the two polynomial hashes below; products stay safe integers. */
 const HASH_MODULUS = 1_000_000_007;
 const HASH_BASES = [131, 257] as const;
 
-/** Two polynomial hashes of a text span, as one safe-integer key. */
 const hashKey = (first: number, second: number): number =>
   first * 0x200000 + (second % 0x200000);
 
-/**
- * Known words indexed by their hashes, so the words that start a text at a
- * given position are found in one pass over the text: the cost grows with
- * the text's length, and the index holds one entry per word.
- */
 class PrefixIndex {
   readonly #words = new Map<number, string[]>();
 
@@ -163,16 +147,11 @@ class PrefixIndex {
     else if (!bucket.includes(word)) bucket.push(word);
   }
 
-  /**
-   * Up to `limit` stored words that `text` spells from `start` and follows
-   * with an underscore, or ends after when `atEnd` allows; longest first.
-   */
   wordsAt(
     text: string,
     start: number,
     atEnd = false,
     limit = 2,
-    /** Only spans ending here are candidates; checked before any comparison. */
     endsWell: (end: number) => boolean = () => true,
   ): string[] {
     const hits: { readonly end: number; readonly key: number }[] = [];
@@ -189,8 +168,6 @@ class PrefixIndex {
       first = (first * HASH_BASES[0] + code) % HASH_MODULUS;
       second = (second * HASH_BASES[1] + code) % HASH_MODULUS;
     }
-    // Only the longest few matches are confirmed, so a long text with many
-    // short known prefixes is still compared once per reported word.
     const found: string[] = [];
     for (let index = hits.length - 1; index >= 0; index -= 1) {
       const { end, key } = hits[index]!;
@@ -213,19 +190,11 @@ const CALLABLE =
   /^(func|method|constructor|free|clone|init_callback_vtable|init_callback)_(.+)$/u;
 const CHECKSUM = /^(func|method|constructor)_(.+)$/u;
 
-/**
- * Group a library's UniFFI exports by namespace: objects with their
- * constructors and methods, functions, callback interfaces, the contract
- * version and each item's checksum, and the metadata buffers it embeds.
- * Nothing is called: constants are read from function bodies that return
- * only that constant.
- */
 export const decodeUniffiLibrary = (
   exports: readonly UniffiExport[],
   read: UniffiByteRead,
   architecture: string,
   maxTextBytes: number,
-  /** Why the export table itself was read only in part, if it was. */
   exportOmissions: readonly string[] = [],
 ): Pick<UniffiLibrary, "namespaces" | "coverage" | "limitations"> => {
   let textBytes = 0;
@@ -241,8 +210,6 @@ export const decodeUniffiLibrary = (
   const bytesAt = (address: bigint | null, length: number): Buffer | null =>
     address === null ? null : read(address, length);
 
-  // Namespaces come from their contract-version function, else from the
-  // first `_fn_` or `_checksum_` scaffolding name.
   const names = new Set<string>();
   const namespaceIndex = new PrefixIndex();
   const addNamespace = (name: string): void => {
@@ -260,8 +227,6 @@ export const decodeUniffiLibrary = (
    */
   const namespaceAfter = (name: string, prefix: string): string | undefined => {
     if (!name.startsWith(prefix)) return undefined;
-    // Every span followed by a scaffolding shape is a candidate, however
-    // many there are; the shape is checked before any word is compared.
     const shaped =
       prefix === "uniffi_"
         ? namespaceIndex.wordsAt(
@@ -317,10 +282,6 @@ export const decodeUniffiLibrary = (
       },
     ]),
   );
-  /**
-   * A metadata symbol names its namespace right after `UNIFFI_META_`, or
-   * after the NAMESPACE or UDL kind that leads it.
-   */
   const metadataOwner = (symbol: string): string | undefined => {
     const starts = [
       "UNIFFI_META_",
@@ -408,8 +369,6 @@ export const decodeUniffiLibrary = (
 
   const namespaces: UniffiNamespace[] = [];
   for (const [name, draft] of drafts) {
-    // Objects are named by their free and clone functions; a method or
-    // constructor belongs to the longest object name its symbol starts with.
     const objectNames = [
       ...new Set(
         draft.callables
@@ -452,8 +411,6 @@ export const decodeUniffiLibrary = (
         functions.push(item);
         continue;
       }
-      // Names alone cannot tell `a_b_c` apart as object `a` method `b_c`
-      // or object `a_b` method `c`; the longest object is chosen and counted.
       const owners = objectIndex.wordsAt(rest, 0);
       if (owners.length > 1) ambiguousOwners += 1;
       const owner = owners[0];
@@ -543,10 +500,8 @@ export const decodeUniffiLibrary = (
   };
 };
 
-/** Export issues carried into the report; the rest are counted. */
 const EXPORT_ISSUES_LISTED = 8;
 
-/** Why a partial export table is partial: its issues, then its limitations. */
 const exportOmissions = (table: {
   readonly coverage: { readonly status: string };
   readonly issues: readonly {
@@ -570,10 +525,6 @@ const exportOmissions = (table: {
       : [`export coverage is ${table.coverage.status}`];
 };
 
-/**
- * Read a PE or ELF library's exports and decode its UniFFI interface. Export
- * addresses are mapped to file bytes through the image's own declarations.
- */
 export const readUniffiLibrary = (
   bytes: Buffer,
   artifact: UniffiLibrary["artifact"],
@@ -597,14 +548,10 @@ export const readUniffiLibrary = (
     structureBytes,
     textBytes: limits.max_text_bytes,
   });
-  // One index answers every read, with the zero-filled ranges that make an
-  // overlapping file mapping ambiguous.
   const mappings = createFileMappingIndex(
     imageFileMappings(container),
     container.zero_fills,
   );
-  // A body or metadata buffer may end near its mapping's end: read the
-  // longest mapped prefix. An ambiguous address reads as unknown.
   const read: UniffiByteRead = (address, length) => {
     let mapped: ReturnType<typeof mappings.prefix>;
     try {
@@ -635,7 +582,6 @@ export const readUniffiLibrary = (
       read,
       container.architecture,
       limits.max_text_bytes,
-      // Rows the export reader could not read are missing here too.
       exportOmissions(table),
     ),
   };

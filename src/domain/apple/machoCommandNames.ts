@@ -34,8 +34,8 @@ import {
   truncatedInput,
 } from "../parseFailure.js";
 import { invariantViolation } from "../internalInvariant.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
-/** loader.h defines these with LC_REQ_DYLD; the reader also accepts each code without that bit. */
 const withoutRequiredByDyld = (code: number): number => code & ~LC_REQ_DYLD;
 const DYLIB_COMMANDS = new Set([
   LC.LOAD_DYLIB,
@@ -65,7 +65,6 @@ const LC_STR_COMMANDS = new Set([
   LC.TARGET_TRIPLE,
 ]);
 
-/** Read exact ranges from an already admitted and identity-verified slice. */
 export type MachoRangeReader = (
   offset: number,
   size: number,
@@ -81,12 +80,7 @@ const loadCommandLimit = (
     { name: `macho_load_command_${unit}`, maximum },
   );
 
-// Reserve fixed projection keys, scalar metadata, arrays and bounded limitation
-// messages even when the input has no load commands.
 const PROJECTED_ENVELOPE_BYTES = 8192;
-// A section becomes both a segment-view object and a set of indexed command
-// fields. Reserve for their keys, numbers, identities and JSON framing before
-// retaining the section. Strings are charged separately for escaping and hex.
 const PROJECTED_COMMAND_BYTES = 2048;
 const PROJECTED_SECTION_BYTES = 2048;
 const PROJECTED_CHILD_BYTES = 256;
@@ -129,9 +123,7 @@ export interface MachoCommandNames {
     readonly command: number;
     readonly offset: number;
     readonly size: number;
-    /** Every byte after the command header belongs to a decoded field. */
     readonly fullyDecoded?: boolean;
-    /** Whole-command digest when it fits the retained output allowance. */
     readonly rawSha256: string | null;
     readonly fixedFields?: Readonly<Record<string, number>>;
     readonly segmentName?: Uint8Array;
@@ -192,10 +184,6 @@ export interface MachoCommandNames {
   }[];
 }
 
-/**
- * Walk only fixed records and declared strings from a selected thin image.
- * The caller owns identity, cancellation, closing, and the per-string byte cap.
- */
 export const readMachoCommandNames = async (
   read: MachoRangeReader,
   imageSize: number,
@@ -216,13 +204,7 @@ export const readMachoCommandNames = async (
       "Mach-O read limits must be nonnegative safe integers",
     );
   const exact = async (offset: number, size: number): Promise<Uint8Array> => {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > imageSize - size
-    )
+    if (!isSafeByteRange(offset, size) || offset > imageSize - size)
       throw malformedInput("macho", "Mach-O range exceeds selected slice");
     const value = await read(offset, size);
     if (value.byteLength !== size)
@@ -270,8 +252,6 @@ export const readMachoCommandNames = async (
     admitStringBytes(bytes.byteLength);
     chargeProjection(bytes.byteLength, PROJECTED_STRING_EXPANSION);
     retainedStringBytes += bytes.byteLength;
-    // Range readers may return Buffer views into a much larger read window.
-    // Charge the retained length before allocating an independently owned copy.
     return Uint8Array.from(bytes);
   };
   const readString = async (
@@ -286,8 +266,6 @@ export const readMachoCommandNames = async (
     );
     let end = bytes.indexOf(0);
     if (end < 0 && bytes.byteLength < length) {
-      // Only long names need a second read. Read the whole bounded window
-      // then so retaining a split name still takes just one owned copy.
       bytes = await exact(offset, length);
       end = bytes.indexOf(0);
     }
@@ -376,8 +354,6 @@ export const readMachoCommandNames = async (
         sections.push(projectSection(section.value, retain));
       }
     }
-    // Dylib and rpath commands own an lc_str at offset 8. Retain bytes up to
-    // the first NUL without allocating the command's full declared extent.
     let commandString: Uint8Array | undefined;
     let commandStringOffset: number | undefined;
     let dylib: MachoCommandNames["commands"][number]["dylib"];

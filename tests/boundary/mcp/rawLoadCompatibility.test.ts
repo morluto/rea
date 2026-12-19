@@ -43,8 +43,6 @@ const ghidraProfile = async (target: BinaryTarget) => {
   return resolved.value.profile;
 };
 
-// One image holds the vector table and the Thumb code its Reset word names;
-// the load is admitted from these bytes.
 const segmentsImage = () => {
   const bytes = cortexM0Fixture(0x08000000);
   const rawLoad = admittedRawLoad(
@@ -86,7 +84,6 @@ describe("raw-binary loads without the M-profile inputs", () => {
         fileBytes: 4,
       }),
     };
-    // A legacy load selects its entry only, as before these inputs.
     expect(snapshotTarget(target).identity.selection).toStrictEqual({
       kind: "entry-point",
       entry_point: "0x8000000",
@@ -126,8 +123,6 @@ describe("raw-binary loads without the M-profile inputs", () => {
 
 describe("raw-binary load-image Evidence shapes", () => {
   it("keeps the earlier raw-binary shape closed to segments images", () => {
-    // Readers that predate segments parse load images with this schema; they
-    // refuse the new shape instead of misreading it as a raw-binary image.
     const { image } = segmentsImage();
     expect(nativeLoadImageSchema.safeParse(image).success).toBe(true);
     expect(nativeRawLoadImageSchema.safeParse(image).success).toBe(false);

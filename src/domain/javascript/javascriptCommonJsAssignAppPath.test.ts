@@ -140,9 +140,6 @@ it("retains native source uncertainty when an array iterator is overwritten", ()
   expect(changed).toBe(0);
   runInNewContext("app.setAppPath('./lib');", module.exports);
   expect(changed).toBe(1);
-  // The local change function is harmless, but the published app still permits
-  // a caller to select the native setter. Unknown iteration retains that
-  // possibility without identifying a yielded value or an exact export link.
   const analysis = analyzeCommonJsStaticFixture(defining);
   expect((analysis.electron.app_path_changes ?? []).length).toBeGreaterThan(0);
   const ir = analyzeCommonJsSemanticFixture(defining);

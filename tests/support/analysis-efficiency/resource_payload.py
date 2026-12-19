@@ -100,8 +100,6 @@ def main():
         with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
                        'w') as file:
             json.dump(observation, file)
-        # Keep the owner alive until its supervisor acknowledges the receipt.
-        # Bound a broken supervisor by the existing ten-second cleanup interval.
         deadline = time.monotonic() + 10
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(0.02)

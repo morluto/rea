@@ -238,7 +238,6 @@ it("bounds serialized pages before cloning large selected fields and preserves a
     fields: ["path"],
     limit: 100,
   });
-  // Each route is ~190KiB; the 1MiB view contract still applies when all facts fit.
   expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
     1024 * 1024,
   );

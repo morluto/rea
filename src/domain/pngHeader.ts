@@ -6,7 +6,6 @@ const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const IHDR_DATA_BYTES = 13;
 const PNG_CHUNK_OVERHEAD = 12;
 
-/** PNG signature recognition does not establish image validity. */
 export const hasPngSignature = (bytes: Buffer): boolean =>
   bytes.subarray(0, 8).equals(PNG_SIGNATURE);
 
@@ -16,7 +15,6 @@ interface PngChunk {
   readonly nextOffset: number;
 }
 
-/** Frame reader for one PNG datastream, including each chunk's type and data CRC. */
 export const createPngChunkReader = (bytes: Buffer) => {
   const reader = new BinaryReader(bytes, false, "png");
   return (
@@ -52,10 +50,6 @@ export interface PngIhdrFacts {
   readonly interlaceMethod: number;
 }
 
-/**
- * Admit the declared IHDR fields (PNG specification, §11.2.1).
- * Image data and codec support are checked by consumers that decode it.
- */
 export const readPngIhdrFacts = (
   data: Buffer,
 ): Result<PngIhdrFacts, string> => {
@@ -89,7 +83,6 @@ export const readPngIhdrFacts = (
   return ok({ width, height, bitDepth, colorType, interlaceMethod });
 };
 
-/** Read screenshot dimensions from a byte-faithful PNG header, not a full image decode. */
 export const readPngHeaderDimensions = (
   bytes: Buffer,
 ): { readonly width: number; readonly height: number } | undefined => {

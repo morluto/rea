@@ -924,7 +924,6 @@ it.skipIf(process.platform === "win32")(
     ).toMatchObject({
       status: "unmatched",
     });
-    // Recorded Windows paths exercise matching without native Windows IO.
     expect(
       reconcileScriptLocation(application, root, literal, "C:\\runtime"),
     ).toMatchObject({
@@ -1038,7 +1037,6 @@ it.skipIf(process.platform === "win32")(
     );
     const analysis = await analyzeFixture(root);
     const reconcileTarget = fileTargetReconciler(analysis);
-    // These Windows paths are recorded data, not native Windows execution.
     expect(
       reconcileTarget("C:\\runtime", "C:\\runtime\\dist\\index.html"),
     ).toMatchObject({ status: "matched" });
@@ -1311,8 +1309,6 @@ it.skipIf(process.platform === "win32")(
   "maps raw renderer declarations through the exact logical artifact prefix",
   async () => {
     const root = await createTestTempDirectory("rea-prefixed-native-renderer-");
-    // Separate the Unicode spellings' parents so the fixture also works on
-    // filesystems that treat canonically equivalent names as the same entry.
     const prefixes = ["app", "literal\\app", "nfc/café", "nfd/cafe\u0301"];
     for (const prefix of prefixes) {
       await mkdir(join(root, prefix, "dist"), { recursive: true });

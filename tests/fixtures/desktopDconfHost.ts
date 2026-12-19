@@ -1,6 +1,5 @@
 import { open, stat } from "node:fs/promises";
 
-/** Probe the host prerequisite separately from the dconf reader under test. */
 export const hasReadableProcDescriptor = async (): Promise<boolean> => {
   const handle = await open(new URL(import.meta.url), "r");
   try {

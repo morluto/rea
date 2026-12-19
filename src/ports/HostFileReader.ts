@@ -1,4 +1,3 @@
-/** Reads a small host file safely, returning `"missing"` or `"unreadable"` on refusal. */
 export type HostFileReader = (
   path: string,
   maximumBytes: number,

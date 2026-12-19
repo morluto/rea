@@ -15,7 +15,6 @@ export interface AssetLayout<Metadata, Region extends AssetRegion<string>> {
   readonly metadata: Metadata;
   readonly regions: readonly Region[];
   readonly limitations: readonly string[];
-  /** A consistent extent can still contain regions that were not examined. */
   readonly regionsExamined: "complete" | "unknown";
 }
 
@@ -41,14 +40,8 @@ export const assetLayoutEntries = <
   formatMetadata: layout.metadata,
 });
 
-/** Positional reads return at most the bytes remaining in the admitted file. */
 export type AssetRead = (offset: number, length: number) => Promise<Buffer>;
 
-/**
- * Keep regions that fit the file and name each one that does not. A region
- * past the end is dropped, never clipped, so a listed region always holds
- * exactly its declared bytes.
- */
 export const fitRegions = <Region extends AssetRegion<string>>(
   format: string,
   regions: readonly Region[],

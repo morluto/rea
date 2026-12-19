@@ -25,7 +25,6 @@ type RuntimeRequestSources = Pick<
   };
 };
 
-/** Join producer initiators by script ID while preserving unresolved async parent identities. */
 export class CdpRuntimeRequests {
   readonly items: WebExecution["requests"] = [];
   excluded = 0;
@@ -38,7 +37,6 @@ export class CdpRuntimeRequests {
     );
   }
 
-  /** Retain only armed-window requests from the selected main frame and selected origins. */
   ingest(event: CdpReceivedEvent): void {
     const registered = event.registered;
     if (
@@ -120,7 +118,6 @@ export class CdpRuntimeRequests {
     }
   }
 
-  /** Preserve all repeated/redirect requests and bind callsites after metadata collection ends. */
   result(): WebExecution["requests"] {
     this.check();
     const result = this.items.map((request) => ({
@@ -139,7 +136,6 @@ export class CdpRuntimeRequests {
         ),
       ),
     }));
-    // Late source binding may expand the output after the ingress projection.
     assertRuntimeRetention(
       this.sources.session.operation,
       "requests",
@@ -147,7 +143,6 @@ export class CdpRuntimeRequests {
     );
     return result;
   }
-  /** Report malformed or oversized producer evidence without partial success. */
   check(): void {
     if (this.#failure !== undefined) throw this.#failure;
   }

@@ -34,7 +34,6 @@ import { assignedSemanticResultBindings } from "./javascriptSemanticDataEffectHe
 import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
 import { isSemanticDirectEvalSite } from "./javascriptSemanticEffectRecord.js";
 
-/** Local call, flow, capture, and unsupported-frontier facts. */
 export interface JavaScriptSemanticCallAnalysis {
   readonly callSites: readonly JavaScriptSemanticCallSite[];
   readonly argumentFlows: readonly JavaScriptSemanticArgumentFlow[];
@@ -68,7 +67,6 @@ interface CallCollectionContext {
   readonly ancestors: t.Node[];
 }
 
-/** Recover direct-call and lexical-capture candidates from inert syntax. */
 export const collectJavaScriptSemanticCalls = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -119,7 +117,6 @@ export const collectJavaScriptSemanticCalls = (
   return output;
 };
 
-/** TypeScript and grouping wrappers do not consume a call result. */
 const callResultIsUsed = (
   call: t.Node,
   parent: t.Node | null,
@@ -137,8 +134,6 @@ const callResultIsUsed = (
     current = index >= 0 ? (ancestors[index] ?? null) : null;
   }
   if (t.isExpressionStatement(current)) return false;
-  // for/of and for/in heads use their expressions. A C-style for initializer
-  // or update discards the value.
   return !(
     t.isForStatement(current) &&
     (current.init === child || current.update === child)
@@ -236,7 +231,6 @@ const retainedArguments = (
 ): JavaScriptSemanticCallSite["arguments"] => {
   const retained: JavaScriptSemanticCallSite["arguments"][number][] = [];
   for (const [index, node] of nodes.entries()) {
-    // Babel recovery can leave null slots; retain the other argument positions.
     if (node === null) continue;
     const valueNode =
       t.isExpression(node) && !t.isSpreadElement(node)
@@ -253,7 +247,6 @@ const retainedArguments = (
   return retained;
 };
 
-/** Retain direct scalar syntax only; do not infer values through bindings. */
 const directLiteral = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -434,12 +427,6 @@ const collectDynamicProperty = (
     );
 };
 
-/**
- * `with (o) { … }` and `eval("…")` decide at runtime which bindings exist, so
- * every name inside them is unresolvable statically. Recording the frontier
- * is what keeps the analyzer from presenting an empty or partial resolution as
- * an observed fact — silence here would read as "nothing to resolve".
- */
 const collectDynamicScope = (
   node: t.Node,
   owner: JavaScriptSemanticCallable | undefined,
@@ -496,7 +483,6 @@ const enclosingFunction = (
 const semanticCallSiteId = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
 ): string =>
-  // Join once so retained IDs do not keep a chain of intermediate strings.
   [
     "call",
     t.isNewExpression(node) ? "construct" : "call",

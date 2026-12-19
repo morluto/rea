@@ -160,8 +160,6 @@ it("preflights a foreign legacy registration across OpenCode layers before remov
   );
   expect(await readFile(upper, "utf8")).not.toContain('"rea"');
 
-  // Removing a shadowed owned registration does not activate a registration
-  // that was already selected from a later layer.
   await writeFile(lower, native);
   const foreignNative = JSON.stringify({
     mcp: {
@@ -179,7 +177,6 @@ it("preflights a foreign legacy registration across OpenCode layers before remov
   expect(await readFile(lower, "utf8")).not.toContain('"rea"');
   expect(await readFile(upper, "utf8")).toBe(foreignNative);
 
-  // The same control applies when the shadowed owned row uses V1 syntax.
   await writeFile(
     lower,
     JSON.stringify({

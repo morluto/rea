@@ -1,8 +1,8 @@
+import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Set up a verifier connection and retain only the trailing child diagnostics. */
 export function createGhidraVerifierMcpSession(entrypoint, env, name) {
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -18,7 +18,6 @@ export function createGhidraVerifierMcpSession(entrypoint, env, name) {
   return { client, transport, readStderr: () => stderr };
 }
 
-/** Bind verifier calls to the SDK client and the selected request budget. */
 export function createGhidraVerifierMcpOperations(client, requestOptions) {
   const callTool = (request) => client.callTool(request, requestOptions);
   return {
@@ -31,4 +30,14 @@ export function createGhidraVerifierMcpOperations(client, requestOptions) {
         return decode(await callTool({ name, arguments: args }), name);
       },
   };
+}
+
+export async function assertReplay(call, path, snapshotPath, procedures) {
+  await call("open_binary", {
+    path,
+    provider_id: "ghidra",
+    snapshot_path: snapshotPath,
+  });
+  assert.deepEqual(await call("list_procedures"), procedures);
+  await call("close_binary");
 }

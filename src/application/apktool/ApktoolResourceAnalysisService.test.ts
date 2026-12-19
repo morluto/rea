@@ -132,8 +132,6 @@ it("preserves a cancellation that races a completed observation", async () => {
     inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute() {
-      // The provider may finish its work before the abort is delivered, so a
-      // successful result is not by itself proof the caller still wants it.
       controller.abort();
       return ok(execution);
     },
@@ -146,8 +144,6 @@ it("preserves a cancellation that races a completed observation", async () => {
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  // The observation the provider completed is retained on the cancellation, so
-  // a session still records the Evidence instead of losing finished work.
   const retained = parseEvidence(result.error.partialObservation);
   expect(retained.operation).toBe("decode_android_resources");
   expect(retained.provider).toEqual(identity);

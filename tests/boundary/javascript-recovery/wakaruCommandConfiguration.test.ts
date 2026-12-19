@@ -5,8 +5,6 @@ import { resolveWakaruCommand } from "../../../src/javascript/recovery/WakaruCom
 import { SIMULATED_LINUX_X64 } from "../../fixtures/simulatedHost.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Wakaru admits only Linux x64; select that host and keep the real POSIX
-// filesystem for the configured paths.
 const linuxX64 = it.skipIf(process.platform === "win32");
 
 linuxX64(

@@ -73,8 +73,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         }
         handle.close = async () => {
           state.sourceCloseCalls += 1;
-          // Only the descriptor still open when the snapshot destination is
-          // created belongs to the copy. Later admission reads must close.
           if (record.admit && state.failAdmission)
             throw Object.assign(new Error("controlled admission close EIO"), {
               code: "EIO",

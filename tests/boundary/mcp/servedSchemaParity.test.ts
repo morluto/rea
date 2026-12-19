@@ -10,18 +10,11 @@ import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { resolveReference } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 
-// Every constrained field of a canonical input contract must be visible to an
-// agent in what `tools/list` serves: the served schema rejects a value the
-// canonical parser rejects, or the served description names the rule. A
-// violating value is derived from each contract example one field at a time,
-// and the canonical parser decides whether it really violates the contract.
-
 type JsonRecord = Record<string, unknown>;
 type PathToken = string | number;
 
 interface Finding {
   readonly tool: string;
-  /** The value path, with array positions written as []. */
   readonly path: string;
   readonly keyword: string;
 }
@@ -39,15 +32,12 @@ const CONSTRAINT_KEYWORDS = [
   "multipleOf",
   "minItems",
 ] as const;
-// `generated` marks a property-generated value, whose broken rule is unknown.
 type ConstraintKeyword =
   | (typeof CONSTRAINT_KEYWORDS)[number]
   | (typeof ARRAY_KEYWORDS)[number]
   | "required"
   | "generated";
 
-// Ordered so that a length-valid candidate comes first; the first candidate
-// the pattern rejects is used.
 const PATTERN_CANDIDATES = [
   "relative/x",
   "x",
@@ -70,7 +60,6 @@ const numericBound = (
     : undefined;
 };
 
-/** The smallest numeric step the schema's type admits. */
 const step = (schema: JsonRecord): number =>
   schema.type === "integer" ? 1 : 0.5;
 
@@ -139,10 +128,8 @@ const offsetBound = (
     : bound + offset;
 };
 
-// Array rules whose violation repeats an example item.
 const ARRAY_KEYWORDS = ["maxItems", "uniqueItems"] as const;
 
-/** One array violating each array rule, built from an example array. */
 const ARRAY_VIOLATIONS: Readonly<
   Record<
     (typeof ARRAY_KEYWORDS)[number],
@@ -157,7 +144,6 @@ const ARRAY_VIOLATIONS: Readonly<
     schema.uniqueItems === true ? [first, first] : undefined,
 };
 
-/** One value violating each keyword of a schema, or undefined. */
 const VIOLATIONS: Readonly<
   Record<(typeof CONSTRAINT_KEYWORDS)[number], (schema: JsonRecord) => unknown>
 > = {
@@ -175,7 +161,6 @@ const VIOLATIONS: Readonly<
   minItems: (schema) => (schema.minItems === 1 ? [] : undefined),
 };
 
-/** Tokens that a description naming this rule must contain. */
 const BOUND_PHRASES: Partial<
   Record<ConstraintKeyword, (value: string) => string>
 > = {
@@ -190,7 +175,6 @@ const BOUND_PHRASES: Partial<
   multipleOf: (value) => `multiple of ${value}`,
 };
 
-/** Whether the sentence states the token as a whole value, not a prefix of one. */
 const statesToken = (sentence: string, token: string): boolean =>
   new RegExp(
     `${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![0-9.]*[0-9])`,
@@ -206,14 +190,10 @@ const ruleTokens = (
   if (keyword === "enum" && Array.isArray(bound)) return bound.map(String);
   if (keyword === "const") return [String(bound)];
   if (typeof bound === "number") {
-    // The rule's direction and unit with the complete value, as dialect
-    // guidance states it, so one bound never covers another.
     const phrase = BOUND_PHRASES[keyword];
     return phrase === undefined ? undefined : [phrase(String(bound))];
   }
   if (keyword === "uniqueItems" && bound === true) return ["distinct"];
-  // A pattern is always expressible in the served schema; guidance alone
-  // cannot name it precisely.
   return undefined;
 };
 
@@ -221,19 +201,16 @@ interface Mutation {
   readonly path: readonly PathToken[];
   readonly keyword: ConstraintKeyword;
   readonly schema: JsonRecord;
-  /** Replace the value at `path`, or delete it when `delete` is set. */
   readonly value?: unknown;
   readonly delete?: true;
 }
 
-/** Where a value sits in an example input, and whether it is present. */
 interface ValueSite {
   readonly value: unknown;
   readonly present: boolean;
   readonly path: readonly PathToken[];
 }
 
-/** One mutation per constraint reachable from an example in a schema. */
 class MutationCollector {
   readonly mutations: Mutation[] = [];
 
@@ -321,21 +298,12 @@ const applyMutation = (input: unknown, mutation: Mutation): unknown => {
 const describePath = (path: readonly PathToken[]): string =>
   path.map((token) => (typeof token === "number" ? "[]" : token)).join(".");
 
-/** A field as the served guidance labels it, such as `paths[]` or `a.b`. */
 const guidanceLabel = (path: readonly PathToken[]): string =>
   path
     .map((token) => (typeof token === "number" ? "[]" : `.${token}`))
     .join("")
     .slice(1);
 
-/**
- * The served description names a rule when one guidance sentence labels the
- * field and states the rule's bound. A field is labelled by its full path, as
- * dialect guidance writes it, or as a key of a shape the sentence states, such
- * as the retained Evidence reference. Matching within one sentence keeps
- * unrelated numbers elsewhere in the description, or a `Defaults:` value,
- * from counting as the rule. An example states no rule, so it is excluded.
- */
 const guidanceNamesRule = (
   description: string,
   mutation: Mutation,
@@ -344,15 +312,11 @@ const guidanceNamesRule = (
   const key = mutation.path.at(-1);
   if (tokens === undefined || key === undefined) return false;
   const field = `\`${guidanceLabel(mutation.path)}\``;
-  // Property names are identifiers, so they need no regular-expression escape.
   const statesKey = (sentence: string, name: string): boolean =>
     new RegExp(`(?<![\\w"])"?${name}"?:`, "u").test(sentence);
   const labels =
     mutation.keyword === "required"
-      ? // A requirement is stated about the field by its full path, or by a
-        // shape that lists every required key of the field's parent, so an
-        // optional-only mention or a same-named key elsewhere never counts.
-        (sentence: string) =>
+      ? (sentence: string) =>
           (sentence.includes(field) && REQUIREMENT.test(sentence)) ||
           (Array.isArray(mutation.schema.required) &&
             mutation.schema.required.every(
@@ -370,11 +334,9 @@ const guidanceNamesRule = (
     );
 };
 
-/** Wording that makes a field mandatory rather than merely mentioning it. */
 const REQUIREMENT =
   /\b(?:requires?|required|must (?:be )?(?:given|provided|supplied|include)|always (?:give|provide))\b/iu;
 
-/** One constrained field of one contract example, and its served tool. */
 interface ParitySite {
   readonly tool: string;
   readonly canonical: {
@@ -385,7 +347,6 @@ interface ParitySite {
       | { readonly success: false; readonly error: z.ZodError };
   };
   readonly description: string;
-  /** The keywords whose served rules reject the input; empty when accepted. */
   readonly validate: (input: unknown) => readonly string[];
   readonly example: unknown;
   readonly mutation: Mutation;
@@ -393,7 +354,6 @@ interface ParitySite {
 
 let cachedSites: Promise<readonly ParitySite[]> | undefined;
 
-/** Every constrained field reachable from every contract example. */
 const paritySites = (): Promise<readonly ParitySite[]> =>
   (cachedSites ??= (async () => {
     const served = new Map(
@@ -438,12 +398,6 @@ const paritySites = (): Promise<readonly ParitySite[]> =>
     return sites;
   })());
 
-/**
- * Served keywords that state each canonical rule. A rejection covers the rule
- * only when one of them fails, so a probe that another rule happens to reject
- * (a too-long value that also breaks a pattern) cannot hide a missing rule.
- * Integer exclusive bounds are served as inclusive ones.
- */
 const SERVED_KEYWORDS: Readonly<
   Partial<Record<ConstraintKeyword, readonly string[]>>
 > = {
@@ -453,7 +407,6 @@ const SERVED_KEYWORDS: Readonly<
   exclusiveMaximum: ["exclusiveMaximum", "maximum"],
 };
 
-/** Whether the served schema rejects the input by the mutated rule. */
 const servedRejects = (
   failed: readonly string[],
   keyword: ConstraintKeyword,
@@ -464,11 +417,6 @@ const servedRejects = (
         (SERVED_KEYWORDS[keyword] ?? [keyword]).includes(served),
       );
 
-/**
- * A cross-field refinement's refusal is its rule. It is stated when every
- * issue is such a refusal that names the field and appears verbatim in the
- * served description, so the agent reads the rule before its first call.
- */
 const descriptionStatesRefusal = (
   description: string,
   issues: readonly z.core.$ZodIssue[],
@@ -483,11 +431,6 @@ const descriptionStatesRefusal = (
       description.includes(message),
   );
 
-/**
- * A strict root group refuses a key it lacks. The input groups state that
- * rule when the groups the input's selector values open, such as
- * `operation=architectures`, all omit the refused key.
- */
 const inputGroupsOmitKey = (
   description: string,
   issues: readonly z.core.$ZodIssue[],
@@ -528,14 +471,6 @@ const inputGroupsOmitKey = (
   );
 };
 
-/**
- * Judge the site's derived violation, or a generated value at its field:
- * false when the canonical parser accepts the input, true when the served
- * schema rejects it or the description names the rule, otherwise the finding.
- * Guidance covers a generated value, whose broken rule is otherwise unknown,
- * only when the description states the refusal itself or input groups that
- * exclude the field.
- */
 const judge = (
   site: ParitySite,
   generated?: { readonly value: unknown },
@@ -576,7 +511,6 @@ const judge = (
   };
 };
 
-/** The exhaustive deterministic sweep: one violating value per site. */
 const servedParityFindings = async (): Promise<{
   readonly findings: readonly Finding[];
   readonly checked: number;
@@ -595,12 +529,6 @@ const servedParityFindings = async (): Promise<{
 const findingKey = ({ tool, path, keyword }: Finding): string =>
   `${tool} ${path} ${keyword}`;
 
-/**
- * Served constraints known to be missing, grouped by root cause. An entry is
- * `tool path keyword` for one field, or `tool path.*` for every finding below
- * a path whose served structure is omitted. Fixing a cause removes its
- * entries; an entry that no longer matches a finding fails this test.
- */
 interface KnownGap {
   readonly reason: string;
   readonly findings: readonly string[];
@@ -673,7 +601,6 @@ const knownGapEntries = Object.values(KNOWN_GAPS).flatMap(
 
 it("serves every canonical input constraint as a schema rule or guidance", async () => {
   const { findings, checked } = await servedParityFindings();
-  // Every constrained field of every contract example was exercised.
   expect(checked).toBeGreaterThan(10_000);
   expect(
     findings
@@ -692,8 +619,6 @@ it("serves every canonical input constraint as a schema rule or guidance", async
   ).toEqual([]);
 });
 
-// Absolute-path fields at the root, nested in objects and inside arrays. The
-// sweep must derive a violating value for each one from a contract example.
 const ABSOLUTE_PATH_FIELDS = [
   "analyze_javascript_application input_path",
   "binary_session expected_server_path",
@@ -736,6 +661,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_oci_image_layout path",
   "inspect_playwright_trace path",
   "inspect_python_pyc path",
+  "inspect_python_wheel path",
   "inspect_uefi_firmware path",
   "inspect_uefi_nvram path",
   "inspect_uniffi_library path",
@@ -763,15 +689,6 @@ it("derives violations for root, nested and array path fields", async () => {
   );
 });
 
-/**
- * Fields whose canonical rule lives in a `.refine()` or transform, so the
- * served schema has no keyword for it and no guidance names it. The generated
- * property found each; the value is one input runtime rejects and the served
- * schema accepts. Endpoint fields are #15319. Text fields that must contain a
- * non-space character serve only `minLength`; portable bundle and task names,
- * build state paths and the NUL-free Rizin command check their rule in a
- * refinement.
- */
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "check_build_task task.prompt": " ",
   "compare_web_captures normalization.rules.[].rule_id": " ",
@@ -785,7 +702,6 @@ const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
 
 it("keeps the refinement gaps current", async () => {
   const sites = await paritySites();
-  // A gap remains while some example still lets the value through.
   const fixed = Object.entries(REFINEMENT_GAPS).filter(
     ([field, value]) =>
       !sites.some(
@@ -797,9 +713,6 @@ it("keeps the refinement gaps current", async () => {
   expect(fixed, "these refinement gaps are fixed; remove them").toEqual([]);
 });
 
-// Cross-field rules the served description states, as the refusal itself or
-// as the input groups a selector value opens. `unstate` removes that
-// statement for the control.
 const STATED_RULES: readonly {
   readonly field: string;
   readonly value: string;
@@ -819,7 +732,6 @@ const STATED_INPUT_GROUPS = [
 ].map(([field = "", value = ""]) => ({
   field,
   value,
-  // Groups that list their fields without the selector values.
   unstate: (description: string) => description.replaceAll(/=[\w|]+/gu, ""),
 }));
 
@@ -836,7 +748,6 @@ it("credits a cross-field rule only while the description states it", async () =
       at.filter((site) => typeof judge(site, { value }) !== "boolean"),
       field,
     ).toEqual([]);
-    // Control: without the statement, the same value is a finding.
     expect(
       at.filter(
         (site) =>
@@ -850,11 +761,6 @@ it("credits a cross-field rule only while the description states it", async () =
   }
 });
 
-// Relative paths, separators, NUL, whitespace and arbitrary short text. The
-// generated values are drawn once from a fixed seed and every value is judged
-// at every site: sampling (site, value) pairs from the site list let any
-// contract change reshuffle which fields were checked, so an old gap failed
-// whichever unrelated pull request happened to draw it.
 const STRING_VIOLATIONS: readonly string[] = [
   "",
   ".",
@@ -874,8 +780,6 @@ const STRING_VIOLATIONS: readonly string[] = [
 ];
 
 it("serves string constraints for generated values", async () => {
-  // A single-value enum or const breaks the same rule for every wrong value,
-  // so the derived sweep above already covers those fields completely.
   const sites = (await paritySites()).filter(
     ({ mutation }) =>
       mutation.keyword !== "required" &&
@@ -883,8 +787,6 @@ it("serves string constraints for generated values", async () => {
       mutation.keyword !== "const" &&
       (mutation.schema.type === "string" || mutation.keyword === "pattern"),
   );
-  // The property checks the rule a generated value breaks, not the keyword
-  // that selected its site, so a known gap covers the whole field.
   const known = (finding: Finding): boolean =>
     Object.hasOwn(REFINEMENT_GAPS, `${finding.tool} ${finding.path}`) ||
     knownGapEntries.some(
@@ -892,10 +794,6 @@ it("serves string constraints for generated values", async () => {
         matchesKnownGap(entry, finding) ||
         entry.startsWith(`${finding.tool} ${finding.path} `),
     );
-  // An absolute path is served as the host-independent envelope, so a
-  // Windows-rooted value such as `\\` is accepted wherever REA runs and the
-  // executing host decides.
-  // The field's pattern decides this, whichever of its keywords chose the site.
   const hostAbsolute = (site: ParitySite, value: string): boolean =>
     typeof site.mutation.schema.pattern === "string" &&
     site.mutation.schema.pattern.startsWith(
@@ -916,8 +814,6 @@ it("serves string constraints for generated values", async () => {
   ).toEqual({});
 });
 
-// The portable pattern grammar is ASCII, so `\S` is served as a class that
-// admits non-ASCII whitespace; the description states the exact pattern.
 it("states a pattern whose served form is wider than the canonical rule", async () => {
   const tool = (await servedToolCatalog()).find(
     ({ name }) => name === "search_guidance",
@@ -947,8 +843,6 @@ it("counts guidance only when one sentence labels the field and its rule", () =>
     schema: { type: "array", uniqueItems: true },
     value: ["a", "a"],
   };
-  // Controls: the field and an unrelated bound in separate sentences, the
-  // parent field's own bound, a default and an example name no entry rule.
   for (const description of [
     "Lists filesystem_observation_paths. Stops after 1 terminal event.",
     "`filesystem_observation_paths` must contain at least 1 item.",
@@ -962,7 +856,6 @@ it("counts guidance only when one sentence labels the field and its rule", () =>
       entries,
     ),
   ).toBe(true);
-  // Another bound on the same field, or a longer value, is not this rule.
   const minimumLength: Mutation = {
     path: ["decoders"],
     keyword: "minLength",
@@ -982,13 +875,9 @@ it("counts guidance only when one sentence labels the field and its rule", () =>
       minimumLength,
     ),
   ).toBe(true);
-  // A too-long locale that also breaks the pattern is covered only while the
-  // served maximum itself rejects it.
   expect(servedRejects(["pattern"], "maxLength")).toBe(false);
   expect(servedRejects(["maxLength", "pattern"], "maxLength")).toBe(true);
   expect(servedRejects(["minimum"], "exclusiveMinimum")).toBe(true);
-  // A requirement must be stated, not only mentioned, and a shape covers it
-  // only when it lists every required key of the field's parent.
   const pid: Mutation = {
     path: ["pid"],
     keyword: "required",

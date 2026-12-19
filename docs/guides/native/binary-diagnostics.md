@@ -126,8 +126,14 @@ remain separate boundaries.
 Over MCP, `inspect_binary_layout` with `"detail": "summary"` retains the
 complete layout Evidence in the session and returns only its summary view.
 Its `normalized_result.parent_evidence_id` names the retained layout for later
-section, symbol, mitigation or linkage views. The default `complete` detail and
-CLI output are unchanged.
+section, symbol, mitigation or linkage views. With `detail` omitted,
+`inspect_binary_layout` returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and a retained summary for larger layouts when the summary fits and can be
+retained. Otherwise, use `details.reported_limits.agent_budget.next` from
+the MCP `resource_constraint` error to page the retained layout. Budgeted
+delivery requires a retaining session with `inspect_analysis_view`.
+The one-shot CLI command returns complete Evidence inline.
 
 Complete results have a 32 MiB input, 64 MiB reply, 1 MiB combined diagnostics
 and 30-second owned command deadline. `REA_PWNTOOLS_MAX_INPUT_BYTES` is the
@@ -473,6 +479,100 @@ investigation were not measured; there was no previous equivalent tool to
 benchmark. These figures do not establish a portable peak-memory bound,
 constant memory for retained Evidence or faster agent task completion.
 
+## Printable strings
+
+`inspect_file_strings` / `inspect-file-strings` lists printable strings in any
+local regular file, including one no format route recognizes, without a
+provider session, an analysis engine, execution or network access.
+
+```sh
+rea inspect-file-strings ./unknown.dat --json
+rea inspect-file-strings ./unknown.dat --encodings utf-16be --min-length 8 --json
+rea inspect-file-strings ./firmware.bin --offset 4096 --length 65536 --json
+```
+
+```json
+{
+  "name": "inspect_file_strings",
+  "arguments": { "path": "/artifacts/unknown.dat", "detail": "summary" }
+}
+```
+
+Complete Evidence includes `artifact` (original path, byte size and SHA-256),
+`window`, `min_length`, `encodings`, per-encoding `encoding_counts`, `strings`
+and `limitations`. Each string
+reports its file `offset`, `byte_length`, `encoding`, `length` in characters
+and `value`:
+
+```json
+{
+  "offset": 4,
+  "byte_length": 11,
+  "encoding": "utf-8",
+  "length": 11,
+  "value": "Version 2.1"
+}
+```
+
+`encodings` selects `utf-8`, `utf-16le` and `utf-16be`, default `utf-8` and
+`utf-16le`. UTF-8 strings are well-formed UTF-8, so ASCII is included; an
+ill-formed or truncated sequence ends a string rather than being replaced.
+UTF-16 strings are read at both byte alignments and admit only printable
+Latin-1 code units. Printable means tab, U+0020 to U+007E, or U+00A0 and above
+other than noncharacters U+FFFE and U+FFFF. `min_length` counts characters,
+from 1 through 4096, default 4. Results are in file-offset order. The same bytes
+can appear under more than one encoding, for example when UTF-16LE text also
+reads as UTF-16BE one byte later.
+
+`offset` and `length` select a byte window as for byte entropy; explicit windows
+past EOF fail. A string that touches a window edge which is not a file edge
+carries `window_edge` (`start`, `end` or `both`) because it may continue
+outside the window. This includes a window edge that splits a UTF-8 character
+or a UTF-16 code unit next to the string. A `value` keeps at most 256 characters and then carries
+`value_truncated: true`; its `offset`, `byte_length` and `length` still cover
+the whole string. SHA-256 always covers the whole file. File identity, size and
+timestamps are checked across the read.
+
+A window may retain at most 32,768 strings. A larger one fails with a capacity
+error whose `details.limit` names `length` and gives a known fitting window
+from the same `offset`, not necessarily the longest. Continue from there with
+the next `offset`. Dense data reaches the cap quickly: 100,000,000 random bytes fit only
+1,990,180 bytes per window at the default settings, and a 206 MB Electron
+framework fit 7,243,718 bytes.
+
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
+larger results can include a summary with the window, settings, `string_count`,
+per-encoding `encoding_counts` and up to 64 strings in file-offset order.
+
+The `file-strings` view uses a string index, unlike the byte offset of the
+scan window. If you received the first 64 strings and want the remaining
+ones, continue at index 64 without rereading the file:
+
+```json
+{
+  "source": { "kind": "retained-evidence", "evidence_id": "ev_…" },
+  "view": { "kind": "file-strings", "offset": 64, "limit": 256 }
+}
+```
+
+If the summary was withheld, start at index **0** to avoid skipping the
+first 64 strings. Use the retained source from `delivery.next.arguments.source`
+on the CLI or `details.reported_limits.agent_budget.next.arguments.source`
+in an MCP budget error. Replace the suggested JSON view with the
+`file-strings` view above, adjusting `offset`. The default `limit` is 256.
+Continue with `coverage.next_offset`. If the CLI saved no copy, repeat the
+scan with `--evidence_output PATH` and use that bundle as an `evidence-file`
+source.
+
+A string is a byte pattern, not a parsed field: it does not show how the file
+uses those bytes. Local measurement (macOS arm64, Node 24.22.1, file in the OS
+cache): a 7,000,000-byte window of the 206,516,896-byte framework above, with
+its whole-file SHA-256, took 1.28 s with `utf-8`, 1.43 s with the defaults and
+1.48 s with all three encodings, at 309 to 415 MiB peak RSS for the CLI
+process. The defaults found 31,926 strings; complete Evidence serialized to
+2,587,295 bytes and the summary to 8,941 bytes.
+
 ## Portable native exports
 
 `inspect_native_exports` / `inspect-native-exports` reads the export table of an
@@ -491,8 +591,18 @@ rea inspect-native-exports ./runtimes/linux-x64/native/libexample.so --json
 ```
 
 The complete Evidence identifies the stable artifact snapshot by path, byte
-count and SHA-256. Complete delivery remains the default. For a small initial
-MCP reply, select `detail: "summary"`; this retains the complete Evidence and
+count and SHA-256. With `detail` omitted, `inspect_native_exports` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and delivery facts for larger inventories. A summary accompanies those facts
+only when it fits. On the CLI, follow `delivery.next` to page a saved inventory.
+If the CLI saved no copy, use `--evidence_output` with a new path on the next run.
+In a retaining MCP session with `inspect_analysis_view`, a summary that exceeds
+the budget or cannot be retained produces `resource_constraint`. Follow
+`details.reported_limits.agent_budget.next` to read the retained exports.
+
+For a small initial MCP reply, select
+`detail: "summary"`; this retains the complete Evidence and
 returns artifact identity, table coverage and row counts. Use its
 `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
 
@@ -530,7 +640,7 @@ and apply to matching rows in original order.
 View `coverage` describes the selected page; `summary.coverage` or
 `exports.coverage` preserves source-table coverage. An exhausted or empty page
 does not make a partial source complete. Retained views never reopen the file.
-The CLI uses the same projector and requires a durable bundle for a summary:
+The CLI uses the same projector and requires a durable bundle for an explicit summary:
 
 ```sh
 rea inspect-native-exports ./libexample.so --detail summary --evidence_output ./exports.bundle.json --json

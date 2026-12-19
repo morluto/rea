@@ -474,3 +474,25 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     );
   },
 );
+
+it("defaults an omitted cursor to the last word and rejects malformed indices", () => {
+  const words = ["rea", "mcp", "d"];
+  const invoke = (input: string[], cursor?: string) => {
+    const callback = createCliCompletions(registry(), {
+      COMPLETE: "bash",
+      ...(cursor === undefined ? {} : { _COMPLETE_INDEX: cursor }),
+    });
+    let text = "";
+    callback.complete(["--", ...input], {
+      stdout: (value) => {
+        text += value;
+      },
+    });
+    return text;
+  };
+  expect(complete(words)).toEqual(["doctor"]);
+  expect(invoke(words)).toBe(completionOutput("bash", words, 2));
+  expect(invoke([""], "")).toBe("");
+  for (const cursor of ["2e0", " 2 ", "0x2"])
+    expect(invoke(words, cursor)).toBe("");
+});

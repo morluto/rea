@@ -2,11 +2,6 @@ import { z } from "zod";
 import { signalRecordingSchema } from "./signalRecording.js";
 import { boundedProducerLimitsSchema } from "../producerResourceLimits.js";
 
-/**
- * Records one discovery page holds. Each record copies one producer line, so
- * this bounds per-record overhead; the copied text is bounded by the admitted
- * `producer_limits.output_bytes`.
- */
 export const SIGNAL_DECODER_PAGE_RECORDS = 65_536;
 
 export const inspectSignalDecodersInputSchema = z.strictObject({
@@ -67,7 +62,6 @@ export const signalDecodersSchema = z
       matching: z.number().int().nonnegative(),
       returned: z.number().int().nonnegative(),
       has_more: z.boolean(),
-      /** The page ended before `limit` at the page record budget. */
       record_budget_reached: z.boolean(),
     }),
     diagnostics: z.string(),

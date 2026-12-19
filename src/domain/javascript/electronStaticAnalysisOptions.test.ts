@@ -31,14 +31,7 @@ describe("Electron constant option evidence", () => {
       analysis.electron.browser_windows.map(
         ({ options_status }) => options_status,
       ),
-    ).toEqual([
-      "object-literal",
-      "object-literal",
-      "dynamic",
-      // The first constructor already received this object; later contents
-      // remain unknown even though the declarations retain their source order.
-      "dynamic",
-    ]);
+    ).toEqual(["object-literal", "object-literal", "dynamic", "dynamic"]);
   });
 
   it("resolves local constant options despite an unrelated option write", () => {
@@ -1240,8 +1233,6 @@ it.each([
         });
       if (early) expect(run).toThrow(/before initialization/);
       else expect(run).not.toThrow();
-      // No argument-source or interprocedural activation proof is established.
-      // A default value does not exclude a caller-supplied ambient receiver.
       expect(
         analyzeJavaScriptStaticSource(source).electron.browser_windows[0],
       ).toMatchObject({

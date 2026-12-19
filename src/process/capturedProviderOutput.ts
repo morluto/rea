@@ -1,13 +1,6 @@
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import type { ProviderProcessSnapshot } from "./ProviderProcess.js";
 
-/**
- * The diagnostic a failure carries for one supervised provider process.
- *
- * Text is what the supervisor retained; the byte counts are what the process
- * wrote, so a consumer can tell how much the retained text omits. `truncated`
- * is the supervisor's own flag, which already includes provider output loss.
- */
 export const capturedProviderOutput = (
   snapshot: ProviderProcessSnapshot,
 ): AnalysisCapturedOutput => ({
@@ -20,14 +13,12 @@ export const capturedProviderOutput = (
   truncated: snapshot.diagnosticTruncated === true,
 });
 
-/** The retained text and truncation flag a successful result reports as its diagnostics. */
 export interface ProviderResultDiagnostics {
   readonly stdout: string;
   readonly stderr: string;
   readonly truncated: boolean;
 }
 
-/** Narrow a captured output to the diagnostics a successful result declares. */
 export const providerResultDiagnostics = ({
   stdout,
   stderr,

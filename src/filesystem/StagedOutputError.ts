@@ -12,7 +12,6 @@ const STAGED_OUTPUT_CODES = [
 
 export type StagedOutputCode = (typeof STAGED_OUTPUT_CODES)[number];
 
-/** Owned staged-output admission failure. `code` is the stable identity. */
 export class StagedOutputError extends AdmissionError<StagedOutputCode> {
   readonly _tag = "StagedOutputError";
   override name = this._tag;

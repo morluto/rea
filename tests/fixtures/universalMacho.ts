@@ -1,14 +1,11 @@
-/** One thin Mach-O slice and the CPU identity its header and FAT entry declare. */
 interface UniversalSlice {
   readonly bytes: Buffer;
   readonly cpuType: number;
   readonly cpuSubtype: number;
-  /** Override the FAT CPU identity independently of the thin header. */
   readonly tableCpuType?: number;
   readonly tableCpuSubtype?: number;
 }
 
-/** The FAT32 container and where each slice landed. */
 interface UniversalMachoFixture {
   readonly bytes: Buffer;
   readonly slices: readonly {
@@ -20,7 +17,6 @@ interface UniversalMachoFixture {
 
 const ALIGNMENT_EXPONENT = 12;
 
-/** Build a big-endian FAT32 universal Mach-O whose slices are 4 KiB aligned. */
 export const universalMacho = (
   slices: readonly UniversalSlice[],
 ): UniversalMachoFixture => {

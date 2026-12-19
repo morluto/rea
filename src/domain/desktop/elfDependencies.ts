@@ -33,17 +33,14 @@ import {
   type ZeroFillMapping,
 } from "../virtualFileMapping.js";
 
-/** Read up to `length` bytes at `offset`; fewer at the end of the file. */
 export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 
-/** Fixed-header identity needed before selecting a library candidate. */
 export interface ElfLibraryIdentity {
   readonly machine: number;
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
 }
 
-/** A readable identity survives later header or dependency-table admission failures. */
 export type ElfDependenciesFailure =
   | {
       readonly kind: "incompatible";
@@ -56,7 +53,6 @@ export type ElfDependenciesFailure =
       readonly reason: string;
     };
 
-/** The same ABI identity is required before dependency tables can select a library. */
 export const elfLibraryIdentityMatches = (
   expected: ElfLibraryIdentity,
   observed: ElfLibraryIdentity,
@@ -65,13 +61,9 @@ export const elfLibraryIdentityMatches = (
   expected.bits === observed.bits &&
   expected.byte_order === observed.byte_order;
 
-/** What the dynamic linker needs to load an ELF image's dependencies. */
 export interface ElfDependencies extends ElfLibraryIdentity {
-  /** Distinct DT_NEEDED sonames in order. */
   readonly needed: readonly string[];
-  /** DT_RUNPATH directories as written; undefined without DT_RUNPATH. */
   readonly runpath: readonly string[] | undefined;
-  /** DT_RPATH directories as written; empty with DT_RUNPATH, which makes ld.so ignore them. */
   readonly rpath: readonly string[];
 }
 
@@ -148,7 +140,6 @@ const programHeaders = async (
   return ok(headers);
 };
 
-/** Distinct DT_NEEDED and search path string offsets, and the string table's address and size. */
 const dynamicTags = (
   table: Buffer,
   bits: 32 | 64,
@@ -231,7 +222,6 @@ const dynamicTags = (
     : ok(found);
 };
 
-/** The strings at the given offsets of the dynamic string table at file offset `at`, `bytes` long. */
 const dynamicStrings = async (
   read: ReadAt,
   file: { readonly size: number; readonly at: bigint; readonly bytes: bigint },
@@ -267,8 +257,6 @@ const dynamicStrings = async (
             )
           : "ELF dynamic string is truncated",
       );
-    // These strings become Node filesystem paths, not byte-preserving display
-    // labels. Only admit bytes that UTF-8 string paths can address exactly.
     try {
       values.push(decodeStrictUtf8(observed.bytes, "preserve"));
     } catch (error) {
@@ -287,11 +275,6 @@ const directories = (paths: readonly string[]): readonly string[] => [
   ),
 ];
 
-/**
- * The sonames an ELF image needs and the directories its RUNPATH or RPATH
- * names, read from its dynamic segment through the shared ELF readers.
- * A static image has no dependencies.
- */
 export const readElfDependencies = async (
   read: ReadAt,
   size: number,
@@ -328,7 +311,6 @@ export const readElfDependencies = async (
     : err({ kind: "unreadable", identity, reason: dependencies.error });
 };
 
-/** Parse dependency tables only after their candidate identity has been retained. */
 const readDependencyTables = async (
   read: ReadAt,
   header: Buffer,
@@ -343,7 +325,6 @@ const readDependencyTables = async (
   const headers = await programHeaders(read, header, size, identity, policy);
   if (!headers.ok) return headers;
   const none = { needed: [], runpath: undefined, rpath: [] };
-  // The ELF gABI allows one PT_DYNAMIC; a repeat leaves the table ambiguous.
   const programs = keyedBy(headers.value, ({ type }) => type);
   const dynamicProgram = uniqueKeyed(programs, PT_DYNAMIC);
   if (!dynamicProgram.ok)

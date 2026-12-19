@@ -18,7 +18,6 @@ export interface NtfsJournalPair {
   readonly correlate: ReturnType<typeof createUsnMftCorrelator>;
 }
 
-/** One completed digest-bound pair per resource scope; no descriptors or negative entries. */
 export class NtfsJournalCache {
   #pair: NtfsJournalPair | undefined;
   #active = false;
@@ -59,7 +58,6 @@ export class NtfsJournalCache {
 }
 const scopedCaches = new WeakMap<ArtifactResourceScope, NtfsJournalCache>();
 
-/** Scope shutdown clears retained bytes after admitted operations and cleanup settle. */
 export const ntfsJournalCacheFor = (
   resources: ArtifactResourceScope,
 ): NtfsJournalCache => {

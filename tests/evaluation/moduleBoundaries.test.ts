@@ -385,7 +385,6 @@ describe("module import syntax and source discovery", () => {
     'import { value } from "../domain/../android/Provider.js";',
     'const loaded = import("../%61ndroid/Provider.js?view=one#fragment");',
   ])("checks the resolved owner in %s", (source) => {
-    // Host path admission uses node:path without a domain-to-platform exception.
     expect(
       inspectModuleBoundaries(
         "src/domain/localPath.ts",
@@ -596,7 +595,6 @@ describe.each(["apple", "inventory", "extraction"])(
 describe("layer baseline ratchet", () => {
   const baselineFile = "scripts/lib/module-layers.baseline.json";
 
-  /** A tree with one native -> application import and the given baseline. */
   const layeredTree = async (recorded: number) => {
     const root = await createTestTempDirectory("rea-module-layers-");
     await mkdir(join(root, "src", "native"), { recursive: true });
@@ -665,7 +663,6 @@ describe("layer baseline ratchet", () => {
 
   it("does not lower the baseline while a source file cannot be inspected", async () => {
     const root = await layeredTree(1);
-    // The unparsable file holds the tree's only native -> application import.
     await writeFile(
       join(root, "src/native/Provider.ts"),
       "export type Q = 1;\n",
@@ -683,11 +680,6 @@ describe("layer baseline ratchet", () => {
     });
   });
 
-  /**
-   * A tree with one import of another provider folder, one composition import
-   * past ghidra's entry files (beside an import of a declared one) and one
-   * import of a toolkit file past src/resources/index.ts.
-   */
   const providerTree = async (baseline: object) => {
     const root = await createTestTempDirectory("rea-provider-boundaries-");
     const files: Record<string, string> = {

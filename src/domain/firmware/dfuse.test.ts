@@ -38,7 +38,6 @@ const recognized = (bytes: Uint8Array): boolean =>
 const elementFacts = ({ elements }: DfuSeImage) =>
   elements.map(({ bytes, ...facts }) => ({ ...facts, length: bytes.length }));
 
-/** One 16-byte image at 0x08000000 in target "ST...", as the packers below write it. */
 const DFUSE_PACK_EQUIVALENT: DfuSeFixture = {
   targets: [
     {
@@ -51,9 +50,6 @@ const DFUSE_PACK_EQUIVALENT: DfuSeFixture = {
 };
 
 it("decodes files packed with and without the suffix in DFUImageSize", () => {
-  // Oracle: build() and compute_crc() of dfu-util's dfuse-pack.py at f9a537c9,
-  // transcribed and run under Python 3. Since ee6b393d it writes DFUImageSize
-  // as PREFIX_SIZE + len(data) + SUFFIX_SIZE, the whole file.
   const packed = dfuseFile({
     ...DFUSE_PACK_EQUIVALENT,
     imageSizeIncludesSuffix: true,
@@ -67,9 +63,6 @@ it("decodes files packed with and without the suffix in DFUImageSize", () => {
     computed_crc: 0x2c4c_4f44,
   });
   const bytes = dfuseFile(DFUSE_PACK_EQUIVALENT);
-  // Oracle: build() and compute_crc() of MicroPython's tools/dfu.py at
-  // cb99ca98, transcribed and run under Python 3. It writes len(data) + 11,
-  // leaving the suffix out, as dfuse-pack.py did before ee6b393d.
   expect(bytes.length).toBe(325);
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(
     "65ad96452f1f82cc8b44d30dfe94f268f4fd230a32b30a8826a639b269f7034d",
@@ -160,7 +153,6 @@ it("counts all overlapping elements within each alternate setting and bounds the
 });
 
 it("accepts boundary declarations beside the malformed ones", () => {
-  // A valid file may hold no targets at all.
   expect(image(dfuseFile({ targets: [] })).metadata).toMatchObject({
     image_size: 11,
     target_count: 0,
@@ -172,10 +164,8 @@ it("accepts boundary declarations beside the malformed ones", () => {
       targets: [
         {
           alternateSetting: 4,
-          // A name filling all 255 bytes has no NUL.
           name,
           elements: [
-            // An element may end exactly at the top of the address space.
             { address: 0xffff_fffe, data: [1, 2] },
             { address: 0x2000_0000, data: [] },
           ],
@@ -237,7 +227,6 @@ it("recognizes a file only by the DfuSe prefix together with the DFU suffix", ()
   expect(recognized(changed(bytes.length - 8, 0x58))).toBe(false);
   expect(recognized(changed(bytes.length - 5, 15))).toBe(false);
   expect(recognized(bytes.subarray(0, bytes.length - 1))).toBe(false);
-  // The CRC is checked after recognition, so a mismatch still recognizes.
   expect(recognized(dfuseFile({ ...DFUSE_PACK_EQUIVALENT, crc: 1 }))).toBe(
     true,
   );
@@ -281,6 +270,11 @@ it.each([
     "byte offset 6: DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
+    "a larger image size contradicted by a complete suffix",
+    { targets: [], imageSize: 64 },
+    "byte offset 6: DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+  ],
+  [
     "bytes between the last target and the suffix",
     { targets: [], gap: Uint8Array.from([0]) },
     "byte offset 11: 0 target(s) end at byte 11, but the DFU suffix begins at byte 12",
@@ -311,6 +305,32 @@ it.each([
   expect(decode(dfuseFile(fixture))).toEqual({
     ok: false,
     error: { kind: "malformed", message },
+  });
+});
+
+it("reports a cut after the prefix whose declared extent exceeds the file as truncated", () => {
+  const full = dfuseFile(
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0x0800_0000, data: [1, 2, 3, 4] }],
+    }),
+  );
+  for (const availableBytes of [27, 30, full.length - 17]) {
+    expect(decode(full.subarray(0, availableBytes))).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: {
+          availableBytes,
+          requiredBytes: full.readUInt32LE(6),
+        },
+      },
+    });
+  }
+  const withoutSuffix = full.subarray(0, full.readUInt32LE(6));
+  expect(decode(withoutSuffix)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
 
@@ -346,8 +366,6 @@ it("refuses files above the fixed ceiling and more elements than retained", () =
 });
 
 it("counts empty elements past the entry cap and names only the first four", () => {
-  // Empty elements have no entry, so they are not capped; 8 header bytes each
-  // let a file hold millions, and only a count and four descriptions are kept.
   const empty = Array.from({ length: 65_537 }, (_, index) => ({
     address: index * 2,
     data: [],

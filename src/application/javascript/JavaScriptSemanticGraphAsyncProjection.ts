@@ -21,7 +21,6 @@ import {
   type SemanticFlowProjectionContext,
 } from "./JavaScriptSemanticGraphFlowProjection.js";
 
-/** Project literal EventEmitter registrations, removals, and dispatches. */
 export const projectSemanticEvents = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -134,7 +133,6 @@ const addEventUnknown = (
   });
 };
 
-/** Project Node timer scheduling and exact local handle cancellation. */
 export const projectSemanticTimers = (
   context: SemanticFlowProjectionContext,
 ): void => {

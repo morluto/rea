@@ -3,7 +3,6 @@ import { expect } from "vitest";
 import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import type { TestCli } from "./cliFixture.js";
 
-/** Import a reference source tree with the caller's chosen test home. */
 export const importReferenceSourceGraph = async (
   cli: TestCli,
   root: string,

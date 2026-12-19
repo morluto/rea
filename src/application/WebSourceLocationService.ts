@@ -58,7 +58,6 @@ const LIMITATIONS = [
 ];
 const codecBudget = (timeoutMs: number, limits: SourceMapLimits): string =>
   `Complete evidence has a ${String(limits.mapBytes)}-byte map, ${String(limits.outputBytes)}-byte reply and a ${String(limits.decodedRecords)}-record shared decoder budget for generated rows, mapping segments, leaf maps, source and name declarations, sourcesContent entries, and indexed sections. Generated rows and mapping segments have separate ${String(limits.decodedRows)} and ${String(limits.decodedSegments)} limits, and indexed maps have a ${String(limits.sectionDepth)}-level section budget. The owned codec has a ${String(timeoutMs)} ms decode_timeout_ms deadline`;
-/** Bun accepts but ignores the codec's V8 heap flags; Windows enforces a commit limit instead. */
 const codecBudgetLimitation = (
   runtime: WebSourceMapReport["runtime"],
   timeoutMs: number,
@@ -72,7 +71,6 @@ const codecBudgetLimitation = (
     : `${budget}; cleanup may extend the deadline. The codec ran on Bun, which does not enforce REA's V8 heap flags; a Windows Job Object limited its committed memory to ${String(runtime.process_memory_limit_bytes)} bytes, which is not a heap or RSS limit.`;
 };
 
-/** Join verified captured bytes with an explicitly selected source-map point. */
 export class WebSourceLocationService {
   constructor(
     readonly artifacts: WebSourceLocationArtifactPort,
@@ -89,7 +87,6 @@ export class WebSourceLocationService {
     );
   }
 
-  /** Shared CLI/MCP workflow preserves raw declarations and every equal-position match. */
   async trace(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -246,7 +243,6 @@ const admitGeneratedOffset = (
       "Selected generated position is outside the retained script text (one-based lines; zero-based UTF-16 columns).",
     );
   if ("offset" in resolved) return ok(resolved.offset);
-  // Valid coordinates past the retained script are a caller selection fault.
   const { line, column } = input.generated_position;
   return err(
     new AnalysisInputError(OPERATION, undefined, [

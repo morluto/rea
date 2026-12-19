@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  computeBlockEntropy,
   createBlockEntropyCalculator,
   countByteValues,
   entropyFromCounts,
@@ -58,15 +59,26 @@ it("rejects unsafe windows, unknown fields and unsupported block sizes", () => {
   }
 });
 it("counts a repeated byte past 2^32 without wrapping", () => {
-  // A file larger than 4 GiB with one dominant byte value. `countByteValues` is the loop both the
-  // per-block entropy and the service's whole-file census call, so exercising it here covers both
-  // — and the counter type is part of its signature, which is what keeps a narrower bin out.
   const counts = wholeFileByteCounts();
-  // 2^32 is far too many iterations for a test; the loop is called once per chunk, so calling it
-  // with a chunk that lands just under the wrap and once more across it is enough.
   const chunk = new Uint8Array(2 ** 16).fill(0);
   counts[0] = 2 ** 32 - 2 ** 15;
   countByteValues(chunk, counts);
   expect(counts[0]).toBe(2 ** 32 + 2 ** 15);
   expect(entropyFromCounts(counts, counts[0]!)).toBe(0);
+});
+
+it("preserves entropy and file counts across cached terms and partial blocks", () => {
+  const counted = wholeFileByteCounts();
+  const reference = wholeFileByteCounts();
+  const measure = createBlockEntropyCalculator(counted, 4096);
+  for (const bytes of [
+    Uint8Array.from({ length: 4096 }, (_, index) => index % 256),
+    Uint8Array.from({ length: 4096 }, (_, index) => index % 7),
+    Uint8Array.from({ length: 641 }, (_, index) => index % 53),
+    new Uint8Array(),
+  ]) {
+    countByteValues(bytes, reference);
+    expect(measure(bytes)).toBe(computeBlockEntropy(bytes));
+  }
+  expect(counted).toEqual(reference);
 });

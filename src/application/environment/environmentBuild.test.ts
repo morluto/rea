@@ -44,7 +44,6 @@ import {
 } from "./environmentExport.js";
 import { loadEnvironmentSource } from "./environmentSource.js";
 
-/** Write capture Evidence as `--format json` writes it, then read it as the build command does. */
 const captureFile = async (
   root: string,
   evidence: Evidence,
@@ -80,7 +79,6 @@ const buildInput = async (
   };
 };
 
-/** The three-step path: project the manifest, write both files, export them. */
 const threeStep = async (
   root: string,
   evidence: Evidence,
@@ -116,7 +114,6 @@ const threeStep = async (
   return { directory, exported: exported.value };
 };
 
-/** The prototype every host file handle shares, so a test can fail one handle's host call. */
 const fileHandlePrototype = async (path: string): Promise<FileHandle> => {
   const handle = await open(path, "r");
   await handle.close();
@@ -169,7 +166,6 @@ describe("buildEnvironment", () => {
       package_source: reference.exported.package_source,
       files: reference.exported.files,
       warnings: [],
-      next: [`agent-env run ${input.directory!}`],
     });
   });
 
@@ -505,7 +501,6 @@ describe("buildEnvironment credential names", () => {
   });
 });
 
-/** A scenario capture whose event list `edit` rewrote, with its retained count kept consistent. */
 const editedScenarioEvidence = (
   capture: ReturnType<typeof scenarioCaptureFixture>,
   edit: (
@@ -519,7 +514,6 @@ const editedScenarioEvidence = (
   });
 };
 
-/** Drop a transaction's request event, as a capture attached after the request began records it. */
 const attachedMidFlight =
   (transaction: string) =>
   (items: ReturnType<typeof scenarioCaptureFixture>["events"]["items"]) =>
@@ -577,7 +571,6 @@ describe("buildEnvironment credential scan of scenario events", () => {
         event.kind === "response" && event.transaction_id === "request-3",
     );
     if (duplicate === undefined) throw new Error("Fixture lacks a response");
-    // The session's request began before attachment; the third transaction recorded two responses.
     const planned = await plannedScan(
       "rea-environment-build-events-",
       editedScenarioEvidence(capture, (items) => [
@@ -730,7 +723,6 @@ describe("buildEnvironment dry-run package tarball", () => {
             : original();
         };
       };
-      // The tarball is the only file a dry run opens; fail its handle's close.
       const spy = vi.spyOn(prototype, "stat").mockImplementation(function (
         this: FileHandle,
         ...args: unknown[]
@@ -930,7 +922,6 @@ describe("buildEnvironment dry-run package tarball", () => {
 });
 describe("evidenceFileBytes", () => {
   it("writes the bytes --format json writes, into one buffer", async () => {
-    // A long multibyte body with a surrogate pair across the serializer's first part boundary.
     const [entry] = environmentManifestHar().log.entries;
     const text = `${"a".repeat(8191)}😀${"é😀".repeat(40_000)}`;
     const evidence = analysisViewCaptureEvidence(

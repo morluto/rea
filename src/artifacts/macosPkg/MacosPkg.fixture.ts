@@ -42,7 +42,6 @@ const octal = (value: number, width: number): string =>
 
 export interface CpioFixtureMember {
   readonly name: string;
-  /** Raw non-NUL-terminated name bytes; overrides `name` when provided. */
   readonly nameBytes?: Buffer;
   readonly mode: number;
   readonly uid?: number;
@@ -53,7 +52,6 @@ export interface CpioFixtureMember {
   readonly data?: Buffer;
 }
 
-// AppleDouble v2, one resource-fork descriptor and one byte of metadata.
 export const appleDoubleResourceFork = (): Buffer =>
   Buffer.from(
     "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
@@ -74,7 +72,6 @@ export const appleDoubleHardLinkMembers = (
   ];
 };
 
-/** Build an uncompressed odc cpio archive, including the TRAILER!!! record. */
 export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
   const records = [
     ...members,
@@ -121,17 +118,13 @@ export interface XarFixtureFile {
   readonly path: string;
   readonly type?: "file" | "directory" | "symlink";
   readonly bytes?: Buffer;
-  /** TOC `<link>` target text for a symlink record. */
   readonly link?: string;
   readonly encoding?:
     | "application/octet-stream"
     | "application/x-gzip"
     | "application/x-bzip2";
-  /** TOC `<size>` override. When omitted, the uncompressed member length is stored. */
   readonly extractedSize?: number;
-  /** Zero bytes appended to the archived heap range after encoding. */
   readonly archivedPadding?: number;
-  /** TOC `<mode>` text, such as `0750`. Omitted from the TOC when absent. */
   readonly mode?: string;
 }
 
@@ -293,11 +286,6 @@ export const buildXar = (options: {
   );
 };
 
-/**
- * Assemble a XAR from TOC records and the heap bytes after the TOC checksum.
- * The TOC declares the 20-byte SHA-1 checksum at heap offset 0, so the first
- * record after it starts at heap offset 20.
- */
 export const assembleXar = (
   tocRecords: string,
   heapAfterChecksum: Buffer,
@@ -509,22 +497,18 @@ const buildPackageInfo = (
 
 export const buildGzipPackageInfo = (): Buffer => buildPackageInfo();
 
-/** TOC extracted-size is above the metadata XML allowance; the zlib member is tiny. */
 export const buildOversizeDeclaredGzipPackage = (): Buffer =>
   buildPackageInfo({ extractedSize: MACOS_PKG_MAX_METADATA_XML_BYTES + 1 });
 
-/** Tiny declared gzip member whose archived heap range exceeds the metadata allowance. */
 export const buildOversizeArchivedGzipPackage = (): Buffer =>
   buildPackageInfo({ archivedPadding: 2 * MACOS_PKG_MAX_METADATA_XML_BYTES });
 
-/** Unsupported-encoding member whose archived heap range exceeds the metadata allowance. */
 export const buildOversizeArchivedUnsupportedPackage = (): Buffer =>
   buildPackageInfo({
     encoding: "application/x-bzip2",
     archivedPadding: 2 * MACOS_PKG_MAX_METADATA_XML_BYTES,
   });
 
-/** TOC extracted-size disagrees with the zlib-decoded member length. */
 export const buildExtractedSizeMismatchGzipPackage = (): Buffer =>
   buildPackageInfo({ extractedSize: 1 });
 
@@ -558,11 +542,6 @@ export const buildMultiComponentProductArchive = (): Buffer =>
     ],
   });
 
-/**
- * Two components whose small gzip Payload members each decode to
- * `decodedBytes` of zeros, so their stored sizes understate what expansion
- * retains.
- */
 export const buildExpandingPayloadsProductArchive = (
   decodedBytes: number,
 ): Buffer => {
@@ -615,10 +594,6 @@ export const buildSpecialMemberPayloadPackage = (): Buffer =>
     ],
   });
 
-/**
- * Two TOC records share the path `dup.txt`. The XAR builder collapses equal
- * paths, so the second record's name is rewritten in the TOC afterwards.
- */
 export const buildDuplicatePathPackage = (): Buffer => {
   const full = buildXar({
     files: [

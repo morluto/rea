@@ -1,4 +1,3 @@
-/** Compile a two-file C fixture and compare compile-unit facts with a DWARF dumper. */
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { accessSync, constants, realpathSync } from "node:fs";
@@ -37,11 +36,6 @@ const dumper = [
 const ELF_TARGET = ["-target", "x86_64-unknown-linux-gnu"];
 const PE_TARGET = ["-target", "x86_64-w64-mingw32"];
 
-/**
- * `expect` fields make a variant fail when it did not exercise what it names.
- * Apple clang accepts `-gz` and `-gsplit-dwarf` on Mach-O and ignores them, so
- * those rows carry no expectation.
- */
 const variants = [
   { id: "dwarf4", args: ["-gdwarf-4", "-g"], expect: { version: 4 } },
   { id: "dwarf5", args: ["-gdwarf-5", "-g"], expect: { version: 5 } },
@@ -115,10 +109,6 @@ const variants = [
   },
 ];
 
-/**
- * llvm-dwarfdump prints `DW_AT_x ("escaped")`; readelf prints `DW_AT_x : raw`
- * with quotes left as they are, so its whole tail is the value.
- */
 const quoted = (line) => {
   const match = /\b(?:DW_)?AT_\w+\s*\(\s*"((?:\\.|[^"\\])*)"\s*\)\s*$/u.exec(
     line,
@@ -152,11 +142,6 @@ const versionOf = (line) => {
   return Number.parseInt(match[1], match[1].length > 2 ? 16 : 10);
 };
 
-/**
- * Pull unit version, name, comp_dir, and producer in file order.
- * `readelf --debug-dump=info` prints the compilation-unit marker and
- * `Version:` on separate lines. llvm-dwarfdump keeps both on one line.
- */
 export const parseDumperUnits = (text) => {
   const units = [];
   let current = null;
@@ -165,7 +150,6 @@ export const parseDumperUnits = (text) => {
     if (current !== null) units.push(current);
   };
   for (const line of text.split(/\r?\n/u)) {
-    // Attribute values are producer text, never unit structure.
     const isAttribute = attribute(line) !== null;
     const version = isAttribute ? null : versionOf(line);
     const header =
@@ -208,7 +192,6 @@ export const parseDumperUnits = (text) => {
   return units;
 };
 
-/** A variant this host cannot build; a timeout or crash is not one. */
 class UnavailableVariant extends Error {}
 
 const run = async (commands, command, args, cwd) => {
@@ -284,10 +267,6 @@ const ELF_MAGIC = "\u007fELF";
 const isElf = async (path) =>
   (await readFile(path)).subarray(0, 4).toString("binary") === ELF_MAGIC;
 
-/**
- * readelf reads ELF files only, so a PE or Mach-O image under it is a host gap
- * to skip, not a disagreement. Returns the skip reason, or null when it reads.
- */
 export const dumperFormatGap = (dumperPath, header) =>
   dumperPath.split("/").at(-1) === "readelf" &&
   header.subarray(0, 4).toString("binary") !== ELF_MAGIC
@@ -587,7 +566,6 @@ const main = async () => {
       ),
     );
   }, [
-    // The directory stays when a command tree could not be stopped.
     async () => {
       await commands.close();
       await fixture?.release();

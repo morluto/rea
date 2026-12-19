@@ -395,8 +395,6 @@ it("describes the effective heap and the configurable matching deadline", () => 
       "update_analysis_settings",
     ])
       expect(limitation).toContain(fact);
-    // Providers repeat this text per search operation; bounds and recovery
-    // stay with the errors below instead of every capability entry.
     expect(limitation).not.toContain(
       regexMatchingDeadlineRecovery(DEFAULT_REGEX_MATCHING_DEADLINE),
     );

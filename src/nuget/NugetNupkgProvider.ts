@@ -2,7 +2,7 @@ import { NUGET_NUPKG_PROVIDER_IDENTITY } from "./NugetNupkgProviderIdentity.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   translateArtifactFailure,
   withStableArtifactHandle,
 } from "../resources/index.js";
@@ -57,7 +57,7 @@ const nupkgFailure = (
               path: input.path,
               retryable: false,
               ...(parameter === undefined
-                ? {}
+                ? { limit: undefined }
                 : {
                     limit: nugetNupkgBudgetLimit(
                       parameter,
@@ -112,14 +112,13 @@ const nupkgFailure = (
   );
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class NugetNupkgProvider {
   readonly identity = NUGET_NUPKG_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NUGET_NUPKG_PROVIDER_IDENTITY,
       OPERATION,
     );

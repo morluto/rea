@@ -12,7 +12,6 @@ export const fileOffsetRangeLocation = (start: number, end: number) => ({
 export const artifactRangeLocation = ({ offset, bytes }: ArtifactRange) =>
   fileOffsetRangeLocation(offset, offset + bytes);
 
-/** Check a schema-validated nonnegative byte range against its carrier size. */
 export const insideArtifact =
   (fileBytes: number) =>
   ({ offset, bytes }: ArtifactRange): boolean =>

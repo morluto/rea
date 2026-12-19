@@ -10,7 +10,6 @@ import {
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 import { RUST_WASM_SECTION_BUDGET } from "../domain/rust/rustBinary.js";
 
-/** The ParseFailure format of WebAssembly section framing. */
 export const WASM_FORMAT = "wasm";
 
 const PREAMBLE = Buffer.from("\0asm", "latin1");
@@ -20,48 +19,46 @@ const CUSTOM_SECTION = 0;
 const DATA_SECTION = 11;
 const DEPENDENCY_SECTION = Buffer.from(".dep-v0", "latin1");
 
-/** One exact file range inside the selected WebAssembly module. */
 export interface WasmSectionRange {
   readonly offset: number;
   readonly size: number;
 }
 
-/** Section ranges that Rust metadata lookups read from one core module. */
 export interface RustWasmSections {
-  /**
-   * `.dep-v0` custom-section payloads. Two establish a duplicate, and the walk
-   * ends there, so later sections are not examined.
-   */
   readonly dependency_sections: readonly WasmSectionRange[];
-  /** The module's data section, where rustc stores constant path strings. */
   readonly data_section: WasmSectionRange | null;
 }
 
-/** Every WebAssembly binary layer, module or component, opens with `\0asm`. */
-export const hasWasmPreamble = (bytes: Buffer): boolean =>
-  bytes.subarray(0, PREAMBLE.length).equals(PREAMBLE);
+const CUT_PREAMBLE_MIN_BYTES = 2;
+const MODULE_HEADER_BYTES = PREAMBLE.length + CORE_MODULE_VERSION.length;
+
+export const startsWasmModule = (prefix: Buffer, fileSize: number): boolean =>
+  prefix.subarray(0, PREAMBLE.length).equals(PREAMBLE) ||
+  (prefix.length === fileSize &&
+    fileSize >= CUT_PREAMBLE_MIN_BYTES &&
+    fileSize < PREAMBLE.length &&
+    PREAMBLE.subarray(0, fileSize).equals(prefix));
 
 const WASM_SECTION_HEADER_PROBE_BYTES = 16;
 const WASM_YIELD_INTERVAL = 256;
 
-/** Stream WebAssembly core-module section framing over a range reader. */
 export const readRustWasmSectionsFromReader = async (
   source: ByteSource,
   pause?: ZstandardFramePause,
-  /**
-   * Producer output holds a few dozen sections. The format sets no bound, and
-   * a 256 MiB input of three-byte custom sections would otherwise keep this
-   * walk busy for about 89 million sections.
-   */
   maxSections: number = RUST_WASM_SECTION_BUDGET.default_value,
 ): Promise<RustWasmSections> => {
   const readSlice = (offset: number, length: number) =>
     readByteSourceSlice(source, offset, length);
-  if (source.size < 8)
+  if (source.size < MODULE_HEADER_BYTES)
     throw truncatedInput(WASM_FORMAT, "WebAssembly header is truncated", {
       offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: source.size,
+        requiredBytes: MODULE_HEADER_BYTES,
+      },
     });
-  const header = await readSlice(0, 8);
+  const header = await readSlice(0, MODULE_HEADER_BYTES);
   if (header.subarray(6, 8).equals(COMPONENT_LAYER))
     throw unsupportedInput(
       WASM_FORMAT,
@@ -99,8 +96,6 @@ export const readRustWasmSectionsFromReader = async (
         "WebAssembly section extends past the end of the file",
         { offset: cursor, field: "section" },
       );
-    // Admit one complete frame before charging any section payload work.
-    // Sections are walked in turn, so the complete count is unknown here.
     if (sections === maxSections)
       throw decodeLimit(
         WASM_FORMAT,
@@ -109,7 +104,6 @@ export const readRustWasmSectionsFromReader = async (
         { offset: cursor },
       );
     if (id === CUSTOM_SECTION) {
-      // A name length cannot consume bytes from the next section.
       const nameHeaderLen = Math.min(5, end - payloadStart);
       const nameHeaderEnd = size.end + nameHeaderLen;
       const nameHeader =
@@ -165,7 +159,6 @@ const invalidNameUtf8 = (offset: number) =>
     },
   );
 
-/** Validate opaque names without retaining their text or losing a split code point. */
 const isDependencyName = async (
   readRange: (offset: number, length: number) => Promise<Buffer>,
   offset: number,
@@ -200,11 +193,6 @@ const isDependencyName = async (
   return false;
 };
 
-/**
- * Decode one unsigned LEB128 u32 that must end before `end`. An integer the
- * file cuts off is truncated; one its enclosing section cuts off is malformed,
- * wherever that section lies in the file.
- */
 const readU32 = (
   bytes: Buffer,
   offset: number,

@@ -1,20 +1,23 @@
+import { addAbortListener } from "node:events";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
-import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
+import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
-  malformedArtifact,
+  RandomAccessZipReader,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -34,18 +37,20 @@ import {
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
+import {
+  hasZipSignature,
+  zipSignatureShortfall,
+} from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
-  nugetNupkgLogicalPath,
   type InspectNugetNupkgInput,
   type NugetNupkg,
 } from "../domain/nuget/nupkg.js";
 import { redactRecordedTransportUrl } from "../domain/recordedTransportUrl.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
 
-/** Limitation wording owned by the parser; tests assert delivery through these. */
 export const NUPKG_LIMITATIONS = {
   memberRoles:
     "Member roles are derived from NuGet folder conventions in the ZIP names; they are not restore-time asset selection.",
@@ -64,7 +69,6 @@ const BASE_LIMITATIONS = [
   "Directory ZIP markers are omitted from contents; only file members are listed.",
 ] as const;
 
-/** NuGet indexes nonempty leaf metadata by local name and keeps its first value. */
 const indexedMetadataText = (
   metadata: Element,
   name: string,
@@ -87,7 +91,6 @@ const indexedMetadataText = (
       if (space === "default") break;
     }
     if (/[^\t\r\n ]/u.test(text)) return text.trim() || null;
-    // A blank CDATA value still occupies the first matching key.
     if (
       Array.from(child.childNodes).some(
         (node) => node.nodeType === 4 && node.nodeValue,
@@ -106,7 +109,6 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
     compressionMethod,
   );
 
-/** Read one metadata member under max_nuspec_bytes, declared and expanded. */
 const readMemberBytes = async (
   entry: FileEntry,
   signal: AbortSignal | undefined,
@@ -130,10 +132,6 @@ const readMemberBytes = async (
   }
 };
 
-/**
- * Resolve a package-level relationship Target against the package root:
- * `.` segments drop, `..` pops, and escaping above the root is undefined.
- */
 const resolvePackageTarget = (target: string): string | undefined => {
   const segments: string[] = [];
   for (const segment of target.replaceAll("\\", "/").split("/")) {
@@ -177,7 +175,6 @@ const readPackageXmlRoot = (
     limitations.push(messages.encoding);
     return undefined;
   }
-  // Match the XML 1.0 end-of-line handling NuGet uses for metadata.
   const parsed = parseXmlDocument(xml, {
     doctype: "reject",
     lineEndings: "normalize",
@@ -221,7 +218,6 @@ const opcManifestTargets = (
     const target = xmlTrimmedAttribute(relationship, "Target");
     if (target === null) continue;
     const displayedTarget = redactRecordedTransportUrl(target).url;
-    // Only an absent mode defaults to Internal. External targets can be relative.
     const mode = relationship.getAttributeNS(null, "TargetMode");
     if (mode === "External") {
       limitations.push(
@@ -259,8 +255,6 @@ const parseDependencies = (
   namespace: string,
   limitations: string[],
 ): NugetNupkg["dependency_groups"] => {
-  // NuspecReader walks every <dependencies> element, with one decision about
-  // groups across all of them.
   const containers = xmlChildrenNamed(metadata, "dependencies", namespace);
   const groups = containers.flatMap((container) =>
     xmlChildrenNamed(container, "group", namespace),
@@ -275,9 +269,6 @@ const parseDependencies = (
     version: xmlTrimmedAttribute(element, "version"),
     include: xmlTrimmedAttribute(element, "include"),
     exclude: xmlTrimmedAttribute(element, "exclude"),
-    development_dependency: parseTrueFalseText(
-      xmlTrimmedAttribute(element, "developmentDependency"),
-    ),
   });
   const fromGroup = (
     element: Element,
@@ -287,8 +278,6 @@ const parseDependencies = (
       readDependency,
     ),
   });
-  // NuGet's NuspecReader reads ungrouped dependencies only when no group is
-  // present, so those beside groups never reach restore.
   if (groups.length > 0) {
     if (ungrouped.length > 0)
       limitations.push(
@@ -335,8 +324,6 @@ const parseNuspecDocument = (
     limitations.push("The selected .nuspec has no metadata element.");
     return emptyNuspecMetadata();
   }
-  // NuGet's typed getters select children in the default namespace in scope.
-  // Authors and description come from its local-name metadata index.
   const metadataNamespace = metadata.lookupNamespaceURI("") ?? "";
   const metadataElement = (local: string) =>
     xmlFirstChildNamed(metadata, local, metadataNamespace);
@@ -351,6 +338,9 @@ const parseNuspecDocument = (
       version: xmlTrimmedDirectText(metadataElement("version")),
       authors: indexedMetadataText(metadata, "authors"),
       description: indexedMetadataText(metadata, "description"),
+      development_dependency: parseTrueFalseText(
+        xmlTrimmedDirectText(metadataElement("developmentDependency")),
+      ),
     },
     license:
       licenseElement === undefined
@@ -381,7 +371,6 @@ const parseNuspecDocument = (
   };
 };
 
-/** OPC part-name equivalence folds ASCII case only. */
 const opcPartNameKey = (name: string): string =>
   name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
@@ -391,21 +380,33 @@ const findNuspec = (
   limitations: string[],
 ) => {
   if (targets?.length) {
-    const targetKeys = new Set(
-      targets.map(({ lookup }) => opcPartNameKey(lookup)),
-    );
+    const parts = new Map<
+      string,
+      { display: string | null; matched: boolean }
+    >();
+    for (const { lookup, display } of targets) {
+      const key = opcPartNameKey(lookup);
+      if (!parts.has(key)) parts.set(key, { display, matched: false });
+    }
     let member: (typeof files)[number] | undefined;
-    // Visit each physical occurrence once. Aliases of one part agree, but
-    // even an exact target cannot choose between two equivalent members.
+    let ambiguous = false;
     for (const file of files) {
-      if (!targetKeys.has(opcPartNameKey(file.name))) continue;
-      if (member !== undefined) {
-        limitations.push(
-          "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
-        );
-        return undefined;
-      }
+      const part = parts.get(opcPartNameKey(file.name));
+      if (part === undefined) continue;
+      part.matched = true;
+      if (member !== undefined) ambiguous = true;
       member = file;
+    }
+    for (const { display, matched } of parts.values())
+      if (!matched)
+        limitations.push(
+          `OPC manifest relationship Target ${targetLabel(display)} is missing from the package; identity was not decoded from that path.`,
+        );
+    if (ambiguous) {
+      limitations.push(
+        "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
+      );
+      return undefined;
     }
     if (member !== undefined) {
       const name = member.name;
@@ -415,10 +416,6 @@ const findNuspec = (
         );
       return { member, source: "opc-relationship" } as const;
     }
-    if (targets.length === 1)
-      limitations.push(
-        `OPC manifest relationship Target ${targetLabel(targets[0]!.display)} is missing from the package; identity was not decoded from that path.`,
-      );
   }
   const rootNuspecs = files.filter(
     (file) =>
@@ -434,39 +431,6 @@ const findNuspec = (
   return undefined;
 };
 
-class RandomAccessZipReader extends Reader<undefined> {
-  readonly #source: PrefixedByteSource;
-  readonly #path: string;
-
-  constructor(source: PrefixedByteSource, path: string) {
-    super(undefined);
-    this.#source = source;
-    this.#path = path;
-    this.size = source.size;
-  }
-
-  override async readUint8Array(
-    index: number,
-    length: number,
-  ): Promise<Uint8Array> {
-    const readBytes = Math.min(length, this.size - index);
-    if (readBytes < 0)
-      throw malformedArtifact(
-        "zip",
-        `ZIP archive is malformed: read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
-      );
-    const bytes = await this.#source.readRange(index, readBytes);
-    if (bytes.length !== readBytes)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `ZIP source ended before its admitted extent: ${this.#path}`,
-        { integrityCheck: "read-coverage" },
-      );
-    return bytes;
-  }
-}
-
-/** Decode one bounded NuGet .nupkg without restore, execution, or network. */
 export const parseNugetNupkg = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -478,14 +442,25 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  // Bytes without a ZIP signature are another format, not a damaged package.
-  if (!hasZipSignature(source.prefix))
+  if (!hasZipSignature(source.prefix)) {
+    const extent = zipSignatureShortfall(source.prefix, source.size);
+    if (extent !== undefined)
+      throw truncatedInput(
+        NUGET_NUPKG_FORMAT,
+        "NuGet package ends inside its four-byte ZIP signature.",
+        {
+          offset: 0,
+          field: "header",
+          extent,
+        },
+      );
     throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
+  }
   const reader = new ZipReader(
-    new RandomAccessZipReader(source, artifact.path),
+    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,
   );
   const readLocalRange = (at: number, length: number): Promise<Uint8Array> =>
@@ -493,8 +468,6 @@ export const parseNugetNupkg = async (
   const limitations: string[] = [...BASE_LIMITATIONS];
   const zipAbort = signal === undefined ? undefined : new AbortController();
   const zipSignal = zipAbort?.signal;
-  // zip.js throws its signal's reason. Give it an owned cancellation record
-  // so an independent ZIP failure cannot be confused with the caller's reason.
   const onAbort = () =>
     zipAbort?.abort(
       new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
@@ -502,17 +475,17 @@ export const parseNugetNupkg = async (
       }),
     );
   if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription =
+    signal === undefined || signal.aborted
+      ? undefined
+      : addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
-    // Count while enumerating so an oversized directory stops at the budget
-    // instead of materializing and decoding every member first.
     const entries: Entry[] = [];
     try {
       for await (const { entry, declaredEntries } of zipDirectoryRecords(
         reader,
       )) {
-        // zip.js observes cancellation for member reads, but not for directory enumeration.
         assertArtifactReadActive(signal);
         if (entries.length >= input.max_entries)
           throw decodeLimit(
@@ -530,8 +503,6 @@ export const parseNugetNupkg = async (
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);
-    // The inventory comes from the central directory; local entries it omits
-    // are only visible as bytes no listed record accounts for.
     const directoryOffset = reader.directoryOffset;
     const listing = zipListingCoverage(
       directoryOffset === undefined
@@ -548,7 +519,7 @@ export const parseNugetNupkg = async (
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const name = nugetNupkgLogicalPath(sourceName);
+      const name = zipLogicalPath(sourceName);
       if (name === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(
@@ -567,8 +538,6 @@ export const parseNugetNupkg = async (
     const relsMembers = files.filter(
       (file) => opcPartNameKey(file.name) === "_rels/.rels",
     );
-    // Spellings such as "./_rels/.rels" normalize to the same logical path; with
-    // more than one, ZIP order would choose the manifest, so follow none.
     if (relsMembers.length > 1)
       limitations.push(
         "More than one ZIP member is the OPC relationships part; relationships were not followed and the .nuspec was selected by ZIP name when possible.",
@@ -616,7 +585,6 @@ export const parseNugetNupkg = async (
       );
       return report({
         path: selected.member.name,
-        // Nothing was decoded; the declared size remains in contents.
         bytes: null,
         source: selected.source,
       });
@@ -645,7 +613,7 @@ export const parseNugetNupkg = async (
       );
     return report(nuspec, decoded);
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     await reader.close().catch(() => undefined);
   }
 };

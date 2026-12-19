@@ -17,8 +17,8 @@ import {
   type SetupProgressEvent,
   type SetupResult,
 } from "../application/SetupTypes.js";
+import { clientDisplayName } from "../application/SupportedClients.js";
 import {
-  clientDisplayName,
   humanList,
   readySetupClients,
   type SetupNextStep,
@@ -31,14 +31,12 @@ const promptStreams = {
   withGuide: true,
 } as const;
 
-/** One setup invocation's terminal rail: it opens exactly once. */
 export interface SetupJourney {
   introduced: boolean;
 }
 
 export const createSetupJourney = (): SetupJourney => ({ introduced: false });
 
-/** Select agent targets, then review the resolved plan before consent. */
 export const confirmInteractiveSetup = async (
   actions: readonly SetupAction[],
   accessible: boolean,
@@ -46,13 +44,11 @@ export const confirmInteractiveSetup = async (
   signal?: AbortSignal,
   journey: SetupJourney = createSetupJourney(),
 ): Promise<SetupConfirmationDecision> => {
-  // A scoped run skips selection and starts at confirmation; either stage
-  // opens the rail when it is the first to render.
   if (!journey.introduced) {
     journey.introduced = true;
     intro("REA setup", promptStreams);
     writeLine(
-      "│  Understand local apps and binaries from your terminal or agent.",
+      "│  REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
     );
     renderDetectedSummary(context?.clientStates ?? []);
     renderKeyboardHelp(accessible);
@@ -90,7 +86,6 @@ export const confirmInteractiveSetup = async (
   return { approved: true, selectedActionIds: actions.map(({ id }) => id) };
 };
 
-/** Render stable, append-only progress for real setup operations. */
 export const renderSetupProgress = (event: SetupProgressEvent): void => {
   const [symbol, status] =
     event.state === "started"
@@ -104,10 +99,6 @@ export const renderSetupProgress = (event: SetupProgressEvent): void => {
   writeLine(`${symbol}  ${event.label}: ${status}${suffix}`);
 };
 
-/**
- * Show a resolved plan that was not applied to a human at a terminal: a dry
- * run, or a plan that still needs approval the terminal could not prompt for.
- */
 export const renderSetupPlan = (
   actions: readonly SetupAction[],
   remediation: string | undefined,
@@ -115,7 +106,6 @@ export const renderSetupPlan = (
 ): void => {
   intro("REA setup plan", promptStreams);
   renderPreflight(actions);
-  // A known manual step belongs to the plan, as it does at approval.
   if (remediation !== undefined) {
     writeLine("│");
     writeLine(`│  ${remediation}`);
@@ -123,7 +113,6 @@ export const renderSetupPlan = (
   outro(closing, promptStreams);
 };
 
-/** Finish an interactive setup journey without exposing the full doctor catalog. */
 export const renderInteractiveSetupResult = (
   result: SetupResult,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -167,7 +156,6 @@ const selectSetupActions = async (
       : await selectClients(clientStates, initial, signal);
     if (selectedClientIds === undefined) return undefined;
     if (selectedClientIds.length > 0 || clientStates.length === 0) break;
-    // An empty choice is valid, but it leaves every agent without REA.
     const proceed = await confirm({
       ...promptStreams,
       ...(signal === undefined ? {} : { signal }),
@@ -325,7 +313,6 @@ const renderReadyCapabilities = (
   }
 };
 
-/** The terminal's wording of the next step; its picker needs Space. */
 const readyNextStep = (
   nextStep: SetupNextStep,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -337,7 +324,6 @@ const readyNextStep = (
 const readyProviders = (result: SetupResult): readonly string[] =>
   result.doctor.availableProviders.map(displayProviderId);
 
-/** Product spellings that title case would distort. Lookup ids stay lowercase. */
 const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   ida: "IDA",
   jadx: "JADX",
@@ -347,10 +333,6 @@ const displayProviderId = (id: string): string =>
   PROVIDER_DISPLAY_NAMES[id] ??
   (id.length === 0 ? id : `${id[0]?.toUpperCase() ?? ""}${id.slice(1)}`);
 
-/**
- * The review a person approves: what changes, where, and what is downloaded
- * or run. Each action's full detail and integrity stay in the JSON plan.
- */
 const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine("│");
   writeLine("◆  Setup will make these changes");
@@ -393,7 +375,6 @@ const reviewTarget = (action: SetupAction): string => {
     return `Changes ${action.target} (a backup is kept at ${action.backupPath})`;
   if (action.target === SYSTEM_PACKAGE_MANAGER_TARGET)
     return "Uses your system's package manager";
-  // An install can replace an existing copy, such as a changed REA guide.
   switch (action.operation) {
     case "create":
       return `Adds ${action.target}`;

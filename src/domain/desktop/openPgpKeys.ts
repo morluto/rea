@@ -4,16 +4,13 @@ import { BinaryReader } from "../binaryContainer.js";
 import { err, ok, type Result } from "../result.js";
 import { dearmorPublicKeys, isArmoredKey } from "./aptRepositories.js";
 
-/** One transferable public key of a keyring: its packets as written, and its primary key's fingerprint. */
 export interface TransferablePublicKey {
   readonly bytes: Buffer;
-  /** Uppercase hex; undefined for a key version without a defined fingerprint. */
   readonly fingerprint: string | undefined;
 }
 
 const PUBLIC_KEY_TAG = 6;
 
-/** A packet's tag and header and body lengths, from an old- or new-format header; partial and indeterminate lengths are refused. */
 const packetHeader = (
   bytes: Buffer,
   at: number,
@@ -53,7 +50,6 @@ const packetHeader = (
   };
 };
 
-/** A primary key's fingerprint from its packet body: SHA-1 for version 4, SHA-256 for versions 5 and 6. */
 const fingerprintOf = (body: Buffer): string | undefined => {
   const version = body[0];
   if (version === 4 && body.length <= 0xffff) {
@@ -75,10 +71,6 @@ const fingerprintOf = (body: Buffer): string | undefined => {
     .toUpperCase();
 };
 
-/**
- * A binary keyring split at each primary key packet; undefined unless it is a
- * sequence of whole packets that starts with one.
- */
 export const transferablePublicKeys = (
   keyring: Buffer,
 ): readonly TransferablePublicKey[] | undefined => {
@@ -102,11 +94,6 @@ export const transferablePublicKeys = (
   }));
 };
 
-/**
- * What to keep of a key file whose key verified a release: the file as it is
- * when it holds one key block, or else every transferable version with the
- * verifying primary fingerprint, so the bundle trusts no other primary key.
- */
 export const verifyingKey = (
   file: Buffer,
   primaryFingerprint: string,

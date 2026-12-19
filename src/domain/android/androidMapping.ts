@@ -11,16 +11,11 @@ import {
   resolveProguardMethod,
 } from "./proguardMapping.js";
 
-/**
- * Admission bounds for one caller-selected mapping. The index is reused only
- * after re-reading the file and verifying its exact digest.
- */
 export const ANDROID_MAPPING_LIMITS = Object.freeze({
   fileBytes: 64 * 1024 * 1024,
   ...PROGUARD_MAPPING_LIMITS,
 });
 
-/** Caller-selected mapping provenance, added to Evidence when a mapping is applied. */
 const ANDROID_MAPPING_LIMITATIONS = [
   "Mapped names come from the caller-selected mapping file, not from the APK.",
   "REA does not verify that the mapping belongs to this APK build; pg_map_id is reported, not checked.",
@@ -29,7 +24,6 @@ const ANDROID_MAPPING_LIMITATIONS = [
   "No original source files or line numbers are recovered from the mapping.",
 ] as const;
 
-/** Added when the mapping had malformed records that were skipped. */
 const ANDROID_MAPPING_MALFORMED_LIMITATION =
   "The mapping contains malformed records; an unmapped symbol might be described by one of them.";
 
@@ -69,7 +63,6 @@ const resolution = <
         "residual-signature-conflict",
       ]),
       candidate_count: z.int().positive(),
-      /** The first ANDROID_MAPPING_LIMITS.candidates candidates. */
       candidates: z.array(mapped),
     }),
     z.strictObject({ status: z.literal("unmapped") }),
@@ -101,7 +94,6 @@ const methodSymbol = {
 };
 const count = z.int().nonnegative();
 
-/** Mapping-derived names for observed symbols; observed facts stay primary. */
 export const androidMappingReportSchema = z.strictObject({
   association: z.literal("caller-selected"),
   file: artifactReportSourceSchema(count),
@@ -155,13 +147,11 @@ export const androidMappingReportSchema = z.strictObject({
   }),
 });
 
-/** One observed symbol, identified by raw DEX facts rather than display names. */
 export type AndroidMappingQuery =
   | z.infer<z.ZodObject<typeof classSymbol>>
   | z.infer<z.ZodObject<typeof fieldSymbol>>
   | z.infer<z.ZodObject<typeof methodSymbol>>;
 
-/** A parsed mapping and the exact file bytes it came from. */
 export interface AndroidMappingSource {
   readonly file: {
     readonly path: string;
@@ -190,7 +180,6 @@ const resolve = (mapping: ProguardMapping, query: AndroidMappingQuery) => {
   }
 };
 
-/** Annotate observed symbols with mapping-derived names and coverage. */
 export const projectAndroidMapping = (
   source: AndroidMappingSource,
   queries: readonly AndroidMappingQuery[],
@@ -206,9 +195,6 @@ export const projectAndroidMapping = (
   let bytes = 256 + jsonStringByteLength(source.file.path);
   for (const value of Object.values(source.mapping.reported))
     bytes += value === null ? 4 : jsonStringByteLength(value);
-  // Several classes (including all inner classes) can share one inspection.
-  // Admit their combined claims before Zod clones them, retaining every raw
-  // symbol and marking delivery omissions as unknown rather than unmapped.
   const symbols = queries.map((query) => {
     const resolution = resolve(source.mapping, query);
     const size = proguardResolutionBytes(resolution);
@@ -234,7 +220,6 @@ export const projectAndroidMapping = (
   });
 };
 
-/** Evidence limitations for an applied mapping; none without one. */
 export const androidMappingLimitations = (
   source: AndroidMappingSource | undefined,
 ): readonly string[] => {

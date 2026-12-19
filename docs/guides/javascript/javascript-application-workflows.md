@@ -82,6 +82,11 @@ Filters match exact retained paths and kinds. Omission includes all values;
 path. Multiple identities can share a path. The default offset is 0 and limit
 is 64; follow `coverage.next_offset` for later matching rows in retained order.
 
+Set `where.imports_node_id` to a module's retained `node_id` to list modules
+with a direct imports edge to it. Each importing module is listed once, even
+when several bindings link the same pair. Path and kind filters apply to
+the importing module. Results cover only the retained graph.
+
 Each row contains its `node_id`, kind, path, canonical identity, retained
 source-range observation count, and distinct supporting authority/state/confidence
 combinations in `basis`. These counts do not prove unique reference sites or
@@ -95,6 +100,21 @@ request from a JSON file; portable input uses `source.kind: "inline"` with the
 complete parent Evidence.
 
 ## Retained file and native facts
+
+Call `analyze_javascript_application` with `detail: "summary"` and omit
+`view`. The producer accepts only `javascript-routes` as a view. Use
+`inspect_analysis_view` for `javascript-facts` and `javascript-fact-groups`.
+
+When the reader is loaded and the response has room, the second MCP text
+block contains a JSON `example`. Pass that object's `name` and `arguments`
+to the MCP client to read root package metadata. Keep `arguments.source`
+and change `arguments.view` to ask a different question. An empty page
+can mean `source_paths` excluded `package.json`. Check the source selection
+before interpreting an empty result.
+
+If the client shows only structured content, use
+`normalized_result.parent_evidence_id` for the complete analysis. The
+top-level `evidence_id` identifies the summary itself.
 
 Read metadata, native inventory and unavailable processing scopes directly from
 retained application observations:
@@ -400,7 +420,8 @@ valid inputs.
 
 Endpoint observations keep their value in `properties.value`. When
 `properties.resolution` is `partial`, that value is the unresolved source
-expression, with an identity distinct from an exact endpoint of the same text.
+expression without URL userinfo, with an identity distinct from an exact
+endpoint of the same text.
 Semantic request and response nodes keep their endpoint in `properties.endpoint`. Endpoint
 lookup identities are preserved independently of the primitive-value lattice's
 byte budget. An oversized normalized literal can become unknown while the same
@@ -712,43 +733,70 @@ coverage, and limitations; it does not execute JavaScript. See
 
 ## CLI and verification
 
-All six CLI commands accept inline JSON or a path to a JSON file. The CLI
-returns an Evidence record directly. Later workflow inputs can contain full
-records, or exact retained references when `--evidence-bundle PATH` selects an
-authenticated exported bundle. A separate CLI process has no retained MCP
-connection state. See [CLI Evidence reuse](../../getting-started/cli.md#import-export-and-compare-evidence).
+All six CLI commands accept inline JSON or a path to a JSON file. File inputs
+must be regular files or symlinks to regular files. Directories, named pipes
+and device files fail before JSON parsing.
 
-File inputs must be regular files; symlinks to regular files are accepted.
-Directories, named pipes and device files produce an input error before JSON
-parsing.
+`analyze_javascript_application` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Larger results can return a summary
+when it fits. Other MCP sessions deliver complete Evidence within the transport
+limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
+`--detail summary` requires `--evidence_output` to save the complete Evidence.
 
-For a literal string trace, analyze your supplied tree once, then build the
-input from the saved Evidence (replace the target and seed):
+The summary's `normalized_result.parent_evidence_id` identifies the complete
+record. In the same MCP session, use that ID in a
+`{"kind":"retained-evidence","evidence_id":…}` application reference. Follow
+`delivery.next` to page the complete Evidence. When the summary itself exceeds
+the budget or cannot be retained, MCP returns `resource_constraint` with the
+paging call at `details.reported_limits.agent_budget.next`.
+
+On the CLI, `delivery.next` identifies the saved bundle or cache file when
+one exists. With `--no-retain`, a zero cache allowance, or a failed save, the CLI
+may return `delivery.retained: "not-retained"` with no paging call. Use
+`delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
+save the complete Evidence to a new bundle.
+
+For a small working example, run these commands in an empty directory:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > application-evidence.json
-node --input-type=module -e '
-import { readFileSync, writeFileSync } from "node:fs";
-const application = JSON.parse(readFileSync("application-evidence.json", "utf8"));
-writeFileSync("trace-input.json", JSON.stringify({
-  application, seed: { kind: "string", value: "search-result" }, direction: "both"
-}));'
-rea trace-application-feature ./trace-input.json --json
+mkdir app
+printf '%s\n' 'export const answer = 42' > app/main.js
+rea analyze-javascript-application app --detail summary --evidence_output graph.json --json > response.json
+
+node -p 'JSON.stringify({
+  application: {
+    kind: "retained-evidence",
+    evidence_id: require("./response.json").summary.normalized_result.parent_evidence_id
+  },
+  seed: {kind: "module", value: "main.js"},
+  direction: "both"
+})' | rea trace-application-feature - --evidence-bundle graph.json --json
 ```
 
-MCP analysis returns the complete Evidence record, with the operation result
-in `normalized_result` and its identity in `evidence_id`. If the connected server advertises retained references, reuse its
-exact returned ID as `{"kind":"retained-evidence","evidence_id":"RETURNED_ID"}`
-in `application`, or `left`/`right` for comparisons. For summary or inspection
-replies, use `normalized_result.parent_evidence_id` to select the complete source.
-`RETURNED_ID` is a template, not a literal valid ID. Native-observation arrays
-and `reconcile_javascript_runtime`'s nested static layers and runtime-observation
-array also accept references where advertised, independently mixed with inline
-records. Exact identity, coverage and partial or unknown facts are preserved.
-References are scoped to one connection; `close_binary` clears them. Export a
-bundle before closing and import it on another connection, or supply the full
-inline Evidence there. Versions before 4.1.0 accept full inline Evidence only; installing
-newer skill instructions does not change that schema. See
+Check `normalized_result.source_evidence_id` against the parent ID and
+`normalized_result.coverage` for seed matches and source coverage.
+`summary.evidence_id` identifies the summary itself. Using it with this bundle
+gives `details.reason: "missing"`. If you only have the bundle, use
+[`inspect-evidence-bundle`](../../getting-started/cli.md#import-export-and-compare-evidence)
+to find the `analyze_javascript_application` record. For your own tree, replace
+`app` and choose a [seed](#feature-tracing) from that graph.
+
+For MCP, use the complete record's `evidence_id` or a summary or inspection
+view's `normalized_result.parent_evidence_id`. Substitute that ID for
+`RETURNED_ID` in `{"kind":"retained-evidence","evidence_id":"RETURNED_ID"}`.
+Pass the reference as `application`, or as `left` and `right` for comparisons.
+Native-observation arrays and the nested static layers and runtime observations
+in `reconcile_javascript_runtime` can mix references with inline records where
+advertised. Both forms preserve identity, coverage and partial or unknown facts.
+
+On the same MCP connection, `close_binary` preserves retained records.
+A successful `reset_investigation` clears them. To reuse records on another
+connection, export and import a bundle or supply complete inline Evidence.
+Versions before 4.1.0 accept only full inline Evidence. Installing newer skill
+instructions leaves that schema unchanged. See
 [MCP Evidence inputs](../../reference/mcp-contracts.md#retained-application-evidence-inputs).
 
 For two operator-provided directories or ASARs, run:

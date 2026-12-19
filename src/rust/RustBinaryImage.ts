@@ -23,19 +23,16 @@ import {
   RUST_AUDITABLE_FORMAT,
 } from "./RustAuditableReader.js";
 import {
-  hasWasmPreamble,
+  startsWasmModule,
   readRustWasmSectionsFromReader,
 } from "./RustWasmImage.js";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 
 const RUSTC_PREFIX = Buffer.from("/rustc/");
 const HASH_BYTES = 40;
-/** Streamed scan window for `/rustc/<40-hex>/` literals across read-only spans. */
 const RUSTC_SCAN_WINDOW_BYTES = 1024 * 1024;
-/** Overlap keeps any 48-byte `/rustc/<40-hex>[/\]` match intact across window boundaries. */
 const RUSTC_SCAN_OVERLAP_BYTES = RUSTC_PREFIX.length + HASH_BYTES;
 
-/** Container identity plus optional dependency metadata and inferred rustc commits. */
 export interface RustBinaryImage {
   readonly format: RustBinary["format"];
   readonly architecture: string;
@@ -51,23 +48,19 @@ interface FileSpan {
   readonly size: number;
 }
 
-/** The stored dependency stream and the PE padding allowance that may follow it. */
 interface DependencySpan extends FileSpan {
   readonly peFileAlignment?: number | undefined;
 }
 
-/** Container identity and the exact file spans that Rust metadata lookups read. */
 interface RustImageLayout extends Pick<
   RustBinaryImage,
   "format" | "architecture" | "bits" | "byte_order" | "section_names_limitation"
 > {
   readonly section_name: RustAuditableMetadata["section_name"];
   readonly dependency: DependencySpan | null;
-  /** Spans where rustc stores constant `/rustc/<hash>/` path strings. */
   readonly compiler_strings: readonly FileSpan[];
 }
 
-/** Stream Rust dependency and compiler-path inspection over a range reader. */
 export const readRustBinaryImageFromHandle = async (
   source: ByteSource,
   maxRustcHashes: number | undefined,
@@ -85,7 +78,7 @@ export const readRustBinaryImageFromHandle = async (
     0,
     Math.min(source.size, 8),
   );
-  const layout: RustImageLayout = hasWasmPreamble(preamble)
+  const layout: RustImageLayout = startsWasmModule(preamble, source.size)
     ? await wasmLayoutFromReader(source, pause, maxWasmSections)
     : nativeLayoutFromContainer(
         await readBinaryContainerFromReader(
@@ -225,7 +218,6 @@ const nativeLayoutFromContainer = (
   };
 };
 
-/** cargo-auditable writes one dependency section; a second leaves the list ambiguous. */
 const duplicateDependencySection = () =>
   malformedInput(
     RUST_AUDITABLE_FORMAT,
@@ -257,7 +249,6 @@ const dependencySection = (
   return section;
 };
 
-/** One owner for compiler-path uniqueness, retained output and exhaustion. */
 interface RustcPathRetention {
   readonly hashes: Map<string, { hash: string; file_offset: number }>;
   readonly maxHashes: number;
@@ -314,7 +305,6 @@ const collectHashesInChunk = (
 
 const hashAt = (region: Buffer, start: number): string | null => {
   const end = start + HASH_BYTES;
-  // Windows builds join the remapped `/rustc/<hash>` prefix with `\`.
   if (end >= region.length || (region[end] !== 0x2f && region[end] !== 0x5c))
     return null;
   for (let index = start; index < end; index += 1) {

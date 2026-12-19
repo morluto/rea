@@ -2,7 +2,6 @@ import { isWellFormedXml, opensLikeXml } from "../xmlDocument.js";
 import type { NamedFacts } from "./appTaskDraftNamed.js";
 import { doctypeHasInternalSubset, XML_POLICY } from "./stateFormats.js";
 
-/** Why a file in a draft has few or no suggested checks, one code per reason. */
 export const FILE_NOTE_CODES = [
   "by_position",
   "view_state_only",
@@ -14,20 +13,16 @@ export const FILE_NOTE_CODES = [
   "read_as_text",
 ] as const;
 
-/** One reason a drafted file's suggestions are thin, with the facts it rests on. */
 export interface FileNote {
   readonly code: (typeof FILE_NOTE_CODES)[number];
   readonly file: string;
   readonly message: string;
-  /** `by_position`: the tags of elements no attribute names alone, up to five. */
   readonly elements?: readonly string[];
-  /** `long_text`: the elements whose text is too long; `view_state_only`: the noise checks kept. Up to five. */
   readonly pointers?: readonly string[];
 }
 
 const MAX_LISTED = 5;
 
-/** Explain a relationship whose generated ID cannot be compared across runs. */
 export const generatedReferenceNotes = (
   file: string,
   pointers: readonly string[],
@@ -45,14 +40,12 @@ export const generatedReferenceNotes = (
         },
       ];
 
-/** What a file's change says about whether its views can show it. */
 export interface ChangeShape {
   readonly kind: string;
   readonly complete: boolean | undefined;
   readonly format: string | null;
 }
 
-/** Why a drafted file's suggestions are thin: its views could not show the change, or its draft's facts. */
 export const fileNotes = (
   file: string,
   change: ChangeShape,
@@ -113,10 +106,8 @@ export const fileNotes = (
   return notes;
 };
 
-/** The text a check of whether a file opens like XML reads, enough for a declaration and a DOCTYPE. */
 const OPENING_CHARS = 2048;
 
-/** The bounded opening used to recognize a text view of an XML document. */
 const textOpening = (lines: readonly string[]): string => {
   let opening = "";
   for (const line of lines) {
@@ -126,17 +117,9 @@ const textOpening = (lines: readonly string[]): string => {
   return opening.trimStart();
 };
 
-/** Text views can preserve XML that the structured reader cannot admit. */
 export const textOpensXml = (lines: readonly string[]): boolean =>
   opensLikeXml(textOpening(lines));
 
-/**
- * A note on a text file that opens like XML, with a declaration, a DOCTYPE
- * or an element, and so reads as text only because it is not XML REA reads:
- * its DOCTYPE has an internal subset, which can declare entities, or it is
- * not well formed. Its checks compare lines, which hold attributes in the
- * order the app wrote them.
- */
 export const readAsTextNotes = (
   file: string,
   lines: readonly string[],

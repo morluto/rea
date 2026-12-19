@@ -1,3 +1,4 @@
+import { hexLiteral } from "./hexLiteral.js";
 import { flagNames } from "../kernel/flagNames.js";
 import { readUint32At } from "./binaryContainer.js";
 import type {
@@ -14,14 +15,8 @@ import {
   type RegionDecoder,
 } from "./firmware/regionDecoder.js";
 
-/**
- * uClinux flat executable header (`include/uapi/linux/flat.h` and elf2flt's
- * `flat.h`): 64 bytes, every field big-endian, every offset measured from the
- * start of the file as the loader sees it, header included.
- */
 export const BFLT_HEADER_SIZE = 64;
 const BFLT_MAGIC = [0x62, 0x46, 0x4c, 0x54];
-/** OLD_FLAT_VERSION and FLAT_VERSION. */
 const OLD_FLAT_VERSION = 2;
 const KNOWN_REVISIONS = new Set([OLD_FLAT_VERSION, 4]);
 const RELOCATION_BYTES = 4;
@@ -38,29 +33,12 @@ const KNOWN_FLAGS = FLAG_NAMES.reduce((mask, [bit]) => mask | bit, 0);
 const FLAG_GZIP = 0x04;
 const FLAG_GZDATA = 0x08;
 
-/**
- * Fixed whole-file ceiling, as for DfuSe and Intel HEX; configurable
- * ceilings are tracked in #6176. The decoder holds the file once.
- */
 export const BFLT_MAX_FILE_BYTES = 128 * 1024 * 1024;
-/**
- * Fixed in-memory ceiling for inflating a gzip or gzdata body. Keeps
- * synchronous working memory bounded even when the aggregate
- * `artifact_limits.expanded_bytes` budget is larger (such as the 500x default
- * on a multi-megabyte file); bodies past this ceiling fall back to exposing
- * `compressed-body.gz`.
- */
 export const BFLT_MAX_INFLATED_BYTES = 128 * 1024 * 1024;
-/**
- * Relocation offsets listed inline in the header metadata. This is a delivery
- * budget, not an admission limit: every entry is still bounds-checked and the
- * complete table is extractable as relocations.bin.
- */
 export const BFLT_LISTED_RELOCATIONS = 64;
 
 export interface BfltSegment {
   readonly path: string;
-  /** The file offset when the bytes are stored uncompressed, otherwise null. */
   readonly fileOffset: number | null;
   readonly metadata: BfltSegmentMetadata;
   readonly bytes: Uint8Array;
@@ -70,21 +48,18 @@ export interface BfltExecutable {
   readonly metadata: BfltMetadata;
   readonly segments: readonly BfltSegment[];
   readonly limitations: readonly string[];
-  /** True when served segments cover the entire loader image. */
   readonly complete: boolean;
 }
 
-/** Whether the leading bytes carry the `bFLT` magic. */
-export const hasBfltMagic = (prefix: Uint8Array): boolean =>
-  BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
+export const hasBfltMagic = (prefix: Uint8Array, fileSize: number): boolean =>
+  (prefix.length >= BFLT_MAGIC.length ||
+    (prefix.length > 0 && prefix.length === fileSize)) &&
+  BFLT_MAGIC.every(
+    (byte, index) => index >= prefix.length || prefix[index] === byte,
+  );
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
-/**
- * Start a decoder that retains the admitted file and parses it on finish.
- * `expandedBytes` is the caller's `artifact_limits.expanded_bytes`; when it is
- * omitted, the shared expansion budget for this file size applies.
- */
 export const createBfltDecoder = (
   fileBytes: number,
   expandedBytes?: number,
@@ -100,7 +75,6 @@ export const createBfltDecoder = (
   );
 };
 
-/** The loader's view of the file: stored bytes, then any inflated body. */
 interface LoaderImage {
   readonly length: number;
   range(from: number, to: number): Uint8Array;
@@ -111,11 +85,6 @@ const storedImage = (bytes: Uint8Array): LoaderImage => ({
   range: (from, to) => bytes.subarray(from, to),
 });
 
-/**
- * Serve the stored prefix and the inflated body as one image without joining
- * them. Only a range that spans both, such as gzip text with its header, is
- * copied.
- */
 const inflatedImage = (
   bytes: Uint8Array,
   compressedFrom: number,
@@ -142,10 +111,6 @@ interface Inflation {
   readonly limitation?: string;
 }
 
-/**
- * Inflate the gzip body under the stricter of the caller's expansion budget
- * and the fixed in-memory inflation ceiling.
- */
 const inflateBody = (
   bytes: Uint8Array,
   compressedFrom: number,
@@ -187,23 +152,21 @@ const inflateBody = (
   };
 };
 
-/**
- * Parse a bFLT file. Only a missing magic or a truncated header refuses the
- * file; inconsistent offsets, unknown revisions and an uninflatable body are
- * reported as limitations beside whatever the header still establishes.
- */
 export const parseBflt = (
   bytes: Uint8Array,
   expandedBytes = artifactExpansionBudgetBytes(bytes.length),
   maxInflatedBytes = BFLT_MAX_INFLATED_BYTES,
 ): Result<BfltExecutable, RegionDecodeFailure> => {
-  if (bytes.length < BFLT_HEADER_SIZE || !hasBfltMagic(bytes))
+  if (!hasBfltMagic(bytes, bytes.length))
     return err({
       kind: "malformed",
-      message:
-        bytes.length < BFLT_HEADER_SIZE
-          ? `bFLT header is truncated: ${String(bytes.length)} bytes, expected ${String(BFLT_HEADER_SIZE)}`
-          : "the file does not begin with the bFLT magic",
+      message: "the file does not begin with the bFLT magic",
+    });
+  if (bytes.length < BFLT_HEADER_SIZE)
+    return err({
+      kind: "truncated",
+      message: `bFLT header needs ${String(BFLT_HEADER_SIZE)} bytes; the file has ${String(bytes.length)}`,
+      extent: { availableBytes: bytes.length, requiredBytes: BFLT_HEADER_SIZE },
     });
   const revision = readUint32At(bytes, 4, false);
   const entry = readUint32At(bytes, 8, false);
@@ -290,7 +253,6 @@ export const parseBflt = (
     if (image === null || to <= from) return;
     segments.push({
       path,
-      // Bytes at or past the compressed start exist only after inflation.
       fileOffset:
         compressedFrom === undefined || to <= compressedFrom ? from : null,
       metadata: {
@@ -347,11 +309,6 @@ export const parseBflt = (
       });
   }
 
-  // Revision 4 entries are offsets from the first byte after the header
-  // (start_code). calc_reloc accepts an entry through start_brk, the end of
-  // bss. text_len there excludes the header, so the bound is bss_end minus
-  // the header size, and only when those lengths do not wrap. Revision 2
-  // entries cannot be decoded without the target CPU, so they stay unchecked.
   const relocLimit =
     !oldFormat &&
     dataStart >= BFLT_HEADER_SIZE &&
@@ -364,7 +321,6 @@ export const parseBflt = (
   let tableRead = false;
   const relocEnd = relocStart + relocCount * RELOCATION_BYTES;
   if (image !== null && relocCount > 0) {
-    // The producer places the relocation table after the initialized data.
     if (relocStart < Math.max(BFLT_HEADER_SIZE, dataStart, dataEnd)) {
       limitations.push(
         `The relocation table starts before the end of the data segment at ${hex(relocStart)}; relocations are not listed.`,
@@ -426,7 +382,6 @@ export const parseBflt = (
       flags,
       flag_names: flagNames(flags, FLAG_NAMES),
       unknown_flags: unknownFlags,
-      // Revision 2 headers end in padding where revision 4 keeps build_date.
       build_date: oldFormat || buildDate === 0 ? null : buildDate,
       build_date_iso:
         oldFormat || buildDate === 0

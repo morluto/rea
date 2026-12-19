@@ -6,18 +6,14 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
   schemaPointerSteps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 
-/**
- * A fallback description for a property that has none, from its name and its
- * own schema, or undefined.
- */
 export type PropertyDescriber = (
   property: string,
   schema: Readonly<Record<string, unknown>>,
@@ -81,7 +77,6 @@ const describeSchema = (
         )
           return [key, value.map((child) => visit(child, scope))];
         if (schemaChildren.has(key)) return [key, visit(value, scope)];
-        // Annotation values and literal const/enum data are not schemas.
         return [key, value];
       }),
     );
@@ -96,8 +91,6 @@ const objectBranch = (
   references: JsonSchemaReferences,
   branch: unknown,
 ): Readonly<Record<string, unknown>> | undefined => {
-  // Reference siblings evaluate separately from the target in 2020-12, so a
-  // merged object could accept inputs the branch rejects.
   let resolved = branch;
   if (isObject(branch) && typeof branch.$ref === "string") {
     if (Object.keys(branch).length !== 1) return undefined;
@@ -156,7 +149,6 @@ const inputGroup = (
   ].join(" + ");
 };
 
-/** The literal values a property schema admits, when it admits only literals. */
 const literalValues = (
   branch: Readonly<Record<string, unknown>>,
   name: string,
@@ -169,11 +161,6 @@ const literalValues = (
   return Array.isArray(schema.enum) ? schema.enum : undefined;
 };
 
-/**
- * State each input group, naming the values of every required literal
- * property, such as `operation`, that selects between the groups. Without the
- * values a caller sees which fields a group has but not which choice opens it.
- */
 const inputGroups = (
   branches: readonly Readonly<Record<string, unknown>>[],
   required: readonly string[],
@@ -204,13 +191,6 @@ const inputGroups = (
   });
 };
 
-/**
- * Remove every instance default below a schema, not only the one this keyword
- * carries, keeping the entries at `kept`. A nested default belongs to the group
- * that declares it: outside that group a client that fills it would send an
- * object a strict sibling refuses. A default a reference still targets stays
- * caller data; dropping it would leave that reference dangling.
- */
 const omitNestedDefaults = (
   schema: unknown,
   kept: ReadonlySet<string> = new Set(),
@@ -230,7 +210,7 @@ const omitNestedDefaults = (
   for (const [key, value] of Object.entries(schema)) {
     const childPath = trackPaths ? [...path, key] : path;
     if (trackPaths && kept.has(JSON.stringify(childPath))) {
-      setOwnSchemaProperty(output, key, value);
+      setJsonProperty(output, key, value);
       continue;
     }
     if (key === "default") continue;
@@ -238,7 +218,7 @@ const omitNestedDefaults = (
     if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
       for (const [name, child] of Object.entries(value)) {
-        setOwnSchemaProperty(
+        setJsonProperty(
           mapped,
           name,
           omitNestedDefaults(
@@ -255,12 +235,11 @@ const omitNestedDefaults = (
     ) {
       projected = omitNestedDefaults(value, kept, childPath);
     }
-    setOwnSchemaProperty(output, key, projected);
+    setJsonProperty(output, key, projected);
   }
   return output;
 };
 
-/** Every path into a `default` that a reference inside `schema` targets. */
 const referencedDefaultPaths = (
   schema: Readonly<Record<string, unknown>>,
 ): ReadonlySet<string> => {
@@ -275,10 +254,6 @@ const referencedDefaultPaths = (
   return kept;
 };
 
-// The advertised dialect's `root-shape` rule requires a plain object root
-// without a combinator. Present a root union of strict object groups as one
-// object whose properties are the union of the groups. The canonical Zod
-// schema still enforces the exact group.
 const flattenRootObjectUnion = (
   root: Record<string, unknown>,
   references: JsonSchemaReferences,
@@ -291,8 +266,6 @@ const flattenRootObjectUnion = (
     root.properties !== undefined
   )
     return root;
-  // Lifting removes union locations and branch identities. References into those
-  // locations, named anchors or unresolved bases cannot survive that rewrite.
   for (const { scope, target } of references.references())
     if (
       (target.kind === "unresolved" && target.reason === "dynamic") ||
@@ -316,13 +289,6 @@ const flattenRootObjectUnion = (
       variants.set(name, known);
     }
   const required = sharedRequiredProperties(branches);
-  // A default lifted out of an input group can make a client send a field
-  // rejected by another strict group. Keep it only when every group owns the
-  // property and supplies the same default. A property some group omits takes
-  // its nested defaults too: filling only the inner property would otherwise
-  // still send an object that sibling group refuses. A default the nested
-  // property carries inside a group that does accept the parent stays, so
-  // callers keep that guidance.
   for (const [name, schemas] of variants) {
     const properties = branches.map((branch) =>
       isObject(branch.properties) ? branch.properties[name] : undefined,
@@ -358,12 +324,9 @@ const flattenRootObjectUnion = (
     }
     variants.set(name, withoutDefaults);
   }
-  // A coarse property minimum rejects underspecified objects. Partner fields
-  // and exact group membership remain enforced by the canonical runtime parser.
   const fewestRequired = Math.min(
     ...branches.map((branch) => requiredProperties(branch).length),
   );
-  // Groups that differ only in property values add no caller guidance.
   const groups = inputGroups(branches, required);
   const description = [
     typeof rest.description === "string" ? rest.description : undefined,
@@ -394,7 +357,6 @@ const flattenRootObjectUnion = (
   };
 };
 
-/** Preserve opt-in discriminator relationships without a root union. */
 const presentDiscriminatedRoot = (
   canonical: Record<string, unknown>,
   discriminator: string | undefined,
@@ -421,21 +383,31 @@ const presentDiscriminatedRoot = (
   const fallback = branches.find(
     (branch) => !requiredProperties(branch).includes(discriminator),
   );
-  const literal = (
+  const literals = (
     branch: Readonly<Record<string, unknown>> | undefined,
-  ): unknown => {
+  ): readonly string[] | undefined => {
     const properties = branch?.properties;
     const schema = isObject(properties) ? properties[discriminator] : undefined;
-    return isObject(schema) ? schema.const : undefined;
+    if (!isObject(schema)) return undefined;
+    if (typeof schema.const === "string") return [schema.const];
+    return Array.isArray(schema.enum) &&
+      schema.enum.length > 0 &&
+      schema.enum.every((value) => typeof value === "string")
+      ? schema.enum
+      : undefined;
   };
-  const selected = literal(requiredBranch),
-    otherwise = literal(fallback);
+  const selectedValues = literals(requiredBranch),
+    otherwiseValues = literals(fallback);
+  const selected = selectedValues?.[0],
+    otherwise = otherwiseValues?.[0];
   if (
     requiredBranch === undefined ||
     fallback === undefined ||
-    typeof selected !== "string" ||
-    typeof otherwise !== "string" ||
-    selected === otherwise
+    selectedValues === undefined ||
+    otherwiseValues === undefined ||
+    selected === undefined ||
+    otherwise === undefined ||
+    selectedValues.some((value) => otherwiseValues.includes(value))
   )
     throw new TypeError(
       "A presented root discriminator requires distinct literals and one default alternative",
@@ -478,8 +450,6 @@ const presentDiscriminatedRoot = (
       ...(required.length === 0 ? {} : { required }),
     };
   };
-  // The canonical branch predicates supply validation; omit generic group
-  // guidance that would describe the forbidden never-valued property as optional.
   const { description: _description, ...presentation } = flattened;
   return {
     ...presentation,
@@ -488,7 +458,12 @@ const presentDiscriminatedRoot = (
       ? {}
       : { description: canonical.description }),
     if: {
-      properties: { [discriminator]: { const: selected } },
+      properties: {
+        [discriminator]:
+          selectedValues.length === 1
+            ? { const: selected }
+            : { enum: selectedValues },
+      },
       required: [discriminator],
     },
     then: constraints(requiredBranch),
@@ -496,11 +471,6 @@ const presentDiscriminatedRoot = (
   };
 };
 
-/**
- * Describe canonical input fields and present the root as one object. Every
- * other portability rule (patterns, literals, dependencies as prose) belongs
- * to the advertised dialect projection that the listed presentation applies.
- */
 export const presentInputJsonSchema = (
   root: Record<string, unknown>,
   describeProperty: PropertyDescriber,

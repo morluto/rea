@@ -3,6 +3,7 @@ import {
   lstat,
   mkdir,
   readFile,
+  realpath,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -12,8 +13,8 @@ import { expect, it } from "vitest";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 
-// Kuna cache selection is part of the Linux and macOS uninstall paths.
 const itOnPosix = it.skipIf(process.platform === "win32");
 
 itOnPosix.each([
@@ -331,11 +332,9 @@ itOnPosix(
   },
 );
 
-/** One caller selection that purge must not delete, with the namespace that holds it. */
 interface NestedSelection {
   readonly label: string;
   readonly namespace: "kuna" | "cache";
-  /** Create the selection's files and return the spellings purge receives. */
   readonly prepare: (home: string) => Promise<{
     readonly cacheHome: string;
     readonly custom: string;
@@ -437,6 +436,37 @@ itOnPosix.for(nestedSelections)(
           }),
           expect.objectContaining({ name: namespace, status: "retained" }),
         ]),
+      );
+      expect(await readFile(evidence, "utf8")).toBe("caller evidence");
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+itOnPosix(
+  "keeps managed data when the selected cache lookup rejects without a reason",
+  async () => {
+    const home = await createTestTempDirectory("rea-managed-cache-unreported-");
+    const evidence = await withEvidence(join(home, ".rea", "cache"));
+    const custom = join(home, "caller-cache");
+    const host = systemUninstallHost(
+      home,
+      {
+        ...uninstallFileSystem,
+        realpath: (path) =>
+          path === custom ? Promise.reject(undefined) : realpath(path),
+      },
+      { REA_KUNA_CACHE_DIR: custom },
+      "linux",
+    );
+    try {
+      expect(await host.purgeData()).toContainEqual(
+        expect.objectContaining({
+          name: "cache",
+          status: "retained",
+          detail: expect.stringContaining("could not establish"),
+        }),
       );
       expect(await readFile(evidence, "utf8")).toBe("caller evidence");
     } finally {

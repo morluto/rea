@@ -135,7 +135,6 @@ describe("ELF note provider failures", () => {
     await writeFile(path, elfNoteTablePastEnd());
     const result = await inspect(path);
     if (result.ok) throw new Error("Expected a malformed target");
-    // The image's bytes, not the request, are at fault.
     expect(result.error).toMatchObject({
       _tag: "AnalysisTargetFailureError",
       operation: "inspect_elf_notes",
@@ -162,8 +161,6 @@ describe("ELF note provider failures", () => {
     });
     const projected = projectAnalysisError(error);
     expect(projected.retryable).toBe(false);
-    // The ceiling is the image length plus decoded section names; this
-    // program-only fixture has no section names.
     expect(projected.details?.refusal).toMatchObject({
       kind: "fixed_ceiling",
       allowance_kind: "parser",

@@ -123,7 +123,6 @@ it.each(["complete", "summary"] as const)(
       captureScenario: async () => ok(capture),
       close: async () => {
         closed = true;
-        // Invoke only this command's newly installed listener in the shared worker.
         const installed = process
           .listeners("SIGINT")
           .filter((listener) => !listeners.has(listener));

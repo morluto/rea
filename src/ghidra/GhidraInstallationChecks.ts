@@ -34,7 +34,6 @@ import {
   SUPPORTED_GHIDRA_VERSION,
 } from "./GhidraReleasePolicy.js";
 
-/** One independently actionable part of the supported-installation contract. */
 export type GhidraInstallationCheck =
   | {
       readonly status: "passed";
@@ -49,7 +48,6 @@ export type GhidraInstallationCheck =
       readonly remediation: string;
     };
 
-/** Stable identity for one Ghidra installation check. */
 export type GhidraInstallationCheckName =
   | "configuration"
   | "platform"
@@ -87,6 +85,17 @@ export interface GhidraInstallationCheckContext {
   readonly javaHome: string | undefined;
   readonly host: Pick<GhidraJavaSelectionHost, "executable">;
 }
+
+export const firstInstallationFailure = (
+  checks: readonly GhidraInstallationCheck[],
+  installDir: string | null,
+) => {
+  const failures = checks.filter((check) => check.status === "failed");
+  return installDir === null
+    ? (failures.find((check) => check.code === "unsupported_host") ??
+        failures[0])
+    : failures[0];
+};
 
 export const installationChecks = ({
   coordinates,
@@ -201,7 +210,6 @@ const installationCheck = (options: {
         remediation: options.remediation,
       };
 
-/** Require a present native decompiler without positively incompatible bytes. */
 const nativeDecompilerCheck = ({
   coordinates,
   platform,
@@ -225,13 +233,6 @@ const nativeDecompilerCheck = ({
             architecture,
             coordinates.nativeDecompilerHeader.value,
           );
-  // Ghidra resolves its native decompiler directory from the JVM's os.arch,
-  // not the host process architecture. A JDK running under emulation (for
-  // example x86_64 under Rosetta on Apple silicon) selects a directory that
-  // was never validated, so every analysis fails after a passing doctor.
-  // Ghidra resolves the OS directory from the JVM os.name/os.arch pair, so a
-  // JVM reporting a non-host os.name (for example through -Dos.name=Windows)
-  // selects a different OS directory even when os.arch matches.
   const osArch =
     coordinates.java?.osArch ??
     coordinates.javaProbeFailure?.properties?.osArch ??
@@ -242,8 +243,6 @@ const nativeDecompilerCheck = ({
     undefined;
   const selectedDirectory = jvmOsArchNativeDirectory(platform, osArch);
   const validatedDirectory = NATIVE_PLATFORMS[platform]?.[architecture];
-  // Without a JVM observation the java check reports the missing runtime;
-  // the decompiler directory cannot be selected, so this check defers to it.
   if (coordinates.java !== undefined) {
     if (selectedDirectory === undefined)
       return installationCheck({
@@ -374,7 +373,7 @@ const javaRemediation = (
   platform: NodeJS.Platform,
 ): string => {
   if (requirement.unresolved !== null)
-    return `The Ghidra installation's Java bounds could not be read (${requirement.unresolved}). Install a 64-bit full JDK inside the declared application.java.min and application.java.max.`;
+    return `The Ghidra installation's Java bounds could not be read (${requirement.unresolved}), so no JDK can be selected yet. Point GHIDRA_INSTALL_DIR at the root of an extracted official Ghidra release, whose Ghidra/application.properties declares application.java.min, then run doctor again for the JDK range to install.`;
   return configuredHome === undefined
     ? `Select ${range} on PATH, or set JAVA_HOME to its installation root before starting REA.${platform === "darwin" ? " Homebrew OpenJDK can be keg-only: set JAVA_HOME to the selected formula's libexec/openjdk.jdk/Contents/Home (for example /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home or /usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home). The installed JDK must satisfy the declared Ghidra Java bounds." : ""}`
     : `Update JAVA_HOME to the root of ${range} installation.`;

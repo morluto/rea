@@ -2,13 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * Node's `fork()` requires an explicit `stdio` array to carry the IPC channel:
- * `if (!ArrayIncludes(options.stdio, 'ipc')) throw new ERR_CHILD_PROCESS_IPC_REQUIRED`.
- * The throw is synchronous, before any child process exists, so such a call is
- * not a spawn. A string `stdio` is normalised with `"ipc"` appended, so only the
- * array form can omit it, and the same array is valid for `spawn`.
- */
 const spawnsFor = (call: string) =>
   analyzeJavaScriptSemantics(
     `import { fork } from "node:child_process"; ${call};`,
@@ -37,10 +30,6 @@ it.each([
   ]);
 });
 
-/**
- * Exactly one channel is required: naming `"ipc"` twice throws ERR_IPC_ONE_PIPE
- * for the same synchronous reason, so those calls are not spawns either.
- */
 it.each([
   ["ipc twice", `["ipc", "ipc"]`],
   ["three ipc entries", `["ipc", "ipc", "ipc"]`],

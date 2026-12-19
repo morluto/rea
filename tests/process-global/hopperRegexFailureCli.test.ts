@@ -21,9 +21,6 @@ const fixture = vi.hoisted(() => ({
   launcher: undefined as BridgeLauncher | undefined,
 }));
 
-// Substitute only process admission. CLI composition, provider, regex search,
-// socket protocol, Evidence and error projection all use production code.
-// The compiled CLI separately verifies refusal of an unauthenticated launcher.
 vi.mock("../../src/hopper/BridgeLauncher.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../src/hopper/BridgeLauncher.js")

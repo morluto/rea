@@ -133,7 +133,6 @@ const selectRows = (
   );
 };
 
-/** Queries borrow completed declarations; an exhausted page never upgrades source completeness. */
 export const projectApiContractView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

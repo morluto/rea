@@ -1,42 +1,18 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { deflateSync } from "node:zlib";
 import { expect } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import {
+  swfBinaryData as binary,
+  swfMovie as movie,
+  swfTag as tag,
+} from "../fixtures/swfMovie.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { sha256 } from "../support/sha256.js";
-
-const tag = (code: number, bytes = Buffer.alloc(0)) => {
-  const long = bytes.length >= 63;
-  const header = Buffer.alloc(long ? 6 : 2);
-  header.writeUInt16LE((code << 6) | (long ? 63 : bytes.length));
-  if (long) header.writeInt32LE(bytes.length, 2);
-  return Buffer.concat([header, bytes]);
-};
-
-const movie = (tags: readonly Buffer[], signature = "FWS"): Buffer => {
-  // RECT with 6-bit coordinates (-10, 20, -2, 21), followed by 24.5 fps and 1 frame.
-  const rectAndFrames = Buffer.from([0x36, 0xca, 0x7c, 0xa8, 0x80, 24, 1, 0]);
-  const body = Buffer.concat([rectAndFrames, ...tags, tag(0)]);
-  const header = Buffer.alloc(8);
-  header.write(signature);
-  header[3] = 13;
-  header.writeUInt32LE(header.length + body.length, 4);
-  return Buffer.concat([
-    header,
-    signature === "CWS" ? deflateSync(body) : body,
-  ]);
-};
-
-const binary = (id: number, bytes: Buffer): Buffer => {
-  const header = Buffer.alloc(6);
-  header.writeUInt16LE(id);
-  return tag(87, Buffer.concat([header, bytes]));
-};
 
 const readInventory = (response: unknown) => {
   const inspection = artifactInspectionResultSchema.parse(
@@ -54,7 +30,6 @@ cliTest(
   "inventories distinct embedded occurrences and extracts only the selected SWF through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-");
-    // Make the nested movie large enough to require the long tag header in its parent.
     const child = movie([tag(222, Buffer.alloc(64, 0x63))]);
     const tags = [
       tag(69, Buffer.from([8, 0, 0, 0])),
@@ -196,7 +171,6 @@ cliTest(
       ["short-binary-tag", invalidTag, unsupported("malformed"), []],
       [
         "tag-budget",
-        // Two ShowFrame tags and the End tag.
         movie([tag(1), tag(1)]),
         {
           code: "resource_constraint",
@@ -248,8 +222,6 @@ cliTest(
       expect(result.json, result.stdout + result.stderr).toMatchObject(
         expected,
       );
-      // Tags are counted while walking the movie, which declares no tag
-      // count, so a tag-budget refusal advises no requirement.
       if (name === "tag-budget")
         expect(result.json).not.toHaveProperty(
           "details.reader_limit.required_value",
@@ -266,7 +238,6 @@ cliTest(
           "--json",
         ],
       });
-    // One more tag than the budget is not enough for this movie.
     const stillRefused = await tagBudget(2);
     expect(stillRefused.exitCode).toBe(1);
     expect(stillRefused.json).toMatchObject({
@@ -293,7 +264,6 @@ cliTest.for([
   },
   {
     field: "symbol_bytes",
-    // Two six-byte SymbolClass payloads charge the same aggregate budget.
     tags: [
       tag(76, Buffer.from("\x01\0\x01\0A\0")),
       tag(76, Buffer.from("\x01\0\x02\0B\0")),
@@ -329,7 +299,6 @@ cliTest.for([
         },
       },
     });
-    // The walk stops at the first excess, so the movie's total is unknown.
     expect(refused.json).not.toHaveProperty(
       "details.reader_limit.required_value",
     );

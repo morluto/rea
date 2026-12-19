@@ -1,7 +1,7 @@
 import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   assertArtifactReadActive,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -16,17 +16,12 @@ import { parsePeOverlay } from "./PeOverlayParser.js";
 
 const OPERATION = "inspect_pe_overlay";
 
-/** Portable overlay reader over one bounded, identity-checked regular file. */
 export class PeOverlayProvider implements PeOverlayPort {
   readonly identity = PE_OVERLAY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      PE_OVERLAY_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, PE_OVERLAY_PROVIDER, OPERATION);
   }
 
   inspect(input: InspectPeOverlayInput, options?: ExecutionOptions) {

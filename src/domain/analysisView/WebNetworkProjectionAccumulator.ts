@@ -23,15 +23,11 @@ import {
 } from "./webNetworkRouteTemplates.js";
 import { evidenceFileTarget } from "../evidence.js";
 
-/** Shared retained/temporary byte accounting for views that group retained HAR records. */
 export abstract class WebNetworkProjectionAccumulator {
   readonly #limitations = new Set<string>();
-  /** Retained state and temporary work share one allowance. */
   readonly #bytes: Budget;
-  /** The retained and temporary shares of `#bytes`, for their checkpoints. */
   readonly #retained: Budget;
   readonly #temporary: Budget;
-  /** Per-record scratch reservation handed to the shared record readers. */
   protected readonly scratch: Reserve = (bytes) => this.temporary(bytes);
 
   protected constructor(
@@ -46,7 +42,6 @@ export abstract class WebNetworkProjectionAccumulator {
 
   #charge(share: Budget, bytes: number): boolean {
     if (!this.#bytes.tryCharge(bytes)) return false;
-    // A share never exceeds the whole, so it always fits.
     return share.tryCharge(bytes);
   }
 
@@ -62,11 +57,6 @@ export abstract class WebNetworkProjectionAccumulator {
     return this.#charge(this.#temporary, bytes);
   }
 
-  /**
-   * Release the scratch charged by a nested body lease. Leases end in LIFO
-   * order and `releaseTemporary` never runs inside one, so the enclosing
-   * parse's scratch is still charged when this runs.
-   */
   protected temporaryCheckpoint(): () => void {
     const mark = this.#temporary.used;
     return () => {
@@ -74,7 +64,6 @@ export abstract class WebNetworkProjectionAccumulator {
     };
   }
 
-  /** Mark the retained bytes; the returned call releases what was retained since, once none of it is held. */
   protected retainedCheckpoint(): () => void {
     const mark = this.#retained.used;
     return () => {
@@ -82,7 +71,6 @@ export abstract class WebNetworkProjectionAccumulator {
     };
   }
 
-  /** Per-record strings and descriptors never become cumulative scratch. */
   protected releaseTemporary(): void {
     this.#restore(this.#temporary, 0);
   }
@@ -103,19 +91,16 @@ export abstract class WebNetworkProjectionAccumulator {
     );
   }
 
-  /** Reserve schema output and validation scratch while the borrowed parent stays live. */
   admitCaptureClone(value: unknown): Result<void, AnalysisError> {
     return admitAnalysisViewData(value, false, (bytes) =>
       this.retain(bytes) ? ok(undefined) : this.overBudget(),
     );
   }
 
-  /** Reserve bytes a view derives from the borrowed parent before it allocates them. */
   admitDerivedBytes(bytes: number): Result<void, AnalysisError> {
     return this.retain(bytes) ? ok(undefined) : this.overBudget();
   }
 
-  /** Admit the complete portable envelope before cloning or authenticating it. */
   admitInlineEvidence(value: unknown): Result<void, AnalysisError> {
     return admitAnalysisViewData(value, true, (bytes) =>
       this.retain(bytes) ? ok(undefined) : this.overBudget(),
@@ -129,7 +114,6 @@ export abstract class WebNetworkProjectionAccumulator {
     return ok(undefined);
   }
 
-  /** Admit record qualifications without publishing them before the record commits. */
   protected prepareLimitations(
     limitations: readonly string[],
   ): Result<() => void, AnalysisError> {
@@ -149,7 +133,6 @@ export abstract class WebNetworkProjectionAccumulator {
     });
   }
 
-  /** Derive budgeted qualifications for this snapshot without retaining old snapshots. */
   protected snapshotLimitations(
     derived: readonly string[],
   ): Result<string[], AnalysisError> {
@@ -176,7 +159,6 @@ export abstract class WebNetworkProjectionAccumulator {
   }
 }
 
-/** Authenticate and gate a retained HAR parent before a grouping view reads any record. */
 const parseHarCapture = (
   parent: AnalysisViewParent,
   operation: string,
@@ -221,8 +203,6 @@ export const admitHarCaptureParent = (
     return unsupported(
       `${viewKind} does not support capture format ${parsed.value.format}.`,
     );
-  // Environment views preserve the recorded report path and authenticate its digest;
-  // the api-surface view keeps the admission its existing callers rely on.
   const { artifact } = parsed.value;
   const subject = evidenceFileTarget(parent);
   if (
@@ -233,8 +213,6 @@ export const admitHarCaptureParent = (
     return invalidAnalysisViewSubject(
       "Capture parent subject must identify the report's SHA-256.",
     );
-  // The view would write path templates it cannot check against declarations
-  // the parent does not retain, so the refusal does not repeat declaration text.
   const declarations = z
     .object({ sensitive_value_count: z.number().int().nonnegative() })
     .safeParse(parent.parameters);

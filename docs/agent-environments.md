@@ -21,7 +21,7 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --format json > capture.json
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -41,9 +41,10 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 ```
 
 The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both served files
-are complete REA Evidence JSON as the commands write it with `--format json`;
-the `evidence` member of `view.json` is the whole of `capture.json`.
+capture; see [Serve from the state](#serve-from-the-state). Both files must
+contain complete Evidence. Use `--detail complete` to save the full capture
+even when it exceeds the output budget. Set `source.evidence` in `view.json`
+to the entire contents of `capture.json`.
 A `view.json` can also name the capture file as
 `{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
 retained Evidence instead of charging the whole capture as inline input.
@@ -230,7 +231,7 @@ same report. Its `source` is capture Evidence the session retained
 `capture_browser_scenario` or `inspect_web_network_capture` result, or a
 capture Evidence file (`{"kind": "evidence-file", "path"}`); inspect a HAR with
 `inspect_web_network_capture` first. Retained Evidence is written into the
-bundle as `--format json` writes it, so the bundle is the one
+bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
@@ -310,7 +311,7 @@ kept when the declared secret has at least 12 characters:
 ```
 
 ```sh
-APP_PASSWORD=… rea capture-browser-scenario scenario.json --format json > capture.json
+APP_PASSWORD=… rea capture-browser-scenario scenario.json --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json   # view.json wraps capture.json as before
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -403,7 +404,8 @@ a catalog may therefore be refused even when its compact JSON is smaller.
 This was calibrated with 1500 query fields and eight concurrent SDK discovery
 requests (183,798-byte card, 507.27 MiB sampled process-family RSS). Over-capacity
 catalogs return `resource_constraint`, retain complete input Evidence, and require
-a smaller capture or manifest. Fields and tools are never silently omitted.
+a smaller capture or manifest. `details.refusal` names the reservation as a
+fixed allowance. Fields and tools are never silently omitted.
 Served from the state, each description is longer and the card declares the
 data plane, so a catalog replay admits can exceed the reservation; the state
 is then unavailable and the server serves replay instead (see
@@ -728,7 +730,8 @@ naming the entity, collection or document path, or `{"source": "recording",
 "reason": …}` with the view's reason, `no-view`, `unrecorded-request`, `page-exceeded` (a call naming a page of a whole list that the collection has outgrown), `projection` (a call to an item or list tool with replayed reads asking for a selection of fields the checked lines do not show, or leaving out a projection parameter every checked line names) or `variant` (a call matching another `projected_query_keys` key: a parameter, or a value of one, only lines showing the entities in another representation named, or leaving out a parameter every other line named). A `projection` or `variant` answer is a recording, so it does not show served writes. A
 state answer carries the base record's status, content type and `replay`
 provenance with `truncated: false`; one whose JSON would exceed 256 KiB is
-refused as a `resource_constraint` tool error rather than cut. Extraction does
+refused as a `resource_constraint` tool error rather than cut, and
+`details.refusal` names that size as a fixed allowance. Extraction does
 not state-back a document whose rendered JSON exceeds 256 KiB; that read stays
 recorded (`rendered-oversize`) and replays the captured body. Query `POST`s,
 and `POST` tools the capture shows only reading (a lookup answering as a `GET`
@@ -990,7 +993,7 @@ agent-env run ./grafana-example
 ```text
 grafana-example/
   README.md                                 provenance, what it serves, run command, rights note
-  envs/grafana-example/Dockerfile           pinned image: node:24.22.1-bookworm-slim + rea-agents@<this version>
+  envs/grafana-example/Dockerfile           pinned image: node:24.24.0-bookworm-slim + rea-agents@<this version>
   envs/grafana-example/env.toml             environment_name = "grafana-example"
   envs/grafana-example/manifest.json        byte-exact copy of manifest.json
   envs/grafana-example/evidence.json        byte-exact copy of capture.json
@@ -1025,7 +1028,10 @@ state, in the shape of the serve command's stopped document.
 
 Export uses the shared output-tree owner to check directory identities around
 exclusive creates, verify written bytes, and reject unowned entries before
-reporting success. It does not delete an inspectable partial folder on failure.
+reporting success. Before publication, a failed write attempts to remove the
+partial folder; when that removal is verified the destination can be retried,
+and when it cannot be verified the error reports the incomplete cleanup and
+the destination must be inspected before retrying.
 Node's portable pathname APIs leave a syscall-boundary race, so the output's
 parent directories must be trusted. On POSIX output files use mode `0600`;
 Windows inherits ACLs and REA does not establish owner-only access there. Choose

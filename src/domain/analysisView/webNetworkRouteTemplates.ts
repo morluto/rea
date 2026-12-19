@@ -5,7 +5,6 @@ import {
   parseUrlQueryParameterNames,
 } from "../recordedTransportUrl.js";
 
-/** Exact segment formats shared by the api-surface and environment-manifest views. */
 export const ROUTE_RULES = ["numeric", "uuid", "hex", "iso-date"] as const;
 export type RouteRule = (typeof ROUTE_RULES)[number];
 
@@ -27,7 +26,6 @@ export type RequestLineExclusion =
   | "request-unavailable"
   | "method-unavailable";
 
-/** One retained request line, or the reason it cannot join a grouping view. */
 export type RecordedRequestLine =
   | { readonly kind: "excluded"; readonly reason: RequestLineExclusion }
   | {
@@ -40,7 +38,6 @@ export type RecordedRequestLine =
       readonly rawMime: string;
     };
 
-/** Temporary-byte reservation; false means the projection budget is exhausted. */
 export type Reserve = (bytes: number) => boolean;
 
 const requestSchema = z.object({
@@ -51,18 +48,9 @@ export interface RecordedHeaderNames {
   readonly request: ReadonlySet<string>;
   readonly cookie: ReadonlySet<string>;
   readonly setCookie: ReadonlySet<string>;
-  /** A member whose name is not a string, so the name list cannot be complete. */
   readonly unreadableMember: boolean;
 }
-/**
- * The recorded spelling, including the empty name a schema-valid HAR member may
- * carry; only a non-string member is unreadable.
- */
 const recordedName = z.string();
-/**
- * Charge one recorded array's names without copying them, so the reservation
- * precedes the input-sized name list this reader derives.
- */
 const recordedNamesBytes = (value: unknown): number => {
   if (!Array.isArray(value)) return 0;
   let bytes = ENTRY_BYTES * value.length;
@@ -73,7 +61,6 @@ const recordedNamesBytes = (value: unknown): number => {
     }
   return bytes;
 };
-/** Read one recorded array without letting a malformed member discard the rest. */
 const memberNames = (value: unknown): readonly unknown[] =>
   Array.isArray(value)
     ? value.map((member: unknown) =>
@@ -82,7 +69,6 @@ const memberNames = (value: unknown): readonly unknown[] =>
           : undefined,
       )
     : [];
-/** Collect header, cookie and set-cookie names; no value member is inspected. */
 export const readRecordedHeaderNames = (
   reported: unknown,
   temporary: Reserve,
@@ -106,16 +92,12 @@ export const readRecordedHeaderNames = (
       ? (record.response as { readonly cookies?: unknown })
       : {};
   const arrays = [request.headers, request.cookies, response.cookies];
-  // Reserve every input-sized name list before deriving any of them, so an
-  // over-budget record costs nothing proportional to the rejected input.
   if (!temporary(RECORD_SCRATCH_BYTES)) return null;
   for (const array of arrays) {
     const bytes = recordedNamesBytes(array);
     if (bytes > 0 && !temporary(bytes)) return null;
   }
   const groups = arrays.map(memberNames);
-  // A collection that is recorded but not an array cannot establish that the
-  // name list is empty; only an omitted collection is observed absence.
   const unreadableCollection = arrays.some(
     (value) => value !== undefined && !Array.isArray(value),
   );
@@ -138,10 +120,6 @@ export const readRecordedHeaderNames = (
       ),
   };
 };
-// Conservative representation allowances, not an enforced V8 heap limit.
-// Fixed charges include the accumulator, bucket/set entries, array growth and
-// page/schema projection. Text includes UTF-16 storage and two worst-case JSON
-// encodings (transport text and UTF-8 bytes); no serialization is needed to count.
 export const GROUP_BYTES = 2048;
 export const SEGMENT_BYTES = 1024;
 export const ENTRY_BYTES = 128;
@@ -150,13 +128,11 @@ export const CAPTURE_CONTAINER_BYTES = 512;
 const SEGMENT_SCRATCH_BYTES = 512;
 export const textBytes = (length: number): number => 32 + length * 14;
 
-/** Route parts of a template: one more than its separators. */
 export const routePartCount = (template: string): number => {
   let count = 1;
   for (const character of template) if (character === "/") count += 1;
   return count;
 };
-/** The first exact format rule a recorded path segment satisfies, if any. */
 export const segmentRule = (value: string): RouteRule | null => {
   if (/^[0-9]+$/u.test(value)) return "numeric";
   if (
@@ -177,7 +153,6 @@ export const segmentRule = (value: string): RouteRule | null => {
   return null;
 };
 
-/** Scan literal spans; only matched segments need descriptors or template parts. */
 export const scanRouteTemplate = (
   path: string,
   temporary: Reserve,
@@ -217,7 +192,6 @@ export const scanRouteTemplate = (
   return { template: parts.join(""), rules: rules.join(""), segments };
 };
 
-/** Read one record's request line, charging URL and MIME text before parsing them. */
 export const readRecordedRequestLine = (
   reported: unknown,
   includeQuery: boolean,
@@ -232,7 +206,6 @@ export const readRecordedRequestLine = (
   const { url, method } = request.data.request;
   if (url === null) return excluded("url-redacted");
   if (typeof url !== "string") return excluded("url-unparseable");
-  // Admission precedes URL parsing, text normalization and path materialization.
   if (!temporary(RECORD_SCRATCH_BYTES + textBytes(url.length))) return null;
   const parsed = parseRecordedTransportUrl(url, { includeQuery });
   if (parsed.origin === null) return excluded("url-unparseable");
@@ -254,15 +227,11 @@ export const readRecordedRequestLine = (
   };
 };
 
-/** Reserve form-parser scratch before decoding distinct query parameter names. */
 export const readQueryParameterNames = (
   query: string | undefined,
   temporary: Reserve,
 ): ReadonlySet<string> | undefined | null => {
   if (query === undefined) return undefined;
-  // Reserve form-parser tuples, decoded strings, the iterator and the name
-  // set before URLSearchParams materializes them. Delimiter count is an upper
-  // bound: empty query pairs are ignored by the WHATWG parser.
   let pairs = query.length > 1 ? 1 : 0;
   for (const character of query) if (character === "&") pairs += 1;
   if (

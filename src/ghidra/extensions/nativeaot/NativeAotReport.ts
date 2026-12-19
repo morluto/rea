@@ -69,7 +69,6 @@ const validateNonRecoveryMetadata = (
     : null;
 };
 
-/** Validate the pinned producer representation before its result enters Evidence. */
 export const validateNativeAotReport = (
   value: GhidraExtensionResult,
 ): string | null => {

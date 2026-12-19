@@ -28,20 +28,17 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import { resolveProcedureAddress } from "./ProcedureAddressResolution.js";
 
-/** Native operations whose name selector this module resolves. */
 export type NativeSymbolOperation =
   | "xrefs"
   | "find_xrefs_to_name"
   | "procedure_callers"
   | "procedure_references";
 
-/** One name selector resolved by the shared owner, or the reason it was not. */
 export type NativeSymbolResolution =
   | {
       readonly status: "resolved";
       readonly address: string;
       readonly name: string;
-      /** `procedure_lookup`: the provider's own procedure-name lookup matched. */
       readonly match: NativeSymbolMatch | "procedure_lookup";
     }
   | {
@@ -56,10 +53,8 @@ const selectorField = (operation: NativeSymbolOperation) =>
       ? "address"
       : "procedure";
 
-/** A lookup the provider refused as a valid request it could not satisfy. */
 const isLookupMiss = (error: AnalysisError): boolean =>
   !error.cleanupIncomplete &&
-  // A selector that matched several candidates was found, not missed.
   !(
     error instanceof AnalysisInputError && error.ambiguousSelector !== undefined
   ) &&
@@ -79,13 +74,6 @@ const lookupOptions = (
     : { snapshotContext: options.snapshotContext }),
 });
 
-/**
- * Resolve a name selector once for every name-taking native operation: an
- * exact observed name, then a provider-reported import by its imported or
- * library-qualified name, then (when `procedureLookup` is set) the provider's
- * own procedure lookup, which also accepts its namespace and thunk spellings.
- * An inventory miss stays unresolved; it does not show the name is absent.
- */
 export const resolveNativeSymbol = async (
   analysis: AnalysisOperationPort,
   selector: string,
@@ -123,7 +111,6 @@ export const resolveNativeSymbol = async (
   if (signal?.aborted) return err(cancelledBy(operation, signal));
   const rows = inventory.value.fact;
   for (let index = 0; index < rows.length; index += 1)
-    // An empty address cannot be passed back to a provider operation.
     if (rows[index]!.address.length === 0)
       return err(
         new AnalysisOutputError(
@@ -200,7 +187,6 @@ const procedureLookupResolution = async (
     : resolved;
 };
 
-/** Hexadecimal or space-qualified address spellings; providers own their meaning. */
 const ADDRESS_SELECTOR = /^(?:[A-Za-z_][\w.-]*:)?0x[0-9a-f]+$/iu;
 
 const unresolvedNameError = (
@@ -208,8 +194,6 @@ const unresolvedNameError = (
   selector: string,
   candidates: readonly NativeSymbolCandidate[],
 ): AnalysisInputError => {
-  // xrefs selects a code or data address; procedure search alone misleads
-  // agents looking for strings, globals, or other data names.
   const xrefsInventory = operation === "xrefs";
   const relatedOperations = xrefsInventory
     ? (["list_names", "find_xrefs_to_name", "search_strings"] as const)
@@ -278,14 +262,6 @@ const refusesAddressFormatOnly = (error: AnalysisError): boolean =>
       path.length === 1 && path[0] === "address" && reason === "invalid_format",
   );
 
-/**
- * Whether the provider's answer at a resolved address keeps the caller's
- * symbol: an address outside every procedure, or a procedure's exact entry
- * (such as an external import function). An address inside a procedure, such
- * as an interior label, would silently select its containing procedure.
- * A provider without containment lookup keeps its own refusal; any other
- * lookup failure is returned with its facts.
- */
 const answersSymbolByAddress = async (
   analysis: AnalysisOperationPort,
   address: string,
@@ -307,7 +283,6 @@ const answersSymbolByAddress = async (
   );
 };
 
-/** A non-address name selector of an operation the shared owner resolves. */
 const nameSelector = (
   operation: AnalysisOperation,
   parameters: Readonly<Record<string, JsonValue>>,
@@ -316,7 +291,6 @@ const nameSelector = (
     operation === "xrefs"
       ? "address"
       : operation === "procedure_callers" ||
-          // Outgoing references have no meaning for a symbol outside a procedure.
           (operation === "procedure_references" &&
             parameters.direction === "incoming")
         ? "procedure"
@@ -361,21 +335,6 @@ const answeredByAddress = (
       );
 };
 
-/**
- * Run one native operation for CLI and MCP alike, resolving a name selector
- * with {@link resolveNativeSymbol} so it means the same symbol in every tool.
- *
- * - `procedure_callers` and incoming `procedure_references` resolve the name
- *   first and ask the provider by its address when that address is outside
- *   every procedure or a procedure's exact entry. A name the shared owner
- *   cannot resolve, or one inside a procedure, goes to the provider's own
- *   procedure lookup, which also accepts its alias and thunk spellings.
- * - `xrefs` asks the provider first; a refused name is resolved and asked
- *   again by address.
- *
- * The provider's own refusal is kept when resolution adds nothing, so its
- * facts and recovery still reach the caller.
- */
 export const executeWithNativeSymbolSelection = async (
   analysis: AnalysisOperationPort,
   operation: AnalysisOperation,
@@ -419,7 +378,6 @@ const executeIncoming = async (
     selector,
     operation,
     options?.signal,
-    // The provider's own procedure lookup runs below when the owner misses.
     {
       procedureLookup: false,
       ...(options?.snapshotContext === undefined
@@ -427,15 +385,12 @@ const executeIncoming = async (
         : { snapshotContext: options.snapshotContext }),
     },
   );
-  // Without a name inventory the provider's procedure lookup is the owner.
   if (!resolved.ok)
     return permitsCapabilityFallback(resolved.error)
       ? execute(parameters)
       : resolved;
   const resolution = resolved.value;
   if (resolution.status === "resolved") {
-    // An address inside a procedure, such as an interior label, would select
-    // its containing procedure; the provider decides that name itself.
     const answers = await answersSymbolByAddress(
       analysis,
       resolution.address,
@@ -485,12 +440,9 @@ const executeXrefs = async (
         : { snapshotContext: options.snapshotContext }),
     },
   );
-  // Without a name inventory, the provider's own refusal remains the answer.
   if (!resolved.ok)
     return permitsCapabilityFallback(resolved.error) ? first : resolved;
   const resolution = resolved.value;
-  // A provider that refused only the address format never looked the name up,
-  // so its refusal says nothing about the name; any other refusal stands.
   if (resolution.status === "unresolved")
     return resolution.candidates.length > 0 ||
       refusesAddressFormatOnly(first.error)

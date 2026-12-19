@@ -1,6 +1,6 @@
 # Electron file-page observation
 
-REA can attach to an Electron/Chromium CDP endpoint and inspect existing `file://` renderer pages without evaluating JavaScript or invoking Electron APIs. The request supplies the endpoint directly; REA accepts only literal-port loopback HTTP endpoints. Selecting an endpoint exposes every Electron target it serves, including local file paths and page metadata.
+REA can attach to an Electron/Chromium CDP endpoint and inspect existing `file://` renderer pages without evaluating JavaScript or invoking Electron APIs. The request supplies the endpoint directly: a literal-port loopback HTTP endpoint such as `http://127.0.0.1:9223`, or a browser socket such as `ws://127.0.0.1:9223/devtools/browser/<id>`. Evidence records a browser socket with its `<id>` redacted. Selecting an endpoint exposes every Electron target it serves, including local file paths and page metadata.
 
 Disconnecting the inspection's page session can clear caller-owned
 `navigator.platform` emulation inside Chromium. REA cannot restore another
@@ -117,7 +117,9 @@ and reports counted `resource_budget_exhausted` script omissions; a later
 smaller record may still fit. This allowance adds no script-count cap and is
 separate from script-source bytes.
 Script-source collection retains at most 32 MiB of UTF-8 text across scripts
-and shares a 20-second collection deadline. Omitted sources retain their script
+and shares one collection deadline set by the request's `command_timeout_ms`
+(default 20000 ms). Raising it does not raise the 32 MiB source budget, which
+has no runtime override. Omitted sources retain their script
 metadata and an explicit reason; later smaller sources may still fit after an
 oversized source is omitted. The separate 64 MiB CDP response limit bounds one
 wire message before retention admission, rather than total transient memory.

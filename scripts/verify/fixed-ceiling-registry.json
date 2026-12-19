@@ -95,6 +95,27 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/environment/environmentState.ts": {
+    "\"The served state intake allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 32 MiB data/add intake size is a resource policy without a control; a derived state above it could not be restored from its own data/get report."
+    }
+  },
+  "src/application/environment/environmentStateAnswer.ts": {
+    "\"The state answer body allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 256 KiB reply body size, shared with replay, is a resource policy without a control; a state answer is refused rather than cut."
+    }
+  },
+  "src/application/environment/environmentTools.ts": {
+    "\"The environment discovery reservation\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 1 MiB discovery reservation is a resource policy without a control, calibrated for concurrent discovery requests."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",
@@ -171,6 +192,34 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/PositionalArtifactReader.ts": {
+    "allowance.fixedAllowance.name": {
+      "class": "forwarding",
+      "reason": "Forwards each positional format reader's named parser allowance and reported maximum, declared and registered at that reader's allowance table."
+    }
+  },
+  "src/artifacts/RomfsArtifactReader.ts": {
+    "\"The romfs directory depth allowance\"": {
+      "class": "representation",
+      "reason": "Bounds romfs directory nesting (64 levels) so a chain of nested directory headers cannot grow the retained path prefix and the walk without limit."
+    },
+    "\"The romfs entry count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds visited romfs file headers (65,536) so a crafted header chain cannot retain an unbounded entry inventory and visited-offset set."
+    },
+    "\"The romfs filename byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds one NUL-terminated romfs volume or entry name (1,024 bytes) so an unterminated name cannot be scanned and retained as one string spanning the image."
+    },
+    "\"The romfs expanded path allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate UTF-8 bytes of expanded logical and source paths, including each resolved hardlink target (16 MiB), so deep prefixes cannot expand a small image into gigabytes of retained path strings."
+    },
+    "\"The romfs symlink target byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate raw bytes of retained symlink targets (16 MiB) so many targets at the 4,096-byte per-target bound cannot retain an unbounded amount of target bytes."
+    }
+  },
   "src/artifacts/UbiImageArtifactReader.ts": {
     "`The ${parserLimit.name} allowance`": {
       "class": "pending",
@@ -227,10 +276,46 @@
       "reason": "The ZIP reader's plaintext-work budget is derived from the admitted trace archive's own size, which trace_limits.archive_bytes bounds."
     }
   },
+  "src/cli/cliJsonInput.ts": {
+    "\"The CLI JSON stdin allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds the JSON document the CLI buffers when read from stdin. A local JSON file uses the streaming file reader."
+    }
+  },
+  "src/cli/cliResultOutput.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "CLI formatting and token counting must materialize one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
+  },
+  "src/cli/jsonLinesOutput.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "Token estimation must materialize one complete JSON Lines record as a JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
+  },
+  "src/cutter/CutterBridgeClient.ts": {
+    "\"The Cutter descriptor discovery allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds the descriptor candidates read before a Cutter command can select its session. The discovery count has no runtime control."
+    }
+  },
   "src/deb/DebPackageProvider.ts": {
     "DEB_PACKAGE_FIXED_ALLOWANCES[cause.allowance]": {
       "class": "forwarding",
       "reason": "Reports the Debian parser's named ar name, tar extension, relationship alternative, Zstandard window, or XZ dictionary allowance using the parser's maximum."
+    }
+  },
+  "src/desktop/BuildComputerController.ts": {
+    "\"The Linux single-argument transport allowance\"": {
+      "class": "protocol",
+      "reason": "REA checks the controller script against Linux MAX_ARG_STRLEN for a 4 KiB page, excluding the terminating NUL."
+    },
+    "\"The Linux command argument vector allowance\"": {
+      "class": "protocol",
+      "reason": "REA uses a conservative Linux argument-vector ceiling and leaves room for the environment counted by the kernel."
     }
   },
   "src/domain/analysisErrorCore.ts": {
@@ -353,6 +438,13 @@
       "reason": "Fallback fixed parser syntax ceiling (such as 128 tokens per PTX parameter declaration) so unmapped parser BinaryResourceFailure values stay inside the Result error contract."
     }
   },
+  "src/hopper/HopperCallerReconciliation.ts": {
+    "\"The Hopper caller reconciliation retention allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 4 MiB expanded caller-reference report retention budget is a resource policy without a per-call control."
+    }
+  },
   "src/ida/IdaMcpConnection.ts": {
     "{ ...outputLimit.ceiling, narrowing: \"Request a smaller result from IDA, such as a narrower address range or fewer items.\", }": {
       "class": "protocol",
@@ -363,19 +455,46 @@
     "name": {
       "class": "pending",
       "issue": 14235,
-      "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
+      "reason": "The IL2CPP Ghidra seed limits are a resource policy."
     }
   },
   "src/il2cpp/Il2cppMetadataProvider.ts": {
-    "\"The IL2CPP native-link allowance\"": {
+    "\"The IL2CPP type-nesting allowance\"": {
+      "class": "representation",
+      "reason": "Bounds recursive generator depth (TYPE_DEPTH = 64 frames) in Il2cppBinaryTypes.ts to prevent unbounded JavaScript call-stack recursion on deeply nested Il2CppType graphs."
+    }
+  },
+  "src/javascript/analysis/JavaScriptAnalysisTransfer.ts": {
+    "\"The JavaScript transfer record allowance\"": {
       "class": "pending",
-      "issue": 14235,
-      "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
+      "issue": 14234,
+      "reason": "Bounds one serialized module or graph fact (8 MiB) in the transfer file between the JavaScript worker and its parent. It is a resource policy awaiting a caller control."
     },
-    "\"the fixed IL2CPP input allowance\"": {
+    "\"The JavaScript transfer file allowance\"": {
       "class": "pending",
-      "issue": 14235,
-      "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
+      "issue": 14234,
+      "reason": "Bounds one source's complete serialized facts at 2 GiB, the highest value the parent's offered result budget can raise the transfer file to. It is a resource policy awaiting a caller control."
+    }
+  },
+  "src/javascript/analysis/JavaScriptAnalysisWorker.ts": {
+    "\"The JavaScript worker request frame allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "One NDJSON request frame between the parent and its JavaScript worker carries one source identity. The frame bound is a resource policy; a per-call or setting control is pending."
+    }
+  },
+  "src/javascript/analysis/JavaScriptAnalysisWorkerProtocol.ts": {
+    "\"The JavaScript static checkpoint allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
+    }
+  },
+  "src/kuna/KunaCommand.ts": {
+    "`The kuna ${subcommand} output buffer`": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The Kuna command output buffer is a resource policy awaiting a caller control."
     }
   },
   "src/kuna/KunaProjectReader.ts": {
@@ -383,6 +502,12 @@
       "class": "pending",
       "issue": 14237,
       "reason": "Kuna's buffered function-text allowance is a resource policy."
+    }
+  },
+  "src/kuna/KunaSessionClient.ts": {
+    "failure.fixedAllowance.name": {
+      "class": "forwarding",
+      "reason": "Carries the command's capture ceiling through project-export recovery."
     }
   },
   "src/labview/LabviewArtifactProvider.ts": {
@@ -449,13 +574,6 @@
       "reason": "Retained file-backed sections cannot exceed the admitted image size; the bound is the selected file and grows with it."
     }
   },
-  "src/native/elf/ElfDebugLinkProvider.ts": {
-    "\"The whole-file debug candidate read allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The streamed candidate is hashed in bounded chunks; its 0xffffffff-byte whole-file ceiling states no format reason, so it is a policy awaiting a control or a stated reason."
-    }
-  },
   "src/native/elf/ElfDependenciesProvider.ts": {
     "text ? \"The ELF dependency text budget fixed by the admitted image length\" : `The ELF dependency ${limit.name} allowance`": {
       "class": "pending",
@@ -474,13 +592,6 @@
       "class": "pending",
       "issue": 14235,
       "reason": "The 16 MiB symbol-name text decoded for one returned page is a resource policy; a smaller page (limit) stays within it."
-    }
-  },
-  "src/native/hardening/BinaryHardeningProvider.ts": {
-    "\"The binary hardening table-entry allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The ELF dynamic table entry count is a resource policy; symbol-table excess already degrades to unresolved rows."
     }
   },
   "src/native/parsers/lipo.ts": {
@@ -530,6 +641,12 @@
       "reason": "The decoded-JSON work across both tshark passes bounds the in-process parse; raising it needs a streaming decoder or a heap-aware control, so it stays fixed until then."
     }
   },
+  "src/process/LinuxLimiterAdmission.ts": {
+    "\"The Linux resource-limiter probe output allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds only the util-linux prlimit `--version` and `--help` admission probes shared by the prlimit adapters, whose replies are short fixed-format text; each producer pass reports its own output allowance instead."
+    }
+  },
   "src/process/capture/ProcessSensitiveOutput.ts": {
     "\"Sensitive terminal redaction\"": {
       "class": "pending",
@@ -549,6 +666,12 @@
       "reason": "Relays the whole-file identity ceiling its caller names: 4 GiB minus one byte for the PE-only readers and the Mach-O function-starts reader, whose file offsets (PE fields, LC_FUNCTION_STARTS and LC_DATA_IN_CODE dataoff, FAT32 slice offsets) are 32-bit (format), and the 512 MiB artifact-size bound of the hardening and exports result schemas. max_file_bytes, a per-call parameter with details.limit, bounds what the readers read."
     }
   },
+  "src/server/toolResultEncoding.ts": {
+    "\"The MCP response single-string allowance\"": {
+      "class": "representation",
+      "reason": "One MCP text reply is materialized as one JavaScript string, so a reply is bounded by REA's reserved limit 1024 code units under Node's MAX_STRING_LENGTH; neither the response budget nor host memory raises it."
+    }
+  },
   "src/sqlite/SqliteDatabaseFailures.ts": {
     "`The SQLite worker diagnostic capture allowance of ${String(SQLITE_DATABASE_LIMITS.diagnosticBytes)} bytes (this release has no runtime override; worker_timeout_ms does not raise it)`": {
       "class": "protocol",
@@ -564,6 +687,20 @@
     "\"SQLite's result-column limit for this connection\"": {
       "class": "format",
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
+    }
+  },
+  "src/application/cargoManifest/CargoManifestService.ts": {
+    "\"The Cargo manifest input allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest input allowance bounds bytes read, a resource policy; max_file_bytes below the 32 MiB release maximum is the caller's control."
+    }
+  },
+  "src/domain/cargoManifest/parseCargoManifest.ts": {
+    "\"The Cargo manifest retained-facts allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest retained-facts allowance bounds bytes retained by the offline parser, a resource policy without a per-call control."
     }
   },
   "src/vsix/VsixPackageProvider.ts": {
@@ -594,6 +731,38 @@
     "\"The Lua chunk prototype path allowance\"": {
       "class": "representation",
       "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
+    }
+  },
+  "src/artifacts/AmigaHunkArtifactReader.ts": {
+    "\"The Amiga Hunk file allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the admitted image at 64 MiB so every relocation offset can be checked without an unbounded buffer. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk hunk-count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the header hunk table at 1024 hunks before the size words are read. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk relocation allowance\"": {
+      "class": "representation",
+      "reason": "Bounds counted relocations in one hunk at 65536. Offsets are not retained. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk relocation-record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds distinct relocation records (kind and target) retained across the file at 65536, because the per-hunk relocation count does not bound them file-wide. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk symbol-byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    }
+  },
+  "src/artifacts/ApplePefArtifactReader.ts": {
+    "\"The PEF section count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained PEF section headers and positional entries on one container. Real Classic Mac OS PEF binaries carry a handful of sections, well below 256."
+    },
+    "\"The PEF loader section read allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
     }
   }
 }

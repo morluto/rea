@@ -29,6 +29,7 @@ import {
   androidPackageInspectionInputSchema,
   androidResultSchemas,
 } from "../../../src/domain/android/androidAnalysis.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   androidPackageSummaryViewResultSchema,
   androidManifestViewResultSchema,
@@ -36,8 +37,7 @@ import {
   androidComponentSummaryViewResultSchema,
   androidJniSummaryViewResultSchema,
   androidJniPageViewResultSchema,
-  analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import {
   createEvidence,
   parseEvidence,
@@ -83,7 +83,6 @@ async function assertAndroidPackageSelectedFacetContract(options: {
       facet === "components"
         ? androidComponentsViewResultSchema.parse(result)
         : androidComponentSummaryViewResultSchema.parse(result);
-    // A fresh acquisition gets its own Evidence ID even when the engine is reused.
     const selectedParent = retained(projected.parent_evidence_id);
     expect(selectedParent?.operation).toBe("inspect_android_package");
     expect(selectedParent?.subject).toEqual(parent.subject);
@@ -355,7 +354,6 @@ it.skipIf(process.platform === "win32")(
     expect(receipt.evidence_links).toEqual([parent.evidence_id]);
     const { manifest, components, ...declarations } = report;
     expect(view.summary).toMatchObject(declarations);
-    // Component rows page through the components view; the summary counts them.
     const { items, ...componentFacts } = components;
     expect(view.summary.components).toMatchObject({
       ...componentFacts,

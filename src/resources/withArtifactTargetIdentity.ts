@@ -3,11 +3,6 @@ import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { hashStableRootArtifact } from "./StableRootArtifact.js";
 
-/**
- * The session admitted a digest and will not replace it on a repeat of this
- * request. Reopening the target is what observes the current bytes; a
- * `changed` retry would fail the same comparison every time.
- */
 export const targetDigestChangedFailure = (
   subject: string,
   expected: string,
@@ -23,7 +18,6 @@ export const targetDigestChangedFailure = (
     },
   );
 
-/** Bind live resource reads to the target identity established by the session. */
 export const withArtifactTargetIdentity = async <T>(
   target: BinaryTarget,
   resources: ArtifactResourceScope,

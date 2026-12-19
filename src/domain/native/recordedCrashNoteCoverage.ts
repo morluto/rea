@@ -61,7 +61,6 @@ const paddingMatches = (
 const compareSpans = (left: NumericSpan, right: NumericSpan): number =>
   left.start < right.start ? -1 : left.start > right.start ? 1 : 0;
 
-/** Require exact aligned note layouts and one complete, nonoverlapping physical coverage. */
 export function recordedNoteCoverageIssues(
   segments: readonly Segment[],
   notes: readonly Note[],

@@ -28,7 +28,6 @@ import {
 } from "./environmentStateWriteEffects.js";
 import { documentPointerOf } from "./environmentStateWriteExplain.js";
 
-/** Whether a write's path names the held document's: each segment verbatim, or either spelling once percent-decoded, as serving matches a supplied value. */
 const namesDocument = (path: string, held: string): boolean => {
   const written = segmentsOf(path);
   const recorded = segmentsOf(held);
@@ -40,7 +39,6 @@ const namesDocument = (path: string, held: string): boolean => {
   );
 };
 
-/** Where a write goes: a built plan writes where serving does, at its own object; an exemplar at the object holding most of its members. */
 const writePointer = (
   draft: WriteDraft,
   value: JsonValue,
@@ -50,10 +48,6 @@ const writePointer = (
     ? draft.plan.observation?.pointer
     : documentPointerOf(value, body);
 
-/**
- * The fields a document write changed, as pointers: a merge the members it sent at its object, a replacement every
- * member it wrote or removed there, so later writes can overwrite its effect (undefined: the whole document).
- */
 const writtenPointers = (
   draft: WriteDraft,
   body: JsonObject,
@@ -72,7 +66,6 @@ const writtenPointers = (
   return [...members].map((member) => `${at}${pointerTo(member)}`);
 };
 
-/** Build a document plan from its exemplar: its object, merge or replacement by method, and the members it sent. */
 const buildDocument = (
   draft: WriteDraft,
   step: WriteStep,
@@ -93,7 +86,6 @@ const buildDocument = (
   });
 };
 
-/** Apply a recorded document write: the body merged into, or replacing, the object holding most of its members. */
 export const applyDocument = (
   context: EffectContext,
   draft: WriteDraft,
@@ -101,7 +93,6 @@ export const applyDocument = (
 ): EffectResult => {
   const tool = draft.plan.target!;
   const initial = context.initialDocument(tool);
-  // Serving refuses a write at another path, so one here changes no document the state holds.
   if (initial !== undefined && !namesDocument(step.record.path, initial.path))
     return UNKNOWN;
   const value = context.state.document(tool);
@@ -119,7 +110,6 @@ export const applyDocument = (
   }
   if (!built(draft)) buildDocument(draft, step, { pointer, body: body! });
   const call = callOf(step, body!);
-  // Serving refuses a body its check refuses, so such a call cannot confirm the plan.
   if (
     documentBodyProblem(draft.plan, call, {
       initial: initial?.value,

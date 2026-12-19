@@ -16,17 +16,13 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { captureProcessScenario } from "../../process/capture/ProcessHarness.js";
 import type { ProcessCaptureResourceScope } from "../../process/capture/ProcessCaptureLifecycle.js";
 
-/** The session a capture records into and the host it plans for and runs on. */
 export interface ProcessSessionCaptureOptions {
   readonly session: Pick<BinarySessionPort, "recordEvidence" | "recordUnknown">;
-  /** Server environment snapshot that process capture resolves and inherits. */
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
-  /** Owns capture resources across calls, so a failed cleanup can be retried. */
   readonly resources: ProcessCaptureResourceScope;
 }
 
-/** Track each behavior the capture could not fully observe as a session unknown. */
 const recordProcessResidualUnknowns = (
   session: ProcessSessionCaptureOptions["session"],
   evidence: Evidence,
@@ -63,10 +59,6 @@ const recordProcessResidualUnknowns = (
   return ok(null);
 };
 
-/**
- * Plan (`dry_run`) or capture one process scenario and record its Evidence in
- * the session; a capture also records each residual unknown against it.
- */
 export const captureSessionProcessScenario = async (
   { session, environment, platform, resources }: ProcessSessionCaptureOptions,
   scenario: ProcessScenario,

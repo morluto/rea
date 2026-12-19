@@ -47,13 +47,12 @@ describe("build bundle renderer", () => {
     );
     expect(module).toContain('"arch": ["amd64", "arm64"]');
     expect(module).toContain(
-      `Download(url="https://nodejs.org/dist/v${BUILD_NODE_VERSION}/node-v${BUILD_NODE_VERSION}-linux-x64.tar.xz", sha256="6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6", to="node-amd64.tar.xz", arch="amd64")`,
+      `Download(url="https://nodejs.org/dist/v${BUILD_NODE_VERSION}/node-v${BUILD_NODE_VERSION}-linux-x64.tar.xz", sha256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17", to="node-amd64.tar.xz", arch="amd64")`,
     );
     expect(module).toContain(
-      'sha256="dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e", to="node-arm64.tar.xz", arch="arm64"',
+      'sha256="1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31", to="node-arm64.tar.xz", arch="arm64"',
     );
     expect(module).toContain('run=[RunScript(script="install-rea.sh")]');
-    // Building needs no seed and no data hooks.
     expect(module).not.toMatch(/paths=|@add_data|@get_data|@reset_data/u);
     expect(text(bundle.files, "envs/mousepad/env.toml")).toContain(
       'module = "mousepad_app.py:Mousepad"',
@@ -150,7 +149,6 @@ describe("build bundle install sources", () => {
     );
     expect(module).toContain('"arch": ["amd64"]');
     expect(module).not.toContain('to="node-arm64.tar.xz"');
-    // REA's layer keeps the .deb for the capture before the install removes it.
     expect(module).toContain(
       'run=[RunScript(script="install-rea.sh"), RunScript(script="install-package.sh")]',
     );
@@ -220,7 +218,6 @@ describe("build bundle download installs", () => {
     );
     expect(module).toContain('"arch": ["arm64"]');
     expect(module).not.toContain('to="node-amd64.tar.xz"');
-    // The Electron rewrite edits the desktop entry the extract step installs.
     expect(module).toContain(
       'run=[RunScript(script="install-rea.sh"), RunScript(script="install-download.sh"), RunScript(script="prepare-electron-launch.sh")]',
     );
@@ -342,7 +339,6 @@ describe("build bundle host settings", () => {
     }
 
     expect(parse({ REA_EXTRA_SETTING: "handle" }).success).toBe(true);
-    // The advertised schema states the same reservation with `not`, not look-around.
     const advertised = JSON.stringify(z.toJSONSchema(buildSourceSchema));
     expect(advertised).not.toMatch(/\(\?<?[=!]/u);
     expect(advertised).toContain('"not":{"enum":["REA_AGENT_ENV_COMMAND"');

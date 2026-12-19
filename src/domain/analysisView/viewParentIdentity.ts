@@ -1,6 +1,5 @@
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 
-/** Project the retained Evidence identity in the view's envelope. */
 export const viewParentIdentity = <Operation extends string>(
   parent: Pick<AnalysisViewParent, "evidenceId">,
   operation: Operation,

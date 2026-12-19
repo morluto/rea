@@ -14,10 +14,20 @@ saves the complete Evidence as a new bundle and prints a summary view with the
 package identity, license, repository, selected `.nuspec`, coverage, and counts
 of dependency groups, dependencies, contents and limitations. MCP
 `detail: "summary"` returns the same summary and retains the complete Evidence
-in the session. With `detail` omitted, complete Evidence is returned when it
-fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the summary otherwise; `detail: "complete"` always returns everything.
+in the session.
+
+With `detail` omitted, the CLI returns the complete inventory when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger packages can produce delivery facts without a summary. To page a
+saved inventory, pass `delivery.next.arguments` to `inspect-analysis-view`.
+If the CLI saved no copy, rerun with `--evidence_output` and a new path.
+
+MCP applies the budget in sessions that retain Evidence and offer
+`inspect_analysis_view`. If the summary and delivery facts together exceed
+the budget or the summary cannot be retained, follow
+`details.reported_limits.agent_budget.next` in the `resource_constraint`
+error to read the retained package inventory. Explicit `detail: "complete"`
+bypasses the agent budget. The MCP transport limit still applies.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -33,7 +43,8 @@ requires an absolute filesystem path and preserves that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 
-`identity` reports `id`, `version`, `authors`, and `description` as present in
+`identity` reports `id`, `version`, `authors`, `description`, and
+`development_dependency` as present in
 the `.nuspec` metadata. Authors and description follow NuGet's first eligible
 leaf rule with case-insensitive local names. Empty leaves and ordinary
 whitespace-only leaves are skipped. Whitespace preserved by CDATA or
@@ -41,7 +52,10 @@ whitespace-only leaves are skipped. Whitespace preserved by CDATA or
 has text. For nonblank authors and descriptions, `xml:space="preserve"` keeps
 leading and trailing whitespace. Descendants inherit this setting until
 `xml:space="default"` resets it. The package ID and version use their
-case-sensitive names in the metadata namespace. Missing fields are `null`. In
+case-sensitive names in the metadata namespace. `development_dependency` is the
+`<developmentDependency>` metadata element read as `true` or `false` without
+regard to case, as NuGet reads it for the whole package; it is `null` when the
+element is absent or holds other text. Missing fields are `null`. In
 the `.nuspec` and OPC relationships, XML end-of-line handling maps CRLF and
 lone CR to LF. When no `.nuspec` can be selected, `identity` is `null`.
 
@@ -57,7 +71,7 @@ relationship diagnostics apply the same exclusion.
 
 `dependency_groups` lists each `.nuspec` dependency group with its
 `target_framework` and dependencies (`id`, `version` range as spelled,
-`include`, `exclude`, `development_dependency`). Ungrouped dependencies appear
+`include`, `exclude`). Ungrouped dependencies appear
 as a group with `target_framework: null` when the `.nuspec` has no `<group>`.
 Beside `<group>` elements, in any `<dependencies>` element, they are omitted and
 a limitation gives their count: NuGet's restore-time reader ignores them, and
@@ -71,7 +85,9 @@ an `encrypted` flag, and a `path`-derived `role` (`lib`, `ref`, `runtimes`,
 `content`, `contentFiles`, `tools`, `nuspec`, `opc`, or `unknown`). `opc` marks
 OPC packaging parts: `[Content_Types].xml`, `.rels` relationship parts, and
 members under `_rels/` or `package/`, where `nuget pack` writes the core
-properties `.psmdcp`. Directory markers are omitted. Encrypted members are
+properties `.psmdcp`. `nuspec` marks a `.nuspec` at the package root; NuGet
+reads only a root `.nuspec` as the manifest, so one below a folder keeps that
+folder's role. Directory markers are omitted. Encrypted members are
 listed and not extracted.
 Unflagged non-ASCII names use the ZIP CP437 fallback unless a valid Unicode Path
 extra field supplies the name. For fallback names, limitations identify the
@@ -102,9 +118,23 @@ The selected file is limited to 256 MiB by default (512 MiB maximum). Inspection
 streams the file in fixed chunks for SHA-256 verification and reads only the
 ZIP central directory and selected metadata members over the same verified file
 handle without buffering the entire archive in memory. At most
-4096 ZIP entries are inventoried by default (65536 maximum), and the selected
-`.nuspec` is limited to 1 MiB by default (16 MiB maximum). Invalid ZIP input
+4096 ZIP entries are inventoried by default (65536 maximum). Invalid ZIP input
 fails without a partial inventory.
+
+For `unsupported_target`, check `details.failure_kind`. A file containing
+only the three bytes `50 4B 03` ends inside the ZIP signature. REA reports
+`truncated` at offset 0 with `field: "header"`, `available_bytes: 3` and
+`required_bytes: 4`. Four bytes cover only the signature. Obtain the
+complete package before retrying. A file containing the text `PK example`
+instead yields `unrecognized`. Check that you selected the intended package.
+
+`max_nuspec_bytes` limits the uncompressed size of each metadata member
+REA reads, separately for the OPC relationships part (`_rels/.rels`) and the
+selected `.nuspec`. The default is 1 MiB per member (16 MiB maximum). An
+oversized relationships part stops inspection before manifest selection,
+even when the root `.nuspec` fits. If both members fit within the maximum, retry with
+CLI `--max-nuspec-bytes` or MCP `max_nuspec_bytes` set to at least the larger
+of the two sizes.
 
 Missing, ambiguous, or malformed `.nuspec` members succeed with the ZIP
 inventory and explicit limitations. This workflow does not restore packages,

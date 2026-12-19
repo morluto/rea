@@ -6,18 +6,12 @@ import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import type { XarHeapRange, XarToc } from "./XarToc.js";
 
-/** Bytes in one `package_trailer_t`: magic, version, type, length, reserved. */
 const TRAILER_BYTES = 16;
 const TRAILER_MAGIC = Buffer.from("t8lr", "latin1");
-/** The trailer version `stapler` writes. */
 const TRAILER_VERSION = 1;
 const TRAILER_TERMINATOR = 1;
 const TRAILER_TICKET = 2;
 
-/**
- * The type and payload length of a version 1 `t8lr` trailer; undefined for any
- * other magic or version.
- */
 const trailerFacts = (
   bytes: Buffer,
 ): { readonly type: number; readonly length: number } | undefined => {
@@ -27,24 +21,12 @@ const trailerFacts = (
   return { type: reader.u16(6), length: reader.u32(8) };
 };
 
-/** A notarization ticket that `stapler` appended after the XAR heap. */
 export interface StapledTicket {
-  /** File offset of the terminator trailer that opens the appended region. */
   readonly trailerStart: number;
-  /** File offset of the ticket bytes. */
   readonly offset: number;
   readonly length: number;
 }
 
-/**
- * Find the trailer chain that `stapler` appends to a flat package: a zero-length
- * terminator trailer, the ticket, then a ticket trailer naming its length.
- * Apple reads the chain backwards from the end of the file
- * (`registerStapledTicketInPackage` in Security's notarization.cpp). Fields
- * are little-endian. Only that exact layout with version 1 trailers, starting
- * at or after `floor`, is recognized; anything else leaves the bytes
- * unexplained.
- */
 const readStapledTicket = async (
   handle: Pick<FileHandle, "read">,
   fileSize: number,
@@ -75,21 +57,13 @@ const readStapledTicket = async (
 };
 
 export interface XarHeapCoverage {
-  /** The stapled ticket's file offset and length, as reported in metadata. */
   readonly stapledTicket: {
     readonly offset: number;
     readonly length: number;
   } | null;
-  /** Why heap bytes remain unexplained; empty when every byte is declared. */
   readonly limitations: readonly string[];
 }
 
-/**
- * Account for every heap byte through a TOC range: file data, extended
- * attributes, the TOC checksum and signature blobs. Ranges past the heap are
- * refused elsewhere and account for nothing here. A stapled ticket after the
- * last declared range accounts for the rest of the file.
- */
 export const xarHeapCoverage = async ({
   handle,
   fileSize,

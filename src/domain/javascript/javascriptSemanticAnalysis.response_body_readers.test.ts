@@ -2,13 +2,6 @@ import { expect, it } from "vitest";
 
 import { responseReaderFacts } from "./javascriptSemanticResponseConsumers.fixture.js";
 
-/**
- * Only `fetch` resolves to a `Response`, and only once its promise settles.
- * `http.request`/`http.get` return a `ClientRequest` and `new WebSocket` a
- * socket; neither exposes `json`/`text`/`arrayBuffer`, and an un-awaited
- * `fetch` returns a `Promise`. In every one of those the call throws at the call
- * site instead of reading a body, so it is not a response consumer.
- */
 it.each([
   [
     "an un-awaited fetch",
@@ -59,8 +52,6 @@ it("keeps a settled fetch reader through a wrapper expression", () => {
 });
 
 it("keeps the fetch candidate when the binding also holds another request", () => {
-  // The mixed binding keeps its fetch link, so the consumer stays a candidate
-  // rather than losing the endpoint entirely.
   const consumers = responseReaderFacts(`
     import http from "node:http";
     async function f(){

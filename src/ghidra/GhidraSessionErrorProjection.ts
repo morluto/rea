@@ -1,5 +1,8 @@
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import type { SelectorRecovery } from "../domain/selectorRecovery.js";
+import type {
+  SelectorRecovery,
+  SelectorRecoveryPart,
+} from "../domain/selectorRecovery.js";
 import {
   MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS,
   DEFAULT_GHIDRA_SIGNATURE_MAX_UTF16,
@@ -89,7 +92,6 @@ import {
 } from "../process/RuntimeExhaustion.js";
 import { invalidRegexPatternError } from "../process/RegexMatcher.js";
 
-/** Configured deadlines that Ghidra failure projections name. */
 export type GhidraProjectionLimits = Pick<
   AppConfig,
   | "ghidraStartupTimeoutMs"
@@ -99,12 +101,30 @@ export type GhidraProjectionLimits = Pick<
   | "ghidraAnalyzerOptions"
 >;
 
-/** Projection inputs: live configured limits and the program passed to `-process`. */
 export interface GhidraProjection {
   readonly limits: GhidraProjectionLimits;
   readonly programName: string | undefined;
   readonly source: GhidraSessionSource;
 }
+
+export interface GhidraMainEntryHint {
+  readonly address: string;
+  readonly fileOffset: string;
+}
+
+const entryHintRecoveryParts = (
+  entryHint: GhidraMainEntryHint | undefined,
+): readonly SelectorRecoveryPart[] =>
+  entryHint === undefined
+    ? []
+    : [
+        {
+          kind: "text",
+          text: `Retry the same operation at Ghidra procedure address ${entryHint.address} (Mach-O LC_MAIN file offset ${entryHint.fileOffset}) by setting `,
+        },
+        { kind: "parameter", name: "procedure" },
+        { kind: "text", text: ` to "${entryHint.address}". ` },
+      ];
 
 export const projectSessionError = (
   operation: AnalysisOperation,
@@ -112,7 +132,7 @@ export const projectSessionError = (
   projection: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
-  entryHint?: string,
+  entryHint?: GhidraMainEntryHint,
 ): AnalysisError => {
   const primary = projectPrimarySessionError(
     operation,
@@ -141,7 +161,7 @@ const projectPrimarySessionError = (
   { limits, programName, source }: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
-  entryHint?: string,
+  entryHint?: GhidraMainEntryHint,
 ): AnalysisError => {
   const context = {
     cause: failure,
@@ -150,8 +170,6 @@ const projectPrimarySessionError = (
       ? {}
       : { partialObservation: failure.partialObservation }),
   };
-  // A refused setting (for example the reply ceiling admitted before launch)
-  // is already the caller-facing refusal with its setting and allowed values.
   if (failure.configurationFailure !== undefined)
     return failure.configurationFailure;
   if (failure.kind === "checkpoint") {
@@ -170,8 +188,6 @@ const projectPrimarySessionError = (
           limit: ghidraCheckpointSaveWaitLimit(failure.cause.wait),
         },
       );
-    // The session's committed profile names the generation it selected, so
-    // the unchanged call cannot succeed; reopening selects the current one.
     if (failure.cause instanceof GhidraCheckpointSupersededError)
       return new AnalysisCapabilityUnavailableError(
         "ghidra",
@@ -200,8 +216,6 @@ const projectPrimarySessionError = (
         "Preserve the checkpoint directory. Correct the reported file, permission or competing-session problem, then reopen the target. Select a new checkpoint directory only if you explicitly want fresh analysis.",
     });
   }
-  // The launcher owns normalized inspection and typed artifact outcomes.
-  // Ordinary launch errors have no such primary and keep session recovery.
   const launchPrimary =
     failure.cause instanceof GhidraLaunchError
       ? failure.cause.primaryFailure
@@ -253,7 +267,7 @@ const projectPrimarySessionError = (
     const unavailable = failure.cause.code === "import_identity_unavailable";
     const constraint = unavailable
       ? "The Ghidra program did not report a valid imported SHA-256, so REA cannot verify its target identity"
-      : "The Ghidra program's imported SHA-256 differs from the selected target's SHA-256";
+      : "The Ghidra program's imported SHA-256 or loaded universal slice differs from the selected target";
     const remediationAction = unavailable
       ? "Select a Ghidra program whose imported identity can be verified, or investigate the missing identity in Ghidra. Configure a different project or program when starting REA. REA did not fall back to a fresh import."
       : "Select a target matching the configured program and retry, or configure a matching project or program when starting REA. Resolve any reported cleanup before reopening. REA did not fall back to a fresh import.";
@@ -284,8 +298,6 @@ const projectPrimarySessionError = (
       typeof request?.address === "string" ? request.address : undefined,
       context,
     );
-  // A schema-valid cursor for another bound context is not a malformed
-  // argument. The one-way digest cannot name the differing component.
   if (
     failure.kind === "remote" &&
     isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
@@ -344,7 +356,6 @@ const projectPrimarySessionError = (
   ) {
     let recovery: SelectorRecovery;
     let relatedOperations: readonly string[];
-    // The LC_MAIN entry hint names the procedure value to retry with.
     let relatedParameters: readonly string[] = [];
     switch (failure.remoteCode) {
       case "file_offset_unmapped":
@@ -396,11 +407,10 @@ const projectPrimarySessionError = (
         break;
       default:
         recovery = [
+          ...entryHintRecoveryParts(entryHint),
           {
             kind: "text",
-            text:
-              (entryHint === undefined ? "" : `${entryHint} `) +
-              "Choose an observed name or address from the current Ghidra inventory; ",
+            text: "Choose an observed name or address from the current Ghidra inventory; ",
           },
           {
             kind: "operations",
@@ -428,7 +438,6 @@ const projectPrimarySessionError = (
           operations: relatedOperations,
           parameters: relatedParameters,
         },
-        // The bridge sends every matching entry for an ambiguous selector.
         ...(failure.cause instanceof GhidraRemoteError &&
         failure.cause.candidates !== undefined
           ? {
@@ -479,9 +488,6 @@ const projectPrimarySessionError = (
       remediationAction:
         "Call analyze_function for the same procedure. It returns assembly, callers, callees, references and basic blocks from the Ghidra listing and records this decompiler failure under facet_availability.pseudocode. Repeating the unchanged decompile request is not expected to succeed.",
     });
-  // A request-level deadline, not a provider failure: other operations stay
-  // available. Only a continuing caller can reuse the session, and only when
-  // no caller cancellation closed it while the timeout settled.
   if (
     failure.kind === "remote" &&
     failure.remoteCode === "decompile_timed_out" &&
@@ -556,7 +562,6 @@ const projectPrimarySessionError = (
       failure.cause instanceof GhidraRemoteError
         ? failure.cause.field
         : undefined;
-    // The bridge message already names the pattern and Java's syntax error.
     return invalidRegexPatternError(operation, failure.message, {
       ...context,
       userMessage: failure.message,
@@ -767,7 +772,6 @@ const observedJvmFailureSchema = z.object({
 });
 
 interface GhidraFailureOutputView {
-  /** Memory areas the supervisor parsed from each observed OOME line. */
   readonly oomAreas: ReadonlySet<RuntimeExhaustionArea | undefined> | undefined;
   readonly complete: boolean | undefined;
   readonly launcherFailures: readonly GhidraLauncherFailure[];
@@ -807,7 +811,6 @@ const launcherFailuresSchema = z.object({
   truncated: z.boolean(),
 });
 
-/** Guidance for a `-process` name that selects no root program in the project. */
 export const ghidraMissingProgramGuidance = (
   programName: string,
   configured: boolean,
@@ -822,7 +825,6 @@ export const ghidraMissingProgramGuidance = (
   };
 };
 
-/** A refusal counts only for a setting this session passed to its pre-script. */
 const configuredPreScriptSetting = (
   limits: GhidraProjectionLimits,
   setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
@@ -835,7 +837,6 @@ const configuredPreScriptSetting = (
   }
 };
 
-/** Guidance for a setting a pre-analysis script refused for this program. */
 export const ghidraRejectedSettingGuidance = (
   setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
   constraint: string,
@@ -865,7 +866,6 @@ const rejectedPreScriptSetting = (
   });
 };
 
-/** Guidance for a selected project whose recorded owner is another user. */
 export const ghidraProjectOwnerGuidance = (owner: string) => {
   const constraint = `Ghidra refused to open the selected REA_GHIDRA_PROJECT_PATH project because the project records ${JSON.stringify(owner)} as its owner, and Ghidra opens a project only for that user. A project copied from another user account or machine keeps its original owner.`;
   return {
@@ -875,7 +875,6 @@ export const ghidraProjectOwnerGuidance = (owner: string) => {
   };
 };
 
-/** The selected project is preserved; only its owner mismatch is reported. */
 const notOwnedProject = (
   owner: string,
   context: {
@@ -891,7 +890,6 @@ const notOwnedProject = (
   });
 };
 
-/** The selected project is preserved; only the program choice is reported. */
 const missingProjectProgram = (
   programName: string,
   configured: boolean,
@@ -911,7 +909,6 @@ const missingProjectProgram = (
   });
 };
 
-/** Read the scoped capture once; unavailable fields remain unconfirmed. */
 const readGhidraFailureOutput = (
   scoped: JsonValue | undefined,
 ): GhidraFailureOutputView | undefined => {
@@ -933,17 +930,12 @@ const readGhidraFailureOutput = (
     launcherFailures: launcherFailures.success
       ? launcherFailures.data.failures
       : [],
-    // An unreadable failure list is not evidence that no launcher failure occurred.
     launcherFailuresTruncated: launcherFailures.success
       ? launcherFailures.data.truncated
       : scoped.launcher_failures !== undefined,
   };
 };
 
-/**
- * Project OOME evidence captured during the operation that failed, including
- * OOME lines the process supervisor observed beyond the retention budget.
- */
 const projectObservedJvmMemoryFailure = (
   operation: AnalysisOperation,
   failure: GhidraSessionError,
@@ -995,7 +987,6 @@ const projectObservedJvmMemoryFailure = (
   );
 };
 
-/** Outcome addition that only a caller keeping the Ghidra session receives. */
 const GHIDRA_SESSION_RETAINED = "The Ghidra session remains usable.";
 
 type GhidraTypeEditOperation =
@@ -1003,18 +994,15 @@ type GhidraTypeEditOperation =
   | "define_native_data_types";
 
 interface GhidraTypeEditRefusal {
-  /** The argument the refusal is attributed to, per operation that can raise it. */
   readonly fields: Partial<
     Record<GhidraTypeEditOperation, "signature" | "declarations">
   >;
-  /** Present when the text is well formed and the database state refuses it. */
   readonly recovery?: {
     readonly action: string;
     readonly operations: readonly string[];
   };
 }
 
-/** The operation and argument each refused prototype or type definition is attributed to. */
 const GHIDRA_TYPE_EDIT_REFUSALS: Readonly<
   Record<GhidraTypeEditRefusalCode, GhidraTypeEditRefusal>
 > = {
@@ -1087,7 +1075,6 @@ const ghidraTypeEditRefusal = (
       };
 };
 
-/** The per-call control that bounds each Ghidra C parser refusal. */
 const GHIDRA_C_PARSER_CONTROLS = {
   signature_length_limit: {
     parameter: "signature_max_utf16",
@@ -1115,12 +1102,6 @@ const GHIDRA_C_PARSER_CONTROLS = {
 const GHIDRA_C_PARSER_LIMIT_REASON =
   "Ghidra's C parser cannot be cancelled, so REA bounds the text it parses. Nothing in this call was applied";
 
-/**
- * Caller C text over a per-call bound on Ghidra's parser. The bridge refused
- * it before parsing, so the session is unaffected. The effective bound comes
- * from the request; the bridge measured the text's whole length or deepest
- * nesting and sends it as the required value.
- */
 const ghidraCParserLimitRefusal = (
   operation: string,
   failure: GhidraSessionError,
@@ -1133,7 +1114,6 @@ const ghidraCParserLimitRefusal = (
   )
     return undefined;
   const { cause: _cause, ...options } = context;
-  // A stack-safety bound on Ghidra's recursive type code: no value raises it safely.
   if (failure.remoteCode === "type_depth_limit")
     return parseLimitConstraint(
       operation,
@@ -1193,11 +1173,9 @@ const ghidraCParserLimitRefusal = (
   );
 };
 
-/** The same addition when a failed search leaves session annotations intact. */
 const GHIDRA_ANNOTATIONS_RETAINED =
   "The active analysis session and annotations remain available.";
 
-/** What a new Ghidra session repeats in the configured startup mode. */
 const ghidraSessionRestart = (source: GhidraSessionSource): string =>
   source === "existing-project"
     ? "copies and opens the selected REA_GHIDRA_PROJECT_PATH project again, without import or auto-analysis"
@@ -1205,11 +1183,6 @@ const ghidraSessionRestart = (source: GhidraSessionSource): string =>
       ? "restores the last saved Program from REA_GHIDRA_CHECKPOINT_DIR; if initial analysis never completed, it must finish once before a checkpoint exists"
       : "repeats import and analysis";
 
-/**
- * Decompile-deadline recovery for each caller lifetime. A finished invocation
- * can raise the deadline only for a new invocation; a continuing caller can
- * update it for the next operation on the same Program.
- */
 const ghidraDecompileTimeoutRecovery = (
   seconds: number,
   source: GhidraSessionSource,
@@ -1226,11 +1199,6 @@ const ghidraDecompileTimeoutRecovery = (
     "Use analyze_function for listing facts. Call update_analysis_settings with setting ghidra.decompile_timeout_seconds and action set to raise the per-function deadline for the next operation on this Program. For CLI or future REA processes, set REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS. Set the MCP tool-call deadline to cover startup and the full call; earlier cancellation stops the call, and closes the session when Ghidra does not confirm the stop. `rea setup` estimates deadlines for new Codex/Kimi registrations and preserves existing positive values; edit existing deadlines yourself.",
 });
 
-/**
- * Interpret the queue's observed cancellation and cleanup outcome once. A
- * session that survived this request stays usable only to a caller that keeps
- * it, so that fact is continuing-caller guidance rather than the outcome.
- */
 const ghidraRequestOutcome = (
   failure: GhidraSessionError,
   requestScope: string | undefined,
@@ -1268,13 +1236,6 @@ const memoryCgroupSchema = z.object({
 const GHIDRA_PROCESS_TREE_MEMORY_ACTION =
   "A memory limit covers Ghidra's native decompiler processes as well as its Java heap, and their number follows the available CPUs, so a larger GHIDRA_HEADLESS_MAXMEM does not help. Raise the container or host memory limit, or allow fewer CPUs with a longer REA_GHIDRA_STARTUP_TIMEOUT_MS.";
 
-/**
- * Own SIGKILL interpretation for startup and running-provider failures.
- * The signal alone leaves its cause unknown. For process/protocol failures
- * observed before REA requested a stop, a rising cgroup oom_kill count supplies
- * separate memory evidence. That count covers the cgroup and its child groups,
- * not only REA's process tree.
- */
 const projectSigkill = (
   operation: AnalysisOperation,
   failure: GhidraSessionError,
@@ -1327,7 +1288,6 @@ const projectSigkill = (
   });
 };
 
-/** Name the settings that change Ghidra's startup deadline for the configured startup mode. */
 const recordedJvmMaxHeapSchema = z.object({
   configured_jvm_max_heap: z.string(),
   configured_jvm_max_heap_source: z
@@ -1336,7 +1296,6 @@ const recordedJvmMaxHeapSchema = z.object({
     .catch(undefined),
 });
 
-/** A launch's recorded -Xmx selection; older records can omit its source. */
 type RecordedJvmMaxHeap = {
   readonly value: string;
   readonly source?: GhidraConfiguredMaxHeap["source"];
@@ -1354,10 +1313,6 @@ const recordedJvmMaxHeap = (
   };
 };
 
-/**
- * States the heap a timed-out launch used without claiming it caused the
- * timeout: free host memory alone does not show whether the heap was enough.
- */
 const startupHeapGuidance = (
   heap: RecordedJvmMaxHeap | undefined,
   continuing: boolean,
@@ -1418,7 +1373,6 @@ export const ghidraStartupTimeoutGuidance = (
   };
 };
 
-/** A provider already observed as running can be restarted by reopening. */
 const exitedProviderMessage = (
   operation: AnalysisOperation,
   failure: GhidraSessionError,

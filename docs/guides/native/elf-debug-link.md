@@ -74,14 +74,26 @@ mismatch, is `matches`. If neither check can run, the status is
 those sections are present, and the legacy compressed `.zdebug_info` name
 also counts, so the result shows what the file would add.
 
+If `debuglink.reason` is `debuglink_empty_name`, check `debuglink.crc32_hex`.
+An empty name makes `debuglink.status` report `malformed`, but the section
+can still supply a CRC32. With no image build-id, `lookup_paths` can be
+empty even when an explicit `--candidate-path` yields
+`verification.status: "matches"`. Check `verification.crc32.status` for
+`match` or `mismatch`. If the image supplies neither a CRC32 nor a build-id,
+the candidate's observed CRC32 alone leaves the result at `cannot_verify`.
+
 The candidate is streamed in bounded chunks, so its size is not limited by
 `max_file_bytes`. A candidate within `max_file_bytes` is also decoded for its
 sections and GNU build-id. A larger candidate is still checked by CRC32 and
 SHA-256 over the whole file, but only its ELF header is decoded: its sections
 are `unknown` and the build-id check is `unavailable`. A candidate that is
-missing, unreadable, changed while it was read, or 4 GiB or larger returns
+missing, unreadable, or changed while it was read returns
 `cannot_verify` with reason `candidate_unreadable` and `candidate: null`; the
-image linkage is still reported. A candidate is decoded with the same
+image linkage is still reported. A candidate larger than `max_candidate_bytes`
+(CLI `--max-candidate-bytes`, default 4 GiB minus 1 byte, up to
+`Number.MAX_SAFE_INTEGER`) fails with a `resource_constraint` refusal carrying
+`details.limit` while retaining the decoded image linkage in
+`partial_observation`. A candidate is decoded with the same
 `max_entries` and ELF decoding budgets as the image. When it exceeds one, the
 image linkage is still reported, the build-id check is `unavailable` with
 reason `candidate_build_id_unknown`, sections that were not decoded are
@@ -103,15 +115,23 @@ followed by raw build-id bytes.
 ## Limits and failures
 
 The image is limited to 64 MiB by default (512 MiB maximum). The same
-`max_file_bytes` bounds how much of a candidate is decoded, not how much is
-hashed. At most
+`max_file_bytes` bounds how much of a candidate is decoded, while
+`max_candidate_bytes` (default 4 GiB minus 1 byte, up to
+`Number.MAX_SAFE_INTEGER`; requires `candidate_path`) bounds how many candidate
+bytes are streamed and hashed. At most
 128 note entries are examined by default while reading build-ids (256 maximum),
 which admits distribution glibc builds and their SystemTap probe notes. The scan
 checks the framing of each entry and decodes GNU build-id payloads. A debuglink
 or debugaltlink name longer than 4096 bytes is not copied. A build-id longer
 than 256 bytes is not copied. Malformed image ELF headers and exhausted image
-note budgets fail without partial success. Whole-file gzip, xz, and zstd
-containers are not ELF images and fail as invalid input.
+note budgets fail without partial success.
+
+If the entire image is compressed with gzip, xz, or zstd,
+`inspect-elf-debug-link --json` returns `unsupported_target` with
+`details.failure_kind` set to `unrecognized` and `details.format` set to
+`elf`. Decompress the image into a separate file and pass that file as
+`path`. An xz payload inside an ELF `.gnu_debugdata` section needs no
+such preparation for the section and magic checks described above.
 
 This workflow does not execute the image, search for debug files, or use the
 network. It does not decode the `.gnu_debugdata` xz payload.

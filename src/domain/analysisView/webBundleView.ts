@@ -9,7 +9,7 @@ import {
   type WebBundleAnalysis,
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
-import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import { selectByteBoundedViewRowsWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -112,17 +112,8 @@ export const webBundleViewItemsSchema = z.union([
 
 const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
 
-/**
- * Call sites each source unknown repeats on every summary and page. The
- * shared fields are copied into every view before the page budget applies,
- * so per-call detail stays a small prefix; the parent keeps every call site.
- */
 const VIEW_CALL_SITES = 20;
 
-/**
- * A web bundle's unknowns as views repeat them: per-call detail is a prefix,
- * with the count of call sites only the parent Evidence lists.
- */
 export const webBundleViewSourceUnknownsSchema = z.array(
   webBundleAnalysisSchema.shape.unknowns.element.extend({
     call_sites_omitted: z.int().min(1).exactOptional(),
@@ -139,7 +130,6 @@ const viewSourceUnknowns = (
     return { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
   });
 
-/** Historical projection of completed analyze_web_bundle Evidence. */
 export const projectWebBundleView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -253,7 +243,7 @@ export const projectWebBundleView = (
       coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    const selectedRows = selectByteBoundedViewRows(
+    const selectedRows = selectByteBoundedViewRowsWithSingleRowFallback(
       indices?.size === 0 || filters.some((filter) => filter?.size === 0)
         ? []
         : rows,
@@ -274,12 +264,11 @@ export const projectWebBundleView = (
         facet: view.collection,
       },
     );
-    if (!selectedRows.ok) return tooLarge(view.collection);
 
     return ok(
       byteBoundedItemsPage(baseEnvelope, {
-        ...selectedRows.value,
-        rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
+        ...selectedRows,
+        rows: webBundleViewItemsSchema.parse(selectedRows.rows),
       }),
     );
   };

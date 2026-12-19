@@ -29,8 +29,13 @@ authority are validated independently before selection and connection.
   rows, 200 buttons and three libraries, the complete result was 4.6 MB, mostly
   6,423 DOM nodes and 10,614 accessibility nodes; the summary was 12.5 KB.
   Page `dom` (`node_names`), `accessibility` (`roles`), `console` (`types`),
-  `network` (`methods`), `scripts` or `resources` with
+  `network` (`methods`), `scripts`, `resources`, `frames` or `workers` with
   `inspect_analysis_view` view `{"kind":"web-page","collection":...}`.
+  The `scripts` rows contain metadata and omit source text. When
+  `source.included` is true, pass the row's `script_key` with
+  `kind: "web-page"` and `collection: "script-source"` on the same capture.
+  Read `items[0].text` and continue at `coverage.next_offset` until it is
+  `null`. Source offsets and limits count UTF-16 code units.
   To compare a summarized capture, pass
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
@@ -44,7 +49,7 @@ authority are validated independently before selection and connection.
 - `observe_web_session` / `rea observe-web-session` arms an observation window of the requested duration for an external user action and records ordered reload, SPA navigation, redirect, failure, lifecycle, and target-termination metadata.
 - `discover_webmcp_tools` / `rea discover-webmcp-tools` uses the experimental CDP WebMCP domain to return observed in-scope registrations and their complete observed `input_schema` declaration and canonical `input_schema_sha256` digest inline. Declarations are untrusted JSON data, including declared types, required fields, enums, examples and reference URLs. REA does not resolve schema references. An omitted optional `inputSchema` is a valid parameterless registration, represented by null schema and digest. Registrations with the same name and URL in distinct observed frames retain separate identities. `tool_key` includes the observed frame ID; it is not a stable identity across navigation or browser sessions. Same-frame registration updates replace that owner only, and removal leaves other owners intact. Declared `readOnly`, `untrustedContent`, `consequential`, and `autosubmit` annotation hints are reported per registration: `true`/`false` are declared values, `null` means the declaration did not provide the hint in that capture, and a missing `consequential` key means the observed annotation was invalid, so the hint was not recorded. Consult discovery completeness and exclusions to distinguish these cases. Malformed annotation values or registration stacks retain the registration with incomplete coverage and an `invalid_protocol_value` exclusion. Other malformed protocol payloads can fail discovery explicitly. REA never exposes `WebMCP.invokeTool`.
 
-- `compare_web_captures` / `rea compare-web-captures` compares passive captures or exact-step-aligned browser scenarios. Scenario results commit reproducible literal normalization and expose alignment failures plus artifact-level action, screenshot, DOM, accessibility, URL, history, storage, and event differences. Missing or truncated evidence is never treated as equivalence.
+- `compare_web_captures` / `rea compare-web-captures` compares passive captures or exact-step-aligned browser scenarios. Scenario results commit reproducible literal normalization and expose alignment failures plus artifact-level action, screenshot, DOM, accessibility, URL, history, storage, and event differences. Missing or truncated evidence is never treated as equivalence. A passive-capture dimension that changed under incomplete coverage keeps a non-null `reason`, and its `total_changes` is a lower bound rather than an exact total.
 
 For a compact route query, select `detail: "summary"` and a
 `view: {kind: "javascript-routes", collection: "routes", limit: 20}`. The
@@ -130,15 +135,55 @@ prevent equality, and two incomplete owner inventories cannot prove tool
 correspondence merely from their different retained registrations.
 
 - `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
-- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services.
+- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
 - The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
-- By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
+- For MCP tools that accept `detail`, omitting it can return a retained summary with `delivery` metadata when the complete Evidence exceeds the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). Request `detail: "complete"` for inline Evidence with its ID. Selected summary views return a projection and retain the complete parent Evidence. Export session Evidence with `export_evidence_bundle`.
 
 Target discovery returns the complete eligible target array in one result.
-Browser pages must have a supported HTTP(S) URL, match any requested exact-origin
-filter, and have a validated CDP transport. Otherwise allowed pages without a
-validated transport are excluded and reported in the result limitations.
+Browser pages must have a supported HTTP(S) URL that matches any requested
+exact-origin filter, or a `file:` URL that names a path in `allowed_file_paths`
+(see [Local file pages](#local-file-pages)), and a validated CDP transport.
+Otherwise allowed pages without a validated transport are excluded and reported
+in the result limitations.
+
+## Changed regions
+
+A `different` screenshot comparison includes `changed_regions`. The image is
+split into square cells of `region_cell_pixels` (default 16). Cells holding a
+changed pixel that touch, including diagonally, form one region. Each region
+reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
+`height`, from the top left) and its `changed_pixels`. Glyphs of one changed
+line of text usually form one region; smaller cells split nearby changes
+apart, larger cells join them.
+
+Regions are sorted by box area, largest first. `total` counts all detected
+regions, including those returned in `items`. Only `omitted` counts the
+regions left out by `max_regions` (default 32). For example, with three
+regions and `max_regions: 1`, the result reports `total: 3`, `omitted: 2`
+and the largest region in `items`. Raise `max_regions` (CLI `--max-regions`)
+to see more regions without changing how pixels are grouped.
+
+`include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
+same size with changed pixels in red and unchanged pixels as light grey from
+the later frame's luminance. Reconstruction verification replays the metrics
+and regions but not the diff image bytes, which can differ between zlib
+versions.
+
+```json
+{
+  "status": "different",
+  "changed_pixels": 15,
+  "changed_regions": {
+    "cell_pixels": 16,
+    "total": 1,
+    "omitted": 0,
+    "items": [
+      { "x": 20, "y": 10, "width": 5, "height": 3, "changed_pixels": 15 }
+    ]
+  }
+}
+```
 
 ## Screenshot comparison memory budget
 
@@ -203,18 +248,59 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
+When both images have the same size, the estimate also reserves 25 bytes per
+grid cell, including traversal buffers, and 256 bytes per allowed output
+region (`max_regions`). Requesting a diff image adds eight times its raw RGB
+scanline bytes plus 65,536 bytes for rows, encoding copies, base64 text and
+scratch space.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
 estimate; the budget does not promise a bound on total process memory.
+
+## Local file pages
+
+`list_browser_targets` and `capture_web_screenshot` exclude `file:` pages
+(`excluded.unsupported_url`) unless the caller names each file in
+`allowed_file_paths` (`--allowed-file-paths`). A path must be absolute and
+normalized, and it matches a page only when the page URL names that exact file;
+the URL's query and fragment do not matter, and a URL with a host, such as
+`file://server/share/page.html`, never matches. Allowed file pages report the
+origin `file://`. HTTP(S) pages keep their own `allowed_origins` scope beside
+them.
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html --json
+rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
+  --allowed-file-paths /Users/me/site/index.html --json
+```
+
+A capture of a file page records `document_file` with the path, SHA-256 and
+size of the companion file in REA's local filesystem, read after the capture.
+The browser may use a different filesystem, even through a loopback CDP
+endpoint. This digest does not prove which bytes the browser loaded.
+A change to the file between page load and hashing is not detected. A file REA cannot read, or a path that is
+not a regular file such as a named pipe, leaves the digest `null` with a
+limitation; REA does not wait on a pipe. A file that grows, shrinks or is
+replaced while it is hashed also leaves the digest `null`. If closing the file
+fails after hashing, the digest is kept, a limitation says so, and the browser
+provider closes the file again when it shuts down. Cancelling while the file is hashed
+returns the cancellation with the finished screenshot as its
+`partial_observation`. Navigating to a file that was not allowed during
+capture is refused like leaving the origin scope. Other browser operations
+still exclude `file:` pages.
 
 Electron `file://` pages use a separate provider and target boundary; see [electron-observation.md](../javascript/electron-observation.md).
 
@@ -304,10 +390,14 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, `inspect_electron_page`, and
+  `capture_browser_scenario` connect mode accept a browser socket.
+- Website runtime attribution, Electron tools, and scenario connect mode open
+  their own browser sockets for each call and close them when the call ends, so
+  Chrome may ask you to approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on

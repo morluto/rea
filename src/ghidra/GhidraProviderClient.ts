@@ -1,6 +1,7 @@
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
+  type GhidraMainEntryHint,
   type GhidraProjection,
 } from "./GhidraSessionErrorProjection.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
@@ -22,6 +23,8 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
 } from "../domain/analysisResourceLimits.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -43,6 +46,7 @@ import {
   ghidraSeedLimitations,
 } from "./GhidraAnalysisSeeds.js";
 import {
+  ghidraEffectiveImportLanguage,
   ghidraPinnedLanguage,
   ghidraProfileDisabledAnalyzers,
   ghidraProfileLanguageOverride,
@@ -64,6 +68,7 @@ import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
+  ghidraMipsGnuFloatLimitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
   ghidraMipsElfImageBaseCommitment,
@@ -118,7 +123,13 @@ import {
   ghidraRiscvLoadPreparationLimitations,
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
-import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
+import {
+  GHIDRA_XTENSA_CALL0_PROTOTYPE,
+  ghidraXtensaCall0Failure,
+  ghidraXtensaCall0Limitations,
+  ghidraXtensaExistingProjectLimitations,
+  isGhidraXtensaCall0Target,
+} from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -150,8 +161,15 @@ import {
   isGhidraMainSelector,
 } from "./GhidraMachoEntryHint.js";
 import {
+  machoEncryptionUnknownLimitation,
+  machoProgramKeepsDeclaredAddresses,
+  machoTargetEncryptionLimitations,
+  machoTargetSliceOffset,
+  type MachoProgramInput,
+} from "../domain/apple/machoEncryptionLimitations.js";
+import {
+  GhidraSessionError,
   isGhidraInputFailureCode,
-  type GhidraSessionError,
 } from "./GhidraSessionError.js";
 import {
   ghidraFileOffsetOutcome,
@@ -174,7 +192,6 @@ import {
 import { ghidraDolLanguage, ghidraDolSectionFile } from "./GhidraDolProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Production seam for exercising provider projection without a real process. */
 export type GhidraProviderClientFactory = (
   options: GhidraClientOptions,
 ) => Pick<GhidraClient, "start" | "callTool" | "close"> &
@@ -203,7 +220,6 @@ interface GhidraExecutionMetadata {
   readonly relationshipCoverage?: RelationshipCoverage;
 }
 
-/** The ReferenceManager observation record of one function-reference result. */
 const referenceObservationRecord = (
   normalized: JsonValue,
 ): Readonly<Record<string, JsonValue>> | undefined =>
@@ -214,13 +230,6 @@ const referenceObservationRecord = (
 const isEmptyArray = (value: JsonValue | undefined | null): boolean =>
   Array.isArray(value) && value.length === 0;
 
-/**
- * Caveats for the empty reference directions observed in one record: each
- * empty facet is qualified independently, because the provider's empty answer
- * is unresolved, not proof of absence for that direction. External functions
- * (no local body) and the in-body-filtered dossier incoming list get wording
- * that matches what was actually observed.
- */
 const isExternalProcedureRecord = (
   record: Readonly<Record<string, JsonValue>>,
 ): boolean => {
@@ -256,7 +265,6 @@ const emptyReferenceDirectionCaveats = (
   ];
 };
 
-/** Caveat for a procedure_references result that resolved no references. */
 const emptyProcedureReferencesCaveat = (
   record: Readonly<Record<string, JsonValue>>,
 ): string | undefined => {
@@ -266,11 +274,6 @@ const emptyProcedureReferencesCaveat = (
     : ghidraEmptyIncomingReferencesLimitation;
 };
 
-/**
- * Caveats for an empty ReferenceManager observation, in limitation order:
- * the provider's empty answer is unresolved, not proof of absence. xrefs
- * reports per address; the function-reference facets per empty direction.
- */
 const emptyReferenceCaveat = (
   operation: GhidraFunctionOperation,
   normalized: JsonValue,
@@ -290,10 +293,6 @@ const emptyReferenceCaveat = (
     return dossier === undefined ? [] : emptyReferenceDirectionCaveats(dossier);
   }
   if (operation === "inspect_native_instruction") {
-    // The incoming list and the outgoing references are independent
-    // ReferenceManager facets; each empty facet is qualified on its own.
-    // The outgoing list is only collected for a decoded instruction — other
-    // statuses return before the ReferenceManager is queried at all.
     return [
       ...(isEmptyArray(record.incoming_references)
         ? [ghidraEmptyXrefsLimitation]
@@ -309,11 +308,6 @@ const emptyReferenceCaveat = (
 const GHIDRA_PROFILE_CONFLICT_REMEDIATION =
   "Reopen the target with open_binary after calling close_binary and resolving any cleanup failure, or rerun the CLI command, so REA resolves a fresh Ghidra analysis profile from the current configuration and target. Repeating the request against the committed profile is not expected to succeed.";
 
-/**
- * The committed analysis profile no longer matches the configuration,
- * installation or target this session would open; only a fresh profile
- * resolution can reconcile them.
- */
 const ghidraProfileConflict = (
   operation: string,
   reason: string,
@@ -324,11 +318,6 @@ const ghidraProfileConflict = (
     remediationAction: GHIDRA_PROFILE_CONFLICT_REMEDIATION,
     diagnostics: { reason, ...diagnostics },
   });
-/**
- * Caveat for a containing-procedure lookup in mapped memory that found no
- * function: the function inventory lacks the address, which does not establish
- * that its bytes are not code. An outside-segments answer has no such recovery.
- */
 const containingProcedureAbsenceCaveat = (
   operation: AnalysisOperation,
   normalized: JsonValue,
@@ -343,10 +332,6 @@ const containingProcedureAbsenceCaveat = (
     : [];
 };
 
-/**
- * Caveat for an instruction query in mapped memory that Ghidra's listing does
- * not cover: no decode was attempted, so code there remains possible.
- */
 const instructionListingAbsenceCaveat = (
   operation: GhidraFunctionOperation,
   normalized: JsonValue,
@@ -359,7 +344,6 @@ const instructionListingAbsenceCaveat = (
     : [];
 };
 
-/** Build one AnalysisClient for an admitted Ghidra target and profile. */
 export const createGhidraProviderClient = (input: {
   readonly config: AppConfig;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
@@ -382,6 +366,18 @@ export const createGhidraProviderClient = (input: {
   if (comImport?.ok === false)
     return err(ghidraProfileConflict("open_binary", comImport.error));
   const comSelection = comImport?.value;
+  const companionDsymSha256 = committedProfile.parameters.companion_dsym_sha256;
+  if (
+    companionDsymSha256 !== undefined &&
+    (typeof companionDsymSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(companionDsymSha256))
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the sibling dSYM digest into the analysis profile before opening the session.",
+      ),
+    );
   const checkpoint = ghidraCheckpointSelectionSchema
     .optional()
     .safeParse(committedProfile.parameters.owned_checkpoint);
@@ -505,6 +501,20 @@ export const createGhidraProviderClient = (input: {
       ),
     );
   const project = projectProfile.data;
+  const call0 = project === undefined && isGhidraXtensaCall0Target(target);
+  if (
+    call0 !==
+    (committedProfile.parameters.xtensa_calling_convention ===
+      GHIDRA_XTENSA_CALL0_PROTOTYPE)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the Xtensa call0 prototype policy into the analysis profile before opening the session.",
+        },
+      }),
+    );
   const projection: GhidraProjection = {
     limits: config,
     programName: project?.program_name,
@@ -543,9 +553,6 @@ export const createGhidraProviderClient = (input: {
         `The committed profile pins the ${pinnedLanguage.languageId} language, which the current target does not establish; reopen an admitted target to resolve a new profile.`,
       ),
     );
-  // Provider-pinned profiles declare their language through the same
-  // parameter slot caller-configured profiles use, so only an environment
-  // override conflicts with the pin; the slot itself carries it.
   if (
     pinnedLanguage !== undefined &&
     config.ghidraLanguageOverride !== undefined
@@ -559,7 +566,11 @@ export const createGhidraProviderClient = (input: {
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,
-      config.ghidraLanguageOverride ?? targetLanguage,
+      ghidraEffectiveImportLanguage(
+        target,
+        config.ghidraLanguageOverride,
+        targetLanguage,
+      ),
     )
   )
     return err(
@@ -568,8 +579,6 @@ export const createGhidraProviderClient = (input: {
         "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
       ),
     );
-  // Both caller-selected and provider-pinned languages use the validated
-  // committed slot; the profile cannot supply its own applicability proof.
   const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
     target,
     committedProfile.parameters,
@@ -615,20 +624,16 @@ export const createGhidraProviderClient = (input: {
   if (invalidProfile !== null)
     return err(ghidraProfileConflict("open_binary", invalidProfile));
   let extensionFailure: AnalysisError | undefined;
-  // Replaced by the reported outcome once the session handshake is checked.
   const seedLimitations: string[] = [...ghidraSeedLimitations(seeds)];
   const pdbLimitations: string[] = [];
-  // Replaced by the reported storage outcome once the handshake is checked.
   const softFloatLimitations: string[] = [
     ...ghidraMipsSoftFloatLimitations(softFloat),
   ];
-  // Replaced by the reported preparation and prototype outcomes once the
-  // handshake is checked.
+  const call0Limitations: string[] = [...ghidraXtensaCall0Limitations(call0)];
   const riscvPolicyLimitations: string[] = [
     ...ghidraRiscvLoadPreparationLimitations(riscvLoadPreparation),
     ...ghidraRiscvCallingConventionLimitations(riscvCallingConvention),
   ];
-  // Replaced by the reported per-program outcome once the handshake is checked.
   const disabledAnalyzerLimitations: string[] = [];
   const rawLanguage =
     target.format === "raw-binary"
@@ -637,7 +642,22 @@ export const createGhidraProviderClient = (input: {
           target.rawLoad.architectureVariant,
         )
       : undefined;
+  const universalContainerImport =
+    target.format === "mach-o-universal" &&
+    (project !== undefined || target.universalSlices?.length === 1);
+  const universalSlice =
+    target.format === "mach-o-universal" &&
+    (universalContainerImport ||
+      (target.universalSlices?.length ?? target.availableArchitectures.length) >
+        1)
+      ? target.universalSlice
+      : undefined;
   const targetLimitations = [
+    ...(universalSlice === undefined
+      ? []
+      : [
+          `Ghidra imported only the ${target.architecture} slice of this universal Mach-O, ${universalContainerImport ? "selected by its loader at" : "copied from"} container offset ${universalSlice.offset} (${universalSlice.size} bytes). File offsets in results and file-offset selectors are universal-file offsets; native load-image mappings stay relative to the imported slice source file.`,
+        ]),
     ...(target.format === "dos-mz"
       ? [
           "DOS MZ uses 16-bit x86 real mode with the Ghidra load segment 0x1000. Returned addresses are linear byte coordinates; they do not identify a unique segment:offset alias.",
@@ -668,7 +688,9 @@ export const createGhidraProviderClient = (input: {
     target.architecture === "arm" &&
     target.format === "elf"
       ? [
-          "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+          pinnedLanguage === undefined
+            ? "The ELF float ABI declaration does not verify Ghidra's modeled calling convention."
+            : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
         ]
       : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
@@ -677,9 +699,9 @@ export const createGhidraProviderClient = (input: {
           "Floating-point ABI semantics are unverified for this recordless legacy admission.",
         ]
       : []),
-    // Admission to this basis already required an inspected absence of the
-    // ABI flags record, so the profile basis alone decides the limitation.
-    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header"
+    ...ghidraMipsGnuFloatLimitations(target),
+    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header" &&
+    committedProfile.parameters.mips_fp_abi_basis === undefined
       ? [
           "The ELF header declares o32. No ABI flags record was found; the default compiler specification does not verify floating-point argument or return storage.",
         ]
@@ -692,7 +714,9 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
-    ...ghidraXtensaLimitations(target),
+    ...(project === undefined
+      ? []
+      : ghidraXtensaExistingProjectLimitations(target)),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -708,7 +732,6 @@ export const createGhidraProviderClient = (input: {
         diagnostics: ghidraInstallationDiagnostics(installation),
       }),
     );
-  // An invalid decompile seed is refused only by operations that use it.
   const decompileTimeout = readRuntimeSetting(
     () => config.ghidraDecompileTimeoutSeconds,
   );
@@ -719,14 +742,10 @@ export const createGhidraProviderClient = (input: {
     () => config.ghidraStartupTimeoutMs,
   );
   if (!startupTimeout.ok) return startupTimeout;
-  // Every session applies the cancel grace, so an invalid launch value
-  // refuses the session instead of running on the default.
   const cancelGraceSetting = config.ghidraCancelGrace;
   if (cancelGraceSetting !== undefined && !cancelGraceSetting.ok)
     return cancelGraceSetting;
   const cancelGrace = cancelGraceSetting?.value ?? DEFAULT_GHIDRA_CANCEL_GRACE;
-  // Only a checkpointed session applies the save wait, so only it refuses an
-  // invalid launch value.
   const checkpointSaveWait = config.ghidraCheckpointSaveWait;
   if (
     checkpoint.data !== undefined &&
@@ -779,6 +798,7 @@ export const createGhidraProviderClient = (input: {
         ? { pspExtension: pspExtension.data }
         : {}),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
+      ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
       ...(riscvCallingConvention === undefined
         ? {}
@@ -802,7 +822,6 @@ export const createGhidraProviderClient = (input: {
                     entryContext:
                       GHIDRA_RAW_ENTRY_CONTEXT[target.rawLoad.entryIsaMode],
                   }),
-              // The committed profile owns the label policy.
               ...(committedProfile.parameters.processor_labels ===
               GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
                 ? { applyProcessorLabels: false as const }
@@ -835,6 +854,11 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
+    ...(universalSlice === undefined
+      ? {}
+      : { universalSlice, universalContainerImport }),
+    companionDsymSha256:
+      typeof companionDsymSha256 === "string" ? companionDsymSha256 : null,
     transport: defaultGhidraTransport(installation.platform),
     providerVersion: prerequisites.value.providerVersion,
     profileDigest: committedProfile.digest,
@@ -868,12 +892,7 @@ export const createGhidraProviderClient = (input: {
     ...(context === undefined ? {} : { runId: context.runId }),
     logger: logger.child({ layer: "ghidra-bridge" }),
   });
-  // Startup failures retain installation guidance; only a previously running
-  // provider can be described as lost and reopened.
   let providerStarted = false;
-  // Selects recovery guidance only; every session checks its handshake before
-  // its first query. A provider lost during the first query of any other
-  // session keeps installation guidance until it has answered a request.
   const handshakeEstablishesProvider =
     project !== undefined ||
     target.format === "pe" ||
@@ -886,19 +905,30 @@ export const createGhidraProviderClient = (input: {
     riscvLoadPreparation !== undefined;
   const lostProviderHealth = (): ProviderOperationHealth | undefined =>
     providerStarted ? client.operationHealthSnapshot?.() : undefined;
-  // Only a thin image REA imported itself has Ghidra's import at the declared
-  // vmaddrs; universal slices and caller projects are not established here.
+  const machoProgram: MachoProgramInput =
+    projection.source === "existing-project"
+      ? {
+          kind: "other-program",
+          reason:
+            "The selected Ghidra project may rebase, patch or decrypt this image",
+        }
+      : target.format === "mach-o"
+        ? { kind: "rea-thin-image" }
+        : { kind: "rea-universal-container", engine: "Ghidra" };
+  const keepsDeclaredAddresses = machoProgramKeepsDeclaredAddresses(
+    target,
+    machoProgram,
+  );
   const machoMainEntryHint = async (
     failure: GhidraSessionError,
     request: Readonly<Record<string, JsonValue>>,
     signal: AbortSignal | undefined,
   ): Promise<{
-    readonly hint?: string;
+    readonly hint?: GhidraMainEntryHint;
     readonly cleanupFailure?: AnalysisError;
   }> => {
     if (
-      target.format !== "mach-o" ||
-      projection.source === "existing-project" ||
+      !keepsDeclaredAddresses ||
       failure.kind !== "remote" ||
       failure.remoteCode !== "procedure_not_found" ||
       !isGhidraMainSelector(request.procedure) ||
@@ -933,11 +963,58 @@ export const createGhidraProviderClient = (input: {
     // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};
     return {
-      hint: `Retry the same operation at Ghidra procedure address ${address} (Mach-O LC_MAIN file offset ${fileOffset}) by setting procedure to "${address}".`,
+      hint: { address, fileOffset },
     };
   };
   let projectHistory: Evidence | undefined;
-  // A rejected handshake owns one close; waiters on that startup share it.
+  const sliceOffset = machoTargetSliceOffset(target);
+  const readTargetRanges = client.readTargetSnapshotRanges?.bind(client);
+  const encryption =
+    sliceOffset === undefined || readTargetRanges === undefined
+      ? undefined
+      : new MachoEncryptionObservation(async (signal) => {
+          const read = await readTargetRanges(
+            (range, size) =>
+              machoTargetEncryptionLimitations(
+                range,
+                size,
+                sliceOffset,
+                machoProgram,
+              ),
+            signal,
+          );
+          if (read.ok) return read.value;
+          if (
+            read.error.kind === "cancelled" ||
+            read.error.cleanupFailure !== undefined
+          )
+            throw read.error;
+          return [
+            machoEncryptionUnknownLimitation(
+              `its bytes could not be read (${read.error.message})`,
+            ),
+          ];
+        });
+  const readEncryptionLimitations = async (
+    operation: AnalysisOperation,
+    signal: AbortSignal | undefined,
+  ): Promise<AnalysisError | undefined> => {
+    if (encryption === undefined) return undefined;
+    try {
+      const observed = await encryption.observe(signal);
+      return observed instanceof AbortedWait
+        ? cancelledBy(operation, observed)
+        : undefined;
+    } catch (cause: unknown) {
+      if (!(cause instanceof GhidraSessionError)) throw cause;
+      return projectSessionError(
+        operation,
+        cause,
+        projection,
+        lostProviderHealth(),
+      );
+    }
+  };
   let rejectedStartupClose:
     | {
         readonly info: GhidraSessionInfo;
@@ -947,6 +1024,7 @@ export const createGhidraProviderClient = (input: {
   const checkSessionObservations = async (
     operation: AnalysisOperation,
     info: GhidraSessionInfo,
+    signal: AbortSignal | undefined,
   ): Promise<AnalysisError | undefined> => {
     if (target.format === "pe") {
       pdbLimitations.splice(
@@ -978,7 +1056,8 @@ export const createGhidraProviderClient = (input: {
         ghidraRiscvCallingConventionFailure(
           riscvCallingConvention,
           info.riscv_calling_convention,
-        );
+        ) ??
+        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention);
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -1018,6 +1097,15 @@ export const createGhidraProviderClient = (input: {
           ),
         );
       if (extensionFailure === undefined)
+        call0Limitations.splice(
+          0,
+          call0Limitations.length,
+          ...ghidraXtensaCall0Limitations(
+            call0,
+            info.xtensa_calling_convention,
+          ),
+        );
+      if (extensionFailure === undefined)
         riscvPolicyLimitations.splice(
           0,
           riscvPolicyLimitations.length,
@@ -1038,7 +1126,8 @@ export const createGhidraProviderClient = (input: {
           ...ghidraAnalyzerOptionLimitations(info.analyzer_options),
         );
     }
-    if (extensionFailure === undefined) return undefined;
+    if (extensionFailure === undefined)
+      return await readEncryptionLimitations(operation, signal);
     const failure = extensionFailure;
     const rejectionClose =
       rejectedStartupClose?.info === info
@@ -1065,14 +1154,16 @@ export const createGhidraProviderClient = (input: {
       );
     if (operation === "health" || handshakeEstablishesProvider)
       providerStarted = true;
-    const failed = await checkSessionObservations(operation, started.value);
+    const failed = await checkSessionObservations(
+      operation,
+      started.value,
+      options?.signal,
+    );
     return failed === undefined ? started : err(failed);
   };
   const releaseLimitation = unverifiedGhidraBuildLimitation(
     prerequisites.value.providerVersion,
   );
-  // Defect records apply only where their declared scope can match the
-  // target's architecture and the operation's dependence on flow recovery.
   const knownDefectLimitations = (operation: string) =>
     ghidraKnownProviderDefectLimitations(prerequisites.value.providerVersion, {
       architecture: target.architecture,
@@ -1092,9 +1183,11 @@ export const createGhidraProviderClient = (input: {
             ]),
       ...providerLimitations,
       ...targetLimitations,
+      ...(encryption?.limitations ?? []),
       ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
       ...softFloatLimitations,
       ...riscvPolicyLimitations,
+      ...call0Limitations,
       ...ghidraExtensionLimitations(extensions),
       ...seedLimitations,
       ...disabledAnalyzerLimitations,
@@ -1124,6 +1217,9 @@ export const createGhidraProviderClient = (input: {
   ) => {
     return createAnalysisExecution(normalized, committedProfile.provider, {
       ...observation,
+      ...(keepsDeclaredAddresses
+        ? { imageDeclaredAddresses: true as const }
+        : {}),
       ...(operation === "analyze_function"
         ? {
             requiresSourceEvidence: true as const,
@@ -1329,12 +1425,8 @@ export const createGhidraProviderClient = (input: {
       if (!admittedLimits.ok) return admittedLimits;
       const { instructionSearchMaxInstructions, ...operationLimits } =
         admittedLimits.value;
-      // A report binds before any query runs. The client shares one startup
-      // attempt, so `callTool` reuses this launch; a restart is checked again.
       const started = await startSession(operation, options);
       if (!started.ok) return started;
-      // The effective budget travels with the request it bounds; the bridge
-      // reports it with the page so truncation names the value applied.
       const wireInput =
         operation === "list_procedures" && options?.includeExportBodyMetadata
           ? { ...input.value, export_body_metadata: true }
@@ -1413,8 +1505,6 @@ export const createGhidraProviderClient = (input: {
             projection.source,
           );
       if (absenceCaveats.length > 0) {
-        // An absent answer is the provider's observation, not proof: distinguish
-        // "this analysis resolved none" from "there are none".
         executionMetadata = {
           ...executionMetadata,
           limitations: [
@@ -1433,8 +1523,6 @@ export const createGhidraProviderClient = (input: {
           normalized,
           input.value.pattern,
         );
-        // Retain the bridge reply only when it is a distinct representation:
-        // an unnarrowed candidate list would repeat the matches in full.
         if (filtered.narrowed) {
           normalized = filtered.value;
           executionMetadata = {
@@ -1454,8 +1542,6 @@ export const createGhidraProviderClient = (input: {
         !Array.isArray(normalized) &&
         normalized.metadata_recovery === undefined
       ) {
-        // The bridge owns address-space resolution. Enrich its parsed identity;
-        // request parameters retain the caller's spelling.
         const address = normalized.address;
         if (typeof address === "string") {
           if (target.format === "pe" && nativeAotOwner !== undefined) {
@@ -1469,7 +1555,6 @@ export const createGhidraProviderClient = (input: {
           }
           const metadata = nativeAotOwner?.readTypeDetail(address);
           if (metadata !== undefined) {
-            // Preserve the database reply independently of the derived overlay.
             executionMetadata = {
               ...executionMetadata,
               rawResult: called.value,
@@ -1488,6 +1573,8 @@ export const createGhidraProviderClient = (input: {
         return undefined;
       if (options?.includeExportBodyMetadata) return undefined;
       if (extensionFailure !== undefined) return err(extensionFailure);
+      if (encryption !== undefined && encryption.limitations === undefined)
+        return undefined;
       const input = parseGhidraInventoryInput(operation, parameters);
       if (!input.ok) return input;
       if (client.callToolIfReady === undefined) return undefined;
@@ -1537,7 +1624,6 @@ export interface GhidraClientAdmission {
   readonly profile: AnalysisProfileCommitment;
 }
 
-/** Admit caller inputs and native authority before Java work starts. */
 export const admitGhidraClient = (
   target: BinaryTarget,
   profile: AnalysisProfileCommitment | undefined,
@@ -1616,10 +1702,6 @@ const ghidraClientPrerequisites = (
   });
 };
 
-/**
- * Keep every limitation inline in source order and name the entries that
- * describe the session, not the call: the common base and the session facts.
- */
 const sessionScopedLimitations = (
   common: readonly string[],
   operation: readonly string[],
