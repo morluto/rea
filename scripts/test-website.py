@@ -2948,6 +2948,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<ul><li><em>One<li>Two</ul>")
 
+    def test_omitted_paragraphs_close_with_implicit_list_items(self):
+        source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")],
+            ["First paragraph", "Second paragraph"],
+        )
+        messages = {
+            ("page:guide", "First paragraph"): "Premier paragraphe",
+            ("page:guide", "Second paragraph"): "Deuxième paragraphe",
+        }
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<ul><li><p>Premier paragraphe<li><p>Deuxième paragraphe</ul>",
+        )
+
     def test_foreign_self_closing_tags_keep_their_own_scope(self):
         source = "<main><p>Hello</p><svg><path/><title/></svg></main>"
         self.assertEqual(
