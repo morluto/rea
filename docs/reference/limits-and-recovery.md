@@ -101,6 +101,18 @@ page runs a fresh discovery on that device.
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
+`inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
+`1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
+(default `32`, range `1..4096`, per slice in universal binaries), and
+`max_fuses` (default `65536`, range `1..262144`, decoded fuses across all
+slices). Exceeding any budget returns `details.limit`
+(`control_kind: "parameter"`, `applies_at: "next_call"`, `retryable: false`)
+instead of a `fixed_ceiling` refusal. File-size refusals include the observed
+file length as `required_value` when it is a safe integer;
+`max_sentinels_per_slice` and `max_fuses` stop at the first excess and omit
+`required_value`. See
+[Electron fuse state](../electron-fuses.md#unknown-and-multiple-sentinels).
+
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
 payload input, decoded output, native-section reads, and AMDGPU note/structure

@@ -21,6 +21,7 @@ import {
 } from "../domain/apple/machoContainer.js";
 import type { ReadAt } from "../domain/apple/machoLoadCommandReader.js";
 import {
+  ELECTRON_FUSE_BUDGETS,
   electronFuseName,
   electronFuseState,
   ELECTRON_FUSE_SENTINEL,
@@ -41,9 +42,11 @@ import {
 } from "../resources/index.js";
 
 export const ELECTRON_FUSE_LIMITS = {
-  maximumFileBytes: 1024 * 1024 * 1024,
+  maximumFileBytes: ELECTRON_FUSE_BUDGETS.max_file_bytes.default_value,
   chunkBytes: 256 * 1024,
-  maximumSentinelsPerSlice: 32,
+  maximumSentinelsPerSlice:
+    ELECTRON_FUSE_BUDGETS.max_sentinels_per_slice.default_value,
+  maximumFuses: ELECTRON_FUSE_BUDGETS.max_fuses.default_value,
   maximumPeHeaderOffset: 1024 * 1024,
 } as const;
 
@@ -69,7 +72,10 @@ interface SliceRange {
 export class ElectronFuseResourceFailure extends ParseFailureError<"limit"> {
   constructor(
     readonly limit: LimitRef & {
-      readonly name: "maximum_input_bytes" | "maximum_sentinels_per_slice";
+      readonly name:
+        | "maximum_input_bytes"
+        | "maximum_sentinels_per_slice"
+        | "maximum_fuses";
     },
     message: string,
   ) {
@@ -84,8 +90,17 @@ export const readElectronFuseImage = async (
     readonly signal?: AbortSignal;
     readonly selection?: ResolvedElectronFuseFile;
     readonly resources?: ArtifactResourceScope;
+    readonly maxFileBytes?: number;
+    readonly maxSentinelsPerSlice?: number;
+    readonly maxFuses?: number;
   },
 ): Promise<ElectronFuseImage> => {
+  const maxFileBytes =
+    options?.maxFileBytes ?? ELECTRON_FUSE_LIMITS.maximumFileBytes;
+  const maxSentinelsPerSlice =
+    options?.maxSentinelsPerSlice ??
+    ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice;
+  const maxFuses = options?.maxFuses ?? ELECTRON_FUSE_LIMITS.maximumFuses;
   const signal = options?.signal;
   assertArtifactReadActive(signal);
   const selection = options?.selection;
@@ -127,14 +142,14 @@ export const readElectronFuseImage = async (
       "native-binary",
       `Expected a regular file without a symlink: ${path}`,
     );
-  if (before.size > BigInt(ELECTRON_FUSE_LIMITS.maximumFileBytes))
+  if (before.size > BigInt(maxFileBytes))
     throw new ElectronFuseResourceFailure(
       {
         name: "maximum_input_bytes",
-        maximum: ELECTRON_FUSE_LIMITS.maximumFileBytes,
+        maximum: maxFileBytes,
         required: before.size,
       },
-      `Selected artifact exceeds ${ELECTRON_FUSE_LIMITS.maximumFileBytes} bytes: ${path}`,
+      `Selected artifact exceeds ${maxFileBytes} bytes: ${path}`,
     );
   const size = Number(before.size);
   return withArtifactRegularFile(
@@ -153,6 +168,8 @@ export const readElectronFuseImage = async (
         path,
         size,
         container.slices,
+        maxSentinelsPerSlice,
+        maxFuses,
         signal,
       );
       const current = await recheckPath(path);
@@ -169,8 +186,19 @@ export const readElectronFuseImage = async (
   );
 };
 
-export const electronFuseReadLimitation = (): string =>
-  `The selected file is admitted as one regular file of at most 1 GiB. Sentinel search uses ${ELECTRON_FUSE_LIMITS.chunkBytes}-byte windows, and each slice keeps at most ${ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice} sentinels.`;
+export const electronFuseReadLimitation = (limits?: {
+  readonly maxFileBytes?: number;
+  readonly maxSentinelsPerSlice?: number;
+  readonly maxFuses?: number;
+}): string => {
+  const maxFileBytes =
+    limits?.maxFileBytes ?? ELECTRON_FUSE_LIMITS.maximumFileBytes;
+  const maxSentinelsPerSlice =
+    limits?.maxSentinelsPerSlice ??
+    ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice;
+  const maxFuses = limits?.maxFuses ?? ELECTRON_FUSE_LIMITS.maximumFuses;
+  return `The selected file is admitted as one regular file of at most ${maxFileBytes} bytes. Sentinel search uses ${ELECTRON_FUSE_LIMITS.chunkBytes}-byte windows, each slice keeps at most ${maxSentinelsPerSlice} sentinels, and the report keeps at most ${maxFuses} decoded fuses.`;
+};
 
 const readerFor =
   (
@@ -270,6 +298,8 @@ const scanSlices = async (
   path: string,
   size: number,
   ranges: readonly SliceRange[],
+  maxSentinelsPerSlice: number,
+  maxFuses: number,
   signal: AbortSignal | undefined,
 ): Promise<{
   readonly sha256: string;
@@ -291,27 +321,32 @@ const scanSlices = async (
     assertArtifactReadActive(signal);
     const piece = chunk.subarray(0, read.bytesRead);
     hash.update(piece);
-    absorbChunk(states, piece, position);
+    absorbChunk(states, piece, position, maxSentinelsPerSlice);
     position += read.bytesRead;
   }
   if (position !== size) throw new RegularFileChangedError(path);
   for (const state of states) {
     const offset = trailingSentinelPrefix(state, size);
-    if (offset !== undefined) recordSentinelHit(state, offset);
+    if (offset !== undefined)
+      recordSentinelHit(state, offset, maxSentinelsPerSlice);
   }
   const slices: ElectronFuseSlice[] = [];
+  let totalFuses = 0;
   for (const state of states) {
     const sentinels: ElectronFuseSentinel[] = [];
-    for (const offset of state.hits)
-      sentinels.push(
-        await parseWire(
-          handle,
-          path,
-          offset,
-          state.slice.fileOffset + state.slice.size,
-          signal,
-        ),
+    for (const offset of state.hits) {
+      const sentinel = await parseWire(
+        handle,
+        path,
+        offset,
+        state.slice.fileOffset + state.slice.size,
+        maxFuses,
+        totalFuses,
+        signal,
       );
+      totalFuses += sentinel.fuses.length;
+      sentinels.push(sentinel);
+    }
     slices.push({
       index: state.slice.index,
       file_offset: state.slice.fileOffset,
@@ -366,15 +401,16 @@ const recordSentinelHit = (
     readonly hits: number[];
   },
   sentinelOffset: number,
+  maxSentinelsPerSlice: number,
 ): void => {
   if (state.hits.includes(sentinelOffset)) return;
-  if (state.hits.length >= ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice)
+  if (state.hits.length >= maxSentinelsPerSlice)
     throw new ElectronFuseResourceFailure(
       {
         name: "maximum_sentinels_per_slice",
-        maximum: ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice,
+        maximum: maxSentinelsPerSlice,
       },
-      `Slice ${state.slice.index} contains more than ${ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice} Electron fuse sentinels.`,
+      `Slice ${state.slice.index} contains more than ${maxSentinelsPerSlice} Electron fuse sentinels.`,
     );
   state.hits.push(sentinelOffset);
 };
@@ -387,6 +423,7 @@ const absorbChunk = (
   }[],
   chunk: Buffer,
   position: number,
+  maxSentinelsPerSlice: number,
 ): void => {
   const chunkEnd = position + chunk.length;
   const tail = SENTINEL.length - 1;
@@ -408,7 +445,11 @@ const absorbChunk = (
         while (from <= bridgeLength - SENTINEL.length) {
           const found = bridge.indexOf(SENTINEL, from);
           if (found < 0) break;
-          recordSentinelHit(state, bridgeFileStart + found);
+          recordSentinelHit(
+            state,
+            bridgeFileStart + found,
+            maxSentinelsPerSlice,
+          );
           from = found + 1;
         }
       }
@@ -417,7 +458,7 @@ const absorbChunk = (
     while (from <= piece.length - SENTINEL.length) {
       const found = piece.indexOf(SENTINEL, from);
       if (found < 0) break;
-      recordSentinelHit(state, start + found);
+      recordSentinelHit(state, start + found, maxSentinelsPerSlice);
       from = found + 1;
     }
     if (piece.length >= tail) {
@@ -438,6 +479,8 @@ const parseWire = async (
   path: string,
   sentinelOffset: number,
   sliceEnd: number,
+  maxFuses: number,
+  totalFuses: number,
   signal: AbortSignal | undefined,
 ): Promise<ElectronFuseSentinel> => {
   const wireStart = sentinelOffset + SENTINEL.length;
@@ -468,6 +511,14 @@ const parseWire = async (
     };
   const declared = header[1] ?? 0;
   const fuseLength = Math.min(declared, available - 2);
+  if (fuseLength > maxFuses - totalFuses)
+    throw new ElectronFuseResourceFailure(
+      {
+        name: "maximum_fuses",
+        maximum: maxFuses,
+      },
+      `Decoded Electron fuse count exceeds ${maxFuses} across slices.`,
+    );
   const fuseBytes =
     fuseLength === 0
       ? Buffer.alloc(0)

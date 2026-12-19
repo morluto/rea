@@ -5,8 +5,39 @@ import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
 } from "../localPath.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 export const ELECTRON_FUSE_SENTINEL = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
+
+export const ELECTRON_FUSE_BUDGETS = {
+  max_file_bytes: {
+    minimum: 1,
+    maximum: 4 * 1024 * 1024 * 1024,
+    default_value: 1024 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_sentinels_per_slice: {
+    minimum: 1,
+    maximum: 4096,
+    default_value: 32,
+    unit: "count",
+  },
+  max_fuses: {
+    minimum: 1,
+    maximum: 262_144,
+    default_value: 65_536,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+export type ElectronFuseBudget = keyof typeof ELECTRON_FUSE_BUDGETS;
+
+export const electronFuseBudgetLimit =
+  parameterBudgetLimitFor<ElectronFuseBudget>(ELECTRON_FUSE_BUDGETS);
 
 export const ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES = 4;
 
@@ -158,6 +189,19 @@ export const inspectElectronFusesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a macOS .app bundle, Electron Framework binary, Windows PE executable, or Linux ELF executable",
   ),
+  max_file_bytes: parameterBudgetSchema(
+    ELECTRON_FUSE_BUDGETS.max_file_bytes,
+  ).describe(
+    "Maximum regular-file bytes admitted for reading (default 1 GiB, up to 4 GiB).",
+  ),
+  max_sentinels_per_slice: parameterBudgetSchema(
+    ELECTRON_FUSE_BUDGETS.max_sentinels_per_slice,
+  ).describe(
+    "Maximum Electron fuse sentinels kept per slice (default 32, up to 4096).",
+  ),
+  max_fuses: parameterBudgetSchema(ELECTRON_FUSE_BUDGETS.max_fuses).describe(
+    "Maximum decoded fuse entries kept across all slices (default 65536, up to 262144).",
+  ),
 });
 
 export type ElectronFuseState = z.infer<typeof fuseStateSchema>;
@@ -167,7 +211,10 @@ export type ElectronFuseImplication = z.infer<
   typeof electronFuseImplicationSchema
 >;
 export type ElectronFuseReport = z.infer<typeof electronFuseReportSchema>;
-export type InspectElectronFusesInput = z.infer<
+export type InspectElectronFusesInput = z.output<
+  typeof inspectElectronFusesInputSchema
+>;
+export type InspectElectronFusesRequest = z.input<
   typeof inspectElectronFusesInputSchema
 >;
 
@@ -320,6 +367,10 @@ const validateReportBounds = (
         context,
       );
   }
+  const sentinelOffsets = report.slices.map(
+    (slice) =>
+      new Set(slice.sentinels.map((sentinel) => sentinel.sentinel_offset)),
+  );
   const expected = new Set(
     describeElectronFuseFindings(
       report.slices,
@@ -334,10 +385,9 @@ const validateReportBounds = (
         message:
           "Runtime implication is not supported by the reported fuse bytes and applicability.",
       });
-    const slice = report.slices[implication.slice_index];
     if (
-      slice?.sentinels.some(
-        (sentinel) => sentinel.sentinel_offset === implication.sentinel_offset,
+      sentinelOffsets[implication.slice_index]?.has(
+        implication.sentinel_offset,
       ) !== true
     )
       context.addIssue({
