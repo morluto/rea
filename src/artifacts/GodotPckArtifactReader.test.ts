@@ -635,18 +635,37 @@ describe("GodotPckArtifactReader", () => {
     },
   );
 
-  it("reports a format 4 pack cut before its directory as truncated", async () => {
+  it.each([3, 4] as const)(
+    "reports a format %i pack cut before its directory as truncated",
+    async (version) => {
+      const pack = buildGodotPck(version, [{ path: "a.gd", data: "x" }]);
+      const bytes = pack.subarray(0, 104);
+      await withReader(bytes, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format: "godot-pck",
+            offset: 0,
+            field: "directory",
+            extent: { availableBytes: 104, requiredBytes: 105 },
+          },
+        });
+      });
+    },
+  );
+
+  it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
-    const bytes = pack.subarray(0, 104);
-    await withReader(bytes, async (reader) => {
+    pack.writeBigUInt64LE((1n << 63n) + 1n, 32);
+    await withReader(pack, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({
-        reason: "truncated",
+        reason: "malformed",
         parseFailure: {
-          kind: "truncated",
+          kind: "malformed",
           format: "godot-pck",
-          offset: 0,
           field: "directory",
-          extent: { availableBytes: 104, requiredBytes: 105 },
+          detail: expect.stringContaining("9223372036854775809"),
         },
       });
     });

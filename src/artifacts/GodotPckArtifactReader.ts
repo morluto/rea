@@ -326,6 +326,12 @@ const readGodotPckHeader = async (
   const directoryOffset = version >= 3 ? fixedReader.word(32, 64) : undefined;
   if (directoryOffset !== undefined && directoryOffset > BigInt(end - start)) {
     const availableBytes = end - start;
+    const requiredBytes = Number(directoryOffset);
+    if (!Number.isSafeInteger(requiredBytes))
+      throw formatFailure(
+        `directory offset ${String(directoryOffset)} exceeds the supported byte range`,
+        { offset: start, field: "directory" },
+      );
     throw truncatedArtifact(
       "godot-pck",
       `Godot PCK is truncated: directory offset ${String(directoryOffset)} is past the ${String(availableBytes)}-byte pack`,
@@ -333,7 +339,7 @@ const readGodotPckHeader = async (
         offset: start,
         field: "directory",
         availableBytes,
-        requiredBytes: Number(directoryOffset),
+        requiredBytes,
       },
     );
   }
