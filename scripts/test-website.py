@@ -3502,6 +3502,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
+    def test_module_script_labels_follow_page_imports_and_catalog_locations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            module = site / "assets/player/controls.mjs"
+            module.parent.mkdir(parents=True)
+            module.write_text('export function label() { return t("Resume playback"); }')
+            module.with_suffix(".js").write_text('t("Legacy controls")')
+            page = site / "index.html"
+            page.write_text('<script type="module" src="assets/player/controls.mjs?v=1"></script>')
+            self.assertEqual(read_runtime(root, page), ["Resume playback"])
+            keys = required_messages(root, page, [])
+            self.assertIn(("runtime", "Resume playback"), keys)
+            self.assertNotIn(("runtime", "Legacy controls"), keys)
+            entry = website_i18n.source_catalog(root).find("Resume playback", msgctxt="runtime")
+            self.assertEqual(entry.occurrences, [("website/public/assets/player/controls.mjs", "1")])
+
     def test_nested_runtime_scripts_keep_distinct_page_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -593,7 +593,8 @@ def runtime_units(root):
         yield "suggestion", text, "scripts/website_i18n.py", ""
     site = root / "website/public"
     assets = site / "assets"
-    for path in sorted(assets.rglob("*.js")):
+    scripts = (path for path in assets.rglob("*") if path.suffix in {".js", ".mjs"} and path.is_file())
+    for path in sorted(scripts):
         if path == assets / "i18n.js":
             continue
         source = path.read_text(encoding="utf-8")
