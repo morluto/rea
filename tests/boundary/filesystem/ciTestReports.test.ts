@@ -1342,6 +1342,26 @@ it.each([
   },
 );
 
+it("renders test paths with line breaks on one summary line", async () => {
+  const root = await createTestTempDirectory("rea-ci-multiline-report-");
+  const name = "tests/skipped |\r\n## Injected heading.test.ts";
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    unhandledErrors: 0,
+    files: [
+      { name: "tests/sample.test.ts", durationMs: 5, state: "passed" },
+      { name, durationMs: 7, state: "skipped" },
+    ],
+  });
+  const { summary } = await executeTimingReport(root);
+  expect(summary.split("\n")).not.toContain("## Injected heading.test.ts");
+  expect(summary).toContain("- tests/skipped \\| ## Injected heading.test.ts");
+  expect(summary).toContain(
+    "| tests/skipped \\| ## Injected heading.test.ts | 7 |",
+  );
+});
+
 it("recovers complete module costs from real blob reports without executing tests again", async () => {
   const root = await createTestTempDirectory("rea-ci-module-timing-");
   const config = join(root, "vitest.config.mjs");
