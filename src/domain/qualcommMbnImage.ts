@@ -276,9 +276,16 @@ const decodeMbnHeader = (
     raw.qtiSignatureSize ?? 0,
     raw.qtiCertificateChainSize ?? 0,
   ]);
-  const imageLength = raw.headerBytes + raw.imageSize;
-  if (raw.imageSize !== payload || sumSafe([base, imageLength]) === null)
+  // Qualcomm-signed v6 images leave the metadata out of the image size, and
+  // qtestsign counts it. Either way the metadata precedes the code.
+  const metadata = (raw.metadata0Size ?? 0) + (raw.metadata1Size ?? 0);
+  if (
+    payload === null ||
+    (raw.imageSize !== payload && raw.imageSize !== payload - metadata)
+  )
     return { kind: "rejected" };
+  const imageLength = raw.headerBytes + payload;
+  if (sumSafe([base, imageLength]) === null) return { kind: "rejected" };
   const ranges = fileRanges(raw, base);
   if (raw.version === 3 && !v3PointersPlausible(raw, ranges))
     return { kind: "rejected" };

@@ -147,6 +147,72 @@ it("reports an ELF MBN's hash segment header and hash count", async () => {
   }
 });
 
+it("inventories a Qualcomm-signed v6 hash segment without metadata in its image size", async () => {
+  // Hash segment words of linux-firmware qcom/sm8250/a650_zap.mbn.
+  const header = Buffer.alloc(48);
+  header.writeUInt32LE(6, 4); // version
+  header.writeUInt32LE(0x1990, 16); // image size: code, signature and chain
+  header.writeUInt32LE(144, 20); // code size: 3 program headers x 48
+  header.writeUInt32LE(0xffff_ffff, 24); // signature pointer
+  header.writeUInt32LE(256, 28); // signature size
+  header.writeUInt32LE(0xffff_ffff, 32); // certificate chain pointer
+  header.writeUInt32LE(6144, 36); // certificate chain size
+  header.writeUInt32LE(120, 44); // OEM metadata size
+  const image = mbnElfImage([
+    { type: 0, flags: 0x0700_0000, data: Buffer.alloc(0) },
+    {
+      type: 0,
+      flags: 0x0220_0000,
+      data: Buffer.concat([
+        header,
+        Buffer.alloc(120, 0x0e),
+        Buffer.alloc(144, 0x11),
+        Buffer.alloc(256, 0x5a),
+        Buffer.alloc(6144, 0xc3),
+      ]),
+    },
+    { type: 1, flags: 5, data: Buffer.alloc(64, 1) },
+  ]);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeMbn("a650_zap.mbn", image),
+  );
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      layout: "elf",
+      header: {
+        version: 6,
+        image_size: 0x1990,
+        metadata0_size: 0,
+        metadata1_size: 120,
+      },
+      elf: { hash_segment_program_header: 1, hash_size: 48, hash_count: 3 },
+    },
+  });
+  const regions = Object.fromEntries(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [row.logical_path, row.source_location]),
+  );
+  expect(Object.keys(regions).sort()).toEqual([
+    "certificate-chain.bin",
+    "hash-table.bin",
+    "header.bin",
+    "metadata1.bin",
+    "signature.bin",
+  ]);
+  expect(regions).toMatchObject({
+    "header.bin": { offset: 160, length: 48 },
+    "metadata1.bin": { offset: 208, length: 120 },
+    "hash-table.bin": { offset: 328, length: 144 },
+    "signature.bin": { offset: 472, length: 256 },
+    "certificate-chain.bin": { offset: 728, length: 6144 },
+  });
+});
+
 it("keeps header.bin and decoded header metadata when an ELF hash table runs past EOF", async () => {
   const image = mbnElfWithHashSegment({ loads: 1 });
   const truncated = image.subarray(0, 200);
