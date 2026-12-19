@@ -1229,6 +1229,8 @@ complete observation.
   remains a recognized empty document.
 - When `archive_decode` is partial, check the limitation for each named
   archive. A NIBArchive table offset inside the 50-byte header is invalid.
+  A file that ends before byte 50, including one that ends inside the
+  ten-byte `NIBArchive` magic, reports `NIBArchive header is truncated`.
   An offset beyond the available bytes indicates truncation. For example,
   a key table starting at byte 55 cannot be read from a 50-byte archive.
   Check the original bundle for a complete copy before treating missing

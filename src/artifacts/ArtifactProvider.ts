@@ -625,6 +625,8 @@ class ArtifactClient implements AnalysisClient {
       resourceScope: this.#resourceScope,
       espFlashSelection: espFlashSelection(this.target),
       selectedRootFormat: callerSelectedRootFormat(this.target.format),
+      admittedJvmClass:
+        this.target.format === "jvm-class" ? this.target.jvmClass : undefined,
       ...inventoryRuntimeOptions(
         this.environment,
         this.settings,
