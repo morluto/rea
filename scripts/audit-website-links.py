@@ -14,7 +14,6 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
 
-import html5lib
 import idna
 
 from website import authored_markdown
@@ -216,22 +215,6 @@ def probe_url(value):
         return dict(result, status="unknown", reason=str(error))
 
 
-def html_style_references(source):
-    """Yield CSS URL references from HTML style elements and style attributes."""
-    document = html5lib.parse(source)
-    namespace = "{http://www.w3.org/1999/xhtml}"
-    pending = [document]
-    while pending:
-        node = pending.pop()
-        if node.tag == namespace + "template":
-            continue
-        if node.tag == namespace + "style":
-            yield from css_references("".join(node.itertext()))
-        if style := node.get("style"):
-            yield from css_references(f"x{{{style}}}")
-        pending.extend(reversed(list(node)))
-
-
 def external_links(root):
     """Collect authored HTTP candidates, including malformed ones with source locations."""
     references = {}
@@ -246,14 +229,12 @@ def external_links(root):
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
     public = root / "website/public"
-    for pattern, extract in (("*.html", html_references), ("*.css", css_references)):
-        for path in sorted(public.rglob(pattern)):
-            source = path.read_text(encoding="utf-8")
-            for value in extract(source):
-                add(value, path)
-            if pattern == "*.html":
-                for value in html_style_references(source):
-                    add(value, path)
+    for path in sorted(public.rglob("*.html")):
+        for value in html_references(path.read_text(encoding="utf-8"), include_css=True):
+            add(value, path)
+    for path in sorted(public.rglob("*.css")):
+        for value in css_references(path.read_text(encoding="utf-8")):
+            add(value, path)
     for path in authored_markdown(root):
         for value in markdown_references(path.read_text(encoding="utf-8")):
             add(value, path)

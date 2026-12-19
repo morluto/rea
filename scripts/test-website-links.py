@@ -117,6 +117,8 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 '<style>@import "https://cdn.example.org/theme.css";'
                 '.hero { background: url(//cdn.example.org/hero.png); }</style>'
                 '<div style="background: url(\'https://cdn.example.org/inline.png\')"></div>'
+                '<textarea><style>x{background:url(https://example.org/text.png)}</style></textarea>'
+                '<div style="color:red;} x{background:url(https://example.org/nondeclaration.png)}"></div>'
                 '<template><style>.hidden { background: url(https://example.org/inert.png); }</style>'
                 '<div style="background: url(https://example.org/inert-inline.png)"></div></template>',
                 encoding="utf-8",

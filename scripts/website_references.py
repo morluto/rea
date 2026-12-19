@@ -55,6 +55,12 @@ def css_references(source):
             yield from _css_component_urls(rule.content)
 
 
+def _css_declaration_references(source):
+    for item in parse_blocks_contents(source, skip_comments=True, skip_whitespace=True):
+        if item.type == "declaration":
+            yield from _css_component_urls(item.value)
+
+
 def parse_markdown(source):
     """Parse the document body, excluding a leading YAML metadata mapping."""
     front_matter = _FRONT_MATTER.match(source)
@@ -153,9 +159,10 @@ def refresh_references(tag, attrs):
 
 
 class _ReferenceParser(HeadTitleParser):
-    def __init__(self):
+    def __init__(self, *, include_css=False):
         super().__init__()
         self.references = []
+        self.include_css = include_css
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
@@ -163,12 +170,20 @@ class _ReferenceParser(HeadTitleParser):
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value
             )
-            self.references.extend(srcset_references(tag, dict(attrs)))
+            attributes = dict(attrs)
+            self.references.extend(srcset_references(tag, attributes))
             self.references.extend(refresh_references(tag, attrs))
+            if self.include_css and (style := attributes.get("style")):
+                self.references.extend(_css_declaration_references(style))
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        if self.include_css and not self.template_depth and self.cdata_elem == "style":
+            self.references.extend(css_references(data))
 
 
-def html_references(source):
-    parser = _ReferenceParser()
+def html_references(source, *, include_css=False):
+    parser = _ReferenceParser(include_css=include_css)
     parser.feed(source)
     parser.close()
     return parser.references
@@ -217,9 +232,7 @@ def svg_css_references(root):
         if element.tag == namespace + "style":
             yield from css_references("".join(element.itertext()))
         if style := element.get("style"):
-            for item in parse_blocks_contents(style, skip_comments=True, skip_whitespace=True):
-                if item.type == "declaration":
-                    yield from _css_component_urls(item.value)
+            yield from _css_declaration_references(style)
 
 
 def html_named_anchors(source):
