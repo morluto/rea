@@ -432,7 +432,7 @@ const readOpenedBinaryTarget = async (
       selection,
       { explicit: true, ...(signal === undefined ? {} : { signal }) },
     );
-    if (!located.ok)
+    if (!located.ok && typeof located.error === "string")
       return err(
         new BinaryTargetError(
           path,
@@ -893,15 +893,15 @@ const detectArtifactFormat = async (
         ...(signal === undefined ? {} : { signal }),
       });
       kubernetesAuditEvent = probe.finish(initial.size) ?? false;
-    } else
-      espFlashLayout = (
-        await locateEspFlashLayout(
-          initial.size,
-          readCachedRange,
-          {},
-          { explicit: false, ...(signal === undefined ? {} : { signal }) },
-        )
-      ).ok;
+    } else {
+      const located = await locateEspFlashLayout(
+        initial.size,
+        readCachedRange,
+        {},
+        { explicit: false, ...(signal === undefined ? {} : { signal }) },
+      );
+      espFlashLayout = located.ok || typeof located.error !== "string";
+    }
     recognition = recognizeArtifactFormat(
       recognitionInput(),
       recognition.index,

@@ -453,10 +453,12 @@ const classifyRootFormat = async (
   if (espFlashSelection !== undefined) {
     const selected = await locateFlash(espFlashSelection, true);
     if (!selected.ok)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `ESP flash image layout is not recognized: ${selected.error}`,
-      );
+      throw typeof selected.error === "string"
+        ? new ArtifactReaderFailure(
+            "unavailable",
+            `ESP flash image layout is not recognized: ${selected.error}`,
+          )
+        : artifactFormatFailure(selected.error.failure);
     return {
       admission: { kind: "esp-flash-image", source, location: selected.value },
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
@@ -524,6 +526,8 @@ const classifyRootFormat = async (
       admission: { kind: "esp-flash-image", source, location: flash.value },
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
+  if (typeof flash.error !== "string")
+    throw artifactFormatFailure(flash.error.failure);
   const headerEvidence = await readRootHeaderEvidence(
     handle,
     evidence,
