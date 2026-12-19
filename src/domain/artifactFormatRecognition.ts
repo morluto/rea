@@ -101,11 +101,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
-import {
-  SWF_SIGNATURE_BYTES,
-  swfSignature,
-  swfSignaturePrefix,
-} from "./swfSignature.js";
+import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 export const STANDALONE_ARTIFACT_FORMATS = [
@@ -344,7 +340,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ),
   ({ prefix, fileSize }) =>
     swfSignature(prefix) !== undefined ||
-    (fileSize < SWF_SIGNATURE_BYTES && swfSignaturePrefix(prefix) !== undefined)
+    truncatedSwfSignature(prefix, fileSize) !== undefined
       ? { state: "recognized", format: "swf" }
       : undefined,
   when("ntfs-mft", hasMftFileRecordHeader),

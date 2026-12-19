@@ -1,6 +1,6 @@
 import type { SwfSignature } from "./formatMetadata/swfMetadata.js";
 
-export const SWF_SIGNATURE_BYTES = 3;
+const SWF_SIGNATURE_BYTES = 3;
 
 const signatureForLead = (
   lead: number | undefined,
@@ -22,9 +22,12 @@ export const swfSignature = (bytes: Uint8Array): SwfSignature | undefined => {
   return signatureForLead(bytes[0]);
 };
 
-export const swfSignaturePrefix = (
+export const truncatedSwfSignature = (
   bytes: Uint8Array,
+  fileSize = bytes.length,
 ): SwfSignature | undefined =>
-  bytes.length === 2 && bytes[1] === 0x57
+  fileSize === SWF_SIGNATURE_BYTES - 1 &&
+  bytes.length === fileSize &&
+  bytes[1] === 0x57
     ? signatureForLead(bytes[0])
     : undefined;
