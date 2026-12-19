@@ -379,7 +379,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("evtx", hasEvtxHeader),
   when("sqlite", hasSqliteHeader),
   when("hermes-bytecode", hasHermesBytecodeHeader),
-  when("windows-shortcut", hasWindowsShortcutHeader),
+  ({ prefix, fileSize }) =>
+    hasWindowsShortcutHeader(prefix, fileSize)
+      ? { state: "recognized", format: "windows-shortcut" }
+      : undefined,
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
   when("dotnet-resources", hasDotnetResourcesHeader),
