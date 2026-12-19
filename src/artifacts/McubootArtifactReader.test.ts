@@ -406,6 +406,13 @@ it("fails a file cut inside the unprotected TLV info header", async () => {
   try {
     await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
       reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "mcuboot",
+        field: "image_tlv_info",
+        offset: cut.length - 2,
+        extent: { availableBytes: cut.length, requiredBytes: cut.length + 2 },
+      },
     });
   } finally {
     await reader.close();
