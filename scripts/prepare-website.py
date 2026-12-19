@@ -161,6 +161,8 @@ def breadcrumb_list(source, url):
         cursor = cursor.parent
     following = "".join(parts)
     current = " ".join(following.split()).lstrip("/ ").strip()
+    if not current and len(links) > 1 and (links[-1][0].get("aria-current") or "").lower() == "page":
+        _, current = links.pop()
     if not current:
         return None
     items = [{"name": name, "item": urljoin(url, link["href"])} for link, name in links]
