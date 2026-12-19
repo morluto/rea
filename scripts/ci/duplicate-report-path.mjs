@@ -13,7 +13,6 @@ export const duplicateReportPath = (root, filename, paths = path) => {
   const from = ordinaryWindowsPath(root);
   const to = ordinaryWindowsPath(filename);
   const differentVolume =
-    paths.isAbsolute(to) &&
     paths.parse(from).root.toLowerCase() !== paths.parse(to).root.toLowerCase();
   return (
     differentVolume ? paths.normalize(filename) : paths.relative(from, to)

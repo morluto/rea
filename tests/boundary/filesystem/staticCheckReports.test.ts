@@ -476,9 +476,19 @@ it("uses repository paths on the same Windows volume without rewriting foreign p
       win32,
     ),
   ).toBe("tests/same.ts");
+  expect(duplicateReportPath("e:/repo", "//?/E:/repo/src/same.ts", win32)).toBe(
+    "src/same.ts",
+  );
   expect(duplicateReportPath("C:/repo", "//?/D:/other/same.ts", win32)).toBe(
     "//?/D:/other/same.ts",
   );
+  expect(
+    duplicateReportPath(
+      String.raw`\\host\share\repo`,
+      "//?/UNC/host/other/same.ts",
+      win32,
+    ),
+  ).toBe("//?/UNC/host/other/same.ts");
   expect(
     duplicateReportPath("/repo", String.raw`/repo/src/a\b.ts`, posix),
   ).toBe(String.raw`src/a\b.ts`);
