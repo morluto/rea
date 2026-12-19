@@ -58,8 +58,16 @@ const SPECIAL_OMISSION_KINDS: Readonly<
   7: "fifo",
 };
 
-export const hasRomfsMagic = (prefix: Uint8Array): boolean => {
-  const length = Math.min(prefix.length, ROMFS_MAGIC_BYTES.length);
+export const hasRomfsMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  const length =
+    prefix.length >= ROMFS_MAGIC_BYTES.length
+      ? ROMFS_MAGIC_BYTES.length
+      : prefix.length === fileSize
+        ? prefix.length
+        : 0;
   for (let i = 0; i < length; i++) {
     if (prefix[i] !== ROMFS_MAGIC_BYTES[i]) return false;
   }
@@ -265,7 +273,7 @@ export async function inventoryRomfsImage(
   const prefix = await options.read(0, prefixLen);
   if (fileSize < ROMFS_MAGIC_BYTES.length)
     return err(
-      hasRomfsMagic(prefix)
+      hasRomfsMagic(prefix, fileSize)
         ? truncatedInput(
             ROMFS_FORMAT,
             `romfs magic requires ${String(ROMFS_MAGIC_BYTES.length)} bytes but only ${String(fileSize)} are available`,

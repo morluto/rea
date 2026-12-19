@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { recognizeArtifactFormat } from "../../../src/domain/artifactFormatRecognition.js";
 import { classifyArtifactBytesAtPath } from "../../fixtures/artifactClassification.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
@@ -46,3 +47,16 @@ it("keeps a magic prefix that continues or diverges unrecognized", () => {
     "file",
   );
 });
+
+it.each([1, 2, 3, 4, 5, 6, 7])(
+  "keeps a %s-byte magic prefix of a longer file unrecognized",
+  (prefixBytes) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: Buffer.from(MAGIC.slice(0, prefixBytes), "latin1"),
+        fileSize: 64,
+        espFlashLayout: false,
+      }),
+    ).toBeUndefined();
+  },
+);
