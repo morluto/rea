@@ -2103,14 +2103,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
                 '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
                 '<meta http-equiv="refresh" content="5">'
+                '<meta name="description" content="5; URL=../downloads/guide.pdf">'
+                '<meta property="og:description" content="5; URL=../downloads/guide.pdf">'
             )
-            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"})
+            metadata = WEBSITE.PageMetadata()
+            metadata.feed('<meta name="description" content="Localized description">')
+            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"}, metadata=metadata)
         self.assertEqual(
             output,
             '<meta http-equiv="refresh" content="5; URL=../../downloads/guide.pdf">'
             '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
             '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
-            '<meta http-equiv="refresh" content="5">',
+            '<meta http-equiv="refresh" content="5">'
+            '<meta name="description" content="5; URL=../downloads/guide.pdf">'
+            '<meta property="og:description" content="Localized description">',
         )
 
     def test_attribute_catalog_is_reproducible_across_hash_seeds(self):

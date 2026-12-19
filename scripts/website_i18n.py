@@ -774,6 +774,17 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 else:
                     replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
         if node.tag == "meta":
+            target = refresh_target(node.tag, node.attrs)
+            if target is not None:
+                start, end, reference = target
+                content = node.attrs["content"]
+                value = relative_reference(
+                    reference, source_path, output_path, site,
+                    available, code, figures, resolved_site=resolved_site,
+                )
+                if value != reference:
+                    replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
+                continue
             name, property_key = head_meta_keys(node.attrs)
             if property_key == "og:url":
                 replacements.append(attribute_edit(node, "content", canonical))
@@ -795,17 +806,6 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
                 )
             replacements.append(attribute_edit(node, attribute, value))
-        if node.tag == "meta" and "content" in node.attrs:
-            content = node.attrs["content"] or ""
-            target = refresh_target(content)
-            if target is not None:
-                start, end, reference = target
-                value = relative_reference(
-                    reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
-                )
-                if value != reference:
-                    replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
         srcset = node.attrs.get("srcset")
         if srcset:
             edits = []

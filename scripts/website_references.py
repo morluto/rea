@@ -111,8 +111,10 @@ def srcset_references(tag, value):
         yield reference
 
 
-def refresh_target(content):
-    """Return the URL span in a meta refresh content value, if one is present."""
+def refresh_target(tag, attrs):
+    if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
+        return None
+    content = attrs.get("content") or ""
     delay, separator, target = content.partition(";")
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
     if not separator or not re.fullmatch(delay_pattern, delay):
@@ -139,12 +141,7 @@ def refresh_target(content):
 
 def refresh_references(tag, attrs):
     """Yield the URL carried by an HTML meta refresh directive."""
-    if tag != "meta":
-        return
-    attributes = dict(attrs)
-    if (attributes.get("http-equiv") or "").strip().lower() != "refresh":
-        return
-    target = refresh_target(attributes.get("content") or "")
+    target = refresh_target(tag, dict(attrs))
     if target is not None:
         yield target[2]
 
