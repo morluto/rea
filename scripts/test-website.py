@@ -1310,6 +1310,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for name in ("First", "Second"):
                 self.assertIn(f"Updated {name}", (site / f"{name}.html").read_text())
 
+    def test_new_page_rejects_generated_translation_routes_before_writing(self):
+        with website_project("public", "templates") as root:
+            site = root / "website/public"
+            with patch.object(website_i18n, "languages", return_value=[
+                {"code": "en", "name": "English", "dir": "ltr", "readme": "README.md"},
+                {"code": "fr", "name": "French", "dir": "ltr", "readme": "README.fr.md"},
+            ]):
+                with self.assertRaisesRegex(ValueError, "translation"):
+                    WEBSITE.new_page(root, "fr/guides", "Guide", "Example")
+                self.assertFalse((site / "fr").exists())
+                page = WEBSITE.new_page(root, "blog/fr", "Guide", "Example")
+                self.assertTrue(page.is_file())
+
     def test_new_pages_cannot_occupy_generated_redirect_directories(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
