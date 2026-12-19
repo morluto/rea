@@ -165,7 +165,15 @@ function initializeSectionEnhancements(t) {
 }
 
 async function initializePageEnhancements() {
-  const { t } = await import("./i18n.js");
+  let t = (message, values = {}) =>
+    message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+      Object.hasOwn(values, key) ? String(values[key]) : match,
+    );
+  try {
+    ({ t } = await import("./i18n.js"));
+  } catch (cause) {
+    console.error("Page label translation failed", cause);
+  }
   initializeScrollProgress();
   initializeSectionEnhancements(t);
 }

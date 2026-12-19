@@ -572,6 +572,41 @@ it.each([
   },
 );
 
+it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
+  const { directory } = await fixture();
+  await mkdir(join(directory, ".git", "info"), { recursive: true });
+  await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
+  const owners = [
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/ciPrHealth.test.ts",
+    "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
+  ];
+  const shared = "scripts/ci/plan.mjs";
+  const reporter = [
+    "scripts/ci/pr-ci-health.d.mts",
+    "scripts/ci/pr-ci-health.mjs",
+  ];
+  const base = await change(directory, [...owners, shared, ...reporter]);
+  const head = await change(directory, reporter, "Reporter update\n");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: false,
+    testSelection: { mode: "selected", files: owners, shards: 1 },
+    testShards: ["1/1"],
+  });
+  expect(
+    await runPlanScript(directory, base, head, { full: true }),
+  ).toMatchObject({
+    testSelection: { mode: "full" },
+  });
+  const mixed = await change(directory, [shared], "Shared update\n");
+  expect(await runPlanScript(directory, base, mixed)).toMatchObject({
+    testSelection: { mode: "full", reason: "Shared boundary: " + shared },
+    testShards: expect.arrayContaining(["10/10"]),
+  });
+});
+
 it("preserves a provider lane when a portable CI reporter changes with provider source", async () => {
   expect(
     await classifyPaths(["scripts/ci/test-report.mjs", "src/evm/Example.ts"]),

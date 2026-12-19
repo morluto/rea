@@ -4,7 +4,7 @@ import {
   LINUX_X64_BUILT_TEST_FILES,
   projectForTest,
 } from "../lib/test-projects.mjs";
-import { SHARED_BOUNDARY } from "./scopes.mjs";
+import { PR_CI_HEALTH_INPUTS, SHARED_BOUNDARY } from "./scopes.mjs";
 
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
@@ -179,7 +179,16 @@ const isCheckerInput = (path) =>
   path === "scripts/verify/fixed-ceiling-registry.json" ||
   path === "scripts/verify/untyped-budget-refusal-baseline.json" ||
   /^scripts\/verify\/advertised-schemas\/tools\/[^/]+\.json$/u.test(path);
+const PR_CI_HEALTH_TESTS = [
+  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  "tests/boundary/filesystem/ciFeedback.test.ts",
+  "tests/boundary/filesystem/ciPrHealth.test.ts",
+  "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
+];
 const EXPLICIT_TEST_OWNERS = [
+  ...PR_CI_HEALTH_INPUTS.flatMap((path) =>
+    PR_CI_HEALTH_TESTS.map((test) => [path, test]),
+  ),
   ...[
     "tests/boundary/filesystem/ciChangeScope.test.ts",
     "tests/boundary/filesystem/ciPrEvents.test.ts",
@@ -263,7 +272,9 @@ const isNonModuleFixture = (path) =>
   isTraceableFixture(path) && !isModule(path);
 const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 const untracedInput = (path) =>
-  !isTest(path) && SHARED_BOUNDARY.test(path)
+  !isTest(path) &&
+  SHARED_BOUNDARY.test(path) &&
+  !PR_CI_HEALTH_INPUTS.includes(path)
     ? `Shared boundary: ${path}`
     : !isTest(path) && ERROR_CLASSIFICATION.test(path)
       ? `Error classification: ${path}`
