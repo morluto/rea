@@ -1059,44 +1059,45 @@ separate Apple-artifact and real-provider lanes. Actual Hopper, Ghidra, IDA,
 browser and managed-tool claims require their corresponding verification lanes.
 Runner labels follow the [GitHub hosted-runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
+### Termux Android JVM class inspection
+
+Select `verify_jvm` in **Actions → Real Termux browser verification →
+Run workflow**. This uses the same Android 11 x86_64 emulator and verified
+Termux APK as the browser check. The Linux runner builds REA's JavaScript and
+compiles the repository's `Probe.java` for Java 8 and 21 with annotation
+processing disabled. Termux uses its own supported Android Node build, the
+pinned npm version and the locked runtime dependencies. The JVM check
+skips Chromium and the desktop bundler on Android.
+
+The Termux app verifies the class digests. It compares the compiled CLI
+registry in the app process with a separate stdio MCP server. Both must
+report the original `relay` bytes and digest, and the same symbolic
+`java/io/PrintStream.println` reference. The verifier checks its tag and
+indices against the original constant pool. It never loads the classes.
+This checks the emulator only. The standalone CLI launcher, physical
+devices and DEX require separate verification.
+
 ### Termux Android browser smoke test
 
-Select a revision under **Actions → Real Termux browser verification →
-Run workflow**. This manual workflow boots an Android 11 (API 30) x86_64 emulator,
-installs the checksum-verified Termux 0.118.3 APK, and lets the app
-initialize its bootstrap. The host stages REA source using `git archive HEAD`.
-Termux builds REA locally.
+The **Real Termux browser verification** workflow is manual-only while its
+emulator setup is being validated. After the workflow reaches the default
+branch, select a revision under **Actions → Real Termux browser verification →
+Run workflow**. It boots an Android 11 (API 30) x86_64 emulator, installs the
+checksum-verified Termux 0.118.3 APK, and lets the app initialize its bootstrap.
+The host stages the selected revision using `git archive HEAD`; no workstation
+build outputs or dependencies are copied into Android.
 
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading
-diagnostics. Package installation, the REA build and the selected checks
-run as Termux's app UID. The disposable emulator accepts the package maintainer's configuration
-files during the upgrade. The in-app script checks Termux's Android-linked
-Node.js against REA's supported versions and pins npm from
-`packageManager`. It runs `npm ci` and builds with `build:termux`. Termux
-supplies its own Node.js and, in browser mode, Chromium. The job records
-the installed versions. Desktop development continues to use `.nvmrc`.
+diagnostics; installation, compilation, Node, and Chromium run as Termux's app
+UID. The in-app script installs Termux's Android-linked Node distribution,
+checks its version against `.nvmrc`, pins npm from `packageManager`, runs
+`npm ci`, and builds with `build:termux`. Termux repository packages, including
+Chromium, are resolved at run time; their installed versions are logged.
 
-To check JVM inspection on Android, select `verify_jvm` in the same
-manual workflow. The host compiles the repository's `Probe.java` for Java 8 and
-21 without annotation processing. Termux checks the class digests, then asks
-the compiled CLI and stdio MCP for the `relay` method and references owned by
-`java/io/PrintStream`. The verifier compares the method's byte range and SHA-256
-with both answers. For the symbolic `println` reference it checks the tag,
-class index and name-and-type index against the original constant pool.
-Android lacks the process baseline required to supervise a CLI child, so this check runs the
-compiled CLI registry in the verifier process. The separate CLI launcher
-remains untested here.
-
-These classes are data only. This mode skips Chromium and uses no Android
-JDK or JADX. It covers the x86_64 emulator only. DEX and physical phones
-require separate checks.
-
-In the default browser mode, the verifier leaves Playwright's cache environment
-overrides unset and runs MCP doctor and the Chromium capture independently.
-It uses Termux's `chromium-browser` launcher to capture URL plus DOM from
-a loopback HTTP fixture through `capture-browser-scenario`. It requires a healthy doctor
-result and checks completed browser steps,
+The verifier leaves Playwright's cache environment overrides unset, requires
+a healthy public MCP doctor result, and captures URL plus DOM from a loopback
+HTTP fixture through `capture-browser-scenario`. It checks completed steps,
 the exact URL, a DOM marker, and reported browser cleanup. This lane covers one
 Android emulator and Termux combination, not physical ARM devices, Electron,
 or the complete desktop browser suite. A workflow definition alone does not

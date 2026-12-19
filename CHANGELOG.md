@@ -1142,8 +1142,6 @@
 
 - Let the Termux Android check verify Java 8 and 21 method bytes and symbolic references through the compiled CLI and stdio MCP without loading target classes.
 
-- Keep the Termux browser check from waiting for package configuration input and accept Android builds of Node.js supported by REA. Build the Termux runtime within the existing heap limit and stage the CLI and MCP entries without a native bundler.
-
 - Count overlapping desktop checkpoint paths once and honor cancellation during file-only checkpoints. [#19814](https://github.com/morluto/rea/pull/19814). Thanks @ShuaixinHuang.
 
 - Avoid hashing temporary occurrence keys and retain only referenced parent IDs during artifact inventory.
