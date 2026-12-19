@@ -711,6 +711,7 @@
 * **kuna:** reject cancelled run-slot handoffs ([#19465](https://github.com/morluto/rea/issues/19465)) ([d2fc11f](https://github.com/morluto/rea/commit/d2fc11fbac6c0015b1720fae679fd760e5dae8a9))
 * **kuna:** report one configured state on unsupported hosts ([#21806](https://github.com/morluto/rea/issues/21806)) ([ff9c300](https://github.com/morluto/rea/commit/ff9c30030e3238508a344d3859e42e91e2b1827a))
 * **kuna:** separate the unsupported-host reason from its remediation ([#21800](https://github.com/morluto/rea/issues/21800)) ([a605c07](https://github.com/morluto/rea/commit/a605c07437bb77b5be4f5f50c42f07314b15cdf6))
+* **labview-rsrc:** recognize a cut RSRC magic in inspect_artifact ([#21981](https://github.com/morluto/rea/issues/21981)) ([8e091e4](https://github.com/morluto/rea/commit/8e091e4a2c21e851bab28d0abb587055546549a0))
 * **labview-rsrc:** report a cut RSRC magic as truncated ([#21897](https://github.com/morluto/rea/issues/21897)) ([c699f35](https://github.com/morluto/rea/commit/c699f35983fe4a5a85c2c3474d67574bf65ffe5f))
 * **labview-rsrc:** report a short RSRC header as truncated ([#20977](https://github.com/morluto/rea/issues/20977)) ([7233e92](https://github.com/morluto/rea/commit/7233e92843e5c2bd4d07b64588ce43b593d543ab))
 * **labview-rsrc:** report truncated container ranges and lists with byte extents ([#21190](https://github.com/morluto/rea/issues/21190)) ([f970b3b](https://github.com/morluto/rea/commit/f970b3b0c15e09f3b9d62bb43839bc2ac82b9363))
