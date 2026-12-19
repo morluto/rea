@@ -177,6 +177,15 @@ it("registers the agent result budget for every contract whose omitted detail is
   expect([...AGENT_BUDGET_OPERATIONS].sort()).toEqual(budgeted.sort());
 });
 
+it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
+  const description = toolContract("inspect_erlang_beam").description;
+  expect(description).toContain(
+    "Omitted detail follows the agent result budget",
+  );
+  expect(description).toContain("delivery.next");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+});
+
 it("describes inspect_macho's omitted detail as budgeted delivery", () => {
   const schema = advertisedInputJsonSchema(toolContract("inspect_macho"));
   const properties = schema.properties as
