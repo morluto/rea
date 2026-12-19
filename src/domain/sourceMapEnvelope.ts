@@ -38,6 +38,18 @@ export const sourceMapJsonText = (text: string): string => {
   return newline === -1 ? "" : withoutBom.slice(newline);
 };
 
+export const sourceMapFramingTruncation = (
+  text: string,
+):
+  | { readonly availableBytes: number; readonly requiredBytes: number }
+  | undefined => {
+  const withoutBom = text.replace(/^\uFEFF/u, "");
+  if (!withoutBom.startsWith(")]}'") || /[\r\n]/u.test(withoutBom))
+    return undefined;
+  const availableBytes = Buffer.byteLength(text, "utf8");
+  return { availableBytes, requiredBytes: availableBytes + 1 };
+};
+
 export const classifySourceMapSection = (
   section: unknown,
 ): SourceMapSection => {
