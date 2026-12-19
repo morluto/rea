@@ -237,3 +237,30 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
   assert.equal(await page.locator(":focus").textContent(), "After");
   assert.equal(await isOpen(), true);
 });
+
+await test("new-tab fragment links leave disclosures closed in the current tab", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <a href="#entry" target="_BLANK">Read elsewhere</a>
+    <details><summary>More</summary><p id="entry">Entry</p></details>
+    <script src="main.js"></script>`,
+  );
+  await page.context().route("https://rea.tools/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<p id="entry">Entry</p>',
+    }),
+  );
+  const popup = page.waitForEvent("popup", { timeout: 5000 });
+  await page.getByRole("link").click();
+  assert.equal(new URL((await popup).url()).hash, "#entry");
+  assert.equal(
+    await page.locator("details").evaluate((node) => node.open),
+    false,
+  );
+});
