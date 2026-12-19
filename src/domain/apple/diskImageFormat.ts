@@ -9,7 +9,11 @@ const GPT_HEADER_SIGNATURE = Buffer.from("EFI PART");
 const APPLE_PARTITION_MAP_DRIVER_SIGNATURE = Buffer.from("ER");
 const APPLE_PARTITION_MAP_ENTRY_SIGNATURE = Buffer.from("PM");
 const GPT_REVISION_1_0 = 0x0001_0000;
-const HFS_PLUS_HEADER_END = 1028;
+const HFS_PLUS_HEADER_OFFSET = 1024;
+const HFS_PLUS_HEADER_BYTES = 4;
+const HFS_SIGNATURE_BYTES = 2;
+const HFS_SIGNATURES = [Buffer.from("H+"), Buffer.from("HX")];
+const HFS_PLUS_HEADER_END = HFS_PLUS_HEADER_OFFSET + HFS_PLUS_HEADER_BYTES;
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
 
 const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
@@ -36,6 +40,25 @@ const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
   };
 };
 
+const hfsPlusHeaderTruncation = (prefix: Buffer, fileSize: number) => {
+  const start = HFS_PLUS_HEADER_OFFSET;
+  const signature = prefix.subarray(start, start + HFS_SIGNATURE_BYTES);
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < start + HFS_SIGNATURE_BYTES ||
+    fileSize >= HFS_PLUS_HEADER_END ||
+    !HFS_SIGNATURES.some((candidate) => signature.equals(candidate))
+  )
+    return undefined;
+  return {
+    offset: start,
+    field: "header" as const,
+    label: "HFS+ volume header",
+    availableBytes: fileSize - start,
+    requiredBytes: HFS_PLUS_HEADER_BYTES,
+  };
+};
+
 const hasApplePartitionMapDriver = (prefix: Buffer): boolean =>
   prefix
     .subarray(0, APPLE_PARTITION_MAP_DRIVER_SIGNATURE.length)
@@ -58,7 +81,10 @@ export const rawDiskImageHeaderTruncation = (
       availableBytes: 1,
       requiredBytes: APPLE_PARTITION_MAP_ENTRY_SIGNATURE.length,
     };
-  return gptHeaderTruncation(prefix, fileSize);
+  return (
+    gptHeaderTruncation(prefix, fileSize) ??
+    hfsPlusHeaderTruncation(prefix, fileSize)
+  );
 };
 
 export const hasDiskImageSignature = async (
