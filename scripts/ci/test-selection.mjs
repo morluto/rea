@@ -339,6 +339,14 @@ const staticTemplateSpecifiers = function* (source) {
   }
 };
 const vitestImports = ["mock", "doMock", "importActual", "importMock"];
+const staticTemplateText = (source, token) => {
+  if (token.kind !== "string" || source[token.start] !== "`") return undefined;
+  if (token.opensSubstitution) return undefined;
+  const end = source.indexOf("`", token.start + 1);
+  if (end < 0) return undefined;
+  const text = source.slice(token.start + 1, end);
+  return text.includes("\\") ? undefined : text;
+};
 const vitestSpecifiers = function* (source) {
   if (!vitestImports.some((method) => source.includes(method))) return;
   const { tokens } = tokenize(source);
@@ -351,7 +359,9 @@ const vitestSpecifiers = function* (source) {
     if (open === undefined) continue;
     const argument = tokens[open + 1];
     if (argument?.kind !== "string") continue;
-    const specifier = quotedSourceText(source, argument);
+    const specifier =
+      quotedSourceText(source, argument) ??
+      staticTemplateText(source, argument);
     if (specifier?.startsWith("./") || specifier?.startsWith("../"))
       yield specifier;
   }
