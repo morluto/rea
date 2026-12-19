@@ -204,7 +204,9 @@ function initializeSectionEnhancements(t) {
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     markCurrent(current.link);
   };

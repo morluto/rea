@@ -195,6 +195,24 @@ await test("contents and copy labels keep heading image alternatives and line br
       "Copy link to section: Last part",
     ],
   );
+
+  await t.test(
+    "a short page starts at the first entry and follows explicit fragments",
+    async () => {
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollHeight <= innerHeight,
+        ),
+      );
+      const current = page.locator(".toc a[aria-current]");
+      assert.equal(await current.getAttribute("href"), "#first");
+      await page.locator('.toc a[href="#quick"]').click();
+      await page
+        .locator('.toc a[href="#quick"][aria-current]')
+        .waitFor({ timeout: 3000 });
+      assert.equal(await page.evaluate(() => scrollY), 0);
+    },
+  );
 });
 
 await test("copy controls keep heading accessible names unchanged", async (t) => {
