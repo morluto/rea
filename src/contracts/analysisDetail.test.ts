@@ -206,6 +206,29 @@ it("describes procedure_references's budgeted delivery and withheld-summary reco
   );
 });
 
+it("describes inspect_with_objdump's budgeted delivery and withheld-summary recovery", () => {
+  const description = toolContract("inspect_with_objdump").description;
+  expect(description).toContain(
+    "Omitted detail returns complete Evidence inline when it fits the agent result budget",
+  );
+  expect(description).toContain(
+    "retaining MCP session that offers inspect_analysis_view returns the retained summary",
+  );
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain(
+    "The CLI returns delivery facts without a summary when the summary does not fit",
+  );
+  expect(description).toContain(
+    "Other MCP sessions return complete Evidence within the transport limit",
+  );
+  expect(description).toContain(
+    "detail complete requests full inline Evidence within that limit",
+  );
+  expect(description).toContain(
+    "detail summary retains complete Evidence and returns one command observation summary",
+  );
+});
+
 it("names trace_feature's paging recovery and retained view", () => {
   const description = toolContract("trace_feature").description;
   expect(description).toContain("details.reported_limits.agent_budget.next");
