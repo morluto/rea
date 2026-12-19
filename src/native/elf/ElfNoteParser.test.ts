@@ -2022,3 +2022,42 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     parse(sharedScanImage, { ...defaults, max_file_bytes: 259 }),
   ).rejects.toMatchObject(noteTextLimit(259));
 });
+
+it.each([
+  [3, 8],
+  [9, 16],
+])(
+  "reports a %i-byte GNU property cut inside its note, excluding note padding",
+  (size, requiredBytes) => {
+    const desc = Buffer.alloc(size);
+    if (size >= 8) desc.writeUInt32LE(1, 4);
+    const note = elfNote("GNU", 5, desc, true, 8);
+    const steps = readGnuPropertyWordsSteps(
+      note.length,
+      true,
+      [{ offset: 0, size: note.length, alignment: 8 }],
+      1,
+      8,
+    );
+    expect(() => {
+      let next = steps.next();
+      while (!next.done)
+        next = steps.next(
+          note.subarray(
+            next.value.offset,
+            next.value.offset + next.value.length,
+          ),
+        );
+    }).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "elf",
+          field: "gnu_property",
+          offset: 16,
+          extent: { availableBytes: size, requiredBytes },
+        }),
+      }),
+    );
+  },
+);
