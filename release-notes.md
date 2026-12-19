@@ -2630,6 +2630,7 @@
 * **javascript:** state budgeted delivery for runtime reconciliation inputs ([#21171](https://github.com/morluto/rea/issues/21171)) ([6a27bf8](https://github.com/morluto/rea/commit/6a27bf8cd8967909244e12127e43d36db3c52225))
 * **javascript:** state that webpack 4 bootstrap tables are not recovered ([#20346](https://github.com/morluto/rea/issues/20346)) ([eb51da6](https://github.com/morluto/rea/commit/eb51da6e5ecd3de33588b679fb5e03dd8c6efaef))
 * **jeb:** cite the pinned MCP client SDK 2.4.0 for the timeout default ([#20187](https://github.com/morluto/rea/issues/20187)) ([59f59df](https://github.com/morluto/rea/commit/59f59df90447b016a62e8f1f6e2df6f1a95e24cb))
+* **jvm:** check reconstructed source against original method bytes ([#20900](https://github.com/morluto/rea/issues/20900)) ([3597e09](https://github.com/morluto/rea/commit/3597e09ad591f7f7d82eb80995505cc3c8eeaa98))
 * **kernel:** account for truncated bzImage setup signatures ([#21919](https://github.com/morluto/rea/issues/21919)) ([ef56d0c](https://github.com/morluto/rea/commit/ef56d0ca7625bed02df1b721052ec72ce1a3995e))
 * **kernel:** distinguish incomplete gzip magic from an absent config ([#21738](https://github.com/morluto/rea/issues/21738)) ([a13f985](https://github.com/morluto/rea/commit/a13f98584ab55a453600e196c66e4e2eb7b4b81d))
 * **ktx:** distinguish short identifiers from malformed headers ([#21557](https://github.com/morluto/rea/issues/21557)) ([6b80e1c](https://github.com/morluto/rea/commit/6b80e1ccad755a6458a4f6499681ce1be8394bbc))
