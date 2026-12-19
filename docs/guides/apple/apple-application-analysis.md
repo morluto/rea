@@ -117,14 +117,19 @@ as APK or ASAR, are rejected as input errors.
 A raw disk image can fail before child inventory starts. If
 `rea inspect-artifact ./capture.dmg --json` reports `target_unavailable`
 with `details.constraint` set to `file_format_rejected`, check
-`details.reason`. The byte counts describe the incomplete field. For example,
-the field at offset 512 depends on the partition scheme.
+`details.reason`. The byte counts describe the incomplete field. Check
+where the capture ends to identify which structure was cut short.
 
 - A 520-byte capture ending with `EFI PART` at offset 512 has only 8 of
   the minimum 92 bytes of the GPT header.
 - A 513-byte capture starting with `ER` and ending with `P` at offset 512
   has only the first byte of the Apple partition map signature `PM`.
   The two bytes required in this case cover the signature alone.
+- A 1026-byte capture ending with `H+` at offset 1024 reports a truncated
+  HFS+ volume header with 2 bytes available. An HFSX capture ending with
+  `HX` and a zero byte at the same offset reports 3 available. Both need
+  4 bytes to read the signature and version. The diagnostic names HFS+
+  in both cases.
 
 Recover the complete image before retrying. Changing the mounting adapter
 cannot supply the missing bytes.

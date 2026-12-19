@@ -138,8 +138,9 @@ await test("a stale code copy cannot replace another button's announcement or se
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
+  const origin = "https://rea.tools/";
   const page = await browser.newPage();
-  await page.route("https://rea.tools/", (route) =>
+  await page.route(origin, (route) =>
     route.fulfill({
       contentType: "text/html",
       body: `<!doctype html>
@@ -150,20 +151,20 @@ await test("a stale code copy cannot replace another button's announcement or se
     }),
   );
   for (const file of ["main.js", "i18n.js"]) {
-    await page.route("https://rea.tools/" + file, (route) =>
+    await page.route(new URL(file, origin).href, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
       }),
     );
   }
-  await page.goto("https://rea.tools/");
-  await page.evaluate(async () => {
-    await import("/i18n.js");
+  await page.goto(origin);
+  await page.evaluate(async (moduleUrl) => {
+    await import(moduleUrl);
     const first = Promise.withResolvers();
     window.finishFirst = () => first.reject(new Error("Denied"));
     navigator.clipboard.writeText = (text) =>
       text === "one" ? first.promise : Promise.resolve();
-  });
+  }, new URL("i18n.js", origin).href);
   const first = page.locator('[data-copy="first"]');
   const second = page.locator('[data-copy="second"]');
   await first.press("Enter");
@@ -193,4 +194,50 @@ await test("a stale code copy cannot replace another button's announcement or se
   assert.equal(await page.evaluate(() => getSelection().toString()), "two");
   assert.equal(await first.textContent(), "First");
   assert.equal(await second.textContent(), "Selected");
+});
+
+await test("a future GitHub star timestamp cannot suppress cache refresh", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  let requests = 0;
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.href === "https://api.github.com/repos/morluto/rea") {
+      requests++;
+      return route.fulfill({
+        headers: { "Access-Control-Allow-Origin": origin },
+        json: { stargazers_count: 42 },
+      });
+    }
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html lang="en"><a class="nav-github" href="/">
+          <span class="nav-github-count" hidden></span></a>
+          <script src="/main.js"></script></html>`,
+      });
+    if (url.pathname === "/main.js")
+      return route.fulfill({
+        path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("rea-github-stars"))
+      localStorage.setItem(
+        "rea-github-stars",
+        JSON.stringify({ stars: 10, time: Date.now() + 86_400_000 }),
+      );
+  });
+  await page.goto(origin);
+  const link = page.getByRole("link", { name: "REA on GitHub (42)" });
+  await link.waitFor({ timeout: 3000 });
+  await page.reload();
+  await link.waitFor({ timeout: 3000 });
+  assert.equal(requests, 1);
 });
