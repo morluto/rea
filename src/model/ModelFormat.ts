@@ -4,6 +4,7 @@ import {
   decodeLimit,
   malformedInput,
   type ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -59,7 +60,10 @@ export const classifyModelPrefix = (
     prefix[0] === 0x80 &&
     (prefix.length < 2 || (protocol >= 2 && protocol <= 5));
   const zip = head.equals(ZIP_LOCAL_HEADER);
-  if (!pickle && !zip) return "safetensors";
+  if (!pickle && !zip) {
+    rejectCutZipSignature(head, size);
+    return "safetensors";
+  }
   if (size >= 9 && prefix.length >= 9) {
     const length = new BinaryReader(prefix, true, MODEL_FORMAT).word(0, 64);
     if (
@@ -70,6 +74,27 @@ export const classifyModelPrefix = (
       return "safetensors";
   }
   return pickle ? "pickle" : "zip";
+};
+
+const rejectCutZipSignature = (head: Buffer, size: number): void => {
+  if (
+    size === 0 ||
+    size >= ZIP_LOCAL_HEADER.length ||
+    !head.equals(ZIP_LOCAL_HEADER.subarray(0, size))
+  )
+    return;
+  throw truncatedInput(
+    MODEL_FORMAT,
+    "File ends inside the four-byte ZIP local header signature.",
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: size,
+        requiredBytes: ZIP_LOCAL_HEADER.length,
+      },
+    },
+  );
 };
 
 export const rejectForeignZip = (detail: string): never => {

@@ -256,7 +256,7 @@ try {
     const result = run("jscpd", "run-jscpd.js", [
       "src/",
       "tests/",
-      ...extraArguments,
+      ...options,
       "--reporters",
       "json",
       "--output",
@@ -264,6 +264,7 @@ try {
       "--no-colors",
       "--no-tips",
       "--absolute",
+      ...paths,
     ]);
     if (result.stdout) process.stdout.write(result.stdout);
     const report = duplicateReport.parse(

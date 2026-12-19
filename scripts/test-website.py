@@ -1216,6 +1216,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     if header == b"PK\x03\x04":
                         self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_lzma_member_errors_do_not_hide_later_source_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from lzma import LZMAError
+
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"original")
+            PREPARE.prepare_notes_example(site)
+            (source / "renderer.js").write_bytes(b"changed")
+            read = VERIFY.ZipFile.read
+
+            def read_member(archive, name):
+                if name == "notes-example/main.js":
+                    raise LZMAError("invalid stream")
+                return read(archive, name)
+
+            with patch.object(VERIFY.ZipFile, "read", read_member):
+                self.assertEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot be read: notes-example/main.js: invalid stream",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+
     def test_archive_io_failures_keep_later_mismatches(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1346,7 +1370,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         people = json.loads((ROOT / "website/public/contributors/people.json").read_text())["contributors"][:3]
         a, b, c = ({k: v for k, v in person.items() if k != "commits"} for person in people)
         revision = "a" * 40
-        primary = [{"sha": "first", "author": a}, {"sha": "second", "author": c}]
+        primary = [{"sha": revision, "author": a}, {"sha": "second", "author": c}]
         commits = subprocess.CompletedProcess([], 0, stdout="\n".join(map(json.dumps, primary)))
 
         def page(sha, authors, has_next):
@@ -1354,7 +1378,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             history = {"pageInfo": {"hasNextPage": has_next}, "nodes": [commit]}
             return {"data": {"repository": {"object": {"history": history}}}}
 
-        pages = [page("first", [a, b], True), page("second", [None, b], False)]
+        pages = [page(revision, [a, b], True), page("second", [None, b], False)]
         with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, pages]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
             data = WEBSITE.collect_contributors()
@@ -1362,7 +1386,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual({p["id"]: p["commits"] for p in data["contributors"]}, {
             a["id"]: 1, b["id"]: 2, c["id"]: 1,
         })
-        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, [page("first", [a, b], False)]]), \
+        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, [page(revision, [a, b], False)]]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
             with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
@@ -1391,6 +1415,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(), b"old snapshot")
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
+
+    def test_matching_histories_must_include_the_pinned_revision(self):
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        older = "b" * 40
+        commit = json.dumps({"sha": older, "author": author})
+        authors = {"totalCount": 1, "nodes": [{"user": author}]}
+        history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": older, "authors": authors}]}
+        page = {"data": {"repository": {"object": {"history": history}}}}
+        with (
+            patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": "a" * 40}}, [page]]),
+            patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+            self.assertRaisesRegex(ValueError, "Incomplete GitHub commit history"),
+        ):
+            WEBSITE.collect_contributors()
 
     def test_matching_truncated_histories_cannot_replace_contributor_snapshot(self):
         sha = "a" * 40
@@ -1546,6 +1585,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn("Translation sources changed:", error.getvalue())
                     self.assertIn("messages.po", error.getvalue())
                     self.assertNotIn("untranslated/fuzzy", error.getvalue())
+
+    def test_blank_language_selector_does_not_check_every_catalog(self):
+        for action in ("status", "check"):
+            for value in ("", " \t"):
+                with (
+                    self.subTest(action=action, value=value),
+                    patch.object(sys, "argv", ["website.py", "translations", action, "--language", value]),
+                    patch.object(website_i18n, "extract_catalogs") as extract,
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    with self.assertRaises(SystemExit) as failure:
+                        WEBSITE.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn("--language", error.getvalue())
+                    extract.assert_not_called()
 
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
@@ -1757,19 +1811,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
-    def test_new_pages_cannot_occupy_generated_redirect_directories(self):
+    def test_new_pages_cannot_occupy_generated_redirect_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             templates = root / "website/templates"
             templates.mkdir(parents=True)
             (templates / "page.html").write_text("<main>$title</main>")
             with patch.object(WEBSITE, "shared_blocks", return_value={}):
-                for route in ("showcases", "environments/demo", "ShowCases", "Environments/demo"):
+                for route in (
+                    "showcases", "environments/demo", "ShowCases", "Environments/demo",
+                    "_redirects", "_Redirects/demo",
+                ):
                     with self.subTest(route=route), self.assertRaisesRegex(ValueError, "redirect"):
                         WEBSITE.new_page(root, route, "Guide", "Example")
                 self.assertFalse((root / "website/public").exists())
-                page = WEBSITE.new_page(root, "guides/showcases", "Guide", "Example")
-                self.assertTrue(page.is_file())
+                for route in ("guides/showcases", "guides/_redirects"):
+                    page = WEBSITE.new_page(root, route, "Guide", "Example")
+                    self.assertTrue(page.is_file())
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
@@ -2074,6 +2132,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing aria-activedescendant target: removed",
                 "index.html: missing aria-owns target: stale-option",
                 "index.html: missing aria-activedescendant target: option other",
+            ])
+
+    def test_table_headers_reject_self_links_and_duplicate_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th id="a" headers="a">Name</th><th id="b">Date</th></tr>'
+                '<tr><td headers="a b a">Value</td><td headers="b">Today</td></tr></table>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "[headers]" in e], [
+                "index.html: th[headers] references itself: a",
+                "index.html: repeated td[headers] target: a",
             ])
 
     def test_table_headers_must_belong_to_the_same_table(self):
@@ -3390,6 +3461,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
                   '<desc data-i18n-skip="">Evidence</desc><text>Results</text></svg>')
         keys = [key for key, _, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
+
+    def test_localized_figure_paths_reach_shared_geometry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/flow.svg"
+            source = ('<svg><text><textPath href="../curves.svg#label">Start</textPath></text>'
+                      '<animateMotion><mpath xlink:href="../curves.svg#motion"/></animateMotion>'
+                      '<textPath href="#local"/><g xml:base="https://example.org/"><mpath href="remote.svg"/></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
     def test_localized_use_keeps_sibling_symbols_and_rebases_shared_sprites(self):
         with tempfile.TemporaryDirectory() as directory:

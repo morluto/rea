@@ -105,6 +105,25 @@ retained Evidence with `inspect_analysis_view` (`kind:
 `riscv_slots`, `avr_slots`, `m68k_entries`, `shared_handler_groups`, and
 `anomalies`, or `kind: "evidence-json"`).
 
+## Locate an ARM vector table after a header
+
+Set `base_address` to the address of file byte zero. REA adds
+`vector_table_offset` in bytes to obtain `vector_table_address`. For example,
+if the image starts at `0x08000000` and the first 512 bytes are a header,
+the table starts at `0x08000200`.
+
+```bash
+rea inspect-firmware-vector-table firmware.bin --architecture armv7-m \
+  --base-address 0x08000000 --vector-table-offset 512 \
+  --max-entries 16 --detail complete --json
+```
+
+Check both the file offset and the mapped address. The Reset slot at file
+offset 516 has `slot_address` equal to `0x8000204`. Passing the table address
+as the base counts the header twice and shifts that slot to `0x8000404`.
+Both choices yield `vtor_aligned: true` and read the same Reset word, so
+alignment and a plausible reset handler alone cannot confirm the mapping.
+
 ## Provenance and limitations
 
 - Architectural slot names (`Reset`, `HardFault`, `SysTick`,

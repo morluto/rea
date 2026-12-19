@@ -1747,6 +1747,61 @@ it("reports short Clang bundle, CCOB and CUDA fatbin headers as truncated", asyn
   }
 });
 
+const cutGpuMagics = [
+  ["cuda-fatbin", "CUDA fatbinary", cudaFixture().subarray(0, 4), 16],
+  [
+    "hip-bundle",
+    "Clang offload bundle",
+    Buffer.from("__CLANG_OFFLOAD_BUNDLE__", "latin1"),
+    32,
+  ],
+  ["hip-bundle", "CCOB", Buffer.from("CCOB", "latin1"), 20],
+] as const;
+
+it.each(
+  cutGpuMagics.flatMap(([format, label, magic, requiredBytes]) =>
+    Array.from({ length: magic.length - 1 }, (_, index) => ({
+      format,
+      label,
+      bytes: magic.subarray(0, index + 1),
+      requiredBytes,
+    })),
+  ),
+)(
+  "reports a $label magic with $bytes.length observed bytes at EOF as truncated",
+  async ({ format, label, bytes, requiredBytes }) => {
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format,
+          detail: `${label} header is truncated`,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes },
+        },
+      },
+    });
+  },
+);
+
+it.each(cutGpuMagics)(
+  "keeps a longer %s file that diverges inside the %s magic unsupported",
+  async (_format, _label, magic) => {
+    const bytes = Buffer.alloc(40);
+    magic.copy(bytes, 0, 0, magic.length - 1);
+    bytes[magic.length - 1] = magic[magic.length - 1]! ^ 0xff;
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "unsupported" } },
+    });
+  },
+);
+
 it("preserves standalone PTX BOM and trailing NUL bytes in the retained text artifact", async () => {
   const bytes = Buffer.from("\uFEFF" + ptxFixture + "\0");
   const result = await inspectSuccessfully(bytes);

@@ -9,8 +9,10 @@ The leading eight bytes `-rom1fs-` identify romfs regardless of filename.
 Reading the fixed superblock fields requires 16 bytes. For example, if the
 file ends just after the signature, `rea inspect-artifact image --json`
 reports `details.failure_kind: "truncated"` with `field: "superblock"`,
-`available_bytes: 8` and `required_bytes: 16`. Recover the complete image
-before retrying. The seven-byte prefix `-rom1fs` alone cannot identify romfs.
+`available_bytes: 8` and `required_bytes: 16`. A file that ends inside the
+signature, such as the seven-byte prefix `-rom1fs`, is reported the same way
+with `field: "magic"` and `required_bytes: 8`. Recover the complete image
+before retrying.
 
 The same reader serves CLI and MCP. The root is an archive with unknown
 executable architecture. `open_binary` reports `format: "romfs"`.
