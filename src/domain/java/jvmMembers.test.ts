@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   javaClassFile,
   javaClassFileWithOverloads,
+  javaClassFileWithInterfaces,
   javaClassFileWithReferences,
   javaClassFileWithCode,
   javaClassFileWithSizedCode,
@@ -10,10 +11,62 @@ import { ANALYSIS_VIEW_PAGE_BYTES } from "../analysisView/analysisViewErrors.js"
 import { jvmMemberFlagNames } from "./jvmAccessFlags.js";
 import { parseJvmClassMetadata } from "./jvmClassFile.js";
 import {
+  jvmMemberInputSchema,
+  JvmInterfacePage,
   JvmMemberPage,
   JvmReferencePage,
   jvmMemberResultSchema,
 } from "./jvmMembers.js";
+
+it("admits direct interface names and rejects unrelated member selectors", () => {
+  const input = { table: "interfaces", name: "sample/Reader" };
+  expect(jvmMemberInputSchema.safeParse(input).success).toBe(true);
+  for (const extra of [
+    { owner: "Hello" },
+    { descriptor: "()V" },
+    { include_bytecode: true },
+  ])
+    expect(jvmMemberInputSchema.safeParse({ ...input, ...extra }).success).toBe(
+      false,
+    );
+  for (const table of ["fields", "methods", "references"])
+    expect(
+      jvmMemberInputSchema.safeParse({ table, descriptor: "I" }).success,
+    ).toBe(true);
+});
+
+it("counts undecodable interface names separately from confirmed name matches", () => {
+  const bytes = javaClassFileWithInterfaces();
+  const start = bytes.indexOf("sample/Reader");
+  expect(start).toBeGreaterThan(0);
+  bytes[start] = 0;
+  const identity = parseJvmClassMetadata(bytes);
+  if (!identity) throw new Error("Expected an intact interface table");
+  const read = (name?: string) => {
+    const page = new JvmInterfacePage(
+      {
+        table: "interfaces",
+        offset: 0,
+        limit: 10,
+        ...(name === undefined ? {} : { name }),
+      },
+      identity,
+    );
+    expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
+    return page.result();
+  };
+  const all = read();
+  expect(all.items.map((item) => item.name)).toEqual([
+    "java/lang/AutoCloseable",
+    null,
+  ]);
+  expect(all.limitations).toHaveLength(1);
+  expect(read("java/lang/AutoCloseable")).toMatchObject({
+    items: [all.items[0]],
+    filter_coverage: { table_total: 2, unresolved: 1 },
+    coverage: { total: 1, exhausted: true },
+  });
+});
 
 it("preserves every declaration when repeated constant-pool text fills a page", () => {
   const base = javaClassFile(65_535).subarray(0, -14);

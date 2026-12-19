@@ -617,10 +617,17 @@ describe("Registration refusals of contract commands", () => {
       expect(schema.safeParse(refused).success, String(refused)).toBe(false);
   });
 
-  it("publishes both JVM table conditions with the registered CLI option names", () => {
+  it("publishes JVM table conditions with the registered CLI option names", () => {
     const options = registered.get("inspect-jvm-members")!
       .options as z.ZodObject;
     expect(inputJsonSchema(options).allOf).toEqual([
+      {
+        if: { required: ["descriptor"] },
+        then: {
+          required: ["table"],
+          properties: { table: { enum: ["fields", "methods", "references"] } },
+        },
+      },
       {
         if: { required: ["owner"] },
         then: {
