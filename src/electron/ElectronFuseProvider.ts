@@ -60,6 +60,7 @@ export class ElectronFuseProvider implements ElectronFusePort {
       maxSentinelsPerSlice:
         input.max_sentinels_per_slice ??
         ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice,
+      maxFuses: input.max_fuses ?? ELECTRON_FUSE_LIMITS.maximumFuses,
     };
     let resolvedPath = input.path;
     let completed: ElectronFuseReport | undefined;
@@ -76,6 +77,7 @@ export class ElectronFuseProvider implements ElectronFusePort {
         selection: located.file,
         maxFileBytes: limits.maxFileBytes,
         maxSentinelsPerSlice: limits.maxSentinelsPerSlice,
+        maxFuses: limits.maxFuses,
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
       });
       completed = reportFor(image, located.selectedPath, resolvedPath, limits);
@@ -111,6 +113,7 @@ const reportFor = (
   limits: {
     readonly maxFileBytes: number;
     readonly maxSentinelsPerSlice: number;
+    readonly maxFuses: number;
   },
 ): ElectronFuseReport => {
   const findings = describeElectronFuseFindings(image.slices, image.format);

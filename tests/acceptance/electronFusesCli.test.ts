@@ -534,5 +534,61 @@ cliTest(
     expect(raisedEvidence.limitations.join(" ")).toContain(
       "at most 2 sentinels",
     );
+
+    const tooManyFuses = await cli.run({
+      arguments: [
+        "inspect-electron-fuses",
+        twoPath,
+        "--max-fuses",
+        "1",
+        "--json",
+      ],
+    });
+    expect(tooManyFuses.exitCode).toBe(1);
+    expect(tooManyFuses.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_fuses: 1 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_fuses",
+          effective_value: 1,
+          unit: "count",
+          minimum: 1,
+          maximum: 262_144,
+          default_value: 65_536,
+          applies_at: "next_call",
+        },
+      },
+    });
+    const fuseDetails = (
+      tooManyFuses.json as {
+        readonly details?: { readonly limit?: Record<string, unknown> };
+      }
+    ).details?.limit;
+    expect(fuseDetails).toBeDefined();
+    expect("required_value" in (fuseDetails ?? {})).toBe(false);
+
+    const raisedFuses = await cli.run({
+      arguments: [
+        "inspect-electron-fuses",
+        twoPath,
+        "--max-fuses",
+        "16",
+        "--json",
+      ],
+    });
+    expect(raisedFuses.exitCode, raisedFuses.stderr).toBe(0);
+    const raisedFuseEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(raisedFuses.json);
+    expect(raisedFuseEvidence.parameters).toEqual({
+      path: twoPath,
+      max_fuses: 16,
+    });
+    expect(raisedFuseEvidence.limitations.join(" ")).toContain(
+      "at most 16 decoded fuses",
+    );
   },
 );

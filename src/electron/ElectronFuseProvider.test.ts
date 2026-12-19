@@ -1032,6 +1032,49 @@ it("enforces per-call file and per-slice sentinel budgets with dynamic limitatio
       1, 1,
     ]);
   }
+
+  const wire = Buffer.concat([FUSE_SENTINEL, fuseWire(1, [0x31, 0x30, 0x31])]);
+  const fusedPath = join(root, "combined-fuses");
+  await writeFile(
+    fusedPath,
+    thinMacho(0x0100000c, Buffer.concat([wire, wire])),
+  );
+  const refusedFuses = await provider.inspect({
+    path: fusedPath,
+    max_fuses: 5,
+  });
+  expect(refusedFuses.ok).toBe(false);
+  if (!refusedFuses.ok) {
+    const projected = projectAnalysisError(refusedFuses.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_fuses: 5 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_fuses",
+          effective_value: 5,
+          unit: "count",
+          minimum: 1,
+          maximum: 262_144,
+          default_value: 65_536,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+  }
+  const raisedFuses = await provider.inspect({
+    path: fusedPath,
+    max_fuses: 6,
+  });
+  expect(raisedFuses.ok).toBe(true);
+  if (raisedFuses.ok) {
+    expect(raisedFuses.value.limitations.join(" ")).toContain(
+      "at most 6 decoded fuses",
+    );
+  }
 });
 
 it("follows the active framework binary while an inactive A version remains", async () => {

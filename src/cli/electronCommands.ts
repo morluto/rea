@@ -66,6 +66,10 @@ const registerElectronFuseCommand = (cli: CliInstance, logger: Logger): void =>
           description:
             "Maximum Electron fuse sentinels kept per slice (default 32, up to 4096)",
         },
+        max_fuses: {
+          description:
+            "Maximum decoded fuse entries kept across all slices (default 65536, up to 262144)",
+        },
       },
     },
     inspectWithService(

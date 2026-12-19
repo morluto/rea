@@ -100,7 +100,9 @@ export const electronFuseFailure = (
           : undefined;
     const limit = fileSize
       ? electronFuseBudgetLimit("max_file_bytes", maximum, requiredBytes)
-      : electronFuseBudgetLimit("max_sentinels_per_slice", maximum);
+      : name === "maximum_fuses"
+        ? electronFuseBudgetLimit("max_fuses", maximum)
+        : electronFuseBudgetLimit("max_sentinels_per_slice", maximum);
     return parseLimitConstraint(
       operation,
       fileSize ? "file-size" : "capacity",

@@ -237,6 +237,11 @@ fuseMcpTest(
       minimum: 1,
       maximum: 4096,
     });
+    expect(properties?.max_fuses).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 262_144,
+    });
 
     const root = await createTestTempDirectory("rea-fuse-mcp-budget-");
     const image = elfFuseImage([ELECTRON_FUSE_STATE_BYTES.enabled]);
@@ -356,6 +361,59 @@ fuseMcpTest(
     ).toBe(2);
     expect(raisedSentinelEvidence.limitations.join(" ")).toContain(
       "at most 2 sentinels",
+    );
+
+    const refusedFuses = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path: twoPath, max_fuses: 1 },
+    });
+    expect(refusedFuses.isError).toBe(true);
+    const fuseError = parseMcpToolError(refusedFuses);
+    expect(fuseError).toMatchObject({
+      error: {
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { maximum_fuses: 1 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_fuses",
+            effective_value: 1,
+            unit: "count",
+            minimum: 1,
+            maximum: 262_144,
+            default_value: 65_536,
+            applies_at: "next_call",
+          },
+        },
+      },
+    });
+    const fuseLimit = (
+      fuseError as {
+        readonly error?: {
+          readonly details?: { readonly limit?: Record<string, unknown> };
+        };
+      }
+    ).error?.details?.limit;
+    expect(fuseLimit).toBeDefined();
+    expect("required_value" in (fuseLimit ?? {})).toBe(false);
+
+    const raisedFuses = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path: twoPath, max_fuses: 16 },
+    });
+    expect(raisedFuses.isError, JSON.stringify(raisedFuses.content)).not.toBe(
+      true,
+    );
+    const raisedFuseEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(raisedFuses.structuredContent);
+    expect(raisedFuseEvidence.parameters).toEqual({
+      path: twoPath,
+      max_fuses: 16,
+    });
+    expect(raisedFuseEvidence.limitations.join(" ")).toContain(
+      "at most 16 decoded fuses",
     );
   },
 );

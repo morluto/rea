@@ -26,6 +26,12 @@ export const ELECTRON_FUSE_BUDGETS = {
     default_value: 32,
     unit: "count",
   },
+  max_fuses: {
+    minimum: 1,
+    maximum: 262_144,
+    default_value: 65_536,
+    unit: "count",
+  },
 } as const satisfies Record<string, ParameterBudget>;
 
 export type ElectronFuseBudget = keyof typeof ELECTRON_FUSE_BUDGETS;
@@ -193,6 +199,9 @@ export const inspectElectronFusesInputSchema = z.strictObject({
   ).describe(
     "Maximum Electron fuse sentinels kept per slice (default 32, up to 4096).",
   ),
+  max_fuses: parameterBudgetSchema(ELECTRON_FUSE_BUDGETS.max_fuses).describe(
+    "Maximum decoded fuse entries kept across all slices (default 65536, up to 262144).",
+  ),
 });
 
 export type ElectronFuseState = z.infer<typeof fuseStateSchema>;
@@ -358,6 +367,10 @@ const validateReportBounds = (
         context,
       );
   }
+  const sentinelOffsets = report.slices.map(
+    (slice) =>
+      new Set(slice.sentinels.map((sentinel) => sentinel.sentinel_offset)),
+  );
   const expected = new Set(
     describeElectronFuseFindings(
       report.slices,
@@ -372,10 +385,9 @@ const validateReportBounds = (
         message:
           "Runtime implication is not supported by the reported fuse bytes and applicability.",
       });
-    const slice = report.slices[implication.slice_index];
     if (
-      slice?.sentinels.some(
-        (sentinel) => sentinel.sentinel_offset === implication.sentinel_offset,
+      sentinelOffsets[implication.slice_index]?.has(
+        implication.sentinel_offset,
       ) !== true
     )
       context.addIssue({

@@ -111,6 +111,7 @@ it("omits defaulted budget parameters from Evidence and preserves explicit ones"
     path: report.artifact.selected_path,
     max_file_bytes: 2048,
     max_sentinels_per_slice: 4,
+    max_fuses: 128,
   });
   expect(explicit.ok).toBe(true);
   if (explicit.ok) {
@@ -118,6 +119,7 @@ it("omits defaulted budget parameters from Evidence and preserves explicit ones"
       path: report.artifact.selected_path,
       max_file_bytes: 2048,
       max_sentinels_per_slice: 4,
+      max_fuses: 128,
     });
   }
 });
