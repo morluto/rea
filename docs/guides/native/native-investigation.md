@@ -170,6 +170,18 @@ that summary, follow `details.reported_limits.agent_budget.next` to page
 the complete record. Reducing the row count of a references view addresses
 the separate projection allowance, not the initial tool reply.
 
+`procedure_address`, `procedure_callees`, `procedure_callers` and
+`resolve_containing_procedure` are also agent-budget operations. With `detail`
+omitted, each returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+and otherwise the retained summary. MCP sessions that do not retain Evidence or
+offer `inspect_analysis_view` deliver the complete Evidence within the transport
+limit, as does explicit `detail: "complete"`. If a retaining MCP session withholds
+the summary, follow `details.reported_limits.agent_budget.next` to page the
+complete record. `detail: "summary"` retains the complete Evidence and returns
+selected facts with a context digest for the native-observation and
+native-context views.
+
 For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
 ```bash
