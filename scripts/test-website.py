@@ -3916,6 +3916,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("runtime", "Save"), keys)
             self.assertIn("Save", read_runtime(root))
 
+    def test_runtime_errors_identify_script_and_call_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/player/help.mjs"
+            script.parent.mkdir(parents=True)
+            for invalid in ('t(dynamic)', r't("Bad \x20 escape")'):
+                with self.subTest(invalid=invalid):
+                    script.write_text('t("First");\n\nt("Second");\n' + invalid)
+                    with self.assertRaisesRegex(ValueError, "assets/player/help.mjs:4:"):
+                        read_runtime(root)
+
     def test_runtime_literal_can_describe_a_translation_call(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
