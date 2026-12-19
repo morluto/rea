@@ -156,17 +156,15 @@ const evaluate = (path, platform, values = new Map()) => {
         : UNKNOWN;
     }
     case "LogicalExpression": {
+      if (node.operator !== "&&" && node.operator !== "||") return UNKNOWN;
+      const shortCircuitValue = node.operator === "||";
       const left = visit(path.get("left"));
+      if (left === shortCircuitValue) return shortCircuitValue;
       const right = visit(path.get("right"));
-      if (node.operator === "&&") {
-        if (left === false || right === false) return false;
-        return left === true && right === true ? true : UNKNOWN;
-      }
-      if (node.operator === "||") {
-        if (left === true || right === true) return true;
-        return left === false && right === false ? false : UNKNOWN;
-      }
-      return UNKNOWN;
+      if (right === shortCircuitValue) return shortCircuitValue;
+      return left === !shortCircuitValue && right === !shortCircuitValue
+        ? !shortCircuitValue
+        : UNKNOWN;
     }
     case "CallExpression": {
       const { callee } = node;

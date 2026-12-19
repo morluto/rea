@@ -115,6 +115,20 @@ it("evaluates shared gate constants independently for Linux and macOS", async ()
   expect((await discover(directory)).stdout.trim()).toBe(path);
 });
 
+it("discovers gates that reference short-circuited constants", async () => {
+  const and = `${DIRECTORY}/shortCircuitAnd.test.ts`;
+  const or = `${DIRECTORY}/shortCircuitOr.test.ts`;
+  const directory = await fixtureRepository({
+    [and]:
+      'const a = false && b; const b = a; it.runIf(process.platform === "darwin" || a || b)("mac", () => {});',
+    [or]: 'const a = true || b; const b = a; it.runIf(process.platform === "darwin" || !a || !b)("mac", () => {});',
+  });
+  expect((await discover(directory)).stdout.trim().split("\n").sort()).toEqual([
+    and,
+    or,
+  ]);
+});
+
 it("lists exactly the tracked tests that run on macOS but never on Linux", async () => {
   const directory = await fixtureRepository(
     Object.fromEntries(
