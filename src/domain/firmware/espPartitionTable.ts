@@ -85,12 +85,14 @@ export const decodeEspPartitionTable = (
   for (let slot = 0; slot < MAX_ENTRIES; slot += 1) {
     const at = slot * ENTRY_BYTES;
     const entry = bytes.subarray(at, at + ENTRY_BYTES);
+    if (entry.length === 0)
+      return err(
+        `the bytes end at table-relative offset ${offsetText(at)} before entry ${String(slot)}, with no terminating entry`,
+      );
     if (entry.length < ENTRY_BYTES) {
       const detail = `the bytes end at ${offsetText(at + entry.length)}, inside entry ${String(slot)}`;
       return err(
-        entry.length > 0 &&
-          bytes.length >= 2 &&
-          u16(bytes, 0) === PARTITION_MAGIC
+        bytes.length >= 2 && u16(bytes, 0) === PARTITION_MAGIC
           ? truncatedInput("esp-flash-image", detail, {
               offset: at,
               field: "partition_table",
