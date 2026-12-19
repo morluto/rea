@@ -729,6 +729,33 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual([tag["content"] for tag in alias.select('meta[property="og:image" i]')], ["card.png"])
             self.assertEqual([tag["content"] for tag in alias.select('meta[name="twitter:card" i]')], ["summary"])
 
+    def test_hreflang_matching_ignores_language_tag_case_but_preserves_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "zh-CN").mkdir()
+            pages = {}
+            for language, route, codes in (
+                ("en", "", ("EN", "zh-cn", "X-Default")),
+                ("zh-CN", "zh-CN", ("en", "zh-CN", "x-default")),
+            ):
+                page = VERIFY.HtmlReferences()
+                page.feed(
+                    f'<html lang="{language}"><head>'
+                    f'<link rel="alternate" hreflang="{codes[0]}" href="https://rea.tools/">'
+                    f'<link rel="alternate" hreflang="{codes[1]}" href="https://rea.tools/zh-CN/">'
+                    f'<link rel="alternate" hreflang="{codes[2]}" href="https://rea.tools/">'
+                    '</head></html>'
+                )
+                pages[site / route / "index.html"] = page
+            _, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertEqual([error for error in errors if "hreflang" in error], [])
+            duplicate = VERIFY.HtmlReferences()
+            duplicate.feed(
+                '<link rel="alternate" hreflang="zh-CN" href="https://rea.tools/zh-CN/">'
+                '<link rel="alternate" hreflang="zh-cn" href="https://rea.tools/other/">'
+            )
+            self.assertIn("hreflang:zh-cn", duplicate.duplicate_ids)
+
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
             with self.subTest(relations=relations), tempfile.TemporaryDirectory() as directory:
@@ -3407,9 +3434,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         self.assertEqual(parser.direction, language["dir"])
                     if parser.translation_fallback:
                         self.assertTrue(parser.noindex)
-                        self.assertNotIn(code, parser.alternates)
+                        self.assertNotIn(code.lower(), parser.alternates)
                     else:
-                        self.assertEqual(parser.alternates[code], WEBSITE.page_url(site, path))
+                        self.assertEqual(parser.alternates[code.lower()], WEBSITE.page_url(site, path))
                     self.assertEqual(parser.alternates, english.alternates)
                     self.assertTrue(set(parser.copy_targets) <= parser.ids)
         for fixture in WEBSITE.NOTES_FIXTURES:
