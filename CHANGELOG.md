@@ -88,6 +88,8 @@
 
 - Show reading-page controls immediately and update their labels when translations load.
 
+- Preserve link and image titles that end in a backslash in Markdown exports. [#21497](https://github.com/morluto/rea/pull/21497). Thanks @ShuaixinHuang.
+
 - Keep contributor search usable while translated result counts load or when translation fails.
 
 - Keep guide search available while translations load and when they fail. [#21394](https://github.com/morluto/rea/pull/21394). Thanks @2SinceJuly.
