@@ -1993,15 +1993,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
     def test_space_separated_refresh_targets_reach_both_checks(self):
         with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
             (site / "index.html").write_text(
                 '<meta http-equiv="refresh" content="5 URL=missing.html">'
+                '<meta http-equiv="refresh" content="0 https://example.org/">'
                 '<meta http-equiv="refresh" content="10">'
             )
             from website_references import html_references
 
-            self.assertEqual(html_references('<meta http-equiv="refresh" content="0 https://example.org/">'),
-                             ["https://example.org/"])
+            self.assertIn("https://example.org/", AUDIT.external_links(root).links)
             self.assertEqual(html_references('<meta http-equiv="refresh" content="5invalid">'), [])
             errors = VERIFY.check_site(site)[3]
             self.assertIn("index.html: missing local target: missing.html", errors)
