@@ -144,3 +144,51 @@ await test("a late clipboard result does not replace the latest section link sta
   assert.equal(await toast.textContent(), "Link added to address bar");
   assert.equal(new URL(page.url()).hash, "#second");
 });
+
+await test("contents and copy labels keep heading image alternatives and line breaks", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body = `<!doctype html><html lang="en"><head><script src="/assets/page.js" defer></script></head><body><main id="main"><article class="article">
+<section class="article-section" id="first"><h2>First</h2><p>One.</p></section>
+<section class="article-section" id="keys"><h2>Press <img src="key.png" alt="Enter"><img hidden src="old.png" alt="Old"></h2><p>Two.</p></section>
+<section class="article-section" id="quick"><h2><img src="title.png" alt="Quick start"></h2><p>Three.</p></section>
+<section class="article-section" id="last"><h2>Last<br>part</h2><p>Four.</p></section>
+</article></main></body></html>`;
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/page.js")
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.goto(`${origin}/`);
+  await page.locator(".toc a").first().waitFor();
+  assert.deepEqual(await page.locator(".toc a").allTextContents(), [
+    "First",
+    "Press Enter",
+    "Quick start",
+    "Last part",
+  ]);
+  assert.deepEqual(
+    await page
+      .locator(".anchor-btn")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("aria-label")),
+      ),
+    [
+      "Copy link to section: First",
+      "Copy link to section: Press Enter",
+      "Copy link to section: Quick start",
+      "Copy link to section: Last part",
+    ],
+  );
+});
