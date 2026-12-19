@@ -141,9 +141,19 @@ export const runOneShotCli = async (
   }
 
   const { loadCliRuntime } = await import("./cliLoader.js");
-  const runtime = await loadCliRuntime(global, environment, savedDefaults, {
-    finalizeJavaScriptAnalysis: true,
-  });
+  const completion =
+    global === undefined
+      ? (await import("./cli/completions.js")).readCliCompletionInput(
+          cliArguments,
+          snapshotEnvironment(environment, HOST_PLATFORM.platform),
+        )
+      : undefined;
+  const runtime = await loadCliRuntime(
+    global ?? completion,
+    environment,
+    savedDefaults,
+    { finalizeJavaScriptAnalysis: true },
+  );
   host.ownCliResources(runtime.closeCliResources);
   const { createCliResultOutput, cliOutputCancellationStatus } =
     await import("./cli/cliResultOutput.js");
@@ -155,6 +165,7 @@ export const runOneShotCli = async (
   );
   try {
     await runtime.createCli(resultOutput).serve([...cliArguments], {
+      completion,
       stdout: (output) => {
         if (resultOutput?.handled) {
           if (resultOutput.failed && !host.stdoutClosed())

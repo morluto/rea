@@ -19,6 +19,7 @@ import {
   CONTAINER_SCAN_CHUNK_BYTES,
   gpuCount,
   rejectGpu,
+  rejectGpuTruncatedHeader,
   type GpuSource,
 } from "./GpuSource.js";
 import { gpuObject } from "./GpuObject.js";
@@ -29,8 +30,10 @@ import {
 } from "./AmdGpuTarget.js";
 export const CLANG_BUNDLE_MAGIC = Buffer.from("__CLANG_OFFLOAD_BUNDLE__");
 export const CCOB_MAGIC = Buffer.from("CCOB");
-const CLANG_BUNDLE_HEADER_BYTES = 32;
+export const CLANG_BUNDLE_HEADER_BYTES = 32;
+export const CCOB_MIN_HEADER_BYTES = 20;
 const CLANG_BUNDLE_ENTRY_BYTES = 24;
+const HIP_BUNDLE_FORMAT = "hip-bundle";
 export const readClangBundleDirectory = async (
   source: GpuSource,
   base: number,
@@ -46,9 +49,19 @@ export const readClangBundleDirectory = async (
   const maxEntries = budgets?.maxParserEntries ?? DEFAULT_GPU_PARSER_ENTRIES;
   const maxIdBytes = budgets?.maxTokenBytes ?? DEFAULT_GPU_TOKEN_BYTES;
   const maxDirectoryBytes = budgets?.maxReportBytes ?? DEFAULT_GPU_REPORT_BYTES;
-  const header = await source.read(base, CLANG_BUNDLE_HEADER_BYTES);
+  const header = await source.read(
+    base,
+    Math.min(CLANG_BUNDLE_HEADER_BYTES, source.size - base),
+  );
   if (!header.subarray(0, CLANG_BUNDLE_MAGIC.length).equals(CLANG_BUNDLE_MAGIC))
     rejectGpu("Invalid Clang offload bundle magic");
+  if (header.length < CLANG_BUNDLE_HEADER_BYTES)
+    rejectGpuTruncatedHeader("Clang offload bundle header is truncated", {
+      format: HIP_BUNDLE_FORMAT,
+      offset: base,
+      availableBytes: header.length,
+      requiredBytes: CLANG_BUNDLE_HEADER_BYTES,
+    });
   const declaredCount = new BinaryReader(
     header,
     true,
@@ -154,36 +167,57 @@ export const readClangBundleDirectory = async (
   }
   return { declarations, end: Math.max(position, lastPayloadEnd) };
 };
-export const readCcobHeader = (bytes: Buffer, remaining: number) => {
-  if (bytes.length < 20) rejectGpu("CCOB header is truncated");
+export const readCcobHeader = (
+  bytes: Buffer,
+  remaining: number,
+  offset = 0,
+) => {
   if (!bytes.subarray(0, CCOB_MAGIC.length).equals(CCOB_MAGIC))
     rejectGpu("Invalid CCOB magic");
+  if (bytes.length < 6)
+    rejectGpuTruncatedHeader("CCOB header is truncated", {
+      format: HIP_BUNDLE_FORMAT,
+      offset,
+      availableBytes: bytes.length,
+      requiredBytes: CCOB_MIN_HEADER_BYTES,
+    });
   const reader = new BinaryReader(bytes, true, "ccob");
-  const version = reader.u16(4),
-    method = reader.u16(6);
-  let width: number, total: number, decoded: bigint, hash: bigint;
-  if (version === 1) {
-    width = 20;
-    total = remaining;
-    decoded = reader.word(8, 32);
-    hash = reader.word(12, 64);
-  } else if (version === 2) {
-    width = 24;
-    if (bytes.length < width) rejectGpu("CCOB v2 header is truncated");
-    total = reader.u32(8);
-    decoded = reader.word(12, 32);
-    hash = reader.word(16, 64);
-  } else if (version === 3) {
-    width = 32;
-    if (bytes.length < width) rejectGpu("CCOB v3 header is truncated");
-    total = gpuCount(reader.word(8, 64));
-    decoded = reader.word(16, 64);
-    hash = reader.word(24, 64);
-  } else
+  const version = reader.u16(4);
+  if (version !== 1 && version !== 2 && version !== 3)
     throw new BinaryFormatFailure(
       "unsupported",
       `Unsupported CCOB version ${version}`,
     );
+  const width = version === 1 ? 20 : version === 2 ? 24 : 32;
+  if (bytes.length < width)
+    rejectGpuTruncatedHeader(
+      version === 2
+        ? "CCOB v2 header is truncated"
+        : version === 3
+          ? "CCOB v3 header is truncated"
+          : "CCOB header is truncated",
+      {
+        format: HIP_BUNDLE_FORMAT,
+        offset,
+        availableBytes: bytes.length,
+        requiredBytes: width,
+      },
+    );
+  const method = reader.u16(6);
+  let total: number, decoded: bigint, hash: bigint;
+  if (version === 1) {
+    total = remaining;
+    decoded = reader.word(8, 32);
+    hash = reader.word(12, 64);
+  } else if (version === 2) {
+    total = reader.u32(8);
+    decoded = reader.word(12, 32);
+    hash = reader.word(16, 64);
+  } else {
+    total = gpuCount(reader.word(8, 64));
+    decoded = reader.word(16, 64);
+    hash = reader.word(24, 64);
+  }
   if (total < width || total > remaining)
     rejectGpu("CCOB declared extent is invalid");
   return { version, method, width, total, decoded, hash };

@@ -481,6 +481,27 @@ it("refuses an image whose layout LEBs are both unverified wear-leveling copies"
   }
 });
 
+it("reports a UBI# file cut short before the erase-counter header as truncated", async () => {
+  const header = twoVolumeUbiImage().subarray(0, 32);
+  const reader = new UbiImageArtifactReader(
+    await writeCarrier("short.ubi", header),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "ubi-image",
+        offset: 0,
+        field: "erase-counter",
+        extent: { availableBytes: 32, requiredBytes: 64 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("keeps the LEB mapping private to the reader", async () => {
   const path = await writeCarrier("nand.ubi", twoVolumeUbiImage());
   const reader = new UbiImageArtifactReader(path);

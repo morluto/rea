@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { parse } from "yaml";
 import { z } from "zod";
+import { conditionValue } from "../support/workflowSteps.js";
 
 const WORKFLOW = join(".github", "workflows", "ci.yml");
 
@@ -229,30 +230,44 @@ it("keeps every explicit focused CI test path executable after file moves", asyn
   expect(missing.filter((path) => path !== undefined)).toEqual([]);
 });
 
-it("checks the complete source with the fallback compiler before Windows build reuse", async () => {
+it("checks Windows source independently of the built runtime and native fixtures", async () => {
   const workflow = workflowSchema.parse(
     parse(await readFile(WORKFLOW, "utf8")),
   );
   const steps = workflow.jobs["windows-curated"]?.steps ?? [];
-  const restored = steps.findIndex(
-    (step) => step.with?.name === "rea-build-cache",
-  );
   const baseline = workflow.jobs["package-e2e"]?.steps ?? [];
   const shared = baseline.find((step) => step.with?.name === "rea-build-cache");
   expect(shared).toBeDefined();
   expect(shared?.if).toBeUndefined();
-  const checked = steps.findIndex(
-    (step) =>
-      step.run ===
-      "node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck",
+
+  const compilerRow = "matrix.suite == 'typecheck'";
+  const runtimeRows = "matrix.suite != 'typecheck'";
+  for (const artifact of ["rea-build-cache", "windows-native-controls"]) {
+    expect(steps.find((step) => step.with?.name === artifact)?.if).toBe(
+      runtimeRows,
+    );
+  }
+  for (const command of [
+    "npm run verify:windows-native:artifact",
+    "npm run build:cached",
+  ]) {
+    expect(steps.find((step) => step.run === command)?.if).toBe(runtimeRows);
+  }
+  expect(
+    steps.find((step) => step.name === "Restore Windows typecheck cache")?.if,
+  ).toBe(compilerRow);
+  expect(
+    steps.find(
+      (step) =>
+        step.run ===
+        "node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck",
+    )?.if,
+  ).toBe(compilerRow);
+  expect(
+    steps.find((step) => step.name === "Save Windows typecheck cache")?.if,
+  ).toContain(
+    "success() && matrix.suite == 'typecheck' && steps.npm-cache.outputs.can-save == 'true'",
   );
-  const built = steps.findIndex((step) => step.run === "npm run build:cached");
-  expect(restored).toBeGreaterThan(-1);
-  expect(steps[restored]?.if).toBeUndefined();
-  expect(checked).toBeGreaterThan(-1);
-  expect(restored).toBeGreaterThan(checked);
-  expect(steps[checked]?.if).toBe("matrix.suite == 'capabilities'");
-  expect(built).toBeGreaterThan(restored);
   const vitestRuns = steps
     .map((step) => step.run)
     .filter((value) => value?.includes("npx vitest run"));
@@ -270,28 +285,59 @@ it("checks the complete source with the fallback compiler before Windows build r
   }
 });
 
-it("schedules Windows capability, installed package, and portable checks independently", async () => {
+it("schedules Windows capability, compiler, installed package, and portable checks independently", async () => {
   const workflow = workflowSchema.parse(
     parse(await readFile(WORKFLOW, "utf8")),
   );
   const job = workflow.jobs["windows-curated"];
-  expect(job?.strategy).toMatchObject({
-    "fail-fast": false,
-    matrix: { suite: ["capabilities", "package", "portable"] },
-  });
+  const strategy = z
+    .object({
+      "fail-fast": z.literal(false),
+      matrix: z.object({ suite: z.string() }),
+    })
+    .parse(job?.strategy);
+  for (const [packageLane, suites] of [
+    ["true", ["capabilities", "package", "portable", "typecheck"]],
+    ["false", ["capabilities"]],
+  ] as const) {
+    expect(
+      conditionValue(strategy.matrix.suite, {
+        fromJSON: JSON.parse,
+        needs: { changes: { outputs: { package: packageLane } } },
+      }),
+    ).toEqual(suites);
+  }
   const steps = job?.steps ?? [];
   const conditionOf = (command: string) =>
     steps.find((step) => step.run?.includes(command))?.if;
+  const curatedCapabilities =
+    "matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'";
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
-    "matrix.suite == 'capabilities'",
+    curatedCapabilities,
+  );
+  expect(conditionOf("node scripts/ci/test-group.mjs selected 1/1")).toBe(
+    "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
+  );
+  const portableCommandSteps = steps.filter((step) =>
+    step.run?.includes("tests/process-global/portableCommand.test.ts"),
+  );
+  expect(portableCommandSteps.map((step) => step.if)).toEqual([
+    curatedCapabilities,
+  ]);
+  expect(portableCommandSteps[0]?.name).toBe(
+    "Run curated Windows capability tests",
+  );
+  expect(portableCommandSteps[0]?.run).toMatch(
+    /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
+  );
+  expect(portableCommandSteps[0]?.run).not.toMatch(
+    /(?:^|\s)(?:-t|--testNamePattern|--tagsFilter)(?:[=\s]|$)/u,
   );
   const inspectorSteps = steps.filter(
     (step) =>
       step.run === "node scripts/verify/inspector/runtime-observation.mjs",
   );
-  expect(inspectorSteps.map((step) => step.if)).toEqual([
-    "matrix.suite == 'capabilities'",
-  ]);
+  expect(inspectorSteps.map((step) => step.if)).toEqual([curatedCapabilities]);
   expect(conditionOf("node scripts/verify-windows-package.mjs")).toBe(
     "matrix.suite == 'package'",
   );
@@ -300,7 +346,6 @@ it("schedules Windows capability, installed package, and portable checks indepen
       .filter((step) => step.if === "matrix.suite == 'portable'")
       .map((step) => step.name),
   ).toEqual([
-    "Verify portable MCP full-duplex stdio",
     "Prepare portable runtime",
     "Verify portable runtime with Windows PowerShell 5.1",
     "Verify portable runtime with PowerShell 7",

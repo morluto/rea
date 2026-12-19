@@ -23,11 +23,14 @@ unknown while retaining the stored address range.
 
 `load_config` reports fields only when its declared `Size` covers the entire
 field. MSVC x86 images often declare a 64-byte load-config data directory while
-the structure's own `Size` is larger; like the Windows loader, REA reads `Size`
-bytes when they are file-backed in one run, and reports both
-`directory.size` and `size`. `structure_location` is the file range of the
-`Size` bytes REA checked; Evidence locations include it beside the declared
-directory range when the two differ. Unavailable fields are `null`; a covered zero pointer remains `"0x0"`.
+the structure's own `Size` is larger. REA reads 4 bytes for `Size`, checks
+that its declared extent is contiguously file-backed, then rereads up to 512
+bytes from the structure's start to decode fields. The highest supported
+field ends at byte 176 for PE32 and byte 288 for PE32+. The report includes
+both `directory.size` and `size`. `structure_location` gives the entire range
+covered by `Size`. Evidence locations include that range beside the declared
+directory range when they differ. Unavailable fields are `null`. A covered
+zero pointer remains `"0x0"`.
 The report includes the security cookie, PE32 SafeSEH table/count, CFG pointers
 and table/count, address-taken IAT and long-jump tables/counts, EH continuation
 table/count, and XFG check pointer. CHPE and dynamic relocation pointers are raw
