@@ -41,6 +41,11 @@ export REA_VINEFLOWER_COMMAND=/absolute/path/to/vineflower
 rea inspect-jvm-decompiler --json
 ```
 
+To use the same launcher in your MCP client, run `npx rea-agents@latest setup`
+with `REA_VINEFLOWER_COMMAND` set. You can ask your agent to run it.
+Review the planned changes before approving them. Restart your client and
+call `inspect_jvm_decompiler` to check the saved path and version.
+
 ## Public operations
 
 | MCP tool                 | CLI command                                    | Result                                                                                              |
