@@ -466,3 +466,62 @@ for (const [kind, markup] of [
     );
   });
 }
+
+await test("language links honor cancellation and carry the fragment on a middle click", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details class="language-picker" open>
+      <summary>Language</summary>
+      <a href="/hi/" data-language="hi">Hindi</a>
+    </details>
+    <script type="module" src="i18n.js"></script>`,
+  );
+  await page.evaluate(() => {
+    location.hash = "entry";
+  });
+  const link = page.getByRole("link");
+  for (const button of ["left", "middle"]) {
+    await page.evaluate(
+      (eventType) => {
+        document.addEventListener(
+          eventType,
+          (event) => event.preventDefault(),
+          {
+            capture: true,
+            once: true,
+          },
+        );
+      },
+      button === "left" ? "click" : "auxclick",
+    );
+    await link.click({ button });
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("rea-language")),
+      null,
+    );
+    assert.equal(await link.getAttribute("href"), "/hi/");
+  }
+
+  const choice = await link.evaluate((node) => {
+    document.addEventListener("auxclick", (event) => event.preventDefault(), {
+      once: true,
+    });
+    node.dispatchEvent(
+      new MouseEvent("auxclick", {
+        button: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    return { language: localStorage.getItem("rea-language"), href: node.href };
+  });
+  assert.deepEqual(choice, {
+    language: "hi",
+    href: "https://rea.tools/hi/#entry",
+  });
+});
