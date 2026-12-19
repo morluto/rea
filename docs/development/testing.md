@@ -1624,6 +1624,10 @@ selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
 
+The read-only PR CI health reporter and its type declaration use their declared
+tests on fast pull requests. A change that also touches a shared CI input
+runs the full suite.
+
 The PR falls back to the complete fast suite when it cannot decide:
 
 - a shared production boundary (`src/process/`, `src/filesystem/`,
