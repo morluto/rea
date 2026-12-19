@@ -26,7 +26,6 @@ export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
 const ISO9660_ZERO_SECTOR = Buffer.alloc(ISO9660_SECTOR_BYTES);
 export const ISO9660_DESCRIPTOR_OFFSET = 16 * ISO9660_SECTOR_BYTES;
-/** Descriptor type and the CD001 identifier; the version byte follows. */
 export const ISO9660_SIGNATURE_BYTES = 6;
 export const ISO9660_RECOGNITION_BYTES =
   ISO9660_DESCRIPTOR_OFFSET + ISO9660_SIGNATURE_BYTES;
