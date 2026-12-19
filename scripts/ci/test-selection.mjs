@@ -307,25 +307,22 @@ const untracedInput = (path) =>
         ? `Input is not traced to tests: ${path}`
         : undefined;
 
-const SPECIFIER =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
-const staticTemplateSpecifiers = function* (source) {
-  if (!source.includes("`.")) return;
-  const { tokens } = tokenize(source);
+const moduleSpecifiers = function* (source, tokens) {
   for (const [index, token] of tokens.entries()) {
-    if (
-      token.kind !== "string" ||
-      token.opensSubstitution ||
-      source[token.start] !== "`"
-    )
-      continue;
-    if (tokens[index - 1]?.text !== "(") continue;
+    if (token.kind !== "string" || token.opensSubstitution) continue;
+    const previous = tokens[index - 1]?.text;
     const callee = tokens[index - 2]?.text;
-    if (
-      callee !== "import" &&
-      !(callee === "URL" && tokens[index - 3]?.text === "new")
-    )
+    const call =
+      previous === "(" &&
+      (callee === "import" ||
+        (callee === "URL" && tokens[index - 3]?.text === "new"));
+    if (source[token.start] !== "`") {
+      if (!call && previous !== "from" && previous !== "import") continue;
+      const path = quotedSourceText(source, token);
+      if (path?.startsWith("./") || path?.startsWith("../")) yield path;
       continue;
+    }
+    if (!call) continue;
     const next = tokens[index + 1]?.text;
     if (next !== "," && next !== ")") continue;
     const end = source.indexOf("`", token.start + 1);
@@ -339,9 +336,8 @@ const staticTemplateSpecifiers = function* (source) {
   }
 };
 const vitestImports = ["mock", "doMock", "importActual", "importMock"];
-const vitestSpecifiers = function* (source) {
+const vitestSpecifiers = function* (source, tokens) {
   if (!vitestImports.some((method) => source.includes(method))) return;
-  const { tokens } = tokenize(source);
   for (let index = 0; index < tokens.length; index += 1) {
     if (tokens[index].kind !== "id" || tokens[index].text !== "vi") continue;
     if (tokens[index + 1]?.text !== ".") continue;
@@ -357,15 +353,17 @@ const vitestSpecifiers = function* (source) {
   }
 };
 
-const importsOf = (path, source) =>
-  [
-    ...Array.from(source.matchAll(SPECIFIER), ([, specifier]) => specifier),
-    ...staticTemplateSpecifiers(source),
-    ...vitestSpecifiers(source),
+const importsOf = (path, source) => {
+  if (!/["'`]\./u.test(source)) return [];
+  const { tokens } = tokenize(source);
+  return [
+    ...moduleSpecifiers(source, tokens),
+    ...vitestSpecifiers(source, tokens),
   ].flatMap((specifier) => {
     const target = posix.normalize(posix.join(posix.dirname(path), specifier));
     return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
   });
+};
 
 export function traceAffectedTests({ files, snapshot }) {
   const untraced = files.flatMap((path) => untracedInput(path) ?? []);
