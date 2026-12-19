@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Pack this checkout as the REA a build computer runs, the archive REA_BUILD_COMPUTER_REA_ARCHIVE names:
-// `npm pack`, its package folder as rea-prod with the lockfile, production dependencies installed with
-// `npm ci --omit=dev --omit=optional`, then rea-prod as a .tar.xz.
-// Usage: node scripts/pack-build-computer-runtime.mjs <archive.tar.xz>
 import { spawnSync } from "node:child_process";
 import { copyFile, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";

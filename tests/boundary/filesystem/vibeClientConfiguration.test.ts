@@ -190,7 +190,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       },
     ]);
 
-    // Doctor recognizes the registration as aligned and owned
     const doctorStatus = await readVibeStatus(home, env);
     expect(doctorStatus).toMatchObject({
       client: "vibe",
@@ -201,12 +200,10 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: null,
     });
 
-    // Re-running setup keeps a single REA entry without rewriting
     expect(await inspect()).toEqual({ status: "already_current" });
     expect(await configure()).toEqual({ status: "unchanged" });
     expect(await readFile(configPath, "utf8")).toBe(afterFirst);
 
-    // Uninstall removes only the REA-owned row and preserves siblings + unrelated TOML
     const uninstall = await uninstallFromHome(home, env);
     expect(uninstall.status).toBe("complete");
     expect(uninstall.items.find(({ name }) => name === "vibe")).toMatchObject({
@@ -225,7 +222,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     await mkdir(vibeHome, { recursive: true });
     const launcher = currentLauncher();
 
-    // Case 1: user-owned stdio server named "rea"
     const foreignStdio = [
       "[[mcp_servers]]",
       'name = "rea"',
@@ -268,7 +264,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ).toBe("retained");
     expect(await readFile(configPath, "utf8")).toBe(foreignStdio);
 
-    // Case 2: user-owned remote streamable-http entry named "rea"
     const foreignRemote = [
       "[[mcp_servers]]",
       'name = "rea"',
@@ -285,7 +280,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
     expect(await readFile(configPath, "utf8")).toBe(foreignRemote);
 
-    // Case 3: duplicate "rea" rows where an earlier row is foreign and last row is REA-owned
     const shadowedForeign = [
       foreignStdio,
       "[[mcp_servers]]",
@@ -318,7 +312,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
     expect(await readFile(configPath, "utf8")).toBe(shadowedForeign);
 
-    // Case 4: duplicate "rea" rows where an earlier row has unknown ownership (remote) and last row is REA-owned
     const shadowedUnknown = [
       foreignRemote,
       "[[mcp_servers]]",
@@ -336,7 +329,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("unknown ownership"),
     });
 
-    // Case 5: duplicate REA-owned "rea" rows report stale in doctor and collapse cleanly on setup
     const duplicateOwned = [
       "[[mcp_servers]]",
       'name = "rea"',
@@ -377,7 +369,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     await mkdir(vibeHome, { recursive: true });
     const { launcher, inspect, configure } = vibeProfile(home, env);
 
-    // Without a rea entry: setup refuses, doctor explains enable_mcp = false
     const disabledWithoutRea = [
       "enable_mcp = false",
       'active_model = "devstral-2"',
@@ -402,8 +393,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("enable_mcp = false"),
     });
 
-    // With an existing owned rea entry: setup STILL refuses (never reports already_current)
-    // and doctor reports stale with enable_mcp = false explanation.
     const disabledWithRea = [
       "enable_mcp = false",
       "",
@@ -428,7 +417,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("enable_mcp = false"),
     });
 
-    // Uninstall still cleans up the REA-owned row while preserving enable_mcp = false
     const uninstall = await uninstallFromHome(home, env);
     expect(uninstall.status).toBe("complete");
     expect(uninstall.items.find(({ name }) => name === "vibe")).toMatchObject({
@@ -438,7 +426,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       enable_mcp: false,
     });
 
-    // VIBE_ENABLE_MCP=false environment override also blocks setup and doctor
     await writeFile(configPath, 'active_model = "devstral-2"\n', "utf8");
     const envDisabled = { VIBE_HOME: vibeHome, VIBE_ENABLE_MCP: "false" };
     expect(await inspect(envDisabled)).toMatchObject({
@@ -450,7 +437,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
 
-    // Boolean enable_mcp = false still allows uninstall to remove an owned rea row
     const disabledWithOwned = [
       "enable_mcp = false",
       "",
@@ -471,7 +457,6 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       enable_mcp: false,
     });
 
-    // Non-boolean enable_mcp is reported as malformed in setup, doctor, and uninstall
     const nonBooleanWithOwned = [
       'enable_mcp = "false"',
       "",

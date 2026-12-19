@@ -35,11 +35,6 @@ beforeEach(() => {
   mockOpen.mockImplementation(passthroughOpen);
 });
 
-/**
- * Route open() through the real filesystem but fault the returned handle for
- * one target path: reads can be made to fail with a primary error while the
- * final close rejects, mirroring issue #4658's controlled reproduction.
- */
 const armFaults = (
   target: string,
   faults: {
@@ -91,11 +86,6 @@ const writeElfImage = async (root: string, name: string): Promise<string> => {
   return path;
 };
 
-/**
- * Walk the error cause graph for the retained cleanup failure. The provider
- * reports cleanup through nested AggregateError causes, so a direct `.cause`
- * read cannot reach it.
- */
 const findRegularFileCleanupFailure = (
   error: unknown,
 ): RegularFileCleanupFailure | undefined => {
@@ -135,7 +125,6 @@ describe("electron fuse final-close failures", () => {
     if (!(caught instanceof ArtifactFileCleanupFailure)) throw caught;
     expect(caught.cleanupLease.released).toBe(false);
     const failure = caught.fileCleanupFailure;
-    // The close rejection must not replace the primary read error.
     expect(failure).toBeInstanceOf(RegularFileCleanupFailure);
     if (!(failure instanceof RegularFileCleanupFailure))
       throw new Error("Expected a RegularFileCleanupFailure");
@@ -144,7 +133,6 @@ describe("electron fuse final-close failures", () => {
       throw new Error("Expected the read outcome to be retained");
     expect(failure.outcome.cause).toBe(readFailure);
     expect(failure.cleanupCause).toBe(closeFailure);
-    // Ownership of the still-live descriptor is retained, not dropped.
     expect(failure.owner.handle).toBe(openedHandles[0]);
     expect(() => fstatSync(openedHandles[0]?.fd ?? -1)).not.toThrow();
   });
@@ -161,7 +149,6 @@ describe("electron fuse final-close failures", () => {
     const result = await new ElectronFuseProvider().inspect({ path });
 
     if (result.ok) throw new Error("Expected an error result");
-    // A close failure with errno EACCES must not surface as a read denial.
     expect(result.error).not.toBeInstanceOf(AnalysisAccessDeniedError);
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toContain(path);
@@ -192,14 +179,12 @@ describe("electron fuse final-close failures", () => {
     const result = await new ElectronFuseProvider().inspect({ path });
 
     if (result.ok) throw new Error("Expected an error result");
-    // The close errno must not replace the original read classification.
     expect(result.error).not.toBeInstanceOf(AnalysisAccessDeniedError);
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toContain(path);
     expect(JSON.stringify(result.error.diagnostics)).toContain(
       "physical read failure",
     );
-    // Ownership of the still-live descriptor is retained in the cause chain.
     const cleanupFailure = findRegularFileCleanupFailure(result.error);
     expect(cleanupFailure?.owner.handle).toBe(openedHandles[0]);
   });
@@ -213,8 +198,6 @@ describe("electron fuse final-close failures", () => {
       new Error("close rejected; descriptor still live"),
       { code: "EACCES" },
     );
-    // Synchronize the abort with the finalization boundary itself: the abort
-    // fires inside the faulted close, so no fixed delay is involved.
     armFaults(path, {
       closeFailure,
       onClose: () => controller.abort(abortReason),
@@ -226,8 +209,6 @@ describe("electron fuse final-close failures", () => {
     );
 
     if (result.ok) throw new Error("Expected an error result");
-    // Typed cancellation composed with the incomplete-cleanup report instead
-    // of a bare cancellation that would drop the descriptor owner.
     const aggregate = result.error.cause as AggregateError | undefined;
     expect(aggregate).toBeInstanceOf(AggregateError);
     expect(aggregate?.errors[0]).toBeInstanceOf(AnalysisCancelledError);
@@ -254,8 +235,6 @@ describe("electron fuse final-close failures", () => {
 
     if (result.ok) throw new Error("Expected an error result");
     expect(result.error.cleanupIncomplete).toBe(true);
-    // The successfully read fuse evidence survives as an explicitly partial
-    // observation instead of being discarded with the report.
     const partial = result.error.partialObservation;
     expect(partial).toBeDefined();
     expect(parseEvidence(partial)).toMatchObject({

@@ -16,11 +16,8 @@ import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisR
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+// distinct-adapter: CLI calls publishCliAnalysisEvidence directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
 
-/**
- * A failure far over the default agent budget whose large fact is not
- * Evidence, as a mid-extraction stop's partial artifact inventory is.
- */
 const stopped = projectAnalysisError(
   new AnalysisResourceConstraintError(
     "extract_artifact",
@@ -43,7 +40,6 @@ const failure = {
   },
 } as unknown as JsonValue;
 
-/** The same failure as provider-backed CLI commands print it, with their label. */
 const labelled = {
   error: "Analysis failed",
   ...(failure as Record<string, JsonValue>),
@@ -87,8 +83,6 @@ it.for([
     expect(Buffer.byteLength(JSON.stringify(output))).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
-    // The command's label stays on the bounded failure, apart from its
-    // canonical fields.
     const { error, ...canonical } = output;
     expect(error).toBe(label);
     expect(analysisErrorProjectionSchema.parse(canonical)).toBeDefined();
@@ -115,7 +109,6 @@ it.for([
       complete_bytes: Buffer.byteLength(JSON.stringify(printed)),
     });
 
-    // The saved cli_command_error Evidence pages back the complete failure.
     const pages: string[] = [];
     let offset: number | null = 0;
     while (offset !== null) {
@@ -164,8 +157,6 @@ it("prints a bounded failure's retrieval facts on an interactive terminal", asyn
       duration: "1ms",
     }),
   ).toBe(true);
-  // The structured failure is printed whole, not the concise human error,
-  // so the saved record's path and paging call stay visible.
   const rendered = text();
   expect(rendered).toContain(`${FAILURE_DELIVERY}:`);
   expect(rendered).toContain(delivery.next.arguments.source.path);

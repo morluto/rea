@@ -1,3 +1,4 @@
+import { throwIfCancelled } from "../domain/throwIfCancelled.js";
 import { addAbortListener } from "node:events";
 import { createRequire } from "node:module";
 import { crc32 } from "node:zlib";
@@ -5,7 +6,6 @@ import { crc32 } from "node:zlib";
 import {
   AnalysisCancelledError,
   cancelledBy,
-  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { readUint32At } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -74,10 +74,6 @@ export const replaceXzBindingForTests = (
   binding: XzBinding | undefined,
 ): void => {
   override = binding;
-};
-
-const throwIfAborted = (signal: AbortSignal | undefined): void => {
-  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
 };
 
 export const hasXzMagic = (bytes: Uint8Array, offset = 0): boolean => {
@@ -465,7 +461,7 @@ export const decodeXz = async (
   limit: number,
   signal?: AbortSignal,
 ): Promise<Result<Uint8Array, XzDecodeFailure>> => {
-  throwIfAborted(signal);
+  throwIfCancelled(OPERATION, signal);
   const binding = loadXzBinding();
   if (binding.status === "unavailable") return err({ kind: "unavailable" });
   const preflight = inspectXzStreams(bytes, limit);
@@ -482,9 +478,9 @@ export const decodeXz = async (
   let total = 0;
   try {
     for (;;) {
-      throwIfAborted(signal);
+      throwIfCancelled(OPERATION, signal);
       const { done, value } = await reader.read();
-      throwIfAborted(signal);
+      throwIfCancelled(OPERATION, signal);
       if (done) break;
       if (value.length === 0) continue;
       total += value.length;

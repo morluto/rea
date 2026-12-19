@@ -133,13 +133,6 @@ export const YARA_INCLUDE_LEXER_CASES: readonly {
   },
 ];
 
-/**
- * Rule sources with the include paths the real YARA-X 1.25.0 `yr scan`
- * tried to open, recorded by running it in an empty directory and reading
- * each "`PATH` not found in any of the include directories" error, and
- * whether the source compiled (`yr` exited 0). `t*.yar` must be reported by
- * the scanner; `n*.yar` sit inside a string, regular expression or comment.
- */
 export const YARA_X_INCLUDE_LEXER_CASES: readonly {
   readonly name: string;
   readonly text: string;

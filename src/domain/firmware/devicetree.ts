@@ -12,7 +12,6 @@ const uint = z.number().int().min(0).max(0xffffffff);
 export const MAX_DEVICETREE_FILE_BYTES = 16777216;
 export const DEVICETREE_PROPERTY_PREVIEW_BYTES = 256;
 
-/** The per-call budgets of `inspect_devicetree`. */
 export const DEVICETREE_READ_BUDGETS = {
   max_file_bytes: {
     minimum: 40,
@@ -28,7 +27,6 @@ export const DEVICETREE_READ_BUDGETS = {
     unit: "count",
   },
   max_depth: { minimum: 1, maximum: 256, default_value: 64, unit: "count" },
-  /** Estimated bytes of the decoded report, accounted before each allocation. */
   max_decoded_bytes: {
     minimum: 1024,
     maximum: 256 * 1024 * 1024,
@@ -49,7 +47,6 @@ export const inspectDevicetreeInputSchema = z.strictObject({
   ),
 });
 
-/** The per-call budget that stopped a devicetree inspection. */
 export const devicetreeReadBudgetLimit = (
   parameter: DevicetreeReadBudget,
   effectiveValue: number,
@@ -131,13 +128,9 @@ export const devicetreeSchema = z
       ),
     }),
     coverage: z.strictObject({
-      // This reader always decides coverage. An undecoded property is partial.
       status: knownCoverageStatusSchema,
       examined_nodes: uint,
       examined_properties: uint,
-      // Optional so Evidence retained by builds predating this field reparses
-      // rather than fabricating a zero; a parse over a longer artifact emits
-      // the count of bytes past the declared totalsize.
       trailing_bytes: uint.optional(),
     }),
     limitations: z.array(z.string()),

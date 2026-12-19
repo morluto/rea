@@ -30,7 +30,6 @@ import {
   type FileSnapshotPartialObservation,
 } from "./fileSnapshotObservation.js";
 
-/** Exclude whole identity values; redacted text is no longer a path or digest. */
 const excludeSnapshotIdentity = (
   value: unknown,
   text: (value: string) => string,
@@ -70,7 +69,6 @@ const redactSensitivePointer = (
   return parent;
 };
 
-/** Exclude explicit literals from common acquisition/decoder failures, preserving typed diagnostics. */
 export const redactExplicitFailure = (
   error: AnalysisError,
   values: readonly string[],
@@ -81,7 +79,6 @@ export const redactExplicitFailure = (
   );
 };
 
-/** Apply the producer's parsed sensitivity rules without exporting resolved secrets. */
 export const redactSensitiveFailure = (
   error: AnalysisError,
   text: (value: string) => string,
@@ -89,7 +86,6 @@ export const redactSensitiveFailure = (
   const snapshot = excludeSnapshotIdentity(error.partialObservation, text);
   if (snapshot !== undefined) error.partialObservation = snapshot;
   const redacted = redactFailure(error, text);
-  // Other observation owners already apply their format-aware exclusions.
   if (redacted !== error && error.partialObservation !== undefined)
     redacted.retainPartialObservation(error.partialObservation);
   if (redacted !== error)
@@ -98,7 +94,6 @@ export const redactSensitiveFailure = (
   return redacted === error ? error : mirrorCleanup(error, redacted, text);
 };
 
-/** An input refusal's own text and contract side, with sensitive values redacted. */
 const inputRefusalText = (
   error: AnalysisInputError,
   text: (value: string) => string,
@@ -112,7 +107,6 @@ const inputRefusalText = (
       : text(error.remediationAction);
   if (error.ambiguousSelector !== undefined)
     return {
-      // Candidates are target values and may hold an excluded one.
       ambiguousSelector: {
         field: error.ambiguousSelector.field,
         candidates: error.ambiguousSelector.candidates.map(json),
@@ -120,7 +114,6 @@ const inputRefusalText = (
       ...(userMessage === undefined ? {} : { userMessage }),
       ...(remediationAction === undefined ? {} : { remediationAction }),
     };
-  // A conforming refusal always carries both; the constructor requires them.
   if (error.conformsToInputContract && userMessage !== undefined) {
     if (error.selectorRecovery !== undefined)
       return {
@@ -178,7 +171,6 @@ const redactFailure = (
   };
   const issueProjection = (issue: AnalysisInputIssue): AnalysisInputIssue => ({
     ...issue,
-    // Unknown arguments are literal names, not producer JSON pointers.
     path: path(issue.path, issue.reason === "unknown_argument"),
     ...(issue.message === undefined ? {} : { message: text(issue.message) }),
     ...(issue.expected === undefined

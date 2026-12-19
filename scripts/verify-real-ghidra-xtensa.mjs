@@ -59,7 +59,6 @@ import {
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
 
-// Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-xtensa.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -83,15 +82,12 @@ assert.equal(installation.providerVersion, SUPPORTED_GHIDRA_VERSION);
 
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the independent reader before allocating anything.
 await requireLaneToolchain("xtensa");
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-xtensa-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
 });
 const workspace = workspaceFixture.path;
-// A failed run keeps its workspace for diagnosis; the fixture records why.
 const retainWorkspace = (message, options) => {
   workspaceFixture.retain(message);
   return new Error(message, options);
@@ -111,8 +107,6 @@ const env = {
 };
 for (const key of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"])
   if (process.env[key] !== undefined) env[key] = process.env[key];
-// Every compiler, readelf and CLI command runs as an owned process tree with a
-// deadline; a terminal signal stops that tree.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const owned = { exec: commandInterruption.exec };
@@ -175,8 +169,6 @@ try {
   const assertProfile = (profile, abi = "windowed") => {
     assert.equal(profile.provider.id, "ghidra");
     assert.equal(profile.provider.version, installation.providerVersion);
-    // Ghidra's ELF loader selects the language from the header; only the call0
-    // prototype policy adds a parameter.
     assert.deepEqual(
       Object.fromEntries(
         Object.entries(profile.parameters).filter(
@@ -208,7 +200,6 @@ try {
     assert.equal(evidence.subject.identity.sha256, sha256);
     assertProfile(evidence.analysis_profile, abi);
   };
-  // Results of the open target: its Evidence is checked against its ABI lane.
   let opened = { sha256: fixture.sha256, abi: "windowed" };
   const evidenceOf = async (name, args = {}) => {
     const reply = await client.callTool(
@@ -241,9 +232,6 @@ try {
     opened = { sha256, abi };
     return call("open_binary", { path, provider_id: "ghidra", ...extra });
   };
-  // An MCP session states its shared limitations once in a retained record
-  // that each result links; follow the link as an agent would. The CLI keeps
-  // them inline.
   const SESSION_REFERENCE =
     /^\d+ session limitations also apply; they are stated once in linked Evidence (ev_[a-f0-9]{64})\./u;
   const deliveredLimitations = async (evidence) => {
@@ -354,7 +342,6 @@ try {
     [{ abi: "2" }, "ABI=2"],
     [{ renameInfoSection: true }, "has no .xtensa.info section"],
   ]) {
-    // Declaration-mutated copies test admission; they are not new producer claims.
     const rejectedPath = join(workspace, `refused-${refusals.length}.elf`);
     await writeFile(rejectedPath, mutateXtensaFixture(sourceBytes, change));
     const reply = await client.callTool(
@@ -471,8 +458,6 @@ try {
     original_unchanged: true,
   });
 
-  // call0: Ghidra's `__call0` prototype on every function. The same bytes
-  // declared windowed are the control that shows what it changes.
   const call0Fixture = await writeXtensaCall0Fixture(workspace);
   const call0Names = Object.keys(XTENSA_CALL0_FIXTURE_SYMBOLS);
   const call0Readelf = await inspectXtensaReadelf(
@@ -506,7 +491,6 @@ try {
       ),
       `${name} missing from Ghidra inventory`,
     );
-  // The mask-ROM address lies outside the image, so no function is there.
   assert.ok(
     call0Inventory.normalized_result.every(
       (procedure) =>
@@ -514,7 +498,6 @@ try {
     ),
     "Ghidra reported a function at the mask-ROM address",
   );
-  // The bridge reports the prototype outcome; the session delivers it.
   const outcome =
     /^Call0 prototype outcome: REA assigned __call0 to (\d+) functions \(external functions included; thunks follow their targets\) and (\d+) function definitions\.$/u;
   const call0Delivered = await call0Limitations(call0Inventory);
@@ -565,7 +548,6 @@ try {
   const call0DossierLimitations = await call0Limitations(call0DossierEvidence);
   assert.equal(call0Dossier.pseudocode, call0Code.rea_xtensa_call0_entry);
   assert.equal(call0Dossier.native_api?.calling_convention, "__call0");
-  // A call to an address with no function keeps Ghidra's default prototype.
   const romCode = await call("procedure_pseudo_code", {
     procedure: call0Symbol("rea_xtensa_call0_rom_caller"),
   });
@@ -618,13 +600,11 @@ try {
   const memberBefore = await functionDefinition(memberId);
   assert.equal(callbackBefore.calling_convention, "__call0");
   assert.equal(memberBefore.calling_convention, "__call0");
-  // The Xtensa compiler specification also provides the windowed __stdcall convention.
   const edited = await call("annotate_native_function", {
     procedure: call0Symbol("rea_xtensa_call0_leaf"),
     signature: "int __stdcall rea_xtensa_call0_leaf(int value);",
   });
   assert.equal(edited.annotations.calling_convention, "__stdcall");
-  // Metadata edits persist in the Program checkpoint, not an immutable analysis snapshot.
   await call("close_binary");
   await open(call0Fixture.path, call0Fixture.sha256, "call0");
   assert.deepEqual(await functionDefinition(callbackId), callbackBefore);
@@ -727,8 +707,6 @@ try {
     original_unchanged: true,
   });
 
-  // A compiled call0 fixture: from an ESP8266 compiler, or an ESP32 compiler
-  // with -mabi=call0. Both declare ABI=1; only the first targets the LX106.
   const call0Builds = [];
   if (process.env.REA_XTENSA_LX106_CC !== undefined)
     call0Builds.push({
@@ -829,7 +807,6 @@ try {
           BigInt(address) === BigInt(readelf.symbols.rea_xtensa_c_scale),
       ),
     );
-    /** Walks a procedure as Ghidra decodes it until `found` or a return. */
     const findDecoded = async (start, found) => {
       let at = BigInt(start);
       for (let step = 0; step < 64; step += 1) {
@@ -845,8 +822,6 @@ try {
       }
       return undefined;
     };
-    // The compiler chooses the windowed call instruction; the report claims
-    // call8, so the caller's decoded call to the callee must be call8.
     const scaleCall = await findDecoded(
       readelf.symbols.rea_xtensa_c_entry,
       (decoded) =>
@@ -865,8 +840,6 @@ try {
       "call8",
       `rea_xtensa_c_entry calls rea_xtensa_c_scale with ${scaleCall.mnemonic}`,
     );
-    // The compiler's own literal load: walk the callee until its l32r, then
-    // read the word that load references.
     const literalLoad = await findDecoded(
       readelf.symbols.rea_xtensa_c_scale,
       (decoded) => decoded.mnemonic?.toLowerCase() === "l32r",

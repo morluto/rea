@@ -71,7 +71,6 @@ mcpTest(
       await writeFile(imports, kernel32LikeImportImage());
       await writeFile(resources, explorerLikeResourceImage());
 
-      // Omitted detail: the summary with delivery facts, under the budget.
       const importsReply = await client.callTool({
         name: "inspect_pe_imports",
         arguments: { path: imports },
@@ -109,7 +108,6 @@ mcpTest(
           issue_count: 0,
         },
       });
-      // The DLL list is a bounded leading prefix that counts the rest.
       const dlls = importsView.summary.dlls as {
         readonly items: readonly {
           readonly name: string;
@@ -173,8 +171,6 @@ mcpTest(
         },
       });
 
-      // Named identities are counted by their exact UTF-16 bytes, and a list
-      // over its serialized bytes keeps a leading prefix and counts the rest.
       const named = join(root, "named-resources.exe");
       await writeFile(named, namedResourceImage());
       const namedReply = await client.callTool({
@@ -224,7 +220,6 @@ mcpTest(
         omitted: 0,
       });
 
-      // The retained parent pages through next without reopening the image.
       await rename(imports, `${imports}.moved`);
       const { next } = importsBudgeted.delivery;
       expect(next.operation).toBe("inspect_analysis_view");
@@ -238,7 +233,6 @@ mcpTest(
       );
       await rename(`${imports}.moved`, imports);
 
-      // detail complete returns the full Evidence with the same identity.
       const completeImports = await client.callTool({
         name: "inspect_pe_imports",
         arguments: { path: imports, detail: "complete" },

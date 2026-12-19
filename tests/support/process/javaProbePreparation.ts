@@ -18,7 +18,6 @@ import { ArtifactResourceRetryFailure } from "../../../src/resources/ArtifactRes
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
 import { failedInspectionDescriptor } from "../../fixtures/processInspectionCleanup.js";
 
-/** Prepare ownership as the real launcher would before rejecting any Java start. */
 export const javaPreparationLauncher =
   (
     startJava: () => never = () => {
@@ -56,8 +55,6 @@ export const expectJavaProbePreparationCleanup = async (
   const prepare = vi
     .spyOn(systemProcessOwnershipHost, "prepare")
     .mockRejectedValue(cause);
-  // macOS prepares before launcher admission; other hosts prepare inside it.
-  // Keep that real admission step while recording that Java never starts.
   const startJava = vi.fn(() => {
     throw new Error("Java must not start");
   });

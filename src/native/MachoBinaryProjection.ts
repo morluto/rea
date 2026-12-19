@@ -55,8 +55,6 @@ const DYLIBS = new Set([
   "LC_LOADFVMLIB",
   "LC_PREBOUND_DYLIB",
 ]);
-// Fixed-VM and prebound library commands carry fields after the name that this
-// projection does not decode.
 const UNDECODED_STRING_COMMANDS = new Set<number>([
   LC.LOADFVMLIB,
   LC.IDFVMLIB,
@@ -187,7 +185,6 @@ export interface BinaryMachoProjection {
   readonly buildLimitations: string[];
 }
 
-/** Project only observed binary fields; unmodeled command payloads are explicit. */
 export const projectMachoBinary = (
   binary: MachoCommandNames,
 ): BinaryMachoProjection => {

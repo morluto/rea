@@ -5,16 +5,26 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
+import { summaryCell } from "./summary-text.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
-// The jobs API returns display names, without the action reference. Tests
-// check these exceptions against the CI and Release workflow definitions.
 const STEP_COSTS = [
-  { key: "npmCi", pattern: /\bnpm ci\b/iu },
+  {
+    key: "npmCi",
+    pattern: /\bnpm ci\b/iu,
+    names: new Set([
+      "Install checkpoint validation dependencies",
+      "Install dependencies",
+      "Install locked dependencies for provider checks",
+      "Install proposal controller dependencies",
+      "Install runtime dependencies for static failure attribution",
+      "Install website build dependencies",
+    ]),
+  },
   {
     key: "artifactUpload",
     pattern: /upload.*artifact/iu,
@@ -38,7 +48,6 @@ const STEP_COSTS = [
   },
 ];
 
-/** Fetch and summarize one workflow attempt without turning telemetry into a gate. */
 export async function collectJobTimings({
   repository,
   runId,
@@ -62,7 +71,10 @@ export async function collectJobTimings({
   );
   await mkdir(outputDirectory, { recursive: true });
   await writeFile(rawPath, stdout, "utf8");
-  const jobs = parseAttemptJobs(stdout, identity);
+  const jobs = parseAttemptJobs(stdout, identity, {
+    requireTotalCount: true,
+    requireJobIds: true,
+  });
   const report = normalizeReport({ identity, jobs, observedAt });
 
   await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
@@ -71,7 +83,6 @@ export async function collectJobTimings({
   return { rawPath, reportPath, report };
 }
 
-/** Decode and validate retained or CLI-fetched job pages. */
 export function parseAttemptJobs(stdout, identity, options) {
   let pages;
   try {
@@ -82,11 +93,10 @@ export function parseAttemptJobs(stdout, identity, options) {
   return validateAttemptJobPages(pages, identity, options);
 }
 
-/** Validate structured job pages before using them as attempt evidence. */
 export function validateAttemptJobPages(
   pages,
   identity,
-  { requireTotalCount = false } = {},
+  { requireTotalCount = false, requireJobIds = false } = {},
 ) {
   if (!Array.isArray(pages) || pages.length === 0)
     throw new Error("GitHub jobs API slurp must contain a nonempty page array");
@@ -111,11 +121,17 @@ export function validateAttemptJobPages(
     throw new Error(
       "GitHub jobs API total_count does not match the collected jobs",
     );
-  const ids = jobs
-    .map(({ id }) => id)
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
-  if (new Set(ids).size !== ids.length)
-    throw new Error("GitHub jobs API contains duplicate job IDs");
+  const ids = new Set();
+  for (const { id } of jobs) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      if (requireJobIds)
+        throw new Error("GitHub jobs API returned an invalid job ID");
+      continue;
+    }
+    if (ids.has(id))
+      throw new Error("GitHub jobs API contains duplicate job IDs");
+    ids.add(id);
+  }
   return jobs;
 }
 
@@ -219,25 +235,37 @@ function normalizeReport({ identity, jobs, observedAt }) {
 }
 
 function normalizeJob(job) {
-  const skipped = job.conclusion === "skipped";
-  const hasStarted = ["in_progress", "completed"].includes(job.status);
-  const queue = skipped
-    ? unknownDuration("job was skipped")
-    : !hasStarted
+  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
+  const startedStatus = ["in_progress", "completed"].includes(job.status);
+  const unassigned =
+    startedStatus &&
+    (job.runner_id === 0 ||
+      (job.runner_id === null && job.conclusion === "cancelled")) &&
+    !job.runner_name &&
+    steps.length === 0;
+  const unmeasured =
+    job.conclusion === "skipped"
+      ? "job was skipped"
+      : unassigned
+        ? "job runner start was not observed"
+        : null;
+  const queue = unmeasured
+    ? unknownDuration(unmeasured)
+    : !startedStatus
       ? unknownDuration("job start is not established by its status")
       : duration(job.created_at, job.started_at);
-  const execution = skipped
-    ? unknownDuration("job was skipped")
+  const execution = unmeasured
+    ? unknownDuration(unmeasured)
     : job.status === "completed"
       ? duration(job.started_at, job.completed_at)
       : unknownDuration("job is not completed");
-  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
   return {
-    id: Number.isSafeInteger(job.id) && job.id > 0 ? job.id : null,
+    id: job.id,
     url: stringOrNull(job.html_url),
     name: job.name,
     workflowName: stringOrNull(job.workflow_name),
     runnerId: Number.isSafeInteger(job.runner_id) ? job.runner_id : null,
+    runnerStartUnobserved: unassigned,
     status: job.status,
     conclusion: stringOrNull(job.conclusion),
     createdAt: stringOrNull(job.created_at),
@@ -323,7 +351,7 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
   const jobRows = report.jobs
     .map(
       (job) =>
-        `| ${escapeCell(job.name)} | ${job.status} | ${job.conclusion ?? "unknown"} | ${display(job.queue.seconds)} | ${job.queue.seconds === null ? job.queue.reason : ""} | ${display(job.execution.seconds)} | ${job.execution.seconds === null ? job.execution.reason : ""} |`,
+        `| ${summaryCell(job.name)} | ${job.status} | ${job.conclusion ?? "unknown"} | ${display(job.queue.seconds)} | ${job.queue.seconds === null ? job.queue.reason : ""} | ${display(job.execution.seconds)} | ${job.execution.seconds === null ? job.execution.reason : ""} |`,
     )
     .join("\n");
   const costRows = STEP_COSTS.map(({ key }) => {
@@ -366,10 +394,6 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
 
 function display(value) {
   return value === null ? "unknown" : String(value);
-}
-
-function escapeCell(value) {
-  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
 }
 
 if (

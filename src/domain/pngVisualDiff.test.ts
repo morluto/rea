@@ -83,8 +83,15 @@ describe("PNG visual diff", () => {
         before: one,
         after: near,
         channel_threshold: 2,
-      }).status,
-    ).toBe("identical");
+      }),
+    ).toMatchObject({
+      status: "identical",
+      compared_pixels: 1,
+      changed_pixels: 0,
+      changed_ratio: 0,
+      maximum_channel_delta: 2,
+      mean_absolute_channel_delta: 0.5,
+    });
     expect(
       compareFixture({
         before: one,
@@ -209,8 +216,6 @@ describe("PNG comparison memory budget", () => {
   });
 
   it("counts the later RGBA frame once when regions are recorded", () => {
-    // RGBA rows decode in place, so this pair fits the 256 MiB ceiling and
-    // fails only on its missing pixel data.
     const image = createWebScreenshotArtifact(headerOnlyPng(5000, 4450));
     expect(() => compareFixture({ before: image, after: image })).toThrow(
       "Unexpected PNG size",
@@ -527,8 +532,6 @@ const transparencyArtifact = (
   );
 
 describe("PNG scanline reconstruction", () => {
-  // Independent PNG encodings, decoded byte-for-byte with Pillow 13.0.0.
-  // Each 4x3 vector uses one filter for all rows, including its first row.
   const vectors = [
     {
       channels: 3,
@@ -656,11 +659,9 @@ describe("PNG changed regions", () => {
 
   it("joins nearby glyphs, keeps distant elements apart and sorts by box area", () => {
     const after = canvas(128, 64, [
-      // Three "glyphs" a few pixels apart on one line.
       [4, 4, 3, 6],
       [10, 4, 3, 6],
       [16, 4, 3, 6],
-      // A larger element far away.
       [80, 40, 20, 10],
     ]);
     const result = compareFixture({ before: canvas(128, 64, []), after });
@@ -673,8 +674,6 @@ describe("PNG changed regions", () => {
         { x: 4, y: 4, width: 15, height: 6, changed_pixels: 54 },
       ],
     });
-    // With four-pixel cells the glyphs' cells still touch; the distant
-    // element stays separate.
     const fine = compareFixture({
       before: canvas(128, 64, []),
       after,
@@ -727,7 +726,6 @@ describe("PNG changed regions", () => {
       throw new Error("Expected a diff image");
     expect(webScreenshotDiffSchema.parse(result)).toEqual(result);
     const red = [255, 0, 0, 255];
-    // White (luminance 255) becomes the lightest grey.
     const grey = [254, 254, 254, 255];
     const expected: number[] = [];
     for (let y = 0; y < 4; y += 1)

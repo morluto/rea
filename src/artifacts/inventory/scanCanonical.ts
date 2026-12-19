@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
@@ -42,6 +43,7 @@ import {
 import {
   createArtifactEdges,
   createRootNode,
+  indexNonRootParentArtifacts,
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
@@ -188,10 +190,19 @@ const scanCanonical = async <T = undefined>(
     if (readerCreationFailure !== undefined) throw readerCreationFailure.cause;
     if (reader instanceof AsarArtifactReader)
       await reader.prepareContainer(rootDigest?.sha256, options.signal);
+    const memberConsumer =
+      consume === undefined
+        ? undefined
+        : {
+            consume,
+            boundEntries: new Map<
+              ArtifactOccurrence,
+              ArtifactInventoryBoundEntry
+            >(),
+          };
     const {
       rootDigest: treeDigest,
-      terminalLimit,
-      boundEntries,
+      terminalFailure,
       readerResources,
       ...scan
     } = await scanReader(
@@ -201,6 +212,7 @@ const scanCanonical = async <T = undefined>(
       options.integrity,
       options.asarHeaderAdmission,
       options.acquisitionLimits,
+      memberConsumer?.boundEntries,
     );
     const snapshot = await buildInventorySnapshot(
       {
@@ -216,12 +228,13 @@ const scanCanonical = async <T = undefined>(
         recognitionLimitations,
         treeDigest,
       },
-      terminalLimit,
+      terminalFailure,
     );
     snapshotBuilt = true;
-    if (terminalLimit === undefined) {
+    if (terminalFailure === undefined) {
       let consumed = undefined as T;
-      if (consume !== undefined) {
+      if (memberConsumer !== undefined) {
+        const { consume: consumeMembers, boundEntries } = memberConsumer;
         const entriesById = new Map<string, ArtifactInventoryBoundEntry>();
         for (const [occurrence, bound] of boundEntries)
           entriesById.set(occurrence.occurrence_id, bound);
@@ -294,7 +307,7 @@ const scanCanonical = async <T = undefined>(
                 },
               }),
         };
-        consumed = await consume(snapshot, members);
+        consumed = await consumeMembers(snapshot, members);
       }
       outcome = { kind: "completed", snapshot, consumed };
     } else {
@@ -316,7 +329,7 @@ const scanCanonical = async <T = undefined>(
       );
       outcome = {
         kind: "failed",
-        cause: terminalLimit.retainPartialObservation(evidence),
+        cause: terminalFailure.retainPartialObservation(evidence),
       };
     }
   } catch (cause: unknown) {
@@ -327,7 +340,7 @@ const scanCanonical = async <T = undefined>(
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable" &&
       cause.partialObservation === undefined &&
-      options.signal?.aborted !== true
+      !isAborted(options.signal)
     ) {
       let retained: ArtifactInventorySnapshot | undefined;
       let rootFailure: unknown;
@@ -457,7 +470,7 @@ const cleanupInventoryOwners = async <T>({
     if (
       finalOutcome.kind === "completed" &&
       cleanupFailure === undefined &&
-      options.signal?.aborted === true
+      isAborted(options.signal)
     )
       finalOutcome = {
         kind: "failed",
@@ -529,7 +542,7 @@ const cleanupInventoryOwners = async <T>({
 
 interface SnapshotBuildInput extends Omit<
   Awaited<ReturnType<typeof scanReader>>,
-  "rootDigest" | "terminalLimit" | "boundEntries" | "readerResources"
+  "rootDigest" | "terminalFailure" | "readerResources"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
@@ -545,7 +558,7 @@ interface SnapshotBuildInput extends Omit<
 
 const buildInventorySnapshot = async (
   input: SnapshotBuildInput,
-  terminalLimit?: ArtifactReaderFailure,
+  terminalFailure?: ArtifactReaderFailure,
 ): Promise<ArtifactInventorySnapshot> => {
   const { path, metadata, rootFormat, rootDigest, rootSource, reader, signal } =
     input;
@@ -554,6 +567,7 @@ const buildInventorySnapshot = async (
     digest: rootDigest,
     occurrences: input.occurrences,
     treeDigest: input.treeDigest,
+    observedClassFormat: rootFormat === "jvm-class" ? rootFormat : undefined,
   });
   input.nodes.set(rootNode.artifact_id, rootNode);
   rekeyOccurrences(rootNode.artifact_id, input.occurrences);
@@ -585,20 +599,19 @@ const buildInventorySnapshot = async (
     });
   }
 
-  const occurrenceById = new Map(
-    input.occurrences.map((occurrence) => [
-      occurrence.occurrence_id,
-      occurrence,
-    ]),
+  const parentArtifacts = indexNonRootParentArtifacts(
+    input.occurrences,
+    rootOccurrence.occurrence_id,
   );
   const integrityContradictions = buildIntegrityContradictions(
     input.pendingContradictions,
-    occurrenceById,
+    parentArtifacts,
     rootNode,
   );
   const edgeResult = createArtifactEdges(
     rootNode.artifact_id,
     input.occurrences,
+    parentArtifacts,
     input.traversal.status,
     reader?.provenance()[0],
   );
@@ -608,12 +621,10 @@ const buildInventorySnapshot = async (
     "artifact_id",
   );
   const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
-  const orderedEdges = sortByStringKey(edges, "edge_id").map(
-    (edge, ordinal) => ({
-      ...edge,
-      ordinal,
-    }),
-  );
+  const orderedEdges = sortByStringKey(edges, "edge_id");
+  orderedEdges.forEach((edge, ordinal) => {
+    edge.ordinal = ordinal;
+  });
 
   try {
     await verifyRootDigest(
@@ -624,12 +635,12 @@ const buildInventorySnapshot = async (
       signal,
     );
   } catch (cause: unknown) {
-    if (terminalLimit === undefined) throw cause;
+    if (terminalFailure === undefined) throw cause;
     const failure =
       cause instanceof ArtifactReaderFailure
         ? cause
         : new ArtifactReaderFailure("io", errorMessage(cause), { cause });
-    throw failure.retainSecondaryFailure(terminalLimit);
+    throw failure.retainSecondaryFailure(terminalFailure);
   }
 
   const graphSha256 = artifactGraphDigest({
@@ -697,7 +708,7 @@ const buildInventorySnapshot = async (
 
 const buildIntegrityContradictions = (
   pending: readonly PendingIntegrityContradiction[],
-  occurrenceById: ReadonlyMap<string, ArtifactOccurrence>,
+  parentArtifacts: ReadonlyMap<string, string | null>,
   rootNode: ArtifactNode,
 ): IntegrityContradiction[] =>
   pending.map((contradiction): IntegrityContradiction => {
@@ -705,8 +716,8 @@ const buildIntegrityContradictions = (
     const parent =
       occurrence.parent_occurrence_id === null
         ? undefined
-        : occurrenceById.get(occurrence.parent_occurrence_id);
-    const parentArtifactId = parent?.artifact_id ?? rootNode.artifact_id;
+        : parentArtifacts.get(occurrence.parent_occurrence_id);
+    const parentArtifactId = parent ?? rootNode.artifact_id;
     return {
       contradiction_id: artifactContradictionId({
         rootArtifactId: rootNode.artifact_id,

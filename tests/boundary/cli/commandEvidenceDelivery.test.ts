@@ -90,7 +90,6 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         : CLI_COMMANDS.listObjdumpArchitectures;
   const command = cliCommand(cli, commandName)?.definition;
   if (command === undefined) throw new Error("CLI command was not registered");
-  // A command without positionals registers no argument schema.
   const argsSchema: unknown = Reflect.get(command, "args") ?? z.object({});
   const optionsSchema = Reflect.get(command, "options");
   const execute = command.run;
@@ -163,7 +162,6 @@ it.each(kinds)(
       expect(parent).toEqual(f.parent);
       expect(selected.normalized_result).toMatchObject({
         artifact: null,
-        // Stream records are reported by size, not repeated.
         summary: {
           records: ["unknown record", "5^done"],
           available_counts: { records: 3, stream_records: 1 },

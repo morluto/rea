@@ -53,7 +53,6 @@ const events = (oomKill: number) =>
 const mountInfoRow = (root: string, mountPoint: string, type = "cgroup2") =>
   `35 24 0:30 ${root} ${mountPoint} rw,nosuid,nodev,noexec,relatime shared:9 - ${type} cgroup2 rw,nsdelegate`;
 
-/** A cgroup2 mount whose root is `/jobs`, holding this process's group `/jobs/rea`. */
 const cgroupTree = async (
   files: Readonly<Record<string, string>>,
   membership = "0::/jobs/rea\n",

@@ -24,6 +24,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisTimeoutError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -85,12 +86,10 @@ const nextStagingPollDelayMs = (
   );
 };
 
-/** Injectable owned launcher for production protocol and lifecycle tests. */
 export type FirmwareLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** Refuse an unmet host or tool requirement, which another target cannot satisfy. */
 export const firmwareToolUnavailable = (
   engine: string,
   operation: string,
@@ -100,14 +99,9 @@ export const firmwareToolUnavailable = (
     userMessage: reason,
   });
 
-/** Firmware engines run only on Linux; discovery and execution share this check. */
 export const firmwareHostSupported = (platform: NodeJS.Platform): boolean =>
   platform === "linux";
 
-/**
- * Why a configured tool path cannot run, or undefined when `accessPath` grants
- * `mode` and `statPath` is a regular file.
- */
 const executableRegularFileRefusal = async (
   accessPath: string,
   statPath: string,
@@ -123,19 +117,15 @@ const executableRegularFileRefusal = async (
   }
 };
 
-/** Resolve explicitly supplied executable paths; never install or search for engines. */
 export const resolveFirmwareCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
   engine: FirmwareEngineName,
   operation: string,
   files: FirmwareFileAccess,
-  /** The host the engine runs on; firmware engines are admitted on Linux only. */
   platform: NodeJS.Platform,
   signal?: AbortSignal,
 ) => {
   const variable = FIRMWARE_TOOL_REQUIREMENTS[engine].commandEnvironment;
-  // No setting makes another host supported, so the host is refused before
-  // the configuration is read.
   if (!firmwareHostSupported(platform)) {
     const reason = `This firmware integration runs only on Linux; this host is ${platform}`;
     throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
@@ -219,14 +209,6 @@ export const resolveFirmwareCommand = async (
   };
 };
 
-/**
- * The RLIMIT_FSIZE one producer run gets. It covers every producer file,
- * including mandatory reports and logs; outputBudget inventory still governs
- * aggregate payload. One byte above the largest budget makes a file the kernel
- * stops at the limit exceed that budget instead of passing as complete. An
- * inherited ceiling can remove that byte, so inventory also rejects files
- * that reach the returned limit.
- */
 export const firmwareFileSizeLimit = (
   fileSizeCeiling: number,
   stagingBytes?: number,
@@ -240,11 +222,6 @@ export const firmwareFileSizeLimit = (
     ) + 1,
   );
 
-/**
- * Whether a larger max_output_bytes would raise the per-run file limit. It is
- * false when the report and diagnostic allowances or the inherited ceiling,
- * including its last byte of headroom, set that limit instead.
- */
 const firmwareFileSizeAdjustable = (
   fileSizeCeiling: number,
   stagingBytes?: number,
@@ -253,13 +230,11 @@ const firmwareFileSizeAdjustable = (
   firmwareFileSizeLimit(fileSizeCeiling, stagingBytes + 1) >
     firmwareFileSizeLimit(fileSizeCeiling, stagingBytes);
 
-/** Execute one bounded provider command and verify its owned descendants have stopped. */
 export const runFirmwareCommand = async (context: {
   engine: string;
   operation: string;
   command: string;
   limiter: string;
-  /** Observed inherited soft/hard file policy; never raised by metadata headroom. */
   fileSizeCeiling: number;
   args: readonly string[];
   cwd: string;
@@ -323,8 +298,6 @@ export const runFirmwareCommand = async (context: {
     },
   }).catch((cause: unknown) => {
     const cancellation = processInspectionCancellationError(cause, operation);
-    // The phase deadline reports its own expiry; any other inspection
-    // cancellation keeps its ownership-inspection origin.
     const interruption =
       cancellation === undefined
         ? undefined
@@ -384,7 +357,7 @@ export const runFirmwareCommand = async (context: {
       onDiagnostic: (event) => {
         if (event.type === "output" && event.truncated === true) {
           diagnosticTruncated = true;
-          if (!diagnosticController.signal.aborted)
+          if (!isAborted(diagnosticController.signal))
             diagnosticController.abort(
               new DOMException(
                 "Firmware diagnostic capture budget exceeded",
@@ -392,9 +365,6 @@ export const runFirmwareCommand = async (context: {
               ),
             );
         }
-        // Root exit and inherited-pipe closure are different observations.
-        // Retain a completed failure before drain or cleanup can be interrupted,
-        // while cancellation already present at exit keeps its precedence.
         if (
           event.type === "exit" &&
           failure === undefined &&
@@ -458,11 +428,8 @@ export const runFirmwareCommand = async (context: {
     failure ??= classifyProviderFailure(cause, dialect);
   }
   const stopped = await supervisor.stop();
-  // Cleanup is an awaited part of this phase. Preserve a prior observed failure,
-  // otherwise retain an interruption that arrived while stopping owned resources.
   failure ??= firmwarePhaseInterruption(operation, signal, context.deadline);
   const snapshot = supervisor.snapshot();
-  // Capture diagnostics only after owned cleanup has drained the inherited pipes.
   if (completedFailureObserved) failure = completedFailure(snapshot);
   if (stopped.status === "incomplete") {
     context.retainCleanup(supervisor);
@@ -470,7 +437,6 @@ export const runFirmwareCommand = async (context: {
       failure === undefined
         ? undefined
         : projectAnalysisErrorWithoutCapturedOutput(failure);
-    // Retain typed recovery history, but give captured output exactly one owner.
     throw new ProviderCleanupError(
       engine,
       [runId, context.cwd],
@@ -499,7 +465,6 @@ export const runFirmwareCommand = async (context: {
   };
 };
 
-/** The captured output of a completed firmware command, from the shared owner. */
 export const firmwareExecutionOutput = (
   execution: Pick<
     Awaited<ReturnType<typeof runFirmwareCommand>>,
@@ -513,12 +478,6 @@ export const firmwareExecutionOutput = (
     signal: execution.signal,
   });
 
-/**
- * Consume the report a completed command was asked to write. A successful exit
- * status is not analysis Evidence by itself: an absent, empty or malformed report
- * fails with the observed report state and command facts, without retrying or
- * substituting an empty result.
- */
 export const readFirmwareCommandReport = async (context: {
   path: string;
   engine: string;

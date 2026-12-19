@@ -11,6 +11,7 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { throwIfJadxInterrupted } from "./JadxInterruption.js";
+import { waitForCommandTurn } from "../process/AbortablePromise.js";
 import type { BigIntStats } from "node:fs";
 import { chmod, copyFile, lstat } from "node:fs/promises";
 import { join } from "node:path";
@@ -73,22 +74,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const BRIDGE_SOURCE = fileURLToPath(JADX_BRIDGE_SOURCE_URL);
 type Outcome = Awaited<ReturnType<AndroidAnalysisPort["execute"]>>;
-
-const waitForTurn = (
-  predecessor: Promise<void>,
-  request: AndroidRequest,
-  signal?: AbortSignal,
-): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const abort = () =>
-      reject(cancelledBy(request.operation, carriedReason(signal?.reason)));
-    signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted === true) abort();
-    void predecessor.then(() => {
-      signal?.removeEventListener("abort", abort);
-      resolve();
-    });
-  });
 
 const androidTargetChanged = (
   operation: string,
@@ -361,7 +346,7 @@ export class JadxProvider implements AndroidAnalysisPort {
       release = resolve;
     });
     try {
-      await waitForTurn(predecessor, request, signal);
+      await waitForCommandTurn(predecessor, signal, request.operation);
     } catch (cause) {
       void predecessor.then(release);
       return err(

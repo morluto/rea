@@ -102,7 +102,6 @@ describe("translateNativeCommandFailure", () => {
       applies_at: "next_startup",
     };
     expect(projected.details?.limit).toEqual(limit);
-    // A one-invocation caller's next invocation reads it without a restart.
     expect(projectAnalysisError(error, "invocation").details?.limit).toEqual({
       ...limit,
       applies_at: "next_invocation",

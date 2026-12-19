@@ -269,7 +269,6 @@ it("observes cancellation during a cubin kernel directory read", async () => {
         size: bytes.length,
         containerId: null,
         read: async (at, count) => {
-          // The selected payload is re-read into the kernel parser's buffer.
           if (at === 0 && count === bytes.length && ++payloadReads === 1)
             pendingAbort = setImmediate(() => controller.abort(cancelled));
           return bytes.subarray(at, at + count);
@@ -284,10 +283,7 @@ it("observes cancellation during a cubin kernel directory read", async () => {
 it("decodes a CUDA 0x2000 LZ4 entry to the exact declared payload", async () => {
   const ptx = Buffer.from(ptxFixture),
     bytes = cudaFixture("lz4", [{ kind: 1, target: 80, bytes: ptx }]),
-    // The first fatbinary header is 16 bytes, so the first entry starts there.
     entry = 16;
-  // The fixture must really encode: a stored-profile fallback would leave the
-  // LZ4 selection path unexercised while this control still passed.
   expect(bytes.readBigUInt64LE(entry + 40)).toBe(0x2011n);
   const result = await inspectSuccessfully(bytes);
   expect(result.value.objects[0]).toMatchObject({
@@ -308,7 +304,6 @@ it("rejects a CUDA LZ4 entry whose declared decoded length disagrees", async () 
       { kind: 1, target: 80, bytes: Buffer.from(ptxFixture) },
     ]),
     entry = 16;
-  // Grow only the declared output length; the encoded literals cannot reach it.
   bytes.writeBigUInt64LE(
     BigInt(Buffer.byteLength(ptxFixture) + 16),
     entry + 56,
@@ -548,7 +543,6 @@ it("discovers standalone AMD targets before exact selection", async () => {
 });
 it("derives V3 AMDGPU processor identity from ELF flags when the note omits it", async () => {
   const bytes = amdFixture(false, undefined, null);
-  // EF_AMDGPU_MACH=0x2c identifies gfx900; high bits include feature flags.
   bytes.writeUInt32LE(0x12c, 48);
   const inventory = await inspectSuccessfully(bytes, { analysis: "inventory" });
   expect(inventory.value.objects[0]).toMatchObject({
@@ -711,7 +705,6 @@ it("keeps a PAL-ABI object without metadata unsupported with its target", async 
   }
 });
 it("keeps the version of an LLVM PAL note that omits amdpal.version null", async () => {
-  // llc 23 -mtriple=amdgcn--amdpal emits only amdpal.pipelines.
   const metadata = msgpackWithIntegerKeys({
     "amdpal.pipelines": [
       {
@@ -754,7 +747,6 @@ it("keeps an unexpected PAL scalar unknown and coverage partial", async () => {
 it.each([
   ["truncated MessagePack", () => amdPalMetadataFixture().subarray(0, 40)],
   [
-    // A MessagePack binary value is not a map, even when empty.
     "a binary pipeline entry",
     () =>
       Buffer.from(
@@ -792,7 +784,6 @@ it.each([
     });
   }
   const retained = await inspectSuccessfully(amdAbiFixture(65, metadata()));
-  // Pipelines decoded before the failure stay as declared facts.
   expect(
     retained.value.objects[0]!.amd_pal_metadata?.pipelines.map(
       ({ index, type }) => ({ index, type }),
@@ -802,7 +793,6 @@ it.each([
   );
 });
 it("shares one decoded-value allowance across a code object's PAL notes", async () => {
-  // Each note fits the per-note allowance; together they exceed it.
   const note = amdDescriptorNoteFixture(
     Buffer.from(
       encode({ "amdpal.pipelines": Array.from({ length: 65536 }, () => ({})) }),
@@ -816,7 +806,6 @@ it("shares one decoded-value allowance across a code object's PAL notes", async 
     },
   ]);
   bytes[7] = 65;
-  // Inventory decodes every note, so the allowance applies before selection.
   const result = await inspectSuccessfully(bytes, { analysis: "inventory" });
   const row = result.value.objects[0]!;
   expect(row).toMatchObject({ inspection: "capacity", amd_pal_metadata: null });
@@ -828,7 +817,6 @@ it.each([
 ] as const)(
   "never reads OS ABI %s notes under the HSA schema",
   async (osAbi, abi, limitation) => {
-    // An HSA-shaped note under another ABI must not yield HSA kernels.
     const note = amdNoteFixture();
     const result = await inspectSuccessfully(
       amdAbiFixture(osAbi, note.subarray(20, 20 + note.readUInt32LE(4))),
@@ -1500,8 +1488,6 @@ it.each([
     "an unmatched close",
     ".version 8.0\n.target sm_80\n.entry k() { ret; }}\n.target sm_90\n",
   ],
-  // The first target follows the stray close, so recognition depends on the
-  // scan continuing past it.
   ["a close before the first target", ".version 8.0\n}\n.target sm_90\n"],
   [
     "a truncated entry body",
@@ -1731,6 +1717,90 @@ it("rejects out-of-range bundle entries without guessing a payload", async () =>
     error: { _tag: "AnalysisTargetFailureError" },
   });
 });
+
+it("reports short Clang bundle, CCOB and CUDA fatbin headers as truncated", async () => {
+  const cases = [
+    [ccobFixture(1, "zlib").subarray(0, 4), "hip-bundle", 4, 20],
+    [ccobFixture(1, "zlib").subarray(0, 19), "hip-bundle", 19, 20],
+    [ccobFixture(2, "zlib").subarray(0, 20), "hip-bundle", 20, 24],
+    [ccobFixture(3, "zlib").subarray(0, 24), "hip-bundle", 24, 32],
+    [hipFixture().subarray(0, 24), "hip-bundle", 24, 32],
+    [hipFixture().subarray(0, 31), "hip-bundle", 31, 32],
+    [cudaFixture().subarray(0, 4), "cuda-fatbin", 4, 16],
+    [cudaFixture().subarray(0, 15), "cuda-fatbin", 15, 16],
+  ] as const;
+  for (const [bytes, format, availableBytes, requiredBytes] of cases) {
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes, requiredBytes },
+        },
+      },
+    });
+  }
+});
+
+const cutGpuMagics = [
+  ["cuda-fatbin", "CUDA fatbinary", cudaFixture().subarray(0, 4), 16],
+  [
+    "hip-bundle",
+    "Clang offload bundle",
+    Buffer.from("__CLANG_OFFLOAD_BUNDLE__", "latin1"),
+    32,
+  ],
+  ["hip-bundle", "CCOB", Buffer.from("CCOB", "latin1"), 20],
+] as const;
+
+it.each(
+  cutGpuMagics.flatMap(([format, label, magic, requiredBytes]) =>
+    Array.from({ length: magic.length - 1 }, (_, index) => ({
+      format,
+      label,
+      bytes: magic.subarray(0, index + 1),
+      requiredBytes,
+    })),
+  ),
+)(
+  "reports a $label magic with $bytes.length observed bytes at EOF as truncated",
+  async ({ format, label, bytes, requiredBytes }) => {
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format,
+          detail: `${label} header is truncated`,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes },
+        },
+      },
+    });
+  },
+);
+
+it.each(cutGpuMagics)(
+  "keeps a longer %s file that diverges inside the %s magic unsupported",
+  async (_format, _label, magic) => {
+    const bytes = Buffer.alloc(40);
+    magic.copy(bytes, 0, 0, magic.length - 1);
+    bytes[magic.length - 1] = magic[magic.length - 1]! ^ 0xff;
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "unsupported" } },
+    });
+  },
+);
 
 it("preserves standalone PTX BOM and trailing NUL bytes in the retained text artifact", async () => {
   const bytes = Buffer.from("\uFEFF" + ptxFixture + "\0");
@@ -2123,7 +2193,6 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
     },
   });
 
-  // Exercise max_report_bytes past constructor overhead (after initial facts are retained).
   const paddedPtx = Buffer.from(ptxFixture + "\n//" + "a".repeat(4096));
   const limitedReportRetention = await inspect(paddedPtx, {
     analysis: "kernels",
@@ -2203,7 +2272,6 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
   });
   expect(recoveredHip.ok).toBe(true);
 
-  // max_object_bytes: standalone PTX refusal & recovery.
   const limitedObject = await inspect(Buffer.from(ptxFixture), {
     analysis: "kernels",
     max_object_bytes: 64,
@@ -2231,7 +2299,6 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
   });
   expect(recoveredObject.ok).toBe(true);
 
-  // max_work_bytes: per-object capacity limitation names max_work_bytes and recovers when raised.
   const limitedWork = await inspectSuccessfully(cudaFixture("none"), {
     analysis: "kernels",
     max_work_bytes: 32,
@@ -2252,7 +2319,6 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
   });
   expect(recoveredWork.value.coverage.payloads).toBe("complete");
 
-  // max_structure_bytes: ELF section directory refusal & recovery.
   const amdBytes = amdFixture();
   const limitedStructure = await inspect(amdBytes, {
     analysis: "inventory",
@@ -2282,7 +2348,6 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
   });
   expect(recoveredStructure.ok).toBe(true);
 
-  // max_metadata_bytes & max_parser_visits on AMDGPU metadata note.
   const limitedMetadata = await inspectSuccessfully(amdBytes, {
     analysis: "kernels",
     max_metadata_bytes: 16,
@@ -2315,8 +2380,6 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
 });
 
 it("respects max_object_bytes during container scanning and full-file digesting", async () => {
-  // Trailing NUL bytes past a HIP bundle must be scanned in chunks <= max_object_bytes
-  // on both readBounded and read fallback paths.
   const paddedSourceBytes = Buffer.concat([
     Buffer.alloc(2048),
     Buffer.from("CCOB"),
@@ -2353,7 +2416,6 @@ it("respects max_object_bytes during container scanning and full-file digesting"
   expect(scanned.value.format).toBe("hip-bundle");
   expect(scanned.value.coverage.discovery).toBe("complete");
 
-  // Full-file SHA-256 digest streams independently of max_object_bytes instead of issuing 1-byte reads.
   const largePtx = Buffer.concat([
     Buffer.from(ptxFixture),
     Buffer.from("\n//" + "z".repeat(32 * 1024)),
@@ -2398,7 +2460,6 @@ it("keeps PTX single-parameter 128-token ceiling fixed independently of max_pars
     ),
   ).toBe(false);
 
-  // PTX 1.3 body .param declarations keep the same fixed 128-token limit under defaults.
   const wideBodyParamPtx = Buffer.from(
     `.version 1.3\n.target sm_10\n.entry wide_body() {\n.param .u32 p${manyDimensions};\nret;\n}\n`,
   );
@@ -2417,7 +2478,6 @@ it("keeps PTX single-parameter 128-token ceiling fixed independently of max_pars
     ),
   ).toBe(false);
 
-  // Lowering max_parser_entries below 128 does not reject a single normal parameter declaration.
   const singleParamPtx = Buffer.from(
     ".version 8.8\n.target sm_80\n.address_size 64\n.visible .entry add_one(.param .align 8 .u32 x[4]) {\nret;\n}\n",
   );
@@ -2430,8 +2490,6 @@ it("keeps PTX single-parameter 128-token ceiling fixed independently of max_pars
 });
 
 it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncation", async () => {
-  // Corrupt CCOB v1 bytes inside a container larger than max_object_bytes must stay
-  // malformed and still recover a later valid CCOB v2 sibling.
   const smallBundle = hipFixture(Buffer.from("x"), "host-x86_64");
   const corruptV1 = Buffer.from(ccobFixture(1, "zlib", smallBundle));
   corruptV1.fill(0xff, 20);
@@ -2447,9 +2505,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
   expect(bundles.map((b) => b.inspection)).toEqual(["malformed", "complete"]);
   expect(recovered.value.objects.length).toBe(4);
 
-  // A valid CCOB v1 stream whose compressed extent exceeds max_object_bytes
-  // while its declared decoded size fits triggers Z_BUF_ERROR -> capacity (max_object_bytes)
-  // and recovers once raised.
   const storedCompressed = deflateSync(smallBundle, { level: 0 });
   const header = Buffer.from(
     ccobFixture(1, "zlib", smallBundle).subarray(0, 20),
@@ -2475,11 +2530,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
   });
   expect(raisedV1.value.objects[0]?.inspection).toBe("complete");
 
-  // Multi-frame Zstandard CCOB v1 whose declared decoded size fits every cut
-  // budget (so #budgetWork admits it and execution reaches inputExhausted):
-  // cutting at the exact frame boundary or inside the next frame's 4-byte magic
-  // must report ccobWindowLimit() capacity instead of publishing a short extent
-  // as malformed corruption, and must refill a cached legacy window cleanly.
   const splitAt = Math.floor(smallBundle.length / 2);
   const prefixChunkFrames: Buffer[] = [];
   for (let offset = 0; offset < splitAt; offset += 4) {
@@ -2522,8 +2572,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
   });
   expect(fullMultiFrame.value.objects[0]?.inspection).toBe("complete");
 
-  // When a sibling's cached legacy window ends right between prefixFrames and
-  // finalFrame while max_object_bytes admits the full sibling, refill succeeds.
   const prefixBundle = hipFixture(
     Buffer.from("p".repeat(smallBundle.length)),
     "host-x86_64",
@@ -2547,11 +2595,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
       .map((o) => o.inspection),
   ).toEqual(["complete", "complete"]);
 
-  // Trailing zero-output Zstandard frames (skippable frame and empty Zstd frame)
-  // after a complete data frame: cutting a budget or cached window at the frame
-  // boundary (+0), inside the tail magic (+1..+3), in the tail header, or in the
-  // tail body must refill when max_object_bytes admits the full stream or report
-  // ccobWindowLimit() capacity instead of publishing a short extent.
   const skippablePayload = Buffer.from("skip-tail-payload");
   const skippableTail = Buffer.alloc(8 + skippablePayload.length);
   skippableTail.writeUInt32LE(0x184d2a50, 0);
@@ -2578,8 +2621,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
     const withTailV1 = Buffer.concat([zstdHeader, withTailEncoded]);
     const siblingWithTail = Buffer.concat([prefixV1, withTailV1]);
     for (const extra of cuts) {
-      // Budget cuts off the trailing zero-output frame: decoded === smallBundle.length
-      // already matches the declaration, yet capacity must be reported without a short extent.
       const cutBudget = multiFrames.length + extra;
       expect(smallBundle.length).toBeLessThanOrEqual(cutBudget);
       expect(cutBudget).toBeLessThan(withTailEncoded.length);
@@ -2598,8 +2639,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
         ]),
       });
 
-      // Cached window from sibling 1 ends inside sibling 2's trailing zero-output frame
-      // while max_object_bytes admits sibling 2 completely: refill must succeed cleanly.
       const refillBudget =
         prefixStored.length + 20 + multiFrames.length + extra;
       expect(refillBudget).toBeGreaterThanOrEqual(withTailEncoded.length);
@@ -2618,10 +2657,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
     }
   }
 
-  // Exact-fit single-frame Zstd CCOB v1 followed by non-frame containers (CCOB v2,
-  // NUL padding, or __CLANG_OFFLOAD_BUNDLE__ whose leading '_' = 0x5f overlaps
-  // skippable magic's first byte) must not be falsely refused or trigger redundant
-  // work-budget-charging refills.
   const exactFrame = zstdCompressSync(smallBundle);
   const exactZstdV1 = Buffer.concat([zstdHeader, exactFrame]);
   const trailingClangBundle = hipFixture(Buffer.from("next"), "host-x86_64");
@@ -2647,9 +2682,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
     exactWithClang.value.objects.every((o) => o.inspection === "complete"),
   ).toBe(true);
 
-  // Cached sibling window ending right at a complete Zstd sibling or 1 byte into
-  // the following __CLANG_OFFLOAD_BUNDLE__ ('_') must not refill and double-charge
-  // max_work_bytes under a tight work budget.
   const tightThree = Buffer.concat([
     prefixV1,
     exactZstdV1,
@@ -2670,8 +2702,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
     ).toBe(true);
   }
 
-  // Aliased targetless AMDGPU entries in a Clang offload bundle must charge
-  // their native section-table structure reads against max_work_bytes.
   const amdElf = elfFixture(
     224,
     Array.from({ length: 32 }, (_, index) => ({
@@ -2715,7 +2745,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
     amdWorkRaised.value.objects.some((o) => o.inspection === "capacity"),
   ).toBe(false);
 
-  // max_work_bytes stays capped at main's 512 MiB heap ceiling.
   const overWorkMax = inspectGpuCodeObjectsInputSchema.safeParse({
     path: "/tmp/sample.ptx",
     analysis: "inventory",
@@ -2731,7 +2760,6 @@ it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncat
 });
 
 it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keeps non-GPU inputs unsupported, and aligns zstd.max_frames and recovery bounds", async () => {
-  // 1. Cached CCOB v1 refill charges declaredDecodedSize once, not twice.
   const b1 = hipFixture(Buffer.alloc(200, 0x31), "host-x86_64");
   const c1 = deflateSync(b1, { level: 0 });
   const h1 = Buffer.from(ccobFixture(1, "zlib", b1).subarray(0, 20));
@@ -2759,10 +2787,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
       .map((o) => o.inspection),
   ).toEqual(["complete", "complete"]);
 
-  // 2. Second hasFollowingZstandardFrame check after refill prevents false capacity
-  // when cached window ends on sibling 2's exact frame boundary (triggering the
-  // inputExhausted refill path), refill completes sibling 2 at max_object_bytes,
-  // and 16 NUL bytes follow.
   const small1 = hipFixture(Buffer.from("x"), "host-x86_64");
   const stored1 = deflateSync(small1, { level: 0 });
   const stored1V1 = Buffer.concat([
@@ -2781,8 +2805,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
     Buffer.from(ccobFixture(1, "zstd", small2).subarray(0, 20)),
     manyEncoded,
   ]);
-  // Align sibling 2 so window 1 (length === manyEncoded.length, starting at offset 20)
-  // ends on the exact boundary of sibling 2's first frame (available === firstFrameLen).
   const firstFrameLen = manySmallFrames[0]!.length;
   const alignPad = manyEncoded.length - stored1V1.length - firstFrameLen;
   expect(alignPad).toBeGreaterThan(0);
@@ -2805,9 +2827,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
   ]);
   expect(refillNulBundles[1]?.encoded_size).toBe(manyEncoded.length);
 
-  // 3. 40 aliased .hip_fatbin sections pointing to a 3,860-byte PTX payload (all
-  // bytes read via sectionSource recognition) must yield exactly 4 complete and
-  // 36 capacity sections under max_work_bytes: 16_384.
   const ptxHeader = ".version 8.8\n.target sm_80\n// ";
   const ptxFooter = "\n.visible .entry k() { ret; }\n";
   const aliasedPtx = Buffer.from(
@@ -2861,9 +2880,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
   );
   expect(capacitySections).toHaveLength(36);
 
-  // 3b. Single .hip_fatbin section with 6,060-byte PTX:
-  // (a) max_work_bytes: 6100 succeeds (no double-charge across recognition + probe read);
-  // (b) max_object_bytes: 4096 reports capacity (parameter: max_object_bytes).
   const sectionPtx6060 = Buffer.from(
     `${ptxHeader}${"y".repeat(6060 - ptxHeader.length - ptxFooter.length)}${ptxFooter}`,
   );
@@ -2961,9 +2977,7 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
     nestedAmdOk.value.objects.some((o) => o.inspection === "capacity"),
   ).toBe(false);
 
-  // 4. Non-GPU plain text must fail with unsupported_target rather than being
-  // preempted by lowered max_object_bytes or max_token_bytes.
-  const plainLong = Buffer.from("hello world ".repeat(100)); // 1200 bytes
+  const plainLong = Buffer.from("hello world ".repeat(100));
   for (const budget of [512, 1]) {
     const nonGpuObj = await inspect(plainLong, {
       analysis: "inventory",
@@ -2988,9 +3002,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
     code: "unsupported_target",
   });
 
-  // Once PTX is recognized, max_token_bytes still applies to the .version header
-  // tokens in inventory mode (matching kernels mode) and prevents over-limit
-  // zero-padded version literals from bypassing the default token ceiling.
   const ptxHeaderTooSmall = await inspect(
     Buffer.from(".version 8.8\n.target sm_80\n"),
     {
@@ -3023,8 +3034,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
     },
   });
 
-  // 5. zstd.max_frames takes precedence over max_object_bytes at +0..+3 when
-  // lookahead confirms a following frame past the frame allowance.
   const frameTarget = hipFixture(Buffer.from("x"), "host-x86_64");
   const bigSkipPayload = Buffer.alloc(frameTarget.length + 16);
   const bigSkip = Buffer.alloc(8 + bigSkipPayload.length);
@@ -3053,8 +3062,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
     });
   }
 
-  // 6. Corrupt CCOB v1 whose total extent equals max_object_bytes still recovers
-  // the immediately following valid CCOB v2 marker at offset === max_object_bytes.
   const corruptExact = Buffer.concat([
     Buffer.from(ccobFixture(1, "zlib", small1).subarray(0, 20)),
     Buffer.alloc(180, 0xff),
@@ -3087,8 +3094,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
       .map((o) => o.inspection),
   ).toEqual(["capacity"]);
 
-  // 7. CudaFatbinary forwards AbortSignal to nextGpuContainerOffset during
-  // multi-megabyte NUL padding scans.
   const cudaBase = cudaFixture("none");
   const paddedCuda = Buffer.concat([cudaBase, Buffer.alloc(2 * 1024 * 1024)]);
   const abortController = new AbortController();
@@ -3121,8 +3126,6 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
 });
 
 it("applies max_structure_bytes independently of max_object_bytes and covers PE, CUBIN, and report baseline", async () => {
-  // ELF section table (8 sections = 512 bytes) succeeds when max_structure_bytes admits it
-  // even if max_object_bytes is smaller (256 bytes).
   const emptyElf = elfFixture(
     62,
     Array.from({ length: 6 }, (_, i) => ({
@@ -3139,9 +3142,6 @@ it("applies max_structure_bytes independently of max_object_bytes and covers PE,
   expect(elfOk.value.format).toBe("elf");
   expect(elfOk.value.coverage.discovery).toBe("complete");
 
-  // Baseline report reservation is enforced even when no GPU sections are present.
-  // Because this is a lower bound before later facts are retained, details.limit
-  // omits required_value and details.reported_limits records minimum_report_bytes.
   const baselineRefused = await inspect(emptyElf, {
     analysis: "inventory",
     max_report_bytes: 500,
@@ -3170,7 +3170,6 @@ it("applies max_structure_bytes independently of max_object_bytes and covers PE,
   });
   expect(baselineRecovered.ok).toBe(true);
 
-  // PE section directory enforces max_structure_bytes and recovers when raised.
   const peBytes = peGpuFixture();
   const peRefused = await inspect(peBytes, {
     analysis: "inventory",
@@ -3190,7 +3189,6 @@ it("applies max_structure_bytes independently of max_object_bytes and covers PE,
   });
   expect(peRecovered.ok).toBe(true);
 
-  // CUBIN CudaMetadataBudget respects max_parser_visits and recovers when raised.
   const cubinBytes = cubinFixture();
   const cubinLimited = await inspectSuccessfully(cubinBytes, {
     analysis: "kernels",

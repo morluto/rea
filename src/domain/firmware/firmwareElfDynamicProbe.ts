@@ -15,25 +15,13 @@ import type {
   ElfDynamicTable,
 } from "./firmwareArchitectureCandidates.js";
 
-/** Dynamic tables one scan retains; later tables are counted. */
 export const MAX_RETAINED_DYNAMIC_TABLES = 8;
-/** Load-address candidates retained per dynamic table, best first. */
 export const MAX_DYNAMIC_BASE_CANDIDATES = 4;
-/** Entries read from one dynamic table before it is rejected as unterminated. */
 export const MAX_DYNAMIC_ENTRIES = 512;
-/** Dynamic symbols retained per load-address candidate; the rest are counted. */
 export const MAX_RETAINED_DYNAMIC_SYMBOLS = 1024;
-/** Relocations retained per load-address candidate; the rest are counted. */
 export const MAX_RETAINED_DYNAMIC_RELOCATIONS = 1024;
-/** Symbols read from one dynamic symbol table; a larger table is reported as cut. */
 export const MAX_DYNAMIC_SYMBOLS = 65_536;
-/** Characters kept from one symbol name; a longer name is kept cut. */
 export const MAX_SYMBOL_NAME = 1024;
-/**
- * Symbol-table placements attempted per dynamic table. Each one walks its
- * symbols, so a file of many look-alike placements stays bounded; the rest
- * remain unexamined, so the omitted-candidate count is unknown.
- */
 export const MAX_DECODED_PLACEMENTS = 64;
 
 const DT_NULL = 0;
@@ -53,7 +41,6 @@ const DT_JMPREL = 23;
 const DT_PLTRELSZ = 2;
 const DT_RELR = 36;
 const DT_GNU_HASH = 0x6ffffef5;
-/** Tags the MIPS ABI requires in every dynamic table; no other ABI uses both. */
 const DT_MIPS_LOCAL_GOTNO = 0x7000000a;
 const DT_MIPS_GOTSYM = 0x70000013;
 
@@ -106,7 +93,6 @@ const TAG_NAMES: Readonly<Record<number, string>> = {
   0x6fffffff: "VERNEEDNUM",
 };
 
-/** Tags whose value is an address inside the image. */
 const POINTER_TAGS: ReadonlySet<number> = new Set([
   3, 4, 5, 6, 7, 12, 13, 17, 23, 25, 26, 32, 36, 0x6ffffef5, 0x6ffffff0,
   0x6ffffffc, 0x6ffffffe,
@@ -132,18 +118,15 @@ const SYMBOL_BINDINGS: Readonly<Record<number, string>> = {
 interface Layout {
   readonly elfClass: 32 | 64;
   readonly byteOrder: "little" | "big";
-  /** Bytes in one Elf_Dyn, Elf_Sym, Elf_Rel and Elf_Rela entry. */
   readonly dyn: number;
   readonly sym: number;
   readonly rel: number;
   readonly rela: number;
-  /** Reads the scanned bytes in this layout's byte order. */
   readonly reader: BinaryReader;
 }
 
 const FORMAT = "elf-dynamic-table";
 
-/** The four ELF class and byte-order layouts over one scanned buffer. */
 const layoutsOf = (bytes: Buffer): readonly Layout[] => {
   const little = new BinaryReader(bytes, true, FORMAT);
   const big = new BinaryReader(bytes, false, FORMAT);
@@ -157,17 +140,14 @@ const layoutsOf = (bytes: Buffer): readonly Layout[] => {
   ];
 };
 
-// Every caller checks its range against the buffer before reading.
 const u32 = (_bytes: Buffer, at: number, layout: Layout): number =>
   layout.reader.u32(at);
-/** One ELF word of the layout's class, unsigned. */
 const word = (_bytes: Buffer, at: number, layout: Layout): bigint =>
   layout.reader.word(at, layout.elfClass);
 
 const signedHex = (value: bigint): string =>
   value < 0n ? `-0x${(-value).toString(16)}` : hexLiteral(value);
 
-/** Android packed REL and RELA address and size tags, 0x6000000f-0x60000012. */
 const ANDROID_PACKED_TAGS = new Set(
   ELF_ANDROID_PACKED_RELOCATION_TABLES.flatMap(([address, size]) => [
     Number(address),
@@ -180,10 +160,6 @@ const knownTag = (tag: number): boolean =>
   ANDROID_PACKED_TAGS.has(tag) ||
   (tag >= 0x6ffffd00 && tag <= 0x7fffffff);
 
-/**
- * The tag word at `at` as a number, or undefined when no known tag fits it.
- * Read without BigInt: most offsets of a scan fail here.
- */
 const tagAt = (
   bytes: Buffer,
   at: number,
@@ -232,7 +208,6 @@ interface RecognizedDynamicTable {
   readonly entries: DynamicEntry[] | undefined;
 }
 
-/** Reuse bounded decoded windows across overlapping candidate starts. */
 const createDynamicTableRecognizer = (
   bytes: Buffer,
   fileBytes: number,
@@ -277,7 +252,6 @@ const createDynamicTableRecognizer = (
         const tag = tagAt(bytes, at, layout);
         if (tag === undefined) stop = "invalid";
         else if (tag === DT_NULL) {
-          // DT_NULL terminates a table regardless of its value word.
           stop = "null";
         } else {
           const value = word(bytes, at + layout.dyn / 2, layout);
@@ -311,7 +285,6 @@ const createDynamicTableRecognizer = (
         return undefined;
     const end = terminal.offset + layout.dyn;
     if (!retainEntries) return { end, entries: undefined };
-    // The scanner advances past this terminator, so consume only the retained table.
     const entries: DynamicEntry[] = [];
     while (window.entries.peek()?.offset !== terminal.offset) {
       const cached = window.entries.shift();
@@ -332,7 +305,6 @@ const entryValue = (
     "The dynamic linker reads the first entry of a tag.",
   )?.value;
 
-/** File offset of `address` for load base `base`, when it lies in `size` bytes. */
 const fileOffsetOf = (
   address: bigint,
   base: bigint,
@@ -342,7 +314,6 @@ const fileOffsetOf = (
   return offset >= 0n && offset < BigInt(size) ? Number(offset) : undefined;
 };
 
-/** True when the entry at `at` is all zero, which only symbol 0 may be. */
 const zeroEntry = (bytes: Buffer, at: number, size: number): boolean => {
   for (let index = 0; index < size; index += 1)
     if (bytes[at + index] !== 0) return false;
@@ -359,11 +330,6 @@ interface RawSymbol {
   readonly shndx: number;
 }
 
-/**
- * Validate every requested string-table suffix in one backwards pass.
- * A NUL starts a valid suffix; a nonprintable byte invalidates it until the
- * next NUL to its left. Only requested offsets retain an end position.
- */
 const readSymbolNames = async (
   bytes: Buffer,
   strtab: number,
@@ -401,10 +367,6 @@ const readSymbolNames = async (
   return ends;
 };
 
-/**
- * Read fixed symbol records, then validate their names together. Gap-based
- * counts still stop at the first invalid record/name; exact counts reject it.
- */
 const readSymbols = async (
   bytes: Buffer,
   symtab: number,
@@ -469,21 +431,12 @@ const readSymbols = async (
 };
 
 interface SymbolCount {
-  /** Entries to read, including the null entry 0. */
   readonly count: number;
   readonly source: "dt-hash" | "strtab-gap" | "walk";
-  /** Whether `count` must be met exactly or only bounds the read. */
   readonly exact: boolean;
-  /** Entries the table declares past MAX_DYNAMIC_SYMBOLS, when known. */
   readonly declared?: number;
 }
 
-/**
- * How many entries to read: the DT_HASH chain count when the hash table is
- * in the file, else at most the entries before a following string table
- * (other sections such as .gnu.version may sit in that gap), else at most
- * MAX_DYNAMIC_SYMBOLS.
- */
 const symbolCount = (
   bytes: Buffer,
   entries: readonly DynamicEntry[],
@@ -544,8 +497,6 @@ const projectSymbol = (
   fileBytes: number,
 ): ElfDynamicSymbol => {
   const { type, binding } = symbol;
-  // A defined TLS symbol's value is an offset in thread-local storage, not
-  // an address, so it is not mapped to the file.
   const placement =
     symbol.shndx === SHN_UNDEF
       ? { location: "undefined" as const, file_offset: null }
@@ -594,8 +545,6 @@ const readRelocations = async (
       unread.push(
         `android_${encoding}: Android packed relocations are not decoded`,
       );
-  // MIPS n64 records split r_info into a 32-bit symbol and three type
-  // bytes, so the generic ELF64 split would report wrong fields.
   const mips64 =
     layout.elfClass === 64 &&
     entryValue(entries, DT_MIPS_LOCAL_GOTNO) !== undefined &&
@@ -711,10 +660,6 @@ const readRelocations = async (
   return { relocations, total, beforeStart, unread };
 };
 
-/**
- * Aligned words in the file that hold each address, such as a GOT's
- * _DYNAMIC slot, counted in one pass for all decoded placements.
- */
 const countWordsEqualTo = async (
   bytes: Buffer,
   addresses: ReadonlySet<bigint>,
@@ -732,10 +677,6 @@ const countWordsEqualTo = async (
   return counts;
 };
 
-/**
- * Load bases under which the table's string and symbol tables decode, with
- * the checks each one passes. File offset 0 maps to the base address.
- */
 const loadBaseCandidates = async (
   bytes: Buffer,
   fileBytes: number,
@@ -750,8 +691,6 @@ const loadBaseCandidates = async (
   const symtabAddress = entryValue(entries, DT_SYMTAB)!;
   const strtabAddress = entryValue(entries, DT_STRTAB)!;
   const strsz = Number(entryValue(entries, DT_STRSZ)!);
-  // The string table lies `delta` bytes from the symbol table at any base, so
-  // both must fit in the file; outside that range no base can decode them.
   const deltaBig = strtabAddress - symtabAddress;
   if (deltaBig <= -BigInt(bytes.length) || deltaBig >= BigInt(bytes.length))
     return { candidates: [], omitted: 0 };
@@ -910,7 +849,6 @@ const describeCandidate = async (
       passed: beforeStart === 0,
       detail: `${String(total - beforeStart)} of ${String(total)} relocation target(s) are at or after the base address.`,
     });
-  // Symbols DT_HASH declares past the read limit count as omitted.
   const unreadSymbols =
     count.declared === undefined ? 0 : count.declared - count.count;
   const retainedSymbols = boundedList(
@@ -939,20 +877,13 @@ const describeCandidate = async (
   };
 };
 
-/** A known tag's top byte: 0 for generic tags, 0x60-0x7f for OS and processor tags. */
 const tagTopByte = (byte: number): boolean =>
   byte === 0 || (byte >= 0x60 && byte <= 0x7f);
 
-/**
- * Whether any layout's first entry could hold a known, non-null tag at
- * `offset`. Rejects most offsets from four bytes before a layout is parsed.
- */
 const mayStartTable = (bytes: Buffer, offset: number): boolean => {
   const little = tagTopByte(bytes[offset + 3]!);
   const big = tagTopByte(bytes[offset]!);
   if (!little && !big) return false;
-  // A table never starts with DT_NULL, which every layout reads as zero
-  // bytes at the start of its first tag word.
   return (
     bytes[offset] !== 0 ||
     bytes[offset + 1] !== 0 ||
@@ -972,12 +903,6 @@ export interface ElfDynamicScanResult {
   readonly items: ElfDynamicTable[];
 }
 
-/**
- * Find ELF dynamic tables left in a headerless image, such as the output of
- * `objcopy -O binary` from a PIE link, and the load addresses under which
- * their symbol and string tables decode. Tables are tried at 4-byte file
- * alignment in each ELF class and byte order.
- */
 export const scanElfDynamicTables = async (
   bytes: Buffer,
   fileBytes: number,
@@ -1025,8 +950,6 @@ export const scanElfDynamicTables = async (
       table: { entries, end },
     } = matched;
     total += 1;
-    // Tables past the retained ones are only counted, so their load bases
-    // are not searched.
     if (entries === undefined) {
       offset = end;
       continue;

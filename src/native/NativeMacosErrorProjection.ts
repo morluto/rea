@@ -119,7 +119,6 @@ export const nativeCommandCleanupFailure = (
     : failure.bindCleanupDependencies(markers);
 };
 
-/** Each file workflow retains its own exact resource set through client close. */
 export const closeNativeFileScope = async (
   scope: ArtifactResourceScope,
   resource: string,
@@ -143,10 +142,6 @@ export const closeNativeFileScope = async (
   }
 };
 
-/**
- * Project a producer failure. A broken internal assumption is a REA defect, not
- * native output, so it is rethrown rather than reported as output parsing.
- */
 export const nativeOutputFailure = (
   operation: AnalysisOperation,
   cause: unknown,
@@ -244,8 +239,6 @@ const nativeMachoCompletion = (
   operation: "inspect_macho" | "list_architectures",
 ) => {
   const completion = artifactFileCompletion(cause);
-  // The file operation only completes after the producer result has passed
-  // the final identity check. Both Mach-O command workflows own their callbacks.
   const outcome = completion?.value as
     | Result<NativeObservation, AnalysisError>
     | undefined;
@@ -288,7 +281,6 @@ const nativeMachoCompletion = (
   return { observation, completedFailure, completionCancellation };
 };
 
-/** Every native reclassification retains the command and independent file owners. */
 export const nativeFailureWithCommandCleanup = (
   primary: AnalysisError,
   producer: AnalysisError,
@@ -310,7 +302,6 @@ export const nativeFailureWithCommandCleanup = (
       ]);
 };
 
-/** The exact callback error remains an owner even if verification reclassifies it. */
 const nativeMachoProducerFailure = (
   cause: unknown,
 ): AnalysisError | undefined => {
@@ -333,8 +324,6 @@ export const nativeMachoSourceFailure = (
   const source = artifactFilePrimaryFacts(cause);
   const producerFailure =
     completedFailure ?? nativeMachoProducerFailure(source.cause);
-  // Classification and ownership are independent: neither a changed source nor
-  // a released descriptor settles the command's retained cleanup capability.
   const retainOwnedCleanup = (
     selected: AnalysisError,
     descriptorCleanup?: AnalysisError,
@@ -398,8 +387,6 @@ export const nativeMachoSourceFailure = (
           : {}),
       },
     );
-    // Do not embed the potentially large observation in the projected
-    // cancellation diagnostics as well as the cleanup error's observation.
     if (observation !== undefined)
       completionCancellation?.retainPartialObservation(observation);
     bindArtifactFileCleanup(cause, failure);
@@ -419,7 +406,6 @@ export interface NativeObservation {
   readonly result: JsonValue;
   readonly limitations: readonly string[];
   readonly locations: readonly EvidenceLocation[];
-  /** The observed file when it is not the session target. */
   readonly subject?: EvidenceSubjectTarget;
 }
 
@@ -439,18 +425,11 @@ const translateCodeSignExitFailure = (
       "nonzero-exit",
       capture.exitCode,
       undefined,
-      // Accepted output stays complete until the provider decides it failed.
       failureCapture(capture, false),
     ),
     resources,
   );
 
-/**
- * Accept only codesign's exact unsigned diagnostic for the bound snapshot,
- * optionally preceded by its verified Executable path echo.
- * The operand is framed byte-for-byte so caller-controlled path text cannot
- * supply the phrase that determines signature state.
- */
 export const isNonzeroUnsignedObservation = (
   capture: NativeCommandCapture,
   snapshotPath: string,
@@ -501,13 +480,10 @@ export const codeSignArchitectures = (
   format: string | null,
   target: BinaryTarget,
 ): { architectures: string[]; unknownSlices: boolean } => {
-  // An architecture-selected codesign display describes the selected slice,
-  // not the admitted container. The target owns the container's slice list.
   if (target.kind === "executable" && target.format === "mach-o-universal") {
     if (target.universalSlices === undefined)
       return { architectures: [], unknownSlices: true };
     const slices = target.universalSlices;
-    // Each known selector names exactly one slice, so known names are unique.
     const names = slices.map((_, index) =>
       machoKnownCodeSignSelector(slices, index),
     );
@@ -602,7 +578,6 @@ export const nativePlistObservation = (input: {
     result: ownedJsonValueSchema.parse(result),
     limitations: parsed.limitations,
     locations: [{ kind: "artifact-path", path }],
-    // The plist is the observed file, whatever target the session opened.
     subject: { path, sha256: sourceSha256, format: "plist" },
   };
 };
@@ -631,6 +606,7 @@ export const parseEntitlements = (
   });
   const numbers = createPlistNumberProjection(
     decoded.numberLiterals,
+    undefined,
     wrappedScalars,
   );
   const value = numbers.project(projected.value);
@@ -646,7 +622,6 @@ export const parseEntitlements = (
   };
 };
 
-/** Native admission failures preserve the selected/default source and physical command output. */
 export const nativePlistDecodeFailure = (
   selection: NativePlistSelection,
   command: NativeCommandCapture,
@@ -670,11 +645,6 @@ export const nativePlistDecodeFailure = (
   );
 };
 
-/**
- * The reason REA's XML reader refused a plist's syntax. CoreFoundation accepts
- * some documents that strict XML rejects (#12234), so plutil decides those.
- * Plist structure errors and refused document types are not syntax refusals.
- */
 export const xmlSyntaxRefusal = (error: unknown): string | undefined => {
   const cause = error instanceof AnalysisOutputError ? error.cause : undefined;
   return cause instanceof ParseFailureError &&

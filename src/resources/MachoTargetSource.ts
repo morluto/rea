@@ -12,7 +12,6 @@ import { targetDigestChangedFailure } from "./withArtifactTargetIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
-/** A positional reader for one slice of the descriptor bound to the target. */
 export interface MachoTargetSource {
   readonly bytes: number;
   readSlice(
@@ -23,7 +22,6 @@ export interface MachoTargetSource {
   ): Promise<Uint8Array>;
 }
 
-/** Preserve the producer outcome when later identity validation fails. */
 export class MachoTargetSourceVerificationFailure extends ArtifactReaderFailure {
   constructor(
     readonly outcome:
@@ -53,19 +51,11 @@ export class MachoTargetSourceVerificationFailure extends ArtifactReaderFailure 
     );
   }
 
-  /** Compatibility accessor for a completed callback; failures remain in outcome. */
   get completed(): unknown {
     return this.outcome.kind === "completed" ? this.outcome.value : undefined;
   }
 }
 
-/**
- * Bind bounded slice reads, and any output derived beside them, to one
- * selected target and its admitted digest.
- * Every callback outcome is checked against the same descriptor and selected
- * path before it can escape, including returned and thrown failures.
- * The supplied scope retains the exact descriptor owner if cleanup fails.
- */
 export const withMachoTargetSource = <T>(
   target: Pick<BinaryTarget, "path" | "sha256">,
   resources: ArtifactResourceScope,

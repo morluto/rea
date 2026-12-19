@@ -92,8 +92,6 @@ test.skipIf(process.platform === "win32")(
       });
       await expect.poll(() => exports).toBe(2);
       assembly.resolve();
-      // Release the rebuild after the evicted span relinquishes its descriptor.
-      // Detection may happen through descriptor state or the missing path.
       await Promise.race([dossier, closed.promise]);
       rebuild.resolve();
       const result = await dossier;

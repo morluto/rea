@@ -112,7 +112,6 @@ process.stdin.resume();`,
                 }
               } else if (line === "e dbg.exitkills") {
                 if (mode === "ambiguous-policy" && !descriptorOpen) {
-                  // End the identified process only during the final policy query.
                   launched.process.stdin!.write("exit\n");
                   expect(await supervisor.waitForExit(1_000)).toBe(true);
                   control.output("ambiguous\0");

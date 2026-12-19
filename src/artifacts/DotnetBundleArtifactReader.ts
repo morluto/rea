@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
@@ -185,7 +186,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
         if (decoded !== input) decoded.on("error", onFailure);
         subscription?.[Symbol.dispose]();
         subscription = signal && addAbortListener(signal, onAbort);
-        if (signal?.aborted) onAbort();
+        if (isAborted(signal)) onAbort();
       };
       const stream = Readable.from(
         this.#readMember(
@@ -226,7 +227,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
           decodedStream?.removeListener("error", onFailure);
       });
       subscription = signal && addAbortListener(signal, onAbort);
-      if (signal?.aborted) onAbort();
+      if (isAborted(signal)) onAbort();
       return stream;
     });
   }

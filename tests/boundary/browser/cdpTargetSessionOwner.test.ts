@@ -454,7 +454,6 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     await owner.retryPending();
     for (const failure of failures)
       expect(failure.cleanupIncomplete).toBe(false);
-    // Let the runner observe any abandoned rejection on the failed-close path.
     await new Promise<void>((resolve) => setImmediate(resolve));
   },
 );

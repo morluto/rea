@@ -11,7 +11,6 @@ import {
 import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
 
 const duplicateInventory = (mismatched: boolean) => {
-  // Recommit a synthetic imported inventory; this does not claim that a real archive produced these members.
   const inventory = artifactInventoryResultSchema.parse(
     ARTIFACT_COMPARISON_EXAMPLE.left.normalized_result,
   );

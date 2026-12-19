@@ -78,8 +78,6 @@ export const readModule = (
   const table = layout.table(0);
   if (table === undefined || table.rowCount === 0) return null;
   const ambiguousNames = layout.strings.kind === "ambiguous";
-  // String index zero establishes a local empty value, but it cannot make
-  // one of several Module rows authoritative for this ambiguous profile.
   if (ambiguousNames && table.rowCount !== 1) return null;
   const cursor = metadataRowCursor(bytes, layout, 0, 1);
   const generation = cursor.u16();
@@ -89,7 +87,6 @@ export const readModule = (
   const encBaseIndex = cursor.readIndex(layout.guidIndexSize);
 
   const readName = () => readMetadataString(bytes, layout, nameIndex);
-  // A unique row establishes its coordinates even when the name heap read fails.
   const name =
     table.rowCount === 1 ? readManagedValue(readName, issues) : readName();
   const readGuid = (index: number) => {
@@ -143,7 +140,6 @@ export const readAssembly = (
   };
 };
 
-/** One owner for the shared AssemblyRef prefix and column indexes. */
 const assemblyRefHeader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -161,7 +157,6 @@ const assemblyRefHeader = (
   };
 };
 
-/** Name/token facts do not require decoding or hashing unrelated key/hash payloads. */
 export const readAssemblyReferenceName = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -202,7 +197,6 @@ export const readAssemblyReference = (
     };
     return { name, reference };
   } catch (cause: unknown) {
-    // The name comes from #Strings and is independent of key and hash bytes.
     if (cause instanceof ManagedHeapAmbiguityFailure)
       return { name, reference: null };
     throw cause;
@@ -220,7 +214,6 @@ interface ResolvedTypeName {
   readonly utf8Bytes: number;
 }
 
-/** Resolve the display name from the same validated nesting facts used by member parsing. */
 export const managedMetadataTypeNames = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -477,20 +470,16 @@ interface ReadResourceContext {
   readonly issues: ManagedParseIssue[];
 }
 
-/** One ManifestResource row's columns, without its data. */
 export interface ManifestResourceRow {
   readonly token: string;
   readonly rowOffset: number;
-  /** Offset of an embedded resource's length prefix in the Resources directory. */
   readonly declaredOffset: number;
   readonly flags: number;
   readonly name: string;
   readonly visibility: "public" | "private" | "unknown";
-  /** Null for a resource embedded in this module; invalid indexes add an issue. */
   readonly implementation: ReturnType<typeof decodeMetadataCodedIndex>;
 }
 
-/** Read ManifestResource row `row`; an invalid implementation index adds an issue. */
 export const readManifestResourceRow = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,

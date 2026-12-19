@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import {
   isHostLimitFailure,
   ParseFailureError,
@@ -71,7 +72,10 @@ import {
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
 } from "../../domain/apple/plistScalars.js";
-import type { PlistNumberLiterals } from "../../domain/apple/plistNumbers.js";
+import {
+  withoutDecodedPlistIntegers,
+  type PlistNumberLiterals,
+} from "../../domain/apple/plistNumbers.js";
 import {
   hasBinaryPlistSignature,
   hasNibArchiveSignature,
@@ -239,6 +243,7 @@ const decodeInterfaceBuilderBundle = async (
           unknownDateCount,
           unknownScalarCount,
           numberLiterals,
+          exactIntegers,
           duplicateKeys: repeatedKeys,
         } = nib === null
           ? decodePlist(bytes, xmlText, scalarPlan)
@@ -247,6 +252,7 @@ const decodeInterfaceBuilderBundle = async (
               unknownDateCount: 0,
               unknownScalarCount: 0,
               numberLiterals: undefined,
+              exactIntegers: undefined,
               duplicateKeys: undefined,
             };
         requireInterfaceBuilderArchive(raw);
@@ -275,13 +281,14 @@ const decodeInterfaceBuilderBundle = async (
           documentKind: entry.documentKind,
           raw,
           ...(numberLiterals === undefined ? {} : { numberLiterals }),
+          ...(exactIntegers === undefined ? {} : { exactIntegers }),
           ...(nib === null || nib.omitted === 0
             ? {}
             : { omittedSerializedHierarchyReferences: nib.omitted }),
         });
       } catch (cause: unknown) {
         decodeBudget.release(plistReservation);
-        if (input.signal?.aborted === true) throw cause;
+        if (isAborted(input.signal)) throw cause;
         if (cause instanceof ArtifactReaderFailure) throw cause;
         if (cause instanceof InternalInvariantError) throw cause;
         if (
@@ -1016,6 +1023,7 @@ const decodePlist = (
   readonly unknownDateCount: number;
   readonly unknownScalarCount: number;
   readonly numberLiterals: PlistNumberLiterals;
+  readonly exactIntegers: ReadonlyMap<unknown, JsonValue>;
   readonly duplicateKeys: PlistDuplicateKeys;
 } => {
   const binary = hasBinaryPlistSignature(bytes);
@@ -1023,14 +1031,31 @@ const decodePlist = (
     ? scanBinaryPlistScalars(bytes, scalarPlan)
     : undefined;
   const { value, numberLiterals, duplicateKeys } = binary
-    ? decodeBinaryPropertyList(bytes, scalarPlan, binaryScalarMetadata)
+    ? decodeBinaryPropertyList(bytes, scalarPlan, binaryScalarMetadata, {
+        exactIntegers: true,
+      })
     : parseXmlPropertyList(xmlText ?? decodeXmlPlistText(bytes));
-  const projected = projectPlistValue(value);
+  const exactIntegers = new Map<unknown, JsonValue>();
+  const decimals = new Set<string>();
+  const projected = projectPlistValue(value, (wrapped) => {
+    if (
+      binary &&
+      wrapped.$plist_type === "integer" &&
+      typeof wrapped.decimal === "string"
+    ) {
+      exactIntegers.set(wrapped, wrapped);
+      decimals.add(wrapped.decimal);
+    }
+  });
   return {
     value: projected.value,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
-    numberLiterals,
+    numberLiterals:
+      decimals.size === 0
+        ? numberLiterals
+        : withoutDecodedPlistIntegers(numberLiterals, decimals),
+    exactIntegers,
     duplicateKeys,
   };
 };

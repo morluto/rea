@@ -20,6 +20,8 @@ import { apiContractSummaryViewResultSchema } from "./summarySchemas/apiContract
 import { apkSignatureSummaryViewResultSchema } from "./summarySchemas/apkSignatureSummarySchema.js";
 import { apktoolResourcesSummaryViewResultSchema } from "./summarySchemas/apktoolResourcesSummarySchemas.js";
 import { artifactExtractionSummaryViewResultSchema } from "./summarySchemas/artifactExtractionSummarySchemas.js";
+import { artifactComparisonSummaryViewResultSchema } from "./summarySchemas/artifactComparisonSummarySchema.js";
+import { bundleComparisonSummaryViewResultSchema } from "./summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { artifactInventorySummaryViewResultSchema } from "./summarySchemas/artifactInventorySummarySchema.js";
 import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
@@ -162,6 +164,8 @@ const retainedSummaryViewResultSchemas = {
   procedure_references: nativeProcedureReferencesSummaryViewResultSchema,
   inspect_native_load_image: nativeLoadImageSummaryViewResultSchema,
   match_native_functions: nativeFunctionMatchingSummaryViewResultSchema,
+  compare_artifacts: artifactComparisonSummaryViewResultSchema,
+  compare_bundles: bundleComparisonSummaryViewResultSchema,
   cluster_artifacts: artifactFamilyClusteringSummaryViewResultSchema,
   analyze_function: nativeFunctionSummaryViewResultSchema,
   compare_source_to_bundle: sourceToBundleSummaryViewResultSchema,

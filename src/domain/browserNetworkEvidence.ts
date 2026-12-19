@@ -4,14 +4,12 @@ import { createHash } from "node:crypto";
 export const PLAYWRIGHT_RESPONSE_BODY_PROVENANCE_LIMITATION =
   "Captured response-body bytes are the result of Playwright's Response.body() API. Playwright may satisfy that API with a credentialed follow-up load of the request URL when CDP has no body, so transaction and event links do not verify that retained bytes came from the original network transaction.";
 
-/** Resolved network content selection recorded by a capture. */
 export const browserNetworkContentSelectionValuesSchema = z.strictObject({
   request_body: z.boolean(),
   response_body: z.boolean(),
   header_values: z.boolean(),
 });
 
-/** Caller omission selects metadata alone; individual content facets remain optional. */
 export const browserNetworkContentSelectionSchema =
   browserNetworkContentSelectionValuesSchema
     .extend({
@@ -25,7 +23,6 @@ export const browserNetworkContentSelectionSchema =
       header_values: false,
     });
 
-/** Self-verifying retained bytes, after any declared-secret redaction. */
 const unavailableBrowserNetworkBodySchema = z.discriminatedUnion("reason", [
   z.strictObject({
     state: z.literal("unavailable"),
@@ -65,8 +62,6 @@ export const browserNetworkBodySchema = z.discriminatedUnion("state", [
       representation: z.enum([
         "browser-exposed-request-bytes",
         "playwright-response-body-bytes",
-        // Retained for captures produced before response-body provenance was
-        // narrowed to the bytes Playwright exposes through Response.body().
         "browser-decoded-response-bytes",
       ]),
       encoding: z.literal("base64"),
@@ -82,8 +77,6 @@ export const browserNetworkBodySchema = z.discriminatedUnion("state", [
     .superRefine((artifact, context) => {
       const encoded = artifact.content;
       const hash = createHash("sha256");
-      // Complete quartets decode independently. Round-trip each bounded
-      // window to verify spelling without copying the entire retained body.
       const windowCharacters = 64 * 1024;
       let decodedBytes = 0;
       for (
@@ -123,7 +116,6 @@ export const browserNetworkBodySchema = z.discriminatedUnion("state", [
     }),
 ]);
 
-/** Headers retain producer order and duplicates, with credential values removed. */
 export const browserNetworkHeadersSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not_requested") }),
   z.strictObject({

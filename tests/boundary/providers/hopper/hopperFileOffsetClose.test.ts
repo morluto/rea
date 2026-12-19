@@ -97,8 +97,6 @@ const clientFor = async (path: string, bytes: Buffer) => {
     ),
   );
 
-  // Complete the real session encryption read before faults target the
-  // separate descriptor used to verify a file-offset observation.
   const sourcePath = state.path;
   const call = vi
     .spyOn(HopperClient.prototype, "callTool")

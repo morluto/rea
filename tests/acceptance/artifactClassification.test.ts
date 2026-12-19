@@ -19,8 +19,6 @@ cliTest.for(["jar", "zip"])(
   "distinguishes JVM classes from universal Mach-O files in %s inventory",
   async (extension, { cli }) => {
     const root = await createTestTempDirectory("rea-class-inventory-");
-    // The large class can hold the entire 65-entry table suggested by its
-    // version bytes. Checking only the table length does not distinguish it.
     const classes = [
       ["Hello.class", javaClassFile()],
       ["pkg/Big.class", javaClassFile(4_000)],
@@ -40,7 +38,6 @@ cliTest.for(["jar", "zip"])(
       }
     }
 
-    // Exercise a JAR without FAT controls as well as mixed JAR and ZIP files.
     const scenarios = extension === "jar" ? [false, true] : [true];
     for (const includeNative of scenarios) {
       const path = join(
@@ -88,13 +85,13 @@ cliTest.for(["jar", "zip"])(
         );
         expect(occurrence, name).toMatchObject({
           artifact_kind: "resource",
-          artifact_format: "file",
+          artifact_format: "jvm-class",
         });
         const node = inventory.nodes.find(
           (item) => item.artifact_id === occurrence?.artifact_id,
         );
         expect(node, name).toMatchObject({
-          format: "file",
+          format: "jvm-class",
           sha256: createHash("sha256").update(bytes).digest("hex"),
         });
       }

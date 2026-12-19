@@ -20,13 +20,9 @@ import {
 
 const SHT_NOTE = 7;
 const SHT_STRTAB = 3;
-/** The structural budget the shared ELF section directory applies to names. */
 const NAME_BYTES = DEFAULT_NATIVE_STRUCTURE_BYTES;
-/** One name scan, as the section directory bounds it. */
 const NAME_SCAN_BYTES = 65536;
-/** The declaration reader's largest request; its window is reused after each. */
 const READ_BYTES = 64 * 1024;
-/** Compressed storage holds a compression header and payload, not notes. */
 const SHF_COMPRESSED = 0x800n;
 const TRUNCATED = "The file ended inside a declared ELF range.";
 
@@ -42,7 +38,6 @@ type XtensaInfoLookup =
   | { readonly state: "absent" }
   | { readonly state: "unavailable"; readonly reason: string };
 
-/** The section-name string table, copied out of the reader's window and decoded once through its owner. */
 function* readSectionNames(
   headerOffset: number,
   width: number,
@@ -55,7 +50,6 @@ function* readSectionNames(
   if (!header.ok) return err(header.error.message);
   if (header.value.type !== SHT_STRTAB)
     return err("ELF section name table is not a string table");
-  // The admitted section extents lie inside the file, so the size is exact.
   if (header.value.size > BigInt(NAME_BYTES))
     return err(
       `ELF section names declare ${String(header.value.size)} bytes, above REA's fixed ${NAME_BYTES}-byte structural budget. This release has no runtime override, and runtime analysis settings do not raise this bound.`,
@@ -97,11 +91,6 @@ function* readSectionNames(
   }
 }
 
-/**
- * Find the one section named `.xtensa.info` through the shared section-header
- * walk, keeping only the match. A name REA cannot read could be another
- * `.xtensa.info`, so it leaves the lookup unavailable.
- */
 function* findXtensaInfoSection(
   prefix: Buffer,
   fileSize: number,
@@ -144,7 +133,6 @@ function* findXtensaInfoSection(
       NAME_SCAN_BYTES,
     );
     scanned += name.examinedBytes;
-    // Names are scanned, not kept, so repeated offsets are charged again.
     if (scanned > NAME_BYTES)
       return `Scanning ELF section names exceeds REA's fixed ${NAME_BYTES}-byte structural budget. This release has no runtime override, and runtime analysis settings do not raise this bound.`;
     if (name.state === "outside")
@@ -168,12 +156,6 @@ function* findXtensaInfoSection(
     : { state: "found", section: found, little };
 }
 
-/**
- * What `.xtensa.info` declares. GNU ld finds that section by name, so every
- * section name is read through the ELF string-table owners. A source REA could
- * not examine leaves the declarations unknown. The caller satisfies each read
- * from its own descriptor and owns cancellation.
- */
 export function* readXtensaElfDeclarations(
   prefix: Buffer,
   fileSize: number,
@@ -189,7 +171,6 @@ export function* readXtensaElfDeclarations(
     return unavailable(
       ".xtensa.info is compressed (SHF_COMPRESSED); REA reads its note only from uncompressed section bytes.",
     );
-  // A validated SHT_NOTE extent lies inside the file, so its size is exact.
   if (info.size > BigInt(XTENSA_INFO_MAX_BYTES))
     return undeclaredXtensaInfo({
       status: "unavailable",

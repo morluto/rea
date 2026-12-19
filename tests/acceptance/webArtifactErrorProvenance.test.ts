@@ -209,7 +209,6 @@ cliTest(
         await call(selection.operation, selection.input),
       );
       for (const error of [response.json, mcp.error])
-        // The selected map's bytes are at fault, not the request.
         expect(error).toMatchObject({
           code: "unsupported_target",
           details: {

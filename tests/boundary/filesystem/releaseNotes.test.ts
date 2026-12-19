@@ -495,7 +495,6 @@ it("binds publication to complete recorded history and the reviewed base", async
   ]);
   await git(f.directory, ["commit", "-m", "chore: release notes"]);
   const source = await git(f.directory, ["rev-parse", "HEAD"]);
-  // Release PRs bump the plugin manifest version and pinned launch only.
   await f.check("--source", source);
   await writeFile(join(f.directory, "product.txt"), "later product change");
   await git(f.directory, ["add", "product.txt"]);
@@ -603,8 +602,6 @@ it("requires release notes that Release Please can extract from the PR body", as
     await writeFile(body, validBody);
     await f.check("--pr-body", body);
   }
-  // The notes match the changelog, but metadata before the version heading
-  // inside the delimiters makes Release Please publish an empty description.
   for (const invalidBody of [
     releaseBody(readiness + f.notes),
     f.notes,
@@ -671,8 +668,32 @@ it("checks the live merged PR and exact Git snapshot before either publication r
       commits: 3,
     });
   }
+  for (const selector of ["1399e0", "0x577", " 1399 ", "01399"]) {
+    await expect(publication(source, "--pr", selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Expected a positive decimal release PR number",
+      ),
+    });
+  }
   const branchArgs = ["--pr", "1399", "--target-branch", "main"];
-  // Matching source alone does not establish the selected release route.
+  await writeFile(prFile, JSON.stringify({ ...pr, number: 1400 }));
+  await expect(publication(source, ...branchArgs)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Release PR number mismatch: requested #1399, received #1400",
+    ),
+  });
+  for (const selector of [[], branchArgs]) {
+    await writeFile(prFile, JSON.stringify({ ...pr, merged_at: "" }));
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining("merged_at"),
+    });
+    await writeFile(prFile, JSON.stringify({ ...pr, merged_at: null }));
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Expected exactly one merged Release Please PR",
+      ),
+    });
+  }
   await writeFile(
     prFile,
     JSON.stringify({
@@ -707,7 +728,6 @@ it("checks the live merged PR and exact Git snapshot before either publication r
   ).toMatchObject({
     status: "verified",
   });
-  // Worktree edits cannot substitute for the reviewed source.
   await writeFile(join(f.directory, "CHANGELOG.md"), "unreviewed working text");
   await publication(source);
   await writeFile(prFile, JSON.stringify({ ...pr, body: null }));

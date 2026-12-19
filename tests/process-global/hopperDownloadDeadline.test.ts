@@ -15,7 +15,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Like Fetch, error the body with the request signal's reason on abort.
 const stubPackage = (chunkEveryMs: number, chunks: number) => {
   const fetch = vi.fn<typeof globalThis.fetch>(async (_input, options) => {
     const signal = options?.signal ?? undefined;
@@ -53,8 +52,6 @@ const stubPackage = (chunkEveryMs: number, chunks: number) => {
   return fetch;
 };
 
-// Each chunk arrives just inside the stall bound; the download completes
-// well before the total bound (the trickle case below exceeds it).
 it("completes a slow download whose bytes keep arriving within the stall bound", async () => {
   const chunkEveryMs = HOPPER_DOWNLOAD_STALL_MS - 1;
   stubPackage(chunkEveryMs, 9);

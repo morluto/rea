@@ -29,20 +29,10 @@ const metadataValueLimit = (maxValues: number) =>
     "entries",
   );
 
-/**
- * HSA metadata maps use string keys. PAL `.registers` maps are keyed by
- * unsigned 32-bit register offsets, which normalize to their decimal spelling.
- */
 export type AmdMetadataKeys = "string" | "string-or-unsigned";
-/**
- * Decoded values one code object's notes may hold in total. Every retained or
- * projected fact derives from a decoded value, so sharing this allowance
- * across notes also bounds what consumers expand from them.
- */
 export class AmdMetadataValueBudget {
   used = 0;
 }
-/** Validate allocation and nesting costs before the standard decoder allocates containers. */
 const preflight = (
   bytes: Buffer,
   keyKinds: AmdMetadataKeys,
@@ -64,8 +54,6 @@ const preflight = (
     at += size;
     return start;
   };
-  // Strings return their text and non-negative integers their value, so map
-  // keys keep type identity until normalization.
   const value = (depth: number): string | bigint | undefined => {
     if (depth > AMD_METADATA_DEPTH)
       throw new BinaryResourceFailure(
@@ -142,8 +130,6 @@ const preflight = (
             );
       return signed >= 0n ? signed : undefined;
     }
-    // Every declared child requires at least one encoded byte, regardless of
-    // its type. Impossible extents are malformed independently of limits.
     if (count > bytes.length - at)
       rejectGpu("Truncated AMDGPU MessagePack metadata container");
     if ((map ? count / 2 : count) > limits.maxContainerEntries)
@@ -233,9 +219,6 @@ export const readAmdMetadata = (
       "bytes",
     );
   const strings = preflight(bytes, keys, budget, limits);
-  // rawStrings avoids the standard decoder's native UTF-8 path stripping a
-  // leading BOM. The preflight retains original type tags, so binary values
-  // cannot accidentally become strings during this bounded in-place walk.
   const normalize = (value: unknown): unknown => {
     if (value instanceof Uint8Array)
       return value.buffer === bytes.buffer &&
@@ -266,7 +249,6 @@ export const readAmdMetadata = (
         },
         mapKeyConverter: (key) => {
           if (typeof key === "string") return key;
-          // The preflight admitted only non-negative integer keys for this schema.
           if (
             keys === "string-or-unsigned" &&
             (typeof key === "number" || typeof key === "bigint")
@@ -286,7 +268,6 @@ export const readAmdMetadata = (
     return rejectGpu("Malformed AMDGPU MessagePack metadata");
   }
 };
-/** A MessagePack map; binary values decode to `Uint8Array` and are not maps. */
 export const amdRecord = (value: unknown): Record<string, unknown> | null =>
   isRecord(value) && !(value instanceof Uint8Array)
     ? (value as Record<string, unknown>)

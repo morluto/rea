@@ -16,7 +16,6 @@ import { parsePeOverlay } from "./PeOverlayParser.js";
 
 const OPERATION = "inspect_pe_overlay";
 
-/** Portable overlay reader over one bounded, identity-checked regular file. */
 export class PeOverlayProvider implements PeOverlayPort {
   readonly identity = PE_OVERLAY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

@@ -644,7 +644,6 @@ const sessionStatusOf = async (
 
 type SessionStatus = Awaited<ReturnType<typeof sessionStatusOf>>;
 
-/** Per-tool decision facts that both projections must carry. */
 const toolStatus = (inventory: Parameters<typeof expandToolAvailability>[0]) =>
   expandToolAvailability(inventory)
     .map(
@@ -666,7 +665,6 @@ const toolStatus = (inventory: Parameters<typeof expandToolAvailability>[0]) =>
     )
     .toSorted((left, right) => left.name.localeCompare(right.name));
 
-/** Per-candidate decision facts that both projections must carry. */
 const candidateStatus = (candidates: unknown) =>
   analysisProviderCandidateSummary.array().parse(
     z
@@ -726,13 +724,11 @@ const expectSummaryKeepsDecisionFacts = (
   expect(summary.bytes).toBeLessThan(complete.bytes);
   expect(JSON.stringify(summary.parsed)).not.toContain('"diagnostics"');
 
-  // Summary candidates parse only as summaries and keep status, code and reason.
   expect(
     analysisProviderCandidateSummary
       .array()
       .parse(summary.parsed.analysis_provider_candidates),
   ).toEqual(candidateStatus(complete.parsed.analysis_provider_candidates));
-  // Route capabilities and the binding stay inline at both levels of detail.
   expect(summary.parsed.capabilities).toEqual(complete.parsed.capabilities);
   expect(summary.parsed.analysis_provider_binding).toEqual(
     complete.parsed.analysis_provider_binding,
@@ -913,7 +909,6 @@ const expectQueuedOpenReceipt = async (
       }
       return result;
     });
-  // Launch after the release gate exists so a failed assertion still joins it.
   const failedSwitch = call("open_binary", {
     path: second,
     provider_id: "beta",
@@ -953,7 +948,6 @@ const writeSnapshotMismatchTargets = async () => {
   return { testDirectory, first, second, snapshotPath };
 };
 
-/** A raw-binary snapshot names the entry point its target was opened with. */
 const expectRawEntryPointMismatch = async (
   call: (
     name: string,
@@ -1070,7 +1064,6 @@ it("reports confirmed snapshot binding differences and keeps the active session"
     });
     return error.details?.binding_mismatch;
   };
-  // A snapshot names its target by the target identity it persisted.
   expect(await mismatch(second, "alpha")).toEqual({
     target: {
       snapshot: expect.objectContaining({
@@ -2196,7 +2189,6 @@ it.each(["ready", "cancelled", "physical"] as const)(
             },
           ],
         });
-        // The summary keeps the unknown status and its reason, not diagnostics.
         const summary = structured(
           await mcp.callTool({ name: "binary_session", arguments: {} }),
         );

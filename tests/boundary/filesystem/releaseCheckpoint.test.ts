@@ -1292,7 +1292,6 @@ it.skipIf(process.platform === "win32").each([
           RELEASE_PHASE: "publish",
           RELEASE_BRANCH: "release/6.0.0",
           SOURCE_SHA: sourceSha,
-          // Keep the reviewed candidate valid so only the provenance guard can reject it.
           GITHUB_SHA: mismatch ? f.sourceSha : sourceSha,
           NEXT_RELEASE_ACTION_MARKER: marker,
         },

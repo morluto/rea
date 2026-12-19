@@ -450,9 +450,6 @@ export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
 ): Result<ClientConfigurationDocument, ConfigurationError> => {
-  // Muse Code reads `settings.json` with a required `schema_version: 1`, so
-  // a document that does not carry one yet is written with the version this
-  // reader admits instead of producing a file the client cannot load.
   if (
     parsed.dialect === "muse" &&
     !Object.hasOwn(parsed.document, "schema_version")

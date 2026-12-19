@@ -1,4 +1,3 @@
-/** Source-owned iNES bytes; the payload is test data, not a game ROM. */
 export const inesFixture = (
   options: {
     readonly trainer?: boolean;
@@ -24,7 +23,6 @@ export const inesFixture = (
   ]);
 };
 
-/** The same file layout identified as NES 2.0, with header byte overrides. */
 export const nes2Fixture = (
   options: {
     readonly trainer?: boolean;

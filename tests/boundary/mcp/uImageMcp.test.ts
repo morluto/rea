@@ -69,7 +69,6 @@ it("retains raw uImage name bytes and extracts the stored payload and both parts
   expect(result.coverage.status).toBe("complete");
   expect(result.cleanup).toMatchObject({ verified: true, residual_paths: [] });
 
-  // The 64-byte header precedes a 12-byte size table and a padded first part.
   const expected = [
     ["payload.bin", 64, payload],
     ["image-0.bin", 76, first],

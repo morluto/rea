@@ -9,10 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { artifactCliEvidence, artifactMcpCall } from "./artifact-e2e.mjs";
-import {
-  runScenarioCli,
-  scenarioProfiles,
-} from "./browser-scenario-verifier.mjs";
+import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { completeEvidenceToolArguments } from "./complete-evidence.mjs";
 
@@ -31,14 +28,11 @@ const scenarioFor = (executable, origin, value) => {
   return {
     browser: { mode: "launch", executable_path: executable },
     start_url: { url: `${origin}/scenario-environment` },
-    // The literal cookie seeds are fingerprint fixtures, not credentials; a
-    // literal cookie seed is otherwise redacted like a declared secret.
     retain_literal_credentials: true,
     actions: [
       { step_id: "settle", action: "wait_for_timeout", duration_ms: 1 },
     ],
     storage: {
-      // The shared site's favicon response also sets this same cookie.
       cookies: [
         ["rea-root-cookie", literal("root-fixture")],
         ["ordinary", literal("ordinary-value")],
@@ -103,7 +97,6 @@ const assertComparison = (evidence, expected) => {
 
 const verifyValues = async (capture, compare) => {
   const captures = [];
-  // The fourth capture is independent, not a self-comparison equality control.
   for (const value of ["\ud800", "\ud801", "\ufffd", "\ud800"]) {
     const evidence = await capture(value);
     assertCapture(evidence);
@@ -135,8 +128,11 @@ const verifyValues = async (capture, compare) => {
   return captures;
 };
 
-/** Real owned Chromium, public CLI and schema-validated stdio MCP storage identity. */
-export async function verifyScenarioStorageFingerprints(executable, origin) {
+export async function verifyScenarioStorageFingerprints(
+  executable,
+  origin,
+  runScenarioCli,
+) {
   const previousSecret = process.env[secretVariable];
   const profilesBefore = await scenarioProfiles();
   process.env[secretVariable] = secret;

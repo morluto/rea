@@ -114,8 +114,6 @@ it.each(["switch", "restart"] as const)(
       await server.connect(serverTransport);
       await client.connect(clientTransport);
       await call("open_binary", { path: first });
-      // The cached primitive must be discarded when the provider is retired,
-      // independently of the investigation's Evidence and Unknown history.
       await call("address_name", query);
       const analyzed = await call("analyze_javascript_application", {
         detail: "complete",

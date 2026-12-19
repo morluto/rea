@@ -6,7 +6,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
-/** Caller-supplied YARA rules run by the selected yara or YARA-X yr command. */
 export const YARA_TOOL_CONTRACTS = [
   {
     name: "inspect_yara_matches",

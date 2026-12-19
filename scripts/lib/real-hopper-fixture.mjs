@@ -6,7 +6,6 @@ import {
   parseConformanceFixtureManifest,
 } from "./conformance-fixtures.mjs";
 
-/** Bind the real-Hopper semantic verifier to source-owned manifest artifacts. */
 export async function loadRealHopperFixtureTargets(manifestPath) {
   const canonicalManifest = await realpath(manifestPath);
   const manifest = parseConformanceFixtureManifest(

@@ -111,10 +111,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     };
     let traceEvidence: unknown;
     if (surface === "CLI") {
-      // Linux counts one argv string plus its trailing NUL against
-      // MAX_ARG_STRLEN (32 pages) and returns E2BIG before the CLI starts.
-      // This Evidence document is past that ceiling, so the command reads the
-      // same JSON from a file instead of argv.
       const serialized = JSON.stringify(traceArguments);
       expect(Buffer.byteLength(serialized)).toBeGreaterThan(
         LINUX_4K_SINGLE_ARGUMENT_BYTES,

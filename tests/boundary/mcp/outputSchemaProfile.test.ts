@@ -150,9 +150,6 @@ it("keeps both output profiles below a measured one-megabyte frame", async () =>
           listed.tools.every((tool) => tool.outputSchema === undefined),
         ).toBe(true);
       if (profile === "compact") {
-        // Validate the advertised documents as the client receives them, not
-        // just their bytes: a projection that broke a reference or left an
-        // invalid schema would otherwise still pass the budget assertion.
         expect(
           advertisedSchemaErrors(
             listed.tools.map((tool) => ({
@@ -183,9 +180,6 @@ it("keeps both output profiles below a measured one-megabyte frame", async () =>
 });
 
 it("rejects canonical-invalid output that the reduced advertisement accepts", async () => {
-  // Enough nested detail that the compact projection cannot inline the
-  // canonical schema within the budget, so the advertised form is the shallow
-  // root shape rather than the complete validation structure.
   const nestedDetail = Object.fromEntries(
     Array.from({ length: 150 }, (_, index) => [
       `nested_${String(index).padStart(3, "0")}`,
@@ -223,8 +217,6 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
       },
     }),
   );
-  // `payload.inner` is a string canonically. The shallow advertisement keeps
-  // only `payload: {type: "object"}`, so it accepts the malformed value.
   const malformed = {
     value: "complete",
     payload: { inner: 42, count: 1 },
@@ -256,9 +248,6 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
     expect(
       Buffer.byteLength(JSON.stringify(advertised), "utf8"),
     ).toBeLessThanOrEqual(COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES);
-    // The regression this guards: the advertisement accepts a value the
-    // canonical contract rejects, so validating results against the
-    // advertisement instead of the contract would deliver malformed output.
     const validateAdvertised = new Ajv2020({
       strict: false,
       validateFormats: false,
@@ -317,7 +306,6 @@ it("omits output schemas by default and still delivers validated structured resu
   const session = createTestBinarySession(() => {
     throw new Error("No deep provider may start for a catalog listing");
   });
-  // An environment without the setting selects the product default.
   const server = createProductionServer(
     { kind: "session", session },
     { environment: { HOME: process.env.HOME }, logger: silentLogger },
@@ -337,8 +325,6 @@ it("omits output schemas by default and still delivers validated structured resu
   expect(
     tools.filter(({ outputSchema }) => outputSchema !== undefined),
   ).toEqual([]);
-  // The SDK client accepts structured content from a tool without a listed
-  // output schema; REA validated it against the canonical contract.
   const result = await client.callTool({
     name: "list_unknowns",
     arguments: {},

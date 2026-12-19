@@ -24,10 +24,6 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
-/**
- * The registration command setup writes on the host running the tests. Windows
- * wraps it in `cmd.exe /d /c`, so the expected entry follows the host too.
- */
 const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
@@ -315,7 +311,6 @@ describe("Hermes configuration paths", () => {
       markerPath: join("/home/a", ".hermes"),
       format: "hermes",
     });
-    // Windows uses the native data directory, matching Hermes's own resolver.
     expect(
       hermesPath({ LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }, "win32")
         ?.configPath,
@@ -384,7 +379,6 @@ describe("Hermes configuration paths", () => {
     expect(hermesPath({ HERMES_HOME: "  " })?.configPath).toBe(
       join("/home/a", ".hermes", "config.yaml"),
     );
-    // Hermes appends the suffix to the literal directory name.
     expect(hermesPath({ HERMES_DATA_DIR_SUFFIX: "-dev" })?.configPath).toBe(
       join("/home/a", ".hermes-dev", "config.yaml"),
     );
@@ -507,7 +501,6 @@ describe("Hermes YAML shape diagnostics", () => {
         },
       ])
       .concat(
-        // An explicit null root is a value, not an empty file.
         [
           "null\n",
           "~\n",
@@ -644,7 +637,6 @@ mcp_servers:
 
   it("keeps unrelated numbers as written, including Discord IDs", async () => {
     const { home, client } = await hermesClient();
-    // Hermes reads these exactly: two IDs one apart, an octal mode, a float.
     const original = `discord:
   free_response_channels:
     - 1187654321098765432
@@ -724,9 +716,6 @@ mcp_servers:
       ).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
-
-  // Comments and a bare document marker parse to a null document, like an
-  // empty file, and are kept ahead of the new registration.
 });
 
 describe("Hermes YAML empty configurations", () => {

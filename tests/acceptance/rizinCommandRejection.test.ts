@@ -17,9 +17,7 @@ interface Outcome {
   readonly command: string;
   readonly stdout: string;
   readonly stderr: string;
-  /** Expected completion and the refusal the limitation must name. */
   readonly refused?: RegExp;
-  /** The typed refusal record the result must carry. */
   readonly refusal?: {
     readonly reason: string;
     readonly command: string | null;
@@ -27,7 +25,6 @@ interface Outcome {
   };
 }
 
-// Captured from the official Rizin 0.9.1 static Linux build on /usr/bin/true.
 const outcomes: readonly Outcome[] = [
   {
     command: "axffj",
@@ -42,7 +39,6 @@ const outcomes: readonly Outcome[] = [
     },
   },
   {
-    // Rizin runs the statements before a refusal and skips the rest.
     command: "%v 1; zz; %v 2",
     stdout: "0x1\n",
     stderr: "ERROR: Command 'zz' does not exist.\n",
@@ -88,13 +84,11 @@ const outcomes: readonly Outcome[] = [
       line: "ERROR: core: Error while parsing command: `?e`",
     },
   },
-  // A command that ran and reported its own failure is not a shell refusal.
   {
     command: "afxj",
     stdout: "",
     stderr: "ERROR: No function found in 0x000023d0.\n",
   },
-  // Refusal text on stdout is command output, not a Rizin diagnostic.
   {
     command: "echo refusal",
     stdout: "ERROR: Command 'axffj' does not exist.\n",
@@ -136,7 +130,6 @@ cliTest.skipIf(process.platform === "win32")(
     const provider = join(root, "rizin-fixture");
     const artifact = join(root, "artifact.bin");
     await writeFile(artifact, "caller-selected inert artifact");
-    // A Node script replays recorded Rizin output; it is not Rizin.
     await writeFile(
       provider,
       `#!${process.execPath}\n` +
@@ -148,8 +141,6 @@ cliTest.skipIf(process.platform === "win32")(
     await chmod(provider, 0o755);
     const environment = { REA_RIZIN_COMMAND: provider };
     const { call } = await connectLocalToolsMcp(environment);
-    // Both adapters share the service's classification; the CLI checks one
-    // refusal and one command diagnostic.
     for (const outcome of [outcomes[0]!, outcomes[5]!]) {
       const response = await cli.run({
         arguments: [
@@ -176,7 +167,6 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-// Real-provider gate: runs the Rizin found on PATH and skips without one.
 const rizin = (() => {
   try {
     const path = execFileSync("which", ["rizin"], { encoding: "utf8" }).trim();

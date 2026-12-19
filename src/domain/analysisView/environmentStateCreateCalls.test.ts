@@ -122,6 +122,21 @@ describe("merging a later create into a plan", () => {
     ...overrides,
   });
 
+  it("preserves earlier defaults and member order across a wide repeated create", () => {
+    const names = Array.from({ length: 2048 }, (_, i) => "field" + i);
+    const defaults = names.map((member) => ({ member, value: "initial" }));
+    const fields = Object.fromEntries(names.map((name) => [name, "initial"]));
+    const rules = names.map((field) => ({ field, rule: "echo" as const }));
+    const contract = { ...body(names, []), defaults };
+    const result = mergedCreatePlan({ rules, body: contract }, fields, {
+      entity: fields,
+      body: fields,
+      rules,
+      contract,
+    });
+    expect(result?.body.accepted).toEqual(names);
+    expect(result?.body.defaults).toEqual(defaults);
+  });
   it("refuses a field neither call rules that holds another value, or a member one fixes and the other accepts", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later({ rules: plan.rules })),
@@ -222,6 +237,25 @@ describe("merging a later create's made object", () => {
     createCollections: Array.from({ length: accepted }, () => "/api/tasks"),
   });
 
+  it("merges wide blank contracts in order with structural equality per member", () => {
+    const held = Array.from({ length: 4096 }, (_, i) => ({
+      member: "key" + i,
+      sent: [],
+    }));
+    const extra = { member: "key0", sent: null };
+    const added = [
+      ...held.map(({ member }) => ({ member, sent: [] })),
+      extra,
+      extra,
+    ];
+    const merged = mergedCreatePlan(
+      { ...plan, body: { ...body, blank: held } },
+      exemplar,
+      { ...later, contract: { ...body, blank: added } },
+      earlier(1),
+    );
+    expect(merged?.body.blank).toEqual([...held, extra]);
+  });
   it("counts a member only the later create shows while the exemplar is the one create accepted", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later, earlier(1))?.rules,

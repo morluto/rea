@@ -17,7 +17,6 @@ import {
  * are bounded; the complete plist remains available beside this projection.
  */
 
-/** CarPlay app categories an entitlement can declare. */
 export const carPlayCategories = [
   "audio",
   "communication",
@@ -36,7 +35,6 @@ export const carPlayCategorySchema = z.enum(carPlayCategories);
 
 export type CarPlayCategory = (typeof carPlayCategories)[number];
 
-/** Scene session roles a CarPlay app declares under `UISceneConfigurations`. */
 export const carPlaySceneRoles = [
   "CPTemplateApplicationSceneSessionRoleApplication",
   "CPTemplateApplicationDashboardSceneSessionRoleApplication",
@@ -50,7 +48,6 @@ const carPlaySceneSchema = z.strictObject({
   delegate_class_name: z.string().nullable(),
 });
 
-/** CarPlay facts projected from one decoded Info.plist value. */
 export const carPlayInfoPlistSchema = z.strictObject({
   declared: z.boolean().nullable(),
   scenes: z.array(carPlaySceneSchema),
@@ -61,17 +58,11 @@ export const carPlayInfoPlistSchema = z.strictObject({
   instrument_cluster_navigation_scene_options_declared: z.boolean().nullable(),
 });
 
-/**
- * Derived scene records retained in one report. Real apps declare a handful
- * of configurations per role; the total is counted before any record is
- * created so a compact array cannot expand the result without bound.
- */
 const MAX_RETAINED_SCENE_RECORDS = 32;
 
 export type CarPlayInfoPlist = z.infer<typeof carPlayInfoPlistSchema>;
 export type CarPlayScene = z.infer<typeof carPlaySceneSchema>;
 
-/** One recognized CarPlay entitlement found in a signed binary. */
 export const carPlayEntitlementEntrySchema = z.strictObject({
   entitlement: z.string(),
   category: carPlayCategorySchema,
@@ -79,7 +70,6 @@ export const carPlayEntitlementEntrySchema = z.strictObject({
   enabled: z.boolean().nullable(),
 });
 
-/** CarPlay facts projected from one decoded entitlements value. */
 export const carPlayEntitlementsSchema = z.strictObject({
   status: z.enum(["observed", "unknown"]),
   entitlements: z.array(carPlayEntitlementEntrySchema),
@@ -98,7 +88,6 @@ interface CarPlayEntitlementSpec {
   readonly deprecated: boolean;
 }
 
-/** Apple's entitlement keys, in guide order, with the deprecated keys last. */
 const CARPLAY_ENTITLEMENTS: readonly CarPlayEntitlementSpec[] = [
   {
     entitlement: "com.apple.developer.carplay-audio",
@@ -172,11 +161,6 @@ const CARPLAY_ENTITLEMENTS: readonly CarPlayEntitlementSpec[] = [
   },
 ];
 
-/**
- * Project the CarPlay scene declaration from a decoded plist value. Scenes
- * can also be declared dynamically in code; absence here only means this
- * plist declares none.
- */
 export const projectCarPlayInfoPlist = (
   value: unknown,
   wrappedScalars?: PlistWrappedScalars,
@@ -281,11 +265,6 @@ export const projectCarPlayInfoPlist = (
   };
 };
 
-/**
- * Project the CarPlay entitlements from a decoded entitlements value. A
- * non-record value was not observed (for example an unsigned slice), so it
- * stays `unknown` rather than reporting no CarPlay entitlements.
- */
 export const projectCarPlayEntitlements = (
   value: unknown,
   wrappedScalars?: PlistWrappedScalars,
@@ -314,8 +293,6 @@ export const projectCarPlayEntitlements = (
       (entry) => entry.category === category && entry.enabled === true,
     ),
   );
-  // Unknown stays unknown: a present but non-Boolean video entitlement
-  // reports null, and only an absent key reports false.
   const video = entitlements.find((entry) => entry.category === "video");
   return {
     status: "observed",
@@ -325,7 +302,6 @@ export const projectCarPlayEntitlements = (
   };
 };
 
-/** Absent is false; a Boolean is itself; any other shape stays unknown. */
 const declaredBoolean = (
   record: Readonly<Record<string, unknown>>,
   key: string,
@@ -335,7 +311,6 @@ const declaredBoolean = (
   return typeof value === "boolean" ? value : null;
 };
 
-/** The instrument-cluster options value is a dictionary when Apple defines it. */
 const manifestOptions = (
   record: Readonly<Record<string, unknown>>,
   key: string,

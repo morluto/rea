@@ -40,7 +40,6 @@ it("names every architecture variant in the skill reference", async () => {
     ),
     "utf8",
   );
-  // The parenthesized list after `architecture_variant`, possibly wrapped.
   const list = /`architecture_variant` \(([^)]*)\)/u.exec(content)?.[1];
   expect(
     [...(list ?? "").matchAll(/`([^`]+)`/gu)].map((match) => match[1]),

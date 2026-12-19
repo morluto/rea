@@ -233,8 +233,6 @@ it.each(["same-document", "replacement", "malformed"])(
         observation_ms: 0,
       }),
     );
-    // A root navigation to another loader proves the selected document
-    // changed, even though the final frame tree shows the selected loader.
     if (kind === "replacement") {
       expect(result).toMatchObject({
         ok: false,

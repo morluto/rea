@@ -1,6 +1,7 @@
 import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 
+import { appendAll } from "../domain/appendAll.js";
 import { Budget } from "../domain/budget.js";
 import { isTokenizerDepth } from "../domain/linux/kubernetesAuditRecord.js";
 import { isHostLimitFailure } from "../domain/parseFailure.js";
@@ -24,18 +25,8 @@ import {
   type YaraParsedMatches,
 } from "./YaraOutput.js";
 
-/**
- * Matched bytes `yr scan` prints per match; REA passes it as
- * `--print-strings=N`. YARA 4.x prints at most 512 bytes of a match, so both
- * implementations show the same prefix.
- */
 export const YARA_X_PRINTED_MATCH_BYTES = 512;
 
-/**
- * Containers in one `yr scan --output-format ndjson` record: the record, its
- * `rules`, a rule, its `meta`, one `[name, value]` pair, and a byte-array
- * value. Patterns sit at the depth of a pair.
- */
 const RECORD_DEPTH = 6;
 
 const PATTERN_IDENTIFIER = /^\$[A-Za-z0-9_]*$/u;
@@ -43,17 +34,9 @@ const UNSIGNED = /^\d+$/u;
 const SIGNED = /^-?\d+$/u;
 const TRUNCATION = /^ \.\.\. ([1-9]\d*) more bytes$/u;
 
-/** Rust's `u8::escape_ascii` escapes after a backslash, other than `xNN`. */
 const SIMPLE_ESCAPES = new Set(["t", "r", "n", "\\", "'", '"']);
 const HEX_ESCAPE = /^x[0-9a-f]{2}/u;
 
-/**
- * The matched length behind one `match` text. yr writes each of the first
- * `limit` matched bytes with Rust's `escape_ascii` and, when the match is
- * longer, appends ` ... N more bytes` (`cli/src/commands/scan.rs`,
- * `patterns_to_json`). Every escape decodes to one byte, so the text decodes
- * to at most `limit` bytes exactly when no suffix was added.
- */
 export const yaraXMatchLength = (
   text: string,
   limit: number,
@@ -81,7 +64,6 @@ export const yaraXMatchLength = (
     : limit + remaining;
 };
 
-/** A JSON number kept as its exact text. */
 class JsonNumber {
   constructor(readonly text: string) {}
 }
@@ -94,7 +76,6 @@ type JsonValue =
   | JsonValue[]
   | Map<string, JsonValue>;
 
-/** The fields one rule has received so far. */
 interface RuleFields {
   identifier?: string;
   meta?: YaraMeta[];
@@ -148,7 +129,6 @@ const yaraXMeta = (pair: JsonValue): YaraMeta => {
       ? { identifier, type: "float", value: float }
       : fail(`invalid meta number ${value.text}`);
   }
-  // yr writes a string with escapes as its bytes.
   if (
     Array.isArray(value) &&
     value.every(
@@ -207,16 +187,6 @@ const yaraXPattern = (value: JsonValue): YaraStringMatch => {
   return { identifier, file_offset: fileOffset, length, data };
 };
 
-/**
- * Incremental reader of `yr scan --output-format ndjson --print-strings=512
- * --print-meta --print-tags` for one scanned file. yr writes one record per
- * matching file as `{"path", "rules": [{"identifier", "meta": [[name, value]],
- * "tags", "strings": [{"identifier", "offset", "match"}]}]}`; a file without
- * matches writes nothing. Pattern matches are read one at a time, so only
- * the first `maxListed` are retained; every match is still validated and
- * counted. The record must name the scanned path exactly, and any field or
- * value outside that form fails the scan.
- */
 export class YaraXMatchOutputParser implements YaraOutputParser {
   readonly #listing: Budget;
   readonly #decoder = strictUtf8Decoder("preserve");
@@ -272,7 +242,6 @@ export class YaraXMatchOutputParser implements YaraOutputParser {
   }
 
   #fail(reason: string): void {
-    // yr writes one record per line, so the record number is the line.
     this.#failure ??= { line: this.#records + 1, reason };
   }
 
@@ -283,7 +252,6 @@ export class YaraXMatchOutputParser implements YaraOutputParser {
       if (isMany(produced))
         for (const token of getManyValues(produced)) this.#token(token);
     } catch (cause: unknown) {
-      // A stack overflow or host capacity failure says nothing about yr.
       if (isHostLimitFailure(cause)) throw cause;
       if (cause instanceof RecordFailure) this.#fail(cause.message);
       else if (isTokenizerDepth(cause))
@@ -360,7 +328,6 @@ export class YaraXMatchOutputParser implements YaraOutputParser {
     }
   }
 
-  /** A completed value inside the innermost open container. */
   #value(value: JsonValue): void {
     const top = this.#frames.at(-1);
     if (top === undefined) return fail("a record is not an object");
@@ -460,15 +427,6 @@ export class YaraXMatchOutputParser implements YaraOutputParser {
   }
 }
 
-// yr (`cli/src/main.rs`, `cli/src/commands/mod.rs`, `cli/src/commands/scan.rs`)
-// writes compiler diagnostics as rustc-style blocks: a header line
-// `LEVEL[CODE]: TITLE` followed by indented ` --> FILE:LINE:COLUMN` and
-// source snippet lines. It then ends a failed compile with
-// `error: N error(s) found`, a rule file it cannot open with
-// `error: can't open `FILE`: REASON`, and a file it cannot scan with
-// `error: scanning "FILE": REASON`, where FILE is Rust's debug quoting. A
-// scan error does not change yr's exit status, so `reportedErrors` must be
-// checked even when yr exits 0.
 const HEADER = /^(error|warning)(?:\[([A-Za-z0-9_]+)\])?: (.*)$/u;
 const CONTINUATION = /^(?:\s|\d+\s*\||\.\.\.)/u;
 const LOCATION = /^\s*--> (.+):(\d+):(\d+)$/u;
@@ -476,7 +434,6 @@ const PRIMARY_LABEL = /^\s*\|[\s|_]*\^+ ?(.*)$/u;
 const SUMMARY = /^\d+ error\(s\) found$/u;
 const OPEN_FAILURE = /^(?:can't open|can not read) `(.+)`: (.+)$/u;
 
-/** Classify one YARA-X compile error by its title (`lib/src/compiler/errors.rs`). */
 export const yaraXCompileErrorKind = (title: string): YaraCompileErrorKind =>
   title.startsWith("syntax error")
     ? "syntax"
@@ -486,7 +443,6 @@ export const yaraXCompileErrorKind = (title: string): YaraCompileErrorKind =>
         ? "duplicate"
         : "other";
 
-/** Rust's `{:?}` quoting of a path that is valid UTF-8. */
 const rustDebugQuoted = (path: string): string =>
   `"${[...path]
     .map((char) => {
@@ -513,16 +469,10 @@ const rustDebugQuoted = (path: string): string =>
     })
     .join("")}"`;
 
-/** yr's stderr, with every error it reported kept whole. */
 export interface YaraXDiagnostics extends YaraDiagnostics {
-  /** Every error-level block; a scan that reports any did not complete. */
   readonly reportedErrors: readonly string[];
 }
 
-/**
- * Read yr stderr by diagnostic block. Compile errors name the rule file yr
- * read, without the namespace prefix it was given.
- */
 export const parseYaraXDiagnostics = (
   stderr: string,
   scannedPath: string,
@@ -591,7 +541,7 @@ export const parseYaraXDiagnostics = (
       });
       continue;
     }
-    unrecognized.push(...block);
+    appendAll(unrecognized, block);
   }
   return { warnings, compileErrors, scanErrors, unrecognized, reportedErrors };
 };

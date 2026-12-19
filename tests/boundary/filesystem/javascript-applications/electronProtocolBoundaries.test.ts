@@ -92,7 +92,6 @@ describe("Electron URL scheme boundaries", () => {
       "config.scheme",
       "notes",
     ]);
-    // The privileged registration and the handler describe one entry point.
     expect(
       byLabel
         .get("app")
@@ -237,7 +236,6 @@ describe("Electron URL scheme graph consumers", () => {
       'const { protocol } = require("electron");',
       "protocol.handle(config.scheme, () => null);",
     ].join("\n");
-    // Byte-identical files share a digest but are separate module occurrences.
     await Promise.all([
       writeFile(
         join(root, "package.json"),

@@ -56,7 +56,6 @@ cliTest(
   "preserves historical module syntax, loader scope and URL request identity",
   async ({ cli }) => {
     const { root, files } = await historicalModuleFixture();
-    // This self-authored resolver control never loads a dependency.
     const oracle = await promisify(execFile)(
       process.execPath,
       [join(root, "oracle.mjs")],

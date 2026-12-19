@@ -51,7 +51,6 @@ type RecoveryWorkspace = {
   resources: ArtifactResourceScope;
 };
 
-/** Consume the pinned producer representation in a private workspace. */
 const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
   const {
     root,
@@ -101,7 +100,6 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
       ? admitWakaruVersion(version.stdout.trim())
       : undefined;
   if (admitted === undefined || admitted.status === "unsupported") {
-    // The message names the mismatch; the reason also keeps the tool's stderr.
     const mismatch = `${admitted?.message ?? `Wakaru --version failed; reported version: ${version.stdout.trim()}`}; exit: ${String(version.exit_code)}`;
     throw new AnalysisCapabilityUnavailableError(
       "wakaru",
@@ -151,7 +149,6 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
   return { version, admitted, run: execution, parsed };
 };
 
-/** Publish validated recovery and retain exact source and engine bindings. */
 export const prepareWakaruExecution = async (context: RecoveryWorkspace) => {
   const { root, tree, input, sources, engine, options, resources } = context;
   const [source] = sources;

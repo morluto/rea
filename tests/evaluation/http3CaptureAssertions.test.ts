@@ -21,8 +21,6 @@ it("runs the HTTP/3 verifier's deterministic assertion regressions without optio
     ],
     { timeout: 10_000, maxBuffer: 1024 * 1024 },
   );
-  // Node reports an empty test file as one passing file-level test. Require
-  // a named assertion as well as successful suite totals.
   expect(stdout).toContain(
     "# Subtest: positive assertions retain exact producer connection facts on both legs",
   );

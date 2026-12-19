@@ -19,8 +19,6 @@ const control = vi.hoisted(() => ({
   cleanupFailure: undefined as AnalysisError | undefined,
 }));
 
-// Read asynchronous mock observations through their declared owner contracts;
-// assignments inside imported callbacks are not visible to local control flow.
 const observedEnvironment = (): ServedEnvironment | undefined => control.served;
 const observedCleanupFailure = (): AnalysisError | undefined =>
   control.cleanupFailure;

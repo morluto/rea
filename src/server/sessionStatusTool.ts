@@ -35,12 +35,10 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 
-/** The parsed `binary_session` request. */
 export type BinarySessionStatusInput = z.output<
   ReturnType<typeof toolContract<"binary_session">>["inputSchema"]
 >;
 
-/** Inputs required to report binary session status. */
 export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
   readonly server: EvidenceMcpServer;
   readonly session: BinarySessionPort;
@@ -48,11 +46,6 @@ export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
   readonly availabilityPolicy: () => AvailabilityPolicy;
 }
 
-/**
- * Probe only families this registration advertises. Scoped-out providers keep
- * the established not-configured shape instead of launching probes whose tools
- * cannot appear in the response.
- */
 const probeSessionAvailability = async (
   probes: CapabilityAvailabilityProbes,
   signal: AbortSignal,
@@ -62,6 +55,7 @@ const probeSessionAvailability = async (
   readonly android: ProviderAvailability | undefined;
   readonly adb: ProviderAvailability | undefined;
   readonly apktool: ProviderAvailability | undefined;
+  readonly jvm: ProviderAvailability | undefined;
   readonly jeb: JebAnalysisAvailability | undefined;
   readonly evmLimiter: ProviderAvailability | undefined;
 }> => {
@@ -71,6 +65,7 @@ const probeSessionAvailability = async (
     probe("android", () => probes.androidAnalysisAvailability(signal)),
     probe("adb", () => probes.adbAnalysisAvailability?.(signal)),
     probe("apktool", () => probes.apktoolAnalysisAvailability?.(signal)),
+    probe("jvm", () => probes.jvmAnalysisAvailability?.(signal)),
     probe("jeb", () => probes.jebAnalysisAvailability?.(signal)),
     probe("artifact", () => probes.evmLimiterAvailability?.(signal)),
     probe("session", () =>
@@ -81,9 +76,9 @@ const probeSessionAvailability = async (
     ),
   ] as const;
   try {
-    const [android, adb, apktool, jeb, evmLimiter, prerequisites] =
+    const [android, adb, apktool, jvm, jeb, evmLimiter, prerequisites] =
       await Promise.all(pending);
-    return { android, adb, apktool, jeb, evmLimiter, prerequisites };
+    return { android, adb, apktool, jvm, jeb, evmLimiter, prerequisites };
   } catch (cause: unknown) {
     const settled = await Promise.allSettled(pending);
     let failure = cause;
@@ -111,7 +106,6 @@ const probeSessionAvailability = async (
   }
 };
 
-/** Report provider, target and tool availability for one status request. */
 export const readSessionStatus = async (
   options: SessionStatusToolOptions,
   input: BinarySessionStatusInput,
@@ -130,8 +124,6 @@ export const readSessionStatus = async (
       context.mcpReq.signal,
       server,
     );
-    // Snapshot the session only after readiness inspection finishes so
-    // session changes occurring before probe completion are reflected.
     status = await session.status({
       signal: context.mcpReq.signal,
       detail: input.detail,
@@ -144,9 +136,6 @@ export const readSessionStatus = async (
   const statusObject = status as unknown as Readonly<
     Record<string, import("../domain/jsonValue.js").JsonValue>
   >;
-  // Availability is derived from the complete provider facts: an
-  // advertised composed tool still depends on direct operations the
-  // registration hides. Advertisement narrows only the public report.
   const toolAvailability = buildCapabilityInventory(
     status,
     {
@@ -161,6 +150,9 @@ export const readSessionStatus = async (
       ...(availabilityResults.apktool === undefined
         ? {}
         : { apktoolAnalysisAvailability: availabilityResults.apktool }),
+      ...(availabilityResults.jvm === undefined
+        ? {}
+        : { jvmAnalysisAvailability: availabilityResults.jvm }),
       ...(availabilityResults.jeb === undefined
         ? {}
         : { jebAnalysisAvailability: availabilityResults.jeb }),

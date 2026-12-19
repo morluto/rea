@@ -231,10 +231,6 @@ it("sends a Hopper request above 16 MiB when both sides raise the ceiling", asyn
   );
   expect((await client.start()).ok).toBe(true);
   const value = "h".repeat(16 * 1024 * 1024);
-  // The fixture echoes the payload. That reply is the proof the pre-dispatch
-  // check admitted a request above the historical 16 MiB ceiling. The fixture's
-  // IPC acknowledgement is not used here; a 16 MiB params object is not a
-  // reliable control message.
   await expect(client.callTool("echo", { value })).resolves.toEqual({
     ok: true,
     value: { value },

@@ -23,8 +23,6 @@ it.each([
     const directory = await createTestTempDirectory(
       "rea-il2cpp-retention-oracle-",
     );
-    // This recording qualifies the verifier's ordering oracle, not metadata
-    // decoding or transport conformance. A later analysis repairs retention.
     await writeFile(
       join(directory, "recording.mjs"),
       `

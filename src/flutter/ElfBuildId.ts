@@ -21,8 +21,6 @@ import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const MAX_BUILD_IDS = 64;
-// Range bookkeeping and separate positional reads need a budget independent
-// of payload bytes: tiny/overlapping declarations can otherwise fan out I/O.
 const MAX_NOTE_RANGES = 1024;
 
 export interface ElfBuildIds {
@@ -30,7 +28,6 @@ export interface ElfBuildIds {
   readonly failures: readonly ElfParseFailure[];
 }
 
-/** Read only ELF-declared PT_NOTE/SHT_NOTE ranges from one owned engine image. */
 export const readElfBuildIds = async (
   file: FileHandle,
   totalBytes: number,

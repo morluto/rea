@@ -394,7 +394,6 @@ describe("captured script output owner retry", () => {
     });
   });
 
-  // Windows commit does not open directory descriptors for fsync.
   it.skipIf(process.platform === "win32")(
     "returns completed output when retry closes a descriptor after commit",
     async () => {

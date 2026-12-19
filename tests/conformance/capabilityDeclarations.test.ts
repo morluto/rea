@@ -38,9 +38,6 @@ describe("whole canonical contract groups", () => {
     const adb = before.find(({ id }) => id === ADB_PROVIDER_IDENTITY.id);
     expect(adb).toBeDefined();
     if (adb === undefined) throw new Error("Missing actual ADB provider");
-    // Simulate the next real contract being added to its existing source group.
-    // The production declaration is deliberately unchanged, so a copied list
-    // would miss this valid operation even if every other provider used groups.
     const added = { name: "new_valid_adb_operation" };
     const after = providerCatalog({
       capabilityDeclarations: { CAPABILITY_DECLARATIONS },

@@ -39,14 +39,12 @@ class Xref:
 
 
 FUNCS = [Func(0x1000, 0x1018, "main"), Func(0x2000, 0x2008, "helper")]
-# address -> (text, is_call, code targets, data targets)
 INSNS = {
     0x1000: ("push rbp", False, [], []),
     0x1004: ("call helper+4", True, [0x2004], []),
     0x1008: ("call cs:puts_ptr", True, [], [0x5000]),
     0x100C: ("call loc_3000", True, [0x3000], []),
     0x1010: ("call helper", True, [0x2000], []),
-    # Inline data whose bytes decode as a call and that refers to an import.
     0x1014: ("dq offset exit", True, [], [0x5008]),
     0x2000: ("mov eax, 1", False, [], []),
     0x2004: ("retn", False, [], []),
@@ -70,6 +68,7 @@ def stand_ins():
         "ida_xref", "idautils", "idc",
     )}
     m["ida_auto"].auto_is_ok = lambda: True
+    m["ida_auto"].auto_wait = lambda: True
     m["ida_idaapi"].BADADDR = BADADDR
     m["ida_funcs"].get_func = get_func
     m["ida_funcs"].get_func_name = lambda ea: next((f.name for f in FUNCS if f.start_ea == ea), "")
@@ -152,7 +151,6 @@ def stand_ins():
 
     m["idautils"].XrefsTo = xrefs_to
     m["idautils"].Strings = lambda: [StringItem(ea, text) for ea, text in STRINGS]
-    # Flags stand in for their address, so is_code can consult DATA_HEADS.
     m["idc"].get_full_flags = lambda ea: ea
     m["idc"].is_code = lambda flags: flags not in DATA_HEADS
     return m
@@ -170,8 +168,6 @@ class BridgeTest(unittest.TestCase):
         exec(self.code, self.namespace)
 
     def query(self, tool, arguments):
-        # REA embeds JSON text in a Python string literal; json.dumps of a str
-        # produces the same escapes JSON.stringify does for these inputs.
         line = f"_rea_query({json.dumps(tool)}, {json.dumps(json.dumps(arguments))})"
         return eval(line, self.namespace)
 
@@ -271,7 +267,6 @@ class BridgeTest(unittest.TestCase):
 
     def test_callgraph_reports_function_entries_only(self):
         [row] = self.query("callgraph", {"roots": ["0x1000"], "max_depth": 0})
-        # Interior, non-function and import targets are not graph edges.
         self.assertEqual(row["edges"], [{"from": "0x1000", "to": "0x2000", "type": "call"}])
         FUNCS.extend([Func(0x4000, 0x4008, "referenced_data"), Func(0x4100, 0x4108, "jump_target")])
         self.addCleanup(lambda: FUNCS.__delitem__(slice(-2, None)))
@@ -307,6 +302,90 @@ class BridgeTest(unittest.TestCase):
             {"xrefs": [{"addr": "0x1004", "type": "code", "fn": {"addr": "0x1000", "name": "main", "size": "0x18"}}], "more": False},
         )
 
+    def test_health_drains_analysis_queued_by_decompilation(self):
+        auto = sys.modules["ida_auto"]
+        hexrays = sys.modules["ida_hexrays"]
+        decompile = hexrays.decompile
+        ready = True
+
+        def decompile_and_enqueue(ea):
+            nonlocal ready
+            ready = False
+            return decompile(ea)
+
+        def wait():
+            nonlocal ready
+            ready = True
+            return True
+
+        hexrays.decompile = decompile_and_enqueue
+        auto.auto_is_ok = lambda: ready
+        auto.auto_wait = mock.Mock(side_effect=wait)
+
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        auto.auto_wait.assert_not_called()
+        result = self.query("decompile", {"addr": "0x1000", "offset": 0, "max_lines": 10})
+        self.assertNotIn("error", result)
+        self.assertFalse(ready)
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        auto.auto_wait.assert_called_once_with()
+
+    def test_health_drains_each_queue_left_by_repeated_decompilation(self):
+        auto = sys.modules["ida_auto"]
+        hexrays = sys.modules["ida_hexrays"]
+        decompile = hexrays.decompile
+        pending = 0
+
+        def decompile_and_enqueue(ea):
+            nonlocal pending
+            pending += 1
+            return decompile(ea)
+
+        def wait():
+            nonlocal pending
+            pending = 0
+            return True
+
+        hexrays.decompile = decompile_and_enqueue
+        auto.auto_is_ok = lambda: pending == 0
+        auto.auto_wait = mock.Mock(side_effect=wait)
+
+        for rounds in range(1, 4):
+            with self.subTest(rounds=rounds):
+                for _ in range(rounds):
+                    result = self.query("decompile", {"addr": "0x1000", "offset": 0, "max_lines": 10})
+                    self.assertNotIn("error", result)
+                self.assertEqual(pending, rounds)
+                health = self.query("server_health", {})
+                self.assertTrue(health["auto_analysis_ready"])
+                self.assertEqual(pending, 0)
+                self.assertEqual(auto.auto_wait.call_count, rounds)
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        self.assertEqual(auto.auto_wait.call_count, 3)
+
+    def test_health_propagates_an_interrupted_wait(self):
+        auto = sys.modules["ida_auto"]
+        auto.auto_is_ok = mock.Mock(return_value=False)
+        auto.auto_wait = mock.Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.query("server_health", {})
+        auto.auto_wait.assert_called_once_with()
+
+    def test_health_reports_cancelled_or_incomplete_autoanalysis(self):
+        auto = sys.modules["ida_auto"]
+        for completed, queue_empty in ((False, True), (True, False)):
+            with self.subTest(completed=completed, queue_empty=queue_empty):
+                auto.auto_is_ok = mock.Mock(return_value=False)
+
+                def wait():
+                    auto.auto_is_ok.return_value = queue_empty
+                    return completed
+
+                auto.auto_wait = mock.Mock(side_effect=wait)
+                self.assertFalse(self.query("server_health", {})["auto_analysis_ready"])
+                auto.auto_wait.assert_called_once_with()
+
     def test_health_and_survey_shapes(self):
         self.assertEqual(
             self.query("server_health", {}),
@@ -320,7 +399,6 @@ class BridgeTest(unittest.TestCase):
                 "module": "input",
             },
         )
-        # A database that recorded no input hash reports none, not an empty digest.
         sys.modules["ida_nalt"].retrieve_input_file_sha256 = lambda: None
         self.assertIsNone(self.query("server_health", {})["input_sha256"])
         survey = self.query("survey_binary", {"detail_level": "minimal"})

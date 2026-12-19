@@ -12,7 +12,6 @@ export class PackagedDarwinHelperError extends Error {
   }
 }
 
-/** An absent optional helper leaves preparation to the compiler or cache. */
 export const findPackagedDarwinHelper = (path: string): string | undefined => {
   try {
     const file = statSync(path, { throwIfNoEntry: false });

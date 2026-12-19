@@ -1,4 +1,11 @@
 import {
+  ANALYSIS_CANCELLED_CLASSIFICATION,
+  isAborted,
+  RESTART_CANCELLED_ANALYSIS,
+  REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+  UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+} from "../domain/analysisErrorCore.js";
+import {
   ProviderOwnedAnalysisError,
   providerErrorTag,
   type AnalysisContinuingCallerGuidance,
@@ -29,19 +36,14 @@ import {
   type HopperStartupFailureDiagnostic,
 } from "./HopperStartupFailure.js";
 
-/** Hopper's caller-facing code and category; presentations and the catalogue read it. */
 const HOPPER_CLASSIFICATIONS = {
   timeout: {
     code: "provider_timeout",
     category: "timeout",
     retry: "same_call",
   },
-  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
-  protocol: {
-    code: "unreadable_output",
-    category: "execution_failure",
-    retry: "never",
-  },
+  cancelled: ANALYSIS_CANCELLED_CLASSIFICATION,
+  protocol: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
   unavailable: {
     code: "provider_unavailable",
     category: "unavailable",
@@ -49,7 +51,6 @@ const HOPPER_CLASSIFICATIONS = {
   },
 } as const satisfies Record<string, AnalysisErrorClassification>;
 
-/** A remote error's classification follows the bridge's diagnostic type. */
 const hopperRemoteClassification = (
   diagnosticType: HopperDiagnosticType,
 ): AnalysisErrorClassification =>
@@ -69,10 +70,8 @@ const hopperRemoteClassification = (
         retry: diagnosticType === "authorization" ? "change_first" : "never",
       };
 
-/** Base class for failures produced specifically by the Hopper provider. */
 export abstract class HopperError extends ProviderOwnedAnalysisError {}
 
-/** The Hopper request a failure answered, as recorded by the client. */
 const hopperRequestFacts = (
   operation: string | undefined,
   requestId: number | undefined,
@@ -81,11 +80,9 @@ const hopperRequestFacts = (
   ...(requestId === undefined ? {} : { request_id: requestId }),
 });
 
-/** Observed launcher outcome; a helper exit does not establish GUI lifetime. */
 export type HopperLauncherOutcome = {
   readonly exit_code: number | null;
   readonly signal: string | null;
-  /** Total bytes drained from the stream; retained_bytes reports captured bytes. */
   readonly stdout: {
     readonly text: string;
     readonly bytes: number;
@@ -100,22 +97,18 @@ export type HopperLauncherOutcome = {
   readonly diagnostic_truncated: boolean;
 };
 
-/** Startup-timeout recovery that holds after the calling invocation has ended. */
 export const HOPPER_STARTUP_TIMEOUT_REMEDIATION =
   'Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper logged "Cannot execute Python script" or shows "Python is Unavailable", it could not load a Python framework for REA\'s bridge bootstrap; run rea doctor --provider hopper to check its PythonPath default and installed frameworks. For a large target, set REA_HOPPER_STARTUP_TIMEOUT_MS higher in the environment of a new REA invocation, then rerun the command; that invocation starts Hopper again. Resolve retained cleanup before rerunning.';
 
-/** Startup-timeout recovery for a caller whose REA runtime keeps running. */
 const HOPPER_STARTUP_TIMEOUT_CONTINUING_REMEDIATION =
   'Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper logged "Cannot execute Python script" or shows "Python is Unavailable", it could not load a Python framework for REA\'s bridge bootstrap; run rea doctor --provider hopper to check its PythonPath default and installed frameworks. For a large target, use update_analysis_settings with setting hopper.startup_timeout_ms and action set for the next startup attempt without restarting REA, or increase REA_HOPPER_STARTUP_TIMEOUT_MS for future REA processes. Allow at least that long in the MCP client. Resolve retained cleanup before reopening.';
 
-/** Hopper did not respond within the configured operation deadline. */
 const RESTART_OWNED_PROVIDER =
   "Restart the owned provider by calling close_binary, then open the target again and retry.";
 const RESTART_UNREACHABLE_HOPPER = `${RESTART_OWNED_PROVIDER} close_binary preserves retained Evidence and Unknown history on this connection; export_evidence_bundle before ending the REA process if you need to resume later.`;
 const RERUN_HOPPER_INVOCATION =
   "Review the reported Hopper state and resolve any incomplete cleanup before rerunning the command.";
 
-/** Hardened-runtime entitlement macOS requires before an Apple Events prompt. */
 const HOPPER_APPLE_EVENTS_ENTITLEMENT_ID =
   "com.apple.security.automation.apple-events" as const;
 
@@ -209,21 +202,14 @@ export class HopperTimeoutError extends HopperError {
   }
 }
 
-/** Selects options without recording a cancellation reason the signal never gave. */
 const NO_CANCELLATION_CAUSE: unique symbol = Symbol("no cancellation cause");
 
-/** Options for a cancellation; `requestSent` says whether Hopper received the request. */
 type HopperCancelledOptions = Omit<AnalysisErrorOptions, "cause"> & {
   readonly requestSent?: boolean;
 };
 
-/** The caller cancelled a Hopper operation before it completed. */
 export class HopperCancelledError extends HopperError {
   readonly _tag = providerErrorTag("HopperCancelledError");
-  /**
-   * Hopper had received the request. Its single bridge still runs it, so the
-   * outcome is unknown and the request stays active until Hopper replies.
-   */
   readonly requestSent: boolean;
 
   constructor(
@@ -234,7 +220,6 @@ export class HopperCancelledError extends HopperError {
   ) {
     const { requestSent = false, ...options } = parameters[1] ?? {};
     const errorOptions: AnalysisErrorOptions = { ...options };
-    // Argument presence matters: an explicit undefined is the caller's reason.
     if (parameters.length > 0 && parameters[0] !== NO_CANCELLATION_CAUSE)
       Object.defineProperty(errorOptions, "cause", {
         configurable: true,
@@ -255,17 +240,16 @@ export class HopperCancelledError extends HopperError {
     if (!this.requestSent)
       return {
         ...HOPPER_CLASSIFICATIONS.cancelled,
+        remediation: RESTART_CANCELLED_ANALYSIS,
         details: { operation: "hopper", cleanup: "complete" },
       };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
-      // Hopper may still apply it: read the state before any repeat.
       retry: "unknown_outcome",
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
       remediation:
         "Read the current state before repeating the operation; Hopper may already have applied it.",
-      // Only a caller that keeps the session can watch the request finish.
       continuing: {
         remediationAction:
           "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
@@ -275,26 +259,22 @@ export class HopperCancelledError extends HopperError {
   }
 }
 
-/**
- * Classify caller cancellation from a signal.
- *
- * An aborted signal keeps its exact reason, including undefined. A signal that
- * has not aborted does not invent a reason.
- */
 export const hopperCancelledBySignal = (
   signal: AbortSignal | undefined,
   requestSent = false,
 ): HopperCancelledError =>
-  signal?.aborted === true
+  isAborted(signal)
     ? new HopperCancelledError(signal.reason, { requestSent })
     : new HopperCancelledError(NO_CANCELLATION_CAUSE, { requestSent });
 
-/** Hopper returned bytes or JSON that do not satisfy the NDJSON RPC contract. */
 export class HopperProtocolError extends HopperError {
   readonly _tag = providerErrorTag("HopperProtocolError");
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
-    return HOPPER_CLASSIFICATIONS.protocol;
+    return {
+      ...HOPPER_CLASSIFICATIONS.protocol,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
   }
 }
 
@@ -309,7 +289,6 @@ export const HOPPER_DIAGNOSTIC_TYPES = [
 
 export type HopperDiagnosticType = (typeof HOPPER_DIAGNOSTIC_TYPES)[number];
 
-/** Hopper's JSON-RPC endpoint returned an expected remote error response. */
 export interface HopperRemoteErrorContext extends AnalysisErrorOptions {
   readonly diagnosticType?: HopperDiagnosticType | undefined;
   readonly operation?: string | undefined;
@@ -317,10 +296,6 @@ export interface HopperRemoteErrorContext extends AnalysisErrorOptions {
   readonly selector?: HopperSelectorResolution | undefined;
 }
 
-/**
- * How the bridge resolved a selector that named no procedure: an unknown name,
- * a symbol or address outside every procedure, or the cursor.
- */
 export type HopperSelectorResolution =
   | { readonly value: string; readonly source: "unresolved" }
   | {
@@ -334,12 +309,6 @@ export type HopperSelectorResolution =
       readonly address: string;
     };
 
-/**
- * The recovery for a selector miss, naming operations by contract name; each
- * adapter renders its own spelling. A name Hopper resolves outside every
- * procedure, such as an import address-table slot, is answered by `xrefs` on
- * its address.
- */
 const hopperSelectorMissRecovery = (
   selector: HopperSelectorResolution | undefined,
 ): SelectorRecovery => {
@@ -520,7 +489,6 @@ export class HopperRemoteError extends HopperError {
   }
 }
 
-/** The owned Hopper bridge stopped before its client was closed. */
 export interface HopperProcessErrorContext extends AnalysisErrorOptions {
   readonly diagnostic?: HopperStartupFailureDiagnostic | undefined;
   readonly operation?: string | undefined;
@@ -604,13 +572,6 @@ export class HopperProcessError extends HopperError {
     );
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
-      // A startup attempt whose process exited without a setup failure code
-      // was released, so the next unchanged call launches again. A reported
-      // setup failure needs the setup changed first, and an exited or
-      // unreachable bridge after readiness is not relaunched by the same
-      // call: the caller restarts the owned provider (close_binary, then
-      // reopen) or reads its health first. Incomplete cleanup still blocks a
-      // same-call retry in the projection.
       retry:
         retryAction === "retry" && this.failureCode === undefined
           ? "same_call"
@@ -688,17 +649,9 @@ export class HopperProcessError extends HopperError {
   }
 }
 
-/**
- * Parsed facts about a Hopper launch refused before the target runs.
- * Publisher and argument failures are decided before the launcher executes.
- * Apple Events authorization is decided after the native helper starts and
- * before document handoff.
- */
 export type HopperLaunchRejection =
   | {
-      /** The selected application was rejected before it was executed. */
       readonly boundary: "publisher_verification";
-      /** Parsed failure reason supplied by the verification owner. */
       readonly reason: string;
     }
   | ({
@@ -708,40 +661,17 @@ export type HopperLaunchRejection =
       | { readonly source: "launcher_path" }
       | {
           readonly source: "argument";
-          /** Zero-based index in the final vendor argv, excluding the executable. */
           readonly argument_index: number;
         }
     ))
   | {
-      /**
-       * macOS refused the launcher's Apple Event. The helper's stderr does not
-       * show whether the responsible client lacks an Automation grant, lacks
-       * the hardened-runtime Apple Events entitlement, or disclaimed TCC
-       * responsibility so macOS attributed the event to the REA runtime.
-       * Another launch from that same client cannot succeed until
-       * authorization changes.
-       */
       readonly boundary: "apple_events_authorization";
       readonly reason: "not_authorized";
-      /**
-       * The helper did not observe which process is responsible. Recovery
-       * covers an authorizable client and a client that disclaims TCC
-       * responsibility.
-       */
       readonly responsibility: "client_or_disclaimed_runtime";
-      /** System Settings > Privacy & Security > Automation. */
       readonly settings_pane: "privacy_security_automation";
-      /**
-       * Entitlement a hardened-runtime responsible process needs before macOS
-       * prompts.
-       */
       readonly entitlement_id: typeof HOPPER_APPLE_EVENTS_ENTITLEMENT_ID;
     };
 
-/**
- * The one Apple Events denial REA can recognize. The helper does not identify
- * the responsible process, so these facts stay constant for that denial.
- */
 export const hopperAppleEventsAuthorizationRejection = {
   boundary: "apple_events_authorization",
   reason: "not_authorized",
@@ -753,7 +683,6 @@ export const hopperAppleEventsAuthorizationRejection = {
   { readonly boundary: "apple_events_authorization" }
 >;
 
-/** Recognize the Apple Events refusal that the same client cannot retry. */
 export const hopperAppleEventsAuthorizationDenied = (
   rejection: HopperLaunchRejection | undefined,
 ): rejection is Extract<
@@ -761,7 +690,6 @@ export const hopperAppleEventsAuthorizationDenied = (
   { readonly boundary: "apple_events_authorization" }
 > => rejection?.boundary === "apple_events_authorization";
 
-/** Hopper or the repository bridge could not be started. */
 export class HopperStartError extends HopperError {
   readonly _tag = providerErrorTag("HopperStartError");
   override readonly userMessage: string | undefined;
@@ -790,7 +718,6 @@ export class HopperStartError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const denied = hopperAppleEventsAuthorizationDenied(this.launchRejection);
-    // The same launcher path or argument meets the same pre-launch guard.
     const unencodable = this.launchRejection?.boundary === "argument_encoding";
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
@@ -803,8 +730,6 @@ export class HopperStartError extends HopperError {
         : this.ownerRunId === undefined
           ? "Check the Hopper launcher and target details, then retry opening the target."
           : `Use the active REA session ${this.ownerRunId} or close it before opening this target again.`,
-      // Authorization, another REA session or the launch arguments must
-      // change before a retry.
       ...(denied || unencodable || this.ownerRunId !== undefined
         ? { retry: "change_first" as const }
         : {}),
@@ -829,7 +754,6 @@ export class HopperStartError extends HopperError {
   }
 }
 
-/** Hopper's rows in the generated error catalogue. */
 export const hopperErrorCatalogue =
   (): readonly AnalysisErrorCatalogueEntry[] => [
     catalogueRow(

@@ -8,7 +8,6 @@ const header = (): Buffer => {
   return bytes;
 };
 
-/** NES 2.0 identifier in byte 7 plus caller-selected header bytes. */
 const nes2Header = (bytes: Readonly<Record<number, number>> = {}): Buffer => {
   const prefix = header();
   prefix[7] = 0x08;
@@ -107,7 +106,6 @@ it("reports 12-bit NES 2.0 sizes and mapper with declared memory and timing", ()
     misc_rom_count: 0,
     default_expansion_device: 1,
   });
-  // Declared RAM sizes are facts about the header, never file regions.
   expect(parsed.regions).toHaveLength(1 + 0x102 + 1 + 1);
   expect(parsed.regions.at(-3)).toEqual({
     path: "prg/257.bin",
@@ -121,7 +119,6 @@ it("reports 12-bit NES 2.0 sizes and mapper with declared memory and timing", ()
 });
 
 it("sizes exponent-multiplier ROM areas as single regions without unit counts", () => {
-  // PRG 2^10 * 3 bytes and CHR 2^9 * 1 bytes.
   const bytes = nes2Header({ 4: (10 << 2) | 1, 5: 9 << 2, 9: 0xff });
   const parsed = layout(bytes, 16 + 3_072 + 512);
   expect(parsed.header).toMatchObject({
@@ -253,7 +250,6 @@ it.each([
   },
   {
     label: "NES 2.0 exponent beyond safe integers",
-    // 2^63 * 7 bytes is exact as a declaration and never truncated to a number.
     modify: () => nes2Header({ 4: 0xff, 9: 0x0f }),
     size: 16_400,
     reason: `header declares ${16n + 2n ** 63n * 7n} bytes`,

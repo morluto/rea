@@ -31,7 +31,6 @@ const expectPeInputFailureAcrossAdapters = async (input: {
     arguments: ["inspect-pe-resources", path, "--json"],
   });
   expect(result.exitCode).toBe(1);
-  // A missing file is a request error. The reader owns refusals of the bytes.
   expect(result.json).toMatchObject(
     reason === "invalid_value"
       ? {
@@ -141,7 +140,6 @@ const expectPeResourceNameExtentsAcrossAdapters = async (
         throw new Error("Missing fixture resource directory");
       const nameOffset =
         fixture.bytes.readUInt32LE(nameDirectory + 16) & 0x7fff_ffff;
-      // Only the length changes. The declared name cannot fit in the resource interval.
       fixture.bytes.writeUInt16LE(65_535, resourceRoot + nameOffset);
     }
     const path = join(root, `resource-name-backed-${backed}.exe`);
@@ -172,8 +170,6 @@ const expectPeResourceNameExtentsAcrossAdapters = async (
     });
     const response = await call({ path });
     expect(response.isError).toBe(true);
-    // Each adapter names the control in its own spelling: the CLI adds the
-    // flag to details.limit and to the generated recovery.
     const { error } = parseMcpToolError(response);
     const cliJson = result.json as {
       readonly remediation: { readonly action: string };
@@ -388,7 +384,6 @@ const expectPeEmptyBranchesAcrossAdapters = async (
           { type: 99, name: 1, language: 1033, payload: Buffer.from("opaque") },
         ]);
     if (shared) {
-      // Two distinct root identities point to exactly the same empty table.
       fixture.bytes.writeUInt32LE(
         fixture.bytes.readUInt32LE(0x400 + 20),
         0x400 + 28,
@@ -552,8 +547,6 @@ cliTest(
       ).toBe(false);
     }
     const damaged = peResourceFixture();
-    // A subdirectory entry pointing back at the root is a cycle. A short
-    // directory Size is not damage: the loader ignores it.
     damaged.bytes.writeUInt32LE(0x80000000, (damaged.entryOffsets[0] ?? 0) + 4);
     const badPath = join(root, "damaged.exe");
     await writeFile(badPath, damaged.bytes);

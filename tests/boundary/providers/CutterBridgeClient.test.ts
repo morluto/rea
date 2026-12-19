@@ -30,8 +30,6 @@ import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js"
 import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
 import { MINIMUM_BRIDGE_MAX_REQUEST_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 
-// The bridge's transport deadline is 25 seconds. Neither cancellation nor
-// socket retirement should wait for it once the peer has accepted the request.
 const CANCELLATION_WINDOW_MS = 5_000;
 
 const statusServer = (
@@ -713,7 +711,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
         ).toBe(0o600);
       }
     }
-    // Each skipped candidate stays counted beside the found session.
     const result = await client.listSessions();
     expect(result).toMatchObject({
       discovery_status: "sessions_found",
@@ -738,8 +735,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
       port,
       "synthetic-cutter-bridge-token-for-test",
     );
-    // A published session whose status probe fails is a no-live discovery
-    // that counts the unanswered session.
     await expect(
       createClient({ REA_CUTTER_BRIDGE_DIR: directory }).listSessions(),
     ).resolves.toMatchObject({
@@ -891,7 +886,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
         command: "pd 4",
         json: true,
       });
-    // An undeclared generation and truncation stay unknown, not inferred.
     await expect(run()).resolves.toMatchObject({
       executionState: "complete",
       output: null,
@@ -956,7 +950,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
         },
       ],
     });
-    // Omitting execution_state never declares the command complete.
     response = { ok: true, unexpected: true };
     await expect(run()).resolves.toMatchObject({
       executionState: "unknown",
@@ -1439,7 +1432,6 @@ describe("CutterBridgeClient: conservative platform checks", () => {
         "CutterBridge",
       ),
     });
-    // Neither client receives a home override, so the account home applies.
     const accountBridgeDirectory = join(
       userInfo().homedir,
       ".cache",

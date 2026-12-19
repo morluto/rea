@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   ArtifactResourceScope,
   AnalysisCleanupLease,
@@ -53,7 +54,6 @@ const compileNativeUiHelper = async (
     ),
     main,
   );
-  // Keep swiftc's intermediate objects inside the removable root.
   const compilerTemporary = join(root, "tmp");
   await mkdir(compilerTemporary);
   await execFileOutput(
@@ -83,7 +83,6 @@ const compileNativeUiHelper = async (
   return output;
 };
 
-/** Use the installed helper or lazily compile one in an owned temporary root. */
 export const createNativeUiHelperRuntime = (
   environment: Readonly<NodeJS.ProcessEnv>,
   deadlineMs = DEFAULT_NATIVE_UI_DEADLINE_MS,
@@ -94,8 +93,6 @@ export const createNativeUiHelperRuntime = (
   );
   const deadlineSignal = AbortSignal.timeout(deadlineMs);
   const operations = new ArtifactResourceScope();
-  // Both helper stages share the selected deadline. A shorter fixed exec
-  // timeout would fail the subprocess before that deadline and hide it.
   let root: string | undefined;
   let preparation: Promise<string> | undefined;
   const cleanupLease = new AnalysisCleanupLease(async () => {
@@ -119,7 +116,8 @@ export const createNativeUiHelperRuntime = (
         callerSignal === undefined
           ? deadlineSignal
           : AbortSignal.any([callerSignal, deadlineSignal]);
-      if (signal.aborted) throw new ExecFileOutputCancelledError(signal.reason);
+      if (isAborted(signal))
+        throw new ExecFileOutputCancelledError(signal.reason);
       preparation ??= prepare(signal);
       const executable = await preparation;
       const output = await execFileOutput(

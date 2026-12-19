@@ -185,8 +185,6 @@ describe("GhidraClient startup/close coordination characterization", () => {
 
     const first = client.start(controller.signal);
     await cleanupGate.reached(first, "final waiter cleanup");
-    // A retry caller joining while the aborted startup is cleaning up must
-    // wait for settlement and observe the retained cleanup failure.
     const retryWhileCleaning = client.start();
     cleanupGate.release();
 
@@ -210,7 +208,6 @@ describe("GhidraClient startup/close coordination characterization", () => {
     if (runtimeRoot === undefined) throw new Error("Missing runtime root");
     await access(runtimeRoot);
 
-    // Subsequent start still sees the cached failed attempt until close retries.
     const blocked = await client.start();
     if (blocked.ok) throw new Error("Expected replacement startup to block");
     expect(blocked.error).toBe(firstResult.error);
@@ -445,7 +442,6 @@ describe("GhidraClient startup/close coordination characterization", () => {
     expect(client.isReady()).toBe(false);
     await access(runtimeRoot);
 
-    // Retry close after restoring cleanup: clears earlier cleanup markers and allows restart.
     allowCleanup = true;
     await expect(client.close()).resolves.toEqual({ ok: true, value: null });
     if (!closedResult.ok)
@@ -570,7 +566,6 @@ describe("GhidraClient startup/close coordination characterization", () => {
         await pingReceived.reached(starting, "late ping handshake request");
         const closing = trigger === "owner-close" ? client.close() : undefined;
         if (trigger === "final-waiter-cancel") controller.abort(cancelReason);
-        // Release the valid ping handshake reply AFTER interruption fired.
         pingRelease.release();
 
         const result = await starting;
@@ -581,8 +576,6 @@ describe("GhidraClient startup/close coordination characterization", () => {
           });
           if (!result.ok) expect(result.error.cause).toBe(cancelReason);
         } else {
-          // During ping handshake, GhidraClientStartup classifies owner close
-          // as kind "cancelled" carrying OwnerCancellation.startupOwnerClosed.
           expect(result).toMatchObject({
             ok: false,
             error: {

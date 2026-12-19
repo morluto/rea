@@ -237,20 +237,12 @@ const explicitCompetingLoaders = [
   "absolute require",
 ] as const;
 
-/** Every competing-loader case, in the order the original matrix ran. */
 export const competingLoaderNames = [
   ...explicitCompetingLoaders,
   ...Object.keys(unprovenLoaderSources),
   "single percent main",
 ];
 
-/**
- * Compiled CLI parity for this stateless matrix. These three loaders are the
- * distinct renderer outcomes: unresolved, the first application page, and the
- * percent-encoded second page. Both surfaces call
- * analyzeJavaScriptApplication; parity compares those normalized results.
- * Every loader, including these, still runs through the shared stdio session.
- */
 export const cliParityLoaders = [
   "module.require",
   "pattern alias",
@@ -262,7 +254,6 @@ type CompetingLoaderGraph = Awaited<
   ReturnType<typeof analyzeJavaScriptDirectory>
 >["graph"];
 
-/** Write one competing-loader application and return its directory. */
 const writeCompetingLoaderFixture = async (loader: string): Promise<string> => {
   const root = await createTestTempDirectory("rea-loader-owner-");
   const single = loader === "single percent main";
@@ -294,7 +285,6 @@ const writeCompetingLoaderFixture = async (loader: string): Promise<string> => {
   return root;
 };
 
-/** Ownership facts for one competing loader, independent of transport. */
 const expectCompetingLoaderGraph = (
   loader: string,
   graph: CompetingLoaderGraph,
@@ -379,7 +369,6 @@ const expectCompetingLoaderGraph = (
         }),
       ]),
     );
-  // Module resolution does not choose which entry owns the shared renderer.
   if (loader === "pattern alias")
     expect(graph.edges).toEqual(
       expect.arrayContaining([
@@ -447,7 +436,6 @@ const expectCompetingLoaderGraph = (
   ).toEqual(target === null ? [] : [target]);
 };
 
-/** Observe one competing loader through the shared stdio MCP session. */
 export const assertCompetingLoaderOwnership = async (
   loader: string,
   cli: TestCli,
@@ -457,10 +445,6 @@ export const assertCompetingLoaderOwnership = async (
   expectCompetingLoaderGraph(loader, graph);
 };
 
-/**
- * Compare one compiled CLI analysis with the shared stdio MCP analysis of the
- * same fixture. Ownership assertions stay on the MCP matrix.
- */
 export const assertCompetingLoaderCliParity = async (
   loader: string,
   cli: TestCli,

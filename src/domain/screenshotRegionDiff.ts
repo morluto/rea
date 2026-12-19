@@ -34,8 +34,6 @@ const fullImageRegion = ({ width, height }: ScreenshotDimensions) => ({
   height,
 });
 
-// Reserve input and result records with a fixed-shape representation estimate.
-// The PNG owner includes this reservation in its existing memory allowance.
 const SCREENSHOT_REGION_METADATA_BYTES = 1024n;
 
 export const estimateScreenshotRegionBytes = (
@@ -94,7 +92,6 @@ export const admitScreenshotRegions = (
   }
 };
 
-/** Compare already-decoded, admitted equal-sized images without cropping buffers. */
 export const compareScreenshotRegions = (
   before: ScreenshotPixels,
   after: ScreenshotPixels,
@@ -151,7 +148,10 @@ const compareRegion = (
   let maxY = -1;
   const left = before.rgba;
   const right = after.rgba;
-  for (let y = region.y; y < region.y + region.height; y += 1) {
+  // An observer still needs every pixel, including unchanged ones.
+  const skip = left === right && observePixel === undefined;
+  const endY = region.y + (skip ? 0 : region.height);
+  for (let y = region.y; y < endY; y += 1) {
     for (let x = region.x; x < region.x + region.width; x += 1) {
       const offset = (y * before.width + x) * 4;
       const red = Math.abs(left[offset]! - right[offset]!);

@@ -11,7 +11,6 @@ import type {
 import type { JsonValue } from "./jsonValue.js";
 import { ParseFailureError, reportedParseLimit } from "./parseFailure.js";
 
-/** A parse limit of `format`; any other cause, or another format's limit, is not one. */
 export const isParseLimit = (
   cause: unknown,
   format: string,
@@ -20,14 +19,6 @@ export const isParseLimit = (
   cause.failure.kind === "limit" &&
   cause.failure.format === format;
 
-/**
- * The public refusal for a parse that stopped at a named limit. The reason is
- * the failure's detail (prefixed with `Selected artifact <path>:` when `path`
- * names one) and `reportedLimits` comes from the failure's `LimitRef`
- * (`{ boundary: name, maximum, required? }`), so neither is spelled again at
- * the catch site. Existing contracts may keep context fields and select their
- * established field for the maximum. The producer supplies budget recovery.
- */
 export const parseLimitConstraint = (
   operation: string,
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
@@ -56,14 +47,6 @@ export const parseLimitConstraint = (
   );
 };
 
-/**
- * The public refusal for a tools/list page that one advertised tool exceeds.
- * Unlike parseLimitConstraint, the cause is a page budget, not a parse limit:
- * the reason and the reported limit come from the page-budget facts the
- * producer supplies, and the producer still supplies the recovery, which
- * names a budget only it knows. The budget facts are structural on purpose:
- * domain may not import the config layer that owns the budget type.
- */
 export const toolsListPageBudgetConstraint = (
   budget: {
     readonly setting: string;
@@ -94,16 +77,6 @@ export const toolsListPageBudgetConstraint = (
   );
 };
 
-/**
- * The public refusal for a parser's format failure on the selected artifact.
- *
- * The parser reads the target's bytes, not the request, so every format
- * failure is a target refusal: malformed and truncated bytes are a malformed
- * target, unsupported bytes an unsupported target, and bytes that are not the
- * owner's format at all an unrecognized target. A `limit` and any
- * other cause return `undefined`: a limit's recovery names a budget only its
- * producer knows.
- */
 export const parseFailureAnalysisError = (
   operation: string,
   path: string,

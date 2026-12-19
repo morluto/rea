@@ -99,6 +99,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type {
   ArtifactInventoryResult,
@@ -140,6 +141,7 @@ import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   hasScheme,
   htmlUrlText,
+  percentDecodeBytes,
   stripQueryAndFragment,
 } from "../domain/artifactPathSyntax.js";
 import { inspectSourceMapSourceContent } from "../domain/sourceMapFormat.js";
@@ -255,7 +257,7 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
     };
     try {
       return await this.#resources.run(async () => {
-        if (options?.signal?.aborted)
+        if (isAborted(options?.signal))
           throw cancelledBy(OPERATION, options.signal);
         const info = await lstat(input.path);
         if (info.isSymbolicLink())
@@ -583,7 +585,7 @@ const scanOccurrences = async (
   if (EXTRACTABLE.has(rootFormat)) state.formats.add(rootFormat);
   if (!input.directory) await examineSelectedFile(state, input, rootFormat);
   for (const occurrence of occurrences) {
-    if (input.signal?.aborted) throw cancelledBy(OPERATION, input.signal);
+    if (isAborted(input.signal)) throw cancelledBy(OPERATION, input.signal);
     if (!input.directory && occurrence.parent_occurrence_id === null) continue;
     const packaged = packageAncestor(occurrence, byId, formatOf);
     const format = formatOf(occurrence);
@@ -1788,12 +1790,12 @@ const examineInlineMaps = (
         }
       }
       const metadata = serialized.slice(0, comma);
-      const payload = decodeURIComponent(serialized.slice(comma + 1));
+      const body = percentDecodeBytes(serialized.slice(comma + 1));
       // Data URLs use forgiving base64: ASCII whitespace and omitted padding
       // are valid, but other characters must not be silently dropped.
       const decoded = /;base64$/iu.test(metadata)
-        ? Buffer.from(atob(payload), "latin1")
-        : Buffer.from(payload, "utf8");
+        ? Buffer.from(atob(body.toString("latin1")), "latin1")
+        : body;
       if (decoded.length > MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES) {
         state.skippedMaps += 1;
         continue;
@@ -2047,7 +2049,7 @@ const examinePackagedBinary = async (
     probedImage = await probePackagedImage(state, member, native, context);
   } else await examineProbedText(state, member, probe, context);
   if (native !== "pe") return true;
-  if (context.signal?.aborted) throw cancelledBy(OPERATION, context.signal);
+  if (isAborted(context.signal)) throw cancelledBy(OPERATION, context.signal);
   if (state.packagedPeReads >= MAX_RELEASE_EXPOSURE_PACKAGED_PE_READS) {
     notePeNotExamined(state, member.location);
     return true;
@@ -2602,7 +2604,7 @@ const scanUnexpandedContainer = async (
     return;
   }
   for (const entry of listing.entries) {
-    if (input.signal?.aborted) throw cancelledBy(OPERATION, input.signal);
+    if (isAborted(input.signal)) throw cancelledBy(OPERATION, input.signal);
     const location = `${filePath}/${entry.path}`;
     if (hasCompanionName(entry.path)) state.companionPaths.add(location);
     noteUnfollowedMapLink(state, entry.kind, entry.path, location);
@@ -2908,7 +2910,7 @@ const scanSiblings = async (
   const directory = dirname(input.path);
   const own = basename(input.path);
   for (const entry of await listSiblings(directory, state, input)) {
-    if (input.signal?.aborted) throw cancelledBy(OPERATION, input.signal);
+    if (isAborted(input.signal)) throw cancelledBy(OPERATION, input.signal);
     if (entry.name === own) continue;
     const sibling = appendCallerPath(directory, entry.name);
     if (hasCompanionName(entry.name)) {

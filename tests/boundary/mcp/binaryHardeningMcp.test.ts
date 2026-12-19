@@ -47,8 +47,6 @@ mcpTest(
         "inspect_binary_hardening",
       ).outputSchema.parse(response.structuredContent);
       expect(validate(evidence), JSON.stringify(validate.errors)).toBe(true);
-      // The producer ran on this host. Only the path is substituted to test the
-      // shipped contract independently; this is not a Windows filesystem run.
       for (const foreignPath of [
         "C:\\Windows\\System32\\cmd.exe",
         "c:/tools/app.exe",

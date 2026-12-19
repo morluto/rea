@@ -83,7 +83,6 @@ const expectDescriptorOpen = async ({
 };
 
 const expectDescriptorClosed = ({ handle }: OpenedHandle): void => {
-  // The OS can reassign the old descriptor number after close.
   expect(handle.fd).toBe(-1);
 };
 

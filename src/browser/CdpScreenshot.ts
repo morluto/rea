@@ -82,7 +82,16 @@ export const captureCdpScreenshot = async (
     beforeFacts.scope === "outside_policy" ||
     beforeFacts.scope === "unsupported"
   )
-    throw cdpOriginScopeRefusal(screenshotOperation);
+    throw cdpOriginScopeRefusal(screenshotOperation, {
+      frame: {
+        allowedOrigins: origins,
+        observedUrl:
+          beforeObservation.kind === "missing"
+            ? undefined
+            : beforeObservation.scopeUrl,
+        unreachableUrl: before.root.unreachableUrl,
+      },
+    });
   if (beforeObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   const beforeUrl = beforeFacts.url;
@@ -97,6 +106,7 @@ export const captureCdpScreenshot = async (
     document: CdpTargetDocument.watch(context, selected),
     urlChanged: false,
     leftScope: false,
+    leftScopeUrl: undefined,
     invalidIdentity: false,
     completeness: new CdpCaptureCompleteness(),
   };
@@ -106,7 +116,13 @@ export const captureCdpScreenshot = async (
   const assertCurrentDocument = () => {
     if (navigation.document.changed)
       throw new BrowserObservationError(screenshotOperation, "target_changed");
-    if (navigation.leftScope) throw cdpOriginScopeRefusal(screenshotOperation);
+    if (navigation.leftScope)
+      throw cdpOriginScopeRefusal(screenshotOperation, {
+        frame: {
+          allowedOrigins: origins,
+          observedUrl: navigation.leftScopeUrl,
+        },
+      });
     if (navigation.invalidIdentity)
       throw new BrowserObservationError(screenshotOperation, "protocol_error");
     if (navigation.urlChanged)
@@ -171,7 +187,16 @@ export const captureCdpScreenshot = async (
     afterFacts.scope === "outside_policy" ||
     afterFacts.scope === "unsupported"
   )
-    throw cdpOriginScopeRefusal(screenshotOperation);
+    throw cdpOriginScopeRefusal(screenshotOperation, {
+      frame: {
+        allowedOrigins: origins,
+        observedUrl:
+          afterObservation.kind === "missing"
+            ? undefined
+            : afterObservation.scopeUrl,
+        unreachableUrl: after.root.unreachableUrl,
+      },
+    });
   if (afterObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   if (afterFacts.url === undefined || final.url !== selected.url)
@@ -439,6 +464,7 @@ interface ScreenshotNavigation {
   readonly document: CdpTargetDocument;
   urlChanged: boolean;
   leftScope: boolean;
+  leftScopeUrl: string | undefined;
   invalidIdentity: boolean;
   readonly completeness: CdpCaptureCompleteness;
 }
@@ -461,7 +487,10 @@ const observeScreenshotNavigation = (
   state.urlChanged = true;
   const observed = navigation.frame.url;
   const facts = classifyCdpFrameUrl(observed, origins);
-  if (facts.scope === "outside_policy" || facts.scope === "unsupported")
+  if (facts.scope === "outside_policy" || facts.scope === "unsupported") {
     state.leftScope = true;
+    state.leftScopeUrl =
+      observed.kind === "missing" ? undefined : observed.scopeUrl;
+  }
   if (observed.kind !== "observed") state.invalidIdentity = true;
 };

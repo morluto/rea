@@ -55,7 +55,6 @@ it("refuses an unsupported host before reading the Wakaru configuration", async 
 
   if (!(refusal instanceof AnalysisCapabilityUnavailableError))
     throw new Error("Expected a capability refusal");
-  // Setting REA_WAKARU_COMMAND cannot help on this host.
   expect(projectAnalysisError(refusal)).toMatchObject({
     code: "capability_unavailable",
     message:
@@ -251,8 +250,6 @@ it.each(["recorded", "live"] as const)(
               );
               throw new Error("Expected preparation cancellation");
             } catch (cause) {
-              // A launcher reports its owner's typed inspection cancellation;
-              // the lower command's caller reason remains opaque.
               throw ProcessOwnershipInspectionCancelled.from(cause) ?? cause;
             }
           },

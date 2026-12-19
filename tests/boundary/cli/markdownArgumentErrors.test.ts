@@ -76,9 +76,6 @@ cliTest(
     ).toContain("[truncated: showing tokens 0–20 of ");
     expect(window.stdout).toContain("nextOffset");
 
-    // A different parser error echoes the pipe-containing input before a much
-    // longer choice list. Compare the visible cell with the unmodified
-    // machine-readable diagnostic, not a subset.
     const doctorArgs = ["doctor", "--client", "x|y"];
     const doctorMd = await cli.run({
       arguments: [...doctorArgs, "--format", "md"],
@@ -135,8 +132,6 @@ cliTest(
   },
 );
 
-// Exercise literal field facts at the presentation boundary; shipped schemas
-// cannot manufacture all punctuation/whitespace combinations as issue fields.
 const fixtureDiagnostic = (
   value: string,
   secret: string,

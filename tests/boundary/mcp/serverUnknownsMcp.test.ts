@@ -7,7 +7,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -254,7 +254,6 @@ it("does not record capability unavailability without supporting Evidence", asyn
     { name: "unavailable-unknown", version: "1" },
     resources,
   );
-  // With nothing open the call below fails for another reason.
   await callOk(client, "open_binary", { path: process.execPath });
 
   const unavailable = await client.callTool({
@@ -409,7 +408,7 @@ it("records capture disagreement as a contradicted unknown", async () => {
   ).toEqual(beforeRepeat);
 });
 
-it("pages filtered unknown heads through the public MCP contract", async () => {
+it("pages filtered Unknowns without narrowing MCP completion", async () => {
   const session = createTestBinarySession(providerWithCapabilities([]));
   const server = createServer({ kind: "session", session });
   const client = await connectFixtureClient(
@@ -548,6 +547,27 @@ it("pages filtered unknown heads through the public MCP contract", async () => {
       secondResponse.structuredContent,
     ).success,
   ).toBe(true);
+
+  const list = vi.spyOn(session, "listUnknowns");
+  const complete = async (value: string) =>
+    (
+      await client.complete({
+        ref: { type: "ref/prompt", name: "audit_residual_unknowns" },
+        argument: { name: "unknown_id", value },
+      })
+    ).completion;
+  expect(await complete("ＵＮＫ_")).toEqual({
+    values: defaultPage.items.map(({ unknown_id }) => unknown_id),
+    total: 5,
+    hasMore: false,
+  });
+  expect(await complete(detachedHead.unknown_id.toUpperCase())).toEqual({
+    values: [detachedHead.unknown_id],
+    total: 1,
+    hasMore: false,
+  });
+  expect((await complete("unk_z")).values).toEqual([]);
+  expect(list).not.toHaveBeenCalled();
 
   for (const arguments_ of [
     { limit: 0 },
@@ -716,7 +736,6 @@ it("returns exact committed unknown receipts when creation and update replies ov
     expect(parseMcpToolError(response)).toMatchObject({
       error: {
         code: "resource_constraint",
-        // The mutation committed, so the caller must not send it again.
         remediation: {
           action: expect.stringContaining(
             "Do not repeat the completed call; its change was committed.",
@@ -733,7 +752,6 @@ it("returns exact committed unknown receipts when creation and update replies ov
               kind: "retained-evidence",
               evidence_id: unknown.mutation_evidence_ids[0],
             },
-            // Export, not a list_unknowns page: one head may not fit a page.
             next_operation: "export_evidence_bundle",
           },
         },
@@ -748,7 +766,6 @@ it("returns exact committed unknown receipts when creation and update replies ov
     arguments: { offset: 0, limit: 1 },
   });
   expect(singlePage.isError).toBe(true);
-  // A one-row page cannot shrink; the route is export, not another page.
   expect(parseMcpToolError(singlePage).error).toMatchObject({
     details: { reported_limits: { next_operation: "export_evidence_bundle" } },
   });
@@ -886,8 +903,6 @@ it("preserves graph constraint facts and rejects atomically until input is corre
   const conflict = parseMcpToolError(
     await client.callTool({ name: "update_unknown", arguments: update }),
   ).error;
-  // The stale revision cannot succeed unchanged; the conflict names the
-  // stored revision to retry with.
   expect(conflict).toMatchObject({
     code: "revision_conflict",
     retryable: false,
@@ -929,7 +944,6 @@ it("recovers an oversized list with same-session paging or export", async () => 
       arguments: { domain: "overflow-list" },
     }),
   ).error;
-  // The list pages again on this connection rather than falling back to CLI.
   expect(overflow).toMatchObject({
     code: "resource_constraint",
     details: { reported_limits: { next_operation: "list_unknowns" } },

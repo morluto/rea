@@ -6,7 +6,6 @@ import { ok } from "../../../src/domain/result.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
-/** A distinct absent identity, so sources that must differ still do. */
 const missingId = (index: number): string =>
   `ev_${index.toString(16).padStart(64, "f")}`;
 const missing = (index: number) => ({
@@ -14,7 +13,6 @@ const missing = (index: number) => ({
   evidence_id: missingId(index),
 });
 
-/** Inputs for contracts whose advertised examples select no Evidence source. */
 const SOURCE_INPUTS: Readonly<Record<string, unknown>> = {
   compare_wasm_interfaces: {
     left: missing(0),
@@ -27,7 +25,6 @@ const SOURCE_INPUTS: Readonly<Record<string, unknown>> = {
   },
 };
 
-/** Every declared Evidence position in `input`, each replaced by an absent reference. */
 const withMissingSources = (
   contract: (typeof TOOL_CONTRACTS)[number],
   input: unknown,
@@ -85,10 +82,6 @@ it("resolves every declared Evidence input through the shared resolver", async (
     }
     const { error } = parseMcpToolError(response);
     const details: Readonly<Record<string, unknown>> = error.details ?? {};
-    // The shared resolver stops at the first declared position and names its
-    // exact missing reference; an adapter that parses Evidence itself reports
-    // a schema or kind failure instead. Later positions need a valid
-    // producer-specific source first, so each owner's tests cover them.
     if (details.evidence_id !== selected.first || details.reason !== "missing")
       failures.push(`${contract.name}: ${error.code} ${error.message}`);
   }

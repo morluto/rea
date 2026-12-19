@@ -349,8 +349,6 @@ await withVerifierCleanup(async () => {
           node.observations.some(({ properties }) => properties.path === path),
         );
         assert.ok(matchingNodes.length > 0, `Missing retained path: ${path}`);
-        // Diagnostic validation of the complete backend record is distinct
-        // from the inline native analyst task used by this control's tokens.
         structuredScopes.push({
           source: "exported-parent-validation",
           path,
@@ -361,8 +359,6 @@ await withVerifierCleanup(async () => {
         });
       }
     const request = join(temporary.path, "trace.json");
-    // The CLI's portable file contract takes complete Evidence; MCP resolves a
-    // same-session reference into the same shared application workflow.
     await writeFile(request, serialize({ ...query, application: parent }));
     const result = await ownedCommand(
       process.execPath,

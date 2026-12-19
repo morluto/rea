@@ -251,7 +251,6 @@ mcpTest(
       const path = join(root, "demo.hello.vsix");
       const bytes = Buffer.from(await vsixPackageFixture());
       await writeFile(path, bytes);
-      // The end-of-central-directory record declares the archive's entry total.
       const declared = bytes.readUInt16LE(
         bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
       );
@@ -285,7 +284,6 @@ mcpTest(
           refusal: { control: "max_entries", required_value: declared },
         },
       });
-      // Retrying with the reported requirement admits the package.
       const retried = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path, max_entries: declared },

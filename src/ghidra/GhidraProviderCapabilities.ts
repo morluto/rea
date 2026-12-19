@@ -23,26 +23,19 @@ export {
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
 };
 
-/** Target architectures admitted by the Windows P0 native PE boundary. */
 export const WINDOWS_P0_NATIVE_PE_ARCHITECTURES: readonly string[] =
   Object.freeze(["x86", "x86_64", "arm", "arm64"]);
 
-/** Provider observations, including internal aggregates consumed by workflows. */
 const providerOperations = Object.freeze([
   ...GHIDRA_INVENTORY_OPERATIONS,
   ...GHIDRA_FUNCTION_OPERATIONS,
 ]);
 
-/**
- * The grace one session applies; without a session, the control and its
- * default, since a launch value is only read when a session is created.
- */
 const cancelGraceClause = (cancelGrace: GhidraCancelGrace | undefined) =>
   cancelGrace === undefined
     ? `within the cancel grace, as a decompilation does (${GHIDRA_CANCEL_GRACE_SETTING}, default ${String(DEFAULT_GHIDRA_CANCEL_GRACE_MS)} ms; a session's limitations state the value it applies)`
     : `within ${String(cancelGrace.graceMs)} ms, as a decompilation does (${GHIDRA_CANCEL_GRACE_SETTING}, ${cancelGrace.source === "setting" ? "set at launch" : "default"})`;
 
-/** Health limitations shared by every fresh-import Ghidra capability. */
 const healthLimitations = (
   cancelGrace: GhidraCancelGrace | undefined,
 ): readonly string[] => [
@@ -51,7 +44,6 @@ const healthLimitations = (
   `Cancelling an active Ghidra read request stops only that request when Ghidra answers it ${cancelGraceClause(cancelGrace)}. Cancelling an active edit (${[...GHIDRA_MUTATING_OPERATIONS].join(", ")}), or a read Ghidra does not answer in time, terminates the ephemeral database and discards session annotations; the selected target remains open and the next provider query imports the original artifact again.`,
 ];
 
-/** Additional limitations applied to the experimental Windows x64 P0 boundary. */
 export const windowsP0Limitations = Object.freeze([
   "Windows Ghidra P0 accepts native x86, x86-64, ARMNT (Thumb-2) and ARM64 PE applications and DLLs, DOS MZ images, and explicitly selected raw 6502 images; managed, hostile, sensitive, and mutable-path targets are unsupported.",
   "The Windows bridge uses authenticated IPv4 loopback because Node path-based IPC does not expose Java AF_UNIX sockets; the endpoint file contains no bearer token.",
@@ -63,11 +55,6 @@ export type GhidraSessionSource =
   | "existing-project"
   | "owned-checkpoint";
 
-/**
- * Existing databases have their own unknown analysis history; reopening does
- * not complete it. `cancelGrace` is the grace a session applies; capability
- * descriptors, which no session owns, omit it.
- */
 export const ghidraHealthLimitations = (
   source: GhidraSessionSource = "fresh-import",
   cancelGrace?: GhidraCancelGrace,
@@ -92,35 +79,24 @@ const stringInventoryLimitation =
 const searchLimitation =
   "Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.";
 
-/** Attached to an empty xrefs result: absence of resolved references is not proof. */
 export const ghidraEmptyXrefsLimitation =
   "Ghidra's ReferenceManager returned no actionable references to this address in this session. An empty list reflects what this analysis resolved, not proof that the address is unreferenced; synthetic entry-point references are omitted. No independent in-product cross-check exists for this empty result: surrounding disassembly can confirm direct references at a code address, and data or string addresses need an external disassembly scan (for example otool -tV, pairing adrp with add or ldr) before concluding there are no xrefs.";
 
-/** Attached to an empty incoming-reference facet of a function result. */
 export const ghidraEmptyIncomingReferencesLimitation =
   "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. Incoming references have no independent in-product check and require scanning other code (for example an external otool -tV adrp/add pairing) before concluding there are none.";
 
-/**
- * Attached to an empty incoming-reference facet of an analyzed-function
- * dossier, which omits synthetic entry-point references and excludes sources
- * inside the function's own body.
- */
 export const ghidraEmptyDossierIncomingLimitation =
   "Ghidra's ReferenceManager returned no actionable incoming references from outside this function's body in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function: synthetic entry-point references are omitted before the dossier's body filter, and sources inside the body are excluded (a self-recursive call is one), so the list can be empty even when such edges exist. In-body edges remain visible in the outgoing references and disassembly, and procedure_references(incoming) reads the same ReferenceManager stream without the in-body exclusion (it omits synthetic entry-point references as well) to separate the cases. Sources outside the program's observed references still require an external scan (for example otool -tV, pairing adrp with add or ldr) before concluding there are none.";
 
-/** Attached to an empty outgoing-reference facet of an external function. */
 export const ghidraEmptyExternalOutgoingLimitation =
   "Ghidra's ReferenceManager returned no actionable outgoing references for this external function in this session. An external function's defining body is not part of this program database, so its outgoing list cannot describe what the function references: this program's call sites (its incoming references and callers) and the defining artifact are the checks before concluding anything about its behavior.";
 
-/** Attached to an empty outgoing-reference facet of a function result. */
 export const ghidraEmptyOutgoingReferencesLimitation =
   "Ghidra's ReferenceManager returned no actionable outgoing references for this function in this session. An empty outgoing list reflects what this analysis resolved, not proof that the function references nothing; synthetic entry-point references are omitted. The function's own disassembly is an independent check for direct outgoing references before concluding there are none.";
 
-/** Attached to an empty outgoing-reference list of one instruction result. */
 export const ghidraEmptyInstructionOutgoingLimitation =
   "Ghidra's ReferenceManager returned no actionable outgoing references from this instruction in this session. An empty list reflects what this analysis resolved, not proof that the instruction references nothing. The instruction's own disassembly is an independent check for direct outgoing references (a direct operand naming a target with no recorded reference contradicts the empty result) before concluding there are none.";
 
-/** Seeds apply before a fresh import's auto-analysis; other sources refuse them. */
 const seedSessionRestriction: Readonly<Record<GhidraSessionSource, string>> = {
   "fresh-import": "",
   "existing-project":
@@ -129,34 +105,21 @@ const seedSessionRestriction: Readonly<Record<GhidraSessionSource, string>> = {
     " without REA_GHIDRA_CHECKPOINT_DIR, because checkpoints do not admit seeds",
 };
 
-/**
- * Declared-entry recovery for code that Ghidra auto-analysis did not reach.
- * It names the seed mechanism without asserting that any address holds code.
- */
 export const ghidraFunctionSeedRecovery = (
   source: GhidraSessionSource,
 ): string =>
   `Code that auto-analysis did not reach, such as a handler entered only through a runtime-filled dispatch table, has no Ghidra function. To analyze it from a known entry address, declare that address as a \`function\` seed in REA_GHIDRA_SEED_FILE for a new REA process${seedSessionRestriction[source]}; that session's seed outcome limitation counts created and failed function seeds.`;
 
-/** Attached to a not_in_procedure result: absence from the function inventory is not proof of data. */
 export const ghidraNotInProcedureLimitation = (
   source: GhidraSessionSource,
 ): string =>
   `Ghidra has no function at or containing this address in this session. This reflects the current function inventory, not proof that the address holds no code. ${ghidraFunctionSeedRecovery(source)}`;
 
-/**
- * Attached to a not-in-listing instruction: Ghidra attempted no decode, so the
- * answer does not show the bytes are data. Names the `code` seed recovery.
- */
 export const ghidraNotInListingLimitation = (
   source: GhidraSessionSource,
 ): string =>
   `Ghidra's listing has no instruction or defined data at this address in this session, so no decode was attempted; this is not proof that the bytes are not code. If they are initialized code that auto-analysis did not reach, declare the address as a \`code\` seed, or a \`function\` seed for an entry point, in REA_GHIDRA_SEED_FILE for a new REA process${seedSessionRestriction[source]}; that session's seed outcome limitation counts decoded, failed and unmapped seeds.`;
 
-/**
- * Facts every operation in one Ghidra session shares. They describe the
- * session, not the call, so the session owner can state them once.
- */
 export const ghidraSessionCommonLimitations = (
   source: GhidraSessionSource = "fresh-import",
   cancelGrace?: GhidraCancelGrace,
@@ -165,7 +128,6 @@ export const ghidraSessionCommonLimitations = (
   "Default-space addresses use lowercase 0x-prefixed hexadecimal; other address spaces use <percent-encoded-space>:0x<hex>.",
 ];
 
-/** Limitation text for one admitted operation, including the common base. */
 export const limitationsFor = (
   operation: string,
   source: GhidraSessionSource = "fresh-import",
@@ -174,7 +136,6 @@ export const limitationsFor = (
   ...ghidraOperationLimitations(operation, source),
 ];
 
-/** Limitation text that belongs to one operation, without the session base. */
 export const ghidraOperationLimitations = (
   operation: string,
   source: GhidraSessionSource = "fresh-import",
@@ -307,7 +268,6 @@ export const ghidraOperationLimitations = (
   }
 };
 
-/** Provider-neutral capabilities advertised by every non-Windows Ghidra session. */
 export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
   providerOperations.map((operation) => {
     return Object.freeze({
@@ -346,14 +306,12 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
   }),
 );
 
-/** Preserve operation-specific caveats while describing the opted-in lifecycle. */
 export const checkpointCapabilities = (): readonly CapabilityDescriptor[] =>
   CAPABILITIES.map((capability) => ({
     ...capability,
     limitations: limitationsFor(capability.operation, "owned-checkpoint"),
   }));
 
-/** Read-only project mode retains precise unavailable mutation capabilities. */
 export const existingProjectCapabilities = (
   platform: NodeJS.Platform,
 ): readonly CapabilityDescriptor[] =>
@@ -387,7 +345,6 @@ export const existingProjectCapabilities = (
       };
     return { ...capability, limitations };
   });
-/** Capabilities advertised for the experimental Windows x64 P0 boundary. */
 export const windowsP0Capabilities = (
   readiness: WindowsNativeReadiness = inspectWindowsNativeReadiness("win32"),
 ): readonly CapabilityDescriptor[] => {

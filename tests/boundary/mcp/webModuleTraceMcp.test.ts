@@ -329,7 +329,6 @@ it.each([
   },
 );
 
-/** Session shutdown retains provider shutdown, which retains this workflow's failure. */
 const moduleTraceShutdownFailure = (shutdown: unknown): AnalysisError => {
   if (!(shutdown instanceof AggregateError))
     throw new Error("expected session shutdown failure");
@@ -346,7 +345,6 @@ const moduleTraceShutdownFailure = (shutdown: unknown): AnalysisError => {
   return failure;
 };
 
-/** Own the MCP session and each independently releasable finalization resource. */
 const createModuleFinalizationHarness = async (
   failingOwners: readonly ("artifacts" | "resolver")[],
 ) => {

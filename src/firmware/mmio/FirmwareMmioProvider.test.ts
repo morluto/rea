@@ -22,7 +22,6 @@ describe("FirmwareMmioProvider", () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-defaults-");
     const fwPath = join(dir, "app.bin");
     const image = Buffer.alloc(320 * 1024, 0);
-    // 600 LUI a5,0x40013 + LW a4,4(a5) pairs spread across the image.
     for (let i = 0; i < 600; i += 1) {
       const at = i * 544;
       image.writeUInt32LE(0x400137b7, at);
@@ -53,7 +52,6 @@ describe("FirmwareMmioProvider", () => {
     const fwPath = join(dir, "large.bin");
     const image = Buffer.alloc(128 * 1024, 0);
     const offset = 0x10040;
-    // RISC-V: LUI a5 (x15), 0x40013 (0x400137b7); LW a4 (x14), 4(a5) (0x0047a703)
     image.writeUInt32LE(0x400137b7, offset);
     image.writeUInt32LE(0x0047a703, offset + 4);
     await writeFile(fwPath, image);
@@ -217,7 +215,6 @@ describe("FirmwareMmioProvider", () => {
 
     const provider = new FirmwareMmioProvider();
 
-    // Misaligned 2-byte offset on 4-byte MIPS32
     const alignRes = await provider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
@@ -230,7 +227,6 @@ describe("FirmwareMmioProvider", () => {
       throw new Error("Expected scan_offset alignment error");
     expect(projectAnalysisError(alignRes.error).code).toBe("invalid_request");
 
-    // 64-bit base_address on 32-bit riscv32
     const overflowRes = await provider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
@@ -244,7 +240,6 @@ describe("FirmwareMmioProvider", () => {
       issues: [{ path: ["base_address"], reason: "out_of_range" }],
     });
 
-    // Too-short 1-byte file at offset 0
     const tinyRes = await provider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: tinyPath,

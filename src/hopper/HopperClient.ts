@@ -21,6 +21,7 @@ import { analysisClientFailureContext } from "../providers/AnalysisClientFailure
 import {
   AnalysisCapabilityUnavailableError,
   OwnerCancellation,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   hopperReplySchemas,
@@ -123,39 +124,29 @@ import {
 } from "./protocol.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Aggregate in-memory retention budget for this provider's launcher output. */
 const HOPPER_PROCESS_DIAGNOSTIC_BYTES = 8 * 1024 * 1024;
 
 const SESSION_ROOT = HOST_PLATFORM.platform === "darwin" ? "/tmp" : tmpdir();
 
-/** Dependencies, deadlines, and redacted diagnostics for one bridge client. */
 export interface HopperClientOptions<
   Contracts extends HopperReplyContracts = HopperBridgeReplyContracts,
 > {
   readonly launcher: BridgeLauncher;
-  /**
-   * Reply contract for each callable method. Production uses the bridge's
-   * `hopperReplySchemas`; transport tests supply their own methods.
-   */
   readonly replyContracts?: Contracts & ValueKeepingContracts<Contracts>;
   readonly runId?: string;
   readonly startupTimeoutMs?: number;
   readonly readStartupTimeoutMs?: () => number;
-  /** Selection owner for the startup deadline. Absent when the caller did not record it. */
   readonly readStartupTimeoutSource?: () =>
     | "default"
     | "setting"
     | "runtime"
     | undefined;
-  /** Effective request ceiling. Omitted uses the 16 MiB default. */
   readonly bridgeMaxRequestBytes?: BridgeMaxRequestBytes;
-  /** Effective reply line ceiling. Omitted uses the 256 MiB default. */
   readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
   readonly onDiagnostic?: (event: HopperDiagnostic) => void;
   readonly logger?: Logger;
 }
 
-/** Bridge ceilings admitted when a session started, kept for its cleanup. */
 interface HopperSessionLimits {
   readonly requestLimit: BridgeMaxRequestBytes;
   readonly replyLimit: BridgeMaxReplyBytes;
@@ -175,14 +166,6 @@ type HopperClientCloseOptions = {
   readonly retainDocument?: boolean;
 };
 
-/**
- * Owns one authenticated NDJSON-over-Unix-socket bridge session.
- *
- * Each instance creates a private directory and random bearer token, correlates
- * concurrent requests by numeric id, and removes its artifacts on close. It
- * only terminates launch processes explicitly marked as owned; the normal
- * Hopper launcher does not confer ownership of the GUI application.
- */
 export class HopperClient<
   Contracts extends HopperReplyContracts = HopperBridgeReplyContracts,
 > {
@@ -207,7 +190,6 @@ export class HopperClient<
     inspections: new ArtifactResourceScope(),
   };
   #token: string | undefined;
-  /** Reply ceiling admitted with the request on the wire; the default before any. */
   #replyLimit: BridgeMaxReplyBytes = DEFAULT_BRIDGE_MAX_REPLY;
   #sessionLimits: HopperSessionLimits | undefined;
   readonly #lineage = new ProviderRunLineage();
@@ -246,11 +228,6 @@ export class HopperClient<
       closed.ok ? { kind: "retry" } : { kind: "return", result: closed },
   });
   #closePromise: Promise<Result<null, AnalysisError>> | undefined;
-  /**
-   * Confirm the failures a close of this client reported, one release per
-   * part: the next close retries the same retained session and launcher, and
-   * each part's success releases only the failures that part reported.
-   */
   readonly #closeRetries: {
     session: AnalysisCleanupRelease | undefined;
     launcher: AnalysisCleanupRelease | undefined;
@@ -303,10 +280,6 @@ export class HopperClient<
 
   constructor(options: HopperClientOptions<Contracts>) {
     this.#logger = options.logger ?? silentLogger;
-    // The default type argument is the production table this default supplies.
-    // Without a table the type argument is its default, the production table.
-    // A caller that names another type argument but omits its table gets a
-    // typed refusal per method (see #typedReply), never a throw.
     this.#contracts =
       options.replyContracts ??
       (hopperReplySchemas as unknown as Contracts &
@@ -326,8 +299,6 @@ export class HopperClient<
           failed();
           return;
         }
-        // The FIFO keeps the caller's params. The encoded frame exists only
-        // for the request that has reached the wire.
         const payloadValue = { id, token, method, params };
         let payload: string;
         try {
@@ -357,8 +328,6 @@ export class HopperClient<
           );
           return;
         }
-        // This request now owns the wire, so its admitted ceiling bounds the
-        // next reply; a queued or refused request never changes it.
         this.#replyLimit = replyLimit ?? DEFAULT_BRIDGE_MAX_REPLY;
         socket.write(`${payload}\n`, (cause) => {
           if (cause !== undefined && cause !== null) failed();
@@ -375,20 +344,14 @@ export class HopperClient<
     });
   }
 
-  /** Latest token-verified launcher lineage for the active run. */
   runtimeLineage() {
     return this.#lineage.snapshot();
   }
 
-  /** Observe a request that still occupies Hopper after caller timeout/cancel. */
   requestActivity(): HopperRequestActivity | null {
     return this.#requests.activity();
   }
 
-  /**
-   * Latest operational health for this owned bridge.
-   * A recorded exit remains visible after request activity returns to idle.
-   */
   operationHealth(): ProviderOperationHealth {
     if (
       this.#closing ||
@@ -456,7 +419,6 @@ export class HopperClient<
     };
   }
 
-  /** True only after the authenticated health handshake has completed. */
   isReady(): boolean {
     return (
       this.#startup.startupSucceeded &&
@@ -467,7 +429,6 @@ export class HopperClient<
     );
   }
 
-  /** Launch the bridge once while each caller retains its own cancellation. */
   start(signal?: AbortSignal): Promise<HopperStartupResult> {
     return this.#startup.start(signal);
   }
@@ -523,10 +484,6 @@ export class HopperClient<
   async #startWithin(
     deadline: ProviderStartupDeadline,
   ): Promise<Result<HopperServerInfo, AnalysisError>> {
-    // Admit both bridge ceilings before acquiring anything: an invalid launch
-    // seed is a configuration refusal, not a failure after Hopper started.
-    // Cleanup requests reuse these, so a setting reset after startup cannot
-    // refuse the shutdown that releases Hopper's document and files.
     const requestLimit = admitBridgeRequestLimit(
       this.#options.bridgeMaxRequestBytes,
     );
@@ -547,7 +504,7 @@ export class HopperClient<
     } catch (cause: unknown) {
       return err(new HopperStartError({ cause }));
     }
-    if (deadline.signal.aborted) {
+    if (isAborted(deadline.signal)) {
       return this.#startupFailure(await this.#startupInterruption(deadline));
     }
     const socketPath = join(this.#resources.runtimeRoot.path, "bridge.sock");
@@ -573,7 +530,7 @@ export class HopperClient<
       .catch((cause: unknown) => err(new HopperStartError({ cause })));
     if (!launched.ok) {
       return this.#startupFailure(
-        deadline.signal.aborted
+        isAborted(deadline.signal)
           ? await this.#startupInterruption(deadline)
           : launched.error,
       );
@@ -617,7 +574,7 @@ export class HopperClient<
     );
     if (!health.ok) {
       return this.#startupFailure(
-        deadline.signal.aborted || health.error instanceof HopperTimeoutError
+        isAborted(deadline.signal) || health.error instanceof HopperTimeoutError
           ? await this.#interruptionFailure(deadline)
           : health.error,
       );
@@ -640,17 +597,16 @@ export class HopperClient<
       await this.#lineage.observe(this.#resources.launch);
     } catch (cause: unknown) {
       return this.#startupFailure(
-        deadline.signal.aborted
+        isAborted(deadline.signal)
           ? await this.#interruptionFailure(deadline)
           : new HopperStartError({ cause }),
       );
     }
-    if (deadline.signal.aborted)
+    if (isAborted(deadline.signal))
       return this.#startupFailure(await this.#interruptionFailure(deadline));
     return parsed;
   }
 
-  /** Bind process identity for both initial and late cleanup handshakes. */
   async #authenticateServerInfo(
     value: JsonValue,
     runId: string,
@@ -673,8 +629,6 @@ export class HopperClient<
       try {
         identity = await observeProcessStartIdentity(parsed.value.processId);
       } catch (cause: unknown) {
-        // The identity stays unavailable; descriptors the read left open stay
-        // owned until session cleanup releases them.
         retainArtifactCommandCleanup(
           cause,
           this.#resources.inspections,
@@ -703,7 +657,6 @@ export class HopperClient<
     primary: AnalysisError,
   ): Promise<Result<never, AnalysisError>> {
     this.#rememberStartupFailure(primary);
-    // Failed readiness never authorized this connection to mutate a document.
     this.#releaseTransport();
     const closed = await this.#cleanup();
     const failure = closed.ok
@@ -726,18 +679,11 @@ export class HopperClient<
       };
   }
 
-  /**
-   * Invoke one bridge method and validate its reply against that method's
-   * contract. Timeout, cancellation and a reply outside the contract
-   * (`HopperReplyContractError`, which keeps the raw reply) return as values.
-   * `operation` attributes a failure to the analyst operation the method serves.
-   */
   async callTool<M extends keyof Contracts & string>(
     method: M,
     arguments_: Readonly<Record<string, JsonValue>> = {},
     options: {
       readonly signal?: AbortSignal;
-      /** Deadline after startup, including waiting for Hopper's serial bridge. */
       readonly timeoutMs?: number;
       readonly progress?: ProgressReporter;
       readonly operation?: string;
@@ -752,7 +698,6 @@ export class HopperClient<
     );
   }
 
-  /** Dispatch against the connected bridge without invoking startup or retry. */
   callToolIfReady<M extends keyof Contracts & string>(
     method: M,
     arguments_: Readonly<Record<string, JsonValue>> = {},
@@ -809,7 +754,6 @@ export class HopperClient<
     return err(withInheritedCleanupOwnership(failure, source));
   }
 
-  /** Stop the bridge and report whether every owned resource was verified clean. */
   close(
     options: HopperClientCloseOptions = {},
   ): Promise<Result<null, AnalysisError>> {
@@ -852,7 +796,6 @@ export class HopperClient<
       : { limits: this.#sessionLimits };
   }
 
-  /** Reauthenticate this run after late readiness or a lost transport. */
   async #reconnectForCleanup(): Promise<void> {
     if (this.#socket?.destroyed === true) this.#releaseTransport();
     const root = this.#resources.runtimeRoot;
@@ -955,10 +898,6 @@ export class HopperClient<
             ),
           ),
         );
-      // Each part confirms its own earlier failures when it succeeds; an
-      // ownerless failed part binds to its part's retry before composing, so
-      // the composite reports only the parts still unreleased. A part that
-      // already follows its own owner keeps reading that owner.
       const retries = this.#closeRetries;
       if (closed.ok) {
         retries.session?.confirm();
@@ -986,7 +925,6 @@ export class HopperClient<
     } finally {
       if (this.#socket?.destroyed === true) this.#socket = undefined;
 
-      // Retained external launches may publish their authenticated socket later.
       if (this.#resources.runtimeRoot === undefined) {
         this.#token = undefined;
         this.#runId = undefined;
@@ -1013,7 +951,7 @@ export class HopperClient<
             : this.#observedLauncherExit();
       // A launcher exit the owned process already holds is a physical startup
       // failure; a cancellation that arrives afterwards must not replace it.
-      if (deadline.signal.aborted && observedExit === undefined)
+      if (isAborted(deadline.signal) && observedExit === undefined)
         return err(
           this.#startupOutcome?.kind === "interrupted"
             ? await this.#startupInterruption(deadline)
@@ -1031,7 +969,6 @@ export class HopperClient<
       try {
         await access(socketPath);
       } catch (cause: unknown) {
-        // best-effort cleanup: socket polling; absence means keep waiting.
         void cause;
         if ((await deadline.wait(50)) === "aborted")
           return err(await this.#interruptionFailure(deadline));
@@ -1052,7 +989,6 @@ export class HopperClient<
     return err(await this.#interruptionFailure(deadline));
   }
 
-  /** A launcher exit the owned process already holds, when it is a failure. */
   #observedLauncherExit():
     | {
         readonly exitCode: number | null;
@@ -1070,7 +1006,6 @@ export class HopperClient<
       : undefined;
   }
 
-  /** Project an interruption, keeping an exit the owner already observed. */
   async #interruptionFailure(
     deadline: ProviderStartupDeadline,
   ): Promise<HopperError> {
@@ -1152,8 +1087,6 @@ export class HopperClient<
     deadline: ProviderStartupDeadline,
   ): Promise<HopperError> {
     const process = this.#resources.processSupervisor;
-    // Descendants may inherit the helper's pipes. Bound drainage independently
-    // from readiness, and report whether producer output actually closed.
     const outputClosed =
       (await process?.waitForOutputClose(
         Math.min(1_000, deadline.remainingMs()),
@@ -1177,8 +1110,6 @@ export class HopperClient<
       });
     }
     if (hopperLauncherReportedApplicationNotFound(launcherFailure)) {
-      // Only the verified native helper's Spotlight exit precedes any target
-      // handoff. Wrappers can forward the same message after opening a document.
       if (this.#resources.launch?.nativeHelperVerified === true)
         this.#resources.shutdownConfirmed = true;
       return new HopperStartError({
@@ -1201,7 +1132,6 @@ export class HopperClient<
       readonly signal?: AbortSignal;
       readonly timeoutMs?: number;
       readonly progress?: ProgressReporter;
-      /** Ceilings already admitted, such as the session's for cleanup. */
       readonly limits?: HopperSessionLimits;
     },
   ): Promise<Result<JsonValue, AnalysisError>> {
@@ -1236,13 +1166,9 @@ export class HopperClient<
         }),
       );
     }
-    if (options.signal?.aborted === true)
+    if (isAborted(options.signal))
       return err(hopperCancelledBySignal(options.signal));
     const payloadValue = { id, token, method, params };
-    // Count escaped JSON before the request can wait in the FIFO. A rejected
-    // payload is not serialized, and an admitted one is serialized only when
-    // it reaches the wire. Both ceilings are admitted here, in the caller's
-    // context; a queued request is written later outside it.
     const requestLimit =
       options.limits === undefined
         ? admitBridgeRequestLimit(this.#options.bridgeMaxRequestBytes)
@@ -1554,5 +1480,3 @@ const mergeFailedRequests = (
     (left, right) => left.requestId - right.requestId,
   );
 };
-
-const isAborted = (signal?: AbortSignal): boolean => signal?.aborted === true;

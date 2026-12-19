@@ -86,6 +86,17 @@ decoded bytes.
   bundle. A v3 decoded length outside the exact integer range of `decoded_size`
   leaves that field null with a limitation.
 
+A recognized CUDA fatbin, Clang bundle or CCOB container whose header ends
+before its fixed fields is refused as a truncated target failure (`format`
+`cuda-fatbin` or `hip-bundle`, `offset` at the container start, `field: "header"`,
+and `available_bytes`/`required_bytes`). A selected file that ends inside one
+of those magics is refused the same way, with the minimum header size as
+`required_bytes`: 16 for CUDA fatbin, 32 for a Clang bundle and 20 for CCOB.
+A longer file that differs inside a magic stays `unsupported`. An
+unsupported CCOB version remains
+`unsupported`; a short Clang bundle directory after a complete header stays
+`malformed`.
+
 The declared decoded length bounds decompression. An understated length can
 stop decoding before the codec completes, leaving any subsequent recovery extent
 unknown; the decoder does not raise its allowance to prove the bad declaration.
@@ -233,9 +244,16 @@ complete a truncated embedded bundle header.
 
 ## CLI
 
-The CLI uses the same service and contracts. It defaults to
-`--detail complete`; `--view` requires `--detail summary` and
-`--evidence_output`:
+With `--detail` omitted, the CLI returns complete Evidence when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+For larger results, follow `delivery.next` to page the retained Evidence.
+The reply can omit the summary if it also exceeds the budget. With
+`--no-retain`, an oversized result can have `delivery.retained: "not-retained"`
+and no paging call. Pass `--detail complete` when a script needs the full
+kernel list inline.
+
+To select a page with `--view`, supply `--detail summary` and a new
+`--evidence_output` path:
 
 ```sh
 rea inspect-gpu-code-objects /artifacts/library.so --analysis kernels \

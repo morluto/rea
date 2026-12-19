@@ -37,7 +37,6 @@ afterEach(async () => {
 
 const INSTALL = "/opt/ghidra";
 
-/** An installation whose own Java probe found no runtime; Java 25+ is declared. */
 const failedJavaInstallation = async (
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
@@ -136,7 +135,6 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
           "x64-25.jdk",
           "nameless-25.jdk",
         ],
-        // Unrelated formulae ahead of the JDK must not hide it.
         "/opt/homebrew/opt": [
           ...Array.from(
             { length: 100 },
@@ -168,8 +166,6 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
       { home: keg, version: "26.0.1", major: 26 },
       { home: temurin, version: "25.0.1", major: 25 },
     ]);
-    // The installation already probed the configured launcher, and Java 21
-    // is outside the declared bounds, so neither is launched again.
     expect(probed).not.toContain(configured);
     expect(probed.some((command) => command.includes("openjdk@21"))).toBe(
       false,

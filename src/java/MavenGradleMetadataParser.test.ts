@@ -878,7 +878,6 @@ it("refuses unreadable Gradle version, available-at and artifact selector values
   expectFailure(selected("linux-x86_64"), "malformed");
   expectFailure(selected({ artifactSelector: [] }), "malformed");
   expectFailure(selected({ artifactSelector: "lib" }), "malformed");
-  // A classifier REA cannot read is not the absence of one.
   expectFailure(
     selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
     "malformed",
@@ -962,8 +961,6 @@ it("does not present a partial repeated-name count as the full required budget",
   }
 });
 
-// A 1,000-character variant name on 5,000 dependency rows repeats 5,000,000
-// characters, past the fixed allowance, from about 300 KB of input.
 const repeatedVariantModule = () =>
   JSON.stringify({
     formatVersion: "1.1",
@@ -1049,7 +1046,6 @@ it.each([
           action: expect.stringContaining(`report_limits.${boundary}`),
         },
       });
-      // The same document is reported once the caller raises the control.
       const raised = await provider.inspect({
         path,
         max_file_bytes: 1024 * 1024,

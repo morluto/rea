@@ -1,9 +1,5 @@
 import { z } from "zod";
 
-/**
- * Windows image-loader maximum for a PE executable. This is a format
- * constraint, not a REA resource budget, so it is not an environment setting.
- */
 export const WINDOWS_IMAGE_LOADER_SECTION_LIMIT = 96;
 
 const NATIVE_AOT_HYDRATION_DETAILS = [
@@ -26,7 +22,6 @@ const NATIVE_AOT_HYDRATION_DETAILS = [
   "working_memory_budget",
 ] as const;
 
-/** Stable hydration failure, independent of the sentence previously thrown. */
 export type NativeAotHydrationDetail =
   (typeof NATIVE_AOT_HYDRATION_DETAILS)[number];
 
@@ -68,14 +63,12 @@ const nativeAotHydrationFactsSchema = z.strictObject({
   runtime_override: z.literal(false).optional(),
 });
 
-/** Hydration facts that can ride along with a discovery reason. */
 export type NativeAotHydrationFacts = z.infer<
   typeof nativeAotHydrationFactsSchema
 >;
 
 const nonnegative = z.int().nonnegative();
 
-/** Public NativeAOT admission and recovery reason. Display text is not the code. */
 export const nativeAotReasonSchema = z.discriminatedUnion("code", [
   z.strictObject({ code: z.enum(NATIVE_AOT_SIMPLE_REASON_CODES) }),
   z.strictObject({
@@ -121,7 +114,6 @@ export const nativeAotReasonSchema = z.discriminatedUnion("code", [
 
 export type NativeAotReason = z.infer<typeof nativeAotReasonSchema>;
 
-/** Admission failure whose public identity is `reason.code`, not `message`. */
 export class NativeAotAdmissionError extends Error {
   readonly code: NativeAotReason["code"];
 
@@ -135,7 +127,6 @@ export class NativeAotAdmissionError extends Error {
 const isBudgetHydrationDetail = (detail: NativeAotHydrationDetail): boolean =>
   detail === "work_budget" || detail === "working_memory_budget";
 
-/** Hydration detail carried on a reason without copying an Error message. */
 export const nativeAotHydrationFacts = (
   detail: NativeAotHydrationDetail,
   command?: number,
@@ -148,7 +139,6 @@ export const nativeAotHydrationFacts = (
     : { detail, command, ...budget };
 };
 
-/** Reason for a hydration failure, including the no-override fact for parser budgets. */
 export const nativeAotHydrationReason = (
   facts: NativeAotHydrationFacts,
 ): NativeAotReason =>

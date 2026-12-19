@@ -55,7 +55,6 @@ type StringScanRead = {
   readonly kind: "header" | "target";
 };
 
-/** Read exactly the admitted header and candidate ranges from the file. */
 export const recoverGoStringLiteralsFromReader = async (
   source: ByteSource,
   container: BinaryContainer,
@@ -106,8 +105,6 @@ export const recoverGoStringLiteralsFromReader = async (
         pages.set(pageOffset, cached);
         return cached.subarray(relative, relative + length);
       }
-      // Admit extra I/O only after observing locality. The total extra bytes
-      // can never exceed the header bytes read, even if every page is evicted.
       const extra = pageLength - length;
       if (consecutiveTargets >= 3 && readAheadCredit >= extra) {
         readAheadCredit -= extra;
@@ -459,10 +456,6 @@ const createReadableLoadRegionIndex = (
   };
 };
 
-/**
- * Retain read-only non-executable mapped spans without merging distinct sections,
- * so `[ptr, ptr + len)` cannot cross section boundaries.
- */
 const selectTargetSpans = (
   fileSize: number,
   container: BinaryContainer,
@@ -536,7 +529,6 @@ const selectTargetSpans = (
   return nonContained;
 };
 
-/** Select non-executable initialized data spans that may store static `(ptr, len)` pairs. */
 const selectHeaderScanSpans = (
   fileSize: number,
   container: BinaryContainer,
@@ -619,11 +611,6 @@ const selectHeaderScanSpans = (
   );
 };
 
-/**
- * Align candidate header spans to pointer-word boundaries, merge overlapping
- * same-phase intervals so physical headers are never counted twice, and sort
- * in ascending file-offset order so `first_header_offset` is minimal.
- */
 const normalizeHeaderScanSpans = (
   spans: readonly FileMapping[],
   wordBytes: 4 | 8,
@@ -659,7 +646,6 @@ const normalizeHeaderScanSpans = (
       left.startOffset - right.startOffset ||
       right.endOffset - left.endOffset,
   );
-  // Compact the owned spans in place, writing only within the scanned prefix.
   let last = 0;
   for (let index = 1; index < aligned.length; index += 1) {
     if ((++steps & 0x3ff) === 0) checkActive?.();

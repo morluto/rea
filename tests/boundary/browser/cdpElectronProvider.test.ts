@@ -142,7 +142,6 @@ it.each(["late", "initial", "destroyed", "final-malformed", "out-of-scope"])(
       expect(inspected.value.scripts.items).toContainEqual(
         expect.objectContaining({
           file_path: join(root, "app.js"),
-          // Later context teardown does not erase the observed association.
           frame_id: "child",
           frame_scope: "authorized",
         }),
@@ -516,8 +515,6 @@ describe("CdpElectronProvider target access", () => {
     await expect.poll(() => browser.activeConnectionCount()).toBe(0);
   });
 
-  // Resource count has no ceiling; only an exhausted resource budget
-  // truncates the section.
   it("returns every in-scope resource of a large inventory without truncating the section", async () => {
     const root = await electronFixture();
     const index = join(root, "index.html");
@@ -585,8 +582,6 @@ describe("CdpElectronProvider transport lifecycle", () => {
     const inspecting = provider.inspectPage(inspectInput(browser.endpoint), {
       signal: controller.signal,
     });
-    // Release and join the held request and close the provider even when a
-    // barrier or assertion below fails.
     onTestFinished(async () => {
       handshake.release();
       await inspecting;
@@ -666,10 +661,8 @@ describe("CdpElectronProvider transport lifecycle", () => {
     const originalClose = CdpConnection.prototype.close;
     let denyClose = true;
     let closes = 0;
-    // The first close after denial ends is the retained transport's retry.
     const retriedClose = phaseGate<number>();
     let retryHeld = false;
-    // Each transport connect, observed when it is requested.
     const connectSpy = vi.spyOn(CdpConnection, "connect");
     let retrying: ReturnType<CdpElectronProvider["inspectPage"]> | undefined;
     const closeSpy = vi
@@ -699,7 +692,6 @@ describe("CdpElectronProvider transport lifecycle", () => {
 
       denyClose = false;
       retrying = provider.inspectPage(inspectInput(browser.endpoint));
-      // The retained close is still running: no replacement connect yet.
       expect(
         await retriedClose.reached(retrying, "retained transport close retry"),
       ).toBe(connectsBeforeRetry);
@@ -1118,7 +1110,6 @@ describe("CdpElectronProvider malformed inventory replies", () => {
             url: fileUrl,
             attached: false,
           },
-          // Non-worker rows do not need worker identity or relationship fields.
           { type: "page", targetId: 7, openerId: null },
         ],
       }),

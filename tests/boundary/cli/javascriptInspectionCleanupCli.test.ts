@@ -59,7 +59,6 @@ cliTest.skipIf(process.platform === "win32").for([
         },
       },
     );
-    // The outer retry can recover after the command reports incomplete cleanup.
     const cleanupReported = result.stderr.includes(
       "Failed to close CLI resources:",
     );

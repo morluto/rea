@@ -1,13 +1,3 @@
-/**
- * Output of the real YARA-X 1.25.0 `yr` (Homebrew `yara-x`, macOS arm64),
- * recorded with the argv REA passes:
- *
- *   yr scan --output-format=ndjson --print-strings=512 --print-meta
- *     --print-tags --disable-console-logs rea:<dir>/<case>.yar <target>
- *
- * Only the recording directory is replaced, by `/snapshot`; every other byte
- * of stdout and stderr is yr's own. `exitCode` is yr's exit status.
- */
 export interface YaraXRecording {
   readonly description: string;
   readonly target: string;
@@ -105,7 +95,6 @@ export const YARA_X_RECORDINGS = {
   },
 } as const satisfies Record<string, YaraXRecording>;
 
-/** The rule sources of the recordings, by case. */
 export const YARA_X_RECORDED_RULES = {
   matches:
     'rule Hello : tag1 tag2 {\n  meta:\n    author = "me \\"quoted\\" \\\\ back"\n    num = -42\n    big = 9007199254740993\n    flag = true\n    nflag = false\n    utf = "h\u00e9llo"\n    esc = "a\\tb\\nc\\x01\\xff"\n    f = 3.5\n  strings:\n    $a = "hello"\n    $h = { 00 01 FF }\n    $r = /wor.d/\n    $ = "anon"\n  condition:\n    any of them\n}\nrule NoMeta {\n  strings:\n    $x = "xyz"\n  condition:\n    $x\n}\nrule NoStrings { condition: filesize > 0 }\nrule Private_rule_unmatched { condition: false }\n',

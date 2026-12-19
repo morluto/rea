@@ -17,7 +17,6 @@ processTest(
       "../../../dist/ghidra/GhidraReleasePolicy.js",
       import.meta.url,
     ).href;
-    // Authored handshake facts exercise the verifier, not a running provider.
     const source = `
     import assert from "node:assert/strict";
     import { assertSession } from ${JSON.stringify(assertionsUrl)};

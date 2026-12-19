@@ -75,7 +75,6 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-// Detection reports clients in the client table's order.
 const DETECTED_CLIENT_ORDER = [
   "claude_code",
   "claude_desktop",
@@ -128,7 +127,6 @@ describe("client configuration filesystem lifecycle", () => {
     for (const client of supportedClients(home, HOST_PLATFORM.platform))
       if (client.markerPath !== undefined)
         await mkdir(client.markerPath, { recursive: true });
-    // Gemini CLI follows its own session state, not the shared .gemini root.
     await mkdir(join(home, ".gemini", "tmp"), { recursive: true });
     const detected = await detectClients(home);
     expect(detected.map(({ name }) => name)).toEqual(DETECTED_CLIENT_ORDER);
@@ -316,8 +314,6 @@ describe("Codex MCP tool deadlines", () => {
     expect(
       await configureClientConfiguration(codex, {}, ["rea", "mcp"]),
     ).toMatchObject({ status: "configured" });
-    // The 5-second startup deadline is raised to REA's 30 seconds; the
-    // caller's 4500-second tool deadline already covers 450 and is kept.
     expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
       mcp_servers: {
         rea: {
@@ -1769,7 +1765,6 @@ describe("uninstall configuration preflight", () => {
     expect(JSON.parse(await readFile(cursor, "utf8"))).toEqual({
       mcpServers: { other: { command: "echo", args: ["hello"] } },
     });
-    // Uninstall removes only the managed bundle, never arbitrary skill files.
     expect(await readFile(skillMarker, "utf8")).toBe("marker");
     await expect(readFile(manifest, "utf8")).rejects.toMatchObject({
       code: "ENOENT",
@@ -1842,7 +1837,6 @@ describe("client configuration changed during uninstall", () => {
     let codexReads = 0;
     const fileSystem: UninstallFileSystem = {
       ...testFileSystem,
-      // The preflight read succeeds; the removal reread finds a broken file.
       readText: (path) => {
         if (path !== codex) return readFile(path, "utf8");
         codexReads += 1;
@@ -1858,7 +1852,6 @@ describe("client configuration changed during uninstall", () => {
     );
 
     expect(result.status).toBe("failed");
-    // Clients ordered before Codex have no configuration in this home.
     expect(
       result.items
         .filter(({ status }) => status !== "skipped")

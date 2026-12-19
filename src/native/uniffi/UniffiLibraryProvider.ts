@@ -22,7 +22,6 @@ import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFa
 
 const OPERATION = "inspect_uniffi_library";
 
-/** The export reader's and decoder's limit names, by the budget that sets each. */
 const BUDGET_OF_LIMIT: Readonly<Record<string, UniffiLibraryBudget>> = {
   rows: "max_entries",
   retained_text: "max_text_bytes",
@@ -60,7 +59,6 @@ const failureFor = (
           input.path,
         );
         if (structure !== undefined) return structure;
-        // The export reader and the decoder both name limits this call sets.
         if (
           !(failure instanceof ParseFailureError) ||
           failure.failure.kind !== "limit"
@@ -86,7 +84,6 @@ const failureFor = (
   );
 };
 
-/** Portable UniFFI reader over one bounded, identity-checked regular file. */
 export class UniffiLibraryProvider implements UniffiLibraryPort {
   readonly identity = UNIFFI_LIBRARY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

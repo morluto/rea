@@ -328,13 +328,18 @@ const withBlanks = (
   unheld: ReadonlySet<string>,
 ): WriteCall => {
   const given = call.body ?? {};
-  const left = (body.blank ?? []).filter(
-    ({ member }, index, blank) =>
-      !Object.hasOwn(given, member) &&
-      !unheld.has(member) &&
-      !(body.defaults ?? []).some((entry) => entry.member === member) &&
-      blank.findIndex((entry) => entry.member === member) === index,
-  );
+  if (!body.blank?.length) return call;
+  const excluded = new Set(body.defaults?.map(({ member }) => member));
+  const left = body.blank.filter(({ member }) => {
+    if (
+      Object.hasOwn(given, member) ||
+      unheld.has(member) ||
+      excluded.has(member)
+    )
+      return false;
+    excluded.add(member);
+    return true;
+  });
   return left.length === 0
     ? call
     : {
@@ -556,12 +561,13 @@ export const optionalFields = (
   plan: Pick<StateWritePlan, "effect" | "rules" | "body">,
 ): string[] => {
   if (plan.effect !== "create" || plan.body === null) return [];
-  const { required, defaults = [] } = plan.body;
+  const required = new Set(plan.body.required);
+  const defaulted = new Set(plan.body.defaults?.map(({ member }) => member));
   return plan.rules.flatMap((rule) =>
-    (rule.rule === "reference" && !required.includes(rule.member)) ||
+    (rule.rule === "reference" && !required.has(rule.member)) ||
     (rule.rule === "echo" &&
-      !required.includes(rule.field) &&
-      !defaults.some(({ member }) => member === rule.field))
+      !required.has(rule.field) &&
+      !defaulted.has(rule.field))
       ? [rule.field]
       : [],
   );
@@ -624,8 +630,9 @@ export const writtenResponse = (
   if (!isObject(shown) || written.fields === undefined)
     return err("The recorded response does not carry the entity.");
   const held = (field: string) => Object.hasOwn(written.fields!, field);
+  const optionalNames = optional.length ? new Set(optional) : undefined;
   const missing = Object.keys(shown).filter(
-    (field) => !held(field) && !optional.includes(field) && !later.has(field),
+    (field) => !held(field) && !optionalNames?.has(field) && !later.has(field),
   );
   if (missing.length > 0)
     return err(
@@ -635,20 +642,19 @@ export const writtenResponse = (
     ...Object.keys(shown).filter(held),
     ...optional.filter((field) => !Object.hasOwn(shown, field) && held(field)),
   ];
+  const sent = written.sent?.length ? new Set(written.sent) : undefined;
+  const clocks = written.clocks?.length ? new Set(written.clocks) : undefined;
   const entity = Object.fromEntries(
     fields.map((field): [string, JsonValue] => {
       const value = ownMember(written.fields!, field)!;
       const answered = ownMember(shown, field);
       if (
         answered !== undefined &&
-        written.sent?.includes(field) !== true &&
+        !sent?.has(field) &&
         emptySpellings(answered, value)
       )
         return [field, answered];
-      const clock =
-        written.clocks?.includes(field) === true
-          ? readClock(answered)
-          : undefined;
+      const clock = clocks?.has(field) ? readClock(answered) : undefined;
       return [
         field,
         clock === undefined ? value : respellClock(value, clock.format),

@@ -5,11 +5,12 @@ import {
 } from "../../domain/elfStringTable.js";
 import { readElfSectionHeader } from "../../domain/elfSectionHeader.js";
 import { readElfProgramHeader } from "../../domain/elfProgramHeader.js";
-import { validateElfSectionTableFields } from "../../domain/elfDeclaredRanges.js";
-import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclarations.js";
+import {
+  elfHeaderTableBatches,
+  readElfTableDeclarations,
+} from "../../domain/elfDeclaredRanges.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
-  readElfFixedHeader,
   requireElfMagic,
   type ElfFixedHeader,
 } from "../../domain/elfFixedHeader.js";
@@ -61,14 +62,9 @@ const PT_NOTE = 4;
 const SHT_STRTAB = 3;
 const HEX_DESCRIPTOR_LIMIT = 64;
 
-/** The existing Linux note layouts do not establish another declared ABI. */
 const isLinuxCoreProfile = (header: ElfFixedHeader): boolean =>
   (header.osAbi === 0 || header.osAbi === 3) && header.abiVersion === 0;
 
-/**
- * The note text, hash, and scan ceiling. It equals the admitted image length
- * plus decoded section names, so host memory cannot raise it.
- */
 export const ELF_NOTE_TEXT_ALLOWANCE =
   "The ELF note text, hash, and scan allowance (derived from the image length and section names)";
 
@@ -88,7 +84,6 @@ interface TextBudget {
   readonly scans: Map<string, number>;
 }
 
-// The image's bytes, not the request, violate the format: a target refusal.
 const fail = (message: string): never => {
   throw malformedInput("elf", message);
 };
@@ -299,7 +294,6 @@ const decodeGnu = (
   };
 };
 
-// Linux v7.3 include/uapi/linux/auxvec.h, plus the arch-wide AT_SYSINFO_EHDR.
 const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   0: "AT_NULL",
   1: "AT_IGNORE",
@@ -332,8 +326,6 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   51: "AT_MINSIGSTKSZ",
 };
 
-// Linux ELF32 core-writer ABIs with established NT_PRPSINFO UID/GID widths.
-// The native and compatibility writers store sizeof(elf_prpsinfo).
 const LINUX_ELF32_PRPSINFO_ID_WIDTH: Readonly<Partial<Record<number, 2 | 4>>> =
   {
     2: 2, // EM_SPARC
@@ -484,7 +476,6 @@ const decodeCoreFile = (
   }
   text.scans.set(scanKey, count);
 
-  // Charge retained rows only after every pathname is framed.
   const rowBytes = count * (bits === 64 ? 54 : 30);
   chargeText(text, rowBytes + totalPathBytes * 3);
 
@@ -650,6 +641,7 @@ type ElfNoteScanInput = Pick<
   "max_entries" | "max_file_bytes"
 >;
 type ElfNoteStep =
+  | { readonly kind: "yield" }
   | {
       readonly kind: "read" | "note-table";
       readonly offset: number;
@@ -659,7 +651,7 @@ type ElfNoteStep =
       readonly kind: "decode-section-names";
       readonly request: ElfSectionNameDecodeRequest;
     };
-type ElfNoteStepResult = Buffer | ElfCompressedSectionResult;
+type ElfNoteStepResult = Buffer | ElfCompressedSectionResult | undefined;
 type ElfNoteSteps<T> = Generator<ElfNoteStep, T, ElfNoteStepResult>;
 
 const readElfStep = function* (
@@ -769,7 +761,6 @@ const decodeAndroid = (
   };
 };
 
-/** Frame every admitted declaration before projecting the notes a consumer needs. */
 const parseElfNoteSteps = function* (
   fileSize: number,
   input: ElfNoteScanInput,
@@ -778,21 +769,20 @@ const parseElfNoteSteps = function* (
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
   requireElfMagic(headerBytes, "elf");
-  const fixed = readElfFixedHeader(headerBytes, fileSize);
-  if (!fixed.ok) return fail(fixed.error);
-  const header = fixed.value;
+  const declarations = readElfTableDeclarations(headerBytes, fileSize);
+  let declaration = declarations.next();
+  while (!declaration.done) {
+    const { offset, size } = declaration.value;
+    declaration = declarations.next(yield* readElfStep(fileSize, offset, size));
+  }
+  if (!declaration.value.ok) return fail(declaration.value.error);
+  const { header, programs, sections } = declaration.value.value;
   const little = header.byteOrder === "little";
-  const wide = header.elfClass === 64;
-  const raw = readElfRawTableDeclarations(headerBytes, header);
-  if (!raw.ok) return fail(raw.error.message);
-  const { programs, sections } = raw.value;
   if (
     programs.offset > BigInt(Number.MAX_SAFE_INTEGER) ||
     sections.offset > BigInt(Number.MAX_SAFE_INTEGER)
   )
     return fail("ELF offset or size exceeds a safe integer.");
-  const sectionTable = validateElfSectionTableFields(raw.value);
-  if (!sectionTable.ok) return fail(sectionTable.error);
   const phoff = Number(programs.offset);
   const shoff = Number(sections.offset);
   const phentsize = programs.width;
@@ -800,21 +790,6 @@ const parseElfNoteSteps = function* (
   const shentsize = sections.width;
   const shnum = sections.count;
   const shstrndx = sections.namesIndex;
-  if (phnum === 0xffff || shstrndx === 0xffff || (shoff !== 0 && shnum === 0))
-    throw new BinaryFormatFailure(
-      "unsupported",
-      "ELF extended numbering is unsupported.",
-    );
-  if (phnum !== 0) {
-    if (phentsize < (wide ? 56 : 32))
-      return fail("ELF program header width is invalid.");
-    requireElfRange(fileSize, phoff, phnum * phentsize);
-  }
-  if (shnum !== 0) {
-    if (shentsize < (wide ? 64 : 40))
-      return fail("ELF section header width is invalid.");
-    requireElfRange(fileSize, shoff, shnum * shentsize);
-  }
   const text: TextBudget = {
     limit: Math.min(fileSize, input.max_file_bytes),
     used: 0,
@@ -823,23 +798,14 @@ const parseElfNoteSteps = function* (
     hashes: new Map(),
     scans: new Map(),
   };
-  const sectionTableOverlapsHeader = shnum !== 0 && shoff < header.headerSize;
-  const sectionHeadersBytes =
-    shnum !== 0 && !sectionTableOverlapsHeader
-      ? yield* readElfStep(fileSize, shoff, shnum * shentsize)
-      : null;
   let shstrtab: Buffer | null = null;
   const sectionNameLimitations = new Set<string>();
   if (shnum !== 0 && shstrndx !== 0) {
-    if (shstrndx >= shnum)
-      return fail("ELF section name index is out of range.");
-    const namesHeaderBytes =
-      sectionHeadersBytes !== null
-        ? sectionHeadersBytes.subarray(
-            shstrndx * shentsize,
-            (shstrndx + 1) * shentsize,
-          )
-        : yield* readElfStep(fileSize, shoff + shstrndx * shentsize, shentsize);
+    const namesHeaderBytes = yield* readElfStep(
+      fileSize,
+      shoff + shstrndx * shentsize,
+      shentsize,
+    );
     const parsedNames = readElfSectionHeader(
       namesHeaderBytes,
       header.elfClass,
@@ -897,12 +863,18 @@ const parseElfNoteSteps = function* (
   const tables: ElfNotes["tables"] = [];
   let unreadCompressedNotes = false;
   const examined = { count: 0 };
-  const noteSections = [];
+  let hasNoteSections = false;
   const compressedNoteSpans: ElfNoteSpan[] = [];
   const fileEnd = BigInt(fileSize);
-  if (sectionHeadersBytes !== null) {
-    for (let index = 0; index < shnum; index += 1) {
-      const at = index * shentsize;
+  for (const batch of elfHeaderTableBatches(sections)) {
+    if (batch.index !== 0) yield { kind: "yield" };
+    const sectionHeadersBytes = yield* readElfStep(
+      fileSize,
+      batch.offset,
+      batch.size,
+    );
+    for (let item = 0; item < batch.count; item += 1) {
+      const at = item * shentsize;
       const declaration = readElfSectionHeader(
         sectionHeadersBytes.subarray(at, at + shentsize),
         header.elfClass,
@@ -912,15 +884,8 @@ const parseElfNoteSteps = function* (
       const section = declaration.value;
       const storage = elfNoteSectionStorage(section);
       if (storage === "not-note") continue;
-      const { nameOffset, offset, size, alignment } = section;
-      noteSections.push({
-        index,
-        nameOffset,
-        offset,
-        size,
-        alignment,
-        storage,
-      });
+      hasNoteSections = true;
+      const { offset, size } = section;
       if (
         storage === "compressed" &&
         offset <= fileEnd &&
@@ -959,93 +924,119 @@ const parseElfNoteSteps = function* (
   if (phnum !== 0) {
     if (phoff < header.headerSize)
       return fail("ELF program header table overlaps the native header.");
-    const programHeadersBytes = yield* readElfStep(
-      fileSize,
-      phoff,
-      phnum * phentsize,
-    );
-    for (let index = 0; index < phnum; index += 1) {
-      const at = index * phentsize;
-      const parsedProgram = readElfProgramHeader(
-        programHeadersBytes.subarray(at, at + phentsize),
-        header.elfClass,
-        little,
+    for (const batch of elfHeaderTableBatches(programs)) {
+      if (batch.index !== 0) yield { kind: "yield" };
+      const programHeadersBytes = yield* readElfStep(
+        fileSize,
+        batch.offset,
+        batch.size,
       );
-      if (!parsedProgram.ok) return fail(parsedProgram.error.message);
-      const program = parsedProgram.value;
-      if (program.type !== PT_NOTE) continue;
-      if (
-        program.offset > BigInt(Number.MAX_SAFE_INTEGER) ||
-        program.fileSize > BigInt(Number.MAX_SAFE_INTEGER) ||
-        program.alignment > BigInt(Number.MAX_SAFE_INTEGER)
-      )
-        return fail("ELF offset or size exceeds a safe integer.");
-      const fileOffset = Number(program.offset);
-      const tableSize = Number(program.fileSize);
-      // A program header cannot make compressed bytes a raw note stream.
-      // Validate its full extent and let the section own the unsupported outcome.
-      if (
-        compressedOverlap !== undefined &&
-        compressedOverlap({ offset: fileOffset, size: tableSize }) !== "none"
-      ) {
-        requireElfRange(fileSize, fileOffset, tableSize);
-        continue;
+      for (let item = 0; item < batch.count; item += 1) {
+        const index = batch.index + item;
+        const at = item * phentsize;
+        const parsedProgram = readElfProgramHeader(
+          programHeadersBytes.subarray(at, at + phentsize),
+          header.elfClass,
+          little,
+        );
+        if (!parsedProgram.ok) return fail(parsedProgram.error.message);
+        const program = parsedProgram.value;
+        if (program.type !== PT_NOTE) continue;
+        if (
+          program.offset > BigInt(Number.MAX_SAFE_INTEGER) ||
+          program.fileSize > BigInt(Number.MAX_SAFE_INTEGER) ||
+          program.alignment > BigInt(Number.MAX_SAFE_INTEGER)
+        )
+          return fail("ELF offset or size exceeds a safe integer.");
+        const fileOffset = Number(program.offset);
+        const tableSize = Number(program.fileSize);
+        if (
+          compressedOverlap !== undefined &&
+          compressedOverlap({ offset: fileOffset, size: tableSize }) !== "none"
+        ) {
+          requireElfRange(fileSize, fileOffset, tableSize);
+          continue;
+        }
+        const alignment = noteAlignment(Number(program.alignment));
+        yield* visitTable({
+          kind: "program",
+          index,
+          name: null,
+          location: { offset: fileOffset, bytes: tableSize },
+          alignment,
+        });
       }
-      const alignment = noteAlignment(Number(program.alignment));
-      yield* visitTable({
-        kind: "program",
-        index,
-        name: null,
-        location: { offset: fileOffset, bytes: tableSize },
-        alignment,
-      });
     }
   }
-  if (sectionTableOverlapsHeader)
-    return fail("ELF section header table overlaps the native header.");
-  for (const {
-    index,
-    nameOffset,
-    offset,
-    size,
-    alignment: declaredAlignment,
-    storage,
-  } of noteSections) {
-    if (
-      offset > BigInt(Number.MAX_SAFE_INTEGER) ||
-      size > BigInt(Number.MAX_SAFE_INTEGER)
-    )
-      return fail("ELF offset or size exceeds a safe integer.");
-    const fileOffset = Number(offset);
-    const tableSize = Number(size);
-    requireElfRange(fileSize, fileOffset, tableSize);
-    if (storage === "compressed") {
-      if (options.retainReadableNotes !== true)
-        throw new BinaryFormatFailure("unsupported", COMPRESSED_NOTE_MESSAGE);
-      unreadCompressedNotes = true;
-      continue;
+  // Compressed spans must be known before reading program notes. Revisit
+  // section headers in bounded batches instead of retaining a second set of
+  // facts for every note section until the program pass has finished.
+  if (hasNoteSections) {
+    for (const batch of elfHeaderTableBatches(sections)) {
+      yield { kind: "yield" };
+      const sectionHeadersBytes = yield* readElfStep(
+        fileSize,
+        batch.offset,
+        batch.size,
+      );
+      for (let item = 0; item < batch.count; item += 1) {
+        const index = batch.index + item;
+        const at = item * shentsize;
+        const declaration = readElfSectionHeader(
+          sectionHeadersBytes.subarray(at, at + shentsize),
+          header.elfClass,
+          little,
+        );
+        if (!declaration.ok) return fail(declaration.error.message);
+        const section = declaration.value;
+        const storage = elfNoteSectionStorage(section);
+        if (storage === "not-note") continue;
+        const {
+          nameOffset,
+          offset,
+          size,
+          alignment: declaredAlignment,
+        } = section;
+        if (
+          offset > BigInt(Number.MAX_SAFE_INTEGER) ||
+          size > BigInt(Number.MAX_SAFE_INTEGER)
+        )
+          return fail("ELF offset or size exceeds a safe integer.");
+        const fileOffset = Number(offset);
+        const tableSize = Number(size);
+        requireElfRange(fileSize, fileOffset, tableSize);
+        if (storage === "compressed") {
+          if (options.retainReadableNotes !== true)
+            throw new BinaryFormatFailure(
+              "unsupported",
+              COMPRESSED_NOTE_MESSAGE,
+            );
+          unreadCompressedNotes = true;
+          continue;
+        }
+        if (
+          compressedOverlap !== undefined &&
+          compressedOverlap({ offset: fileOffset, size: tableSize }) !== "none"
+        )
+          continue;
+        if (declaredAlignment > BigInt(Number.MAX_SAFE_INTEGER))
+          return fail("ELF offset or size exceeds a safe integer.");
+        const alignment = noteAlignment(Number(declaredAlignment));
+        const sectionName =
+          shstrtab === null
+            ? { name: null, limitation: null }
+            : readElfSectionName(shstrtab, nameOffset, text);
+        if (sectionName.limitation !== null)
+          sectionNameLimitations.add(sectionName.limitation);
+        yield* visitTable({
+          kind: "section",
+          index,
+          name: sectionName.name,
+          location: { offset: fileOffset, bytes: tableSize },
+          alignment,
+        });
+      }
     }
-    if (
-      compressedOverlap !== undefined &&
-      compressedOverlap({ offset: fileOffset, size: tableSize }) !== "none"
-    )
-      continue;
-    if (declaredAlignment > BigInt(Number.MAX_SAFE_INTEGER))
-      return fail("ELF offset or size exceeds a safe integer.");
-    const alignment = noteAlignment(Number(declaredAlignment));
-    const sectionName =
-      shstrtab === null
-        ? { name: null, limitation: null }
-        : readElfSectionName(shstrtab, nameOffset, text);
-    if (sectionName.limitation !== null)
-      sectionNameLimitations.add(sectionName.limitation);
-    yield* visitTable({
-      kind: "section",
-      index,
-      name: sectionName.name,
-      location: { offset: fileOffset, bytes: tableSize },
-      alignment,
-    });
   }
   return {
     header,
@@ -1118,6 +1109,10 @@ const decodeElfNoteSteps = <T>(bytes: Buffer, steps: ElfNoteSteps<T>): T => {
   let next = steps.next();
   while (!next.done) {
     const step = next.value;
+    if (step.kind === "yield") {
+      next = steps.next(undefined);
+      continue;
+    }
     next = steps.next(
       step.kind !== "decode-section-names"
         ? bytes.subarray(step.offset, step.offset + step.length)
@@ -1131,16 +1126,19 @@ const decodeElfNoteStepsFromSource = async <T>(
   source: PrefixedByteSource,
   steps: ElfNoteSteps<T>,
   decode: CooperativeElfSectionNameDecoder,
+  pause: ZstandardFramePause,
 ): Promise<T> => {
-  // Adjacent note declarations commonly alias one table, including a
-  // PT_NOTE followed by its SHT_NOTE. Retain at most one table and project
-  // each declaration independently.
   let recentTable:
     | { readonly offset: number; readonly bytes: Buffer }
     | undefined;
   let next = steps.next();
   while (!next.done) {
     const step = next.value;
+    if (step.kind === "yield") {
+      await pause();
+      next = steps.next(undefined);
+      continue;
+    }
     if (step.kind === "decode-section-names") {
       next = steps.next(await decode(step.request));
       continue;
@@ -1171,7 +1169,6 @@ const decodeElfNoteStepsFromSource = async <T>(
   return next.value;
 };
 
-/** Decode PT_NOTE and SHT_NOTE tables positionally over a bounded file handle. */
 export const parseElfNotesFromHandle = (
   source: PrefixedByteSource,
   artifact: ElfNotes["artifact"],
@@ -1182,6 +1179,7 @@ export const parseElfNotesFromHandle = (
     source,
     projectElfNoteSteps(source.size, artifact, input),
     (request) => decodeElfSectionNameRequestCooperative(request, pause),
+    pause,
   );
 
 interface ElfGnuBuildIdNotes {
@@ -1230,7 +1228,6 @@ const readElfBuildIdSteps = function* (
   };
 };
 
-/** Read GNU build IDs with the same framing and entry allowance as full note inspection. */
 export const readElfBuildIds = (
   bytes: Buffer,
   input: ElfNoteScanInput,
@@ -1241,17 +1238,18 @@ export const readElfBuildIds = (
     readElfBuildIdSteps(bytes.length, input, maximumBuildIdBytes),
   );
 
-/** Read GNU build IDs positionally over a bounded file handle. */
 export const readElfBuildIdsFromHandle = (
   source: PrefixedByteSource,
   input: ElfNoteScanInput,
   maximumBuildIdBytes: number,
   decode: CooperativeElfSectionNameDecoder,
+  pause: ZstandardFramePause,
 ): Promise<ElfGnuBuildIdNotes> =>
   decodeElfNoteStepsFromSource(
     source,
     readElfBuildIdSteps(source.size, input, maximumBuildIdBytes),
     decode,
+    pause,
   );
 
 const toEntry = (
@@ -1323,7 +1321,6 @@ const NT_GNU_PROPERTY_TYPE_0 = 5;
 const GNU_PROPERTY_AARCH64_FEATURE_1_AND = 0xc0000000;
 const GNU_PROPERTY_X86_FEATURE_1_AND = 0xc0000002;
 
-/** One note table. `alignment` is the declared `sh_addralign` or `p_align`. */
 export interface ElfNoteTableWalk {
   readonly offset: number;
   readonly size: number;
@@ -1352,7 +1349,6 @@ const readNoteWindow = function* (
   return bytes;
 };
 
-/** Frame all admitted notes, then decode GNU properties without retaining payloads. */
 export function* readGnuPropertyWordsSteps(
   fileSize: number,
   little: boolean,

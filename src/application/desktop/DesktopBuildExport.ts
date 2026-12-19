@@ -132,8 +132,9 @@ const secretsRefusal = (
   secrets: readonly KnownSecret[],
   directory: string,
 ) => {
-  const handles = [...new Set(holding.flatMap(({ handles: found }) => found))];
-  const found = secrets.filter(({ handle }) => handles.includes(handle));
+  const held = new Set(holding.flatMap(({ handles: found }) => found));
+  const handles = [...held];
+  const found = secrets.filter(({ handle }) => held.has(handle));
   return refused(
     EXPORT,
     `The bundle holds the secret ${handles.join(", ")} in ${counted(holding.map(({ path }) => redactSecrets(path, found)))}, so REA wrote none of it to ${directory}: no bundle may hold a secret.`,

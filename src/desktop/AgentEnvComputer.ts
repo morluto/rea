@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import {
   AnalysisResourceConstraintError,
+  isAborted,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import { Deadline } from "../domain/deadline.js";
@@ -38,43 +39,28 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 const READY_TIMEOUT_MS = 180_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 
-/** How long a computer's first screenshot waits for the desktop to draw, and how often its start and the tool calls waiting on it report progress. */
 export interface ComputerStartTiming {
   readonly drawnWaitMs: number;
   readonly progressMs: number;
 }
 
-/** The shipped start timing; only tests shorten it. */
 export const COMPUTER_START_TIMING: ComputerStartTiming = {
   drawnWaitMs: DRAWN_WAIT_MS,
   progressMs: 5_000,
 };
 
 const RECORDINGS = ".agentenv-recordings";
-/** A control route's answer: readiness, or a recording's manifest, near 1.5 MB for a day of 15 s segments. */
 const CONTROL_RESPONSE_BYTES = 4 * 1024 * 1024;
-/** What a data/get answer holds around one file's base64 bytes. */
 const ENVELOPE_BYTES = 64 * 1024;
-/** An exec answer: two streams of at most 1 MiB each, which JSON escaping can grow sixfold. */
 const EXEC_RESPONSE_BYTES = 16 * 1024 * 1024;
-/** The base64 answer for `bytes` of files, with each file's envelope. */
 export const guestFileAnswerBytes = (bytes: number, files: number): number =>
   Math.ceil(bytes / 3) * 4 + ENVELOPE_BYTES * Math.max(files, 1);
-/** The most REA reads into memory for one answer of unknown size: a quarter of the V8 heap, as for recordings. */
 const heapQuarter = () => Math.floor(getHeapStatistics().heap_size_limit / 4);
-/** Where the data/get answer ceiling comes from. The guest's reported size does not change it. */
 const GUEST_FILE_ANSWER_SOURCE = "v8.heap_size_limit/4";
-/**
- * Copies of one answer held together while it is parsed: the raw chunks, the
- * concatenated buffer, and the text. The decoded files replace the text
- * afterward and are smaller than the base64 body.
- */
 const GUEST_FILE_ANSWER_COPIES = 3;
 
-/** The host ceiling for one data/get answer, including base64 expansion and each file's envelope. */
 export const guestFileAnswerCeiling = (): number => heapQuarter();
 
-/** Wire bytes that fit in the ceiling once the parse's copies are counted. */
 export const guestFileAnswerWorkingBytes = (answerCeiling: number): number =>
   Math.floor(answerCeiling / GUEST_FILE_ANSWER_COPIES);
 
@@ -102,11 +88,6 @@ const guestFileAnswerError = (
     recovery,
   );
 
-/**
- * Refuse a data/get whose base64 answer, counted once for each copy the parse
- * holds, would exceed the host ceiling. A larger report is refused before the
- * answer is read. The reported size does not raise the ceiling.
- */
 export const guestFileAnswerRefusal = (
   fileBytes: number,
   files: number,
@@ -138,7 +119,6 @@ export const guestFileAnswerRefusal = (
   );
 };
 
-/** One decoded part of a data/get answer. */
 export interface GuestFilePart {
   readonly path: string | undefined;
   readonly bytes: Buffer;
@@ -206,13 +186,11 @@ const recordingManifestSchema = z.looseObject({
     }),
   ),
 });
-/** An ended recording's manifest, as `computer-recording/v1` returns it. */
 export type RecordingManifest = z.infer<typeof recordingManifestSchema>;
 const rpcSchema = z.union([
   z.object({ result: z.looseObject({}) }),
   z.object({ error: z.looseObject({ message: z.string() }) }),
 ]);
-/** `computer-exec/v1`'s answer: a command's outcome, its output without the control token. */
 const execSchema: z.ZodType<ComputerCommandResult> = z.object({
   exit_code: z.int().nullable(),
   stdout: z.string(),
@@ -226,21 +204,17 @@ const cardSchema = z.looseObject({
     .optional(),
 });
 
-/** How long a route may take and how much of its answer REA reads. */
 interface RequestBounds {
   readonly limit?: { readonly bytes: number; readonly what: string };
-  /** The deadline of a route that answers only once its work ends, which REA waits out past fetch's 300 s for headers. */
   readonly timeoutMs?: number;
 }
 
-/** A driver tool's answer as REA forwards it: its content blocks unchanged and its structured result. */
 export interface DriverResult {
   readonly isError: boolean;
   readonly content: readonly Readonly<Record<string, JsonValue>>[];
   readonly structured: Readonly<Record<string, JsonValue>> | null;
 }
 
-/** Decode the driver's first screenshot only when its encoded bytes are intact. */
 export const readComputerScreenshotBytes = (
   reply: DriverResult,
 ): Buffer | undefined => {
@@ -251,7 +225,6 @@ export const readComputerScreenshotBytes = (
   return Buffer.from(data, "base64");
 };
 
-/** A response body read only while it stays within `maxBytes`. */
 const readBounded = async (
   response: HttpReply,
   maxBytes: number,
@@ -269,10 +242,8 @@ const readBounded = async (
   return Buffer.concat(chunks, bytes).toString("utf8");
 };
 
-/** Why a computer did not come up. Readiness is a fact, not a phrase in the message. */
 export type ComputerStartReason = "handshake" | "not_ready" | "unusable";
 
-/** Why a computer did not come up, with what the caller can do about it. */
 export class ComputerStartFailure extends Error {
   readonly reason: ComputerStartReason;
 
@@ -287,20 +258,14 @@ export class ComputerStartFailure extends Error {
   }
 }
 
-/**
- * Whether `cause` is a start that failed because the computer never became
- * ready. The helper's own sentence is classified once, where it is read.
- */
 export const computerFailedOnReadiness = (
   cause: unknown,
 ): cause is ComputerStartFailure =>
   cause instanceof ComputerStartFailure && cause.reason === "not_ready";
 
-/** agentenv's probe says the computer never became ready. That sentence is outside REA. */
 const helperWasNotReady = (error: string | undefined) =>
   error !== undefined && /\bnot ready\b|wasn't ready|didn't boot/u.test(error);
 
-/** Every few seconds while a computer comes up, report the phase and agentenv's latest line. */
 const progressHeartbeat = (
   helper: ComputerHelper,
   phase: { readonly name: string },
@@ -349,15 +314,6 @@ const connectDriver = async (
   return client;
 };
 
-/**
- * One agentenv computer kept up for REA: the helper that holds it, one MCP
- * session to its driver, and its control token, which never leaves this
- * object.
- */
-/**
- * The app refused a data method. The refusal is the app's own error, not a
- * lost reply. Callers must use this tag rather than the message text.
- */
 export class AppDataRefusal extends Error {
   readonly _tag = "AppDataRefusal" as const;
 
@@ -391,13 +347,6 @@ export class AgentEnvComputer implements ControlledComputer {
     this.#client = parts.client;
   }
 
-  /**
-   * Connect to the computer a helper keeps up: wait for its handshake and
-   * readiness, open an MCP session to its driver and take its first frame
-   * once the desktop has drawn, reporting progress throughout. A failure
-   * throws a `ComputerStartFailure`, or the signal's reason when cancelled;
-   * the helper's owner releases it either way.
-   */
   static async connect(
     helper: ComputerHelper,
     signal: AbortSignal,
@@ -467,7 +416,7 @@ export class AgentEnvComputer implements ControlledComputer {
       return { computer, frame };
     } catch (cause: unknown) {
       await client?.close().catch(() => undefined);
-      if (signal.aborted) throw signal.reason;
+      if (isAborted(signal)) throw signal.reason;
       if (cause instanceof ComputerStartFailure) throw cause;
       throw new ComputerStartFailure(
         `The computer came up but REA could not use it: ${errorMessage(cause)}`,
@@ -477,7 +426,6 @@ export class AgentEnvComputer implements ControlledComputer {
     }
   }
 
-  /** Call one of the driver's `computer_*` tools on REA's MCP session. */
   async callTool(
     name: string,
     args: Readonly<Record<string, JsonValue>>,
@@ -499,7 +447,6 @@ export class AgentEnvComputer implements ControlledComputer {
     };
   }
 
-  /** Start a recording under the caller's request id; repeating the id answers the same recording. */
   async startRecording(requestId: string, signal?: AbortSignal) {
     return recordingStartSchema.parse(
       await this.#request(
@@ -510,7 +457,6 @@ export class AgentEnvComputer implements ControlledComputer {
     );
   }
 
-  /** End a recording; its manifest lists the segments the computer keeps until teardown. */
   async endRecording(
     id: string,
     signal?: AbortSignal,
@@ -524,12 +470,6 @@ export class AgentEnvComputer implements ControlledComputer {
     );
   }
 
-  /**
-   * Fetch an ended recording's segments through the driver's data plane,
-   * one request per segment, each read within its manifest size and checked
-   * against it. A recording larger than `maxBytes`, by default a quarter of
-   * the V8 heap as for retained Evidence, is refused before any read.
-   */
   async recordingSegments(
     manifest: RecordingManifest,
     signal?: AbortSignal,
@@ -569,7 +509,6 @@ export class AgentEnvComputer implements ControlledComputer {
         signal,
         {
           limit: {
-            // Base64 plus the JSON-RPC envelope and the part's metadata.
             bytes: Math.ceil(segment.bytes / 3) * 4 + ENVELOPE_BYTES,
             what: `The computer's answer for recording segment ${segment.path}`,
           },
@@ -592,7 +531,6 @@ export class AgentEnvComputer implements ControlledComputer {
     return bytes;
   }
 
-  /** Write files under the computer user's home, by home path, through the driver's `data/add`. */
   async addHomeFiles(
     files: ReadonlyMap<string, Buffer>,
     signal?: AbortSignal,
@@ -604,10 +542,6 @@ export class AgentEnvComputer implements ControlledComputer {
     );
   }
 
-  /**
-   * The files under paths of the computer user's home, by home path, through
-   * the driver's `data/get`; its answer is read within `bytes` of files.
-   */
   async homeFiles(
     paths: readonly string[],
     bytes: number,
@@ -637,7 +571,6 @@ export class AgentEnvComputer implements ControlledComputer {
     return retained.files;
   }
 
-  /** Run a command in the computer's desktop session as its user; output is cut at the computer's cap. */
   async exec(
     argv: readonly string[],
     timeoutS: number,
@@ -665,11 +598,6 @@ export class AgentEnvComputer implements ControlledComputer {
     };
   }
 
-  /**
-   * The parts the computer's one app answers a data method with: `data/get`,
-   * read within a quarter of the V8 heap since it carries the app's files, or
-   * `data/reset`.
-   */
   async appData(
     method: "data/get" | "data/reset",
     signal?: AbortSignal,
@@ -704,12 +632,10 @@ export class AgentEnvComputer implements ControlledComputer {
       : [];
   }
 
-  /** Wait until the computer's readiness checks pass, as after a reset relaunches its app. */
   async waitUntilReady(signal: AbortSignal): Promise<void> {
     await this.#waitReady(signal);
   }
 
-  /** End REA's MCP session and bring the computer down; a failed release can be retried. */
   async close(): Promise<ComputerRelease> {
     await this.#client.close().catch(() => undefined);
     return this.#helper.release();
@@ -742,7 +668,6 @@ export class AgentEnvComputer implements ControlledComputer {
     }
   }
 
-  /** `text` with the control token replaced, as every answer REA reads from the computer's routes and commands. */
   redacted(text: string): string {
     return this.#token === null
       ? text
@@ -751,7 +676,6 @@ export class AgentEnvComputer implements ControlledComputer {
         });
   }
 
-  /** A framework-only route of the computer, with its control token; its answer is read within `bounds.limit`. */
   async #request(
     path: string,
     body: unknown,
@@ -788,7 +712,6 @@ export class AgentEnvComputer implements ControlledComputer {
     try {
       return JSON.parse(text) as unknown;
     } catch {
-      // Parser diagnostics can quote a token fragment that exact redaction cannot match.
       throw new Error(
         `The computer answered ${path} with invalid JSON: ${this.redacted(text).slice(0, 512)}`,
       );

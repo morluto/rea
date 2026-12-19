@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityCheck } from "../../domain/artifactOperationError.js";
 import { MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES } from "../../domain/releaseExposure.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -112,7 +112,7 @@ export const readStreamBounded = async (
   let failure: unknown;
   try {
     for await (const chunk of stream) {
-      if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+      if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
       const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       chunks.push(piece);
       total += piece.length;
@@ -190,7 +190,7 @@ export const readSpan = async (
           (bytesRead) => {
             tracker.memberBytesRead += bytesRead - charged;
             charged = bytesRead;
-            if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+            if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
           },
         );
         const after = await handle.stat();

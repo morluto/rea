@@ -18,7 +18,6 @@ export const toolCallMessage = (id, name, args) => ({
   ],
 });
 
-/** A loopback model fixture exercises real clients without claiming live-provider compatibility. */
 export const createOpenAiModelFixture = async ({
   directory,
   prefix,
@@ -56,8 +55,6 @@ export const createOpenAiModelFixture = async ({
           JSON.stringify({ method: request.method, path: request.url, body }),
         );
         if (path !== "/v1/chat/completions") {
-          // Hermes probes custom endpoints for Ollama/llama.cpp metadata.
-          // Unsupported HTTP endpoints return 404, as on an OpenAI-only server.
           probes.push({
             method: request.method,
             path: request.url,

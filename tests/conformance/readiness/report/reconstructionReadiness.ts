@@ -20,7 +20,6 @@ const requiredStageStatusPriority = [
   "skipped",
 ] as const;
 
-/** Evaluate synthetic conformance observations into a deterministic fail-closed report. */
 export const createReconstructionReadinessReport = (
   inputValue: unknown,
 ): ReconstructionReadinessReport => {

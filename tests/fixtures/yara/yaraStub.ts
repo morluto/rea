@@ -9,13 +9,6 @@ import {
   type YaraLauncher,
 } from "../../../src/yara/YaraMatchesProvider.js";
 
-/**
- * A yara stand-in. YARA_STUB_MODE selects the behavior; the last argument is
- * the scanned path and the arguments before it are the options and rules.
- * Rule arguments resolve as yara 4.6.0 resolves them: the whole argument,
- * relative to the working directory, when that file exists, and otherwise
- * the NAMESPACE:FILE split at the first colon.
- */
 export const YARA_STUB = String.raw`
 const fs = require("node:fs");
 const { resolve } = require("node:path");
@@ -100,13 +93,9 @@ export const YARA_STUB_SAMPLE = Buffer.from(
 export const YARA_STUB_RULE =
   'rule Packed { strings: $mz = "MZ" condition: $mz }\n';
 
-// The stand-in runs under node, so its process-table command is node rather
-// than the selected path; disable argv-prefix matching as interpreter-driven
-// launch scripts do. Process-group ownership is still verified.
 export const interpreterLauncher: YaraLauncher = (spawn) =>
   spawnOwnedProviderProcess({ ...spawn, expectedCommand: null });
 
-/** Write the stand-in as an executable node script named `yara-stub.cjs`. */
 export const writeYaraStub = async (root: string): Promise<string> => {
   const command = join(root, "yara-stub.cjs");
   await writeFile(command, `#!${process.execPath}\n${YARA_STUB}`, {
@@ -115,7 +104,6 @@ export const writeYaraStub = async (root: string): Promise<string> => {
   return command;
 };
 
-/** A service whose provider runs `command` through the interpreter launcher. */
 export const yaraStubService = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -130,14 +118,6 @@ export const yaraStubService = (
     environment,
   );
 
-/**
- * A `yr` stand-in that replays a recorded yr run (`YR_STUB_RECORDING`, a JSON
- * `YaraXRecording` from `yaraXRecordings.ts`). Recorded `/snapshot/...` paths are rewritten to
- * the paths it was given: `target` to the scanned path, and each of
- * `YR_STUB_RULES` (recorded rule paths, in order) to the matching rule
- * argument without its `rea:` namespace. Its argv and working directory are
- * written to `YARA_STUB_ARGS` when set.
- */
 export const YARA_X_STUB = String.raw`
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -157,7 +137,6 @@ process.stderr.write(rewrite(recording.stderr));
 process.exitCode = recording.exitCode;
 `;
 
-/** Write the YARA-X stand-in as an executable node script named `yr`. */
 export const writeYaraXStub = async (root: string): Promise<string> => {
   const command = join(root, "yr");
   await writeFile(command, `#!${process.execPath}\n${YARA_X_STUB}`, {

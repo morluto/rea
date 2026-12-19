@@ -2,18 +2,12 @@ import { compareBigInt } from "../../domain/compareBigInt.js";
 import type { FileMapping } from "../../domain/virtualFileMapping.js";
 import { lastAtOrBelow } from "../../domain/virtualFileMapping.js";
 
-/** A section's VM span, as the function-starts parser reports it. */
 export interface SectionSpan {
   readonly name: string;
   readonly address: bigint;
   readonly size: bigint;
 }
 
-/**
- * Disjoint intervals keyed by their sorted start points. `values[k]` covers
- * `[bounds[k], bounds[k + 1])`, so a lookup is one binary search instead of a
- * scan of every declared span.
- */
 export interface IntervalIndex<Value> {
   readonly bounds: readonly bigint[];
   readonly values: readonly Value[];
@@ -34,7 +28,6 @@ const uniqueSorted = (points: readonly bigint[]): bigint[] => {
   );
 };
 
-/** Min-heap order: smallest size, then the earliest declared section. */
 const sectionBefore = (
   left: { readonly section: SectionSpan; readonly order: number },
   right: { readonly section: SectionSpan; readonly order: number },
@@ -42,12 +35,6 @@ const sectionBefore = (
   left.section.size < right.section.size ||
   (left.section.size === right.section.size && left.order < right.order);
 
-/**
- * Index the smallest section that contains each address. Overlapping
- * sections resolve the way a scan would: the smallest wins and the first
- * declared breaks a tie. A sweep with a lazily pruned min-heap builds it in
- * O(n log n).
- */
 export const indexSmallestSections = (
   sections: readonly SectionSpan[],
 ): IntervalIndex<SectionSpan | null> => {
@@ -114,11 +101,6 @@ export const indexSmallestSections = (
   return { bounds, values };
 };
 
-/**
- * Index each file offset's VM translation (`address - offset`). An interval
- * that more than one distinct translation covers is ambiguous and stored as
- * `null`, so the lookup reports it unmapped.
- */
 export const indexFileOffsets = (
   mappings: readonly FileMapping[],
 ): IntervalIndex<bigint | null> => {
@@ -132,9 +114,7 @@ export const indexFileOffsets = (
         { point: start + BigInt(mapping.size), delta, step: -1 },
       ];
     })
-    .sort((left, right) =>
-      left.point < right.point ? -1 : left.point > right.point ? 1 : 0,
-    );
+    .sort((left, right) => compareBigInt(left.point, right.point));
   const bounds = uniqueSorted(events.map((event) => event.point));
   const active = new Map<bigint, number>();
   const values: (bigint | null)[] = [];
@@ -155,11 +135,6 @@ export const indexFileOffsets = (
   return { bounds, values };
 };
 
-/**
- * Index which addresses at least one of `ranges` covers. Overlaps and
- * adjacent ranges merge, and a lookup is one binary search, so a caller
- * checking many addresses does not scan every range for each one.
- */
 export const indexCoveredRanges = (
   ranges: readonly { readonly address: bigint; readonly size: bigint }[],
 ): IntervalIndex<boolean> => {
@@ -169,9 +144,7 @@ export const indexCoveredRanges = (
       { point: range.address, step: 1 },
       { point: range.address + range.size, step: -1 },
     ])
-    .sort((left, right) =>
-      left.point < right.point ? -1 : left.point > right.point ? 1 : 0,
-    );
+    .sort((left, right) => compareBigInt(left.point, right.point));
   const bounds = uniqueSorted(events.map((event) => event.point));
   const values: boolean[] = [];
   let depth = 0;

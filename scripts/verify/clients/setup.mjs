@@ -3,7 +3,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isPathWithinRoot } from "#dist/domain/localPath.js";
 
-/** Exercise the registration plan, its application, doctor and a repeat application. */
 export async function verifyClientSetup({
   client,
   commands,
@@ -67,7 +66,6 @@ export async function verifyClientSetup({
   assert.equal(await readFile(backup, "utf8"), original);
 }
 
-/** Read the instruction body that Claude Code, Copilot CLI and OpenCode inject. */
 export async function verifyClientSetupAndReadSkillBody(options) {
   await verifyClientSetup(options);
   const installedSkill = await readFile(

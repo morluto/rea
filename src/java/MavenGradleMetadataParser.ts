@@ -64,17 +64,10 @@ const soleNamed = (element: Element, local: string): Element | undefined => {
   return match;
 };
 
-/** Maven names each POM model namespace by this prefix and its model version. */
 const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
-/** Model versions released Maven reads: 4.0.0, and 4.1.0 for Maven 4 builds. */
 const MAVEN_POM_MODEL_VERSIONS: readonly string[] = ["4.0.0", "4.1.0"];
 const MAVEN_4_MODEL_VERSION = "4.1.0";
 
-/**
- * A Maven POM root: `project` in a Maven POM namespace, or a namespace-free
- * `project` that declares `modelVersion` or `artifactId`. Ant and other
- * `project` vocabularies declare neither and are not POMs.
- */
 const isMavenProjectRoot = (root: Node | null): root is Element => {
   if (!isXmlElement(root) || root.localName !== "project") return false;
   if (root.namespaceURI?.startsWith(MAVEN_POM_NAMESPACE_PREFIX) === true)
@@ -86,7 +79,6 @@ const isMavenProjectRoot = (root: Node | null): root is Element => {
   );
 };
 
-/** Refuse a report whose expanded collection would outgrow its fixed allowance. */
 const admit = (
   allowance: MavenGradleReportLimitField,
   limit: number,
@@ -95,7 +87,6 @@ const admit = (
   if (required > limit) throw metadataReportLimit(allowance, limit, required);
 };
 
-/** Maven coordinates and property values are text declarations, not XML trees. */
 const mavenText = (element: Element): string | null => {
   const parts: string[] = [];
   for (
@@ -107,12 +98,9 @@ const mavenText = (element: Element): string | null => {
       throw malformedMetadata(
         `Maven POM <${element.tagName}> must contain text without nested elements.`,
       );
-    // Text (3) and CDATA section (4) nodes both carry character data.
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  // Maven's model reader applies Java String.trim() to scalar declarations,
-  // including property values. Non-ASCII edge characters remain part of them.
   const text = trimEdges(parts.join(""), (character) => character <= " ");
   return text === "" ? null : text;
 };
@@ -122,12 +110,6 @@ const childText = (element: Element, local: string): string | null => {
   return child === undefined ? null : mavenText(child);
 };
 
-/**
- * The POM model version: `modelVersion` when declared, otherwise the version
- * named by the project namespace, as Maven 4 derives it. A namespaced POM must
- * name a supported model both ways; legacy namespace-free POMs keep any
- * declared `modelVersion`.
- */
 const mavenModelVersion = (root: Element): string | null => {
   const namespace = root.namespaceURI ?? "";
   if (!namespace.startsWith(MAVEN_POM_NAMESPACE_PREFIX))
@@ -165,7 +147,6 @@ const emptyGradleVersion = {
   rejects: [] as string[],
 };
 
-/** An absent collection is empty; a present one must be a JSON array. */
 const gradleArray = (value: unknown, field: string): readonly unknown[] => {
   if (value === undefined) return [];
   if (Array.isArray(value)) return value;
@@ -222,7 +203,6 @@ const gradleVersionOf = (
   };
 };
 
-/** Read immediate rows from a single POM list container in source order. */
 const mavenRows = (
   parent: Element | undefined,
   containerName: string,
@@ -253,8 +233,6 @@ const parseMavenDependencies = <
     const coordinates = mavenCoordinates(element);
     const type = childText(element, "type");
     const scope = childText(element, "scope");
-    // Maven 4 also imports a managed `bom` type, whatever its scope. Only a
-    // 4.1.0 model POM is certain to be built by Maven 4 rather than Maven 3.
     const bom_import =
       origin === "dependencyManagement" &&
       ((type === "pom" && scope === "import") ||
@@ -299,7 +277,6 @@ const parseMavenDependencies = <
 
 const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
   const limitations: string[] = [...BASE_LIMITATIONS];
-  // Maven applies XML 1.0 end-of-line handling to property and coordinate text.
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
     lineEndings: "normalize",
     maximumNodes: limits.xml_nodes,
@@ -353,13 +330,10 @@ const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
     propertiesElement === undefined
       ? []
       : xmlChildElements(propertiesElement).map((property) => {
-          // A property may hold a repository URL; its userinfo never leaves the parser.
           const {
             url: value,
             url_credentials_redacted: value_credentials_redacted,
           } = redactRecordedTransportUrl(mavenText(property));
-          // Maven property keys are the written qualified names, not XML
-          // expanded names: different prefixes remain different keys.
           return { name: property.tagName, value, value_credentials_redacted };
         });
   const managedElements = mavenRows(
@@ -457,8 +431,6 @@ const parseGradleDependency = <
     attributes?.["org.gradle.category"],
     "dependency.attributes.org.gradle.category",
   );
-  // Gradle publishes artifact selectors on dependencies. Constraints only
-  // describe version requirements.
   const selectorField = "thirdPartyCompatibility.artifactSelector";
   const selector =
     origin === "variant-dependencies"
@@ -506,7 +478,6 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
       throw malformedMetadata(
         `Gradle module metadata declares a field more than once in one object (offset ${String(json.duplicate.offset)}).`,
       );
-    // Engine diagnostics can quote credential-bearing source; keep the public reason generic.
     throw malformedMetadata("Gradle module metadata is not well-formed JSON.", {
       cause: json.cause,
     });
@@ -565,7 +536,6 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   }
   const createdBy = gradleObject(parsed.createdBy, "createdBy");
   const createdGradle = gradleObject(createdBy?.gradle, "createdBy.gradle");
-  // Count each expanded collection before any report record is built.
   admit(
     "variants",
     limits.variants,
@@ -634,8 +604,6 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
       category === "platform" || category === "enforced-platform";
     const available = gradleObject(variant["available-at"], "available-at");
     const [variantDependencies, constraints] = rows;
-    // Every row repeats its variant's name; admit that expansion before
-    // building rows, so a long name times many rows cannot outgrow the input.
     const repeated =
       (name?.length ?? 0) * (variantDependencies.length + constraints.length);
     repeatedVariantNames.charge(repeated, () =>
@@ -730,7 +698,6 @@ const decodeMetadataText = (bytes: Uint8Array): string => {
   }
 };
 
-/** Decode one bounded Maven POM or Gradle module-metadata document without resolution. */
 export const parseMavenGradleMetadata = (
   bytes: Uint8Array,
   artifact: MavenGradleMetadata["artifact"],

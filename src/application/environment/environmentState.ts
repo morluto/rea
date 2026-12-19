@@ -155,6 +155,23 @@ const stateMismatch = (
       },
       "The state was extracted with different template rules than the manifest.",
     );
+  const templates = new Set<string>();
+  const duplicate = view.types.findIndex((type) => {
+    if (templates.has(type.collection_template)) return true;
+    templates.add(type.collection_template);
+    return false;
+  });
+  if (duplicate >= 0)
+    return refusal(
+      operation,
+      {
+        path: ["types", duplicate, "collection_template"],
+        reason: "invalid_value",
+        message:
+          "The state defines the same collection template more than once; each template must have one type definition.",
+      },
+      "The state defines the same collection template more than once.",
+    );
   const tools = new Set(source.manifest.tools.map((tool) => tool.name));
   const index = view.views.findIndex((entry) => !tools.has(entry.tool));
   return index < 0

@@ -61,8 +61,6 @@ const assertCoverageControls = async ({
   inventory: ArtifactInventoryResult;
   compare: (left: Evidence, right: Evidence) => Promise<Evidence>;
 }) => {
-  // Authenticated derived controls isolate missing members and genuine coverage
-  // gaps; they do not claim that the complete plist producer omitted children.
   const derive = (result: unknown) =>
     createEvidence(
       {
@@ -154,8 +152,6 @@ const assertMalformedImportsRejected = async (
   inventory: ArtifactInventoryResult,
   call: SharedMcpCall,
 ) => {
-  // Reauthenticate an imported malformed carrier; this does not claim that
-  // the real inventory producer emitted members beyond its commitment.
   const sha256 = "f".repeat(64);
   const oversized = createEvidence(
     {
@@ -190,8 +186,6 @@ const assertMalformedImportsRejected = async (
   expect(parseMcpToolError(rejected)).toMatchObject({
     error: { code: "evidence_integrity_mismatch" },
   });
-  // Missing members do not prevent checking identities whose complete inputs
-  // are already present on an imported page.
   for (const result of [
     ...[
       { occurrence_id: `occ_${"f".repeat(64)}` },
@@ -338,7 +332,6 @@ cliTest(
     expect(parseMcpToolError(nullChild)).toMatchObject({
       error: { code: "evidence_integrity_mismatch" },
     });
-    // Without the referenced occurrence, the digest cannot yet be checked.
     const unresolved = await call("compare_artifacts", {
       left: derive(partial),
       right: derive({
@@ -511,7 +504,6 @@ cliTest.skipIf(process.platform === "win32")(
         writeFile(join(path, "target.txt"), "target"),
       ]),
     );
-    // The file holds the bytes the link stores: its target path.
     await writeFile(join(leftPath, "current"), "target.txt");
     await chmod(join(leftPath, "current"), 0o644);
     await symlink("target.txt", join(rightPath, "current"));
@@ -524,7 +516,6 @@ cliTest.skipIf(process.platform === "win32")(
       entry_kind: "file",
       executable: false,
     });
-    // The host gives the link permission bits of its own; they mark nothing.
     expect(current(right)).toMatchObject({
       entry_kind: "symlink",
       executable: false,

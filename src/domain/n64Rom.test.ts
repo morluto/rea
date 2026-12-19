@@ -19,6 +19,7 @@ import {
   n64RomRecognition,
   parseN64Rom,
   swapN64Bytes,
+  swapOwnedN64Bytes,
   type N64ByteOrder,
 } from "./n64Rom.js";
 import {
@@ -45,10 +46,6 @@ const parsed = (options?: N64RomFixtureOptions) => {
   return { image, ...result };
 };
 
-/**
- * Line-by-line port of the public n64crc reference, in BigInt so it shares no
- * 32-bit arithmetic with the implementation under test.
- */
 const referenceCrc = (
   rom: Uint8Array,
   bootcode: 6102 | 6103 | 6105 | 6106,
@@ -87,7 +84,6 @@ const referenceCrc = (
   return [Number(t6 ^ t4 ^ t3), Number(t5 ^ t2 ^ t1)];
 };
 
-/** A full checksum window of xorshift noise with a non-zero 6105 table. */
 const noiseRom = (): Buffer => {
   const rom = Buffer.alloc(N64_CHECKSUM_END);
   let state = 0x1234_5678;
@@ -99,6 +95,24 @@ const noiseRom = (): Buffer => {
   }
   return rom;
 };
+
+it.each([
+  ["v64", [2, 1, 4, 3]],
+  ["n64", [4, 3, 2, 1]],
+] as const)("normalizes only the requested %s view", (order, expected) => {
+  const storage = Buffer.from([9, 1, 2, 3, 4, 9]);
+  const view = storage.subarray(1, 5);
+  expect(swapN64Bytes(view, order)).toEqual(Uint8Array.from(expected));
+  expect([...storage]).toEqual([9, 1, 2, 3, 4, 9]);
+  expect(swapOwnedN64Bytes(view, order)).toBe(view);
+  expect([...storage]).toEqual([9, ...expected, 9]);
+});
+
+it("refuses an unaligned owned view before swapping", () => {
+  const bytes = Buffer.from([1, 2, 3]);
+  expect(() => swapOwnedN64Bytes(bytes, "n64")).toThrow(/not a multiple of 4/u);
+  expect([...bytes]).toEqual([1, 2, 3]);
+});
 
 describe("Nintendo 64 ROM domain", () => {
   it("matches the n64crc reference for every CIC seed and combine rule", () => {
@@ -120,13 +134,9 @@ describe("Nintendo 64 ROM domain", () => {
         referenceCrc(rom, bootcode),
       );
     }
-    // 6101 shares the 6102 routine.
     expect(n64CartridgeCrc(rom, variant("6101"))).toEqual(
       n64CartridgeCrc(rom, variant("6102/7101")),
     );
-    // Hand check on an all-zero window: every word d is 0, so t6, t4, t3 and
-    // t5 keep the seed, t2 > d always XORs rol(0) = 0 and keeps the seed, and
-    // t1 adds t5 ^ 0 = seed once per each of the 0x40000 words.
     const zero = Buffer.alloc(N64_CHECKSUM_END);
     const seed = 0xf8ca_4ddc;
     expect(n64CartridgeCrc(zero, variant("6102/7101"))).toEqual({
@@ -232,7 +242,6 @@ describe("Nintendo 64 ROM domain", () => {
     image.normalized[0x3e] = 0x51;
     const encoded = Buffer.from(swapN64Bytes(image.normalized, "z64"));
     const { metadata } = parseN64Rom(encoded, encoded.length);
-    // Unknown is the null name; the code keeps the printable source byte.
     expect(metadata).toMatchObject({
       destination_byte: 0x51,
       destination_code: "Q",
@@ -241,11 +250,6 @@ describe("Nintendo 64 ROM domain", () => {
   });
 
   it("matches the checksum's closed form on an all-zero window", () => {
-    // Derived by hand from the IPL3 checksum routine (Project64
-    // CalculateRomCrc, n64crc), not from n64CartridgeCrc: with every word 0
-    // no accumulator changes except t1, which adds t5 (the seed) on each of
-    // the 0x40000 words, so t1 ends at seed * 0x40001. A zero 6105 table
-    // leaves t1 at the seed.
     const window = new Uint8Array(N64_CHECKSUM_END);
     const times = (a: number, b: number): number => Math.imul(a, b) >>> 0;
     for (const variant of N64_CIC_VARIANTS) {
@@ -275,18 +279,15 @@ describe("Nintendo 64 ROM domain", () => {
       ["z64", [0x5a, 0x5b, 0x5c]],
       ["v64", [0x5a, 0x5b]],
     ] as const) {
-      // Big-endian content, then stored in the dump's own order.
       const content = Buffer.concat([base.normalized, Buffer.from(tail)]);
       const encoded = Buffer.from(swapN64Bytes(content, order));
       const { metadata, limitations } = parseN64Rom(encoded, encoded.length);
-      // The same bytes padded explicitly with zeros to the window end.
       const padded = Buffer.alloc(N64_CHECKSUM_END);
       content.copy(padded);
       const expected = n64CartridgeCrc(padded, variant);
       const label = `${order} + ${String(tail.length)} bytes`;
       expect(metadata.crc.computed_crc1, label).toBe(expected.crc1);
       expect(metadata.crc.computed_crc2, label).toBe(expected.crc2);
-      // The tail bytes change the result, so they were not dropped.
       expect(
         [metadata.crc.computed_crc1, metadata.crc.computed_crc2],
         label,
@@ -331,7 +332,6 @@ describe("Nintendo 64 ROM domain", () => {
       seed: 0xdf26_f436,
       usesLut: false,
     };
-    // The table only feeds t1, so it changes CRC2 and leaves CRC1 alone.
     const withoutLut = n64CartridgeCrc(image.normalized, variant);
     expect(withoutLut.crc1).toBe(withLut.metadata.crc.computed_crc1);
     expect(withoutLut.crc2).not.toBe(withLut.metadata.crc.computed_crc2);
@@ -376,7 +376,6 @@ describe("Nintendo 64 ROM domain", () => {
       kind: "truncated",
       failure: { format: N64_FORMAT, field: "header" },
     });
-    // The length rule follows the byte order's swap unit.
     const oddV64 = Buffer.concat([
       n64RomImage({ order: "v64" }).encoded,
       Buffer.from([0]),
@@ -427,7 +426,14 @@ describe("Nintendo 64 ROM domain", () => {
     expect(
       n64RomRecognition(encoded.subarray(0, 4), encoded.length),
     ).toBeUndefined();
-    expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4)).toEqual({
+      state: "recognized",
+    });
+    expect(n64RomRecognition(encoded.subarray(0, 4), -1)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4.5)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toEqual({
+      state: "recognized",
+    });
     const odd = Buffer.concat([encoded, Buffer.from([0])]);
     expect(n64RomRecognition(odd, odd.length)).toEqual({
       state: "recognized",

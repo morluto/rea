@@ -20,13 +20,12 @@ import {
 import { cliCommands } from "./commandRegistry.js";
 import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
-import type { CliInstance } from "./types.js";
+import type { CliCompletionInput, CliInstance } from "./types.js";
 import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 const ROOT_FLAGS = new Set(["--mcp", "--update", "--version"]);
 
-/** Supplement the completion setup page with Zsh initialization guidance. */
 export const completionHelpNote = (
   global: CliGlobalArguments,
 ): string | undefined => {
@@ -83,7 +82,6 @@ const standardGlobals = (root: boolean): z.ZodObject =>
     ]),
   );
 
-/** Registered commands in registration order, then the builtin groups. */
 const completionCommands = (
   cli: CliInstance,
 ): ReadonlyMap<string, CompletionCommand> => {
@@ -110,11 +108,37 @@ const completionCommands = (
   return commands;
 };
 
-/**
- * One tree owns command scope; completionProtocol owns candidates and shell
- * encoding. `complete` answers the shell's completion protocol, whose words
- * are transport data; `writeScript` answers `completions <shell>`.
- */
+export const readCliCompletionInput = (
+  arguments_: readonly string[],
+  environment: Readonly<NodeJS.ProcessEnv>,
+): CliCompletionInput => {
+  const separator = arguments_.indexOf("--");
+  const words = separator < 0 ? arguments_ : arguments_.slice(separator + 1);
+  if (words.length === 0) return { kind: "script" };
+  const cursor = environment._COMPLETE_INDEX;
+  if (cursor !== undefined && !/^[0-9]+$/u.test(cursor))
+    return { kind: "silent" };
+  const index = Number(cursor ?? words.length - 1);
+  if (!Number.isSafeInteger(index) || index < 0 || index > words.length)
+    return { kind: "silent" };
+  const bashLine = environment._COMPLETE_BASH_LINE;
+  const bashFragment = environment._COMPLETE_BASH_FRAGMENT;
+  const bash =
+    environment.COMPLETE === "bash" && bashLine && bashFragment !== undefined
+      ? bashCompletionInput(words, index, bashLine, bashFragment)
+      : undefined;
+  const before = parseCliGlobalArguments(
+    bash?.before ?? words.slice(1, index),
+  ).command;
+  if (before.includes("--")) return { kind: "silent" };
+  return {
+    kind: "words",
+    before,
+    current: bash?.current ?? words[index] ?? "",
+    prefixLength: bash?.replacementPrefix.length ?? 0,
+  };
+};
+
 export const createCliCompletions = (
   cli: CliInstance,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -133,30 +157,15 @@ export const createCliCompletions = (
     const shell = cliCompletionShell(environment);
     if (shell === undefined) return false;
     const write = writer(options);
-    const separator = arguments_.indexOf("--");
-    const words = separator < 0 ? arguments_ : arguments_.slice(separator + 1);
-    if (words.length === 0) {
+    const request =
+      options.completion ?? readCliCompletionInput(arguments_, environment);
+    if (request.kind === "silent") return true;
+    if (request.kind === "script") {
       write(script(shell));
       return true;
     }
-    const index = Number(environment._COMPLETE_INDEX ?? words.length - 1);
-    if (!Number.isSafeInteger(index) || index < 0 || index > words.length)
-      return true;
-    const bashLine = environment._COMPLETE_BASH_LINE;
-    const bashFragment = environment._COMPLETE_BASH_FRAGMENT;
-    const bash =
-      shell === "bash" && bashLine && bashFragment !== undefined
-        ? bashCompletionInput(words, index, bashLine, bashFragment)
-        : undefined;
-    // Consume global option values before scope resolution. A value named
-    // 'mcp' is still data; retain an unfinished flag for enum hints.
-    const before = parseCliGlobalArguments(
-      bash?.before ?? words.slice(1, index),
-    ).command;
-    if (before.includes("--")) return true;
-    const current = bash?.current ?? words[index] ?? "";
+    const { before, current, prefixLength } = request;
     const previous = before.at(-1);
-    // A flag-shaped token can still be the preceding output option's value.
     const inlineOutputValue =
       current.startsWith("--") &&
       current.includes("=") &&
@@ -168,12 +177,10 @@ export const createCliCompletions = (
       ? []
       : completeWords(completionCommands(cli), input, input.length - 1, {
           schema: doctor
-            ? // The launcher consumes this global before doctor parses options.
-              MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
+            ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
             : standardGlobals(before.length === 0),
           alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
         });
-    const prefixLength = bash?.replacementPrefix.length ?? 0;
     const result = formatCompletions(
       shell,
       prefixLength === 0
@@ -201,7 +208,6 @@ export const createCliCompletions = (
       command.length !== offset + 2
     )
       return false;
-    // Help, manifests and server controls precede a completion script.
     for (const flag of global.flags)
       if (
         CLI_BUILTIN_FLAGS.has(flag) &&
