@@ -3041,13 +3041,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
         source = (
             "<main><select><option>English<option>French</select>"
             '<select><optgroup label="A"><option>One<option>Two'
-            '<optgroup label="B"><option>Three</select>'
+            '<optgroup label="B"><option>Three<hr><option>Four</select>'
             "<datalist><option>Alpha<option>Beta</datalist></main>"
         )
-        units = ["English", "French", "One", "Two", "Three", "Alpha", "Beta"]
+        separator = next(node for node in Document(source).nodes if node.tag == "hr")
+        self.assertEqual(separator.parent.tag, "select")
+        units = ["English", "French", "One", "Two", "Three", "Four", "Alpha", "Beta"]
         translations = {
             "English": "Anglais", "French": "Français", "One": "Un",
-            "Two": "Deux", "Three": "Trois", "Alpha": "Alfa", "Beta": "Bêta",
+            "Two": "Deux", "Three": "Trois", "Four": "Quatre", "Alpha": "Alfa", "Beta": "Bêta",
         }
         self.assertEqual(
             [text for _, text, *_ in prose_units(source, "guide")], units,
@@ -3057,7 +3059,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             website_i18n.render_prose(source, "guide", messages),
             "<main><select><option>Anglais<option>Français</select>"
             '<select><optgroup label="A"><option>Un<option>Deux'
-            '<optgroup label="B"><option>Trois</select>'
+            '<optgroup label="B"><option>Trois<hr><option>Quatre</select>'
             "<datalist><option>Alfa<option>Bêta</datalist></main>",
         )
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
