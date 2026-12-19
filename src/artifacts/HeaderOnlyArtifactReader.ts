@@ -30,9 +30,8 @@ const headers = {
     bytes: BINARY_PLIST_HEADER_BYTES,
     matches: (prefix: Uint8Array, _fileSize: number) =>
       hasBinaryPlistHeaderPrefix(prefix),
-    malformed: "Binary plist header does not match",
     required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
-    applies: (prefix: Uint8Array) => hasBinaryPlistHeaderPrefix(prefix),
+    admitsOtherEncodings: true,
   },
   "windows-shortcut": {
     label: "Windows shortcut",
@@ -66,10 +65,14 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
       initial.size,
       signal,
     );
-    if ("applies" in header && !header.applies(prefix))
-      return { entries: [], coverage: { status: "complete", limitations: [] } };
-    if (!header.matches(prefix, initial.size))
+    if (!header.matches(prefix, initial.size)) {
+      if ("admitsOtherEncodings" in header)
+        return {
+          entries: [],
+          coverage: { status: "complete", limitations: [] },
+        };
       throw malformedArtifact(this.format, header.malformed);
+    }
     if (available < header.bytes)
       throw artifactParseFailure(
         truncatedInput(
