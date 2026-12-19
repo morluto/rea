@@ -1644,6 +1644,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 with self.subTest(message=message):
                     self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
+    def test_inline_svg_use_checks_the_selected_external_symbol(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            missing_sprite = "https://raw.githubusercontent.com/morluto/rea/main/website/public/deleted.svg#icon"
+            (site / "index.html").write_text(
+                '<svg><use href="icons.svg#absent"/><use xlink:href="icons.svg#ok"/>'
+                '<use href="icons.svg#ok" xlink:href="icons.svg#ignored"/>'
+                '<use href="http://rea.tools/icons.svg#invalid"/>'
+                f'<use href="{missing_sprite}"/>'
+                '<foreignObject><use href="icons.svg#not-svg"/></foreignObject></svg>'
+                '<template><svg><use href="icons.svg#inert"/></svg></template>')
+            (site / "icons.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><symbol id="ok"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing SVG fragment" in e],
+                             ["index.html: missing SVG fragment: icons.svg#absent"])
+            self.assertEqual([e for e in errors if "website URL must use" in e], [
+                "index.html: website URL must use https://rea.tools: http://rea.tools/icons.svg#invalid",
+            ])
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/index.html: missing repository file: {missing_sprite}",
+            ])
+
     def test_svg_use_checks_symbols_in_other_local_files_after_parsing(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
