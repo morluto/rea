@@ -122,6 +122,8 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 '<div style="background:url(https://cdn.example.org/first.png)" '
                 'style="background:url(https://example.org/duplicate.png)"></div>'
                 '<div style="" style="background:url(https://example.org/after-empty.png)"></div>'
+                '<a href="https://cdn.example.org/activity" href="https://example.org/shadowed">Guide</a>'
+                '<img src="" src="https://example.org/shadowed-image.png">'
                 '<template><style>.hidden { background: url(https://example.org/inert.png); }</style>'
                 '<div style="background: url(https://example.org/inert-inline.png)"></div></template>',
                 encoding="utf-8",
@@ -130,6 +132,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(
             sorted(links),
             [
+                "https://cdn.example.org/activity",
                 "https://cdn.example.org/first.png",
                 "https://cdn.example.org/hero.png",
                 "https://cdn.example.org/inline.png",
