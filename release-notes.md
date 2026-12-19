@@ -1058,6 +1058,7 @@
 * **website:** preserve multipart boundaries on Markdown range responses ([#21534](https://github.com/morluto/rea/issues/21534)) ([b88292e](https://github.com/morluto/rea/commit/b88292ed69ce3a109e751a5d63dbebd16a2560f7))
 * **website:** preserve pipes in Markdown evidence tables ([#21204](https://github.com/morluto/rea/issues/21204)) ([193bb33](https://github.com/morluto/rea/commit/193bb332c2bde00766714b54468eefa397d2bf7c))
 * **website:** preserve punctuation after unterminated HTML character references ([#20936](https://github.com/morluto/rea/issues/20936)) ([1f04598](https://github.com/morluto/rea/commit/1f0459899b19ecdfdd9dfeeab65c586cce496614))
+* **website:** preserve shared image paths in localized SVG figures ([#21582](https://github.com/morluto/rea/issues/21582)) ([7ea7539](https://github.com/morluto/rea/commit/7ea75398dbbd892732d585da950d5dd910de97cd))
 * **website:** preserve spaces and parentheses in published Markdown links and images ([#20953](https://github.com/morluto/rea/issues/20953)) ([41cd9e6](https://github.com/morluto/rea/commit/41cd9e60a401980ab4eb6d91e0447862bea050a9))
 * **website:** preserve translation files when a later catalog fails to parse ([#21017](https://github.com/morluto/rea/issues/21017)) ([39c24d3](https://github.com/morluto/rea/commit/39c24d37342dbd98723a776faa94d72ffb5e640e))
 * **website:** preserve Vary on conditional HTML responses ([#19676](https://github.com/morluto/rea/issues/19676)) ([a3b9e1e](https://github.com/morluto/rea/commit/a3b9e1e6133269ed2196d278bb1fcbff67184626))
