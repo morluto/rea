@@ -575,20 +575,24 @@ it.each([
   "reports a file ending inside a fuse sentinel with %s as truncated",
   async (_, prefix) => {
     const base = nodeSeaElf({ main: script });
-    const bytes = Buffer.concat([base, Buffer.from(prefix)]);
-    const path = await createTestTempFile(
-      "rea-node-sea-cut-fuse-",
-      "sea",
-      bytes,
-    );
-    const reader = new NodeSeaArtifactReader(path);
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "truncated",
-        message: `Node SEA fuse sentinel at file offset ${String(base.length)} is truncated.`,
-      });
-    } finally {
-      await reader.close();
+    for (const offset of [base.length, 64 * 1024 - prefix.length + 1]) {
+      const bytes = Buffer.alloc(offset + prefix.length);
+      base.copy(bytes);
+      bytes.write(prefix, offset);
+      const path = await createTestTempFile(
+        "rea-node-sea-cut-fuse-",
+        "sea",
+        bytes,
+      );
+      const reader = new NodeSeaArtifactReader(path);
+      try {
+        await expect(collectEntries(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          message: `Node SEA fuse sentinel at file offset ${String(offset)} is truncated.`,
+        });
+      } finally {
+        await reader.close();
+      }
     }
   },
 );
