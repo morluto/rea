@@ -300,6 +300,7 @@
 * **ci:** keep carriage returns in job names from splitting timing rows ([#21661](https://github.com/morluto/rea/issues/21661)) ([d257365](https://github.com/morluto/rea/commit/d257365702a65d722d63ccbd589fa2eab663fe32))
 * **ci:** keep detailed duplication checks on the code lane ([#21913](https://github.com/morluto/rea/issues/21913)) ([71e3b22](https://github.com/morluto/rea/commit/71e3b224893193f008ed65b6971a8804715ee4ea))
 * **ci:** keep division after a function expression out of regex scanning ([#21464](https://github.com/morluto/rea/issues/21464)) ([80bd608](https://github.com/morluto/rea/commit/80bd6083b8a88674ff3c0805440c6bcd1f7d783f))
+* **ci:** keep jscpd report options before literal paths ([#21972](https://github.com/morluto/rea/issues/21972)) ([ea11f8a](https://github.com/morluto/rea/commit/ea11f8af3126bb0d8405a500c15a37b485bde333))
 * **ci:** keep line breaks in changed paths out of the selected-lanes summary ([#21680](https://github.com/morluto/rea/issues/21680)) ([c247b1c](https://github.com/morluto/rea/commit/c247b1ca2bac1631cce5b833ce35cf36473eb918))
 * **ci:** keep line breaks in test paths out of the diagnostic summary ([#21631](https://github.com/morluto/rea/issues/21631)) ([95261d5](https://github.com/morluto/rea/commit/95261d5f62a9d0ddc1ff8cd77b23e8c17d532b6c))
 * **ci:** keep macOS coverage for named Vitest case tables ([#20857](https://github.com/morluto/rea/issues/20857)) ([a8cab26](https://github.com/morluto/rea/commit/a8cab26f88b2a4716531ca3fd77764b6ecd66523))
