@@ -89,7 +89,6 @@ export interface ParsedPlist {
   readonly bundle: PlistBundleMetadata;
   readonly carplay: CarPlayInfoPlist;
   readonly limitations: readonly string[];
-  /** Producer-identity marks for projected scalar wrappers in `value`. */
   readonly wrappedScalars: PlistWrappedScalars;
 }
 
