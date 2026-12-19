@@ -2,12 +2,18 @@ import { createHash } from "node:crypto";
 import { open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import {
+  artifactInventoryResultSchema,
+  artifactRootOccurrence,
+} from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/apple/jvmClassFile.js";
-import { javaClassFile } from "../../fixtures/javaClassFile.js";
+import {
+  javaClassFile,
+  javaClassFileWithDeclarations,
+} from "../../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -152,6 +158,17 @@ cliTest(
         root_format: "jvm-class",
         root_sha256: createHash("sha256").update(bytes).digest("hex"),
       });
+      expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
+        kind: "jvm-class",
+        internal_name: "Hello",
+        major_version: major,
+        minor_version: minor,
+        access_flags: 0x21,
+        interface_count: 0,
+        field_count: 0,
+        method_count: 0,
+        attribute_count: 0,
+      });
       expect(inventory.nodes).toContainEqual(
         expect.objectContaining({
           artifact_id: inventory.manifest.root_artifact_id,
@@ -203,5 +220,32 @@ cliTest(
     expect(after.manifest.root_sha256).toBe(
       createHash("sha256").update(changed).digest("hex"),
     );
+  },
+);
+
+cliTest(
+  "reports distinct JVM declaration counts and wide constant slots",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-jvm-declarations-");
+    const path = join(directory, "Probe.class");
+    await writeFile(path, javaClassFileWithDeclarations());
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    const inventory = inspectedInventory(result.json);
+    expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
+      kind: "jvm-class",
+      access_flags: 0x0421,
+      constant_pool_slots: 17,
+      interface_count: 1,
+      field_count: 2,
+      method_count: 3,
+      attribute_count: 4,
+    });
+    const { call } = await connectLocalToolsMcp();
+    const mcp = await call("inspect_artifact", { path });
+    expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+    expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
   },
 );

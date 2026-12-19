@@ -1,4 +1,6 @@
 import { BinaryReader, bufferView } from "../binaryContainer.js";
+import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
+import { decodeJvmModifiedUtf8 } from "../java/jvmModifiedUtf8.js";
 
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
 
@@ -12,6 +14,14 @@ class ClassFileCursor {
   constructor(bytes: Uint8Array) {
     const view = bufferView(bytes);
     this.reader = new BinaryReader(view, false, "JVM class");
+  }
+
+  get position(): number {
+    return this.offset;
+  }
+
+  bytesAt(offset: number, size: number): Uint8Array {
+    return this.reader.bytes.subarray(offset, offset + size);
   }
 
   get remaining(): number {
@@ -49,16 +59,16 @@ class ClassFileCursor {
   }
 }
 
-const readMajorVersion = (cursor: ClassFileCursor): number | null => {
+const readClassVersion = (cursor: ClassFileCursor) => {
   if (cursor.u4() !== 0xcafebabe) return null;
   const minor = cursor.u2();
   const major = cursor.u2();
   if (minor === null || major === null || major < 45) return null;
-  return major < 56 || minor === 0 || minor === 65535 ? major : null;
+  return major < 56 || minor === 0 || minor === 65535 ? { major, minor } : null;
 };
 
 export const hasJvmClassHeader = (bytes: Uint8Array): boolean =>
-  readMajorVersion(new ClassFileCursor(bytes)) !== null;
+  readClassVersion(new ClassFileCursor(bytes)) !== null;
 
 interface ConstantPool {
   readonly tags: (number | null)[];
@@ -94,7 +104,10 @@ const readConstant = (
   switch (tag) {
     case 1: {
       const length = cursor.u2();
-      if (length === null || !cursor.skip(length)) return false;
+      if (length === null) return false;
+      pool.first[index] = cursor.position;
+      pool.second[index] = length;
+      if (!cursor.skip(length)) return false;
       break;
     }
     case 3:
@@ -198,11 +211,14 @@ const readAttributes = (
   return true;
 };
 
-const readMembers = (cursor: ClassFileCursor, pool: ConstantPool): boolean => {
+const readMembers = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+): number | null => {
   const count = cursor.u2();
-  if (count === null) return false;
+  if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
-    if (cursor.u2() === null) return false;
+    if (cursor.u2() === null) return null;
     const name = cursor.u2();
     const descriptor = cursor.u2();
     const attributes = cursor.u2();
@@ -212,51 +228,88 @@ const readMembers = (cursor: ClassFileCursor, pool: ConstantPool): boolean => {
       attributes === null ||
       !readAttributes(cursor, pool, attributes)
     )
-      return false;
+      return null;
   }
-  return true;
+  return count;
 };
 
-export const isJvmClassFile = (bytes: Uint8Array): boolean => {
+const className = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  reference: number,
+): string | null => {
+  const name = pool.first[reference] ?? null;
+  if (name === null) return null;
+  const offset = pool.first[name] ?? null;
+  const length = pool.second[name] ?? null;
+  return offset === null || length === null
+    ? null
+    : decodeJvmModifiedUtf8(cursor.bytesAt(offset, length));
+};
+
+export const parseJvmClassMetadata = (
+  bytes: Uint8Array,
+): JvmClassMetadata | null => {
   const cursor = new ClassFileCursor(bytes);
-  const major = readMajorVersion(cursor);
-  if (major === null) return false;
+  const version = readClassVersion(cursor);
+  if (version === null) return null;
   const poolCount = cursor.u2();
-  if (poolCount === null || poolCount === 0) return false;
+  if (poolCount === null || poolCount === 0) return null;
   const pool = readConstantPool(cursor, poolCount);
-  if (pool === null || !hasValidPoolReferences(pool, major)) return false;
-  if (cursor.u2() === null) return false;
+  if (pool === null || !hasValidPoolReferences(pool, version.major))
+    return null;
+  const accessFlags = cursor.u2();
+  if (accessFlags === null) return null;
   const thisClass = cursor.u2();
   const superClass = cursor.u2();
   if (
+    thisClass === null ||
     !poolHasTag(pool, thisClass, 7) ||
     superClass === null ||
     (superClass !== 0 && !poolHasTag(pool, superClass, 7))
   )
-    return false;
+    return null;
   const interfaces = cursor.u2();
-  if (interfaces === null) return false;
+  if (interfaces === null) return null;
   for (let index = 0; index < interfaces; index += 1) {
-    const reference = cursor.u2();
-    if (!poolHasTag(pool, reference, 7)) return false;
+    if (!poolHasTag(pool, cursor.u2(), 7)) return null;
   }
-  if (!readMembers(cursor, pool) || !readMembers(cursor, pool)) return false;
+  const fields = readMembers(cursor, pool);
+  if (fields === null) return null;
+  const methods = readMembers(cursor, pool);
+  if (methods === null) return null;
   const attributes = cursor.u2();
-  return (
-    attributes !== null &&
-    readAttributes(cursor, pool, attributes) &&
-    cursor.remaining === 0
-  );
+  if (
+    attributes === null ||
+    !readAttributes(cursor, pool, attributes) ||
+    cursor.remaining !== 0
+  )
+    return null;
+  return {
+    kind: "jvm-class",
+    internal_name: className(cursor, pool, thisClass),
+    major_version: version.major,
+    minor_version: version.minor,
+    access_flags: accessFlags,
+    constant_pool_slots: poolCount - 1,
+    interface_count: interfaces,
+    field_count: fields,
+    method_count: methods,
+    attribute_count: attributes,
+  };
 };
+
+export const isJvmClassFile = (bytes: Uint8Array): boolean =>
+  parseJvmClassMetadata(bytes) !== null;
 
 export const readJvmClassIdentity = async (
   prefix: Uint8Array,
   fileSize: number,
   read: (offset: number, length: number) => Promise<Uint8Array>,
-): Promise<boolean> => {
+): Promise<JvmClassMetadata | null> => {
   if (fileSize > MAX_JVM_CLASS_IDENTITY_BYTES || !hasJvmClassHeader(prefix))
-    return false;
+    return null;
   const bytes =
     prefix.byteLength === fileSize ? prefix : await read(0, fileSize);
-  return bytes.byteLength === fileSize && isJvmClassFile(bytes);
+  return bytes.byteLength === fileSize ? parseJvmClassMetadata(bytes) : null;
 };
