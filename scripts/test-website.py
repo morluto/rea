@@ -2919,6 +2919,35 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(output.count(marker), 1)
                 self.assertLess(output.index(marker), output.index("</HEAD>"))
 
+    def test_translation_notice_skips_hidden_main_regions(self):
+        from bs4 import BeautifulSoup
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html lang="en"><head></head><body><details class="language-picker"></details>'
+                            '<main hidden>Old</main><main>Current</main></body></html>')
+            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "fr")]
+            result = website_i18n.render_fallback(
+                root, page, inventory[1], {"en"}, {}, inventory=inventory,
+            )
+            soup = BeautifulSoup(result, "html.parser")
+            self.assertIsNone(soup.select_one("main[hidden] .translation-notice"))
+            self.assertEqual(soup.select_one("main:not([hidden]) .translation-notice").text, FALLBACK_NOTICE)
+
+    def test_translation_notice_requires_a_visible_main(self):
+        inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "fr")]
+        for markup in ("", "<main hidden>Old</main>", "<template><main>Example</main></template>"):
+            with self.subTest(markup=markup), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                page = root / "website/public/guide/index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text('<html lang="en"><head></head><body><details class="language-picker"></details>'
+                                + markup + '</body></html>')
+                with self.assertRaisesRegex(ValueError, "guide/index.html: expected a visible main"):
+                    website_i18n.render_fallback(root, page, inventory[1], {"en"}, {}, inventory=inventory)
+
     def test_fallback_notice_direction_follows_its_own_language(self):
         with self.translated_project() as root:
             page = root / "website/public/faq/index.html"
