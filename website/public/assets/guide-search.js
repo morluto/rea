@@ -86,7 +86,10 @@ function initializeGuideSearch() {
       }
     } catch {
       request = undefined;
-      if (current === revision) setStatus(() => t("Guide search unavailable"));
+      if (current === revision) {
+        clearResults();
+        setStatus(() => t("Guide search unavailable"));
+      }
     }
   }
 
