@@ -73,6 +73,22 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(download.read_text(), "Handwritten reference")
             self.assertNotIn('type="text/markdown"', page.read_text())
 
+    def test_duplicate_copy_sections_fail_before_writing_the_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<html><head></head><body><main><h1>Demo</h1>'
+                      '<section class="article-section" id="step"><h2>First</h2></section>'
+                      '<section class="article-section" id="step"><h2>Second</h2></section>'
+                      '</main></body></html>')
+            page.write_text(source)
+            with self.assertRaisesRegex(ValueError, "Duplicate.*step"):
+                prepare_markdown(site)
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+            self.assertFalse((site / "guide-search.json").exists())
+
     def test_section_payload_handles_optional_end_tags(self):
         for ending in ("</html>", ""):
             with self.subTest(ending=ending), tempfile.TemporaryDirectory() as fixture:
