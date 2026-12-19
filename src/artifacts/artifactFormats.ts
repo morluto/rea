@@ -717,7 +717,11 @@ const NON_ZIP_FORMATS = {
   }),
   plist: described("plist", plain),
   evtx: described("evtx", plain),
-  sqlite: described("sqlite", plain),
+  sqlite: described("sqlite", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "sqlite", sourceOf(options)),
+  }),
   "windows-shortcut": described("windows-shortcut", {
     ...headerOnly,
     createReader: (path, options) =>

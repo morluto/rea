@@ -1,6 +1,7 @@
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import { truncatedInput } from "../domain/parseFailure.js";
+import { SQLITE_HEADER, hasSqliteHeader } from "../domain/sqliteFormat.js";
 import {
   hasWindowsShortcutHeader,
   SHELL_LINK_HEADER_BYTES,
@@ -13,6 +14,15 @@ import {
 } from "./PositionalArtifactReader.js";
 
 const headers = {
+  sqlite: {
+    label: "SQLite database",
+    bytes: 100,
+    matches: (prefix: Uint8Array, fileSize: number) =>
+      prefix.length >= Math.min(fileSize, SQLITE_HEADER.length) &&
+      hasSqliteHeader(prefix),
+    malformed: "SQLite header magic does not match",
+    required: "SQLite database header needs 100 bytes",
+  },
   "hermes-bytecode": {
     label: "Hermes bytecode",
     bytes: 12,
