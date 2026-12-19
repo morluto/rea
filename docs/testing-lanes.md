@@ -532,6 +532,15 @@ host, engine version and licensed edition separately. Product type alone
 does not identify a license. The shared verifier cannot establish process
 lineage on Windows, so this command cannot report a verified pass there.
 
+The verifier checks normal shutdown. To check cancellation separately,
+open the fixture in a fresh MCP session with `open_binary` and
+`provider_id: "binary-ninja-headless"`. Cancel `list_procedures` while the
+provider loads the file. Verify that REA’s Python process exits. Retry
+`list_procedures` in the same session and compare `subject.identity.sha256`
+in the returned Evidence with the fixture’s SHA-256. Call `close_binary`
+even if the retry fails. If the first request finishes before cancellation,
+report cancellation as unverified.
+
 ### Previous verification
 
 The [original contributor](https://github.com/morluto/rea/pull/7041) reported
