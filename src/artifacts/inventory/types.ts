@@ -55,6 +55,7 @@ export interface ArtifactInventoryOptions {
   readonly requestedReaderLimits?: ArtifactReaderLimitsInput | undefined;
   readonly resourceScope: ArtifactResourceScope;
   readonly expectedRootSha256?: string | undefined;
+  readonly admittedRootFormat?: "jvm-class" | undefined;
   readonly selectedPath?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
