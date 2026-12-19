@@ -1088,7 +1088,6 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 
 
 def figure_image_edits(document, path, site, output):
-    """Keep shared SVG image resources reachable after moving a figure."""
     for node in document.nodes:
         if node.tag not in ("image", "feimage"):
             continue
@@ -1153,7 +1152,6 @@ def build_translations(root, destination, finalize=None):
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
             document = Document(source, track_attribute_spans=True)
-            # All editions have the same depth relative to shared assets.
             relocated = site / localized_figure_path(path.relative_to(site), editions[0]["code"])
             images = list(figure_image_edits(document, path, site, relocated))
             spans = [
