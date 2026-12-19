@@ -394,6 +394,10 @@ is missing. `inspect-model-artifact --json` reports `unsupported_target` with
 Retrieve the complete file before checking which protocol it uses. A lone
 `0x7f`, for example, does not identify a pickle and is reported as `malformed`.
 
+A file holding only the first one to three bytes of the ZIP local header
+signature (`50 4B 03 04`) is reported the same way, with `details.field` set
+to `header`, `details.available_bytes` and `details.required_bytes` set to `4`.
+
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
 - `pytorch-zip`: the archive's single `<name>/data.pkl` record names the
