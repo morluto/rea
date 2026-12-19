@@ -16,6 +16,8 @@ const assertReadRange = (
     throw new RangeError("Invalid file read range");
 };
 
+export const MAX_FILE_HANDLE_READ_CHUNK_BYTES = 16 * 1024 * 1024;
+
 export const readFileHandleRange = async (
   handle: Pick<FileHandle, "read">,
   position: number,
@@ -32,7 +34,7 @@ export const readFileHandleRange = async (
     const { bytesRead } = await handle.read(
       bytes,
       filled,
-      length - filled,
+      Math.min(length - filled, MAX_FILE_HANDLE_READ_CHUNK_BYTES),
       position + filled,
     );
     if (bytesRead === 0) break;
