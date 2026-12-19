@@ -239,6 +239,28 @@ Node Inspector verification does not establish Electron GUI or other engine
 behavior. Browser and Inspector share CDP transport/value and file-location
 helpers; their producer workflows remain distinct.
 
+## JVM source export
+
+Run `npm run verify:jvm` on Linux or macOS with a trusted
+[Vineflower launcher](guides/artifacts/jvm-analysis.md) and a full JDK
+17 or newer. Set `REA_VINEFLOWER_COMMAND` to the absolute executable or
+put `vineflower` on `PATH`. Set `JAVA_HOME` or make `javac` and `jar`
+available on `PATH`. The verifier requires a verified process lineage,
+which is unavailable on Windows.
+
+The compiled CLI and stdio MCP analyze a Java 17 class, a JAR containing
+a nested class and a lambda, and a prefix selection with two explicit
+dependencies. It checks which overload gains an inferred `@Override` with
+the matching interface, compares omitted and unrelated dependencies, and
+refuses a missing dependency at its exact classpath index. It also compares
+source hashes, schemas, session
+availability, retained and exported Evidence, durability after shutdown
+and unchanged inputs. Case-distinct classes must both survive or publication
+must fail cleanly. The verifier never executes fixture code.
+
+`npm run test:focused -- tests/acceptance/jvmCli.test.ts` checks missing
+tools and occupied destinations without installing Vineflower.
+
 ## Android APK analysis
 
 The real Android lane also runs on Windows x64 with its matching bundled native
@@ -274,7 +296,12 @@ For a native arm64 check, manually run **Real Android metadata bridge** with
 `npm run verify:android` with the same JDK and verified fixtures. Windows 11
 arm64 runs the built-in APK signature inspection tests through the CLI and
 MCP. Those tests exercise a portable reader without starting a JADX process.
-The optional checks install locked npm dependencies on the arm64 runners.
+
+For x64, select `verify_x64` in the same workflow. Linux and Windows Server
+run `npm run verify:android` against the pinned APK and engine. The Windows
+job uses the matching native controls built and verified from the same
+revision on Linux. Both options install locked npm dependencies only on
+the selected architectures. Leave both off for the metadata checks alone.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project

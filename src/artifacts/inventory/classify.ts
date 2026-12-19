@@ -77,6 +77,7 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
+import { readJvmClassIdentity } from "../../domain/apple/jvmClassFile.js";
 import {
   hasDiskImageSignature,
   rawDiskImageHeaderTruncation,
@@ -134,6 +135,7 @@ export const classifyAndHashRootForInventory = async (
     | "asarHeaderAdmission"
     | "selectedPath"
     | "expectedRootSha256"
+    | "admittedRootFormat"
     | "espFlashSelection"
     | "selectedRootFormat"
     | "readerLimits"
@@ -219,17 +221,23 @@ export const classifyAndHashRootForInventory = async (
         options.expectedRootSha256,
         admittedDigest.sha256,
       );
-    const { admission: classified, rootNativeFacts } = await classifyRootFormat(
-      path,
-      source,
-      probes,
-      options.signal,
-      options.asarHeaderAdmission,
-      options.selectedPath,
-      options.espFlashSelection,
-      options.selectedRootFormat,
-      options.readerLimits,
-    );
+    const { admission: classified, rootNativeFacts } =
+      admittedDigest !== undefined && options.admittedRootFormat === "jvm-class"
+        ? {
+            admission: options.admittedRootFormat,
+            rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+          }
+        : await classifyRootFormat(
+            path,
+            source,
+            probes,
+            options.signal,
+            options.asarHeaderAdmission,
+            options.selectedPath,
+            options.espFlashSelection,
+            options.selectedRootFormat,
+            options.readerLimits,
+          );
     const format =
       typeof classified === "string" ? classified : classified.kind;
     const digest =
@@ -479,6 +487,13 @@ const classifyRootFormat = async (
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
   }
+  if (evidence.fatHeader.state === "not-fat" && evidence.fatHeader.jvmClass)
+    return { admission: "jvm-class", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  if (
+    archiveBytes > evidence.prefix.length &&
+    (await readJvmClassIdentity(evidence.prefix, archiveBytes, read))
+  )
+    return { admission: "jvm-class", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   if (nesContainerFormat(evidence.prefix) !== undefined)
     return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const mzTruncation = dosMzFixedHeaderTruncation(
