@@ -3007,6 +3007,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn("translation-notice", (output / "fr/index.html").read_text())
             self.assertIn('data-language="fr"', (output / "index.html").read_text())
 
+    def test_language_inventory_does_not_silently_replace_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/languages.json"
+            path.parent.mkdir(parents=True)
+            path.write_text('[{"code":"en","name":"English","readme":"README.md","dir":"rtl","dir":"ltr"}]')
+            with self.assertRaisesRegex(ValueError, "languages.json.*duplicate.*dir"):
+                languages(root)
+
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
