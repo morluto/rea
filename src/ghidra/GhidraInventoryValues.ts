@@ -1,7 +1,16 @@
+import {
+  type GhidraNamingRequest,
+  parseGhidraAddressNameResult,
+} from "./GhidraAddressNameValues.js";
+import { GHIDRA_INVENTORY_OPERATIONS } from "./GhidraInventoryOperations.js";
+import { exportBodyMetadataSchema } from "../domain/native/nativeOperationFacts.js";
 import { nativeSearchFields } from "../domain/native/nativeSearch.js";
 import { nativeSymbolMetadataSchema } from "../domain/native/nativeSymbol.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
-import { nativeByteReadSchema } from "../domain/native/nativeByteRead.js";
+import {
+  MAX_READ_BYTES_LENGTH,
+  nativeByteReadSchema,
+} from "../domain/native/nativeByteRead.js";
 import { z } from "zod";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import {
@@ -11,6 +20,13 @@ import {
   byteSearchResultSchema,
 } from "../domain/native/bytePattern.js";
 import {
+  MAX_INSTRUCTION_SEARCH_MATCHES,
+  instructionQueryFields,
+  instructionSearchResultSchema,
+  validateInstructionSearch,
+} from "../domain/native/nativeInstructionSearch.js";
+import {
+  normalizeNativeLoadImageObservation,
   nativeLoadImageObservationSchema,
   type NativeLoadImageObservation,
 } from "../domain/native/nativeLoadImage.js";
@@ -20,52 +36,29 @@ import {
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import { projectBinaryOverview } from "../domain/native/nativeSegments.js";
+import { outputContractDiagnostics } from "../domain/native/nativeProviderOutput.js";
 import {
   availableFunctionBodySchema,
   functionBodyEntryAgrees,
+  type functionBodySchema,
 } from "../domain/native/functionBody.js";
 import { procedureIdentitySchema } from "../domain/native/procedureInfo.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 
-/**
- * Direct inventory operations admitted by the Ghidra adapter. All are reads
- * except the naming operations, which edit the ephemeral session database.
- */
-export const GHIDRA_INVENTORY_OPERATIONS = [
-  "read_binary_inventory_summary",
-  "inspect_native_load_image",
-  "read_bytes",
-  "search_bytes",
-  "address_to_file_offset",
-  "address_name",
-  "list_documents",
-  "list_names",
-  "list_procedures",
-  "list_segments",
-  "list_strings",
-  "procedure_address",
-  "resolve_containing_procedure",
-  "search_procedures",
-  "search_strings",
-  "set_address_name",
-  "set_addresses_names",
-] as const;
-
-/** Inventory operations that write analyst names into the session database. */
 export const GHIDRA_NAMING_OPERATIONS = [
   "set_address_name",
   "set_addresses_names",
 ] as const satisfies readonly GhidraInventoryOperation[];
 
-/** One direct inventory operation implemented by the packaged Java bridge. */
+type GhidraNamingOperation = (typeof GHIDRA_NAMING_OPERATIONS)[number];
+
 export type GhidraInventoryOperation =
   (typeof GHIDRA_INVENTORY_OPERATIONS)[number];
 
 const operationSet: ReadonlySet<string> = new Set(GHIDRA_INVENTORY_OPERATIONS);
 
-/** Narrow an application operation to the Ghidra inventory surface. */
 export const isGhidraInventoryOperation = (
   operation: string,
 ): operation is GhidraInventoryOperation => operationSet.has(operation);
@@ -73,7 +66,6 @@ export const isGhidraInventoryOperation = (
 export const ghidraIdentifierSchema = z.string().min(1);
 const identifier = ghidraIdentifierSchema;
 const document = identifier.nullable().default(null);
-/** Caller address spelling; the bridge resolves its space and emits canonical output. */
 export const ghidraInputAddressSchema = z
   .string()
   .regex(
@@ -99,11 +91,22 @@ const inputSchemas = {
       cursor: z.string().min(1).optional(),
     })
     .superRefine(validateBytePattern),
+  search_instructions: z
+    .strictObject({
+      ...instructionQueryFields,
+      document,
+      procedure: identifier.optional(),
+      start: explicitAddress.optional(),
+      end: explicitAddress.optional(),
+      limit: z.int().min(1).max(MAX_INSTRUCTION_SEARCH_MATCHES).default(100),
+      cursor: z.string().min(1).optional(),
+    })
+    .superRefine(validateInstructionSearch),
   inspect_native_load_image: z.strictObject({}),
   read_bytes: z.strictObject({
     document,
     address: explicitAddress,
-    length: z.int().min(1).max(Number.MAX_SAFE_INTEGER).default(256),
+    length: z.int().min(1).max(MAX_READ_BYTES_LENGTH).default(256),
   }),
   address_to_file_offset: z.strictObject({
     document,
@@ -136,19 +139,50 @@ const inputSchemas = {
     ),
 } satisfies Readonly<Record<GhidraInventoryOperation, z.ZodType>>;
 
-/** Validate and default one provider request before it crosses the socket. */
+type GhidraInventoryInputAdmission =
+  | {
+      readonly ok: true;
+      readonly value: Readonly<Record<string, JsonValue>>;
+      readonly namingRequest: GhidraNamingRequest | null;
+    }
+  | { readonly ok: false; readonly error: AnalysisInputError };
+
 export const parseGhidraInventoryInput = (
   operation: GhidraInventoryOperation,
   value: Readonly<Record<string, JsonValue>>,
-): Result<Readonly<Record<string, JsonValue>>, AnalysisInputError> => {
+): GhidraInventoryInputAdmission => {
+  const failure = (
+    issues: readonly z.core.$ZodIssue[],
+    cause: unknown,
+  ): Extract<GhidraInventoryInputAdmission, { readonly ok: false }> => ({
+    ok: false,
+    error: analysisInputErrorFromIssues(operation, issues, value, { cause }),
+  });
+
+  if (operation === "set_address_name") {
+    const parsed = inputSchemas.set_address_name.safeParse(value);
+    return parsed.success
+      ? {
+          ok: true,
+          value: parsed.data,
+          namingRequest: { keys: [parsed.data.address] },
+        }
+      : failure(parsed.error.issues, parsed.error);
+  }
+  if (operation === "set_addresses_names") {
+    const parsed = inputSchemas.set_addresses_names.safeParse(value);
+    return parsed.success
+      ? {
+          ok: true,
+          value: parsed.data,
+          namingRequest: { keys: Object.keys(parsed.data.names) },
+        }
+      : failure(parsed.error.issues, parsed.error);
+  }
   const parsed = inputSchemas[operation].safeParse(value);
-  if (!parsed.success)
-    return err(
-      analysisInputErrorFromIssues(operation, parsed.error.issues, value, {
-        cause: parsed.error,
-      }),
-    );
-  return ok(parsed.data);
+  return parsed.success
+    ? { ok: true, value: parsed.data, namingRequest: null }
+    : failure(parsed.error.issues, parsed.error);
 };
 
 const symbolFacts = z
@@ -167,11 +201,9 @@ const procedureFacts = z
     thunk_target: nativeAddressObservationSchema.nullable(),
   })
   .strict();
-/** Ghidra FunctionManager classification, independent of body ownership inference. */
 export const ghidraFunctionClassificationSchema = procedureFacts
   .extend({ provenance: z.literal("ghidra-function-manager") })
   .strict();
-/** Require complete canonical AddressSet evidence on every Ghidra function identity. */
 export const ghidraFunctionBodySchema = availableFunctionBodySchema.safeExtend({
   provenance: z.literal("ghidra-function-body-address-set"),
   ranges: z.array(
@@ -182,7 +214,14 @@ export const ghidraFunctionBodySchema = availableFunctionBodySchema.safeExtend({
   ),
 });
 
-/** Canonical Ghidra identity, retaining the generic dossier's name and symbol admission. */
+export const ghidraProcedureBodyEntryAgrees = (
+  body: z.infer<typeof functionBodySchema>,
+  entry: string,
+  external: boolean,
+): boolean =>
+  functionBodyEntryAgrees(body, entry) &&
+  (!body.available || external || body.contains_entry);
+
 export const ghidraFunctionIdentitySchema = procedureIdentitySchema
   .safeExtend({
     address: nativeAddressObservationSchema,
@@ -197,7 +236,6 @@ export const ghidraFunctionIdentitySchema = procedureIdentitySchema
       });
   });
 
-/** Inventory identities require a nonempty name and an explicit symbol observation. */
 export const ghidraProcedureIdentitySchema =
   ghidraFunctionIdentitySchema.safeExtend({
     name: z.string().min(1),
@@ -220,6 +258,9 @@ const addressedItem = z
   .object({ ...baseItem, symbol: symbolFacts.exactOptional() })
   .strict();
 const procedureItem = addressedItem.extend({ procedure: procedureFacts });
+const procedureMatchItem = procedureItem.extend({
+  matched_aliases: z.array(z.string().min(1)).min(1).exactOptional(),
+});
 const stringItem = z.object({ ...baseItem, string: stringFacts }).strict();
 
 const availablePermissions = z
@@ -298,6 +339,13 @@ const canonicalByteCoverage = byteCoverage.blocks.element.safeExtend({
   end: nativeAddressObservationSchema,
 });
 
+const instructionMatch = instructionSearchResultSchema.shape.matches.element;
+const canonicalInstructionRange = z.strictObject({
+  start: nativeAddressObservationSchema,
+  end: nativeAddressObservationSchema,
+});
+const instructionSearched = instructionSearchResultSchema.shape.searched;
+
 const resultSchemas = {
   read_binary_inventory_summary: z
     .strictObject({
@@ -313,6 +361,25 @@ const resultSchemas = {
       blocks: z.array(canonicalByteCoverage),
       skipped_uninitialized: z.array(canonicalByteCoverage),
       skipped_not_loaded: z.array(canonicalByteCoverage),
+      skipped_overlays: z.array(canonicalByteCoverage),
+    }),
+  }),
+  search_instructions: instructionSearchResultSchema.safeExtend({
+    matches: z
+      .array(
+        instructionMatch.safeExtend({
+          address: nativeAddressObservationSchema,
+          procedure: instructionMatch.shape.procedure
+            .unwrap()
+            .safeExtend({ address: nativeAddressObservationSchema })
+            .nullable(),
+        }),
+      )
+      .max(MAX_INSTRUCTION_SEARCH_MATCHES),
+    searched: instructionSearched.safeExtend({
+      ranges: z.array(canonicalInstructionRange),
+      first: nativeAddressObservationSchema.nullable(),
+      last: nativeAddressObservationSchema.nullable(),
     }),
   }),
   inspect_native_load_image: nativeLoadImageObservationSchema,
@@ -326,27 +393,41 @@ const resultSchemas = {
   address_name: z.string().nullable(),
   list_documents: z.array(z.string().min(1)).length(1),
   list_names: z.array(symbolItem),
-  list_procedures: z.array(procedureItem),
+  list_procedures: z.array(
+    procedureItem
+      .extend({ export_body_metadata: z.unknown().exactOptional() })
+      .transform(({ export_body_metadata: advisory, ...row }) => {
+        if (advisory === undefined) return row;
+        const parsed = exportBodyMetadataSchema.safeParse(advisory);
+        return parsed.success &&
+          ghidraProcedureBodyEntryAgrees(
+            parsed.data.body,
+            row.address,
+            row.procedure.external,
+          )
+          ? { ...row, export_body_metadata: parsed.data }
+          : row;
+      }),
+  ),
   list_segments: z.array(segment),
   list_strings: z.array(stringItem),
   procedure_address: nativeAddressObservationSchema,
   resolve_containing_procedure: containingProcedure,
-  search_procedures: z.array(addressedItem),
-  search_strings: z.array(addressedItem),
-  set_address_name: z.boolean(),
-  set_addresses_names: z.record(z.string(), z.boolean()),
-} satisfies Readonly<Record<GhidraInventoryOperation, z.ZodType>>;
+  search_procedures: z.array(procedureMatchItem),
+  search_strings: z.array(stringItem),
+} satisfies Readonly<
+  Record<Exclude<GhidraInventoryOperation, GhidraNamingOperation>, z.ZodType>
+>;
 
-/** The format owner retains raw output only when projection omits reported facts. */
 export interface ParsedGhidraInventoryResult<Value = JsonValue> {
   readonly value: Value;
   readonly rawResult?: JsonValue;
 }
 
-/** Validate exact Java-bridge output and own its Evidence representation. */
 export function parseGhidraInventoryResult(
   operation: "inspect_native_load_image",
   value: JsonValue,
+  namingRequest: GhidraNamingRequest | null,
 ): Result<
   ParsedGhidraInventoryResult<NativeLoadImageObservation>,
   AnalysisOutputError
@@ -354,10 +435,12 @@ export function parseGhidraInventoryResult(
 export function parseGhidraInventoryResult(
   operation: GhidraInventoryOperation,
   value: JsonValue,
+  namingRequest: GhidraNamingRequest | null,
 ): Result<ParsedGhidraInventoryResult, AnalysisOutputError>;
 export function parseGhidraInventoryResult(
   operation: GhidraInventoryOperation,
   value: JsonValue,
+  namingRequest: GhidraNamingRequest | null,
 ): Result<
   ParsedGhidraInventoryResult<JsonValue | NativeLoadImageObservation>,
   AnalysisOutputError
@@ -365,28 +448,30 @@ export function parseGhidraInventoryResult(
   if (operation === "inspect_native_load_image") {
     const parsed = resultSchemas.inspect_native_load_image.safeParse(value);
     return parsed.success
-      ? ok({ value: parsed.data, rawResult: value })
-      : err(inventoryOutputFailure(operation, parsed.error));
+      ? ok({ value: normalizeNativeLoadImageObservation(parsed.data) })
+      : err(inventoryOutputFailure(operation, parsed.error, value));
+  }
+  if (operation === "set_address_name" || operation === "set_addresses_names") {
+    return parseGhidraAddressNameResult(operation, value, namingRequest);
   }
   const parsed = resultSchemas[operation].safeParse(value);
   return parsed.success
     ? ok({
-        value: jsonValueSchema.parse(parsed.data),
-        // The overview omits detailed segment permissions, sections and provenance.
-        // Load-image observations above undergo separate local attestation.
+        value: parsed.data as JsonValue,
         ...(operation === "read_binary_inventory_summary"
           ? { rawResult: value }
           : {}),
       })
-    : err(inventoryOutputFailure(operation, parsed.error));
+    : err(inventoryOutputFailure(operation, parsed.error, value));
 }
 
 const inventoryOutputFailure = (
   operation: GhidraInventoryOperation,
-  cause: unknown,
+  cause: z.ZodError,
+  value: JsonValue,
 ): AnalysisOutputError =>
   new AnalysisOutputError(
     operation,
     "Ghidra bridge output did not match the inventory contract",
-    { cause },
+    { cause, diagnostics: outputContractDiagnostics(cause, value) },
   );

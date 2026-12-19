@@ -1,19 +1,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  AnalysisCancelledError,
   AnalysisTimeoutError,
+  cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { idaRegistrationTimeoutGuidance } from "./IdaConfiguration.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { IdaMcpConnection } from "./IdaMcpConnection.js";
 import { busyHealthSchema } from "./IdaProtocolValues.js";
+import { isAbortOf } from "../process/SignalAbort.js";
+import { isRecord } from "../kernel/isRecord.js";
 
-/** Pause between health reads while a freshly opened worker reports itself busy. */
 const BUSY_HEALTH_RETRY_MS = 100;
-/** Only a tool-name-shaped value is repeated; other producer text is not echoed into errors. */
 const BUSY_TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/u;
 
-/** Time source and pause used by the wait; tests substitute a virtual clock. */
 export interface BusyHealthClock {
   now(): number;
   delay(ms: number, signal: AbortSignal | undefined): Promise<void>;
@@ -28,24 +28,13 @@ const busyToolName = (tool: string | undefined): string =>
   tool !== undefined && BUSY_TOOL_NAME.test(tool) ? tool : "unknown";
 
 const isBusyStatus = (raw: JsonValue): boolean =>
-  typeof raw === "object" &&
-  raw !== null &&
-  !Array.isArray(raw) &&
-  raw["status"] === "busy";
+  isRecord(raw) && raw["status"] === "busy";
 
 interface LastBusyHealth {
   readonly raw: JsonValue;
   readonly tool: string;
 }
 
-/**
- * Reads `server_health` until the worker stops reporting a transient busy
- * state. The wait ends when the worker answers, the caller aborts, or the
- * registration's request deadline has elapsed; once it has elapsed no further
- * read is started and the last busy observation is reported. Any other payload
- * is returned for the caller's strict parse, except an invalid busy payload,
- * which keeps its own diagnostic.
- */
 export const readSettledHealth = async (
   connection: IdaMcpConnection,
   {
@@ -64,10 +53,7 @@ export const readSettledHealth = async (
   const remaining = (): number => timeoutMs - (clock.now() - started);
   let lastBusy: LastBusyHealth | undefined;
   for (;;) {
-    if (signal?.aborted)
-      throw new AnalysisCancelledError("server_health", {
-        cause: signal.reason,
-      });
+    if (isAborted(signal)) throw cancelledBy("server_health", signal);
     const budgetMs = remaining();
     if (budgetMs <= 0)
       throw lastBusy === undefined
@@ -110,20 +96,10 @@ export const readSettledHealth = async (
     try {
       await clock.delay(Math.min(BUSY_HEALTH_RETRY_MS, remaining()), signal);
     } catch (cause: unknown) {
-      if (
-        signal?.aborted &&
-        cause instanceof Error &&
-        cause.name === "AbortError"
-      )
-        throw new AnalysisCancelledError("server_health", {
-          cause: signal.reason,
-        });
+      if (isAbortOf(cause, signal)) throw cancelledBy("server_health", signal);
       throw cause;
     }
-    if (signal?.aborted)
-      throw new AnalysisCancelledError("server_health", {
-        cause: signal.reason,
-      });
+    if (isAborted(signal)) throw cancelledBy("server_health", signal);
     if (remaining() <= 0) throw expired();
   }
 };

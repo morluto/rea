@@ -1,10 +1,11 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { heldAmpersandSpellings } from "./environmentStateWriteCreateCalls.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
   ownMember,
   isObject,
-  locateItem,
+  locateItems,
   pointerTo,
   same,
   scalarText,
@@ -32,7 +33,8 @@ import {
   slugSpellings,
   sortedStrings,
   type ClockFormat,
-} from "./environmentStateWriteValues.js";
+  type ClockReading,
+} from "../environment/environmentStateWriteValues.js";
 import {
   composedValue,
   createdComposer,
@@ -41,7 +43,7 @@ import { referenceRule } from "./environmentStateWriteReferences.js";
 import {
   fittedClockFormat,
   showsFixedWidth,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   COPY_MIN_LENGTH,
   instantMembers,
@@ -55,6 +57,7 @@ import {
   GENERATED,
 } from "./environmentStateWriteGenerated.js";
 import {
+  createdMadeObject,
   createdNestedClock,
   createdToken,
   isClockNear,
@@ -71,30 +74,22 @@ import {
   type UpdateEvidence,
 } from "./environmentStateWriteChanges.js";
 
-/** What explaining a create reads: the observed entity, the call that wrote it and the entities it joined. */
 export interface CreateEvidence {
   readonly entity: JsonObject;
   readonly call: WriteCall & { readonly body: JsonObject };
   readonly idField: string;
-  /** The request's start in epoch milliseconds, when the timeline is timed. */
   readonly startMs: number | undefined;
   readonly collection: readonly JsonObject[];
   readonly type: readonly JsonObject[];
-  /** The entities of any type the state holds under an id. */
   readonly named?: (id: string) => readonly StateEntity[];
-  /** Composed rules another call of the tool learned, which explain a field here when they spell its value. */
   readonly hints?: readonly FieldRule[];
 }
 
-/** What explaining a create looks values up in, built once per request body. */
 interface BodyIndex {
-  /** Each body string long enough to show a copy, at its shallowest pointer (breadth-first, members in order). */
   readonly copies: ReadonlyMap<string, string>;
-  /** Each slug a top-level string member slugs to, other than its own value, from the first such member. */
   readonly slugs: ReadonlyMap<string, SlugSource>;
 }
 
-/** Add a string's slugs to an index, keeping the first member that spells each; `own` keeps one equal to the string. */
 const addSlugs = (
   slugs: Map<string, SlugSource>,
   member: string,
@@ -109,13 +104,11 @@ const addSlugs = (
       });
 };
 
-/** Index a request body once, so explaining each field looks values up rather than walking the body again. */
 const indexBody = (body: JsonObject): BodyIndex => {
   const copies = new Map<string, string>();
   const pending: { readonly value: JsonValue; readonly pointer: string }[] = [
     { value: body, pointer: "" },
   ];
-  // An index walks the queue: shifting a wide body's values one by one would take quadratic time.
   for (let at = 0; at < pending.length; at += 1) {
     const next = pending[at]!;
     if (typeof next.value === "string") {
@@ -140,7 +133,6 @@ const indexBody = (body: JsonObject): BodyIndex => {
   return { copies, slugs };
 };
 
-/** One more than the largest integer the members hold in the field, or undefined when none holds one. */
 export const nextInteger = (
   members: readonly JsonObject[],
   field: string,
@@ -166,13 +158,12 @@ const identityRule = (field: string, value: JsonValue): FieldRule => ({
         : "token",
 });
 
-/** The rule a request explains a created field by, before generated values and templates are considered. */
 const requestRule = (
   evidence: CreateEvidence,
   index: BodyIndex,
   field: string,
   value: JsonValue,
-): FieldRule | undefined => {
+): FieldRule | "ambiguous-path" | undefined => {
   const { body, pathValues } = evidence.call;
   if (Object.hasOwn(body, field) && same(body[field], value))
     return { field, rule: "echo" };
@@ -183,15 +174,16 @@ const requestRule = (
     if (from !== undefined) return { field, rule: "copy", from };
   }
   const text = scalarText(value);
-  for (const [name, pathValue] of pathValues)
-    if (text !== undefined && text === pathValue)
-      return { field, rule: "path", from: name };
+  const paths = [...pathValues].filter(
+    ([, value]) => text !== undefined && text === value,
+  );
+  if (paths.length > 1) return "ambiguous-path";
+  if (paths.length === 1) return { field, rule: "path", from: paths[0]![0] };
   const slugged = typeof value === "string" && value.length >= 3;
   const source = slugged ? index.slugs.get(value) : undefined;
   return source === undefined ? undefined : slugRule(field, source);
 };
 
-/** A clock's format, trimmed when the type's values of the field show its fraction trimmed and none shows a fixed width. */
 const learnedClockFormat = (
   format: ClockFormat,
   field: string,
@@ -210,7 +202,6 @@ const learnedClockFormat = (
     : learned;
 };
 
-/** A created large integer's proof, as a time-based id's: no entity of its type holds it and each holds a distinct one of the same length and kind; linked when another field holds it too, as a number at any depth or delimited in a nested string, which seeding cannot keep. */
 export const createdInteger = (
   field: string,
   entity: JsonObject,
@@ -251,7 +242,6 @@ export const createdInteger = (
     : "independent";
 };
 
-/** The rule a created field's generated value follows, if it follows one. */
 const generatedRule = (
   evidence: CreateEvidence,
   field: string,
@@ -281,10 +271,12 @@ const generatedRule = (
     return { field, rule: "unique" };
   if (createdToken(field, evidence.entity, evidence.type) === "independent")
     return { field, rule: "unique" };
-  return createdNestedClock(field, value, evidence);
+  return (
+    createdNestedClock(field, value, evidence) ??
+    createdMadeObject(field, value, evidence)
+  );
 };
 
-/** Pinned members less those a reference reads: it rebuilds the object they name for any held entity. */
 const unreferenced = (
   rules: readonly FieldRule[],
   pinned: Set<string>,
@@ -294,7 +286,6 @@ const unreferenced = (
   return pinned;
 };
 
-/** Body members the application stored as sent, and the others with what they were sent. */
 const bodyOf = (
   body: JsonObject,
   echoed: ReadonlySet<string>,
@@ -309,12 +300,6 @@ const bodyOf = (
   kinds: [],
 });
 
-/** Explain every field of a created entity: echoed, copied, path, slug, generated, template or constant (unlisted). */
-/**
- * A slug rule as the held entities spell `&`: as the word when the call slugged none and they spell it so, and no rule
- * when they spell it both ways, or otherwise than the call did or in a way neither spelling gives. Other rules pass
- * unchanged.
- */
 const heldSlugRule = (
   rule: FieldRule | undefined,
   sent: JsonObject,
@@ -334,7 +319,6 @@ const heldSlugRule = (
     : rule;
 };
 
-/** Whether a composed string spells a field besides the one a template rebuilds it around, such as a title's slug beside a generated id. */
 const spellsMore = (composed: FieldRule, template: FieldRule): boolean =>
   composed.rule === "composed" &&
   template.rule === "template" &&
@@ -350,10 +334,15 @@ export const explainCreate = (
   const ruled: FieldRule[] = [];
   const unexplained: string[] = [];
   const index = indexBody(evidence.call.body);
-  // The member each slug the held entities' `&` spellings refused was slugged from.
   const refusedSlugs = new Map<string, string>();
+  let ambiguousPath = false;
   for (const [field, value] of Object.entries(evidence.entity)) {
     const requested = requestRule(evidence, index, field, value);
+    if (requested === "ambiguous-path") {
+      ambiguousPath = true;
+      unexplained.push(field);
+      continue;
+    }
     const held = heldSlugRule(requested, evidence.call.body, evidence.type);
     if (requested?.rule === "slug" && held === undefined)
       refusedSlugs.set(field, requested.from);
@@ -367,7 +356,6 @@ export const explainCreate = (
     else ruled.push(rule);
   }
   const rules = siblingTrimmedClocks(ruled, evidence.entity, ...evidence.type);
-  // Generated values first, then copies: an echoed value may recur in unrelated text, a copied one is the call's own unless also echoed.
   const echoed = new Set(
     rules.flatMap((rule) =>
       rule.rule === "echo"
@@ -385,11 +373,17 @@ export const explainCreate = (
   ];
   const constants: string[] = [];
   const composed = createdComposer(evidence.entity, rules, evidence.type);
+  const hints = new Map<string, Extract<FieldRule, { rule: "composed" }>[]>();
+  const indexHints = unexplained.length > 1;
+  if (indexHints)
+    for (const rule of evidence.hints ?? [])
+      if (rule.rule === "composed") appendToMapList(hints, rule.field, rule);
   for (const field of unexplained) {
-    const hinted = evidence.hints?.find(
+    const candidates = indexHints ? hints.get(field) : evidence.hints;
+    const hinted = candidates?.find(
       (rule) =>
-        rule.field === field &&
         rule.rule === "composed" &&
+        rule.field === field &&
         composedValue(rule.parts, evidence.entity) ===
           ownMember(evidence.entity, field),
     );
@@ -413,13 +407,11 @@ export const explainCreate = (
   const templates = rules.flatMap((rule) =>
     rule.rule === "template" ? [rule.field] : [],
   );
-  // A composed string rebuilds the values it names, so only its literal text can tie it.
   const literals = rules.flatMap((rule) =>
     rule.rule === "composed"
       ? rule.parts.flatMap((part) => ("text" in part ? [part.text] : []))
       : [],
   );
-  // A member whose value a template cannot rebuild, or that a constant derives from, is accepted only with its recorded value.
   const texts = [...constants, ...templates];
   const stranded = strandedCopies(rules, evidence.entity, texts);
   const referenced = new Set([
@@ -430,7 +422,6 @@ export const explainCreate = (
       evidence.named ?? (() => []),
     ),
     ...instantMembers(evidence.call.body, evidence.entity, constants),
-    // A refused slug kept as recorded is right only for the name it was slugged from.
     ...constants.flatMap((field) => {
       const from = refusedSlugs.get(field);
       return from === undefined ? [] : [from];
@@ -444,7 +435,6 @@ export const explainCreate = (
     rules.filter((rule) => !stranded.has(rule.field)),
     evidence.entity,
   );
-  // A member sent empty is one a form sends for a field left as it was, which a caller may leave out.
   const blank = Object.entries(evidence.call.body).flatMap(([member, sent]) =>
     isBlankValue(sent) ? [{ member, sent }] : [],
   );
@@ -462,17 +452,17 @@ export const explainCreate = (
   return {
     rules,
     body: blank.length === 0 ? shaped : { ...shaped, blank },
-    // A template rebuilds only its generated value, so other text it keeps ties it like a constant.
-    tied: [
-      ...[...constants, ...templates].map((field) =>
-        ownMember(evidence.entity, field)!,
-      ),
-      ...literals,
-    ].some((text) => tokens.some((token) => containsDelimited(text, token))),
+    tied:
+      ambiguousPath ||
+      [
+        ...[...constants, ...templates].map((field) =>
+          ownMember(evidence.entity, field)!,
+        ),
+        ...literals,
+      ].some((text) => tokens.some((token) => containsDelimited(text, token))),
   };
 };
 
-/** Each slug an echoed string member slugs to, from the first such member. */
 const echoedSlugs = (
   body: JsonObject,
   echoed: ReadonlySet<string>,
@@ -485,12 +475,11 @@ const echoedSlugs = (
   return slugs;
 };
 
-/** A reference an earlier call showed for a field this call left as it was, when the call names the entity the field repeats through its member. */
 const keptReference = (
   evidence: UpdateEvidence,
   field: string,
+  known: Extract<FieldRule, { rule: "reference" }> | undefined,
 ): FieldRule | undefined => {
-  const known = evidence.references?.find((rule) => rule.field === field);
   if (known === undefined || evidence.named === undefined) return undefined;
   const shown = referenceRule(
     field,
@@ -503,14 +492,12 @@ const keptReference = (
     : undefined;
 };
 
-/** Explain an update: echoed members, fixed members whose stored value is constant, and the changes it made unsent. */
 export const explainUpdate = (
   evidence: UpdateEvidence,
 ): {
   readonly rules: FieldRule[];
   readonly body: WriteBody;
   readonly unexplained: string[];
-  /** Unsent clocks left as they were in the call's own second, which the call cannot show it stamps. */
   readonly unstamped: string[];
 } => {
   const { body } = evidence.call;
@@ -518,16 +505,14 @@ export const explainUpdate = (
   const rules: FieldRule[] = [];
   const echoed = new Set<string>();
   const unexplained: string[] = [];
-  // A member the application replaces with a value it generates is accepted with any value.
+  const defaults: { readonly member: string; readonly value: JsonValue }[] = [];
   const generated = new Set<string>();
   let identity: string | null = null;
-  // Two clocks sent back unchanged in the call's second cannot both be ones it stamps anew, as a whole-object PUT shows.
   const held = Object.keys(body).filter(
     (member) =>
       member !== evidence.idField && heldClock(evidence, member, body[member]!),
   );
   for (const [member, sent] of Object.entries(body)) {
-    // The identity is the entity's key: the path's id repeated is the identity member; another value is one the application ignored, or used to re-key the entity, which no rule models.
     if (member === evidence.idField) {
       if (scalarText(sent) === evidence.id) identity = member;
       else if (
@@ -553,30 +538,33 @@ export const explainUpdate = (
     if (rule.rule === "echo") echoed.add(member);
     else if (rule.rule !== "constant") generated.add(member);
   }
-  // Serving keeps every field an update does not write, so one a read shows the update removed is a change no rule models.
-  if (evidence.readFields !== undefined)
+  if (evidence.readFields !== undefined) {
+    const readFields = new Set(evidence.readFields);
     for (const field of Object.keys(evidence.before))
-      if (
-        evidence.readFields.includes(field) &&
-        !Object.hasOwn(evidence.after, field)
-      )
+      if (readFields.has(field) && !Object.hasOwn(evidence.after, field))
         unexplained.push(field);
+  }
+  const references = new Map<
+    string,
+    Extract<FieldRule, { rule: "reference" }>
+  >();
+  for (const rule of evidence.references ?? [])
+    if (!references.has(rule.field)) references.set(rule.field, rule);
+  const shownFields = new Set(evidence.shown);
   const slugs = echoedSlugs(body, echoed);
   for (const field of Object.keys(evidence.after)) {
     if (
       Object.hasOwn(body, field) ||
-      (!Object.hasOwn(evidence.before, field) &&
-        !(evidence.shown ?? []).includes(field))
+      (!Object.hasOwn(evidence.before, field) && !shownFields.has(field))
     )
       continue;
     if (
       same(ownMember(evidence.before, field), ownMember(evidence.after, field))
     ) {
-      const kept = keptReference(evidence, field);
+      const kept = keptReference(evidence, field, references.get(field));
       if (kept !== undefined) rules.push(kept);
       continue;
     }
-    // An empty list or map one answer spells `null` and another `[]` or `{}` is unchanged.
     if (
       emptySpellings(
         ownMember(evidence.before, field),
@@ -589,14 +577,18 @@ export const explainUpdate = (
       body,
       knownEntities,
     );
-    if (rule === undefined) unexplained.push(field);
-    else rules.push(rule);
+    if (rule !== undefined) rules.push(rule);
+    else if (
+      evidence.method === "PUT" &&
+      isBlankValue(ownMember(evidence.after, field)) &&
+      !isBlankValue(ownMember(evidence.before, field))
+    )
+      defaults.push({ member: field, value: evidence.after[field]! });
+    else unexplained.push(field);
   }
   rules.push(...pairedStamps(evidence, rules));
-  // A member a reference reads names an entity, which any held one may be.
   for (const rule of rules)
     if (rule.rule === "reference") echoed.add(rule.member);
-  // Serving renews one UUID alike in every field, so the call must have.
   unexplained.push(...unexplainedRenewals(rules, evidence));
   const pinned = unreferenced(rules, pinnedEchoes(evidence.after, body));
   const shaped = bodyOf(
@@ -610,17 +602,16 @@ export const explainUpdate = (
   );
   return {
     rules,
-    body: { ...shaped, identity },
+    body: {
+      ...shaped,
+      identity,
+      ...(defaults.length === 0 ? {} : { defaults }),
+    },
     unexplained,
     unstamped: sameSecondClocks(evidence),
   };
 };
 
-/**
- * How a write's response carries the entity it wrote: an object with the type's identity field
- * equal to the id (entity), the id alone at the root or in one member (identity), nothing
- * (empty), or anything else (recorded).
- */
 export const responseShapeOf = (
   ordinal: number,
   body: JsonValue | undefined,
@@ -629,8 +620,11 @@ export const responseShapeOf = (
 ): WriteResponse => {
   if (empty) return { ordinal, shape: "empty", pointer: null };
   if (body === undefined) return { ordinal, shape: "recorded", pointer: null };
-  const located = locateItem(body, entity.id);
-  if (located?.keys.includes(entity.idField) === true)
+  const candidates = locateItems(body, entity.id, entity.idField);
+  if (candidates.length > 1)
+    return { ordinal, shape: "recorded", pointer: null };
+  const located = candidates[0];
+  if (located !== undefined)
     return { ordinal, shape: "entity", pointer: located.pointer };
   if (scalarText(body) === entity.id)
     return { ordinal, shape: "identity", pointer: "" };
@@ -648,7 +642,11 @@ export const responseShapeOf = (
   return { ordinal, shape: "recorded", pointer: null };
 };
 
-/** Order two field values as numbers, instants or text; undefined when they are not comparable. */
+const compareClockReadings = (
+  left: ClockReading,
+  right: ClockReading,
+): number => left.ms - right.ms || left.subMillisecond - right.subMillisecond;
+
 export const compareValues = (
   left: JsonValue | undefined,
   right: JsonValue | undefined,
@@ -656,18 +654,17 @@ export const compareValues = (
   const [a, b] = [integerOf(left), integerOf(right)];
   if (a !== undefined && b !== undefined) return a - b;
   const [c, d] = [readClock(left), readClock(right)];
-  if (c !== undefined && d !== undefined)
-    return c.ms - d.ms || c.subMillisecond - d.subMillisecond;
+  if (c !== undefined && d !== undefined) return compareClockReadings(c, d);
   return typeof left === "string" && typeof right === "string"
     ? compare(left, right)
     : undefined;
 };
 
-/** Whether the members are strictly ordered by the field in the direction. */
 export const orderedBy = (
   members: readonly JsonObject[],
   field: string,
   direction: "ascending" | "descending",
+  ties: "allow" | "reject" = "reject",
 ): boolean =>
   members.every((member, index) => {
     if (index === 0) return true;
@@ -676,18 +673,15 @@ export const orderedBy = (
       ownMember(member, field),
     );
     return (
-      order !== undefined && (direction === "ascending" ? order < 0 : order > 0)
+      order !== undefined &&
+      ((ties === "allow" && order === 0) ||
+        (direction === "ascending" ? order < 0 : order > 0))
     );
   });
 
-/** A version 4 UUID, which is random and so orders nothing. */
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
-/**
- * Whether a collection's identities order nothing: version 4 UUIDs, or values every creation clock
- * lists in another order. Time-ordered ids (ObjectId, ULID, TSID, version 7 UUIDs) follow a clock.
- */
 export const randomIdentities = (
   members: readonly JsonObject[],
   idField: string,
@@ -702,24 +696,18 @@ export const randomIdentities = (
     (left, right) =>
       compareValues(ownMember(left, idField), ownMember(right, idField)) ?? 0,
   );
-  return clocks.every((clock) =>
-    byId.some(
-      (member, index) =>
-        index > 0 &&
-        (compareValues(
-          ownMember(byId[index - 1]!, clock),
-          ownMember(member, clock),
-        ) ?? 1) > 0,
-    ),
-  );
+  return clocks.every((clock) => {
+    const values = byId.flatMap((member) => {
+      const reading = readClock(ownMember(member, clock));
+      return reading === undefined ? [] : [reading];
+    });
+    return values.some((value, index) => {
+      if (index === 0) return false;
+      return compareClockReadings(values[index - 1]!, value) > 0;
+    });
+  });
 };
 
-/**
- * Insert rules consistent with a collection's recorded order: sorted by identity or clock fields when
- * shown, then last and first. Sorts by a field of random values come after last, since they order
- * nothing until a read shows a create placed by them; when the other sorts place the created entity
- * differently, none is claimed before last.
- */
 export const insertCandidates = (
   members: readonly JsonObject[],
   fields: readonly string[],
@@ -747,7 +735,6 @@ export const insertCandidates = (
   ];
 };
 
-/** Where an entity with these fields enters a collection under an insert rule. */
 export const insertIndex = (
   rule: InsertRule,
   members: readonly JsonObject[],
@@ -767,10 +754,6 @@ export const insertIndex = (
   return index < 0 ? members.length : index;
 };
 
-/**
- * A sorted collection's members after writes move each entity whose sorted field changed to where its new value sorts,
- * one after another, as replay applies them; other written entities keep their places.
- */
 export const resortedMembers = <
   Entity extends { readonly id: string; readonly fields: JsonObject },
 >(
@@ -802,7 +785,6 @@ export const resortedMembers = <
   return order;
 };
 
-/** The object in a document value, at the root or in one member, that holds most of a body's members. */
 export const documentPointerOf = (
   value: JsonValue,
   body: JsonObject,

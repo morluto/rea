@@ -1,4 +1,3 @@
-// One producer for the numerical sections of the committed allocation report.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -75,23 +74,16 @@ const normal = table(
   ]),
   [3, 4, 5],
 );
-const discovery = data.summary.find(
-  (item) =>
-    item.phase === "discovery" &&
-    item.cache === "cold" &&
-    item.profile === "default",
-);
+const isColdDefaultDiscovery = (row) =>
+  row.phase === "discovery" &&
+  row.cache === "cold" &&
+  row.profile === "default";
+const discovery = data.summary.find(isColdDefaultDiscovery);
 assert.ok(discovery);
 const audit = (role) =>
   median(
     data.records
-      .filter(
-        (row) =>
-          row.phase === "discovery" &&
-          row.cache === "cold" &&
-          row.profile === "default" &&
-          row.role === role,
-      )
+      .filter((row) => isColdDefaultDiscovery(row) && row.role === role)
       .map(
         (row) =>
           (row.runtime_audit_ms.before + row.runtime_audit_ms.after) / 1000,
@@ -169,7 +161,6 @@ const context =
   ) +
   `\n\nRaw SDK directory costs per list: ${integer(catalogs.default.raw_catalog_tokens)}/${integer(catalogs.full.raw_catalog_tokens)} tokens and ${integer(catalogs.default.raw_catalog_bytes)}/${integer(catalogs.full.raw_catalog_bytes)} bytes for default/full.\n\n${data.context_scope}`;
 const sections = { provenance, normal, sdk, heap, context };
-// oxfmt may pad table cells and separator dashes; neither changes report facts.
 const normalized = (value) =>
   value
     .trim()

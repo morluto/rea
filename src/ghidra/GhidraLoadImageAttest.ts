@@ -1,6 +1,6 @@
 import { jsonValueSchema } from "../domain/jsonValue.js";
-import type { AnalysisOperation } from "../application/AnalysisProvider.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -15,8 +15,13 @@ import {
   attestGhidraRawBinaryLoadImage,
 } from "./GhidraLoadImageValues.js";
 import { attestGhidraDolLoadImage } from "./GhidraDolLoadImage.js";
+import {
+  ghidraUnverifiedLoadImageReason,
+  isGhidraVerifiedLoadImageFormat,
+} from "./GhidraVerifiedLoadImageFormats.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
+import type { GhidraComImportSelection } from "./GhidraComImport.js";
 import type { GhidraClient } from "./GhidraClient.js";
 import type { GhidraSessionError } from "./GhidraSessionError.js";
 
@@ -35,12 +40,11 @@ type NativeLoadImageAttestationInput = {
   >;
   readonly mapSessionError: (failure: GhidraSessionError) => AnalysisError;
   readonly nativeAotResult?: NativeAotPeResult | undefined;
-  /** Import language committed by the profile; DOL attestation expects it. */
   readonly languageOverride?: GhidraLanguageOverride | undefined;
+  readonly comSelection?: GhidraComImportSelection | undefined;
   readonly signal?: AbortSignal | undefined;
 };
 
-/** Consume one typed comparison, retaining completed facts after the last awaited work. */
 export const attestGhidraNativeLoadImage = async (
   input: NativeLoadImageAttestationInput,
 ): Promise<Result<NativeLoadImage, AnalysisError>> => {
@@ -48,8 +52,7 @@ export const attestGhidraNativeLoadImage = async (
   if (!result.ok) return result;
   return input.signal?.aborted
     ? err(
-        new AnalysisCancelledError(input.operation, {
-          cause: input.signal.reason,
+        cancelledBy(input.operation, input.signal, {
           partialObservation: {
             kind: "native-load-image",
             stage: "completed",
@@ -64,7 +67,7 @@ const comparisonFailure = (
   input: NativeLoadImageAttestationInput,
   reason: string,
   cause?: unknown,
-): AnalysisError =>
+): ProviderAdapterError =>
   new ProviderAdapterError("ghidra", input.operation, {
     diagnostics: { reason },
     ...(cause === undefined ? {} : { cause }),
@@ -87,10 +90,9 @@ const compareLoadImage = async (
     nativeAotResult,
     signal,
   } = input;
-  // These formats have no additional source work; retain already-derived PE facts.
   if (
     target.format === "pe" ||
-    !["dos-mz", "dos-com", "raw-binary", "gamecube-dol"].includes(target.format)
+    !isGhidraVerifiedLoadImageFormat(target.format)
   ) {
     if (target.format === "pe" && nativeAotResult === undefined)
       return err(
@@ -101,8 +103,7 @@ const compareLoadImage = async (
       );
     const represented = nativeLoadImageSchema.safeParse({
       status: "unsupported",
-      reason:
-        "Independent load-image verification currently supports DOS MZ, explicit DOS COM, and caller-supplied raw-binary targets only.",
+      reason: ghidraUnverifiedLoadImageReason(),
       observations:
         target.format !== "pe" || nativeAotResult === undefined
           ? observations
@@ -131,8 +132,7 @@ const compareLoadImage = async (
   }
   if (signal?.aborted)
     return err(
-      new AnalysisCancelledError(operation, {
-        cause: signal.reason,
+      cancelledBy(operation, signal, {
         partialObservation: {
           kind: "native-load-image",
           stage: "measured",
@@ -207,6 +207,13 @@ const compareLoadImage = async (
     const compared = await client.attestDosTargetSnapshot(observations, signal);
     return compared.ok ? compared : err(sourceFailure(compared.error));
   }
+  if (input.comSelection === undefined)
+    return err(
+      comparisonFailure(
+        input,
+        "The DOS COM import selection was not committed.",
+      ),
+    );
   if (client.readTargetSnapshot === undefined)
     return err(
       comparisonFailure(
@@ -227,6 +234,7 @@ const compareLoadImage = async (
     snapshot.value.bytes,
     target.sha256,
     observations,
+    input.comSelection,
   );
   return attested.ok ? attested : err(comparisonFailure(input, attested.error));
 };

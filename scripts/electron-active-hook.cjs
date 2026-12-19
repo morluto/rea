@@ -28,6 +28,7 @@ const setAdd = bindBuiltinMethod(Set.prototype.add);
 const hasOwnProperty = bindBuiltinMethod(Object.prototype.hasOwnProperty);
 
 const { isProxy } = require("node:util").types;
+const { createHash } = require("node:crypto");
 const { EventEmitter: NodeEventEmitter } = require("node:events");
 const nodeEventEmitterMethods = Object.create(null);
 for (const method of [
@@ -59,7 +60,6 @@ const ipcEventKinds = new SetConstructor([
   "ipc-renderer-post-message",
 ]);
 const events = [];
-// Budget serialized data and estimated retained object/array storage together.
 const retentionBudgetBytes = 16 * 1024 * 1024;
 const snapshotEnvelopeReserveBytes = 1024;
 let estimatedRetainedBytes = 0;
@@ -77,7 +77,6 @@ let correlationSequence = 0;
 
 const shape = (value, depth = 0) => {
   if (depth > 2 || value === null) return value === null ? "null" : "nested";
-  if (arrayIsArray(value)) return "array";
   switch (typeof value) {
     case "string":
       return "string";
@@ -90,13 +89,16 @@ const shape = (value, depth = 0) => {
     case "function":
       return "function";
     case "object":
-      return "object";
+      try {
+        return arrayIsArray(value) ? "array" : "object";
+      } catch {
+        return "object";
+      }
     default:
       return "unknown";
   }
 };
 
-// Measure JSON strings without allocating an encoded copy of a caller value.
 const jsonStringBytes = (value) => {
   let bytes = 2;
   for (let index = 0; index < value.length; index += 1) {
@@ -170,7 +172,8 @@ const isAllowedNavigation = (value) => {
   if (typeof value !== "string") return true;
   try {
     const parsed = new URL(value);
-    if (["file:", "data:", "about:"].includes(parsed.protocol)) return true;
+    if (parsed.protocol === "file:") return parsed.hostname === "";
+    if (["data:", "about:"].includes(parsed.protocol)) return true;
     return (
       ["http:", "https:"].includes(parsed.protocol) &&
       ["127.0.0.1", "localhost", "[::1]", "::1"].includes(parsed.hostname)
@@ -263,9 +266,6 @@ const record = (event) => {
   delete retainedEvent.argument_shape_values;
   delete retainedEvent.argument_shape_value_groups;
 
-  // All event values are JSON scalars except argument_shapes. Measure them
-  // incrementally so large channels, paths, or shape lists never require a
-  // full JSON.stringify temporary allocation before the budget decision.
   let eventBytes = 2;
   let argumentShapeCount = 0;
   const eventKeys = Object.keys(retainedEvent);
@@ -319,13 +319,7 @@ const record = (event) => {
       return null;
     }
   }
-  // Reserve room for the only fields mutated after recording: result_shape and
-  // error. The shape vocabulary's longest value is "undefined".
   const reservedMutationBytes = retainedEvent.result_shape === null ? 7 : 0;
-  // Include one byte for the event-array separator and reserve space for the
-  // snapshot's counters and JSON delimiters.
-  // One retained event, one defensive snapshot copy, and up to two serialized
-  // result views (timeline plus IPC), with per-object and per-array-slot costs.
   const eventEstimateBytes = eventBytes * 3 + 512 + argumentShapeCount * 16;
   const retainedEventBytes = eventEstimateBytes + reservedMutationBytes + 1;
   if (
@@ -426,8 +420,6 @@ const recordInvocation = (kind, channel, event, args) =>
   });
 
 const invokeObservedEventListener = (thisArg, channel, listener, args) => {
-  // Recording slices an actual invocation frame, avoiding Array species;
-  // callback dispatch keeps its native Array/Arguments representation.
   const recorded = recordInvocation(
     "main-event-invocation",
     channel,
@@ -442,23 +434,10 @@ const invokeObservedEventListener = (thisArg, channel, listener, args) => {
   }
 };
 
-// Recording wrappers follow EventEmitter's own wrapper convention: `.listener`
-// names the caller's function so native removal can match it. Node retains
-// ownership of listener traversal and meta-events; hook-created "on" entries
-// are translated before calling the application's removal method/decorators.
-// Only hook-created wrappers are tracked, by the registration they stand in
-// for: they already record, so patched on() registers them as is. An "on"
-// wrapper stands in for the caller's raw function and a "once" wrapper for
-// EventEmitter's once wrapper, which removeAllListeners reports accordingly.
-// The value is the native removal argument: the app function for an "on"
-// wrapper, or the wrapper itself for "once". Public .listener is mutable;
-// it is not the authority for the original function's identity.
 const hookListenerRemovalTargets = new WeakMap();
 const knownCanonicalListeners = new WeakSet();
 const MAX_LISTENER_CHAIN_HOPS = 16;
 
-// Parse native property lookup without invoking application getters or Proxy
-// traps. Undefined means absent; null means the lookup is unknown.
 const lookupPropertyDescriptor = (listener, key) => {
   let candidate = listener;
   for (
@@ -478,14 +457,9 @@ const listenerDataDescriptor = (listener) => {
   const descriptor = lookupPropertyDescriptor(listener, "listener");
   if (descriptor === null || descriptor === undefined) return descriptor;
   if (hasOwnProperty(descriptor, "value")) return descriptor;
-  // A setter-only property shadows ancestors with a known undefined read.
   return descriptor.get === undefined ? undefined : null;
 };
 
-// A decorator that wraps once's hook wrapper and names it through `.listener`
-// already records through that wrapper. Registering the decorator as is keeps
-// native self-removal working: the once wrapper removes itself by identity, and
-// removeListener matches the decorator through its `.listener`.
 const classifyHookListenerWrapper = (listener) => {
   const visited = new SetConstructor();
   let candidate = listener;
@@ -494,7 +468,8 @@ const classifyHookListenerWrapper = (listener) => {
     hops <= MAX_LISTENER_CHAIN_HOPS && typeof candidate === "function";
     hops += 1
   ) {
-    if (weakMapHas(hookListenerRemovalTargets, candidate)) return "owned";
+    if (weakMapHas(hookListenerRemovalTargets, candidate))
+      return candidate === listener ? "owned" : "unknown";
     if (setHas(visited, candidate)) return "unowned";
     setAdd(visited, candidate);
     const descriptor = listenerDataDescriptor(candidate);
@@ -549,9 +524,6 @@ const createObservedEventListener = (channel, listener) => {
 };
 
 const createObservedOnceCallback = (target, channel, listener, receiver) => {
-  // A private callable target avoids Proxy get invariants on an app's
-  // non-configurable, read-only call/apply properties. It never escapes
-  // through the native once wrapper's public listener link.
   const callback = new ProxyConstructor(
     function observedOnceListener() {
       return invokeObservedEventListener(
@@ -577,9 +549,6 @@ const createObservedOnceCallback = (target, channel, listener, receiver) => {
           return value;
         }
         if (value === callFunction || value === applyArguments) return value;
-        // A runtime that selects an application method must preserve that
-        // method's receiver and original argument-list object. Its body may
-        // bypass the callable Proxy, so retain a gap rather than an invocation.
         return new ProxyConstructor(value, {
           apply: (method, thisArg, args) => {
             const gap = recordIpcObservationGap(channel, `custom-${key}`);
@@ -711,9 +680,6 @@ const patchIpcMain = (ipcMain) => {
     weakSetAdd(knownCanonicalListeners, listener);
     return result;
   };
-  // Native once owns firing, removal and callback dispatch. Node versions
-  // differ in whether they read callback.call/apply. Observe actual invocation
-  // through a private callable Proxy instead of copying either implementation.
   if (typeof once === "function")
     ipcMain.once = function patchedIpcMainOnce(channel, listener) {
       if (this !== ipcMain)
@@ -761,9 +727,6 @@ const patchIpcMain = (ipcMain) => {
         onMetadata === null ||
         (onMetadata !== undefined && !hasOwnProperty(onMetadata, "value"))
       ) {
-        // Native wrapper creation can expose its callback through an inherited
-        // setter/Proxy, including one installed by an on getter. Pass the exact
-        // app callback; registrations in this synchronous scope stay unwrapped.
         const previousScope = unobservedOnceScope;
         const scope = { channel, gapRecorded: false };
         let failed = true;
@@ -774,8 +737,6 @@ const patchIpcMain = (ipcMain) => {
           return result;
         } finally {
           unobservedOnceScope = previousScope;
-          // An app decorator can register through an unhooked alias and then
-          // throw. Preserve a gap for either outcome, not proof of registration.
           if (!scope.gapRecorded)
             recordIpcObservationGap(
               channel,
@@ -860,9 +821,6 @@ const patchIpcMain = (ipcMain) => {
         };
       }
       const descriptor = listenerDataDescriptor(entry);
-      // An application getter, Proxy or opaque descriptor may match or throw
-      // during native removal. Do not pre-read it or choose an earlier entry;
-      // let Node execute the original removal path exactly once.
       if (descriptor === null) return { kind: "unknown" };
       const linkedTarget = descriptor?.value;
       if (linkedTarget === removalTarget)
@@ -931,8 +889,6 @@ const patchIpcMain = (ipcMain) => {
       selected.nativeArgument === removalTarget
     )
       return applyFunction(nativeMethod, receiver, args);
-    // Native removal must receive the argument identity that proves its newest
-    // match. Preserve native ownership of traversal, mutation and meta-events.
     const nativeReceiver = new ProxyConstructor(
       { __proto__: null },
       {
@@ -980,19 +936,12 @@ const patchIpcMain = (ipcMain) => {
       return removeWithCanonicalOwnership(nativeOff, this, args, "ipcMain.off");
     };
   if (!methodsKnown || typeof removeAllListeners !== "function") return;
-  // Node owns its live-array traversal. A forwarding receiver translates only
-  // our "on" entries before calling the current application removal method,
-  // including decorators installed/replaced during traversal. Application
-  // getters and methods always receive the real emitter; its public methods
-  // are never temporarily replaced. Native once entries remain unchanged.
   ipcMain.removeAllListeners = function patchedIpcMainRemoveAllListeners(
     ...args
   ) {
     const emitter = this;
     if (emitter !== ipcMain)
       return applyFunction(removeAllListeners, emitter, args);
-    // A separate empty target also permits forwarding a non-writable app
-    // method; a Proxy of the emitter itself would violate get invariants.
     const receiver = new ProxyConstructor(
       { __proto__: null },
       {
@@ -1010,9 +959,6 @@ const patchIpcMain = (ipcMain) => {
                 hookListenerRemovalTargets,
                 entry,
               );
-              // The registration registry owns the original callback even
-              // when its public data link was deleted or changed. The native
-              // boundary below still owns any accessor read and its outcome.
               if (removalTarget !== undefined && removalTarget !== entry)
                 methodArgs[1] = removalTarget;
             }
@@ -1191,6 +1137,37 @@ const patchWebContents = (webContents, windowId) => {
   boundaries.patchWindowOpenHandler(webContents, contentsId);
 };
 
+let singleInstanceLockRefused = false;
+let announceSingleInstanceLockRefusal = () => undefined;
+globalThis.__reaElectronSingleInstanceLockRefusal = new Promise((resolve) => {
+  announceSingleInstanceLockRefusal = () => resolve(true);
+});
+const singleInstanceLockRefusal = new Error(
+  "Another instance holds this application's single-instance lock",
+);
+const patchSingleInstanceLock = (app) => {
+  const request = app?.requestSingleInstanceLock;
+  if (typeof request !== "function") return;
+  app.requestSingleInstanceLock = function requestSingleInstanceLock() {
+    const held = applyFunction(request, this, arguments);
+    if (held !== false) return held;
+    if (!singleInstanceLockRefused) {
+      singleInstanceLockRefused = true;
+      recordRuntime("app-lifecycle", "requestSingleInstanceLock", "blocked", {
+        target: "app",
+        process_type: "main",
+        error: true,
+      });
+      applyFunction(nodeEventEmitterMethods.on ?? process.on, process, [
+        "uncaughtException",
+        () => undefined,
+      ]);
+      announceSingleInstanceLockRefusal();
+    }
+    throw singleInstanceLockRefusal;
+  };
+};
+
 const patchWindows = (app) => {
   if (app === null || app === undefined) return;
   app.on("browser-window-created", (_event, window) => {
@@ -1241,6 +1218,57 @@ const boundaries = createElectronActiveBoundaryPatches({
   shape,
 });
 
+const restoreApplicationArgv = () => {
+  const handoff = process.env.REA_ELECTRON_CAPTURE_ARGV;
+  if (handoff === undefined) return;
+  delete process.env.REA_ELECTRON_CAPTURE_ARGV;
+  const plan = JSON.parse(handoff);
+  if (
+    plan === null ||
+    typeof plan !== "object" ||
+    !Number.isSafeInteger(plan.length) ||
+    plan.length < 3 ||
+    typeof plan.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(plan.sha256)
+  )
+    throw new Error("Capture argument handoff is not this hook's launch plan");
+  const tailIndex = process.argv.length - plan.length;
+  const prefixIndex = process.argv[1] === "--no-sandbox" ? 2 : 1;
+  if (
+    tailIndex !== prefixIndex + 2 ||
+    process.argv[prefixIndex] !== "--inspect=0" ||
+    process.argv[prefixIndex + 1] !== "--remote-debugging-port=0" ||
+    process.argv[tailIndex] !== "-r" ||
+    process.argv[tailIndex + 1] !== __filename ||
+    typeof process.argv[tailIndex + 2] !== "string" ||
+    process.argv[tailIndex + 2].length === 0
+  )
+    throw new Error("Observed argv does not match Playwright's capture prefix");
+  const tail = sliceArguments(process.argv, tailIndex);
+  if (
+    createHash("sha256").update(JSON.stringify(tail)).digest("hex") !==
+    plan.sha256
+  )
+    throw new Error(
+      "Observed argv does not match the capture argument handoff",
+    );
+  for (let index = 2; index < tail.length; index++)
+    process.argv[index - 1] = tail[index];
+  process.argv.length = tail.length - 1;
+};
+
+try {
+  restoreApplicationArgv();
+} catch (cause) {
+  globalThis.__reaElectronActiveHookError = true;
+  recordRuntime(
+    "error",
+    cause instanceof Error ? cause.message : String(cause),
+    "failed",
+    { target: "active-hook-arguments", error: true },
+  );
+}
+
 try {
   const electron = require("electron");
   patchEmitter(electron.app, (event, args) =>
@@ -1261,26 +1289,30 @@ try {
   boundaries.patchIpcRenderer(electron.ipcRenderer);
   boundaries.patchContextBridge(electron.contextBridge);
   patchWindows(electron.app);
+  patchSingleInstanceLock(electron.app);
   boundaries.patchUtilityProcess(electron.utilityProcess);
   boundaries.patchShell(electron.shell);
   boundaries.patchSessionManager(electron.session, electron.app);
   boundaries.patchApplicationEffects(electron.app);
   boundaries.patchNativeAddonLoading();
   boundaries.patchChildProcess();
-  process.once("uncaughtException", (cause, origin) => {
-    recordRuntime("process-lifecycle", "uncaught-exception", "observed", {
-      argument_shape_values: [cause, origin],
-      error: true,
-    });
-    throw cause;
-  });
-  process.once("unhandledRejection", (reason, promise) => {
-    recordRuntime("process-lifecycle", "unhandled-rejection", "observed", {
-      argument_shape_values: [reason, promise],
-      error: true,
-    });
-    throw reason;
-  });
+  const processEmit = process.emit;
+  process.emit = function observedProcessEmit(event, ...args) {
+    if (this === process) {
+      const kind =
+        event === "unhandledRejection"
+          ? "unhandled-rejection"
+          : event === "uncaughtExceptionMonitor"
+            ? "uncaught-exception"
+            : null;
+      if (kind !== null)
+        recordRuntime("process-lifecycle", kind, "observed", {
+          argument_shape_values: args,
+          error: true,
+        });
+    }
+    return applyFunction(processEmit, this, arguments);
+  };
 } catch (cause) {
   globalThis.__reaElectronActiveHookError = true;
   recordRuntime(
@@ -1294,7 +1326,6 @@ try {
   );
 }
 
-// Never expose retained buffers to application iterators or array constructors.
 const snapshotArray = (values, project) =>
   arrayFrom({ __proto__: null, length: values.length }, (_unused, index) =>
     project === undefined ? values[index] : project(values[index]),
@@ -1326,4 +1357,5 @@ globalThis.__reaElectronActiveSnapshot = () => ({
   observed_ipc: observedIpc,
   observed_runtime: observedRuntime,
   hook_error: globalThis.__reaElectronActiveHookError === true,
+  single_instance_lock_refused: singleInstanceLockRefused,
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { ExecutionOptions } from "../AnalysisProvider.js";
-import type { EvmInterfacePort } from "./EvmInterfacePort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { EvmInterfacePort } from "../../ports/evm/EvmInterfacePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -18,7 +18,6 @@ const diagnosticsSchema = z.object({
   diagnostics: evmInterfaceSchema.shape.diagnostics,
 });
 
-/** Shared carrier validation and typed inline Evidence for CLI/MCP. */
 export class EvmInterfaceService {
   constructor(readonly provider: EvmInterfacePort) {}
 
@@ -26,7 +25,6 @@ export class EvmInterfaceService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Preserve selected byte identity while clearly labeling recovered ABI candidates as inferences. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

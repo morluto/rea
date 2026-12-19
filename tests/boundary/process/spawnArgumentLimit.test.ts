@@ -32,7 +32,6 @@ const linuxGetconf = (name: "PAGE_SIZE" | "ARG_MAX"): number => {
   return value;
 };
 
-/** Linux `execve` stores one native pointer per argv and environment string. */
 const linuxPointerBytes = (): number =>
   process.arch === "arm" ||
   process.arch === "ia32" ||
@@ -66,7 +65,7 @@ processTest(
     const result = await processes.run(
       process.execPath,
       ["-e", "process.exit(0)", file],
-      { env: minimalSpawnEnvironment(), timeoutMs: 15_000 },
+      { env: minimalSpawnEnvironment() },
     );
     expect(result.exitCode).toBe(0);
   },
@@ -139,7 +138,6 @@ processTest.skipIf(process.platform !== "linux")(
     );
     if (pageSize === 4096)
       expect(LINUX_4K_SINGLE_ARGUMENT_BYTES).toBe(singleStringBytes);
-    // The filename is copied before argv, so the executable path is counted twice.
     const fixedStringBytes =
       execStringBytes(process.execPath) +
       execStringBytes(process.execPath) +
@@ -161,7 +159,7 @@ processTest.skipIf(process.platform !== "linux")(
       processes.run(
         process.execPath,
         ["-e", script, "x".repeat(payloadBytes)],
-        { env: environment, timeoutMs: 15_000 },
+        { env: environment },
       );
     if (accepted !== undefined) {
       const result = await run(accepted);

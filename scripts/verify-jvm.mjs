@@ -1,24 +1,30 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import {
+  createVerifierRun,
+  completeVerifierRun,
+  assertVerifierCleanupComplete,
+} from "./lib/verifier-run.mjs";
+import {
+  onceConfirmed,
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 
 import { expandToolAvailability } from "../dist/contracts/toolOutputSchemaPrimitives.js";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { evidenceBundleSchema } from "../dist/domain/evidenceBundle.js";
-import {
-  withVerifierCleanup,
-  closeVerifierResources,
-} from "./lib/verifier-cleanup.mjs";
+import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { buildJvmFixture } from "./verify/jvm/fixtures.mjs";
 import {
   mcpTextValue,
@@ -36,24 +42,43 @@ if (process.argv.includes("--help")) {
 }
 assert.deepEqual(process.argv.slice(2), [], "verify:jvm accepts only --help");
 
-const execute = promisify(execFile);
+const run = createVerifierRun();
+const commands = await createVerifierCommands();
 const cli = fileURLToPath(new URL("./rea.mjs", import.meta.url));
-const environment = { ...process.env, REA_LOG_LEVEL: "silent" };
-const directory = await realpath(
-  await mkdtemp(join(tmpdir(), "rea-jvm-verify-")),
-);
-const client = new Client({ name: "rea-jvm-verifier", version: "1" });
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [cli, "mcp"],
-  env: environment,
-  stderr: "pipe",
+const environment = {
+  ...process.env,
+  REA_LOG_LEVEL: "silent",
+  REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+};
+const root = await VerifierFixture.open({
+  prefix: "rea-jvm-verify-",
+  private: false,
 });
-transport.stderr?.on("data", () => undefined);
-const validator = new Ajv({ strict: false });
-addFormats(validator);
-let report;
-await withVerifierCleanup(async () => {
+const directory = root.path;
+const report = await withVerifierFixture(root, async () => {
+  const client = completeEvidenceClient(
+    new Client({ name: "rea-jvm-verifier", version: "1" }),
+  );
+  const closeClient = root.releaseAfter(onceConfirmed(() => client.close()));
+  let transport;
+  const closeTransport = root.releaseAfter(
+    onceConfirmed(() => transport?.close()),
+  );
+  root.releaseAfter(() => commands.close());
+  root.releaseAfter(async () => {
+    const completed = await completeVerifierRun(run);
+    assertVerifierCleanupComplete(completed.process_lineage);
+  });
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [cli, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  const validator = new Ajv({ strict: false });
+  addFormats(validator);
   const inspected = await runCli("inspect_jvm_decompiler", [
     "inspect-jvm-decompiler",
   ]);
@@ -61,8 +86,74 @@ await withVerifierCleanup(async () => {
     inspected.normalized_result.client.version,
     "Vineflower did not report its version",
   );
-  const fixture = await buildJvmFixture(directory, environment);
+  const fixture = await buildJvmFixture(directory, environment, commands);
   await client.connect(transport);
+  const call = await createToolCaller(client, validator);
+  const mcpInspection = await verifyInspection(call, inspected);
+  const retained = [mcpInspection];
+  const outputs = [];
+  const scenarios = [
+    { name: "class", path: fixture.classPath, classpath: [] },
+    { name: "jar", path: fixture.jarPath, classpath: fixture.classpath },
+    {
+      name: "prefix",
+      path: fixture.jarPath,
+      classpath: fixture.classpath,
+      class_prefix: "fixture/Probe",
+    },
+  ];
+  if (fixture.caseSensitive)
+    scenarios.push({ name: "case", path: fixture.casePath, classpath: [] });
+  await verifyScenarios({ scenarios, call, inspected, outputs, retained });
+  await verifyCaseCollision(client, fixture);
+  await verifyConflict(client, fixture);
+  await verifyRetention(call, retained);
+  await closeVerifierResources([closeClient, closeTransport]);
+  for (let index = 0; index < outputs.length; index += 1) {
+    const scenario = scenarios[Math.floor(index / 2)];
+    await verifyOutput(
+      outputs[index],
+      scenario,
+      join(directory, `${scenario.name}-${index % 2 === 0 ? "cli" : "mcp"}`),
+    );
+  }
+  for (const input of fixture.inputs)
+    assert.equal(
+      await digest(input.path),
+      input.sha256,
+      "JVM analysis modified an input artifact",
+    );
+  return {
+    ok: true,
+    provider: "vineflower",
+    engine_version: inspected.normalized_result.client.version,
+    host_platform: process.platform,
+    host_arch: process.arch,
+    javac_version: fixture.javacVersion,
+    workflows: scenarios.map(({ name }) => `${name}:cli+stdio-mcp`),
+    source_counts: scenarios.map((scenario, index) => ({
+      scenario: scenario.name,
+      count: outputs[index * 2].sources.length,
+    })),
+    advertised_schemas_valid: true,
+    session_availability_verified: true,
+    case_distinct_classes: fixture.caseSensitive
+      ? "both_sources_preserved"
+      : "collision_refused_without_partial_output",
+    source_and_manifest_digests_verified: true,
+    durable_outputs_after_session_close_verified: true,
+    input_bytes_unchanged: true,
+    output_conflict_preserved: true,
+    retained_and_exported_evidence_verified: true,
+    compilation_status: "not_attempted",
+    runtime_equivalence: "unknown",
+  };
+});
+process.stdout.write(
+  `${JSON.stringify({ ...report, owned_cleanup_completed: true })}\n`,
+);
+
+async function createToolCaller(client, validator) {
   const catalog = await client.listTools();
   const advertised = new Map();
   for (const name of ["inspect_jvm_decompiler", "decompile_jvm_artifact"]) {
@@ -81,7 +172,7 @@ await withVerifierCleanup(async () => {
     }
     advertised.set(name, tool);
   }
-  const call = async (name, input) => {
+  return async (name, input) => {
     const tool = advertised.get(name);
     if (tool !== undefined)
       assert.equal(
@@ -110,11 +201,15 @@ await withVerifierCleanup(async () => {
       );
     return evidence;
   };
+}
+
+async function verifyInspection(call, inspected) {
   const mcpInspection = await call("inspect_jvm_decompiler", {});
   assert.deepEqual(
     mcpInspection.normalized_result,
     inspected.normalized_result,
   );
+  assert.equal(mcpInspection.confidence, "observed");
   assert.equal(mcpInspection.evidence_id, inspected.evidence_id);
   const availability = expandToolAvailability(
     (await call("binary_session", {})).result.tool_availability,
@@ -125,20 +220,16 @@ await withVerifierCleanup(async () => {
       true,
       `${name} was unavailable with the installed launcher`,
     );
-  const retained = [mcpInspection];
-  const outputs = [];
-  const scenarios = [
-    { name: "class", path: fixture.classPath, classpath: [] },
-    { name: "jar", path: fixture.jarPath, classpath: fixture.classpath },
-    {
-      name: "prefix",
-      path: fixture.jarPath,
-      classpath: fixture.classpath,
-      class_prefix: "fixture/Probe",
-    },
-  ];
-  if (fixture.caseSensitive)
-    scenarios.push({ name: "case", path: fixture.casePath, classpath: [] });
+  return mcpInspection;
+}
+
+async function verifyScenarios({
+  scenarios,
+  call,
+  inspected,
+  outputs,
+  retained,
+}) {
   for (const scenario of scenarios) {
     const cliOutput = join(directory, `${scenario.name}-cli`);
     const mcpOutput = join(directory, `${scenario.name}-mcp`);
@@ -165,8 +256,11 @@ await withVerifierCleanup(async () => {
         evidence.provider.version,
         inspected.normalized_result.client.version,
       );
+      assert.equal(evidence.confidence, "derived");
+      assert.equal(evidence.subject.identity.kind, "file");
+      assert.equal(evidence.subject.local_path, scenario.path);
       assert.equal(
-        evidence.subject.digest.sha256,
+        evidence.subject.identity.sha256,
         evidence.normalized_result.target.sha256,
       );
       outputs.push(evidence.normalized_result);
@@ -177,7 +271,9 @@ await withVerifierCleanup(async () => {
     );
     retained.push(mcpEvidence);
   }
+}
 
+async function verifyCaseCollision(client, fixture) {
   if (!fixture.caseSensitive) {
     const output = join(directory, "case-refusal");
     let cliError;
@@ -188,8 +284,8 @@ await withVerifierCleanup(async () => {
         output,
       ]);
     } catch (cause) {
-      if (typeof cause.stdout !== "string") throw cause;
-      cliError = JSON.parse(cause.stdout);
+      if (typeof cause.snapshot?.stdout?.text !== "string") throw cause;
+      cliError = JSON.parse(cause.snapshot.stdout.text);
     }
     assert.ok(
       cliError,
@@ -220,7 +316,9 @@ await withVerifierCleanup(async () => {
       "Failed MCP publication retained partial sources",
     );
   }
+}
 
+async function verifyConflict(client, fixture) {
   const conflictInput = {
     path: fixture.classPath,
     output_directory: join(directory, "class-cli"),
@@ -239,15 +337,26 @@ await withVerifierCleanup(async () => {
       conflictInput.output_directory,
     ]);
   } catch (cause) {
-    if (typeof cause.stdout !== "string") throw cause;
-    cliConflict = JSON.parse(cause.stdout);
+    if (typeof cause.snapshot?.stdout?.text !== "string") throw cause;
+    cliConflict = JSON.parse(cause.snapshot.stdout.text);
   }
-  assert.deepEqual(
-    cliConflict,
-    conflictError,
-    "CLI/MCP output-conflict diagnostics differ",
-  );
+  assert.equal(conflictError.code, "invalid_request");
+  assert.deepEqual(conflictError.details.issues[0].path, ["output_directory"]);
+  assert.match(conflictError.remediation.action, /decompile_jvm_artifact/u);
+  assert.match(cliConflict.remediation.action, /rea decompile-jvm-artifact/u);
+  assert.deepEqual(cliConflict, {
+    ...conflictError,
+    details: {
+      ...conflictError.details,
+      issues: [
+        { ...conflictError.details.issues[0], path: ["outputDirectory"] },
+      ],
+    },
+    remediation: cliConflict.remediation,
+  });
+}
 
+async function verifyRetention(call, retained) {
   const bundle = (await call("get_evidence_bundle", {})).result;
   for (const evidence of retained)
     assert.deepEqual(
@@ -268,62 +377,10 @@ await withVerifierCleanup(async () => {
       ),
       evidence,
     );
-  await client.close();
-  await transport.close();
-  for (let index = 0; index < outputs.length; index += 1) {
-    const scenario = scenarios[Math.floor(index / 2)];
-    await verifyOutput(
-      outputs[index],
-      scenario,
-      join(directory, `${scenario.name}-${index % 2 === 0 ? "cli" : "mcp"}`),
-    );
-  }
-  for (const input of fixture.inputs)
-    assert.equal(
-      await digest(input.path),
-      input.sha256,
-      "JVM analysis modified an input artifact",
-    );
-  report = {
-    ok: true,
-    provider: "vineflower",
-    engine_version: inspected.normalized_result.client.version,
-    host_platform: process.platform,
-    host_arch: process.arch,
-    javac_version: fixture.javacVersion,
-    workflows: scenarios.map(({ name }) => `${name}:cli+stdio-mcp`),
-    source_counts: scenarios.map((scenario, index) => ({
-      scenario: scenario.name,
-      count: outputs[index * 2].sources.length,
-    })),
-    advertised_schemas_valid: true,
-    session_availability_verified: true,
-    case_distinct_classes: fixture.caseSensitive
-      ? "both_sources_preserved"
-      : "collision_refused_without_partial_output",
-    source_and_manifest_digests_verified: true,
-    durable_outputs_after_session_close_verified: true,
-    input_bytes_unchanged: true,
-    output_conflict_preserved: true,
-    retained_and_exported_evidence_verified: true,
-    compilation_status: "not_attempted",
-    runtime_equivalence: "unknown",
-  };
-}, [
-  async () => {
-    await closeVerifierResources([
-      () => client.close(),
-      () => transport.close(),
-    ]);
-    await rm(directory, { recursive: true, force: true });
-  },
-]);
-process.stdout.write(
-  `${JSON.stringify({ ...report, owned_cleanup_completed: true })}\n`,
-);
+}
 
 async function runCli(operation, arguments_) {
-  const { stdout } = await execute(
+  const { stdout } = await commands.exec(
     process.execPath,
     [cli, ...arguments_, "--json"],
     {

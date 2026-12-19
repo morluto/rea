@@ -10,7 +10,6 @@ import {
 } from "./trace-policy.mjs";
 import { collectOwnershipTraceFacts } from "./trace-ownership.mjs";
 
-/** Check attempted syscalls, including failed attempts, on a recorded PID that collides with an owned live sentinel. */
 export async function verifyCoreInspectionTrace({
   root,
   environment,
@@ -31,7 +30,6 @@ export async function verifyCoreInspectionTrace({
         .filter(isAbsolute)
         .map((directory) => join(directory, name)),
     ]);
-  const psPaths = helperPaths("ps");
   const iconvPaths = helperPaths("iconv");
   const gitPaths = helperPaths("git");
   const observations = [];
@@ -97,7 +95,6 @@ export async function verifyCoreInspectionTrace({
       const pid = Number(file.slice(traceName.length));
       assert.ok(Number.isSafeInteger(pid) && pid > 0);
       const text = await readFile(join(root, file), "utf8");
-      // Retain only execution/thread evidence across files, not all raw traces.
       const inventory = text
         .split("\n")
         .filter((line) =>
@@ -111,13 +108,10 @@ export async function verifyCoreInspectionTrace({
     const ownershipFacts = collectOwnershipTraceFacts({
       traces,
       nodeExecutable: process.execPath,
-      psExecutables: psPaths,
     });
     for (const trace of traces) {
       const { file } = trace;
       const text = await readFile(join(root, file), "utf8");
-      // Keep the source executable present: GDB 16 otherwise silently hides a
-      // core-only violation when its automatic executable lookup finds nothing.
       const recordedExecutable = JSON.stringify(join(root, "fixture-program"));
       assert.ok(
         !text.split("\n").some((line) => line.includes(recordedExecutable)),

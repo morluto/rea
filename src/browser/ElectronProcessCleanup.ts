@@ -1,30 +1,34 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   cleanupOwnedProcessGroup,
   cleanupWindowsProcessTree,
   verifyNoTokenOwnedProcesses,
-  type OwnedProcessGroup,
   type PersistentOwnedProcessGroup,
   type ProcessCleanupResult,
   type ProcessLineageObservation,
-  type OwnershipSweepUnverifiedProcess,
   type ProcessOwnershipHost,
 } from "../process/ProcessOwnership.js";
 import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import { selectCapturedProcessGroupIds } from "../process/ProcessOwnershipProcessTree.js";
 
-/** Clean up an Electron launch. Windows signals a process only after lineage is verified. */
+export interface ElectronCleanupHost {
+  readonly platform: NodeJS.Platform;
+  readonly terminateTree: typeof cleanupWindowsProcessTree;
+  readonly processOwnershipHost?: ProcessOwnershipHost;
+}
+
+export const systemElectronCleanupHost = (
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): ElectronCleanupHost => ({
+  platform,
+  terminateTree: cleanupWindowsProcessTree,
+  processOwnershipHost: systemProcessOwnershipHost,
+});
+
 export const cleanupElectronProcesses = async (
   ownership: PersistentOwnedProcessGroup,
   lineage: ProcessLineageObservation | undefined,
-  host: {
-    readonly platform: NodeJS.Platform;
-    readonly terminateTree: typeof cleanupWindowsProcessTree;
-    readonly processOwnershipHost?: ProcessOwnershipHost;
-  } = {
-    platform: process.platform,
-    terminateTree: cleanupWindowsProcessTree,
-    processOwnershipHost: systemProcessOwnershipHost,
-  },
+  host: ElectronCleanupHost = systemElectronCleanupHost(),
 ): Promise<ProcessCleanupResult> => {
   if (
     lineage?.status === "verified" &&
@@ -61,8 +65,6 @@ export const cleanupElectronProcesses = async (
         };
   }
   if (host.platform === "win32") {
-    // /t already includes descendants. Do not signal cached child PIDs again
-    // after awaiting root termination: they may have exited or been reused.
     const root = await host.terminateTree(ownership.leaderPid);
     return root.cleaned
       ? verifyFamilyRelease(ownership, root, host.processOwnershipHost)

@@ -12,7 +12,6 @@ export type JavaScriptArrayIterationProof = (
 
 const unknownArrayIteration: JavaScriptArrayIterationProof = () => false;
 
-/** Expand literal array spreads only when their native iterator is proven. */
 export const expandJavaScriptInvocationArguments = (
   arguments_: readonly t.CallExpression["arguments"][number][],
   nativeArrayIteration: JavaScriptArrayIterationProof = unknownArrayIteration,
@@ -76,14 +75,12 @@ const invocationArguments = (
       ? arrayArguments(arguments_?.[1], nativeArrayIteration)
       : arguments_?.slice(1);
 
-/** Positional state needed only by generic Function.call/apply invocation. */
 export interface JavaScriptSourceInvocationContext {
   readonly receiver: t.Node | undefined;
   readonly receiverUnknown?: boolean;
   readonly arguments: JavaScriptIntrinsicInvocation["arguments"];
 }
 
-/** Only these generic function members consume a callable receiver. */
 export const javaScriptGenericInvocationMethod = (
   callee: t.Node,
 ): "call" | "apply" | undefined => {
@@ -95,7 +92,6 @@ export const javaScriptGenericInvocationMethod = (
   return method === "call" || method === "apply" ? method : undefined;
 };
 
-/** A member call supplies its receiver; a captured/comma callable does not. */
 export const javaScriptSourceInvocationContext = (
   node: t.CallExpression | t.OptionalCallExpression,
   nativeArrayIteration: JavaScriptArrayIterationProof = unknownArrayIteration,
@@ -113,7 +109,6 @@ export const javaScriptSourceInvocationContext = (
   };
 };
 
-/** Select one generic function receiver without evaluating function arguments. */
 export const resolveJavaScriptGenericInvocation = (
   method: "call" | "apply",
   context: JavaScriptSourceInvocationContext,
@@ -142,21 +137,28 @@ export const resolveJavaScriptGenericInvocation = (
         },
       };
 
-/**
- * Normalize known invocation syntax once, retaining bound argument prefixes.
- * Binding a function alone is not a write; only its eventual call is examined.
- */
 export const resolveJavaScriptIntrinsicInvocation = (
-  node: t.CallExpression | t.OptionalCallExpression,
+  node:
+    | t.CallExpression
+    | t.OptionalCallExpression
+    | t.NewExpression
+    | t.TaggedTemplateExpression,
   intrinsicPath: (node: t.Node) => readonly string[] | undefined,
   boundIntrinsic: (node: t.Node) => JavaScriptIntrinsicInvocation | undefined,
   intrinsicReadChanged: (node: t.Node, path: readonly string[]) => boolean,
   nativeArrayIteration: JavaScriptArrayIterationProof = unknownArrayIteration,
 ): JavaScriptIntrinsicInvocation | undefined => {
   const visited = new Set<t.Node>();
-  let callee: t.Node = node.callee;
+  let callee: t.Node = t.isTaggedTemplateExpression(node)
+    ? node.tag
+    : node.callee;
   let arguments_: JavaScriptIntrinsicInvocation["arguments"] =
-    expandJavaScriptInvocationArguments(node.arguments, nativeArrayIteration);
+    t.isTaggedTemplateExpression(node)
+      ? undefined
+      : expandJavaScriptInvocationArguments(
+          node.arguments,
+          nativeArrayIteration,
+        );
   let receiver: t.Node | undefined;
   let explicitReceiver = false;
   for (;;) {
@@ -164,8 +166,6 @@ export const resolveJavaScriptIntrinsicInvocation = (
     if (t.isSequenceExpression(callee)) {
       const finalExpression = callee.expressions.at(-1);
       if (finalExpression === undefined) return undefined;
-      // The comma operator returns the final value without its member receiver.
-      // Keep that lost receiver explicit so intrinsic call/apply stays unknown.
       explicitReceiver = true;
       callee = finalExpression;
       continue;
@@ -186,7 +186,6 @@ export const resolveJavaScriptIntrinsicInvocation = (
         );
         if (method === "call" || method === "apply") {
           const bound = boundIntrinsic(callee.object);
-          // Caller-selected native loaders share Function.prototype authority.
           const callablePath = bound?.path ?? intrinsicPath(callee.object);
           if (
             callablePath !== undefined &&
@@ -217,8 +216,6 @@ export const resolveJavaScriptIntrinsicInvocation = (
     }
     const method = path.length > 3 ? path.at(-1) : undefined;
     if (method === "call" || method === "apply") {
-      // These properties hold generic function values. Their receiver selects
-      // the callable; property-chain depth does not consume more arguments.
       const callable: t.Node | undefined = explicitReceiver
         ? receiver
         : t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)
@@ -238,6 +235,15 @@ export const resolveJavaScriptIntrinsicInvocation = (
       receiver = selected.context.receiver;
       explicitReceiver = true;
       arguments_ = selected.context.arguments;
+      continue;
+    }
+    if (path.join(".") === "intrinsic.Reflect.construct") {
+      const callable = arguments_?.[0];
+      if (!t.isExpression(callable)) return undefined;
+      callee = callable;
+      receiver = undefined;
+      explicitReceiver = true;
+      arguments_ = arrayArguments(arguments_?.[1], nativeArrayIteration);
       continue;
     }
     if (path.join(".") === "intrinsic.Reflect.apply") {

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { HOPPER_PROVIDER_IDENTITY } from "../../dist/hopper/HopperProviderCapabilities.js";
+import { HOPPER_PROVIDER_IDENTITY } from "../../dist/hopper/HopperProviderMetadata.js";
 import {
   requireMcpEvidenceResult,
   requireEvidenceProvider,
 } from "./mcp-verifier-results.mjs";
 
-/** Verify real Hopper inventories and address filters through the MCP transport. */
 export async function verifyHopperInventories(client, options) {
   const inventoryCounts = {};
   for (const operation of ["list_strings", "list_names"]) {

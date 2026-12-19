@@ -1,4 +1,4 @@
-import type { ManagedExceptionRegion } from "./ManagedMemberInspectorCore.js";
+import type { ManagedExceptionRegion } from "../domain/managed/managedMemberInspectorCore.js";
 import type { ExceptionRegionParseResult } from "./ManagedMemberInstructionDecoder.js";
 
 const clauseFlagsIssue = (region: ManagedExceptionRegion): string | null =>
@@ -69,7 +69,6 @@ const clauseIssue = (
     : null) ??
   filterOrderingIssue(region, ilSize);
 
-/** Validate EH extents and instruction boundaries while retaining each clause. */
 export const validateExceptionRegionRanges = (
   parsed: ExceptionRegionParseResult,
   ilSize: number,

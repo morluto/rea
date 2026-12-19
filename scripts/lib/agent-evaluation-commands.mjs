@@ -7,11 +7,9 @@ import {
   prepareOwnedCommand,
   runOwnedCommand,
 } from "../../dist/process/OwnedCommand.js";
-import { ArtifactResourceScope } from "../../dist/artifacts/ArtifactResourceScope.js";
-import { AnalysisCleanupLease } from "../../dist/artifacts/AnalysisCleanupLease.js";
+import { ArtifactResourceScope } from "../../dist/resources/ArtifactResourceScope.js";
 import { retainOwnedCommandCleanup } from "../../dist/providers/OwnedCommandCleanup.js";
 
-/** Keep command ownership through failure and join cleanup before removing a run. */
 export function createAgentEvaluationCommands({
   codex,
   evaluationRoot,
@@ -21,16 +19,7 @@ export function createAgentEvaluationCommands({
   repositoryRoot,
 }) {
   const resources = new ArtifactResourceScope();
-  const resourceOwner = {
-    retain(owner, resource) {
-      resources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      });
-    },
-    run: (work) => resources.run(work),
-  };
+  const resourceOwner = resources.forCloseOwners();
   const diagnosticBytes = 32_768;
 
   async function execute(
@@ -43,14 +32,11 @@ export function createAgentEvaluationCommands({
   ) {
     return resourceOwner.run(async () => {
       try {
-        // Fresh Darwin helper compilation has its own bounded deadline.
         await prepareOwnedCommand();
         return await runOwnedCommand(
           {
             command,
             arguments: arguments_,
-            // CLI shims may execute through a shebang interpreter. Ownership
-            // still uses the launch generation and token, not an argv prefix.
             expectedCommand: null,
             cwd,
             hostEnvironment: env,
@@ -106,8 +92,6 @@ export function createAgentEvaluationCommands({
       );
       let lineError;
       lines.on("error", (cause) => {
-        // The owned pipeline reports stream failure or cancellation. Join this
-        // consumer too, without turning its forwarded error into a process crash.
         lineError = cause;
         lines.close();
       });
@@ -173,7 +157,7 @@ export function createAgentEvaluationCommands({
         ["--version"],
         repositoryRoot,
         process.env,
-        { timeoutMs: 10_000, diagnosticBytes: 8192 },
+        { timeoutMs: Math.min(timeoutMs, 10_000), diagnosticBytes: 8192 },
         `${command} --version timed out`,
       );
       if (result.exitCode !== 0)

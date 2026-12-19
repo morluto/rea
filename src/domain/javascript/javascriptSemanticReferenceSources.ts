@@ -1,41 +1,32 @@
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 import {
   semanticArrayIndex,
-  semanticPropertyPathKeyMatches,
+  type JavaScriptSemanticPropertySelection,
   type JavaScriptSemanticPropertyPath as PropertyPath,
 } from "./javascriptSemanticPropertyPaths.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   evaluateSemanticExpression,
   semanticValueDefinitelyDefined,
 } from "./javascriptSemanticValues.js";
 import { semanticSlotAtPath } from "./javascriptSemanticSlots.js";
 import type { JavaScriptSemanticValue } from "./javascriptSemanticValueTypes.js";
-import { semanticEffectTiming } from "./javascriptSemanticMutationInitializers.js";
+import { ambientPathMayObserveAt } from "./javascriptSemanticEffectLog.js";
+import {
+  semanticArrayIteratorPrototypePath,
+  semanticNativeArrayIteratorIntactAt,
+} from "./javascriptSemanticArrayLayout.js";
 
-/**
- * Node's wrapper module inherits require. A copy cannot read that delegate
- * unless an earlier own-slot write or opaque module escape may have exposed it.
- */
 export const semanticCommonJsRequireOwnEnumerableAt = (
   capture: t.Node,
   state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  const selected = ["commonjs-module", "require"];
-  const mayAffect = (
-    effect: JavaScriptSemanticAnalysisState["ambientWriteEffects"][number],
-  ) =>
-    effect.path.length <= selected.length &&
-    effect.path.every((key, index) =>
-      semanticPropertyPathKeyMatches(key, selected[index] ?? ""),
-    ) &&
-    semanticEffectTiming(capture, effect.node, state) !== "after";
-  return (
-    state.ambientWriteEffects.some(mayAffect) ||
-    state.ambientEscapeEffects.some(mayAffect)
+): boolean =>
+  ambientPathMayObserveAt(
+    state,
+    capture,
+    ["commonjs-module", "require"],
+    "contents",
   );
-};
 
 interface ReferenceSource {
   readonly node: t.Node;
@@ -43,16 +34,114 @@ interface ReferenceSource {
   readonly iterationSources?: readonly ReferenceSource[];
 }
 
-/** Native array iteration preserves numeric slots only while its iterator is intact. */
+const arrayIteratorReturnGlobalOwners = new Set(["Iterator", "Object"]);
+
+export const semanticArrayIterationPrototypeEffectPath = (
+  path: readonly (string | null)[],
+  kind: "write" | "escape",
+): readonly (string | null)[] | undefined => {
+  const [namespace, owner, property] = path;
+  if (namespace === semanticArrayIteratorPrototypePath[0]) return path;
+  if (
+    namespace !== "global" ||
+    typeof owner !== "string" ||
+    (owner !== "Array" && !arrayIteratorReturnGlobalOwners.has(owner))
+  )
+    return undefined;
+  return property === "prototype" ||
+    property === null ||
+    (kind === "escape" && path.length === 2)
+    ? [namespace, owner, "prototype", ...path.slice(3)]
+    : undefined;
+};
+
 export const semanticKnownArrayIteration = (
   value: JavaScriptSemanticValue | undefined,
   state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  !state.arrayIterationUnknown &&
+  read: t.Node,
+): value is Extract<JavaScriptSemanticValue, { status: "array" }> =>
   value?.status === "array" &&
+  semanticNativeArrayIteratorIntactAt(state, read) &&
   value.items.every((item) => semanticArrayIndex(item.name) !== null);
 
-/** Invocation spreads use the same native-iteration proof at their source read. */
+const arrayIteratorReturnPaths = [
+  [...semanticArrayIteratorPrototypePath, "return"],
+  [...semanticArrayIteratorPrototypePath, "__proto__", "return"],
+  [...semanticArrayIteratorPrototypePath, "__proto__", "__proto__", "return"],
+  ...Array.from(arrayIteratorReturnGlobalOwners, (owner) => [
+    "global",
+    owner,
+    "prototype",
+    "return",
+  ]),
+] as const;
+
+const semanticArrayIteratorMayHaveReturnAt = (
+  pattern: t.ArrayPattern,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  arrayIteratorReturnPaths.some((path) =>
+    ambientPathMayObserveAt(state, pattern, path, "contents"),
+  );
+
+export const isLexicalPatternDeclaration = (
+  owner: t.Node | undefined,
+  state: JavaScriptSemanticAnalysisState,
+): owner is t.VariableDeclarator => {
+  if (!t.isVariableDeclarator(owner)) return false;
+  const declaration = state.parentsByNode.get(owner);
+  return (
+    t.isVariableDeclaration(declaration) &&
+    (declaration.kind === "const" || declaration.kind === "let")
+  );
+};
+
+export const semanticArrayPatternCanResumeAfterClose = (
+  pattern: t.ArrayPattern,
+  owner: t.Node | undefined,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  isLexicalPatternDeclaration(owner, state) &&
+  !semanticArrayIteratorMayHaveReturnAt(pattern, state);
+
+export const semanticArrayPatternCloseSelection = (
+  pattern: t.ArrayPattern,
+  owner: t.Node | undefined,
+  array: Extract<JavaScriptSemanticValue, { status: "array" }>,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptSemanticPropertySelection | undefined => {
+  if (!semanticArrayIteratorMayHaveReturnAt(pattern, state)) return undefined;
+  const last = pattern.elements.at(-1);
+  const hasRest = t.isRestElement(last);
+  let consumed = 0;
+  if (isLexicalPatternDeclaration(owner, state)) {
+    for (const [index, element] of pattern.elements.entries()) {
+      if (hasRest && element === last) return undefined;
+      const slot = array.items[index];
+      const ownSlot =
+        consumed === index &&
+        slot?.name === String(index) &&
+        slot.presence === "present";
+      if (
+        element !== null &&
+        !t.isIdentifier(element) &&
+        !(
+          hasRest &&
+          owner.id === pattern &&
+          ownSlot &&
+          t.isAssignmentPattern(element) &&
+          t.isIdentifier(element.left) &&
+          semanticValueDefinitelyDefined(slot.value)
+        )
+      )
+        break;
+      if (ownSlot) consumed += 1;
+      else if (!hasRest) break;
+    }
+  }
+  return { excludedKeys: [], startIndex: consumed };
+};
+
 export const semanticKnownArrayIterationAt = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -60,9 +149,9 @@ export const semanticKnownArrayIterationAt = (
   semanticKnownArrayIteration(
     evaluateSemanticExpression(node, state, node),
     state,
+    node,
   );
 
-/** Numeric destructuring projections do not select slots of custom iterators. */
 export const semanticReferenceIterationUnknown = (
   source: { readonly iterationSources?: readonly ReferenceSource[] },
   state: JavaScriptSemanticAnalysisState,
@@ -81,12 +170,8 @@ const selectedReferenceIterationKnown = (
     const selected = new Set<JavaScriptSemanticValue>();
     for (const value of values) {
       if (key === null) {
-        // for-of projects any position of a native array. Its finite slot
-        // inventory can prove every possible nested iterable without treating
-        // a computed object property or custom iterator as an own-index read.
         if (
-          !semanticKnownArrayIteration(value, state) ||
-          value.status !== "array" ||
+          !semanticKnownArrayIteration(value, state, source.node) ||
           value.unknownItems
         )
           return false;
@@ -102,10 +187,11 @@ const selectedReferenceIterationKnown = (
     }
     values = [...selected];
   }
-  return values.every((value) => semanticKnownArrayIteration(value, state));
+  return values.every((value) =>
+    semanticKnownArrayIteration(value, state, source.node),
+  );
 };
 
-/** Exclude references whose source slot or destructuring fallback is absent. */
 export const semanticReferenceSourcesInactive = (
   reference: {
     readonly iterationSources?: readonly ReferenceSource[];
@@ -121,8 +207,6 @@ export const semanticReferenceSourcesInactive = (
         "absent",
   ) === true ||
   reference.fallbackSources?.some((source) => {
-    // Selection precedes effects through the chosen reference. A later escape
-    // cannot make a fallback that was excluded at destructuring reachable.
     const slot = semanticSelectedReferenceSlot(source, state, source.node);
     return (
       !semanticReferenceIterationUnknown(source, state) &&
@@ -131,7 +215,6 @@ export const semanticReferenceSourcesInactive = (
     );
   }) === true;
 
-/** Select a retained source slot at its capture, before later effects. */
 export const semanticSelectedReferenceSlot = (
   source: ReferenceSource,
   state: JavaScriptSemanticAnalysisState,
@@ -146,56 +229,4 @@ export const semanticSelectedReferenceSlot = (
     evaluateSemanticExpression(source.node, state, capturePoint),
     path,
   );
-};
-
-interface CopiedReferenceSource {
-  readonly projection: PropertyPath;
-  readonly copyKind?: "object-rest" | "array-rest";
-  readonly copyProjectionOffset?: number;
-  readonly copyExcludedKeys?: readonly string[];
-  readonly copyStartIndex?: number;
-}
-
-/** Map copied child selections once; the fresh copy itself keeps its own identity. */
-export const semanticCopiedReferencePath = (
-  initializer: CopiedReferenceSource,
-  path: PropertyPath,
-  effect: "write" | "escape" | "identity",
-): PropertyPath | null => {
-  const offset = initializer.copyProjectionOffset;
-  if (offset === undefined) return [...initializer.projection, ...path];
-  const copiedPath = [...initializer.projection.slice(offset + 1), ...path];
-  if (effect === "identity" && copiedPath.length === 0) return null;
-  if (effect === "write" && copiedPath.length < 2) return null;
-  let [key, ...remaining] = copiedPath;
-  if (initializer.copyKind === "array-rest") {
-    const startIndex = initializer.copyStartIndex ?? 0;
-    if (key === undefined || key === null)
-      key = { excludedKeys: [], startIndex };
-    else if (typeof key === "object")
-      key = {
-        excludedKeys: key.excludedKeys.flatMap((name) => {
-          const index = semanticArrayIndex(name);
-          return index === null ? [] : [String(index + startIndex)];
-        }),
-        startIndex: (key.startIndex ?? 0) + startIndex,
-      };
-    else {
-      const index = semanticArrayIndex(key);
-      if (index === null) return null;
-      key = index + startIndex;
-    }
-  } else {
-    const excludedKeys = initializer.copyExcludedKeys ?? [];
-    if (key === undefined || key === null) key = { excludedKeys };
-    else if (typeof key === "object")
-      key = {
-        ...key,
-        excludedKeys: [...new Set([...key.excludedKeys, ...excludedKeys])].sort(
-          compareUnicodeCodePoints,
-        ),
-      };
-    else if (excludedKeys.includes(String(key))) return null;
-  }
-  return [...initializer.projection.slice(0, offset), key, ...remaining];
 };

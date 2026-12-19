@@ -1,6 +1,12 @@
 import type { Il2cppMethodAddress } from "../domain/il2cpp/il2cppMetadata.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
-import { openImageSteps, readSlot, isExecutable } from "./Il2cppBinaryImage.js";
+import {
+  openImageSteps,
+  readSlot,
+  isExecutable,
+  readIl2cppBinaryContainerCooperative,
+  type NativeImage,
+} from "./Il2cppBinaryImage.js";
 import {
   findModules,
   findCodeRegistration,
@@ -17,7 +23,6 @@ import type {
   Il2cppMetadataLinkFacts,
   Il2cppMetadataReadOptions,
 } from "./Il2cppMetadataFile.js";
-/** One linked code-generation module; its name matches a metadata image. */
 export interface Il2cppCodeGenModule {
   readonly image: number;
   readonly address: bigint;
@@ -31,33 +36,15 @@ export interface Il2cppBinaryLink {
   readonly format: "elf" | "macho" | "pe";
   readonly architecture: string;
   readonly image_base: bigint;
-  /**
-   * Address of the CodeRegistration codeGenModulesCount field, or null when the
-   * static registration pair was unresolved and an executable byte-pattern
-   * candidate identified the array; instruction boundaries remain unverified.
-   */
   readonly code_gen_modules_field: bigint | null;
-  /** Address of the code-generation module pointer array. */
   readonly code_gen_modules_array: bigint;
   readonly code_gen_modules: readonly Il2cppCodeGenModule[];
-  /**
-   * Native code address per metadata method index; "no-body" when its module
-   * slot is zero, "unknown" when its owner or relocated pointer is unresolved.
-   */
   readonly method_addresses: Il2cppMethodAddress[];
-  /**
-   * Address of MetadataRegistration's typesCount field, or null when no static
-   * registration matched and an executable byte-pattern candidate identified
-   * the type table; types_count is then the inferred run length, at least
-   * every referenced type index but not an observed typesCount.
-   */
   readonly types_field: bigint | null;
   readonly types_count: number;
-  /** Il2CppType table index and display name per method return, field and parameter. */
   readonly return_types: Il2cppTypeReference[];
   readonly field_types: Il2cppTypeReference[];
   readonly parameter_types: Il2cppTypeReference[];
-  /** Null unless generic instances were requested. */
   readonly generic_methods: Il2cppGenericMethodLink | null;
 }
 
@@ -70,28 +57,97 @@ export type Il2cppBinaryReadOptions = Pick<
   Il2cppMetadataReadOptions,
   "beforeText" | "onRow"
 > & {
-  /** Also link genericMethodTable rows; unrequested paths read no generic table. */
   readonly genericInstances?: boolean;
+  readonly maxStructureBytes?: number;
+  readonly maxNativeIndexBytes?: number;
+  readonly maxNativeTypeTextBytes?: number;
+  readonly maxNativeCandidates?: number;
+  readonly maxModuleArrayCandidates?: number;
 };
 
-/**
- * Link metadata methods to native code addresses without executing the image.
- * A method token's row id selects its module's methodPointers slot.
- */
+const assertGenericLinkLayout = (
+  metadata: Il2cppMetadataDecoded,
+  options: Il2cppBinaryReadOptions,
+): void => {
+  if (options.genericInstances === true)
+    genericMethodLayouts(metadata.metadata_version);
+};
+
 export function* linkIl2cppBinarySteps(
   bytes: Buffer,
   metadata: Il2cppMetadataDecoded,
   facts: Il2cppMetadataLinkFacts,
-  architecture?: string,
   options: Il2cppBinaryReadOptions = {},
 ): Generator<void, Il2cppBinaryLink> {
-  const version = metadata.metadata_version;
-  // Refuse an undecoded version before any table is read.
-  if (options.genericInstances === true) genericMethodLayouts(version);
+  assertGenericLinkLayout(metadata, options);
   yield;
-  const image = yield* openImageSteps(bytes, architecture);
-  const modules = yield* findModules(image, metadata);
-  const registration_ = yield* findCodeRegistration(image, modules);
+  return yield* linkImageSteps(
+    openImageSteps(
+      bytes,
+      undefined,
+      options.maxNativeIndexBytes,
+      options.maxStructureBytes,
+      options.maxNativeCandidates,
+    ),
+    metadata,
+    facts,
+    options,
+  );
+}
+
+export const linkIl2cppBinaryCooperative = async (
+  bytes: Buffer,
+  metadata: Il2cppMetadataDecoded,
+  facts: Il2cppMetadataLinkFacts,
+  options: Il2cppBinaryReadOptions,
+  pause: () => Promise<void>,
+): Promise<Il2cppBinaryLink> => {
+  assertGenericLinkLayout(metadata, options);
+  await pause();
+  const container = await readIl2cppBinaryContainerCooperative(
+    bytes,
+    pause,
+    options.maxStructureBytes,
+  );
+  const steps = linkImageSteps(
+    openImageSteps(
+      bytes,
+      container,
+      options.maxNativeIndexBytes,
+      options.maxStructureBytes,
+      options.maxNativeCandidates,
+    ),
+    metadata,
+    facts,
+    options,
+  );
+  let step = steps.next();
+  while (!step.done) {
+    await pause();
+    step = steps.next();
+  }
+  return step.value;
+};
+
+function* linkImageSteps(
+  opening: Generator<void, NativeImage>,
+  metadata: Il2cppMetadataDecoded,
+  facts: Il2cppMetadataLinkFacts,
+  options: Il2cppBinaryReadOptions,
+): Generator<void, Il2cppBinaryLink> {
+  const image = yield* opening;
+  const version = metadata.metadata_version;
+  const modules = yield* findModules(
+    image,
+    metadata,
+    options.maxNativeCandidates,
+  );
+  const registration_ = yield* findCodeRegistration(
+    image,
+    modules,
+    options.maxModuleArrayCandidates,
+    options.maxNativeCandidates,
+  );
   const methodImage = new Int32Array(metadata.methods.length).fill(-1);
   for (const [index, entry] of metadata.images.entries())
     for (let offset = 0; offset < entry.type_count; offset++) {
@@ -102,34 +158,14 @@ export function* linkIl2cppBinarySteps(
         methodImage[type.method_start + method] = index;
       }
     }
-  const methodByImageAndRow = metadata.images.map(
-    () => new Map<number, number>(),
-  );
-  for (let index = 0; index < methodImage.length; index++) {
-    if (index % LINK_BATCH === 0) yield;
-    const owner = methodImage[index]!;
-    if (owner === -1) continue;
-    const token = facts.methodTokens[index]!;
-    const row = token & 0xffffff;
-    if (token >>> 24 !== 0x06 || row === 0) continue;
-    const methodsByRow = methodByImageAndRow[owner]!;
-    const earlier = methodsByRow.get(row);
-    if (earlier !== undefined)
-      throw new Il2cppBinaryFormatFailure(
-        "invalid-method-token",
-        `methods ${earlier} and ${index} in image ${metadata.images[owner]!.name} share MethodDef token 0x${token.toString(16)}`,
-      );
-    methodsByRow.set(row, index);
-  }
   yield;
   const methodAddress = (index: number): Il2cppMethodCode => {
     const owner = methodImage[index]!;
-    // No image range holds this method, so no module slot describes it.
     if (owner === -1) return "unknown";
     const module = modules[owner]!;
     const token = facts.methodTokens[index]!;
     const row = token & 0xffffff;
-    if (token >>> 24 !== 0x06 || row === 0 || row > module.method_pointer_count)
+    if (row > module.method_pointer_count)
       throw new Il2cppBinaryFormatFailure(
         "invalid-method-token",
         `method ${index} token 0x${token.toString(16)} is outside module ${metadata.images[owner]!.name}'s ${module.method_pointer_count} method pointers`,
@@ -143,7 +179,7 @@ export function* linkIl2cppBinarySteps(
         "invalid-method-pointer",
         `module ${metadata.images[owner]!.name} method pointer ${row - 1} is not file mapped`,
       );
-    if (address === "unknown") return "unknown";
+    if (address === "unknown" || address === "imported") return "unknown";
     if (address === 0n) return "no-body";
     if (!isExecutable(image, address))
       throw new Il2cppBinaryFormatFailure(
@@ -177,49 +213,55 @@ export function* linkIl2cppBinarySteps(
     metadata.types.length,
     yield* referencedTypeCount(facts),
   );
-  const typeName = createTypeNamer(
-    image,
-    metadata,
-    facts,
-    version,
-    options.beforeText,
-  );
-  function* reference(type: number): Generator<void, Il2cppTypeReference> {
-    if (type === -1) return { type, name: null };
-    if (type < 0 || type >= registration.count)
-      throw new Il2cppBinaryFormatFailure(
-        "invalid-type",
-        `type index ${type} is outside the ${registration.count} binary types`,
-      );
-    // 27.0/27.1 and 27.2 share header version 27 but place byref differently.
-    if (version === 27) return { type, name: null };
-    const address = readSlot(image, registration.types + BigInt(type * 8));
-    if (address === "unknown") return { type, name: null };
-    if (address === null)
-      throw new Il2cppBinaryFormatFailure(
-        "invalid-type",
-        `type ${type} has no mapped type-table slot`,
-      );
-    if (address === 0n)
-      throw new Il2cppBinaryFormatFailure(
-        "invalid-type",
-        `type ${type} has no Il2CppType record`,
-      );
-    return { type, name: yield* typeName(address, 0) };
-  }
-  function* column(types: Int32Array) {
-    const rows: Il2cppTypeReference[] = [];
-    for (let index = 0; index < types.length; index++) {
-      if (index % LINK_BATCH === 0) yield;
-      const row = yield* reference(types[index]!);
-      options.onRow?.(row);
-      rows.push(row);
+  let return_types: Il2cppTypeReference[];
+  let field_types: Il2cppTypeReference[];
+  let parameter_types: Il2cppTypeReference[];
+  {
+    const typeName = createTypeNamer(
+      image,
+      metadata,
+      facts,
+      version,
+      options.beforeText,
+      options.maxNativeTypeTextBytes,
+    );
+    function* reference(type: number): Generator<void, Il2cppTypeReference> {
+      if (type === -1) return { type, name: null };
+      if (type < 0 || type >= registration.count)
+        throw new Il2cppBinaryFormatFailure(
+          "invalid-type",
+          `type index ${type} is outside the ${registration.count} binary types`,
+        );
+      if (version === 27) return { type, name: null };
+      const address = readSlot(image, registration.types + BigInt(type * 8));
+      if (address === "unknown" || address === "imported")
+        return { type, name: null };
+      if (address === null)
+        throw new Il2cppBinaryFormatFailure(
+          "invalid-type",
+          `type ${type} has no mapped type-table slot`,
+        );
+      if (address === 0n)
+        throw new Il2cppBinaryFormatFailure(
+          "invalid-type",
+          `type ${type} has no Il2CppType record`,
+        );
+      return { type, name: yield* typeName(address, 0) };
     }
-    return rows;
+    function* column(types: Int32Array) {
+      const rows: Il2cppTypeReference[] = [];
+      for (let index = 0; index < types.length; index++) {
+        if (index % LINK_BATCH === 0) yield;
+        const row = yield* reference(types[index]!);
+        options.onRow?.(row);
+        rows.push(row);
+      }
+      return rows;
+    }
+    return_types = yield* column(facts.returnTypes);
+    field_types = yield* column(facts.fieldTypes);
+    parameter_types = yield* column(facts.parameterTypes);
   }
-  const return_types = yield* column(facts.returnTypes);
-  const field_types = yield* column(facts.fieldTypes);
-  const parameter_types = yield* column(facts.parameterTypes);
   const generic_methods =
     options.genericInstances === true
       ? yield* linkGenericMethodsSteps(
@@ -227,7 +269,6 @@ export function* linkIl2cppBinarySteps(
           metadata,
           facts,
           registration_.field,
-          // findMetadataRegistration reports typesCount, word 6.
           registration.field === null ? null : registration.field - 48n,
           options,
         )
@@ -249,7 +290,6 @@ export function* linkIl2cppBinarySteps(
   };
 }
 
-/** One past the highest type index any return, field or parameter references. */
 function* referencedTypeCount(
   facts: Il2cppMetadataLinkFacts,
 ): Generator<void, number> {
@@ -266,5 +306,4 @@ function* referencedTypeCount(
   return count;
 }
 
-/** Rows between cooperative yields while linking. */
 const LINK_BATCH = 256;

@@ -1,9 +1,10 @@
+import { isSafeNonNegativeInteger as validLine } from "../domain/safeNonNegativeInteger.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { mediaTypeEssence } from "../domain/analysisView/recordedMediaType.js";
+import { cdpResourceColumnSchema } from "../domain/cdpObservationSchemas.js";
 import {
   admitRecords,
   isHttpUrl,
-  numberValue,
   recordValue,
   cdpStringValue,
   type UnknownRecord,
@@ -17,11 +18,6 @@ const malformedCallFrame: MalformedCdpCallFrame = {
   _tag: "MalformedCdpCallFrame",
 };
 
-/**
- * The call site is the frame at position zero. An omitted stack has no call
- * site; a malformed stack or top frame stays unknown rather than promoting a
- * caller to the call site.
- */
 export const topCallFrame = (
   value: unknown,
 ): Result<UnknownRecord | undefined, MalformedCdpCallFrame> => {
@@ -58,9 +54,16 @@ export const exclusionReasonForUrl = (
       ? "disallowed_origin"
       : "unsupported_url";
 
-export const integerOrNull = (value: unknown): number | null => {
-  const number = numberValue(value);
-  return number === undefined ? null : Math.max(0, Math.trunc(number));
+export const cdpSourceCoordinates = (frame: UnknownRecord | undefined) => {
+  const line = frame?.lineNumber;
+  const column = cdpResourceColumnSchema.safeParse(frame?.columnNumber);
+  return {
+    line: validLine(line) ? line : null,
+    column: column.success ? column.data : null,
+    invalid:
+      (line !== undefined && !validLine(line)) ||
+      (frame?.columnNumber !== undefined && !column.success),
+  };
 };
 
 export const isJsonContentType = (
@@ -79,8 +82,6 @@ export const isJsonContentType = (
 export const isJsonMediaType = (value: string | null | undefined): boolean => {
   const mediaType =
     value === null || value === undefined ? null : mediaTypeEssence(value);
-  // CDP shape collection accepts structured JSON suffixes on any media type;
-  // replay's application-only JSON policy is a separate consumer decision.
   return (
     mediaType === "application/json" || mediaType?.endsWith("+json") === true
   );
@@ -112,8 +113,6 @@ export const consolePrimitive = (
     case "undefined":
       return { type, text: "undefined" };
     case "object":
-      // The protocol delivers `null` as an object with a `null` subtype. Its
-      // sentinel is already in the event, unlike an unexpanded remote object.
       return cdpStringValue(value.subtype) === "null"
         ? { type, text: "null" }
         : undefined;

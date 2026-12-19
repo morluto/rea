@@ -10,7 +10,7 @@ if (modulePath === undefined || root === undefined)
 
 const { readStableFile } = await import(pathToFileURL(modulePath));
 const { ArtifactResourceScope } = await import(
-  new URL("../artifacts/ArtifactResourceScope.js", pathToFileURL(modulePath))
+  new URL("../resources/ArtifactResourceScope.js", pathToFileURL(modulePath))
 );
 const resources = new ArtifactResourceScope();
 try {
@@ -20,8 +20,6 @@ try {
   await unlink(absolute);
   execFileSync("mkfifo", [absolute]);
 
-  // Capture the directory after replacement to reach the file-open boundary.
-  // The owning test bounds this child if an O_RDONLY FIFO open blocks again.
   const rootIdentity = await lstat(root, { bigint: true });
   const result = await readStableFile({
     resources,

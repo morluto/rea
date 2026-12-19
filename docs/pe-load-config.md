@@ -17,14 +17,20 @@ and callback-array file ranges. `tls` reports the raw data range, index address,
 zero-fill size, characteristics and null-terminated callback array. Callback VAs
 are hexadecimal strings to preserve 64-bit precision. RVA, mapped file offset,
 and section are derived locations; unknown mappings are `null`.
+TLS template file offsets require file-backed bytes within the declared image;
+file-alignment padding outside a section's virtual extent leaves the offset
+unknown while retaining the stored address range.
 
 `load_config` reports fields only when its declared `Size` covers the entire
 field. MSVC x86 images often declare a 64-byte load-config data directory while
-the structure's own `Size` is larger; like the Windows loader, REA reads `Size`
-bytes when they are file-backed in one run, and reports both
-`directory.size` and `size`. `structure_location` is the file range of the
-`Size` bytes REA checked; Evidence locations include it beside the declared
-directory range when the two differ. Unavailable fields are `null`; a covered zero pointer remains `"0x0"`.
+the structure's own `Size` is larger. REA reads 4 bytes for `Size`, checks
+that its declared extent is contiguously file-backed, then rereads up to 512
+bytes from the structure's start to decode fields. The highest supported
+field ends at byte 176 for PE32 and byte 288 for PE32+. The report includes
+both `directory.size` and `size`. `structure_location` gives the entire range
+covered by `Size`. Evidence locations include that range beside the declared
+directory range when they differ. Unavailable fields are `null`. A covered
+zero pointer remains `"0x0"`.
 The report includes the security cookie, PE32 SafeSEH table/count, CFG pointers
 and table/count, address-taken IAT and long-jump tables/counts, EH continuation
 table/count, and XFG check pointer. CHPE and dynamic relocation pointers are raw
@@ -38,9 +44,15 @@ entry stride. Mitigation claims derived from those flags carry
 never executed. Missing directories are observed absence of those declarations,
 not proof that no callback or mitigation exists by another mechanism.
 
-The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB). The default
+The default [read allowance](reference/limits-and-recovery.md#static-reader-read-allowance) is 64 MiB of reads (`max_file_bytes`, ceiling 512 MiB),
+whatever the file size. The default
 callback budget is 64 (`max_callbacks`, ceiling 4096). An exact-budget array is
-accepted if its next slot is null. Truncated, ambiguous or unmapped directory and
+accepted if its next slot is null. A TLS directory `Size` below its structure is
+read at its RVA, cited as `tls.structure_location`, and reported in
+`header_anomalies`, and a zero directory RVA is
+absent, as the loader treats them; see
+[PE header admission](guides/native/binary-diagnostics.md#pe-header-admission).
+Truncated, ambiguous or unmapped directory and
 callback-array storage fails closed, as does budget exhaustion; no partial
 success is returned. An unmapped callback **target** retains its VA/RVA with an
 unknown file offset. Load-config versions beyond the supported fields remain

@@ -1,7 +1,6 @@
 import { Writable, type Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 
-/** Borrow a progress destination while owning backpressure and write acknowledgements. */
 export class UpdateCommandProgress {
   readonly #streams: Readable[] = [];
   readonly #sink: Writable;
@@ -11,19 +10,33 @@ export class UpdateCommandProgress {
   #pendingWrites = 0;
   #closed = false;
   readonly #onDestinationError = (cause: Error): void => {
-    this.#sink.destroy(cause);
+    this.#failDestination(cause);
+  };
+  readonly #onDestinationClose = (): void => {
+    this.#failDestination(
+      new Error("progress destination closed before collection completed"),
+    );
   };
 
   constructor(private readonly destination: Writable) {
     this.#sink = new Writable({
       write: (chunk: Buffer, encoding, callback) => {
         this.#pendingWrites++;
-        destination.write(chunk, encoding, (cause) => {
+        let settled = false;
+        const acknowledge = (cause?: Error | null): void => {
+          if (settled) return;
+          settled = true;
           this.#pendingWrites--;
           callback(cause);
-          // A destination can emit its write error after invoking the callback.
           setImmediate(() => this.#releaseDestination());
-        });
+        };
+        try {
+          destination.write(chunk, encoding, acknowledge);
+        } catch (cause: unknown) {
+          acknowledge(
+            cause instanceof Error ? cause : new Error(String(cause)),
+          );
+        }
       },
     });
     this.#finished = finished(this.#sink, { cleanup: true }).then(
@@ -38,6 +51,8 @@ export class UpdateCommandProgress {
       },
     );
     destination.on("error", this.#onDestinationError);
+    destination.on("close", this.#onDestinationClose);
+    if (destination.destroyed) this.#onDestinationClose();
   }
 
   pipe(stream: Readable): void {
@@ -62,7 +77,14 @@ export class UpdateCommandProgress {
     }
   }
   #releaseDestination(): void {
-    if (this.#closed && this.#pendingWrites === 0)
+    if (this.#closed && this.#pendingWrites === 0) {
       this.destination.off("error", this.#onDestinationError);
+      this.destination.off("close", this.#onDestinationClose);
+    }
+  }
+
+  #failDestination(cause: Error): void {
+    if (!this.#sink.destroyed && !this.#sink.writableFinished)
+      this.#sink.destroy(cause);
   }
 }

@@ -131,7 +131,27 @@ cliTest(
       name: "decompile_jvm_artifact",
       arguments: { path, output_directory: output, classpath: [] },
     });
-    expect(parseMcpToolError(result)).toEqual({ error: response.json });
+    const { error } = parseMcpToolError(result);
+    const issue = {
+      reason: "invalid_value",
+      message: expect.stringMatching(/exist|absent|overwrite/u),
+    };
+    expect(error).toMatchObject({
+      details: { issues: [{ ...issue, path: ["output_directory"] }] },
+      remediation: {
+        action: expect.stringContaining("decompile_jvm_artifact"),
+      },
+    });
+    expect(response.json).toEqual({
+      ...error,
+      details: {
+        ...error.details,
+        issues: [{ ...issue, path: ["outputDirectory"] }],
+      },
+      remediation: {
+        action: expect.stringContaining("rea decompile-jvm-artifact"),
+      },
+    });
     expect((await readFile(path)).equals(inputBytes)).toBe(true);
     expect(await readFile(preserved, "utf8")).toBe("caller-owned source\n");
     expect(await readdir(output)).toEqual(["keep.java"]);

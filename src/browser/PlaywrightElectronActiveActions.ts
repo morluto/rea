@@ -1,17 +1,24 @@
 import type { ElectronApplication, JSHandle, Page } from "playwright-core";
 import { z } from "zod";
+import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
 import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
 
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   ArtifactResourceScope,
   ArtifactResourceOwner,
-} from "../artifacts/ArtifactResourceScope.js";
+} from "../resources/index.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { describeValidationFailure } from "../domain/validationFailure.js";
 import {
   electronActiveTimelineEventSchema,
   electronActiveProcessMetricSchema,
@@ -46,6 +53,7 @@ const hookSnapshotSchema = z.strictObject({
   observed_ipc: retention.observed_ipc,
   observed_runtime: retention.observed_runtime,
   hook_error: z.boolean(),
+  single_instance_lock_refused: z.boolean().nullable(),
 });
 
 type ElectronAction = ElectronActiveObservationInput["actions"][number];
@@ -68,11 +76,6 @@ type ElectronApplicationState = Awaited<
   ReturnType<typeof readApplicationState>
 >;
 
-/**
- * Run explicit actions against provider-owned Electron windows. Every declared
- * action has one result; actions after a failed or cancelled action are
- * recorded as not executed.
- */
 export const runElectronActions = async (
   application: ElectronApplication,
   input: ElectronActiveObservationInput,
@@ -81,9 +84,11 @@ export const runElectronActions = async (
 ): Promise<{
   readonly actions: ElectronActions;
   readonly cleanupError?: AnalysisError;
+  readonly actionCancellation?: AnalysisError;
 }> => {
   const actions: ElectronActions = [];
   let cleanupError: AnalysisError | undefined;
+  let actionCancellation: AnalysisError | undefined;
   let stoppedBy: ScenarioActionStop | undefined;
   for (const action of input.actions) {
     const actionStartedAt = performance.now();
@@ -106,8 +111,8 @@ export const runElectronActions = async (
     let target: string | null = null;
     let actionError: string | null = null;
     try {
-      if (options.signal?.aborted === true)
-        throw new BrowserObservationError(OPERATION, "cancelled");
+      if (isAborted(options.signal))
+        throw cancelledBy(OPERATION, options.signal);
       selectedWindow =
         windowIndex === null
           ? undefined
@@ -148,21 +153,30 @@ export const runElectronActions = async (
         options,
       });
     } catch (cause: unknown) {
-      stoppedBy = options.signal?.aborted ? "cancelled" : "failed";
-      actionError = safeActionErrorMessage(cause);
+      if (
+        cause instanceof AnalysisCancelledError ||
+        (cause instanceof AnalysisError && cause.userCategory === "cancelled")
+      )
+        actionCancellation = cause;
+      stoppedBy = actionCancellation === undefined ? "failed" : "cancelled";
+      actionError = describeValidationFailure(cause);
     }
-    const outcome =
-      actionError === null
-        ? { status: "completed" as const, error: null }
-        : { status: stoppedBy ?? "failed", error: actionError };
-    actions.push({
+    const actionRecord = {
       step_id: action.step_id,
       kind: action.kind,
       window_index: windowIndex,
       target,
-      ...outcome,
       elapsed_ms: Math.max(0, Math.round(performance.now() - actionStartedAt)),
-    });
+    };
+    const result: ElectronActions[number] =
+      actionError === null
+        ? { ...actionRecord, status: "completed", error: null }
+        : {
+            ...actionRecord,
+            status: stoppedBy ?? "failed",
+            error: actionError,
+          };
+    actions.push(result);
     if (handleOwner !== undefined) {
       cleanupError = await releaseActionWindow(
         resources,
@@ -173,7 +187,11 @@ export const runElectronActions = async (
       if (cleanupError !== undefined) stoppedBy = "failed";
     }
   }
-  return { actions, ...(cleanupError === undefined ? {} : { cleanupError }) };
+  return {
+    actions,
+    ...(cleanupError === undefined ? {} : { cleanupError }),
+    ...(actionCancellation === undefined ? {} : { actionCancellation }),
+  };
 };
 
 const ownActionWindow = (
@@ -225,23 +243,17 @@ const releaseActionWindow = async (
     "playwright-electron-active",
     released.lease.cleanupResources ?? [owner.resource],
     {
-      reason: safeActionErrorMessage(released.cause),
+      reason: describeValidationFailure(released.cause),
     },
     { cause: released.cause, operation: OPERATION },
   );
   error.bindCleanupResourceOwner(released.lease);
   released.lease.bindCleanupError(error);
-  if (!signal?.aborted) return error;
-  const cancellation = new AnalysisCancelledError(OPERATION, {
-    cause: signal.reason,
-  });
+  if (!isAborted(signal)) return error;
+  const cancellation = cancelledBy(OPERATION, signal);
   return actionStatus === "failed"
     ? error.retainSecondaryFailure(cancellation)
-    : analysisErrorWithCleanupFailure(
-        cancellation,
-        error,
-        OPERATION,
-      ).bindCleanupDependencies([cancellation, error]);
+    : analysisErrorWithCleanupDependencies(cancellation, error, OPERATION);
 };
 
 type RunActionContext = {
@@ -270,21 +282,18 @@ const runAction = async ({
         options.signal,
       );
       return;
-    case "wait": {
-      const page =
-        selectedWindow ??
-        (await runWithExecutionLimits(
-          application.firstWindow({
-            timeout: 0,
-          }),
+    case "wait":
+      if (selectedWindow === undefined)
+        await runWithExecutionLimits(
+          application.firstWindow({ timeout: 0 }),
           options.signal,
-        ));
-      await runWithExecutionLimits(
-        page.waitForTimeout(action.duration_ms),
-        options.signal,
-      );
+        );
+      if (
+        (await waitForAbortableDelay(action.duration_ms, options.signal)) ===
+        "aborted"
+      )
+        throw cancelledBy(OPERATION, carriedReason(options.signal?.reason));
       return;
-    }
     case "renderer-reload":
       if (selectedWindow === undefined)
         throw new BrowserObservationError(OPERATION, "window_not_found");
@@ -344,8 +353,7 @@ const waitForWindow = async ({
   signal,
 }: WaitForWindowContext): Promise<Page> => {
   while (true) {
-    if (signal?.aborted === true)
-      throw new BrowserObservationError(OPERATION, "cancelled");
+    if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
     const window = application.windows()[windowIndex];
     if (window !== undefined) return window;
     await runWithExecutionLimits(
@@ -372,7 +380,40 @@ const emitDeepLink = (
     { delivery: action.delivery, url: action.url },
   );
 
-/** Read the current Electron windows, metrics, and hook snapshot. */
+export const watchSingleInstanceLockRefusal = (
+  application: ElectronApplication,
+): AbortSignal => {
+  const refusal = new AbortController();
+  void application
+    .evaluate(() => {
+      const announced = Reflect.get(
+        globalThis,
+        "__reaElectronSingleInstanceLockRefusal",
+      );
+      return announced instanceof Promise ? announced : false;
+    })
+    .then(
+      (refused) => {
+        if (refused === true)
+          refusal.abort(
+            new BrowserObservationError(
+              OPERATION,
+              "application_already_running",
+            ),
+          );
+      },
+      () => undefined,
+    );
+  return refusal.signal;
+};
+
+const electronApplicationStateSchema = z.strictObject({
+  windows: z.array(electronActiveWindowSchema),
+  metrics: z.array(electronActiveProcessMetricSchema),
+  electronVersion: z.string(),
+  hookSnapshot: hookSnapshotSchema,
+});
+
 export const readApplicationState = async (
   application: ElectronApplication,
 ): Promise<{
@@ -381,9 +422,10 @@ export const readApplicationState = async (
   readonly electronVersion: string;
   readonly hookSnapshot: ElectronHookSnapshot;
 }> => {
-  const windowMetadataPromise: Promise<ElectronWindowMetadata[]> = application
-    .evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows().map(
+  const state = await application.evaluate(({ BrowserWindow, app }) => {
+    const candidate = Reflect.get(globalThis, "__reaElectronActiveSnapshot");
+    return {
+      windows: BrowserWindow.getAllWindows().map(
         (window: {
           readonly id: number;
           readonly webContents: {
@@ -402,11 +444,7 @@ export const readApplicationState = async (
           destroyed: window.isDestroyed(),
         }),
       ),
-    )
-    .then((value) => z.array(electronActiveWindowSchema).parse(value));
-  const processMetricsPromise: Promise<ElectronMetrics> = application
-    .evaluate(({ app }) =>
-      app
+      metrics: app
         .getAppMetrics()
         .map(
           (metric: {
@@ -421,61 +459,38 @@ export const readApplicationState = async (
             service_name: metric.serviceName ?? null,
           }),
         ),
-    )
-    .then((value) => z.array(electronActiveProcessMetricSchema).parse(value));
-  const electronVersionPromise: Promise<string> = application
-    .evaluate(() => process.versions.electron)
-    .then((value) => z.string().parse(value));
-  const hookSnapshotPromise: Promise<ElectronHookSnapshot> = application
-    .evaluate(() => {
-      const candidate = Reflect.get(globalThis, "__reaElectronActiveSnapshot");
-      return typeof candidate === "function"
-        ? candidate()
-        : {
-            events: [],
-            retention_budget_bytes: 0,
-            estimated_retained_bytes: 0,
-            event_serialized_byte_upper_bound: 0,
-            retained: 0,
-            dropped: 0,
-            dropped_ipc: 0,
-            dropped_runtime: 0,
-            dropped_event_families: [],
-            dropped_event_roles: [],
-            observed: 0,
-            observed_ipc: 0,
-            observed_runtime: 0,
-            hook_error: true,
-          };
-    })
-    .then((value) => hookSnapshotSchema.parse(value));
-  const [windowMetadata, processMetrics, electronVersion, hookSnapshot] =
-    await Promise.all([
-      windowMetadataPromise,
-      processMetricsPromise,
-      electronVersionPromise,
-      hookSnapshotPromise,
-    ]);
-  return {
-    windows: windowMetadata,
-    metrics: processMetrics,
-    electronVersion,
-    hookSnapshot,
-  };
+      electronVersion: process.versions.electron,
+      hookSnapshot:
+        typeof candidate === "function"
+          ? candidate()
+          : {
+              events: [],
+              retention_budget_bytes: 0,
+              estimated_retained_bytes: 0,
+              event_serialized_byte_upper_bound: 0,
+              retained: 0,
+              dropped: 0,
+              dropped_ipc: 0,
+              dropped_runtime: 0,
+              dropped_event_families: [],
+              dropped_event_roles: [],
+              observed: 0,
+              observed_ipc: 0,
+              observed_runtime: 0,
+              hook_error: true,
+              single_instance_lock_refused: null,
+            },
+    };
+  });
+  return electronApplicationStateSchema.parse(state);
 };
 
-/**
- * Read the post-action state. Cancellation before or during the read leaves the
- * same bounded grace period so a responsive app still yields its final state;
- * expiry of that period is the caller's cancellation, with the expiry kept in
- * the error diagnostics.
- */
 export const readFinalApplicationState = async (
   application: ElectronApplication,
   signal: AbortSignal | undefined,
 ): Promise<ElectronApplicationState> => {
   const state = readApplicationState(application);
-  if (signal?.aborted !== true)
+  if (!isAborted(signal))
     try {
       return await runWithExecutionLimits(state, signal);
     } catch (cause: unknown) {
@@ -498,8 +513,6 @@ export const readFinalApplicationState = async (
   } finally {
     clearTimeout(timer);
   }
-  // The grace period exists only because of cancellation, so its expiry is
-  // reported as that cancellation; a read failure inside it stays primary.
   throw new BrowserObservationError(OPERATION, "cancelled", {
     cause: signal?.reason,
     diagnostics: {
@@ -507,8 +520,4 @@ export const readFinalApplicationState = async (
       cancellation_grace_ms: CANCELLED_STATE_READ_TIMEOUT_MS,
     },
   });
-};
-
-const safeActionErrorMessage = (cause: unknown): string => {
-  return cause instanceof Error ? cause.message : "Electron action failed";
 };

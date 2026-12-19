@@ -6,8 +6,6 @@ import { createInterface } from "node:readline";
 
 import { acquireHopperReleaseCacheLease } from "../../dist/process/HopperLease.js";
 
-// The parent prepares authenticated fixture evidence. Coordinate a real second
-// process publishing it while another publisher is waiting for this lease.
 const [cacheDirectory, launcherSha256, staged] = process.argv.slice(2);
 const commands = createInterface({ input: process.stdin });
 const command = once(commands, "line");
@@ -15,6 +13,8 @@ const acquired = await acquireHopperReleaseCacheLease({
   cacheDirectory,
   launcherSha256,
   runId: randomUUID(),
+  failure: (failure) =>
+    new Error(`Fixture cache lease failed: ${failure.kind}`),
 });
 if (!acquired.acquired) throw new Error("Fixture cache lease was already held");
 try {

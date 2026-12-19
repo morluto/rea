@@ -19,7 +19,6 @@ processTest(
     const artifact = join(scratch, "injected");
     await mkdir(workspace);
     await mkdir(artifact);
-    // These inert bytes establish layout and import coverage, never native authority.
     const addon = "inert inspection fixture";
     await writeFile(join(artifact, "rea-windows-x64.node"), addon);
     await writeFile(join(artifact, "manifest.json"), "{}");
@@ -39,7 +38,7 @@ processTest(
           'assert.equal(typeof loader.systemWindowsNativeAuthority, "function");',
         ].join("\n"),
       ],
-      { cwd: workspace, timeoutMs: 10_000 },
+      { cwd: workspace },
     );
     expect(imported.exitCode, imported.stderr).toBe(0);
     expect(await realpath(join(workspace, "node_modules"))).toBe(

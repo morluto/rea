@@ -5,7 +5,7 @@ import type {
   AnalysisOperationPort,
   ExecutionOptions,
   ProviderIdentity,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 import { parseRelatedAddresses } from "../../domain/native/nativeObservation.js";
 import { referenceKindSchema } from "../../domain/native/nativeReference.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
@@ -16,8 +16,8 @@ import {
   nativeCallClassificationSchema,
   type NativeCallReference,
 } from "../../domain/native/nativeCallReference.js";
+import { appendAll } from "../../domain/appendAll.js";
 
-/** Detailed or partial observations and the untyped fallback share one owner. */
 export const NATIVE_CALL_ROUTE_SOURCES = {
   references: "procedure_references",
   callees: "procedure_callees",
@@ -55,7 +55,6 @@ interface NativeCallRoute {
   readonly callReference?: NativeCallReference;
 }
 
-/** Enumeration failure does not invalidate facts already obtained. */
 interface NativeCallRouteRead {
   readonly routes: readonly NativeCallRoute[];
   readonly unknowns: readonly {
@@ -108,7 +107,6 @@ const observedCallRoutes = (
   }));
 };
 
-/** Retain available observations while supplementing incomplete kinds with inferred callees. */
 export const readNativeCallRoutes = async (
   analysis: AnalysisOperationPort,
   procedure: string,
@@ -165,17 +163,15 @@ export const readNativeCallRoutes = async (
           ),
         ),
       );
-    // Missing detailed reference flags do not invalidate observed targetless
-    // calls. Keep their producing provider even if another provider supplies
-    // the fallback callee inventory.
-    unknowns.push(
-      ...parsed.data.unresolved_calls.map((call) => ({
+    appendAll(
+      unknowns,
+      parsed.data.unresolved_calls.map((call) => ({
         ...call,
         provider: execution.value.provider,
       })),
     );
     const references = parsed.data.references;
-    routes.push(...observedCallRoutes(references, execution.value.provider));
+    appendAll(routes, observedCallRoutes(references, execution.value.provider));
     if (
       references.every(({ kind }) => kind.available) &&
       (parsed.data.reference_kinds_available || references.length > 0)
@@ -208,8 +204,6 @@ export const readNativeCallRoutes = async (
     );
     return finish(err(parsed.error));
   }
-  // Keep every observed call site. A target-only fallback cannot replace one,
-  // and repeated fallback targets add no new observation.
   const targets = new Set(routes.map(({ address }) => address));
   for (const address of parsed.value) {
     if (targets.has(address)) continue;

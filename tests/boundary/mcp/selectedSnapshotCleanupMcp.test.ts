@@ -2,7 +2,6 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseAnalysisSnapshot } from "../../../src/domain/analysisSnapshot.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -11,6 +10,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSessionMcpHarness,
+  readInventory,
   type SessionMcpHarness,
 } from "./sessionMcpHarness.js";
 
@@ -63,11 +63,7 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
   let retained: OwnedFileHandle | undefined;
   let restoreClose = () => {};
   try {
-    const originalEvidence = await saveSelectedSnapshot(
-      mcp,
-      first,
-      snapshotPath,
-    );
+    const original = await saveSelectedSnapshot(mcp, first, snapshotPath);
     const snapshotBytes = await readFile(snapshotPath);
     const snapshot = parseAnalysisSnapshot(
       JSON.parse(snapshotBytes.toString("utf8")),
@@ -119,10 +115,7 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
       dev: selectedIdentity.dev,
       ino: selectedIdentity.ino,
     });
-    const pending = toolContract("binary_session").outputSchema.parse(
-      (await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .structuredContent,
-    );
+    const pending = await readInventory(mcp);
     expect(pending.result).toMatchObject({
       open: false,
       cleanup_pending: true,
@@ -148,10 +141,7 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
     });
     expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
     expect(retained.handle.fd).toBe(-1);
-    const cleared = toolContract("binary_session").outputSchema.parse(
-      (await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .structuredContent,
-    );
+    const cleared = await readInventory(mcp);
     expect(cleared.result).toMatchObject({
       open: false,
       cleanup_pending: false,
@@ -165,14 +155,15 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
       (await mcp.callTool(query)).structuredContent,
     );
     expect(replayEvidence).toEqual({
-      ...originalEvidence,
+      ...original,
       evidence_id: expect.any(String),
+      evidence_links: [original.evidence_id],
       limitations: [
-        ...originalEvidence.limitations,
-        "Loaded from a local REA analysis snapshot; this call did not re-run the provider.",
+        ...original.limitations,
+        expect.stringMatching(/snapshot.*did not re.run the provider/iu),
       ],
     });
-    expect(replayEvidence.evidence_id).not.toBe(originalEvidence.evidence_id);
+    expect(replayEvidence.evidence_id).not.toBe(original.evidence_id);
     expect(starts).toBe(priorStarts);
     expect(calls).toEqual(priorCalls);
     expect(Buffer.compare(await readFile(snapshotPath), snapshotBytes)).toBe(0);

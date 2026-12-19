@@ -4,6 +4,56 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 
 export const LARGE_FIXTURE_COUNT = 1_205;
 
+export const parseConformanceFixtureManifest = (manifest) => {
+  if (
+    manifest?.schemaVersion !== 2 ||
+    !["darwin", "linux"].includes(manifest.platform) ||
+    !Array.isArray(manifest.fixtures)
+  )
+    throw new Error(
+      "Unsupported conformance manifest; regenerate with npm run build:fixtures",
+    );
+  for (const fixture of manifest.fixtures) {
+    if (fixture === null || typeof fixture !== "object")
+      throw new Error("Invalid conformance fixture entry");
+    const expectations = fixture.expectations;
+    if (expectations === undefined) continue;
+    if (
+      expectations === null ||
+      typeof expectations !== "object" ||
+      Object.hasOwn(expectations, "strings") ||
+      ["stringMarkers", "stringFragments"].some(
+        (key) =>
+          expectations[key] !== undefined &&
+          (!Array.isArray(expectations[key]) ||
+            expectations[key].some((value) => typeof value !== "string")),
+      )
+    )
+      throw new Error("Invalid conformance fixture string expectations");
+    for (const [prefix, count] of [
+      ["symbolPrefix", "symbolCount"],
+      ["stringPrefix", "stringCount"],
+    ]) {
+      const prefixValue = expectations[prefix];
+      const countValue = expectations[count];
+      if (prefixValue === undefined && countValue === undefined) continue;
+      if ((prefixValue === undefined) !== (countValue === undefined))
+        throw new Error(
+          `Conformance fixture declarations must carry ${prefix} and ${count} together`,
+        );
+      if (
+        typeof prefixValue !== "string" ||
+        !Number.isSafeInteger(countValue) ||
+        countValue < 0
+      )
+        throw new Error(
+          `Invalid conformance fixture ${prefix}/${count} expectation: prefix must be a string and count must be a nonnegative safe integer`,
+        );
+    }
+  }
+  return manifest;
+};
+
 export const HOPPER_C_ORACLE = Object.freeze({
   mainProcedure: "main",
   entryProcedure: "rea_entry",
@@ -16,6 +66,9 @@ export const HOPPER_C_ORACLE = Object.freeze({
 
 export const sha256 = (value) =>
   createHash("sha256").update(value).digest("hex");
+
+export const splitNmSymbolRecords = (output) =>
+  output.split("\n").filter((record) => record.length > 0);
 
 export const generateLargeFixture = () => {
   const declarations = Array.from(
@@ -39,7 +92,6 @@ export const sourceDigest = (sources) => {
   return sha256(canonical);
 };
 
-/** Resolve manifest-relative paths once, including their real symlink destination. */
 export const resolveConformanceFixturePath = async (root, declaredPath) => {
   if (typeof declaredPath !== "string")
     throw new Error("Conformance manifest path is invalid");
@@ -54,7 +106,6 @@ export const resolveConformanceFixturePath = async (root, declaredPath) => {
   return path;
 };
 
-/** Read a resolved artifact and bind its exact bytes to the manifest digest. */
 export const bindConformanceFixtureArtifact = async (path, fixture) => {
   if (
     fixture === null ||

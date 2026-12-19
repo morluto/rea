@@ -3,7 +3,6 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { StructuredContentMcpClient } from "./StructuredContentMcpClient.js";
 
-/** Raw peer replies pass through the actual SDK protocol and era validator. */
 const exchange = async (
   reply: Record<string, unknown>,
   run: (client: StructuredContentMcpClient) => Promise<void>,

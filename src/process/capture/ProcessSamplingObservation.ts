@@ -1,7 +1,76 @@
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
+import {
+  isProcessInspectionFailure,
+  processInspectionCancellations,
+  type ProcessInspectionFailure,
+} from "../ProcessInspectionCleanup.js";
+import {
+  ProcessOwnershipInspectionCancelled,
+  isProcessOwnershipInspectionCancellation,
+} from "../ProcessInspectionCancellation.js";
 import { ProcessRunTokenReadError } from "../ProcessRunTokenObservations.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
-/** Retain a count, first failure and interruption fact with their observations. */
+export class SamplingReadBatchFailure extends AggregateError {
+  readonly #outcomes: readonly PromiseSettledResult<unknown>[];
+  readonly #inspectionFailures: readonly ProcessInspectionFailure[];
+  readonly #otherFailures: readonly unknown[];
+
+  get outcomes(): readonly PromiseSettledResult<unknown>[] {
+    return this.#outcomes;
+  }
+
+  get inspectionFailures(): readonly ProcessInspectionFailure[] {
+    return this.#inspectionFailures;
+  }
+
+  get otherFailures(): readonly unknown[] {
+    return this.#otherFailures;
+  }
+
+  constructor(outcomes: readonly PromiseSettledResult<unknown>[]) {
+    const rejected = outcomes.flatMap((outcome) =>
+      outcome.status === "rejected" ? [outcome.reason as unknown] : [],
+    );
+    super(rejected, "Admitted process sampling reads failed");
+    this.name = "SamplingReadBatchFailure";
+    this.#outcomes = outcomes;
+    this.#inspectionFailures = [
+      ...new Set(rejected.flatMap(samplingInspectionFailures)),
+    ];
+    this.#otherFailures = rejected.flatMap((failure) =>
+      failure instanceof SamplingReadBatchFailure
+        ? failure.otherFailures
+        : isProcessInspectionFailure(failure)
+          ? []
+          : [failure],
+    );
+  }
+}
+
+export const samplingInspectionFailures = (
+  cause: unknown,
+): readonly ProcessInspectionFailure[] =>
+  cause instanceof SamplingReadBatchFailure
+    ? cause.inspectionFailures
+    : isProcessInspectionFailure(cause)
+      ? [cause]
+      : [];
+
+export function settleSamplingReads<T extends readonly Promise<unknown>[]>(
+  reads: readonly [...T],
+): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }>;
+export async function settleSamplingReads(
+  reads: readonly Promise<unknown>[],
+): Promise<unknown[]> {
+  const outcomes = await Promise.allSettled(reads);
+  if (outcomes.some((outcome) => outcome.status === "rejected"))
+    throw new SamplingReadBatchFailure(outcomes);
+  return outcomes.flatMap((outcome) =>
+    outcome.status === "fulfilled" ? [outcome.value] : [],
+  );
+}
+
 export interface SamplingDiagnostics {
   readonly count: number;
   readonly first: string | null;
@@ -44,22 +113,12 @@ export const samplingFailure = (diagnostic: string): SamplingDiagnostics => ({
   interrupted: false,
 });
 
-/** An interrupted attempt left an observation or declared traversal unfinished. */
 export const samplingInterrupted = (): SamplingDiagnostics => ({
   count: 0,
   first: null,
   interrupted: true,
 });
 
-/** Only this attempt's abort can end a read without a failure observation. */
-export const isSamplingAbort = (cause: unknown, signal: AbortSignal): boolean =>
-  signal.aborted &&
-  (cause === signal.reason ||
-    (cause instanceof Error &&
-      cause.name === "AbortError" &&
-      cause.cause === signal.reason));
-
-/** Settle each issued read, including peers still completing after shutdown. */
 export const readSamplingSource = async <T>(
   source: string,
   signal: AbortSignal,
@@ -69,19 +128,27 @@ export const readSamplingSource = async <T>(
   try {
     return ok(await read());
   } catch (cause: unknown) {
-    if (isSamplingAbort(cause, signal))
+    const cancellation = ProcessOwnershipInspectionCancelled.from(cause);
+    if (
+      signal.aborted &&
+      isProcessOwnershipInspectionCancellation(cancellation) &&
+      processInspectionCancellations(cancellation).every((fact) =>
+        Object.is(fact.reason, signal.reason),
+      )
+    )
       return err({ kind: "cancelled", reason: signal.reason });
+    const inspection = cancellation ?? cause;
+    if (
+      isProcessInspectionFailure(inspection) ||
+      inspection instanceof SamplingReadBatchFailure
+    )
+      throw inspection;
     if (
       cause instanceof ProcessRunTokenReadError &&
       cause.availability === "absent"
     )
       return err({ kind: "process-exited" });
-    const systemCode =
-      cause instanceof Error &&
-      "code" in cause &&
-      typeof cause.code === "string"
-        ? cause.code
-        : undefined;
+    const systemCode = systemCodeFromError(cause);
     const reason =
       cause instanceof Error
         ? `${cause.name}: ${cause.message}`
@@ -108,7 +175,6 @@ export const samplingReadObservation = <T>(
             : samplingFailure(result.error.diagnostic),
       );
 
-/** Missing procfs entries are expected exit races; denied reads stay unknown. */
 export const readProcSamplingSource = async <T>(
   path: string,
   signal: AbortSignal,

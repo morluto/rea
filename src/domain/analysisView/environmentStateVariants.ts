@@ -1,3 +1,5 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
+import { appendToMapList } from "../appendToMapList.js";
 import {
   iterateUrlQueryParameters,
   parseUrlQueryParameterNames,
@@ -12,10 +14,9 @@ import {
   type ReplayKey,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
+  requestLine,
 } from "./environmentStateRules.js";
 
-/** Query names that page a list rather than choose how it shows its entities. */
 const PAGING = new Set([
   "limit",
   "offset",
@@ -38,37 +39,30 @@ const PAGING = new Set([
   "$skip",
 ]);
 
-/** What one recorded line's objects showed: each entity's member names, and the members any and every object carried. */
 export interface LineShape {
   readonly entities: ReadonlyMap<string, string>;
   readonly carried: ReadonlySet<string>;
   readonly common: ReadonlySet<string> | undefined;
 }
 
-/** Each name a query names, with every value it took. */
 export const queryValues = (
   query: string | null | undefined,
 ): Map<string, string[]> => {
   const values = new Map<string, string[]>();
   for (const [name, value] of iterateUrlQueryParameters(query ?? "")) {
-    const previous = values.get(name);
-    if (previous === undefined) values.set(name, [value]);
-    else previous.push(value);
+    appendToMapList(values, name, value);
   }
   return values;
 };
 
-/** Whether a query names a parameter that may change how a line shows its entities, paging and field selections aside. */
 export const shapesOtherwise = (query: string | null | undefined): boolean =>
   shapingNames(query).some((name) => !isProjectionParameter(name));
 
-/** The query names that may change how a line shows its entities: all but paging. */
 const shapingNames = (query: string | null | undefined): string[] =>
   [...new Set(parseUrlQueryParameterNames(query ?? ""))].filter(
     (name) => !PAGING.has(name.toLowerCase()),
   );
 
-/** The shape each observed recording showed of its entities, by ordinal, each part counted against the budget before it is kept. */
 export const lineShapes = (
   entities: Iterable<ObservedEntity>,
   retain: (bytes: number) => void,
@@ -87,13 +81,11 @@ export const lineShapes = (
       const members = Object.keys(observation.object);
       let shape = shapes.get(observation.ordinal);
       if (shape === undefined) {
-        // The shape's own entry and containers, with room for the members every object carries.
         retain(ENTRY_BYTES * (4 + members.length));
         shape = { entities: new Map(), carried: new Set(), common: undefined };
         shapes.set(observation.ordinal, shape);
       }
       const key = JSON.stringify([entity.type, entity.collection, entity.id]);
-      // A JSON array, since a member name may hold any separator.
       const signature = JSON.stringify([...members].sort(compare));
       if (!shape.entities.has(key))
         retain(ENTRY_BYTES + textBytes(key.length + signature.length));
@@ -117,16 +109,13 @@ const EMPTY: LineShape = {
   common: undefined,
 };
 
-/** Line pairs and entity lookups the variant pass may make; a plan whose lines need more keeps every line checked. */
 const VARIANT_WORK_LIMIT = 1 << 24;
 
-/** For each entity some lines show, those lines by the members they show it with. */
 type LinesByEntity = ReadonlyMap<
   string,
   ReadonlyMap<string, readonly StateRecordFacts[]>
 >;
 
-/** The lines by the entities they show, an entry for each entity each line shows charged before it is kept. */
 const linesByEntity = (
   lines: readonly StateRecordFacts[],
   shape: (record: StateRecordFacts) => LineShape,
@@ -138,14 +127,11 @@ const linesByEntity = (
       retain(ENTRY_BYTES);
       const showing = shown.get(key) ?? new Map<string, StateRecordFacts[]>();
       shown.set(key, showing);
-      const group = showing.get(members);
-      if (group === undefined) showing.set(members, [line]);
-      else group.push(line);
+      appendToMapList(showing, members, line);
     }
   return shown;
 };
 
-/** The lines that show one of a line's entities with other members. */
 const conflictingLines = (
   mine: LineShape,
   shown: LinesByEntity,
@@ -157,21 +143,18 @@ const conflictingLines = (
   return conflicting;
 };
 
-/** What lines compared later are compared with: the shaping parameter names they named, the members their objects carried, and those every one carried. */
 interface LineTotals {
   readonly names: Set<string>;
   readonly carried: Set<string>;
   common: Set<string> | undefined;
 }
 
-/** Totals over no lines yet. */
 const noLines = (): LineTotals => ({
   names: new Set(),
   carried: new Set(),
   common: undefined,
 });
 
-/** Count one more line into the totals. */
 const addLine = (
   totals: LineTotals,
   query: string | null | undefined,
@@ -187,13 +170,11 @@ const addLine = (
         : new Set([...totals.common].filter((member) => common.has(member)));
 };
 
-/** Whether a query names a shaping parameter, paging aside, that none of the counted lines named. */
 const namesNewParameter = (
   query: string | null | undefined,
   totals: LineTotals,
 ): boolean => shapingNames(query).some((name) => !totals.names.has(name));
 
-/** Whether a line's objects carry a member the counted lines' never did, or lack one theirs always carried. */
 const showsOtherMembers = (
   shape: Pick<LineShape, "carried" | "common">,
   totals: LineTotals,
@@ -207,15 +188,10 @@ const showsOtherMembers = (
   );
 };
 
-/** The base lines so far, with their totals. */
 interface BaseLines extends LineTotals {
   readonly lines: Set<StateRecordFacts>;
 }
 
-/**
- * The latest lines that show the plan's entities in another representation than its base lines, as
- * an expanding or reducing query does; none when comparing every pair of lines would exceed the work limit.
- */
 export const variantLines = (
   latest: readonly StateRecordFacts[],
   shapeOf: (record: StateRecordFacts) => LineShape | undefined,
@@ -229,7 +205,6 @@ export const variantLines = (
     (sum, line) => sum + line.entities.size,
     0,
   );
-  // Comparing every pair of lines entity by entity bounds comparing only the lines that share an entity.
   if (latest.length * (latest.length + entities) > VARIANT_WORK_LIMIT)
     return [];
   const shape = (record: StateRecordFacts): LineShape => shapes.get(record)!;
@@ -251,7 +226,6 @@ export const variantLines = (
       ];
     }),
   );
-  // Base lines first: no shaping query, then no projection, then the line most others agree with.
   const ordered = [...latest].sort((left, right) => {
     const [a, b] = [ranks.get(left)!, ranks.get(right)!];
     const differs = a.findIndex((value, index) => value !== b[index]);
@@ -270,7 +244,6 @@ export const variantLines = (
   return variants;
 };
 
-/** Whether a line shows a base line's entity with other members, or names a new shaping parameter while its objects carry or lack members the base lines do not. */
 const isVariant = (
   record: StateRecordFacts,
   base: BaseLines,
@@ -280,13 +253,11 @@ const isVariant = (
   [...conflictingLines(mine, shown)].some((line) => base.lines.has(line)) ||
   (namesNewParameter(record.query, base) && showsOtherMembers(mine, base));
 
-/** What replay keys are found against: every value each base line gave a parameter, and the parameters every base line names. */
 interface KeyBase {
   readonly values: ReadonlyMap<string, ReadonlySet<string>>;
   readonly everywhere: readonly string[];
 }
 
-/** Parse the base lines' queries once, for any number of replayed lines. */
 const keyBase = (base: readonly (string | null | undefined)[]): KeyBase => {
   const baseValues = base.map(queryValues);
   const values = new Map<string, Set<string>>();
@@ -304,14 +275,12 @@ const keyBase = (base: readonly (string | null | undefined)[]): KeyBase => {
   return { values, everywhere };
 };
 
-/** The keys that tell replayed lines from base lines: a parameter or value only replayed lines give, or a parameter every base line names that one leaves out. */
 export const replayKeys = (
   base: readonly (string | null | undefined)[],
   replayed: readonly (string | null | undefined)[],
   retain: (bytes: number) => void = () => undefined,
 ): ReplayKey[] => keysAgainst(keyBase(base), replayed, retain);
 
-/** The replay keys of replayed lines against base lines parsed once. */
 const keysAgainst = (
   { values: baseValues, everywhere }: KeyBase,
   replayed: readonly (string | null | undefined)[],
@@ -325,7 +294,6 @@ const keysAgainst = (
       key.absent ?? false,
     ]);
     if (keys.has(id)) return;
-    // Each key is kept with its text, so it is charged before it is.
     retain(ENTRY_BYTES * 2 + textBytes(id.length));
     keys.set(id, key);
   };
@@ -349,7 +317,6 @@ const keysAgainst = (
   );
 };
 
-/** Whether a call's query names a replay key: the parameter, the parameter with that value, or leaves out an absent key's parameter. */
 const matchesReplayKey = (
   keys: readonly ReplayKey[],
   call: ReadonlyMap<string, readonly string[]>,
@@ -362,27 +329,35 @@ const matchesReplayKey = (
         : call.get(key.name)?.includes(key.value) === true,
   );
 
-/** Whether a call asks for a selection of fields the checked lines do not show exactly: a projection value a replayed line gave, or one no checked line gave other than `*`. */
 const selectsOtherFields = (
   call: ReadonlyMap<string, readonly string[]>,
   checked: readonly (string | null | undefined)[],
   replayed: readonly (string | null | undefined)[],
 ): boolean => {
-  const [base, other] = [checked.map(queryValues), replayed.map(queryValues)];
-  const gave = (lines: Map<string, string[]>[], name: string, value: string) =>
-    lines.some((values) => values.get(name)?.includes(value) === true);
-  return [...call].some(
-    ([name, values]) =>
-      isProjectionParameter(name) &&
-      values.some(
-        (value) =>
-          gave(other, name, value) ||
-          (value !== "*" && !gave(base, name, value)),
-      ),
-  );
+  // Keep only the requested values while scanning the recorded queries.
+  const wanted = new Map<string, Set<string>>();
+  for (const [name, values] of call)
+    if (isProjectionParameter(name) && values.length > 0)
+      wanted.set(name, new Set(values));
+  for (const line of replayed)
+    for (const [name, value] of iterateUrlQueryParameters(line ?? "", wanted))
+      if (wanted.get(name)?.has(value)) return true;
+
+  for (const [name, values] of wanted) {
+    values.delete("*");
+    if (values.size === 0) wanted.delete(name);
+  }
+  if (wanted.size === 0) return false;
+  for (const line of checked) {
+    for (const [name, value] of iterateUrlQueryParameters(line ?? "", wanted)) {
+      const values = wanted.get(name);
+      if (values?.delete(value) && values.size === 0) wanted.delete(name);
+    }
+    if (wanted.size === 0) return false;
+  }
+  return true;
 };
 
-/** Why serving replays a read call rather than answering it from the state (`projection` for some fields only, `variant` for another representation); the gate skips the same reads. */
 export const replayReason = (
   view: Pick<
     StateItemView | StateListView,
@@ -394,7 +369,6 @@ export const replayReason = (
   queryOf: (ordinal: number) => string | null | undefined,
 ): "projection" | "variant" | undefined => {
   if (view.projected_record_ordinals === undefined) return undefined;
-  // A field selection is tested on its own: a variant key cannot name every value the checked lines do not show.
   if (
     [...call.keys()].some(isProjectionParameter) &&
     selectsOtherFields(
@@ -415,10 +389,6 @@ export const replayReason = (
     : "variant";
 };
 
-const requestLine = (record: StateRecordFacts): string =>
-  record.path + (record.query ?? "");
-
-/** The found lines a replay key tells from the other latest lines, which are parsed once for all of them. */
 const keyedVariants = (
   latest: readonly StateRecordFacts[],
   found: readonly StateRecordFacts[],
@@ -433,7 +403,6 @@ const keyedVariants = (
   );
 };
 
-/** The plan with the variants a key picks out moved to its replayed reads and their recordings dropped, or undefined when it replays nothing. */
 export const withoutVariants = (
   plan: StatePlan,
   facts: {
@@ -446,7 +415,6 @@ export const withoutVariants = (
 ):
   | { readonly plan: StatePlan; readonly dropped: ReadonlySet<number> }
   | undefined => {
-  // The lines indexed by entity are dropped once compared, so what they were charged is released.
   const release = facts.checkpoint();
   const found = variantLines(plan.latest, facts.shapeOf, facts.retain);
   release();
@@ -487,11 +455,6 @@ export const withoutVariants = (
   };
 };
 
-/**
- * The later item lines serving replays, decided against the lines left: a selection of some fields
- * that leaves out members they always show, or a line naming a shaping parameter none of them names
- * while its object carries or lacks members theirs do not.
- */
 const lateReplays = (
   late: readonly LateLine[],
   base: readonly StateRecordFacts[],
@@ -512,7 +475,6 @@ const lateReplays = (
   );
 };
 
-/** Forget the observations of dropped recordings, and entities only they showed; an entity is first sighted where its kept observations show it first. */
 export const dropObservations = (
   entities: Map<string, ObservedEntity>,
   dropped: ReadonlySet<number>,

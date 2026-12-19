@@ -27,9 +27,15 @@ The inline Evidence result contains the artifact path, SHA-256, and byte length.
 Repeated names retain separate chunk occurrences. Decoded tables and the Code
 header use the last occurrence of each name, matching OTP's loader; the chunk
 inventory still exposes earlier payloads and their source ranges.
-The BEAM form size bounds the parsed chunks. Bytes after the declared form are
-ignored by the parser but remain part of the selected artifact's byte length
-and SHA-256.
+The BEAM form size bounds the parsed chunks. Bytes after the form remain part
+of the artifact's byte length and SHA-256. They are unexamined by the chunk
+reader, so the report sets `coverage.status` to `partial` and gives their exact
+count in `coverage.trailing_bytes`. Older retained Evidence may omit the count.
+When a selected atom, export, import, or lambda table has bytes left after its
+declared entries, coverage is also `partial`. A limitation names the table and
+counts its unexamined bytes. The report retains the decoded entries and the
+full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
+form, so it can be zero when a table leaves bytes unexamined.
 
 When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
 `module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact table
@@ -56,8 +62,28 @@ format failures.
 
 ## Select retained facts
 
-Complete output remains the default. Request a summary with a `beam` view to
-read a few facts in the first call while retaining the complete inspection:
+With `detail` omitted, `inspect_erlang_beam` is an agent-budget operation.
+Complete Evidence is returned inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). Larger results follow the delivery path:
+
+- On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+  returns the retained summary with `delivery` facts. Follow `delivery.next` to
+  page the complete record. If the summary exceeds the budget or cannot be
+  retained, the call returns a `resource_constraint` error; use
+  `details.reported_limits.agent_budget.next` to page the retained record.
+  A session without retention returns complete Evidence within the transport
+  limit.
+- On the CLI, an over-budget result prints delivery facts and includes
+  `summary` only when it fits. Follow `delivery.next` to page a saved result;
+  if no copy was saved, append the flags from `delivery.rerun.complete` or
+  `delivery.rerun.retained` to the original command, keeping its inputs.
+- Explicit `detail: "complete"` returns all Evidence inline. Explicit
+  `detail: "summary"` retains complete Evidence in the MCP session or saves it
+  through the CLI `--evidence_output` option and returns the summary.
+
+Request a summary with a `beam` view to read a few facts in the first call
+while retaining the complete inspection:
 
 ```json
 {
@@ -124,8 +150,25 @@ coverage, and executes no bytecode.
 
 The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 64 chunks and 4096 atoms are examined by default, and at most 65536 export,
-import, and lambda rows together. Malformed `FOR1`/`BEAM` headers, truncated
+import, and lambda rows together (`max_table_rows`, up to 1,048,576). A refusal
+at any of these budgets reports `details.limit` with the field, its effective
+value, range and default; raise it on the next call.
+
+Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.
+A truncated header, form, or chunk header reports `failure_kind: "truncated"`
+and `format: "beam"` in `details`. The refusal includes the following byte
+counts and locations.
+
+- `header` starts at offset 0 and requires 12 bytes.
+- `form` starts at offset 8 and requires the declared form size.
+- `chunk_header` starts at the chunk offset and requires 8 bytes. Its
+  available bytes stop at the declared form boundary.
+  The reader checks each encountered chunk's payload and alignment padding against
+  the declared form before applying the chunk count limit.
+  An atom count above `max_atoms` still checks the length fields of at most
+  `max_atoms` entries. A length that leaves too few bytes for the remaining
+  entries is a format failure.
 
 This workflow does not execute bytecode, inflate `LitT` literals, or decode
 `Attr`/`CInf` external-term payloads. Complete coverage describes this static

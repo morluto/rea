@@ -1,20 +1,19 @@
-import {
-  Client,
-  type CallToolResult,
-  type Request,
-  type RequestMethod,
-  type RequestOptions,
-  type ResultTypeMap,
-  type StandardSchemaV1,
+import type {
+  CallToolResult,
+  Request,
+  RequestMethod,
+  RequestOptions,
+  ResultTypeMap,
+  StandardSchemaV1,
 } from "@modelcontextprotocol/client";
+import { OwnedMcpClient } from "../process/OwnedMcpClient.js";
 
 const isSchema = (
   value: RequestOptions | StandardSchemaV1 | undefined,
 ): value is StandardSchemaV1 =>
   typeof value === "object" && value !== null && "~standard" in value;
 
-/** Preserve observed structured dictionaries across the SDK's era-specific result validation. */
-export class StructuredContentMcpClient extends Client {
+export class StructuredContentMcpClient extends OwnedMcpClient {
   readonly #toolResult: StandardSchemaV1<unknown, CallToolResult> = {
     "~standard": {
       version: 1,
@@ -32,8 +31,6 @@ export class StructuredContentMcpClient extends Client {
               },
             ],
           };
-        // Retain the SDK's envelope normalization, replacing only the dictionary
-        // its legacy record parser may clone without own __proto__ members.
         if (
           typeof input === "object" &&
           input !== null &&

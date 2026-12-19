@@ -1,6 +1,6 @@
+import { timerDurationMsSchema } from "./analysisResourceLimits.js";
 import { z } from "zod";
 import { utcDateTimeSchema } from "./offsetDateTime.js";
-import { MAX_BROWSER_DEADLINE_MS } from "./browserDeadline.js";
 import { jsonObjectSchema } from "./jsonValue.js";
 import {
   webRuntimeLocationSchema,
@@ -10,9 +10,8 @@ import {
 } from "./webRuntime.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 
-/** Explicit instrumentation request for one finite, externally driven execution window. */
 export const observeWebExecutionInputSchema = webRuntimeScopeSchema.extend({
-  observation_ms: z.int().min(1).max(MAX_BROWSER_DEADLINE_MS).default(10_000),
+  observation_ms: timerDurationMsSchema.default(10_000),
 });
 export type ObserveWebExecutionInput = z.infer<
   typeof observeWebExecutionInputSchema
@@ -30,7 +29,6 @@ const functionSchema = z.object({
   ranges: z.array(rangeSchema),
 });
 
-/** Precise V8 ranges retain their nested structure and counts without summing them. */
 export const webExecutionObservationSchema = z.object({
   browser: browserVersionSchema,
   target: webRuntimeTargetSchema,
@@ -93,7 +91,6 @@ export const webExecutionObservationSchema = z.object({
   }),
   limitations: z.array(z.string()),
 });
-/** Successful operations require the cleanup owner's acknowledgement. */
 export const webExecutionSchema = webExecutionObservationSchema.extend({
   instrumentation: webExecutionObservationSchema.shape.instrumentation.extend({
     cleanup: z.literal("confirmed"),

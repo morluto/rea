@@ -1,0 +1,120 @@
+# Debian package inspection
+
+`inspect_deb_package` / `inspect-deb-package` reads one selected local `.deb`
+without installing it, running maintainer scripts, or contacting a mirror. It
+reports the SysV ar container, parsed control identity and relationships, which
+maintainer scripts are present, and a bounded data.tar file inventory.
+
+```bash
+rea inspect-deb-package /absolute/path/to/hello_2.03-1_all.deb --json
+```
+
+The CLI resolves relative paths against the caller's working directory. MCP
+requires an absolute filesystem path and preserves that exact selection:
+
+```json
+{
+  "name": "inspect_deb_package",
+  "arguments": { "path": "/artifacts/hello_2.03-1_all.deb" }
+}
+```
+
+## Observations
+
+`ar` records the global `!<arch>\n` magic, each member's stored name, role,
+size and file offset, and the `debian-binary` format version. Extra members
+that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
+`extra_member_names`; they are not guessed as control or data. Only the first
+`debian-binary`, `control.tar*`, and `data.tar*` member is read; a later member
+with the same role is also listed in `extra_member_names`, is not decoded, and
+keeps coverage partial.
+
+`control` holds Package, Version (epoch, upstream, revision), Architecture,
+Maintainer, Installed-Size, Section, Priority, Homepage, the Description
+synopsis, Source, Multi-Arch, and Essential. Relationship fields
+Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
+Provides, and Enhances are parsed into groups of alternatives with version
+operators and architecture qualifiers. Missing optional fields stay `null`,
+not empty lists or empty strings.
+
+`conffiles` and `md5sums` report presence and line counts. Maintainer scripts
+(`preinst`, `postinst`, `prerm`, `postrm`, `config`) report only the
+interpreter line and byte length. Script text is not returned and is never
+executed. The `triggers` file is a dpkg directive list, not a maintainer
+script, so it is not counted here.
+
+`data_entries` inventories data.tar paths with type, mode, size, owner, and
+symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
+paths to file entries in that inventory; it does not hash file contents.
+
+gzip, Zstandard, xz, and uncompressed control/data members are decoded
+in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
+`max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are
+unsupported. Package signatures (debsig/dpkg-sig) are not verified.
+
+`inspect_deb_package` is an agent-budget operation. With `detail` omitted,
+the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Larger results include
+`delivery` facts and return a `summary` of identity, ar members,
+coverage and counts when it also fits. When the summary is withheld, the CLI
+prints the delivery facts and MCP returns `resource_constraint` with its
+paging call at `details.reported_limits.agent_budget.next`. Follow
+`delivery.next` when present to page the complete Evidence through
+`inspect_analysis_view` kind `evidence-json` without reopening the `.deb`.
+The response's `delivery.note` states the recovery, and a cache-file
+`delivery.next` names the retained file's path and Evidence ID. If the CLI
+reports `delivery.retained: "not-retained"`, use `delivery.rerun.complete`
+for full output or `delivery.rerun.retained` to save a new bundle.
+`--detail complete` / `detail: "complete"` requests the full Evidence inline
+even when it exceeds the agent result budget; the MCP transport limit still
+applies. Other MCP sessions deliver complete Evidence within that limit.
+
+The CLI accepts `--detail summary --evidence_output /absolute/path/deb.json`
+to save the complete Evidence in a bundle of your choosing and print the
+summary. An MCP server without Evidence retention refuses explicit summary
+and returns complete Evidence when `detail` is omitted.
+
+## Failed inspection
+
+A file that is not a Debian ar archive, a member whose declared size runs past
+EOF, or a tar header whose checksum fails reports `unsupported_target` with
+a `failure_kind` of `malformed` or `truncated`. Members and control facts
+already parsed stay on the refusal as partial diagnostics. A per-file pax
+header, GNU long name or long link with no following member also reports
+`malformed` and retains the preceding entries.
+
+For an early `truncated` failure, check `details.reason` to see whether the
+reader reached the first member. A file containing only `!<arch>` lacks
+the eighth byte, LF. The refusal keeps the file hash in
+`details.partial_observation` but has no partial ar inventory. A shorter
+prefix or a CR in place of LF yields `malformed`.
+
+If the file contains `!<arch>\n` followed by only the text `debian-binary`,
+the first member header is truncated. In that case
+`details.diagnostics.partial.ar` records the complete magic and an empty
+`members` list. Recover the complete package before interpreting that list.
+
+A bzip2 or lzma control or data member is `unsupported_target`. An xz member
+whose native decoder cannot load on this platform is the same refusal. Truncated
+or corrupt xz reports `unsupported_target`. Earlier ar members and a successfully
+parsed control archive remain available on that refusal.
+
+Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
+`max_control_entries`, `max_data_entries`, `max_control_bytes`,
+`max_data_bytes`) fail as `resource_constraint` when exceeded and name the
+option that may move.
+
+Fixed reader allowances (4096 bytes for one resolved ar member name, 8 PAX
+or GNU extension headers before one tar entry, 65,536 relationship
+alternatives across the control file) also fail as `resource_constraint`, not
+as invalid input, with the partial report attached. No request option raises
+them.
+
+## Relationship to other tools
+
+- `inspect_artifact` recognizes a `.deb` and routes it to
+  `inspect_deb_package` without decoding Debian control or data.tar contents.
+- Desktop capture of an installed package through `dpkg-deb` is a different
+  authority: this reader never launches `dpkg` and never installs the archive.

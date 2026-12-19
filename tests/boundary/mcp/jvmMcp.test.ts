@@ -1,8 +1,11 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
-import type { JvmAnalysisPort } from "../../../src/application/jvm/JvmAnalysisPort.js";
+import {
+  createAnalysisExecution,
+  type RequestAnalysisPort,
+} from "../../../src/ports/AnalysisProvider.js";
+
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -78,7 +81,7 @@ const fixtureExecution = (request: JvmRequest) => {
 it("advertises JVM schemas and preserves caller inputs and source provenance through target-free MCP", async () => {
   const close = vi.fn(async () => {});
   const requests: unknown[] = [];
-  const provider: JvmAnalysisPort = {
+  const provider: RequestAnalysisPort<JvmRequest> = {
     close,
     async inspectAvailability() {
       return { status: "available", code: null, reason: null, diagnostics: {} };
@@ -93,7 +96,10 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
   });
   const server = createServer(
     { kind: "session", session },
-    { jvmAnalysis: provider },
+    {
+      jvmAnalysis: provider,
+      environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+    },
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
@@ -169,7 +175,7 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
       expect(evidence.parameters).toEqual(input);
       expect(evidence.subject).toMatchObject({
         local_path: target.path,
-        digest: { sha256: target.sha256 },
+        identity: { kind: "file", format: "zip", sha256: target.sha256 },
       });
       expect(evidence.normalized_result).toMatchObject({
         source_inventory_complete: true,

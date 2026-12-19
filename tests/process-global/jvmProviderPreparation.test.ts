@@ -80,7 +80,6 @@ it.each(["preparation", "command", "wrapped"] as const)(
         cleanupOwner: {
           async close() {
             if (blocked) throw cleanup;
-            cleanup.resolveCleanup();
           },
         },
       },

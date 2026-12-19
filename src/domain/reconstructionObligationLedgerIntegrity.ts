@@ -1,5 +1,8 @@
+import { uniqueSorted } from "./canonicalOrdering.js";
+import { knownCoverage } from "./coverageAccumulator.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { canonicalJson } from "./comparisonSemantics.js";
+import { obligationCategories } from "./reconstructionObligationCategories.js";
 import { evidenceAuthoritySchema } from "./evidence.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
@@ -8,44 +11,24 @@ import type {
   ReconstructionObligationLedger,
 } from "./reconstructionObligationLedgerSchemas.js";
 
-/** Derive the ledger summary from the obligation facts. */
+const isRequiredOpen = ({ required, status }: ReconstructionObligation) =>
+  required && status !== "verified";
+
 export const summarizeReconstructionObligations = (
   obligations: readonly ReconstructionObligation[],
 ): ReconstructionObligationLedger["summary"] => ({
   total: obligations.length,
   required: obligations.filter(({ required }) => required).length,
   verified: obligations.filter(({ status }) => status === "verified").length,
-  required_open: obligations.filter(
-    ({ required, status }) => required && status !== "verified",
-  ).length,
+  required_open: obligations.filter(isRequiredOpen).length,
   by_status: countBy(
     obligations,
-    [
-      "unowned",
-      "characterized",
-      "implemented",
-      "verified",
-      "contradicted",
-      "blocked",
-      "out-of-scope",
-      "unknown",
-    ],
+    obligationCategories.statuses,
     ({ status }) => status,
   ),
   by_application_layer: countBy(
     obligations,
-    [
-      "cli",
-      "protocol",
-      "electron",
-      "persistence",
-      "process",
-      "runtime",
-      "packaging",
-      "native-abi",
-      "application",
-      "other",
-    ],
+    obligationCategories.applicationLayers,
     ({ application_layer }) => application_layer,
   ),
   by_evidence_authority: countBy(
@@ -56,20 +39,17 @@ export const summarizeReconstructionObligations = (
   ),
   by_source_state: countBy(
     obligations,
-    ["candidate", "observed", "reviewed", "unknown"],
+    obligationCategories.sourceStates,
     ({ source_state }) => source_state,
   ),
 });
 
-/** Derive closure status from required obligations and their diagnostic facts. */
 export const reconstructionObligationLedgerStatus = (
   obligations: readonly ReconstructionObligation[],
   limitations: readonly string[],
 ): ReconstructionObligationLedger["status"] => {
   if (obligations.length === 0) return "unknown";
-  const requiredOpen = obligations.filter(
-    ({ required, status }) => required && status !== "verified",
-  );
+  const requiredOpen = obligations.filter(isRequiredOpen);
   if (
     requiredOpen.some(
       ({ status, diagnostics }) =>
@@ -87,7 +67,7 @@ export const reconstructionObligationLedgerStatus = (
 export const reconstructionObligationCoverage = (
   limitations: readonly string[],
 ): ReconstructionObligationLedger["coverage"] => ({
-  status: limitations.length === 0 ? "complete" : "partial",
+  status: knownCoverage(limitations.length === 0),
 });
 
 export const reconstructionObligationReports = (
@@ -99,9 +79,9 @@ export const reconstructionObligationReports = (
     "missing-verifier",
   ),
   contradicted_obligation_ids: obligationIdsWith(obligations, "contradiction"),
-  residual_unknown_ids: [
-    ...new Set(obligations.flatMap(({ residual_unknown_ids: ids }) => ids)),
-  ].sort(compareUnicodeCodePoints),
+  residual_unknown_ids: uniqueSorted(
+    obligations.flatMap(({ residual_unknown_ids: ids }) => ids),
+  ),
 });
 
 export const reconstructionObligationOwnershipGraph = (
@@ -133,31 +113,29 @@ export const reconstructionObligationDependencyGraph = (
     )
     .sort(obligationEdgeOrder);
 
-/** Evidence attached to facts serialized on an obligation. */
+export const reconstructionObligationBindingEvidenceIds = (
+  binding: ReconstructionObligation["binding"],
+): string[] =>
+  binding === null
+    ? []
+    : [
+        ...binding.original_cases.map(({ evidence_id }) => evidence_id),
+        ...binding.fixtures.flatMap(({ evidence_ids }) => evidence_ids),
+        ...(binding.verifier === null
+          ? []
+          : [binding.verifier.result_evidence_id]),
+      ];
+
 export const reconstructionObligationEvidenceIds = (
   obligations: readonly ReconstructionObligation[],
 ): string[] =>
-  [
-    ...new Set(
-      obligations.flatMap((obligation) => [
-        ...obligation.authority_references.map(({ evidence_id: id }) => id),
-        ...obligation.observed_cases.map(({ evidence_id: id }) => id),
-        ...(obligation.binding === null
-          ? []
-          : [
-              ...obligation.binding.original_cases.map(
-                ({ evidence_id: id }) => id,
-              ),
-              ...obligation.binding.fixtures.flatMap(
-                ({ evidence_ids: ids }) => ids,
-              ),
-              ...(obligation.binding.verifier === null
-                ? []
-                : [obligation.binding.verifier.result_evidence_id]),
-            ]),
-      ]),
-    ),
-  ].sort(compareUnicodeCodePoints);
+  uniqueSorted(
+    obligations.flatMap(({ authority_references, observed_cases, binding }) => [
+      ...authority_references.map(({ evidence_id }) => evidence_id),
+      ...observed_cases.map(({ evidence_id }) => evidence_id),
+      ...reconstructionObligationBindingEvidenceIds(binding),
+    ]),
+  );
 
 const obligationEdgeOrder = (
   left: { readonly obligation_id: string },
@@ -181,7 +159,6 @@ export const hasReconstructionObligationDiagnostic = (
   code: ReconstructionObligation["diagnostics"][number]["code"],
 ): boolean => diagnostics.some((diagnostic) => diagnostic.code === code);
 
-/** Recompute the closure commitment from the fields carried by a ledger. */
 export const reconstructionObligationLedgerClosureDigest = (ledger: {
   readonly status: ReconstructionObligationLedger["status"];
   readonly coverage: ReconstructionObligationLedger["coverage"];
@@ -209,7 +186,6 @@ export const reconstructionObligationLedgerClosureDigest = (ledger: {
     "Reconstruction obligation ledger",
   );
 
-/** Count items per key; an item counts once under each distinct key it has. */
 const countBy = <Value extends string, Item>(
   items: readonly Item[],
   values: readonly Value[],

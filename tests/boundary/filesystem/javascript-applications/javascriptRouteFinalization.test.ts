@@ -20,8 +20,6 @@ it("retains completed route Evidence when cancellation arrives during inventory 
         for (;;) {
           const step = steps.next();
           if (step.done) return step.value;
-          // Inject cancellation at the real domain finalization boundary,
-          // after source analysis and its preceding cancellation checkpoint.
           if (!interrupted) {
             interrupted = true;
             controller.abort();

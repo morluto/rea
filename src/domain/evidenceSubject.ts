@@ -5,31 +5,23 @@ import {
   RAW_ONLY_ARCHITECTURES,
 } from "./binaryTargetTypes.js";
 
+import {
+  BINARY_TARGET_FORMAT_KINDS,
+  BINARY_TARGET_FORMATS,
+  targetFormatsOfKind,
+} from "./targetFormats.js";
+
+const nonArtifactTargetFormats = BINARY_TARGET_FORMATS.filter(
+  (format) =>
+    format !== "mach-o-universal" &&
+    BINARY_TARGET_FORMAT_KINDS[format] !== "artifact",
+);
+const trailingArchiveIndex = nonArtifactTargetFormats.indexOf("intel-hex");
+
 export const evidenceSubjectFormatSchema = z.enum([
   "hopper",
-  "analysis-database",
-  "mach-o",
-  "elf",
-  "pe",
-  "dos-mz",
-  "dos-com",
-  "raw-binary",
-  "gamecube-dol",
-  "zip",
-  "ipa",
-  "apk",
-  "msix",
-  "appx",
-  "hap",
-  "hsp",
-  "app-pack",
-  "asar",
-  "godot-pck",
-  "dmg",
-  "pkg",
-  "plist",
-  "javascript",
-  "source-map",
+  ...nonArtifactTargetFormats.slice(0, trailingArchiveIndex),
+  ...targetFormatsOfKind("artifact"),
   "directory",
   "file",
   "unknown",
@@ -38,9 +30,13 @@ export const evidenceSubjectFormatSchema = z.enum([
   "entitlements",
   "pyinstaller",
   "node-sea",
+  "dotnet-bundle",
+  "dotnet-assembly",
+  "bun-standalone",
+  "deno-standalone",
+  ...nonArtifactTargetFormats.slice(trailingArchiveIndex),
 ]);
 
-/** Format-owned architecture declarations shared by Evidence and persisted executions. */
 const detectedEvidenceSubjectDeclaration = {
   format: evidenceSubjectFormatSchema.exclude(["raw-binary", "gamecube-dol"]),
   architecture: z
@@ -59,7 +55,6 @@ const gamecubeEvidenceSubjectDeclaration = {
   architecture: z.literal("powerpc"),
 };
 
-/** Add the complete format-owned declaration to a persistence envelope. */
 export const withEvidenceSubjectDeclaration = <
   Shape extends z.ZodRawShape,
   Config extends z.core.$ZodObjectConfig,

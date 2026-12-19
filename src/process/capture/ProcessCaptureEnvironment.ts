@@ -1,4 +1,5 @@
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import {
   mergeEnvironmentOverrides,
   snapshotEnvironment,
@@ -11,11 +12,10 @@ interface ProcessCaptureEnvironmentOptions {
   readonly platform?: NodeJS.Platform;
 }
 
-/** Build the child environment from the host plus caller-selected overrides. */
 export const makeProcessCaptureEnvironment = (
   options: ProcessCaptureEnvironmentOptions,
 ): Record<string, string> => {
-  const platform = options.platform ?? process.platform;
+  const platform = options.platform ?? HOST_PLATFORM.platform;
   const environment = snapshotEnvironment(
     mergeEnvironmentOverrides(
       options.hostEnvironment,

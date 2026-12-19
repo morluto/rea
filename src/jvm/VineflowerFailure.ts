@@ -1,0 +1,66 @@
+import {
+  AnalysisCancelledError,
+  AnalysisOutputError,
+} from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import type { JvmOperation } from "../domain/jvm/jvmAnalysis.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
+import { processInspectionCancellationError } from "../providers/OwnedCommandCleanup.js";
+import { VINEFLOWER_PROVIDER_IDENTITY } from "./VineflowerProviderIdentity.js";
+
+export const VERSION_PROBE_MS = 20_000;
+export const TIMEOUT_MS = 600_000;
+export const DIAGNOSTIC_BYTES = 4 * 1024 * 1024;
+
+export const vineflowerFailureDialect = (
+  operation: JvmOperation,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): ProviderFailureDialect => ({
+  providerId: VINEFLOWER_PROVIDER_IDENTITY.id,
+  operation,
+  command: () => ({
+    operation,
+    capturedOutput: capturedProviderOutput,
+    timeout: {
+      ms: timeoutMs,
+      remediationAction: `The Vineflower ${timeoutMs === VERSION_PROBE_MS ? "version probe" : "decompilation command"} reached its fixed ${String(timeoutMs)} ms deadline (no runtime override). Check the selected launcher and Java installation. For decompilation, select a smaller complete artifact if it answers the same question.`,
+    },
+    outputLimit: {
+      reason: "Vineflower diagnostics exceeded the retained output budget",
+      limits: { diagnostic_bytes: DIAGNOSTIC_BYTES },
+      recovery: fixedAllowanceOptions(
+        `Vineflower diagnostic capture allowance of ${String(DIAGNOSTIC_BYTES)} bytes (no runtime override)`,
+        "capture",
+      ),
+    },
+    dialect: (outcome, details) =>
+      new AnalysisOutputError(
+        operation,
+        `Vineflower execution failed: ${outcome.message}`,
+        details,
+      ),
+  }),
+  commandCleanup: (_failure, primary, outcome) =>
+    outcome.output === undefined
+      ? primary
+      : primary.retainCapturedOutput(
+          capturedProviderOutput(outcome.output.snapshot),
+        ),
+  recognise: (cause) => processInspectionCancellationError(cause, operation),
+  unclassified: (cause, details) =>
+    signal?.aborted
+      ? new AnalysisCancelledError(operation, {
+          ...details,
+          cause: signal.reason,
+        })
+      : new ProviderAdapterError(VINEFLOWER_PROVIDER_IDENTITY.id, operation, {
+          ...details,
+          cause,
+          userMessage: errorMessage(cause),
+          diagnostics: { reason: errorMessage(cause) },
+        }),
+});

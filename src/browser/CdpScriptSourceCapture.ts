@@ -1,19 +1,14 @@
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import type { CdpConnection } from "./CdpConnection.js";
 import type { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
-import {
-  requiredScriptSource,
-  sourceExcluded,
-  sourceResult,
-} from "./CdpCaptureValues.js";
+import { sourceExcluded, sourceResult } from "./CdpCaptureValues.js";
 import {
   CDP_SCRIPT_SOURCE_BYTES_OMISSION_REASON,
   cdpScriptSourceDeadlineOmissionReason,
   type CdpScriptSourceBudget,
 } from "./CdpScriptSourceBudget.js";
 
-/** One owner for passive page/Electron source admission and artifact creation. */
 export const capturePassiveCdpScriptSource = async (input: {
   readonly connection: CdpConnection;
   readonly sessionId: string | undefined;
@@ -37,21 +32,18 @@ export const capturePassiveCdpScriptSource = async (input: {
   };
   const throwIfCancelled = () => {
     if (input.signal?.aborted === true)
-      throw new AnalysisCancelledError(input.operation, {
-        cause: input.signal.reason,
-      });
+      throw cancelledBy(input.operation, input.signal);
   };
   throwIfCancelled();
   if (input.sourceBudget.timedOut) return omitForBudget();
   try {
-    const response = await input.connection.send(
+    const { scriptSource: text } = await input.connection.send(
       "Debugger.getScriptSource",
       { scriptId: input.scriptId },
       input.sessionId,
       input.sourceBudget.signal,
     );
     throwIfCancelled();
-    const text = requiredScriptSource(response, input.operation);
     if (input.sourceBudget.timedOut || !input.sourceBudget.admit(text))
       return omitForBudget();
     return sourceResult(text);

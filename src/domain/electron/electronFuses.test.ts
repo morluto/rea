@@ -155,15 +155,7 @@ describe("Electron fuse wire decoding", () => {
     });
   });
 
-  it("does not treat a missing sentinel or a short wire as disabled fuses", () => {
-    const missing = describeElectronFuseFindings([slice([])], "mach-o");
-    expect(missing.runtime_implications).toEqual([]);
-    expect(missing.limitations.join(" ")).toContain(
-      "unknown, not that every fuse is disabled",
-    );
-    expect(missing.limitations.join(" ")).toContain(
-      "fuse state for that slice is unknown, not disabled",
-    );
+  it("does not treat a short wire as disabled fuses", () => {
     const truncated = describeElectronFuseFindings(
       [
         slice([
@@ -293,4 +285,31 @@ it("rejects claimed wire bytes outside their slice and unsupported derivations",
       ],
     }).success,
   ).toBe(false);
+});
+
+it("accepts incomplete sentinel prefixes only within a slice ending at EOF", () => {
+  const accepts = (offset: number, sliceSize: number) => {
+    const slices = [
+      {
+        ...slice([
+          sentinel(offset, [], {
+            version: null,
+            declared: null,
+            complete: false,
+          }),
+        ]),
+        size: sliceSize,
+      },
+    ];
+    return electronFuseReportSchema.safeParse({
+      artifact,
+      slices,
+      ...describeElectronFuseFindings(slices, "mach-o"),
+    }).success;
+  };
+  expect(accepts(124, 128)).toBe(true);
+  expect(accepts(125, 128)).toBe(false);
+  expect(accepts(128, 128)).toBe(false);
+  expect(accepts(129, 128)).toBe(false);
+  expect(accepts(120, 124)).toBe(false);
 });

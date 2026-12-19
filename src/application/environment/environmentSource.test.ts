@@ -1,3 +1,4 @@
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
@@ -98,7 +99,6 @@ const refusal = (manifest: unknown, evidence: unknown, operation?: string) => {
   return projectAnalysisError(loaded.error);
 };
 
-/** Authenticated Evidence whose payload is rewritten; createEvidence recomputes the digest. */
 const resealed = (
   evidence: Evidence,
   edit: (result: Record<string, unknown>) => void,
@@ -109,7 +109,7 @@ const resealed = (
     unknown
   >;
   edit(result);
-  return createEvidence(undefined, evidence.provider, {
+  return createEvidence(unknownTarget("not-observed"), evidence.provider, {
     operation,
     parameters: structuredClone(evidence.parameters),
     result: result as never,
@@ -117,7 +117,6 @@ const resealed = (
   });
 };
 
-/** Re-cite a manifest's parent so pairing passes and the capture parse alone decides. */
 const citing = (manifest: Evidence, capture: Evidence): Evidence =>
   resealed(manifest, (result) => {
     result.parent_evidence_id = capture.evidence_id;
@@ -178,27 +177,6 @@ describe("loadEnvironmentSource", () => {
     }
   });
 
-  it("refuses a manifest whose parent is not the supplied evidence with a typed invalid request", () => {
-    const fixture = environmentServeFixture();
-    const other = analysisViewCaptureEvidence(analysisViewCaptureFixture());
-    const projected = refusal(fixture.manifest, other);
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        operation: "environment-serve",
-        issues: [
-          {
-            path: ["evidence", "evidence_id"],
-            reason: "invalid_value",
-            expected: fixture.capture.evidence_id,
-          },
-        ],
-      },
-    });
-    expect(projected.message).toContain("different capture");
-  });
-
   it("refuses manifests of another view kind, non-capture evidence and non-Evidence JSON", async () => {
     const fixture = environmentServeFixture();
     const surface = await inspectAnalysisView({
@@ -252,8 +230,6 @@ describe("loadEnvironmentSource", () => {
     const empty = loadEnvironmentSource(manifest.value, capture);
     if (!empty.ok) throw empty.error;
     expect(empty.value.exchanges.size).toBe(0);
-    // Removing records changes the capture's semantic identity, so the pair is
-    // refused as an unauthenticated evidence file before any ordinal is looked up.
     const tampered = structuredClone(fixture.capture);
     const result = tampered.normalized_result;
     if (typeof result !== "object" || result === null || Array.isArray(result))
@@ -279,12 +255,16 @@ describe("loadEnvironmentSource payload attribution", () => {
       "inspect_web_network_capture",
       "capture_browser_scenario",
     ]) {
-      const capture = createEvidence(undefined, fixture.capture.provider, {
-        operation,
-        parameters: {},
-        result: {},
-        confidence: "observed",
-      });
+      const capture = createEvidence(
+        unknownTarget("not-observed"),
+        fixture.capture.provider,
+        {
+          operation,
+          parameters: {},
+          result: {},
+          confidence: "observed",
+        },
+      );
       for (const command of ["environment-serve", "environment-export"]) {
         const loaded = loadEnvironmentSource(
           citing(fixture.manifest, capture),

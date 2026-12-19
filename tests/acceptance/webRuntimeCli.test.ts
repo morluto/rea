@@ -3,12 +3,14 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { webEventListenersSchema } from "../../src/domain/webEventListeners.js";
 import { startRuntimeBrowser } from "../fixtures/webRuntime.js";
+// distinct-adapter: CLI checks matching browser execution progress arming, canonical observation duration bounds, default native CDP composition and SIGINT cleanup. MCP boundary checks SDK schema advertisement, instrumentation effects, session-owned inline runtime evidence and provider progress for observe_web_execution.
 
 const entrypoint = fileURLToPath(
   new URL("../../scripts/rea.mjs", import.meta.url),
@@ -26,7 +28,6 @@ const executionProgress = z.object({
   }),
 });
 
-/** Buffer complete stderr lines so a progress event cannot borrow fields from another line. */
 const executionReadyReader = () => {
   let pending = "";
   return (chunk: string): boolean => {
@@ -36,7 +37,6 @@ const executionReadyReader = () => {
       try {
         return executionProgress.safeParse(JSON.parse(line)).success;
       } catch {
-        // Other stderr lines are not necessarily JSON progress events.
         return false;
       }
     });
@@ -64,18 +64,31 @@ it("advertises the canonical observation duration bounds through the compiled CL
     [entrypoint, "observe-web-execution", "--schema", "--json"],
     { env: environment(), timeout: 20_000 },
   );
-  expect(JSON.parse(stdout)).toMatchObject({
-    options: {
-      properties: {
-        observationMs: {
-          type: "integer",
-          minimum: 1,
-          maximum: 2_147_483_647,
-          default: 10_000,
-        },
+  const observationMs = (
+    JSON.parse(stdout) as {
+      options: {
+        properties: Record<string, Parameters<Ajv2020["compile"]>[0]>;
+      };
+    }
+  ).options.properties.observationMs;
+  if (observationMs === undefined)
+    throw new Error("observe-web-execution advertises no observationMs");
+  expect(observationMs).toMatchObject({
+    default: 10_000,
+    anyOf: [
+      {
+        type: "integer",
+        minimum: 1,
+        maximum: 2_147_483_647,
       },
-    },
+      { type: "string" },
+    ],
   });
+  const validate = new Ajv2020({ strict: false }).compile(observationMs);
+  for (const token of ["1", "010000", "2147483647"])
+    expect(validate(token), token).toBe(true);
+  for (const token of ["0", "2147483648", "0x10"])
+    expect(validate(token), token).toBe(false);
 });
 
 it("runs the compiled public listener command through its default native CDP composition", async () => {
@@ -173,106 +186,59 @@ const cancellationSignals =
 interface CliCancellationCommand {
   readonly command: string;
   readonly operation: string;
-  readonly buildArgs: (endpoint: string) => readonly string[];
+  readonly arguments: readonly string[];
 }
 
 const cancellationCommands: readonly CliCancellationCommand[] = [
   {
     command: "observe-web-execution",
     operation: "observe_web_execution",
-    buildArgs: (endpoint) => [
-      "observe-web-execution",
-      endpoint,
-      "page-fixture",
-      "--observation-ms",
-      "30000",
-      "--json",
-    ],
+    arguments: ["page-fixture", "--observation-ms", "30000"],
   },
   {
     command: "inspect-web-event-listeners",
     operation: "inspect_web_event_listeners",
-    buildArgs: (endpoint) => [
-      "inspect-web-event-listeners",
-      endpoint,
-      "page-fixture",
-      "body",
-      "--json",
-    ],
+    arguments: ["page-fixture", "body"],
   },
   {
     command: "list-browser-targets",
     operation: "list_browser_targets",
-    buildArgs: (endpoint) => ["list-browser-targets", endpoint, "--json"],
+    arguments: [],
   },
   {
     command: "inspect-web-page",
     operation: "inspect_web_page",
-    buildArgs: (endpoint) => [
-      "inspect-web-page",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "analyze-web-bundle",
     operation: "analyze_web_bundle",
-    buildArgs: (endpoint) => [
-      "analyze-web-bundle",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "observe-web-session",
     operation: "observe_web_session",
-    buildArgs: (endpoint) => [
-      "observe-web-session",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "discover-webmcp-tools",
     operation: "discover_webmcp_tools",
-    buildArgs: (endpoint) => [
-      "discover-webmcp-tools",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "capture-web-screenshot",
     operation: "capture_web_screenshot",
-    buildArgs: (endpoint) => [
-      "capture-web-screenshot",
-      endpoint,
-      "page-fixture",
-      "--json",
-    ],
+    arguments: ["page-fixture"],
   },
   {
     command: "list-javascript-runtime-targets",
     operation: "list_javascript_runtime_targets",
-    buildArgs: (endpoint) => [
-      "list-javascript-runtime-targets",
-      endpoint,
-      "--json",
-    ],
+    arguments: [],
   },
   {
     command: "observe-javascript-runtime",
     operation: "observe_javascript_runtime",
-    buildArgs: (endpoint) => [
-      "observe-javascript-runtime",
-      endpoint,
-      "target-fixture",
-      "--json",
-    ],
+    arguments: ["target-fixture"],
   },
 ];
 
@@ -286,7 +252,7 @@ const cancellationCases = cancellationCommands.flatMap((command) =>
 
 it.each(cancellationCases)(
   "$command preserves $signal status and awaited cleanup during CDP discovery",
-  async ({ command, operation, buildArgs, signal, expectedExitCode }) => {
+  async ({ command, operation, arguments: args, signal, expectedExitCode }) => {
     const sockets = new Set<Socket>();
     const server = createServer(() => undefined);
     server.on("connection", (socket) => {
@@ -303,7 +269,7 @@ it.each(cancellationCases)(
 
     const child = spawn(
       process.execPath,
-      [entrypoint, ...buildArgs(endpoint)],
+      [entrypoint, command, endpoint, ...args, "--json"],
       {
         env: environment(),
         stdio: ["ignore", "pipe", "pipe"],

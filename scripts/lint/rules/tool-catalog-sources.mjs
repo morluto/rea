@@ -1,19 +1,35 @@
 import { parse } from "@babel/parser";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { createExpressionUnwrapper } from "../bindings.mjs";
+import { scriptSourceKey } from "./import-source.mjs";
 
-const withoutExtension = (path) => path.replace(/\.(?:[cm]?[jt]s)$/u, "");
-const arrayExpression = (raw) => {
-  let node = raw;
-  while (
-    node &&
-    ["TSAsExpression", "TSSatisfiesExpression"].includes(node.type)
+const arrayExpression = createExpressionUnwrapper(
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+);
+
+const flattenedObjectValues = (node) => {
+  if (
+    node?.type !== "CallExpression" ||
+    node.arguments.length !== 0 ||
+    node.callee.type !== "MemberExpression" ||
+    node.callee.computed ||
+    node.callee.property.name !== "flat"
   )
-    node = node.expression;
-  return node;
+    return undefined;
+  const values = node.callee.object;
+  return values.type === "CallExpression" &&
+    values.arguments.length === 1 &&
+    values.callee.type === "MemberExpression" &&
+    !values.callee.computed &&
+    values.callee.object.type === "Identifier" &&
+    values.callee.object.name === "Object" &&
+    values.callee.property.name === "values"
+    ? values.arguments[0]
+    : undefined;
 };
 
-/** Read only source composition, never execute the runtime contract catalog. */
 export const collectToolCatalogSources = (
   entryPath,
   readSource = (path) => readFileSync(path, "utf8"),
@@ -25,8 +41,6 @@ export const collectToolCatalogSources = (
   const moduleFacts = (path) => {
     let facts = modules.get(path);
     if (facts) return facts;
-    // Read/parse errors intentionally escape: a broken inventory cannot disable
-    // the rule by presenting an empty set of catalog bindings.
     const ast = parse(readSource(path), {
       sourceType: "module",
       plugins: ["typescript"],
@@ -68,9 +82,12 @@ export const collectToolCatalogSources = (
     active.add(key);
     const facts = moduleFacts(path);
     const array = arrayExpression(facts.exports.get(name));
-    if (array?.type !== "ArrayExpression")
+    if (
+      array?.type !== "ArrayExpression" &&
+      flattenedObjectValues(array) === undefined
+    )
       throw new Error(`Expected exported tool catalog array: ${path}#${name}`);
-    const source = withoutExtension(path);
+    const source = scriptSourceKey(path);
     const names = catalogs.get(source) ?? new Set();
     names.add(name);
     catalogs.set(source, names);
@@ -82,16 +99,41 @@ export const collectToolCatalogSources = (
             composition(element.argument, localPath);
         return;
       }
-      // Calls such as HOPPER_MEMORY_TOOL_DEFINITIONS.map(official) construct
-      // entries locally; they are not imported catalog arrays. Do not execute
-      // or infer catalog ownership from arbitrary computed expressions.
+      if (expression?.type === "ObjectExpression") {
+        for (const property of expression.properties) {
+          if (property.type === "SpreadElement")
+            composition(property.argument, localPath);
+          else if (property.type === "ObjectProperty")
+            composition(property.value, localPath);
+          else
+            throw new Error(
+              `Unsupported catalog group member: ${path}#${name}`,
+            );
+        }
+        return;
+      }
+      const grouped = flattenedObjectValues(expression);
+      if (grouped !== undefined) {
+        let object = arrayExpression(grouped);
+        const seen = new Set();
+        while (object?.type === "Identifier") {
+          if (seen.has(object.name) || !facts.locals.has(object.name))
+            throw new Error(`Expected static catalog groups: ${path}#${name}`);
+          seen.add(object.name);
+          object = arrayExpression(facts.locals.get(object.name));
+        }
+        if (object?.type !== "ObjectExpression")
+          throw new Error(`Expected static catalog groups: ${path}#${name}`);
+        composition(object, localPath);
+        return;
+      }
       if (expression?.type !== "Identifier") return;
       const binding = facts.imports.get(expression.name);
       if (binding) {
         if (!binding.source.startsWith("."))
           throw new Error(`Expected local catalog module: ${path}#${name}`);
         visit(
-          `${withoutExtension(resolve(dirname(path), binding.source))}.ts`,
+          `${scriptSourceKey(resolve(dirname(path), binding.source))}.ts`,
           binding.name,
         );
         return;

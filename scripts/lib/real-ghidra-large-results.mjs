@@ -1,23 +1,23 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
+import { MAX_READ_BYTES_LENGTH } from "../../dist/domain/native/nativeByteRead.js";
 
-/** Exercise complete oversized results and recovery through real CLI/MCP adapters. */
 export async function verifyGhidraLargeResults({
   call,
   reject,
   target,
   entrypoint,
   env,
+  commands,
 }) {
-  const exec = promisify(execFile);
+  const exec = (command, args, options) =>
+    commands.exec(command, args, options);
   const compiler = process.env.REA_CC ?? "cc";
   try {
     await exec(compiler, ["--version"], { env, timeout: 30000 });
@@ -27,8 +27,6 @@ export async function verifyGhidraLargeResults({
       { cause },
     );
   }
-  // Hex encoding, Evidence projection and the two MCP representations multiply
-  // the source size. Derive the fixture from the pinned SDK's receive budget.
   const length = Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4);
   const workspace = await mkdtemp(join(tmpdir(), "rea-ghidra-large-results-"));
   const path = join(workspace, "large-results");
@@ -65,10 +63,6 @@ export async function verifyGhidraLargeResults({
     assert.equal(expected[0], 0x5a);
     assert.equal(expected.at(-1), 0xa5);
     const before = await call("binary_session");
-    // An error reaches the wire once, as escaped JSON text. Each quote costs
-    // two request bytes but four response bytes once the echoed diagnostic is
-    // escaped again as text, so this request fits the SDK receive limit while
-    // the error response cannot.
     const missingSelector =
       "REA_MISSING_" +
       '"'.repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4) + 64 * 1024);
@@ -81,18 +75,18 @@ export async function verifyGhidraLargeResults({
       "invalid_request",
     );
     assert.equal(
-      await call("procedure_address", { procedure: entry.address }),
+      await call("procedure_address", {
+        detail: "complete",
+        procedure: entry.address,
+      }),
       entry.address,
     );
 
-    const readError = await reject("read_bytes", {
+    const read = await call("read_bytes", {
       address: payload.address,
-      length,
+      length: MAX_READ_BYTES_LENGTH,
+      detail: "complete",
     });
-    const readId = retainedReference(readError, "read_bytes");
-    // Two annotation strings repeated in text and structured content must
-    // exceed the receive budget even without obsolete Evidence envelopes.
-    // The request contains only the two strings and remains below that budget.
     const comment =
       "REA_BIG_COMMENT:" +
       "x".repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4));
@@ -107,12 +101,13 @@ export async function verifyGhidraLargeResults({
       "annotate_native_function",
     );
     assert.equal(
-      await call("procedure_address", { procedure: "rea_frame_probe" }),
+      await call("procedure_address", {
+        detail: "complete",
+        procedure: "rea_frame_probe",
+      }),
       entry.address,
       "A delivery constraint must preserve the successfully committed edit",
     );
-    // The default summary fits the receive budget; only the complete dossier
-    // exercises the oversized-delivery path with a retained reference.
     const dossierError = await reject("analyze_function", {
       procedure: "rea_frame_probe",
       detail: "complete",
@@ -142,7 +137,7 @@ export async function verifyGhidraLargeResults({
       );
       assert.ok(record, `Missing exported retained record ${id}`);
       assert.equal(record.provider.id, "ghidra");
-      assert.equal(record.subject.digest.sha256, sha256);
+      assert.equal(record.subject.identity.sha256, sha256);
       return record;
     };
     const originalError = bundle.records.find(
@@ -151,7 +146,7 @@ export async function verifyGhidraLargeResults({
     assert.ok(originalError);
     assert.equal(originalError.operation, "mcp_tool_error");
     assert.equal(originalError.provider.id, "rea-mcp");
-    assert.equal(originalError.subject, null);
+    assert.equal(originalError.subject.identity.kind, "unknown");
     assert.equal(originalError.parameters.tool_name, "procedure_address");
     assert.equal(originalError.normalized_result.error.code, "invalid_request");
     assert.equal(originalError.raw_result.isError, true);
@@ -167,13 +162,13 @@ export async function verifyGhidraLargeResults({
       originalError.normalized_result.error.details.issues[0].message,
       `Unknown Ghidra procedure name or address: ${missingSelector}`,
     );
-    const readRecord = retained(readId);
-    const read = readRecord.normalized_result;
-    assert.equal(read.requested_bytes, length);
-    assert.equal(read.returned_bytes, length);
+    assert.equal(read.requested_bytes, MAX_READ_BYTES_LENGTH);
+    assert.equal(read.returned_bytes, MAX_READ_BYTES_LENGTH);
     assert.equal(read.complete, true);
-    assert.equal(read.bytes_hex, expected.toString("hex"));
-    assert.equal(readRecord.raw_result, null);
+    assert.equal(
+      read.bytes_hex,
+      expected.subarray(0, MAX_READ_BYTES_LENGTH).toString("hex"),
+    );
     const annotationRecord = retained(annotationId);
     const annotation = annotationRecord.normalized_result;
     assert.equal(annotation.annotations.name, "rea_frame_probe");
@@ -193,7 +188,9 @@ export async function verifyGhidraLargeResults({
         path,
         payload.address,
         "--length",
-        String(length),
+        String(MAX_READ_BYTES_LENGTH),
+        "--detail",
+        "complete",
         "--provider",
         "ghidra",
         "--json",

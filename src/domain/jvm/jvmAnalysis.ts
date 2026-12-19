@@ -2,7 +2,6 @@ import { z } from "zod";
 import { localPathStringSchema } from "../localPath.js";
 import { digestSchema } from "../digests.js";
 
-/** Caller-selected JVM bytecode and durable source destination. */
 export const jvmInputSchemas = {
   inspect_jvm_decompiler: z.strictObject({}),
   decompile_jvm_artifact: z.strictObject({
@@ -56,7 +55,6 @@ const file = z.strictObject({
   bytes: z.number().int().nonnegative(),
 });
 
-/** Source inventory describes emitted files, not semantic or class coverage. */
 export const jvmResultSchemas = {
   inspect_jvm_decompiler: z.strictObject({ client }),
   decompile_jvm_artifact: z.strictObject({

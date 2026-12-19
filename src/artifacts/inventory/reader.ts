@@ -1,11 +1,13 @@
-import type { GodotPckAdmission } from "../GodotPckLocation.js";
-import type { PyInstallerAdmission } from "../pyinstaller/PyInstallerAdmission.js";
-import type { NodeSeaAdmission } from "../nodeSea/NodeSeaAdmission.js";
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
+import type { ArtifactReaderAdmission } from "../ArtifactReaderAdmission.js";
+import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
+import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import type {
   ArtifactReader,
   ArtifactReaderTraversal,
-} from "../ArtifactReader.js";
+} from "../../resources/index.js";
+import { artifactFormatDescriptor } from "../artifactFormats.js";
 import { createArtifactReader } from "../createArtifactReader.js";
 import type {
   ArtifactInventoryCoverage,
@@ -15,23 +17,19 @@ import {
   isZipPackageFormat,
   ZIP_NON_ENTRY_LIMITATION,
 } from "../../domain/zipPackageFormat.js";
-import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
-
 export const createReader = (
   path: string,
   format: ArtifactOccurrence["artifact_format"],
   environment: Readonly<NodeJS.ProcessEnv>,
-  readerAdmission?:
-    | StableRegularFileDescriptor
-    | NodeSeaAdmission
-    | PyInstallerAdmission
-    | GodotPckAdmission,
+  readerAdmission?: ArtifactReaderAdmission,
   asarHeaderAdmission?: AsarHeaderAdmission,
   selectedPath?: string,
+  readerLimits?: ArtifactReaderLimits,
+  integrity?: ArtifactIntegrityPolicyName,
 ): ArtifactReader | undefined => {
   if (
-    (format === "mach-o-universal" || format === "dmg") &&
-    process.platform !== "darwin"
+    artifactFormatDescriptor(format)?.requiresDarwin === true &&
+    HOST_PLATFORM.platform !== "darwin"
   )
     return undefined;
   return createArtifactReader(path, format, {
@@ -40,10 +38,14 @@ export const createReader = (
     admission: readerAdmission,
     asarHeaderAdmission,
     selectedPath,
+    readerLimits,
+    integrity,
   });
 };
 
-/** Decide traversal scope and availability once, independently of diagnostic wording. */
+const rootInventoryLimitation =
+  "Inventory covers root bytes only; child container entries were not examined.";
+
 export const inventoryCoverage = (
   format: ArtifactOccurrence["artifact_format"],
   reader: ArtifactReader | undefined,
@@ -52,56 +54,39 @@ export const inventoryCoverage = (
   readonly coverage: ArtifactInventoryCoverage;
   readonly limitations: string[];
 } => {
-  if (reader !== undefined)
+  const descriptor = artifactFormatDescriptor(reader?.format ?? format);
+  if (reader !== undefined) {
+    const scope = descriptor?.readerScope ?? "container-entries";
     return {
-      coverage: { scope: "container-entries", status: traversal.status },
+      coverage: { scope, status: traversal.status },
       limitations: [
+        ...(scope === "root" ? [rootInventoryLimitation] : []),
         ...(isZipPackageFormat(reader.format)
           ? [ZIP_NON_ENTRY_LIMITATION]
           : []),
-        ...(reader.format === "godot-pck"
-          ? [
-              "PCK inventory establishes packaged bytes and metadata; scenes, binary resources, GDScript bytecode and runtime signal behavior were not decoded.",
-            ]
-          : []),
-        ...(reader.format === "node-sea"
-          ? [
-              "Node SEA inventory establishes the injected blob, flags, fuse sentinel, main script, optional code cache, snapshot, and assets. V8 snapshots and code cache are not deserialized, and the application is not executed.",
-            ]
-          : []),
+        ...(descriptor?.readerLimitation === undefined
+          ? []
+          : [descriptor.readerLimitation]),
         ...traversal.limitations,
       ],
     };
-  // dmg and pkg reach here only after classifyRootFormat matched their bytes.
-  if (format === "dmg" || format === "pkg")
+  }
+  const absent = descriptor?.absentInventory ?? "root";
+  const limitation =
+    absent === "platform"
+      ? `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`
+      : absent === "universal"
+        ? "Universal Mach-O slices require the native macOS lipo adapter."
+        : absent === "unavailable"
+          ? `${format} child inventory reader is unavailable.`
+          : undefined;
+  if (limitation !== undefined)
     return {
       coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [
-        `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`,
-      ],
-    };
-  if (format === "mach-o-universal")
-    return {
-      coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [
-        "Universal Mach-O slices require the native macOS lipo adapter.",
-      ],
-    };
-  if (
-    isZipPackageFormat(format) ||
-    format === "directory" ||
-    format === "asar" ||
-    format === "godot-pck" ||
-    format === "node-sea"
-  )
-    return {
-      coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [`${format} child inventory reader is unavailable.`],
+      limitations: [limitation],
     };
   return {
     coverage: { scope: "root", status: "complete" },
-    limitations: [
-      "Inventory covers root bytes only; child container entries were not examined.",
-    ],
+    limitations: [rootInventoryLimitation],
   };
 };

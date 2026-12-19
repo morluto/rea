@@ -3,11 +3,9 @@ import {
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticAmbientWrites.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 
-// These intrinsic properties hold symbols, so ToPropertyKey cannot produce a
-// string slot. Visible replacement of Symbol/the selected property voids proof.
 const wellKnownSymbols = new Set([
   "asyncIterator",
   "hasInstance",
@@ -26,7 +24,6 @@ const wellKnownSymbols = new Set([
   "asyncDispose",
 ]);
 
-/** A proved symbol key cannot shadow a selected string property. */
 export const semanticKnownSymbolKey = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,

@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { promisify } from "node:util";
 
-const execute = promisify(execFile);
 const digest = async (path) =>
   createHash("sha256")
     .update(await readFile(path))
@@ -23,7 +20,9 @@ const FIXTURE_SOURCES = {
     'package fixture; public class Unselected { public static String label() { return "UNSELECTED_FIXTURE"; } }',
 };
 
-export async function buildJvmFixture(directory, environment) {
+export async function buildJvmFixture(directory, environment, commands) {
+  const execute = (command, args) =>
+    commands.exec(command, args, { env: environment, timeout: 60_000 });
   const tool = (name) =>
     environment.JAVA_HOME === undefined
       ? name
@@ -34,11 +33,9 @@ export async function buildJvmFixture(directory, environment) {
         );
   let javacVersion;
   try {
-    const version = await execute(tool("javac"), ["-version"], {
-      env: environment,
-    });
+    const version = await execute(tool("javac"), ["-version"]);
     javacVersion = `${version.stdout}${version.stderr}`.trim();
-    await execute(tool("jar"), ["--version"], { env: environment });
+    await execute(tool("jar"), ["--version"]);
   } catch (cause) {
     throw new Error(
       "verify:jvm requires a full JDK: set JAVA_HOME or add javac and jar to PATH; REA does not install it",
@@ -51,60 +48,51 @@ export async function buildJvmFixture(directory, environment) {
   await Promise.all([source, classes, dependencies].map((path) => mkdir(path)));
   for (const [name, text] of Object.entries(FIXTURE_SOURCES))
     await writeFile(join(source, name), `${text}\n`);
-  await execute(
-    tool("javac"),
-    [
-      "--release",
-      "17",
-      "-g",
-      "-d",
-      dependencies,
-      join(source, "Helper.java"),
-      join(source, "Suffix.java"),
-    ],
-    { env: environment },
-  );
+  await execute(tool("javac"), [
+    "--release",
+    "17",
+    "-g",
+    "-d",
+    dependencies,
+    join(source, "Helper.java"),
+    join(source, "Suffix.java"),
+  ]);
   const classpath = [];
   for (const name of ["Helper", "Suffix"]) {
     const path = join(directory, `${name}.jar`);
-    await execute(
-      tool("jar"),
-      [
-        "--create",
-        "--file",
-        path,
-        "-C",
-        dependencies,
-        `dependency/${name}.class`,
-      ],
-      { env: environment },
-    );
+    await execute(tool("jar"), [
+      "--create",
+      "--file",
+      path,
+      "-C",
+      dependencies,
+      `dependency/${name}.class`,
+    ]);
     classpath.push(path);
   }
-  await execute(
-    tool("javac"),
-    [
-      "--release",
-      "17",
-      "-g",
-      "-classpath",
-      classpath.join(delimiter),
-      "-d",
-      classes,
-      ...["Plain.java", "Probe.java", "Unselected.java"].map((name) =>
-        join(source, name),
-      ),
-    ],
-    { env: environment },
-  );
+  await execute(tool("javac"), [
+    "--release",
+    "17",
+    "-g",
+    "-classpath",
+    classpath.join(delimiter),
+    "-d",
+    classes,
+    ...["Plain.java", "Probe.java", "Unselected.java"].map((name) =>
+      join(source, name),
+    ),
+  ]);
   const jarPath = join(directory, "fixture.jar");
-  await execute(
-    tool("jar"),
-    ["--create", "--file", jarPath, "-C", classes, "fixture"],
-    { env: environment },
-  );
+  await execute(tool("jar"), [
+    "--create",
+    "--file",
+    jarPath,
+    "-C",
+    classes,
+    "fixture",
+  ]);
   const classPath = join(classes, "Plain.class");
-  const caseFixture = await buildCaseFixture(tool, directory, environment);
+  const caseFixture = await buildCaseFixture(tool, directory, execute);
   const inputs = await Promise.all(
     [classPath, jarPath, caseFixture.casePath, ...classpath].map(
       async (path) => ({
@@ -123,7 +111,7 @@ export async function buildJvmFixture(directory, environment) {
   };
 }
 
-async function buildCaseFixture(tool, directory, environment) {
+async function buildCaseFixture(tool, directory, execute) {
   const casePath = join(directory, "case.jar");
   const arguments_ = ["--create", "--file", casePath];
   for (const [name, marker] of [
@@ -137,12 +125,10 @@ async function buildCaseFixture(tool, directory, environment) {
       source,
       `package fixture; public class ${name} { public String marker() { return "REA_JVM_FIXTURE_${marker}"; } }`,
     );
-    await execute(tool("javac"), ["--release", "17", "-d", root, source], {
-      env: environment,
-    });
+    await execute(tool("javac"), ["--release", "17", "-d", root, source]);
     arguments_.push("-C", root, `fixture/${name}.class`);
   }
-  await execute(tool("jar"), arguments_, { env: environment });
+  await execute(tool("jar"), arguments_);
   await writeFile(join(directory, "CaseSensitivity"), "owned filesystem probe");
   let caseSensitive = false;
   try {

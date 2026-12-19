@@ -1,7 +1,11 @@
-import { Cli } from "incur";
+import type { JvmRequest } from "../../src/domain/jvm/jvmAnalysis.js";
+import { createCommandCli } from "../support/cli/commandCli.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { createAnalysisExecution } from "../../src/application/AnalysisProvider.js";
-import type { JvmAnalysisPort } from "../../src/application/jvm/JvmAnalysisPort.js";
+import {
+  createAnalysisExecution,
+  type RequestAnalysisPort,
+} from "../../src/ports/AnalysisProvider.js";
+
 import { registerJvmCommands } from "../../src/cli/jvmCommands.js";
 import { AnalysisOutputError } from "../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
@@ -54,7 +58,7 @@ it.each([false, true])(
       command_source: "environment",
       version: "1.12.0",
     };
-    const provider: JvmAnalysisPort = {
+    const provider: RequestAnalysisPort<JvmRequest> = {
       async inspectAvailability() {
         return {
           status: "available",
@@ -86,11 +90,10 @@ it.each([false, true])(
         );
       },
     };
-    const cli = Cli.create("rea-jvm-lifecycle", { sync: false });
+    const cli = createCommandCli();
     registerJvmCommands(cli, silentLogger, {}, provider);
     let stdout = "";
     await cli.serve(["inspect-jvm-decompiler", "--json"], {
-      env: {},
       stdout: (text) => {
         stdout += text;
       },
@@ -121,7 +124,7 @@ it("retains the completed JVM observation when interrupted during final close", 
     version: "1.12.0",
   };
   let closed = false;
-  const provider: JvmAnalysisPort = {
+  const provider: RequestAnalysisPort<JvmRequest> = {
     async inspectAvailability() {
       return { status: "available", code: null, reason: null, diagnostics: {} };
     },
@@ -138,11 +141,10 @@ it("retains the completed JVM observation when interrupted during final close", 
       closed = true;
     },
   };
-  const cli = Cli.create("rea-jvm-finalization", { sync: false });
+  const cli = createCommandCli();
   registerJvmCommands(cli, silentLogger, {}, provider);
   let stdout = "";
   await cli.serve(["inspect-jvm-decompiler", "--json"], {
-    env: {},
     stdout: (text) => {
       stdout += text;
     },

@@ -1,23 +1,32 @@
 import { z } from "zod";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 
+import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import {
   readClientRegistrationInspections,
   type ClientRegistrationStatus,
 } from "./ClientRegistrationStatus.js";
+import { clientRefreshRefusal } from "./SetupClientConfiguration.js";
+import { explicitSetupRegistrationEnvironment } from "./SetupRegistrationEnvironment.js";
 import {
   existingSkillDestinations,
   type SkillPathIssue,
 } from "./SetupSkill.js";
 import type { SetupAction } from "./SetupTypes.js";
 import type { Result } from "../domain/result.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+import type { ClientSystemPaths } from "./SupportedClients.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Existing REA integrations selected for maintenance, without discovering new targets. */
+export type UnresolvedMaintenanceClient = Pick<
+  ClientRegistrationStatus,
+  "client" | "config_path" | "state"
+> & { readonly remediation: string };
+
 export interface MaintenanceScope {
   readonly clients: readonly string[];
   readonly skill: boolean;
-  readonly unresolved?: readonly ClientRegistrationStatus[];
+  readonly unresolved?: readonly UnresolvedMaintenanceClient[];
   readonly skillIssues?: readonly SkillPathIssue[];
   readonly skillDestinations?: readonly {
     readonly client: string;
@@ -25,9 +34,12 @@ export interface MaintenanceScope {
   }[];
 }
 
-/** Unapplied maintenance evidence produced by the updated setup executable. */
 export type IntegrationMaintenance =
-  | { readonly status: "current"; readonly plannedActions: readonly [] }
+  | {
+      readonly status: "current";
+      readonly plannedActions: readonly [];
+      readonly unresolved?: readonly UnresolvedMaintenanceClient[];
+    }
   | {
       readonly status: "planned";
       readonly scope: MaintenanceScope;
@@ -57,56 +69,109 @@ const setupPlanSchema = z.object({
   ),
 });
 
-/** Discover owned registrations and REA skills without writes. */
+const unresolvedRegistrationDetail = ({
+  client,
+  config_path,
+  remediation,
+}: UnresolvedMaintenanceClient): string =>
+  `${client} (${config_path}): ${remediation}`;
+
+export const unresolvedMaintenanceClients = (
+  maintenance: IntegrationMaintenance,
+): readonly UnresolvedMaintenanceClient[] =>
+  (maintenance.status === "current"
+    ? maintenance.unresolved
+    : maintenance.scope?.unresolved) ?? [];
+
+export const unresolvedMaintenanceRemediation = (
+  unresolved: readonly UnresolvedMaintenanceClient[],
+): string =>
+  `REA did not maintain ${unresolved.length === 1 ? "one client" : `${String(unresolved.length)} clients`} whose registration it cannot update: ${unresolved.map(unresolvedRegistrationDetail).join(" ")}`;
+
+const unavailableMaintenance = (
+  remediation: string,
+  scope: MaintenanceScope | undefined,
+): IntegrationMaintenance => {
+  const unresolved = scope?.unresolved ?? [];
+  return {
+    status: "unavailable",
+    remediation:
+      unresolved.length === 0
+        ? remediation
+        : `${remediation} ${unresolvedMaintenanceRemediation(unresolved)}`,
+    ...(scope === undefined ? {} : { scope }),
+  };
+};
+
+export interface MaintenanceInputs {
+  readonly platform: NodeJS.Platform;
+  readonly resources?: ArtifactResourceScope;
+  readonly systemPaths?: ClientSystemPaths;
+}
+
 export const existingMaintenanceScope = async (
   home: string,
   entryPoint: string,
   environment: Readonly<NodeJS.ProcessEnv>,
-  resources?: ArtifactResourceScope,
+  { platform, resources, systemPaths }: MaintenanceInputs,
 ): Promise<MaintenanceScope> => {
   const registrations = await readClientRegistrationInspections(
     home,
     entryPoint,
     {
+      platform,
       environment,
-      // A registration REA wrote must be refreshed even when the product
-      // profile is absent, so maintenance reads ownership evidence instead of
-      // product applicability. Owned rows stay the only ones selected below.
       evidence: "ownership",
+      scope: "user",
       ...(resources === undefined ? {} : { resources }),
+      ...(systemPaths === undefined ? {} : { systemPaths }),
     },
   );
   const clients: string[] = [];
-  const unresolved: ClientRegistrationStatus[] = [];
+  const unresolved: UnresolvedMaintenanceClient[] = [];
+  const command = currentClientRegistrationCommand({
+    platform,
+    entrypointPath: entryPoint,
+    environment,
+  });
+  const settings = explicitSetupRegistrationEnvironment(environment);
   for (const {
     status: registration,
     activation,
-    commandIdentity,
+    client,
+    readOnlyRegistration,
   } of registrations) {
     if (registration.state === "unknown" || registration.state === "invalid") {
       unresolved.push(registration);
       continue;
     }
     if (
+      readOnlyRegistration === true ||
       activation !== "enabled" ||
       (registration.state !== "aligned" && registration.state !== "stale") ||
-      commandIdentity !== "owned"
+      registration.command_identity !== "owned"
     )
       continue;
+    const refusal = await clientRefreshRefusal(client, settings, command, {
+      platform,
+      currentCommandPath: entryPoint,
+      launcherEnvironment: environment,
+      ...(resources === undefined ? {} : { resources }),
+    });
+    if (refusal !== undefined) {
+      unresolved.push({
+        ...registration,
+        ...(refusal.alignment === "unknown" ? { state: "unknown" } : {}),
+        remediation: refusal.remediation,
+      });
+      continue;
+    }
     clients.push(registration.client);
   }
-  // Each setup action rewrites only that client's own configuration path, so
-  // maintenance keeps every selected client instead of deferring one view of
-  // a registration to another client's inspection: ZCode writes
-  // ~/.zcode/cli/config.json and deliberately leaves the ~/.agents/mcp.json
-  // fallback untouched (docs/client-configuration.md), while FreeBuff writes
-  // the shared file itself. Dropping FreeBuff because ZCode reads that
-  // fallback would leave the row both products load pinned to the old
-  // version.
   const skills = await existingSkillDestinations(
     home,
     environment,
-    process.platform,
+    platform,
     resources,
   );
   return {
@@ -118,42 +183,41 @@ export const existingMaintenanceScope = async (
   };
 };
 
-/** Ask the verified new executable to plan only existing REA integrations. */
 export const planIntegrationMaintenance = async (
   home: string,
   entryPoint: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   execute: (command: readonly string[]) => Promise<Result<string, string>>,
-  resources?: ArtifactResourceScope,
+  inputs: MaintenanceInputs,
 ): Promise<IntegrationMaintenance> => {
+  const { resources } = inputs;
+  let scope: MaintenanceScope | undefined;
   try {
-    const scope = await existingMaintenanceScope(
+    scope = await existingMaintenanceScope(
       home,
       entryPoint,
       environment,
-      resources,
+      inputs,
     );
-    if (
-      (scope.unresolved?.length ?? 0) > 0 ||
-      (scope.skillIssues?.length ?? 0) > 0
-    )
-      return {
-        status: "unavailable",
-        scope,
-        remediation: `Integration maintenance is unresolved: ${[
-          ...(scope.unresolved ?? []).map(
-            ({ client, config_path, remediation }) =>
-              `${client} (${config_path}): ${remediation ?? "Registration identity is unresolved"}`,
-          ),
-          ...(scope.skillIssues ?? []).map(
+    if ((scope.skillIssues?.length ?? 0) > 0)
+      return unavailableMaintenance(
+        `Integration maintenance is unresolved: ${(scope.skillIssues ?? [])
+          .map(
             ({ client, path, detail }) =>
               `${client ?? "skill"} (${path}): ${detail}`,
-          ),
-        ].join(" ")}`,
-      };
+          )
+          .join(" ")}`,
+        scope,
+      );
+    const current: IntegrationMaintenance = {
+      status: "current",
+      plannedActions: [],
+      ...(scope.unresolved === undefined
+        ? {}
+        : { unresolved: scope.unresolved }),
+    };
     const skillDestinations = scope.skillDestinations ?? [];
-    if (scope.clients.length === 0 && !scope.skill)
-      return { status: "current", plannedActions: [] };
+    if (scope.clients.length === 0 && !scope.skill) return current;
     const command = [
       process.execPath,
       entryPoint,
@@ -163,16 +227,14 @@ export const planIntegrationMaintenance = async (
       `--skill=${String(scope.skill)}`,
     ];
     const execution = await execute([...command, "--dry-run", "--json"]);
-    if (!execution.ok)
-      return { status: "unavailable", remediation: execution.error };
+    if (!execution.ok) return unavailableMaintenance(execution.error, scope);
     const plan = setupPlanSchema.safeParse(JSON.parse(execution.value));
     if (!plan.success)
-      return {
-        status: "unavailable",
-        remediation: `The updated setup executable returned an invalid maintenance plan: ${plan.error.message}`,
-      };
-    if (plan.data.plannedActions.length === 0)
-      return { status: "current", plannedActions: [] };
+      return unavailableMaintenance(
+        `The updated setup executable returned an invalid maintenance plan: ${plan.error.message}`,
+        scope,
+      );
+    if (plan.data.plannedActions.length === 0) return current;
     const allowedIds = new Set(
       scope.clients.map((client) => `configure_client:${client}`),
     );
@@ -184,11 +246,10 @@ export const planIntegrationMaintenance = async (
           : !allowedIds.has(action.id),
       )
     )
-      return {
-        status: "unavailable",
-        remediation:
-          "The updated setup plan included an integration outside the existing REA maintenance scope.",
-      };
+      return unavailableMaintenance(
+        "The updated setup plan included an integration outside the existing REA maintenance scope.",
+        scope,
+      );
     return {
       status: "planned",
       scope,
@@ -202,12 +263,8 @@ export const planIntegrationMaintenance = async (
       ),
     };
   } catch (cause: unknown) {
-    // Without a supplied scope, the typed failure is the caller's cleanup capability.
     if (resources === undefined && cause instanceof RegularFileCleanupFailure)
       throw cause;
-    return {
-      status: "unavailable",
-      remediation: cause instanceof Error ? cause.message : String(cause),
-    };
+    return unavailableMaintenance(errorMessage(cause), scope);
   }
 };

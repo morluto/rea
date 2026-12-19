@@ -7,7 +7,6 @@ interface ParsedDyldSymbolFields {
 
 interface ParsedDyldImport extends ParsedDyldSymbolFields {
   readonly name: string | null;
-  /** Producer text when name, flags, library, or addend boundaries are unknown. */
   readonly raw_name: string | null;
   readonly name_status: "exact" | "ambiguous";
   readonly addend: string | null;
@@ -15,20 +14,72 @@ interface ParsedDyldImport extends ParsedDyldSymbolFields {
 
 interface ParsedDyldExport extends ParsedDyldSymbolFields {
   readonly name: string;
-  /** The source library's name for a symbol it re-exports under another name. */
   readonly sourceSymbol?: string;
 }
 
-/** Decode Apple's literal import framing; request nm facts for competing names. */
+interface ImportReading {
+  readonly name: string;
+  readonly weak: boolean | null;
+  readonly source: string;
+  readonly addend?: string | null;
+}
+
+const importReadings = (row: string, chained: boolean): ImportReading[] => {
+  const starts = chained && row.startsWith(" ") ? [row, row.slice(1)] : [row];
+  const readings: ImportReading[] = [];
+  for (const start of starts)
+    for (const separator of start.matchAll(/ (?:\[weak-import\])? \(from /gu)) {
+      const source = start.slice(separator.index + separator[0].length, -1);
+      if (!start.endsWith(")") || source.length === 0) continue;
+      const name = start.slice(0, separator.index);
+      if (name.length === 0) continue;
+      readings.push({
+        name,
+        weak: separator[0].includes("[weak-import]") ? true : null,
+        source,
+      });
+    }
+  return readings;
+};
+
+const ADDEND_SUFFIX = /\+0x[\da-f]+$/iu;
+
+const tableNameAddend = (
+  text: string,
+  tableName: string,
+): string | null | undefined =>
+  text === tableName
+    ? null
+    : text.startsWith(tableName)
+      ? /^\+(0x[\dA-Fa-f]+)$/u.exec(text.slice(tableName.length))?.[1]
+      : undefined;
+
+const tableReadings = (
+  readings: readonly ImportReading[],
+  tableName: string | null | undefined,
+  suffixed: boolean,
+): ImportReading[] | undefined =>
+  typeof tableName === "string" && (readings.length > 1 || suffixed)
+    ? readings.flatMap((candidate) => {
+        const addend = tableNameAddend(candidate.name, tableName);
+        return addend === undefined
+          ? []
+          : [{ ...candidate, name: tableName, addend }];
+      })
+    : undefined;
+
 export const parseDyldImports = (
   output: string,
   hasChainedFixups: boolean,
   knownImportNames?: ReadonlySet<string>,
+  chainedImportTable?: readonly (string | null)[],
 ): {
   readonly items: ParsedDyldImport[];
   readonly needsNameInventory: boolean;
+  readonly needsImportTable: boolean;
 } => {
   let needsNameInventory = false;
+  let needsImportTable = false;
   const items = output
     .split("\n")
     .flatMap<ParsedDyldImport>((rawLine, index) => {
@@ -40,46 +91,44 @@ export const parseDyldImports = (
         (index === 0 && line.endsWith(":"))
       )
         return [];
-      // Apple prints "%s %s (from %s)": even an empty weak flag has its
-      // own separating spaces. Whitespace inside the name remains payload.
-      // Chained rows have one space after the ordinal in current Apple source,
-      // but two in installed-tool captures. nm names establish that boundary.
       const ordinal = hasChainedFixups ? /^0x[\da-f]+ /iu.exec(line) : null;
       const row = ordinal === null ? line : line.slice(ordinal[0].length);
-      const starts =
-        ordinal !== null && row.startsWith(" ") ? [row, row.slice(1)] : [row];
-      const readings: { name: string; weak: boolean | null; source: string }[] =
-        [];
-      for (const start of starts)
-        for (const separator of start.matchAll(
-          / (?:\[weak-import\])? \(from /gu,
-        )) {
-          const source = start.slice(separator.index + separator[0].length, -1);
-          if (!start.endsWith(")") || source.length === 0) continue;
-          const name = start.slice(0, separator.index);
-          if (name.length === 0) continue;
-          readings.push({
-            name,
-            weak: separator[0].includes("[weak-import]") ? true : null,
-            source,
-          });
-        }
-      if (readings.length > 1 && knownImportNames === undefined)
+      const readings = importReadings(row, ordinal !== null);
+      const tableName =
+        ordinal === null || chainedImportTable === undefined
+          ? undefined
+          : chainedImportTable[Number(ordinal[0].trimEnd())];
+      const suffixed =
+        hasChainedFixups &&
+        readings.some(({ name }) => ADDEND_SUFFIX.test(name));
+      if (
+        readings.length > 1 &&
+        knownImportNames === undefined &&
+        tableName === undefined
+      )
         needsNameInventory = true;
+      if (suffixed && ordinal !== null && tableName === undefined)
+        needsImportTable = true;
+      const tabled = tableReadings(readings, tableName, suffixed);
       const matching =
-        readings.length > 1 && knownImportNames !== undefined
-          ? readings.filter(({ name }) => knownImportNames.has(name))
-          : readings;
+        tabled ??
+        (readings.length <= 1
+          ? readings
+          : tableName !== undefined
+            ? []
+            : knownImportNames !== undefined
+              ? readings.filter(({ name }) => knownImportNames.has(name))
+              : readings);
       const reading = matching.length === 1 ? matching[0] : undefined;
       const ambiguousSuffix =
+        tabled === undefined &&
         reading !== undefined &&
         hasChainedFixups &&
-        /\+0x[\da-f]+$/iu.test(reading.name);
+        ADDEND_SUFFIX.test(reading.name);
       const unknownName =
         !framed ||
         (hasChainedFixups && ordinal === null) ||
         reading === undefined;
-      // Prefix uncertainty need not erase a separately established flag/library.
       const common = readings.every(
         (candidate) =>
           candidate.weak === readings[0]?.weak &&
@@ -92,7 +141,7 @@ export const parseDyldImports = (
           name: unknownName || ambiguousSuffix ? null : reading.name,
           raw_name: unknownName ? line : ambiguousSuffix ? reading.name : null,
           name_status: unknownName || ambiguousSuffix ? "ambiguous" : "exact",
-          addend: null,
+          addend: unknownName ? null : (reading.addend ?? null),
           address: null,
           weak: (reading ?? common)?.weak ?? null,
           reexport: null,
@@ -100,10 +149,9 @@ export const parseDyldImports = (
         },
       ];
     });
-  return { items, needsNameInventory };
+  return { items, needsNameInventory, needsImportTable };
 };
 
-/** Apple prints two spaces after the address; one-space captures remain readable. */
 export const parseDyldExportAddressRow = (
   line: string,
 ): { readonly address: string; readonly text: string } | null => {
@@ -113,68 +161,70 @@ export const parseDyldExportAddressRow = (
     : { address: match[1], text: match[2] };
 };
 
-/** Decode Apple dyld export rows, projecting export offsets to VM addresses. */
+export const parseDyldExportLine = (
+  line: string,
+  offsets: boolean,
+  imageBase: string | null,
+  knownExportNames: ReadonlySet<string>,
+): ParsedDyldExport | null => {
+  const reexport = parseReexportRow(line, knownExportNames);
+  if (reexport !== null)
+    return {
+      name: reexport.name,
+      address: null,
+      weak: null,
+      reexport: true,
+      source: reexport.source,
+      ...(reexport.sourceSymbol === undefined
+        ? {}
+        : { sourceSymbol: reexport.sourceSymbol }),
+    };
+  const row = parseDyldExportAddressRow(line);
+  if (row === null) return null;
+  const exported = /^(.+?)(?:\s+\[([^\]]+)\])?$/su.exec(row.text);
+  if (exported?.[1] === undefined) return null;
+  const rawName = row.text;
+  const literalName = knownExportNames.has(rawName);
+  if (
+    literalName &&
+    exported[2] !== undefined &&
+    knownExportNames.has(exported[1])
+  )
+    return null;
+  const annotation = literalName ? undefined : exported[2];
+  const absolute = /\babsolute\b/u.test(annotation ?? "");
+  const address =
+    offsets && !absolute
+      ? imageBase === null
+        ? null
+        : `0x${(BigInt(imageBase) + BigInt(row.address)).toString(16)}`
+      : canonicalHex(row.address);
+  return {
+    name: literalName ? rawName : exported[1],
+    address,
+    weak: /\bweak-def\b/u.test(annotation ?? "") ? true : null,
+    reexport: false,
+    source: null,
+  };
+};
+
 export const parseDyldExports = (
   output: string,
   imageBase: string | null,
   knownExportNames: ReadonlySet<string>,
 ): ParsedDyldExport[] => {
   const offsets = /^\s*offset\s+symbol\s*$/mu.test(output);
-  // dyld_info ends rows with LF. A carriage return before it belongs to the
-  // symbol name, so export rows keep their trailing text.
-  return output.split("\n").flatMap<ParsedDyldExport>((rawLine) => {
-    const line = rawLine.trimStart();
-    // dyld_info prints `_sym (from lib)`, or `_new (_old from lib)` when the
-    // source library names the symbol differently. Split the trailing
-    // parenthesized suffix with string scans so a library path containing
-    // " from ", or a source symbol containing parentheses such as
-    // `operator()`, cannot pull the match into nested lazy quantifiers.
-    const reexport = parseReexportRow(line, knownExportNames);
-    if (reexport !== null)
-      return [
-        {
-          name: reexport.name,
-          address: null,
-          weak: null,
-          reexport: true,
-          source: reexport.source,
-          ...(reexport.sourceSymbol === undefined
-            ? {}
-            : { sourceSymbol: reexport.sourceSymbol }),
-        },
-      ];
-    const row = parseDyldExportAddressRow(line);
-    if (row === null) return [];
-    const exported = /^(.+?)(?:\s+\[([^\]]+)\])?$/su.exec(row.text);
-    if (exported?.[1] === undefined) return [];
-    const rawName = row.text;
-    const literalName = knownExportNames.has(rawName);
-    // If nm establishes both interpretations, the textual row cannot bind an address or flags.
-    // Let the caller retain the exact nm names without guessing which one owns this row.
-    if (
-      literalName &&
-      exported[2] !== undefined &&
-      knownExportNames.has(exported[1])
-    )
-      return [];
-    const annotation = literalName ? undefined : exported[2];
-    const absolute = /\babsolute\b/u.test(annotation ?? "");
-    const address =
-      offsets && !absolute
-        ? imageBase === null
-          ? null
-          : `0x${(BigInt(imageBase) + BigInt(row.address)).toString(16)}`
-        : canonicalHex(row.address);
-    return [
-      {
-        name: literalName ? rawName : exported[1],
-        address,
-        weak: /\bweak-def\b/u.test(annotation ?? "") ? true : null,
-        reexport: false,
-        source: null,
-      },
-    ];
-  });
+  const exports: ParsedDyldExport[] = [];
+  for (const rawLine of output.split("\n")) {
+    const parsed = parseDyldExportLine(
+      rawLine.trimStart(),
+      offsets,
+      imageBase,
+      knownExportNames,
+    );
+    if (parsed !== null) exports.push(parsed);
+  }
+  return exports;
 };
 
 const canonicalHex = (value: string | undefined): string | null =>
@@ -212,8 +262,6 @@ const parseReexportRow = (
     );
     if (parsed !== null) candidates.push(parsed);
   }
-  // Exact nm identities establish a boundary even when names contain parentheses.
-  // Competing known interpretations remain unknown rather than creating a new name.
   if (candidates.length > 0)
     return candidates.length === 1 ? candidates[0]! : null;
   if (knownNames.has(rest)) return { name: rest, source: null };

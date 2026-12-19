@@ -1,27 +1,28 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { expect } from "vitest";
+import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { setupCliInHome } from "./setupCliInHome.js";
 
-// JSON.parse, JSONC parse, and native Claude Code read the last duplicate.
+const assertSelectedLauncher = async (value: unknown) => {
+  const [runtime, entrypoint] = z
+    .tuple([z.string(), z.string(), z.literal("mcp")])
+    .parse(value);
+  expect(isAbsolute(runtime)).toBe(true);
+  expect(isAbsolute(entrypoint)).toBe(true);
+  expect(await realpath(runtime)).toBe(await realpath(process.execPath));
+  expect(await realpath(entrypoint)).toBe(
+    await realpath(resolve("scripts/rea.mjs")),
+  );
+};
+
 const shadowParent = '"mcpServers": {"shadow": {"command": "/usr/bin/false"}},';
 const shadowLeaf = '"rea": {"command": "/usr/bin/false"},';
 const owned =
   '"rea": {"command": "npx", "args": ["-y", "rea-agents@6.6.0", "mcp"]}';
-
-const runIn = (cli: TestCli, home: string) => (arguments_: readonly string[]) =>
-  cli.run({
-    arguments: arguments_,
-    cwd: home,
-    environment: {
-      HOME: home,
-      USERPROFILE: home,
-      CLAUDE_CONFIG_DIR: home,
-      XDG_CONFIG_HOME: join(home, ".config"),
-    },
-  });
 
 const setupArguments = (client: string) =>
   ["setup", "--client", client, "--skill=false", "--json", "--yes"] as const;
@@ -48,7 +49,7 @@ for (const [layout, original] of [
       const home = await createTestTempDirectory("rea-json-duplicate-");
       const config = join(home, ".claude.json");
       await writeFile(config, original);
-      const run = runIn(cli, home);
+      const run = setupCliInHome(cli, home, "claude-and-xdg");
 
       const setup = await run(setupArguments("claude_code"));
       expect(setup.exitCode, setup.stdout).toBe(0);
@@ -61,9 +62,17 @@ for (const [layout, original] of [
       expect(configured).toContain(
         layout === "a repeated server table" ? shadowParent : shadowLeaf,
       );
-      expect(JSON.parse(configured)).toMatchObject({
-        mcpServers: { rea: { command: expect.not.stringMatching(/^\/usr/) } },
-      });
+      const registration = z
+        .object({
+          mcpServers: z.object({
+            rea: z.object({ command: z.string(), args: z.array(z.string()) }),
+          }),
+        })
+        .parse(JSON.parse(configured)).mcpServers.rea;
+      await assertSelectedLauncher([
+        registration.command,
+        ...registration.args,
+      ]);
 
       const repeated = await run(setupArguments("claude_code"));
       expect(repeated.exitCode, repeated.stdout).toBe(0);
@@ -87,7 +96,8 @@ cliTest(
       `${head}  "mcpServers": {\n    "peer": {"command": "/usr/bin/true"} // peer\n  }\n}\n`,
     );
 
-    const setup = await runIn(cli, home)(setupArguments("cursor"));
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+    const setup = await run(setupArguments("cursor"));
     expect(setup.exitCode, setup.stdout).toBe(0);
     expect(setup.json).toMatchObject({
       clients: { cursor: { status: "configured" } },
@@ -107,7 +117,8 @@ cliTest(
     const original = `{\n  ${shadowParent}\n  "mcpServers": {"peer": {"command": "/usr/bin/true"}, ${owned}}\n}\n`;
     await writeFile(config, original);
 
-    const removed = await runIn(cli, home)(["uninstall", "--json"]);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+    const removed = await run(["uninstall", "--json"]);
     expect(removed.exitCode, removed.stdout).toBe(0);
     expect(removed.json).toMatchObject({
       items: expect.arrayContaining([
@@ -130,7 +141,8 @@ cliTest(
     const original = `{\n  "mcpServers": {${shadowLeaf} ${owned}}\n}\n`;
     await writeFile(config, original);
 
-    const removed = await runIn(cli, home)(["uninstall", "--json"]);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+    const removed = await run(["uninstall", "--json"]);
     expect(removed.exitCode, removed.stdout).toBe(1);
     expect(removed.json).toMatchObject({
       status: "failed",
@@ -159,7 +171,7 @@ cliTest(
     const original = `{"mcpServers":${inactive},"mcpServers":${active}}\n`;
     await writeFile(config, original);
 
-    const run = runIn(cli, home);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
     const removed = await run(["uninstall", "--json"]);
     expect(removed.exitCode, removed.stdout).toBe(0);
     expect(removed.json).toMatchObject({
@@ -195,7 +207,8 @@ cliTest(
     const cursorOriginal = `{"mcpServers":{"rea":null,${owned}}}\n`;
     await writeConfiguration(cursor, cursorOriginal);
 
-    const removed = await runIn(cli, home)(["uninstall", "--json"]);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+    const removed = await run(["uninstall", "--json"]);
     expect(removed.exitCode, removed.stdout).toBe(1);
     expect(removed.json).toMatchObject({
       status: "failed",
@@ -228,7 +241,8 @@ cliTest(
     const openCodeOriginal = `{"mcp":{"servers":{"rea":${openCodeOwned}},"rea":${openCodeForeign}}}\n`;
     await writeConfiguration(openCode, openCodeOriginal);
 
-    const removed = await runIn(cli, home)(["uninstall", "--json"]);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+    const removed = await run(["uninstall", "--json"]);
     expect(removed.exitCode, removed.stdout).toBe(1);
     expect(removed.json).toMatchObject({
       status: "failed",
@@ -258,7 +272,8 @@ cliTest(
     const original = `{"mcp":{"servers":{"peer":{"type":"local","command":["/usr/bin/true"]}},"rea":${openCodeOwned},"rea":${openCodeOwned}}}\n`;
     await writeConfiguration(config, original);
 
-    const setup = await runIn(cli, home)(setupArguments("opencode"));
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+    const setup = await run(setupArguments("opencode"));
     expect(setup.exitCode, setup.stdout).toBe(0);
     expect(setup.json).toMatchObject({
       clients: { opencode: { status: "configured" } },
@@ -267,13 +282,13 @@ cliTest(
       mcp: Record<string, unknown> & { servers: Record<string, unknown> };
     };
     expect(Object.hasOwn(mcp, "rea")).toBe(false);
-    const launcher = resolve("scripts/rea.mjs");
     expect(mcp.servers).toMatchObject({
       peer: { command: ["/usr/bin/true"] },
-      rea: {
-        type: "local",
-        command: [process.execPath, launcher, "mcp"],
-      },
+      rea: { type: "local" },
     });
+    const registration = z
+      .object({ command: z.unknown() })
+      .parse(mcp.servers.rea);
+    await assertSelectedLauncher(registration.command);
   },
 );

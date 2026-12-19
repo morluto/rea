@@ -5,21 +5,15 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const MIB = 1024 * 1024;
 const LIMIT = 128 * MIB;
-// Observed peaks exceed the limit by a few MiB of kernel-charged commit
-// (e.g. 512 MiB -> 520 MiB, 256 MiB -> 262 MiB under Bun), never by an
-// allocation the limit refused.
 const PEAK_OVERSHOOT = 32 * MIB;
-// External Buffer memory is committed outside the V8 heap, so V8 heap flags
-// cannot bound it; only the Job Object commit limit can stop this child.
 const UNBOUNDED = `const kept = [];
 for (let index = 0; index < 64; index++) kept.push(Buffer.alloc(${String(16 * MIB)}, 1));
 console.log("unbounded allocation completed");`;
 const BOUNDED = `const kept = Buffer.alloc(${String(MIB)}, 1);
 console.log("bounded allocation completed", kept.length);`;
 
-/** Exercise owned Job Object commit limits through the native boundary and its production wrapper. */
 export async function verifyWindowsJobMemoryLimit(packageRoot, workspace) {
-  const { WindowsOwnedProcess } = await import(
+  const { WindowsOwnedProcess, quoteWindowsProcessArgument } = await import(
     pathToFileURL(join(packageRoot, "dist/windows/WindowsOwnedProcess.js"))
   );
   const { requireWindowsNativeAuthority } = await import(
@@ -27,7 +21,7 @@ export async function verifyWindowsJobMemoryLimit(packageRoot, workspace) {
   );
   const native = requireWindowsNativeAuthority();
   assert.equal(native.inspection.jobMemoryLimit, true);
-  const launch = nativeLauncher(native, workspace);
+  const launch = nativeLauncher(native, workspace, quoteWindowsProcessArgument);
 
   for (const invalid of [
     0,
@@ -90,12 +84,10 @@ export async function verifyWindowsJobMemoryLimit(packageRoot, workspace) {
   };
 }
 
-function nativeLauncher(native, workspace) {
+function nativeLauncher(native, workspace, quote) {
   const environment = Object.entries(process.env)
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => `${key}=${value}`);
-  const quote = (value) =>
-    `"${value.replace(/(\\*)"/gu, '$1$1\\"').replace(/(\\+)$/u, "$1$1")}"`;
   return (script, ...controls) =>
     native.call("process_spawn", [
       process.execPath,

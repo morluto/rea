@@ -11,10 +11,11 @@ import {
   type Book,
 } from "../../../tests/fixtures/environmentStateWrites.js";
 import { servedCatalog } from "./environmentState.js";
+import { environmentToolAnswer } from "./environmentToolAnswer.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 const RENAMED = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-/** An update recorded with a query the served write pins. */
 const PINNED_ROWS: readonly TimedCaptureRow[] = [
   ...BOOK_INIT_ROWS,
   [
@@ -28,7 +29,6 @@ const PINNED_ROWS: readonly TimedCaptureRow[] = [
 ];
 
 const LONG = "select * from shelves where ".padEnd(160, "x");
-/** A book as the application stores its edition details, which a create sends otherwise. */
 const edition = (book: Book) => ({
   ...book,
   format: "HC",
@@ -36,7 +36,6 @@ const edition = (book: Book) => ({
   featured: 1,
 });
 const STORED = edition(THIRD_BOOK);
-/** A create wrapping its object, which stores `format`, `query` and `featured` otherwise than sent. */
 const FIXED_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/books", [edition(FIRST_BOOK), edition(SECOND_BOOK)]],
   ["GET", "/api/books/1", edition(FIRST_BOOK)],
@@ -72,6 +71,33 @@ const toolOf = (rows: readonly TimedCaptureRow[], name: string) => {
 };
 
 describe("served write queries", () => {
+  it.each([
+    "?notify=quiet&unmodeled=yes",
+    "?notify=quiet&notify=quiet",
+    "?notify=quiet&unmodeled=yes&unmodeled=no",
+  ])("refuses unsupported observed query %s before changing state", (query) => {
+    const { served } = toolOf(PINNED_ROWS, "patch_books_by_id");
+    const tool = served.source.manifest.tools.find(
+      (candidate) => candidate.name === "patch_books_by_id",
+    );
+    if (tool === undefined) throw new Error("Expected patch tool");
+    const before = served.snapshot();
+    const pending = served.store.pendingWrite();
+    const respond = environmentToolAnswer(served.source, served.store);
+    const result = respond(
+      tool,
+      { id: "2", notify: "quiet", body: { name: "Changed" } },
+      query,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected pinned-query refusal");
+    expect(projectAnalysisError(result.error).message).toMatch(
+      /query|repeated/u,
+    );
+    expect(served.snapshot()).toBe(before);
+    expect(served.store.pendingWrite()).toEqual(pending);
+  });
+
   it("advertises the recorded query as optional so omission reaches its default", () => {
     const { served, tool } = toolOf(PINNED_ROWS, "patch_books_by_id");
     expect(tool.inputSchema.properties["notify"]).toMatchObject({

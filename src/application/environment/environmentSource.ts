@@ -8,7 +8,7 @@ import {
 import {
   analysisViewResultSchema,
   type AnalysisViewResult,
-} from "../../domain/analysisView/analysisView.js";
+} from "../../domain/analysisView/analysisViewResult.js";
 import { scenarioCaptureRecords } from "../../domain/analysisView/scenarioCaptureRecords.js";
 import {
   readRecordedResponseBody,
@@ -26,7 +26,11 @@ import {
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
-import { safeParseImmutableEvidence } from "../../domain/evidenceValidation.js";
+import {
+  safeParseImmutableEvidence,
+  unsupportedEvidenceFormatError,
+} from "../../domain/evidenceValidation.js";
+import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 import { parseExactJson } from "../../domain/exactJsonNumber.js";
 import { projectInputIssues } from "../../domain/inputIssueProjection.js";
 import { immutableJsonSnapshotMember } from "../../domain/immutableJson.js";
@@ -37,7 +41,6 @@ import {
   type WebNetworkCaptureRecord,
 } from "../../domain/webNetworkCapture.js";
 
-/** Operation name every refusal of the serve command reports. */
 export const ENVIRONMENT_SERVE_OPERATION = "environment-serve";
 
 export type EnvironmentManifest = Extract<
@@ -46,39 +49,31 @@ export type EnvironmentManifest = Extract<
 >;
 export type EnvironmentManifestTool = EnvironmentManifest["tools"][number];
 
-/** One retained parent record reduced to what a replay returns; a cut body is reported truncated. */
 export interface RecordedExchange extends RecordedResponseBody {
   readonly ordinal: number;
   readonly path: string;
-  /** WHATWG query spelling including `?`, or null when the request had none. */
   readonly query: string | null;
   readonly status: number | null;
   readonly contentType: string | null;
 }
 
-/** Replayed bodies larger than this are cut at a UTF-8 boundary and flagged. */
 export const REPLAY_BODY_LIMIT_BYTES = 256 * 1024;
 
-/** How replay answers with an exchange's body; replay and tool descriptions both read it from here. */
 export type ReplayedBody =
   | { readonly kind: "none" }
-  /** Non-UTF-8 bytes as base64; `whole` when every recorded byte fits the replay limit. */
   | {
       readonly kind: "base64";
       readonly encoded: string;
       readonly whole: boolean;
     }
-  /** UTF-8 text over the replay limit or cut when retained; replay answers with a prefix. */
   | { readonly kind: "cut"; readonly text: string }
   | { readonly kind: "json"; readonly value: JsonValue }
   | { readonly kind: "text"; readonly text: string };
 
-/** Bytes a padded base64 string decodes to. */
 const decodedBase64Bytes = (encoded: string): number =>
   Math.floor((encoded.length * 3) / 4) -
   (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
 
-/** Classify a retained body once: whole JSON-like UTF-8 text within the limit that parses exactly is JSON. */
 export const replayedBody = (exchange: RecordedExchange): ReplayedBody => {
   const text = exchange.bodyText;
   if (text === null) return { kind: "none" };
@@ -92,7 +87,6 @@ export const replayedBody = (exchange: RecordedExchange): ReplayedBody => {
     };
   if (
     exchange.bodyCut === true ||
-    // UTF-8 never takes fewer bytes than UTF-16 units, so the length check avoids encoding huge text.
     text.length > REPLAY_BODY_LIMIT_BYTES ||
     Buffer.byteLength(text, "utf8") > REPLAY_BODY_LIMIT_BYTES
   )
@@ -105,26 +99,17 @@ export const replayedBody = (exchange: RecordedExchange): ReplayedBody => {
   return value === undefined ? { kind: "text", text } : { kind: "json", value };
 };
 
-/** A HAR inspected by inspect_web_network_capture, or a session recorded by capture_browser_scenario. */
 export type EnvironmentCaptureKind = "web-network-capture" | "browser-scenario";
 
-/** A manifest and the parent capture it cites, authenticated and cross-checked. */
 export interface EnvironmentSource {
   readonly manifest: EnvironmentManifest;
   readonly manifestEvidenceId: string;
   readonly evidenceId: string;
-  /** Which REA operation recorded the parent capture. */
   readonly captureKind: EnvironmentCaptureKind;
-  /**
-   * SHA-256 of the captured artifact for a web network capture, or of the scenario definition for a
-   * browser scenario; null when the capture excluded it from Evidence.
-   */
   readonly captureSha256: string | null;
-  /** Parent records cited by at least one tool, keyed by producer ordinal. */
   readonly exchanges: ReadonlyMap<number, RecordedExchange>;
 }
 
-/** An input refusal whose issue paths name the offending file. */
 export const inputError = (
   operation: string,
   issues: readonly AnalysisInputIssue[],
@@ -136,7 +121,6 @@ export const inputError = (
     issues,
   );
 
-/** Authenticate one Evidence file; schema failures name the file role in their paths. */
 export const parseEvidenceFile = (
   operation: string,
   role: "manifest" | "evidence" | "state",
@@ -145,18 +129,18 @@ export const parseEvidenceFile = (
   for (const key of ["parameters", "raw_result", "normalized_result"])
     immutableJsonSnapshotMember(value, key);
   const parsed = safeParseImmutableEvidence(value);
-  return parsed.ok
-    ? parsed
-    : err(
-        schemaInputError(
-          operation,
-          { prefix: [role], cause: parsed.error, value },
-          `The ${role} file is not authenticated REA Evidence JSON.`,
-        ),
-      );
+  if (parsed.ok) return parsed;
+  if (isUnsupportedEvidenceFormat(parsed.error))
+    return err(unsupportedEvidenceFormatError(parsed.error));
+  return err(
+    schemaInputError(
+      operation,
+      { prefix: [role], cause: parsed.error, value },
+      `The ${role} file is not authenticated REA Evidence JSON.`,
+    ),
+  );
 };
 
-/** A schema refusal of `value`, found at `prefix`; issue paths extend the prefix and the schema failure is retained. */
 const schemaInputError = (
   operation: string,
   failure: {
@@ -175,20 +159,25 @@ const schemaInputError = (
     })),
   );
 
-/** Combine an already parsed request line with its record's retained response body. */
 export const recordedExchange = (
   record: WebNetworkCaptureRecord,
   line: Extract<RecordedRequestLine, { readonly kind: "line" }>,
-): RecordedExchange => ({
-  ordinal: record.ordinal,
-  path: line.path,
-  query: line.query === undefined || line.query === "" ? null : line.query,
-  status: line.status,
-  contentType: line.rawMime === "" ? null : line.rawMime,
-  ...readRecordedResponseBody(record, REPLAY_BODY_LIMIT_BYTES),
-});
+): RecordedExchange => {
+  const body = readRecordedResponseBody(record, REPLAY_BODY_LIMIT_BYTES);
+  return {
+    ordinal: record.ordinal,
+    path: line.path,
+    query: line.query === undefined || line.query === "" ? null : line.query,
+    status: line.status,
+    contentType: line.rawMime === "" ? null : line.rawMime,
+    bodyText: body.bodyText,
+    ...(body.bodyEncoding === undefined
+      ? {}
+      : { bodyEncoding: body.bodyEncoding }),
+    ...(body.bodyCut === true ? { bodyCut: true } : {}),
+  };
+};
 
-/** Authenticate a view Evidence file and require one view kind; a refusal names the file role. */
 export const parseViewEvidence = <Kind extends AnalysisViewResult["kind"]>(
   operation: string,
   role: "manifest" | "state",
@@ -238,7 +227,6 @@ export const parseViewEvidence = <Kind extends AnalysisViewResult["kind"]>(
         message,
       ),
     );
-  // The discriminator selected the requested view, so any failure is in that view's payload.
   const view = analysisViewResultSchema.safeParse(normalized);
   if (!view.success)
     return err(
@@ -258,28 +246,21 @@ export const parseViewEvidence = <Kind extends AnalysisViewResult["kind"]>(
   });
 };
 
-/** What replay needs from a parent capture once its payload has been validated. */
 interface CaptureFacts {
   readonly records: readonly WebNetworkCaptureRecord[];
   readonly captureKind: EnvironmentCaptureKind;
   readonly captureSha256: string | null;
-  /** Whether the capture recorded response bodies: a browser scenario does only when they were selected. */
   readonly responseBodies: boolean;
-  /** Whether the capture recorded request bodies, likewise. */
   readonly requestBodies: boolean;
-  /** A browser scenario's retained events, including those no record represents; null for a HAR. */
   readonly scenarioEvents: readonly BrowserScenarioEvent[] | null;
 }
 
-/** Authenticated capture identity and the facts derived from its validated payload. */
 export interface ParsedEnvironmentCapture extends CaptureFacts {
   readonly evidenceId: string;
 }
 
-/** Issue paths of a capture payload refusal start here. */
 const CAPTURE_PAYLOAD_PATH = ["evidence", "normalized_result"] as const;
 
-/** Validate a capture_browser_scenario payload; its failures name the payload fields. */
 const parseScenarioCapture = (
   operation: string,
   normalized: unknown,
@@ -312,7 +293,6 @@ const parseScenarioCapture = (
   });
 };
 
-/** Validate an inspect_web_network_capture payload as HAR; its failures name the payload fields. */
 const parseHarCapture = (
   operation: string,
   normalized: unknown,
@@ -323,7 +303,6 @@ const parseHarCapture = (
       const record = immutableJsonSnapshotMember(records, String(index));
       immutableJsonSnapshotMember(record, "reported");
     }
-  // An owned snapshot is validated once and borrowed, so deriving the state reuses this validation.
   const capture = safeParseOwnedWebNetworkCapture(normalized);
   if (!capture.success)
     return err(
@@ -337,7 +316,6 @@ const parseHarCapture = (
         "The evidence file is not a complete web network capture.",
       ),
     );
-  // The manifest view projects HAR captures only, and replay reads HAR's response fields.
   if (capture.data.format !== "har")
     return err(
       inputError(
@@ -363,12 +341,6 @@ const parseHarCapture = (
   });
 };
 
-/**
- * Authenticate the evidence file and require complete capture Evidence of
- * either kind. Only an operation no capture schema owns blames the operation;
- * a recognized operation's payload failures name the payload fields. A browser
- * capture's request bodies are kept only for the manifest purpose.
- */
 export const parseCaptureEvidence = (
   operation: string,
   value: unknown,
@@ -411,12 +383,6 @@ export const parseCaptureEvidence = (
     : capture;
 };
 
-/**
- * Reduce every record a tool cites to its replayable exchange. Authentication
- * already proves the capture is the manifest's parent, so every cited ordinal
- * is a record with a request line; a record that still yields none is left
- * out and the tool refuses at call time.
- */
 const indexExchanges = (
   manifest: EnvironmentManifest,
   records: readonly WebNetworkCaptureRecord[],
@@ -435,10 +401,6 @@ const indexExchanges = (
   return exchanges;
 };
 
-/**
- * Load the manifest Evidence and its parent capture Evidence, refusing any pair
- * that does not belong together; refusals name the command that loaded them.
- */
 export const loadEnvironmentSource = (
   manifestValue: unknown,
   evidenceValue: unknown,
@@ -456,7 +418,6 @@ export const loadEnvironmentSource = (
   return composeEnvironmentSource(manifest.value, capture.value, operation);
 };
 
-/** Cross-check admitted manifest and capture facts, retaining only the replay source. */
 export const composeEnvironmentSource = (
   manifest: {
     readonly view: EnvironmentManifest;

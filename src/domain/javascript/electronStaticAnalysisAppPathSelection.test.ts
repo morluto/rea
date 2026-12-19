@@ -1,7 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 const prefix = "const {app,BrowserWindow}=require('electron');";
 const cases = [
@@ -92,7 +92,6 @@ it.each(cases)(
     for (const [index, expected] of calls.entries()) {
       let changed = 0;
       const rendered: string[] = [];
-      // Record JavaScript member/capture behavior without executing Electron.
       runInNewContext(source, {
         flag: index === 1,
         require: () => ({

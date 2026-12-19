@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import {
   AnalysisArtifactChangedError,
-  AnalysisCancelledError,
   AnalysisOutputError,
+  cancelledBy,
+  carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -17,18 +19,12 @@ import {
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 
-export interface AdbInputSnapshotDependencies {
-  readonly openSource?: typeof openRegularFile;
-  readonly openDestination?: typeof open;
-}
-
 export interface AdbInputSnapshot {
   readonly path: string;
   readonly bytes: number;
   readonly sha256: string;
 }
 
-/** Snapshot failure with the handles that remain owned for a later retry. */
 export class AdbInputSnapshotFailure extends Error {
   constructor(
     readonly operation: string,
@@ -44,14 +40,12 @@ export class AdbInputSnapshotFailure extends Error {
   }
 }
 
-/** Copy one caller file into a private root, hashing the bytes adb will consume. */
 export const snapshotAdbInput = async (
   sourcePath: string,
   root: Pick<PrivateRuntimeRoot, "path">,
   resources: ArtifactResourceScope,
   operation: string,
   signal?: AbortSignal,
-  dependencies: AdbInputSnapshotDependencies = {},
 ): Promise<AdbInputSnapshot> => {
   let source: OwnedFileHandle | undefined;
   let destination: OwnedFileHandle | undefined;
@@ -61,21 +55,13 @@ export const snapshotAdbInput = async (
   let primaryCause: unknown;
 
   try {
-    const { handle, initial } = await (
-      dependencies.openSource ?? openRegularFile
-    )(sourcePath, {
+    const { handle, initial } = await openRegularFile(sourcePath, {
       symlinks: "follow",
       signal,
     });
     source = new OwnedFileHandle(handle);
     const destinationPath = join(root.path, basename(sourcePath));
-    destination = new OwnedFileHandle(
-      await (dependencies.openDestination ?? open)(
-        destinationPath,
-        "wx",
-        0o600,
-      ),
-    );
+    destination = new OwnedFileHandle(await open(destinationPath, "wx", 0o600));
     if (!Number.isSafeInteger(initial.size) || initial.size < 0)
       throw new RangeError(
         `Regular file size cannot be represented safely: ${sourcePath}`,
@@ -131,8 +117,6 @@ export const snapshotAdbInput = async (
         "the file changed while its private snapshot was copied",
       );
     await destination.handle.sync();
-    // Keep the private snapshot non-writable while preserving executable intent
-    // for adb push (which transmits the staged file's mode).
     await destination.handle.chmod(0o400 | (initial.mode & 0o111));
     snapshot = {
       path: destinationPath,
@@ -146,10 +130,9 @@ export const snapshotAdbInput = async (
     } else if (cause instanceof AnalysisError) {
       primaryCause = cause;
     } else {
-      primaryCause =
-        signal?.aborted === true
-          ? new AnalysisCancelledError(operation, { cause })
-          : cause;
+      primaryCause = isAborted(signal)
+        ? cancelledBy(operation, carriedReason(cause))
+        : cause;
     }
   }
 

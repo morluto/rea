@@ -16,10 +16,13 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { ArtifactReaderFailure } from "../../../src/artifacts/ArtifactReader.js";
+import {
+  ArtifactReaderFailure,
+  SafeOutputTree,
+} from "../../../src/resources/index.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
-import { SafeOutputTree } from "../../../src/artifacts/SafeOutputTree.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
+import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { VineflowerProvider } from "../../../src/jvm/VineflowerProvider.js";
 import { jvmResultSchemas } from "../../../src/domain/jvm/jvmAnalysis.js";
@@ -259,7 +262,10 @@ it("refuses existing output, symlink input and malformed class headers", async (
       await f.provider.execute(request(f.path, join(f.root, "bad-output"))),
     ).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisUnsupportedTargetError" },
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "unrecognized", format: "jvm-class" },
+      },
     });
     await expect(lstat(join(f.root, "bad-output"))).rejects.toMatchObject({
       code: "ENOENT",
@@ -296,8 +302,7 @@ it("cancels an owned worker and rolls back output", async () => {
     signal: controller.signal,
   });
   try {
-    await vi.waitFor(() => lstat(join(f.root, "worker.json")), {
-      timeout: 10_000,
+    await waitFor(() => lstat(join(f.root, "worker.json")), {
       interval: 25,
     });
     controller.abort();
@@ -309,7 +314,9 @@ it("cancels an owned worker and rolls back output", async () => {
     const worker = JSON.parse(
       await readFile(join(f.root, "worker.json"), "utf8"),
     ) as { pid: number; cwd: string };
-    expect(() => process.kill(worker.pid, 0)).toThrow();
+    expect(() => process.kill(worker.pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
     await expect(lstat(worker.cwd)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     controller.abort();
@@ -681,19 +688,19 @@ it.each(["rollback", "commit-and-rollback"] as const)(
           ? Promise.reject(new Error("published descriptor pending"))
           : rollback.call(this);
       });
-    let publishing: SafeOutputTree | undefined;
+    let published: (() => boolean) | undefined;
     const commit = SafeOutputTree.prototype.commit;
     const commitSpy = vi
       .spyOn(SafeOutputTree.prototype, "commit")
       .mockImplementation(function (this: SafeOutputTree, signal) {
-        if (this.outputRoot === f.output) publishing = this;
+        if (this.outputRoot === f.output) published = () => this.published;
         return commit.call(this, signal);
       });
     const close = OwnedFileHandle.prototype.close;
     const closeSpy = vi
       .spyOn(OwnedFileHandle.prototype, "close")
       .mockImplementation(function (this: OwnedFileHandle) {
-        return phase === "commit-and-rollback" && publishing?.published
+        return phase === "commit-and-rollback" && published?.()
           ? Promise.reject(new Error("published descriptor close failed"))
           : close.call(this);
       });

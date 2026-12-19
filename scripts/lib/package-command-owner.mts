@@ -22,6 +22,11 @@ export interface PackageVerifierCommands extends Pick<
     arguments_: readonly string[],
     options?: VerifierCommandOptions,
   ): Promise<VerifierCommandOutput>;
+  installWithoutScripts(
+    operation: "ci" | "install",
+    arguments_: readonly string[],
+    options?: VerifierCommandOptions,
+  ): Promise<VerifierCommandOutput>;
   run(
     command: string,
     arguments_: readonly string[],
@@ -36,7 +41,6 @@ export interface PackageVerifierCommands extends Pick<
   close(): Promise<void>;
 }
 
-/** The same command/workspace capability remains available after failed close. */
 export class PackageVerifierCleanupFailure extends Error {
   readonly path: string;
   constructor(
@@ -76,6 +80,22 @@ class PackageCommands implements PackageVerifierCommands {
   ): Promise<VerifierCommandOutput> {
     const invocation = npmInvocation(arguments_, options.env ?? process.env);
     return this.exec(invocation.command, invocation.arguments, options);
+  }
+
+  installWithoutScripts(
+    operation: "ci" | "install",
+    arguments_: readonly string[],
+    options: VerifierCommandOptions = {},
+  ): Promise<VerifierCommandOutput> {
+    const environment = Object.fromEntries(
+      Object.entries(options.env ?? process.env).filter(
+        ([key]) => key.toLowerCase() !== "npm_config_allow_scripts",
+      ),
+    );
+    return this.execNpm([operation, "--ignore-scripts", ...arguments_], {
+      ...options,
+      env: environment,
+    });
   }
 
   async run(
@@ -127,7 +147,6 @@ class PackageCommands implements PackageVerifierCommands {
   }
 }
 
-/** Remove the package workspace only after its shared command owner releases. */
 export async function createPackageVerifierCommands({
   workspace,
   launcher,

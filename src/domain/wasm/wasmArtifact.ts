@@ -1,9 +1,25 @@
-import { wasmInterfaceSchema } from "./wasmInterface.js";
+import { timerDurationMsSchema } from "../analysisResourceLimits.js";
+import {
+  wasmInterfaceSchema,
+  wasmInterfaceByteBudgetSchema,
+} from "./wasmInterface.js";
 import { z } from "zod";
-import { createHash } from "node:crypto";
-import type { EvidenceSubjectTarget } from "../evidence.js";
+import { knownCoverageStatusSchema } from "../coverage.js";
+import { constants as bufferConstants } from "node:buffer";
 
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+export const WABT_VERSION = "1.0.42";
+export const WABT_ACCEPTED_RANGE = `>=${WABT_VERSION} <1.1.0`;
+export const WABT_RELEASE_LINE = `WABT ${WABT_ACCEPTED_RANGE} (verified with ${WABT_VERSION})`;
+const WABT_MINIMUM_PATCH = Number(WABT_VERSION.split(".")[2]);
+export const WABT_SOURCE_COMMIT = "ff0ef7e0009402740c805a9744c09b05be063e48";
+const wabtReleaseBanner = z
+  .string()
+  .regex(/^1\.0\.\d+$/u)
+  .refine((release) => Number(release.split(".")[2]) >= WABT_MINIMUM_PATCH, {
+    message: `Expected one admitted WABT banner (^1.0.${String(WABT_MINIMUM_PATCH)})`,
+  });
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const artifact = z.strictObject({
@@ -11,31 +27,87 @@ const artifact = z.strictObject({
   sha256: digest,
   bytes: z.int().nonnegative(),
 });
-/** Default execution budget; upper bound is the runtime's signed 32-bit timer range. */
 export const DEFAULT_WASM_COMMAND_TIMEOUT_MS = 30_000;
-export const MAX_WASM_COMMAND_TIMEOUT_MS = 2_147_483_647;
-/** Selected artifact lists share the same resource bound across path transports. */
+export const DEFAULT_WASM_ARTIFACT_PATHS = 16;
+export const MAX_WASM_ARTIFACT_PATHS = 0xffff_ffff;
+export const WASM_RESOURCE_DEFAULTS = {
+  inputBytes: 8 * 1024 * 1024,
+  toolBytes: 64 * 1024 * 1024,
+  outputBytes: 32 * 1024 * 1024,
+} as const;
+export const WASM_RESOURCE_MAXIMUMS = {
+  inputBytes: Math.min(
+    bufferConstants.MAX_LENGTH,
+    bufferConstants.MAX_STRING_LENGTH,
+  ),
+  toolBytes: bufferConstants.MAX_LENGTH,
+  outputBytes: bufferConstants.MAX_STRING_LENGTH,
+} as const;
+export interface WasmResourceLimits {
+  readonly inputBytes: number;
+  readonly toolBytes: number;
+  readonly outputBytes: number;
+}
+const byteBudget = (name: string, defaultValue: number, maximum: number) =>
+  z
+    .number()
+    .int()
+    .min(1)
+    .max(maximum)
+    .exactOptional()
+    .describe(
+      `${name} in bytes (default ${String(defaultValue)}; maximum ${String(maximum)}, the runtime representation limit). Applies to the next inspection; no restart. Does not raise the other byte budgets, command deadline, client receive budget or available host memory.`,
+    );
 export const wasmArtifactPathsSchema = (
   pathSchema: z.ZodString = absoluteLocalPathStringSchema,
-) => z.array(pathSchema).max(16);
-/** All artifacts are explicitly selected local files; references never trigger acquisition. */
+) => z.array(pathSchema);
 export const inspectWasmArtifactInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute selected local WASM artifact path",
   ),
   glue_paths: wasmArtifactPathsSchema().default([]),
   candidate_paths: wasmArtifactPathsSchema().default([]),
-  command_timeout_ms: z
+  max_artifact_paths: z
     .number()
     .int()
     .min(1)
-    .max(MAX_WASM_COMMAND_TIMEOUT_MS)
+    .max(MAX_WASM_ARTIFACT_PATHS)
     .exactOptional()
     .describe(
-      `Deadline in milliseconds for each WABT version/analysis command (default ${String(DEFAULT_WASM_COMMAND_TIMEOUT_MS)}), not the whole inspection. Allow additional client time for all commands, file checks and cleanup. Input/output safety limits remain fixed.`,
+      `Maximum paths in each auxiliary glue/candidate selection (default ${String(DEFAULT_WASM_ARTIFACT_PATHS)}, range 1..${String(MAX_WASM_ARTIFACT_PATHS)}, the runtime Array-length ceiling). Admission occurs before reading files or starting WABT. Applies to the next inspection without restart; byte budgets remain independent.`,
+    ),
+  max_interface_bytes: wasmInterfaceByteBudgetSchema,
+  max_input_bytes: byteBudget(
+    "Maximum bytes per selected module, candidate or glue file",
+    WASM_RESOURCE_DEFAULTS.inputBytes,
+    WASM_RESOURCE_MAXIMUMS.inputBytes,
+  ),
+  max_tool_bytes: byteBudget(
+    "Maximum bytes per caller-supplied WABT executable",
+    WASM_RESOURCE_DEFAULTS.toolBytes,
+    WASM_RESOURCE_MAXIMUMS.toolBytes,
+  ),
+  max_output_bytes: byteBudget(
+    "Combined retained stdout/stderr per WABT command",
+    WASM_RESOURCE_DEFAULTS.outputBytes,
+    WASM_RESOURCE_MAXIMUMS.outputBytes,
+  ),
+  command_timeout_ms: timerDurationMsSchema
+    .exactOptional()
+    .describe(
+      `Deadline in milliseconds for each WABT version/analysis command (default ${String(DEFAULT_WASM_COMMAND_TIMEOUT_MS)}), not the whole inspection. Allow additional client time for all commands, file checks and cleanup. Does not raise max_input_bytes, max_tool_bytes or max_output_bytes.`,
     ),
 });
-/** Upstream output stays intact; import/export names are never split on ambiguous punctuation. */
+export const wasmResourceLimits = (
+  input: Pick<
+    z.output<typeof inspectWasmArtifactInputSchema>,
+    "max_input_bytes" | "max_tool_bytes" | "max_output_bytes"
+  >,
+): WasmResourceLimits => ({
+  inputBytes: input.max_input_bytes ?? WASM_RESOURCE_DEFAULTS.inputBytes,
+  toolBytes: input.max_tool_bytes ?? WASM_RESOURCE_DEFAULTS.toolBytes,
+  outputBytes: input.max_output_bytes ?? WASM_RESOURCE_DEFAULTS.outputBytes,
+});
 export const wasmArtifactSchema = z
   .strictObject({
     artifact,
@@ -52,6 +124,7 @@ export const wasmArtifactSchema = z
     interface: wasmInterfaceSchema.exactOptional(),
     imports: z.array(z.string()),
     exports: z.array(z.string()),
+    // domain-vocabulary: the state of the WebAssembly name section.
     debug_name_metadata: z
       .enum(["unknown", "not-present", "complete", "uninterpretable"])
       .default("unknown"),
@@ -73,8 +146,8 @@ export const wasmArtifactSchema = z
     }),
     tool_profile: z.strictObject({
       source: z.literal("https://github.com/WebAssembly/wabt"),
-      release: z.literal("1.0.42"),
-      source_commit: z.literal("ff0ef7e0009402740c805a9744c09b05be063e48"),
+      release: wabtReleaseBanner,
+      source_commit: z.literal(WABT_SOURCE_COMMIT).nullable(),
       commands: z
         .array(
           z.strictObject({
@@ -93,7 +166,7 @@ export const wasmArtifactSchema = z
     glue: z.array(
       z.strictObject({
         artifact,
-        parse_status: z.enum(["complete", "partial", "failed"]),
+        parse_status: z.enum([...knownCoverageStatusSchema.options, "failed"]),
         references: z.array(
           z.strictObject({
             value: z.string(),
@@ -115,10 +188,7 @@ export const wasmArtifactSchema = z
     limitations: z.array(z.string()),
   })
   .superRefine((value, context) => {
-    if (
-      createHash("sha256").update(value.wat.text, "utf8").digest("hex") !==
-      value.wat.sha256
-    )
+    if (sha256Hex(value.wat.text) !== value.wat.sha256)
       context.addIssue({
         code: "custom",
         path: ["wat", "sha256"],
@@ -139,6 +209,17 @@ export const wasmArtifactSchema = z
       value.tool_profile.commands[0]?.arguments.includes(
         "--ignore-custom-section-errors",
       );
+    const releaseVersion = value.tool_profile.release;
+    if (
+      value.tool_profile.source_commit !== null &&
+      releaseVersion !== WABT_VERSION
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["tool_profile", "source_commit"],
+        message:
+          "The known WABT source revision applies only to its verified release; other releases require an unknown source commit.",
+      });
     for (const [index, command] of value.tool_profile.commands.entries()) {
       const expected = ["wasm-validate", "wasm-objdump", "wasm2wat"][index];
       const argumentsExpected =
@@ -149,7 +230,7 @@ export const wasmArtifactSchema = z
             : ["--enable-all", "module.wasm"];
       if (
         command.tool !== expected ||
-        command.version_banner.trim() !== "1.0.42" ||
+        command.version_banner.trim() !== releaseVersion ||
         JSON.stringify(command.arguments) !== JSON.stringify(argumentsExpected)
       )
         context.addIssue({
@@ -174,16 +255,14 @@ export type InspectWasmArtifactInput = z.infer<
 >;
 export type WasmArtifact = z.infer<typeof wasmArtifactSchema>;
 
-/** Semantic WASM subject identity excludes delivery-only local paths. */
-export type WasmArtifactSubject = Pick<
-  EvidenceSubjectTarget,
-  "sha256" | "format"
->;
+export interface WasmArtifactSubject {
+  readonly sha256: string;
+  readonly format: string;
+}
 type WasmArtifactFileSubject = WasmArtifactSubject & {
   readonly format: "file";
 };
 
-/** Match semantic artifact identity; local subject paths are delivery metadata. */
 export const wasmArtifactMatchesSubject = (
   artifact: WasmArtifact["artifact"],
   subject: WasmArtifactSubject | null | undefined,

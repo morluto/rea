@@ -1,31 +1,47 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
-import { ownMember, same, type JsonObject } from "./environmentStateRules.js";
+import {
+  isObject,
+  ownMember,
+  same,
+  scalarText,
+  type JsonObject,
+} from "./environmentStateRules.js";
 import { storedKinds } from "./environmentStateWriteApply.js";
-import { fittedClockFormat } from "./environmentStateWriteClockFormats.js";
+import { fittedClockFormat } from "../environment/environmentStateWriteClockFormats.js";
 import { composedValue } from "./environmentStateWriteComposed.js";
+import { emptyReference } from "./environmentStateWriteReferences.js";
 import {
   alikeRules,
   isBlankValue,
   type FieldRule,
   type WriteBody,
 } from "./environmentStateWriteRules.js";
-import { slugOf, type Ampersand } from "./environmentStateWriteValues.js";
+import {
+  containsDelimited,
+  replaceDelimited,
+  sequenceNumber,
+  slugOf,
+  type Ampersand,
+} from "../environment/environmentStateWriteValues.js";
 
 type Default = { readonly member: string; readonly value: JsonValue };
 type Blank = NonNullable<WriteBody["blank"]>[number];
 
-/** What earlier calls showed that a merge must respect: members stored unsorted as sent, and the value showing each clock's width. */
 export interface EarlierEvidence {
   readonly kept: ReadonlySet<string>;
   readonly clockOf: (field: string) => JsonValue | undefined;
-  /** How the plan's accepted calls and the type's held entities spelled `&` in each field's slug; absent where none showed one. */
+  readonly startOf?: (field: string) => number | undefined;
+  readonly createCollections?: readonly string[];
+  readonly sentLargest?: (
+    field: string,
+    scope: "collection" | "type",
+  ) => number | undefined;
   readonly ampersands?: ReadonlyMap<string, AmpersandSpelling>;
 }
 
-/** How a field's slug showed `&`: dropped, as the word, or in a way neither spelling gives. */
 export type AmpersandSpelling = "dropped" | Ampersand | "unknown";
 
-/** The plan's rule for a field and a later call's agree: equal, or clocks one spelling covers given what earlier calls showed. */
 const agreeing = (
   held: FieldRule,
   later: FieldRule,
@@ -39,6 +55,13 @@ const agreeing = (
 ): FieldRule | undefined => {
   const alike = alikeRules(held, later, values.earlier.kept);
   if (alike !== undefined) return alike;
+  if (held.rule === "made-object" && later.rule === "made-object")
+    return madeAlike(
+      held,
+      later,
+      ownMember(values.exemplar, values.field),
+      values.earlier,
+    );
   const spelled = ampersandSpelled(
     held,
     { rule: later, entity: values.laterEntity },
@@ -54,7 +77,42 @@ const agreeing = (
   return format === undefined ? undefined : { ...held, format };
 };
 
-/** A rule with its slugs spelled the default way. */
+type MadeObject = Extract<FieldRule, { rule: "made-object" }>;
+
+const madeAlike = (
+  held: MadeObject,
+  later: MadeObject,
+  exemplar: JsonValue | undefined,
+  earlier: EarlierEvidence,
+): MadeObject | undefined => {
+  if (
+    !same(held.clocks, later.clocks) ||
+    !same(held.own, later.own) ||
+    !same(held.format, later.format)
+  )
+    return undefined;
+  const incoming = new Set(later.counts.map(({ member }) => member));
+  const prior = new Map<string, MadeObject["counts"][number]>();
+  for (const count of held.counts) {
+    if (!incoming.has(count.member)) return undefined;
+    if (!prior.has(count.member)) prior.set(count.member, count);
+  }
+  const counts: MadeObject["counts"] = [];
+  for (const { member } of later.counts) {
+    const kept = prior.get(member);
+    if (kept === undefined && (earlier.createCollections ?? []).length > 1)
+      return undefined;
+    const start =
+      kept?.start ??
+      sequenceNumber(
+        isObject(exemplar) ? ownMember(exemplar, member) : undefined,
+      );
+    if (start === undefined) return undefined;
+    counts.push({ member, start });
+  }
+  return { ...held, counts };
+};
+
 const unspelled = (rule: FieldRule): FieldRule => {
   if (rule.rule === "slug") {
     const { ampersand: _ampersand, ...plain } = rule;
@@ -71,7 +129,6 @@ const unspelled = (rule: FieldRule): FieldRule => {
   };
 };
 
-/** Whether a call's entity holds `&` in a field the rule slugs, which shows how it spells one. */
 const showsAmpersand = (rule: FieldRule, entity: JsonObject): boolean =>
   (rule.rule === "slug"
     ? [rule.from]
@@ -85,10 +142,6 @@ const showsAmpersand = (rule: FieldRule, entity: JsonObject): boolean =>
     return typeof value === "string" && value.includes("&");
   });
 
-/**
- * Two calls' rules that differ only in how a slug spells `&`: the one that spells it as the word, when the call
- * spelling it otherwise slugged no `&`, and no call the plan accepted nor entity the type held dropped one (`shown`).
- */
 export const ampersandSpelled = (
   held: FieldRule,
   later: { readonly rule: FieldRule; readonly entity: JsonObject },
@@ -103,7 +156,6 @@ export const ampersandSpelled = (
   return shown === "dropped" || shown === "unknown" ? undefined : later.rule;
 };
 
-/** How a rule's slug spells `&`, for a rule that slugs a field. */
 const slugSpelling = (rule: FieldRule): AmpersandSpelling | undefined => {
   if (rule.rule === "slug") return rule.ampersand ?? "dropped";
   if (rule.rule !== "composed") return undefined;
@@ -112,7 +164,6 @@ const slugSpelling = (rule: FieldRule): AmpersandSpelling | undefined => {
   return undefined;
 };
 
-/** Note how a call that slugged `&` spelled it in each field its own rules slug. */
 export const noteAmpersands = (
   ampersands: Map<string, AmpersandSpelling>,
   rules: readonly FieldRule[],
@@ -125,7 +176,6 @@ export const noteAmpersands = (
   }
 };
 
-/** Exact spelling observations in held entities; absence and contradictory spellings remain distinct. */
 export const heldAmpersandSpellings = (
   rule: FieldRule,
   held: readonly JsonObject[],
@@ -165,7 +215,6 @@ export const heldAmpersandSpellings = (
   return observed;
 };
 
-/** Retain the constraints later rule refinement needs from the same owned observations. */
 export const noteHeldAmpersands = (
   ampersands: Map<string, AmpersandSpelling>,
   rules: readonly FieldRule[],
@@ -182,7 +231,6 @@ export const noteHeldAmpersands = (
   }
 };
 
-/** Defaults joined, undefined when two calls showed one member left out at different values. */
 const joinedDefaults = (
   held: readonly Default[],
   added: readonly Default[],
@@ -196,18 +244,55 @@ const joinedDefaults = (
   return [...joined].map(([member, value]) => ({ member, value }));
 };
 
-/** What two calls show of one field. */
+const spellsExemplar = (
+  field: string,
+  rule: FieldRule,
+  calls: Pick<FieldCalls, "exemplar" | "earlier" | "later">,
+): FieldRule | undefined => {
+  const value = ownMember(calls.exemplar, field);
+  if (rule.rule === "composed")
+    return value !== undefined &&
+      composedValue(rule.parts, calls.exemplar) === value
+      ? rule
+      : undefined;
+  if (rule.rule === "template") {
+    const token = scalarText(ownMember(calls.exemplar, rule.from));
+    const next = scalarText(ownMember(calls.later.entity, rule.from));
+    return typeof value === "string" &&
+      token !== undefined &&
+      next !== undefined &&
+      containsDelimited(value, token) &&
+      replaceDelimited(value, token, next) ===
+        ownMember(calls.later.entity, field)
+      ? rule
+      : undefined;
+  }
+  if (rule.rule !== "sequence") return undefined;
+  const start = calls.earlier.startOf?.(field);
+  const collections = calls.earlier.createCollections ?? [];
+  if (
+    (rule.scope === "type" && collections.length > 1) ||
+    (rule.scope === "collection" &&
+      new Set(collections).size !== collections.length)
+  )
+    return undefined;
+  return start !== undefined && sequenceNumber(value) === start
+    ? { ...rule, start }
+    : undefined;
+};
+
 interface FieldCalls {
   readonly before: FieldRule | undefined;
   readonly after: FieldRule | undefined;
   readonly exemplar: JsonObject;
   readonly later: { readonly entity: JsonObject; readonly body: JsonObject };
   readonly sentBefore: ReadonlySet<string>;
-  readonly required: readonly string[];
+  readonly pinned: ReadonlyMap<string, JsonValue>;
+  readonly defaulted: ReadonlySet<string>;
+  readonly required: ReadonlySet<string>;
   readonly earlier: EarlierEvidence;
 }
 
-/** A reference an earlier later call added: it stays while a call leaves its member out, and agrees with this call's when it shows it. */
 const addedReference = (
   field: string,
   added: Extract<FieldRule, { rule: "reference" }>,
@@ -218,6 +303,11 @@ const addedReference = (
     return Object.hasOwn(later.body, added.member)
       ? undefined
       : { rule: added };
+  if (
+    after === undefined &&
+    emptyReference(later.body[added.member], later.entity[field])
+  )
+    return { rule: added };
   const rule =
     after === undefined
       ? undefined
@@ -231,7 +321,6 @@ const addedReference = (
   return rule === undefined ? undefined : { rule };
 };
 
-/** A field one call shows alone, which must be a reference the other call did not send the member of. */
 const shownAlone = (
   inExemplar: boolean,
   calls: FieldCalls,
@@ -244,7 +333,39 @@ const shownAlone = (
   return sent ? undefined : { rule: own };
 };
 
-/** One field's rule in the merged plan, and the default it gives a member; undefined when the calls disagree on it. */
+const sentOrNumbered = (
+  before: FieldRule,
+  after: FieldRule,
+  field: string,
+  calls: FieldCalls,
+  agree: (held: FieldRule) => FieldRule | undefined,
+): FieldRule | undefined => {
+  const laterSent = Object.hasOwn(calls.later.body, field);
+  if (before.rule === "echo") {
+    const numbered = sequenceNumber(ownMember(calls.later.entity, field));
+    const largest =
+      after.rule === "sequence"
+        ? calls.earlier.sentLargest?.(field, after.scope)
+        : undefined;
+    return after.rule === "sequence" &&
+      !laterSent &&
+      !calls.defaulted.has(field) &&
+      (largest === undefined || (numbered !== undefined && numbered > largest))
+      ? { ...after, sent: true }
+      : undefined;
+  }
+  if (before.rule !== "sequence") return undefined;
+  if (after.rule === "echo")
+    return before.sent === true || !calls.sentBefore.has(field)
+      ? { ...before, sent: true }
+      : undefined;
+  if (before.sent !== true || after.rule !== "sequence" || laterSent)
+    return undefined;
+  const { sent: _sent, ...numbered } = before;
+  const merged = agree(numbered);
+  return merged?.rule === "sequence" ? { ...merged, sent: true } : undefined;
+};
+
 const mergedField = (
   field: string,
   calls: FieldCalls,
@@ -256,16 +377,32 @@ const mergedField = (
   if (!inExemplar || !Object.hasOwn(later.entity, field))
     return shownAlone(inExemplar, calls);
   if (before !== undefined && after !== undefined) {
-    const rule = agreeing(before, after, {
+    const values = {
       field,
       later: later.entity[field],
       earlier: calls.earlier,
       exemplar,
       laterEntity: later.entity,
-    });
+    };
+    const rule =
+      agreeing(before, after, values) ??
+      sentOrNumbered(before, after, field, calls, (held) =>
+        agreeing(held, after, values),
+      );
     return rule === undefined ? undefined : { rule };
   }
-  // The plan echoes a member this call left out: what it stored there is the member's default.
+  if (
+    before?.rule === "reference" &&
+    after === undefined &&
+    emptyReference(later.body[before.member], later.entity[field])
+  )
+    return { rule: before };
+  if (
+    before === undefined &&
+    after?.rule === "reference" &&
+    emptyReference(calls.pinned.get(after.member), exemplar[field])
+  )
+    return { rule: after };
   if (before !== undefined)
     return before.rule === "echo" && !Object.hasOwn(later.body, field)
       ? {
@@ -273,9 +410,12 @@ const mergedField = (
           default: { member: field, value: later.entity[field]! },
         }
       : undefined;
-  // This call echoes a member the plan's calls left out: what they stored there is its default.
+  if (before === undefined && after !== undefined) {
+    const rule = spellsExemplar(field, after, calls);
+    if (rule !== undefined) return { rule };
+  }
   if (after !== undefined)
-    return after.rule === "echo" && !calls.required.includes(field)
+    return after.rule === "echo" && !calls.required.has(field)
       ? {
           rule: after,
           default: { member: field, value: ownMember(exemplar, field)! },
@@ -284,14 +424,6 @@ const mergedField = (
   return same(ownMember(exemplar, field), later.entity[field]) ? {} : undefined;
 };
 
-/**
- * A create plan widened by a later call, explained on its own: both calls show the same fields, but for a reference
- * whose member a call without it did not send (one an earlier call added stays), every field both rule they rule alike
- * as far as earlier calls allow, a field neither rules holds one value, and where only one echoes a member the other
- * left out, the member becomes optional with the value the call that left it out stored. Members either call sent are
- * accepted, and only those every call sent are required. Undefined when the calls disagree otherwise, so the later call
- * stays unexplained.
- */
 export const mergedCreatePlan = (
   plan: { readonly rules: readonly FieldRule[]; readonly body: WriteBody },
   exemplar: JsonObject,
@@ -313,6 +445,20 @@ export const mergedCreatePlan = (
     ...plan.body.fixed.map(({ member }) => member),
     ...plan.body.required,
   ]);
+  const pinned = new Map<string, JsonValue>([
+    ...(plan.body.blank ?? []).map(({ member, sent }): [string, JsonValue] => [
+      member,
+      sent,
+    ]),
+    ...plan.body.fixed.map(({ member, sent }): [string, JsonValue] => [
+      member,
+      sent,
+    ]),
+  ]);
+  const defaulted = new Set(
+    (plan.body.defaults ?? []).map(({ member }) => member),
+  );
+  const required = new Set(plan.body.required);
   const merged = new Map<string, FieldRule>();
   const defaults: Default[] = [];
   for (const field of new Set([
@@ -326,20 +472,33 @@ export const mergedCreatePlan = (
       exemplar,
       later,
       sentBefore,
-      required: plan.body.required,
+      pinned,
+      defaulted,
+      required,
       earlier,
     });
     if (outcome === undefined) return undefined;
     if (outcome.rule !== undefined) merged.set(field, outcome.rule);
     if (outcome.default !== undefined) defaults.push(outcome.default);
   }
-  const body = mergedBody(plan.body, later, exemplar);
+  const read = new Set(
+    [...merged.values()].flatMap((rule) =>
+      rule.rule === "reference" ? [rule.member] : [],
+    ),
+  );
+  const body = mergedBody(
+    released(plan.body, read),
+    {
+      ...later,
+      contract: released(later.contract, read),
+    },
+    exemplar,
+  );
   const joined =
     body === undefined
       ? undefined
       : joinedDefaults(plan.body.defaults ?? [], defaults);
   if (body === undefined || joined === undefined) return undefined;
-  // The plan's rules keep their order; rules the later call adds follow.
   return {
     rules: [
       ...plan.rules.flatMap((rule) => {
@@ -352,23 +511,47 @@ export const mergedCreatePlan = (
   };
 };
 
-/** Every empty value recorded calls sent a member, the earliest first. */
 const joinedBlanks = (
   held: readonly Blank[],
   added: readonly Blank[],
 ): Blank[] => {
   const blank = [...held];
-  for (const entry of added)
-    if (
-      !blank.some(
-        ({ member, sent }) => member === entry.member && same(sent, entry.sent),
-      )
-    )
-      blank.push(entry);
+  if (added.length === 0) return blank;
+  const byMember = new Map<string, Blank[]>();
+  for (const entry of held) appendToMapList(byMember, entry.member, entry);
+  for (const entry of added) {
+    if (byMember.get(entry.member)?.some(({ sent }) => same(sent, entry.sent)))
+      continue;
+    blank.push(entry);
+    appendToMapList(byMember, entry.member, entry);
+  }
   return blank;
 };
 
-/** Two calls' body contracts joined, undefined when a member one accepts with any value the other fixes, or both fix it at different values. */
+const released = (body: WriteBody, read: ReadonlySet<string>): WriteBody => {
+  const freed = body.fixed.filter(
+    ({ member, sent }) => read.has(member) && emptyReference(sent, sent),
+  );
+  if (freed.length === 0) return body;
+  const releasedEntries = new Set(freed);
+  const blankMembers = new Set(body.blank?.map(({ member }) => member));
+  const acceptedMembers = new Set(body.accepted);
+  return {
+    ...body,
+    fixed: body.fixed.filter((entry) => !releasedEntries.has(entry)),
+    blank: [
+      ...(body.blank ?? []),
+      ...freed.filter(({ member }) => !blankMembers.has(member)),
+    ],
+    accepted: [
+      ...body.accepted,
+      ...freed
+        .map(({ member }) => member)
+        .filter((member) => !acceptedMembers.has(member)),
+    ],
+  };
+};
+
 const mergedBody = (
   body: WriteBody,
   later: {
@@ -379,20 +562,19 @@ const mergedBody = (
   exemplar: JsonObject,
 ): WriteBody | undefined => {
   const fixed = new Map(body.fixed.map((entry) => [entry.member, entry.sent]));
+  const accepted = new Set(body.accepted);
   const { contract } = later;
   if (
     contract.accepted.some((member) => fixed.has(member)) ||
     contract.fixed.some(
       (entry) =>
-        body.accepted.includes(entry.member) ||
+        accepted.has(entry.member) ||
         (fixed.has(entry.member) && !same(fixed.get(entry.member), entry.sent)),
     ) ||
     contract.envelope !== body.envelope
   )
     return undefined;
-  const added = contract.accepted.filter(
-    (member) => !body.accepted.includes(member),
-  );
+  const added = contract.accepted.filter((member) => !accepted.has(member));
   const blank = joinedBlanks(body.blank ?? [], contract.blank ?? []);
   return {
     ...body,

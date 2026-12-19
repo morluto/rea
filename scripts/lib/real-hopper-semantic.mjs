@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 
 import { requireFunctionDossierOracle } from "./real-hopper-assertions.mjs";
 
-/** Require truthful tri-state permissions from real Hopper memory regions. */
 export const requireTruthfulMemoryRegions = (segments) => {
   if (!Array.isArray(segments) || segments.length === 0) {
     throw new Error("list_segments returned no real memory regions");
@@ -40,7 +39,6 @@ export const requireTruthfulMemoryRegions = (segments) => {
   }
 };
 
-/** Require correlated start and terminal progress from the real bridge. */
 export function requireBridgeProgress(updates) {
   const messages = updates.map(({ message }) => message);
   if (
@@ -60,7 +58,6 @@ export function requireBridgeProgress(updates) {
     );
 }
 
-/** Require one sanitized invalid-request diagnostic from the real bridge. */
 export function requireBridgeDiagnostic(chunks) {
   const diagnostics = chunks
     .join("")
@@ -71,7 +68,7 @@ export function requireBridgeDiagnostic(chunks) {
     !diagnostics.some(
       (diagnostic) =>
         diagnostic.type === "bridge-diagnostic" &&
-        diagnostic.category === "invalid_request" &&
+        diagnostic.category === "selector_not_found" &&
         diagnostic.message.includes(
           "Unknown Hopper address or name: __rea_missing_procedure__",
         ),
@@ -80,7 +77,6 @@ export function requireBridgeDiagnostic(chunks) {
     throw new Error("The MCP runtime omitted the correlated Hopper diagnostic");
 }
 
-/** Verify named positive semantics from the source-owned C fixture. */
 export async function verifyRealHopperFixture({
   client,
   options,
@@ -148,7 +144,11 @@ export async function verifyRealHopperFixture({
     await client.callTool(
       {
         name: "procedure_references",
-        arguments: { procedure: entry.address, direction: "outgoing" },
+        arguments: {
+          detail: "complete",
+          procedure: entry.address,
+          direction: "outgoing",
+        },
       },
       options,
     ),
@@ -206,17 +206,16 @@ export async function verifyRealHopperFixture({
   );
   return {
     procedures: { main, entry, branch, leaf },
-    entryComments: entryDossier.comments.returned,
-    entryStrings: entryDossier.referenced_strings.returned,
-    entryCallees: entryDossier.callees.returned,
-    branchCallees: branchDossier.callees.returned,
-    branchBlocks: branchDossier.basic_blocks.returned,
-    leafStrings: leafDossier.referenced_strings.returned,
-    leafNames: leafDossier.referenced_names.returned,
+    entryComments: entryDossier.comments.length,
+    entryStrings: entryDossier.referenced_strings.length,
+    entryCallees: entryDossier.callees.length,
+    branchCallees: branchDossier.callees.length,
+    branchBlocks: branchDossier.basic_blocks.length,
+    leafStrings: leafDossier.referenced_strings.length,
+    leafNames: leafDossier.referenced_names.length,
   };
 }
 
-/** Reject malformed, unsafe, or unexpected failure diagnostics from MCP. */
 export function requireSafeDiagnostics(
   chunks,
   expectedErrorTools = ["procedure_info"],
@@ -251,7 +250,6 @@ export function requireSafeDiagnostics(
   return lines.length;
 }
 
-/** Bind mutations to the active document rather than list ordering. */
 export async function requireCurrentDocument(
   client,
   options,
@@ -282,6 +280,7 @@ export async function resolveFixtureProcedure(
       {
         name: "search_procedures",
         arguments: {
+          detail: "complete",
           pattern: expectedName,
           mode: "literal",
           case_sensitive: true,
@@ -309,8 +308,7 @@ export async function resolveFixtureProcedure(
   return { address: exactMatches[0].address, name: exactMatches[0].value };
 }
 
-/** Request the assembly evidence required by the fixture oracle. */
-export const analyzeFixtureProcedure = async (
+const analyzeFixtureProcedure = async (
   client,
   options,
   procedure,
@@ -324,9 +322,11 @@ export const analyzeFixtureProcedure = async (
     options,
   );
   const dossier = normalizedResult(reply, "analyze_function");
-  assert.deepEqual(reply.structuredContent.relationship_coverage, {
-    status: "complete",
-  });
+  const coverage = reply.structuredContent.relationship_coverage;
+  assert.equal(coverage?.status, "unknown");
+  assert.deepEqual(coverage.limited_directions, ["callers", "callees"]);
+  assert.equal(typeof coverage.reason, "string");
+  assert(coverage.reason.length > 0);
   for (const facet of [
     "pseudocode",
     "assembly",
@@ -338,14 +338,18 @@ export const analyzeFixtureProcedure = async (
     "cfg",
   ])
     assert.deepEqual(dossier.facet_availability[facet], { available: true });
+  const evidenceId = reply.structuredContent.evidence_id;
+  assert.match(
+    evidenceId,
+    /^ev_[a-f0-9]{64}$/u,
+    "analyze_function returned no retained evidence_id to compare",
+  );
+  const retained = { kind: "retained-evidence", evidence_id: evidenceId };
   const comparison = normalizedResult(
     await client.callTool(
       {
         name: "compare_functions",
-        arguments: {
-          left: reply.structuredContent,
-          right: reply.structuredContent,
-        },
+        arguments: { left: retained, right: retained },
       },
       options,
     ),
@@ -360,7 +364,7 @@ export const analyzeFixtureProcedure = async (
       pseudocode: "unchanged",
       assembly: "unchanged",
       comments: "unchanged",
-      calls: "unchanged",
+      calls: "unknown",
       references: "unknown",
       strings_names: "unchanged",
       cfg: "unchanged",

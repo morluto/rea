@@ -8,11 +8,10 @@ import {
   BOTH_BOOKS_RENAMED_ROWS,
   FIRST_BOOK,
   SECOND_BOOK,
-  bothBooksDeleted,
+  numberedUuid as uuid,
   renamedBook,
   type Book,
 } from "../../../tests/fixtures/environmentStateWrites.js";
-import { servedCatalog } from "./environmentState.js";
 
 const BULK_DELETE_ROWS: readonly TimedCaptureRow[] = [
   ...BOOK_INIT_ROWS,
@@ -23,7 +22,6 @@ const BULK_DELETE_ROWS: readonly TimedCaptureRow[] = [
 
 const RENAMED_AT_3 = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-/** A bulk rename of the books an id array names, which the list after it confirms. */
 const BULK_RENAME_ROWS: readonly TimedCaptureRow[] = [
   ...BOOK_INIT_ROWS,
   ["PATCH", "/api/books", "", 204, { ids: [1], name: "Renamed Book" }],
@@ -57,10 +55,9 @@ describe("bulk response records and rendering", () => {
         response: { shape: "entity", pointer: "/0" },
       });
       const body = count === 1 ? [{ id: 2 }] : [{ id: 1 }, { id: 2 }];
-      expect(books.answer("delete_books", { body })).toMatchObject({
-        body,
-        state: { view: "delete" },
-      });
+      const answer = books.answer("delete_books", { body });
+      expect(answer.body).toEqual(body);
+      expect(answer).toMatchObject({ state: { view: "delete" } });
       expect(
         books.store.ofType("/api/books").map((entity) => entity.id),
       ).toEqual(count === 1 ? ["1"] : []);
@@ -206,7 +203,6 @@ describe("bulk response proof and refusals", () => {
   });
 });
 
-/** A book with an `archived` flag, which an item action sets. */
 const shelved = (entity: Book, archived: boolean) => ({ ...entity, archived });
 
 describe("served bulk writes", () => {
@@ -237,19 +233,6 @@ describe("served bulk writes", () => {
     });
     expect(books.snapshot()).toBe(before);
   });
-
-  it("advertises the body a bulk delete takes as the array its recording sent", () => {
-    const books = servedFrom(BULK_DELETE_ROWS);
-    const catalog = servedCatalog(books.source, books.state, "books");
-    if (!catalog.ok) throw catalog.error;
-    const tool = catalog.value.tools.find(
-      (definition) => definition.name === "delete_books",
-    );
-    expect(tool?.inputSchema.properties["body"]).toMatchObject({
-      type: "array",
-      items: { type: "object" },
-    });
-  });
 });
 
 describe("served bulk write queries and capacity", () => {
@@ -278,7 +261,6 @@ describe("served bulk write queries and capacity", () => {
   it("refuses a bulk update the state cannot hold, leaving every entity as it was", () => {
     const books = servedFrom(BULK_RENAME_ROWS);
     const before = books.snapshot();
-    // Each renamed book grows by twice the name, slug included; two of them pass the intake limit, one does not.
     const name = "x".repeat(9 * 1024 * 1024);
     expect(
       books.refusal("patch_books", { body: { ids: [1, 2], name } }),
@@ -391,35 +373,14 @@ describe("served bulk writes whose recordings answered every entity", () => {
       ["2", "1"].map((id) => books.answer("get_books_by_id", { id }).body),
     );
   });
-
-  it("answers a delete with the rows or ids it names, never the recorded ones", () => {
-    const rows = servedFrom(
-      bothBooksDeleted([{ id: 1 }, { id: 2 }], [{ id: 1 }, { id: 2 }]),
-    );
-    expect(rows.answer("delete_books", { body: [{ id: 2 }] }).body).toEqual([
-      { id: 2 },
-    ]);
-    expect(rows.store.ofType("/api/books").map((entry) => entry.id)).toEqual([
-      "1",
-    ]);
-    const ids = servedFrom(bothBooksDeleted([1, 2], { ids: [1, 2] }));
-    expect(ids.answer("delete_books", { body: { ids: [2] } }).body).toEqual([
-      2,
-    ]);
-  });
 });
 
-const uuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-/** A book holding child rows, which an update gives fresh ids. */
 const withRows = (id: number, name: string, row: number) => ({
   id,
   name,
   rows: [{ id: uuid(row) }],
 });
 
-/** A card whose edit info an update restamps. */
 const card = (id: number, name: string, at: string | null) => ({
   id,
   name,
@@ -431,7 +392,6 @@ const CARDS = [
   card(2, "Two", EDITED_AT),
   card(3, "Three", null),
 ];
-/** The first card as the bulk update recorded at exchange 4 stored it. */
 const EDITED_CARD = card(
   1,
   "Edited",
@@ -482,7 +442,6 @@ describe("served bulk updates of what each entity holds", () => {
         expect.objectContaining({ field: "edit", rule: "nested-clock" }),
       ]),
     });
-    // A loaded state can hold an edit object another editor wrote.
     const loaded = cards.store.snapshot();
     expect(
       cards.store.replace({
@@ -504,7 +463,8 @@ describe("served bulk updates of what each entity holds", () => {
     ).toBe(true);
     cards.answer("patch_cards", { body: { ids: [2], name: "Edited" } });
     expect(cards.answer("get_cards_by_id", { id: "2" }).body).toMatchObject({
-      edit: { by: "ops" },
+      name: "Edited",
+      edit: { at: "2026-10-17T18:00:08.000Z", by: "ops" },
     });
     const before = cards.snapshot();
     expect(

@@ -1,13 +1,20 @@
+import {
+  browserResponseStatusSchema,
+  observeBrowserUrl,
+  type BrowserUrlObservation,
+  type SanitizedBrowserUrl,
+} from "../domain/browserObservation.js";
 import { z } from "zod";
+import { err, ok, type Result } from "../domain/result.js";
 import {
   cdpStringValue,
   numberValue,
   recordValue,
   type UnknownRecord,
 } from "./CdpCaptureValues.js";
+import { cdpResourceColumnSchema } from "../domain/cdpObservationSchemas.js";
 
 const integer = z.int().min(0);
-/** Active runtime admission remains stricter than passive request observations. */
 export const runtimeRequestSchema = z.object({
   requestId: z.string().min(1),
   frameId: z.string().optional(),
@@ -19,34 +26,81 @@ export const runtimeRequestSchema = z.object({
       stack: z.unknown().optional(),
       url: z.string().optional(),
       lineNumber: integer.optional(),
-      columnNumber: integer.optional(),
+      columnNumber: cdpResourceColumnSchema.optional(),
     })
     .passthrough(),
 });
 
-/** A CDP Response occurs in both responseReceived and redirect continuation events. */
 export interface CdpResponseFacts {
   readonly source: UnknownRecord;
-  readonly url: string | undefined;
-  readonly status: number | undefined;
+  readonly url: BrowserUrlObservation | undefined;
+  readonly status: Result<
+    number | null,
+    { readonly _tag: "InvalidCdpResponseStatus" }
+  >;
   readonly mimeType: string | undefined;
   readonly encodedDataLength: number | undefined;
   readonly headers: unknown;
 }
-export const readCdpResponseFacts = (
+const readCdpResponseFacts = (
   reported: unknown,
 ): CdpResponseFacts | undefined => {
   const source = recordValue(reported);
-  return source === undefined
-    ? undefined
-    : {
-        source,
-        url: cdpStringValue(source.url),
-        status: numberValue(source.status),
-        mimeType: cdpStringValue(source.mimeType),
-        encodedDataLength: numberValue(source.encodedDataLength),
-        headers: source.headers,
-      };
+  if (source === undefined) return undefined;
+  const url = cdpStringValue(source.url);
+  return {
+    source,
+    url: url === undefined ? undefined : observeBrowserUrl(url),
+    status: readResponseStatus(source.status),
+    mimeType: cdpStringValue(source.mimeType),
+    encodedDataLength: numberValue(source.encodedDataLength),
+    headers: source.headers,
+  };
+};
+
+const readResponseStatus = (value: unknown): CdpResponseFacts["status"] => {
+  if (value === undefined) return ok(null);
+  const status = browserResponseStatusSchema.safeParse(value);
+  return status.success
+    ? ok(status.data)
+    : err({ _tag: "InvalidCdpResponseStatus" });
+};
+
+type ScopedCdpResponse =
+  | {
+      readonly scope: "approved";
+      readonly url: SanitizedBrowserUrl;
+      readonly response: CdpResponseFacts;
+    }
+  | { readonly scope: "outside_policy"; readonly reason: "disallowed_origin" }
+  | { readonly scope: "unsupported"; readonly reason: "unsupported_url" }
+  | {
+      readonly scope: null;
+      readonly reason: "invalid_protocol_value" | "unattributed_origin";
+    };
+
+export const scopeCdpResponse = (
+  response: CdpResponseFacts | undefined,
+  allowedOrigins: ReadonlySet<string>,
+  missingUrlReason:
+    | "invalid_protocol_value"
+    | "unattributed_origin" = "invalid_protocol_value",
+): ScopedCdpResponse => {
+  if (response === undefined)
+    return { scope: null, reason: "invalid_protocol_value" };
+  const url = response.url;
+  if (url === undefined || url.source === "")
+    return { scope: null, reason: missingUrlReason };
+  if (url.kind === "malformed")
+    return { scope: null, reason: "invalid_protocol_value" };
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return { scope: "unsupported", reason: "unsupported_url" };
+  if (
+    url.sanitized.origin === null ||
+    !allowedOrigins.has(url.sanitized.origin)
+  )
+    return { scope: "outside_policy", reason: "disallowed_origin" };
+  return { scope: "approved", url: url.sanitized, response };
 };
 
 const requestIdentity = (source: UnknownRecord | undefined): string | null => {
@@ -79,7 +133,6 @@ export interface CdpRequestWillBeSentFacts {
     | { readonly kind: "response"; readonly response: CdpResponseFacts };
 }
 
-/** Borrow raw declarations while parsing each shared field once, before consumer policy. */
 export const readCdpRequestWillBeSent = (
   reported: unknown,
 ): CdpRequestWillBeSentFacts => {
@@ -139,5 +192,23 @@ export const readCdpLoadingFailed = (reported: unknown) => {
     requestId: requestIdentity(source),
     timestamp: numberValue(source?.timestamp),
     errorText: source?.errorText,
+  };
+};
+
+export const readCdpWebSocketCreated = (reported: unknown) => {
+  const source = recordValue(reported);
+  return {
+    requestId: cdpStringValue(source?.requestId),
+    url: cdpStringValue(source?.url),
+  };
+};
+
+export const readCdpWebSocketFrame = (reported: unknown) => {
+  const source = recordValue(reported);
+  const response = recordValue(source?.response);
+  return {
+    requestId: cdpStringValue(source?.requestId),
+    opcode: numberValue(response?.opcode),
+    payloadData: cdpStringValue(response?.payloadData),
   };
 };

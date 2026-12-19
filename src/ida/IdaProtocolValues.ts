@@ -2,7 +2,6 @@ import { z } from "zod";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 
-/** Normalize an IDA hexadecimal coordinate without passing through a JavaScript number. */
 export const idaAddressSchema = z
   .string()
   .regex(/^(?:0x)?[0-9a-f]+$/iu)
@@ -11,10 +10,6 @@ export const idaAddressSchema = z
       `0x${BigInt(value.startsWith("0x") || value.startsWith("0X") ? value : `0x${value}`).toString(16)}`,
   );
 
-/**
- * Function identity only. Upstream size is an enclosing span, not body coverage;
- * retain it in the raw observation rather than requiring it for identity.
- */
 export const idaFunctionSchema = z.union([
   z.object({
     address: idaAddressSchema,
@@ -29,8 +24,7 @@ export const idaFunctionSchema = z.union([
 ]);
 export type IdaFunction = z.infer<typeof idaFunctionSchema>;
 
-/** Legacy metadata describes the recorded input, whereas modern health names live paths. */
-export const legacyMetadataSchema = z
+export const attachedMetadataSchema = z
   .object({
     path: z.string().min(1),
     module: z.string(),
@@ -38,7 +32,6 @@ export const legacyMetadataSchema = z
     base: idaAddressSchema,
   })
   .passthrough();
-/** A worker that is still busy right after opening reports this transient shape instead of its identity. */
 export const busyHealthSchema = z
   .object({
     status: z.literal("busy"),
@@ -49,6 +42,10 @@ export const modernHealthSchema = z
   .object({
     status: z.literal("ok"),
     input_path: z.string().min(1),
+    input_sha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/iu)
+      .nullish(),
     idb_path: z.string().nullable(),
     imagebase: idaAddressSchema,
     auto_analysis_ready: z.boolean().nullable(),
@@ -56,12 +53,10 @@ export const modernHealthSchema = z
   })
   .passthrough();
 
-/** An upstream cursor must either finish or advance strictly to avoid replay loops. */
 export const cursorSchema = z.union([
   z.object({ next: z.int().nonnegative() }),
   z.object({ done: z.literal(true) }),
 ]);
-/** Both legacy pages and modern cursors must finish or advance strictly. */
 export const nextPageOffset = (
   next: number | null,
   current: number,
@@ -78,11 +73,14 @@ export const nextOffset = (
 ): number | null =>
   nextPageOffset("done" in cursor ? null : cursor.next, current);
 
-export const legacyPageSchema = z.object({
-  data: z.array(jsonValueSchema),
-  next_offset: z.int().nonnegative().nullable(),
-});
-export const modernPageSchema = z.array(legacyPageSchema).length(1);
+export const modernPageSchema = z
+  .array(
+    z.object({
+      data: z.array(jsonValueSchema),
+      next_offset: z.int().nonnegative().nullable(),
+    }),
+  )
+  .length(1);
 
 const modernLookupRowSchema = z.object({
   query: z.string(),
@@ -129,23 +127,11 @@ export const modernDecompileSchema = z.object({
   total_lines: z.int().nonnegative().optional(),
 });
 
-export const legacyStringSchema = z.object({
-  address: idaAddressSchema,
-  string: z.string(),
-  length: z.int().nonnegative(),
-});
 export const idaStringsPageSchema = z.object({
   matches: z.array(z.object({ addr: idaAddressSchema, string: z.string() })),
   cursor: cursorSchema,
   error: z.string().nullish(),
 });
-export const legacyXrefsSchema = z.array(
-  z.object({
-    address: idaAddressSchema,
-    type: z.string(),
-    function: idaFunctionSchema.nullable(),
-  }),
-);
 export const modernXrefsSchema = z
   .array(
     z.object({
@@ -180,7 +166,6 @@ export const modernCalleesSchema = z
     }),
   )
   .length(1);
-/** Depth-one `callgraph` reply: one row per root, with function-only call edges. */
 export const modernCallGraphSchema = z
   .array(
     z
@@ -205,11 +190,7 @@ export const modernCallGraphSchema = z
       .passthrough(),
   )
   .length(1);
-export const legacyCalleesSchema = z.array(
-  z.object({ address: idaAddressSchema, name: z.string() }).passthrough(),
-);
 
-/** Parsed database lifecycle observations retain explicit ownership information. */
 export const openDatabaseSchema = z
   .object({
     success: z.literal(true),
@@ -218,7 +199,20 @@ export const openDatabaseSchema = z
       .passthrough(),
   })
   .passthrough();
-/** Only an explicit completed rejection preserves legacy no-worker cleanup. */
+const SUPERVISOR_OPEN_TIMEOUT =
+  /^idalib worker timed out after (\d+)s while opening and analyzing /u;
+
+export const supervisorOpenTimeoutSeconds = (
+  reason: string,
+): number | undefined => {
+  const digits = SUPERVISOR_OPEN_TIMEOUT.exec(reason)?.[1];
+  if (digits === undefined) return undefined;
+  const seconds = Number(digits);
+  return seconds > 0 && Number.isSafeInteger(seconds * 1000)
+    ? seconds
+    : undefined;
+};
+
 export const rejectedOpenDatabaseSchema = z
   .object({
     error: z.string().min(1),
@@ -250,23 +244,16 @@ export const closeDatabaseSchema = z
     backend: z.enum(["worker", "gui"]),
   })
   .passthrough();
-/** Supervisor response when the requested worker was already reaped. */
 export const absentDatabaseCloseSchema = (sessionId: string) =>
   z
     .object({ error: z.literal(`Session not found: ${sessionId}`) })
     .passthrough();
 
-// Piped, so a malformed coordinate is a schema issue and never reaches BigInt.
 const hexCoordinate = z
   .string()
   .regex(/^0x[0-9a-f]+$/iu)
   .pipe(z.transform((value) => BigInt(value)));
 
-/**
- * The minimal `survey_binary` reply, reduced to validated segment intervals
- * (exclusive ends). Any malformed, reversed or inconsistent fact rejects the
- * whole reply, because a membership answer needs every segment.
- */
 export const surveySegmentsSchema = z
   .object({
     statistics: z
@@ -296,7 +283,6 @@ export const surveySegmentsSchema = z
         message: "survey segment count disagrees with its statistics",
       });
     for (const { start, end, size } of segments) {
-      // A malformed row has already reported its own issue; refinements still run.
       if (typeof start !== "bigint" || typeof end !== "bigint") continue;
       if (start >= end || (size !== undefined && size !== end - start))
         context.addIssue({
@@ -305,3 +291,22 @@ export const surveySegmentsSchema = z
         });
     }
   });
+
+export const idaLiteralSearchPattern = (
+  pattern: string,
+  caseSensitive: boolean,
+): string | undefined => {
+  if (/[\uD800-\uDFFF]/u.test(pattern)) return undefined;
+  if (!caseSensitive && /[\u0080-\u{10ffff}]/u.test(pattern)) return undefined;
+  let literal = (caseSensitive ? pattern : pattern.toLowerCase()).replace(
+    /[.*+?^${}()|[\]\\]/gu,
+    "\\$&",
+  );
+  if (!caseSensitive)
+    literal = literal.replace(/[a-z]/gu, (char) => {
+      if (char === "s") return "(?:[sS]|\u017f)";
+      if (char === "k") return "(?:[kK]|\u212a)";
+      return `[${char}${char.toUpperCase()}]`;
+    });
+  return literal;
+};

@@ -1,6 +1,6 @@
 import { ENHANCED_TOOL_CONTRACTS } from "../../contracts/enhancedToolContracts.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../contracts/officialToolContracts.js";
-import type { ProviderIdentity } from "../AnalysisProvider.js";
+import type { ProviderIdentity } from "../../ports/AnalysisProvider.js";
 import type { SessionProviderRoute } from "./SessionProviderRouter.js";
 
 const OFFICIAL_OPERATIONS: ReadonlySet<string> = new Set(
@@ -10,7 +10,6 @@ const ENHANCED_OPERATIONS: ReadonlySet<string> = new Set(
   ENHANCED_TOOL_CONTRACTS.map(({ name }) => name),
 );
 
-/** Attribute preview and active operations to the same selected provider. */
 export const routeProviderIdentity = (
   route: SessionProviderRoute,
   operation?: string,
@@ -36,7 +35,6 @@ export const routeProviderIdentity = (
   return structuredClone(selected);
 };
 
-/** Route live-state admission; workflow and resource lifecycle guards belong to callers. */
 export const routeAllowsSnapshotReplay = (
   route: SessionProviderRoute | undefined,
   operation: string,

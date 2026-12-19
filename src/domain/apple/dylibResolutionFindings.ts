@@ -5,13 +5,11 @@ import type {
   MachoSlice,
 } from "./dylibResolution.js";
 
-/** Both lazy encodings load on first use and are not process-launch dependencies. */
 export const isLazyLoadCommand = (
   command: MachoDependency["command"],
 ): boolean =>
   command === "LC_LAZY_LOAD_DYLIB" || command === "LC_LAZY_LOAD_DYLIB_INFO";
 
-/** One traced process root with the exact slice it was traced from. */
 export interface TracedRootSlice {
   readonly image: string;
   readonly slice: MachoSlice;
@@ -40,11 +38,9 @@ export const deriveFindings = (
         edge_index: index,
         image: edge.loader,
         basis: "derived",
-        explanation: `The modeled dyld search checks ${earlier.join(", ")} before ${edge.resolution.image ?? edge.install_name}. A compatible Mach-O placed at an earlier modeled path could take precedence over that fallback, subject to unmodeled search inputs and code-signing library validation; library validation is not evaluated here (see inspect_signature).${edge.loader_conditional ? " This loader loads only conditionally; if it never loads, this search never occurs." : ""}${edge.resolution.status === "conditional" ? " Unmodeled environment overrides or earlier unknown candidates may take precedence; placing an image at this rpath does not establish which image dyld will load." : ""}`,
+        explanation: `The modeled dyld search checks ${earlier.join(", ")} before ${edge.resolution.image ?? edge.install_name}. A compatible Mach-O placed at an earlier modeled path could take precedence over that fallback, subject to unmodeled search inputs and code-signing library validation; library validation is not evaluated here (see inspect_signature).${edge.loader_conditional ? " This dependency-expansion chain is conditional; this search applies only if that chain is used." : ""}${edge.resolution.status === "conditional" ? " Unmodeled environment overrides or earlier unknown candidates may take precedence; placing an image at this rpath does not establish which image dyld will load." : ""}`,
       });
   });
-  // Capability-bit variants can share an architecture name, so each
-  // finding uses the slice its root was traced from, not a name lookup.
   for (const { image, slice } of roots) {
     const { architecture } = slice;
     const environment = slice.dyld_environment;
@@ -74,9 +70,8 @@ const unresolvedFinding = (edge: Edge, index: number): Finding => {
     edge,
     dependencyPhrase(edge, lazy),
   );
-  // Below a conditional fallback, every consequence applies only if it loads.
   const when = edge.loader_conditional
-    ? `. ${edge.loader} loads only conditionally; if it loads, `
+    ? `. The dependency-expansion chain for ${edge.loader} is conditional; if that chain is used, `
     : "; ";
   if (lazy)
     return {
@@ -97,7 +92,6 @@ const unresolvedFinding = (edge: Edge, index: number): Finding => {
       };
 };
 
-/** Use the resolver's physical-candidate facts without rechecking source paths. */
 const missingCandidateExplanation = (
   edge: Edge,
   dependency: string,
@@ -113,7 +107,6 @@ const missingCandidateExplanation = (
   return `No usable candidate for ${dependency} exists in the analyzed root; found ${descriptions.join(", ")}`;
 };
 
-/** Explain a found candidate from the resolver's outcome, not by reopening it. */
 const candidateRejection = (
   outcome: Edge["candidates"][number]["outcome"],
 ): string => {
@@ -143,7 +136,6 @@ const candidateRejection = (
   }
 };
 
-/** Name the dependency the way the finding's consequence treats it. */
 const dependencyPhrase = (edge: Edge, lazy: boolean): string => {
   if (lazy && edge.weak)
     return `lazily loaded weak dependency ${edge.install_name}`;
@@ -152,10 +144,6 @@ const dependencyPhrase = (edge: Edge, lazy: boolean): string => {
   return edge.install_name;
 };
 
-/**
- * A may-be-missing lazy image is optional. Every other lazy image fails
- * when first use cannot find it.
- */
 const lazyConsequence = (weak: boolean): string =>
   weak
     ? "dyld loads it on first use and continues if it is absent."
@@ -163,10 +151,10 @@ const lazyConsequence = (weak: boolean): string =>
 
 export const DYLIB_RESOLUTION_LIMITATIONS = [
   "LC_LAZY_LOAD_DYLIB and LC_LAZY_LOAD_DYLIB_INFO dependencies are resolved but not traversed, because dyld loads them only on first use.",
-  "Slices are matched by dyld's graded architectures (an x86_64h process also loads x86_64). arm64e processes that disable pointer authentication can also load arm64 slices; that fallback is not modeled.",
-  "Absolute install names and rpaths are outside the analyzed root and are not evaluated, including /System and /usr/lib libraries that the dyld shared cache usually provides.",
+  "Slices are matched by dyld's graded architectures: an x86_64h process also loads x86_64, and an arm64 macOS or Mac Catalyst process, which dyld on Apple silicon runs with pointer-authentication keys off, prefers an arm64e slice and then arm64. Arm64 processes on other platforms load only arm64 slices; this matches the iOS simulator's plain-arm64 dyld_sim, and arm64e devices running arm64 processes keys-off are not modeled. Without a recorded process platform, the result is undetermined when the modeled arm64 grading policies disagree. arm64e processes that disable pointer authentication can also load arm64 slices; that fallback is not modeled.",
+  "Absolute install names and rpaths are evaluated only when spelled beneath the analyzed root. Other absolute paths remain outside the analyzed root, including /System and /usr/lib libraries that the dyld shared cache usually provides.",
   "Leaf and relative install names depend on dyld fallback paths, DYLD_* variables, and the working directory; they are undetermined.",
-  "Load order follows dyld's dependents-first traversal in load-command order. An image reached through several chains is resolved once per process, with the rpath stack and conditionality of the first chain; a later @rpath request whose install name matches an already loaded image reuses it.",
+  "Load order follows dyld's dependents-first traversal in load-command order. Images load once per process. Their dependencies expand once using the first traversal's rpath stack, even when a sibling already loaded the image; a later @rpath request whose install name matches an already loaded image reuses it.",
   "@loader_path uses each image's symlink-resolved path within the analyzed root.",
   "Code-signing checks that can reject a found image, such as library validation and the hardened runtime, are not evaluated.",
   "Dylib compatibility versions are not compared. Apple's linker documentation describes a load-time rejection when an image's compatibility version is older than the loader requires, but dyld on macOS 26 was observed to load such an image.",

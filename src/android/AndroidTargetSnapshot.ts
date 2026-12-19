@@ -23,7 +23,6 @@ import {
 } from "../filesystem/RegularFile.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
 
-/** Completed snapshot bytes retained when descriptor close fails after the copy. */
 export interface AndroidSnapshotCopy {
   readonly kind: "android-snapshot-copy";
   readonly sha256: string;
@@ -32,7 +31,6 @@ export interface AndroidSnapshotCopy {
   readonly bytes: number;
 }
 
-/** Recognize the copy record carried by a rejected snapshot close. */
 export const androidSnapshotCopy = (
   value: unknown,
 ): AndroidSnapshotCopy | undefined =>
@@ -57,20 +55,18 @@ export const androidSnapshotCopy = (
       }
     : undefined;
 
-/** Adopt a snapshot descriptor whose close rejected, keyed by its exact path. */
-export type AndroidSnapshotCloseRetention = (
+type AndroidSnapshotCloseRetention = (
   path: string,
   owner: OwnedFileHandle,
 ) => void;
 
-/** Bind decompiler input to the admitted artifact, even if the original changes. */
 export const snapshotAndroidTarget = async (
   path: string,
   sha256: string,
   root: string,
   operation: AndroidOperation,
-  signal?: AbortSignal,
-  retainFailedClose?: AndroidSnapshotCloseRetention,
+  signal: AbortSignal | undefined,
+  retainFailedClose: AndroidSnapshotCloseRetention,
 ): Promise<string> => {
   const snapshot = join(root, "target.apk");
   try {
@@ -99,14 +95,13 @@ export const snapshotAndroidTarget = async (
   }
 };
 
-/** Fingerprint the actual immutable engine bytes executed for this observation. */
 export const snapshotAndroidEngine = async (
   source: string,
   sha256: string,
   root: string,
   operation: AndroidOperation,
-  signal?: AbortSignal,
-  retainFailedClose?: AndroidSnapshotCloseRetention,
+  signal: AbortSignal | undefined,
+  retainFailedClose: AndroidSnapshotCloseRetention,
 ): Promise<{ path: string; sha256: string }> => {
   const path = join(root, "engine.jar");
   try {
@@ -134,10 +129,6 @@ export const snapshotAndroidEngine = async (
   }
 };
 
-/**
- * Streams close their FileHandle on destroy. Route that close through the
- * owner so a stream shutdown and the explicit close confirm the same attempt.
- */
 const adoptSnapshotHandle = (
   handle: FileHandle,
 ): { readonly handle: FileHandle; readonly owner: OwnedFileHandle } => {
@@ -149,8 +140,6 @@ const adoptSnapshotHandle = (
     close,
   });
   handle.close = () => owner.close();
-  // Callers read through `handle`. The owner only needs fd and close, which
-  // is the whole contract withOwnedFileHandle and provider retry use.
   return { handle, owner: owner as OwnedFileHandle };
 };
 
@@ -159,21 +148,15 @@ const copyAndroidSnapshot = async (
   snapshotPath: string,
   expectedSha256: string,
   signal: AbortSignal | undefined,
-  retainFailedClose: AndroidSnapshotCloseRetention | undefined,
+  retainFailedClose: AndroidSnapshotCloseRetention,
 ): Promise<AndroidSnapshotCopy> => {
   assertRegularFileActive(signal);
   let removeSnapshot = false;
-  const retain = (path: string) =>
-    retainFailedClose === undefined
-      ? {}
-      : {
-          retainFailedClose: (owner: OwnedFileHandle) =>
-            retainFailedClose(path, owner),
-        };
+  const retain = (path: string) => ({
+    retainFailedClose: (owner: OwnedFileHandle) =>
+      retainFailedClose(path, owner),
+  });
   try {
-    // Close each descriptor through its owner. A rejected close keeps the
-    // copy outcome and stays retained until that owner is retried; the
-    // partial file is removed only after those close attempts.
     const { handle, initial } = await openSnapshotSource(
       sourcePath,
       signal,
@@ -258,9 +241,6 @@ const copyAndroidSnapshot = async (
                   bytes: copiedBytes,
                 };
               } finally {
-                // Destroy drops the stream's FileHandle reference and closes
-                // through the owner installed above. A later owner close joins
-                // that attempt. The stream may surface the same close error.
                 for (const stream of [inputStream, outputStream]) {
                   stream?.on("error", () => undefined);
                   stream?.destroy();
@@ -279,15 +259,11 @@ const copyAndroidSnapshot = async (
   }
 };
 
-/**
- * Admission can reject after the descriptor opens. Keep that owner when its
- * own close also rejects; the success path still adopts one close owner.
- */
 const openSnapshotSource = async (
   path: string,
   signal: AbortSignal | undefined,
   retention: {
-    readonly retainFailedClose?: (owner: OwnedFileHandle) => void;
+    readonly retainFailedClose: (owner: OwnedFileHandle) => void;
   },
 ): Promise<StableRegularFileDescriptor> => {
   try {
@@ -305,10 +281,9 @@ const openSnapshotSource = async (
 };
 
 const retainAdmissionOwner = (
-  retain: ((owner: OwnedFileHandle) => void) | undefined,
+  retain: (owner: OwnedFileHandle) => void,
   owner: OwnedFileHandle,
 ): RegularFileCleanupFailure["retention"] => {
-  if (retain === undefined) return { kind: "not_requested" };
   try {
     retain(owner);
     return { kind: "callback_returned" };
@@ -317,7 +292,6 @@ const retainAdmissionOwner = (
   }
 };
 
-/** Keep a stable-file diagnosis when descriptor cleanup fails around it. */
 const projectSnapshotFailure = (
   cause: unknown,
   projectChanged: (changed: AndroidSnapshotChangedError) => AnalysisError,

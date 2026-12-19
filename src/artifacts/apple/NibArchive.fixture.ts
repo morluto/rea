@@ -15,7 +15,6 @@ const fieldEntries = (
 ): readonly (readonly [string, NibFixtureValue])[] =>
   Array.isArray(values) ? values : Object.entries(values);
 
-/** Encode a minimal NIBArchive object table for decoder and projection tests. */
 export const encodeNibArchiveFixture = (input: {
   readonly classes: readonly string[];
   readonly objects: readonly {
@@ -79,7 +78,7 @@ export const encodeNibArchiveFixture = (input: {
   return Buffer.concat([header, objects, encodedKeys, values, classes]);
 };
 
-const varint = (value: number): Buffer => {
+export const varint = (value: number): Buffer => {
   const bytes: number[] = [];
   let remaining = value;
   do {
@@ -102,7 +101,6 @@ const encodeValue = (
     | { float32: number }
     | { float64: number },
 ): Buffer => {
-  // Tags as written by ibtool and read by AppKit: 4 is NO, 5 is YES.
   if (typeof value === "boolean") return Buffer.from([value ? 5 : 4]);
   if (value === null) return Buffer.from([9]);
   if (typeof value === "number") {

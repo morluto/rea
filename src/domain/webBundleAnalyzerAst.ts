@@ -4,12 +4,11 @@ import { sanitizeBrowserUrl } from "./browserObservation.js";
 import { hasScheme } from "./artifactPathSyntax.js";
 import {
   isNullishJavaScriptSyntax,
-  readExactJavaScriptLiteral,
+  stringValue,
   staticObjectProperty,
   type ObjectDataPropertyValue,
 } from "./javascript/javascriptAstValues.js";
 
-/** Read a statically known own property value from an object expression. */
 export const objectValue = (
   object: t.ObjectExpression,
   name: string,
@@ -21,16 +20,8 @@ export const objectValue = (
 export const objectString = (
   object: t.ObjectExpression,
   name: string,
-): string | undefined => {
-  const value = objectValue(object, name);
-  if (value === undefined) return undefined;
-  const literal = readExactJavaScriptLiteral(value);
-  return literal.found && typeof literal.value === "string"
-    ? literal.value
-    : undefined;
-};
+): string | undefined => stringValue(objectValue(object, name));
 
-/** Whether module syntax supplies a URL location without a package/import-map resolver. */
 export const isUrlLikeModuleSpecifier = (specifier: string): boolean =>
   specifier.startsWith("/") ||
   specifier.startsWith("./") ||
@@ -47,7 +38,6 @@ export const resolveSpecifier = (
       return null;
     return sanitizeBrowserUrl(resolved.href).url;
   } catch (cause: unknown) {
-    // Unresolvable specifiers are represented by the null return.
     void cause;
     return null;
   }

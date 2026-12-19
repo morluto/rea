@@ -15,7 +15,6 @@ it("resolves a cold request from the export's inventory without a second run", a
   });
   const client = open();
   try {
-    // Pseudocode starts the export, then resolves its name from the inventory.
     expect(
       (await run(client, "procedure_pseudo_code", { procedure: "parse" }))
         .rawResult,
@@ -23,7 +22,6 @@ it("resolves a cold request from the export's inventory without a second run", a
     expect(
       (await run(client, "search_procedures", { pattern: "main" })).result,
     ).toEqual([{ address: "0x1000", value: "main" }]);
-    // The export goes on to decompile; its inventory answered both requests.
     await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
     expect(await inventoriesOf(kuna)).toHaveLength(1);
   } finally {
@@ -67,7 +65,6 @@ it("runs its own inventory when the export ends before listing", async () => {
         ),
       },
     });
-    // The export's listing failed first; the session's own run reports why.
     expect(await inventoriesOf(kuna)).toHaveLength(2);
   } finally {
     expect(await client.close()).toEqual({ ok: true, value: null });
@@ -80,8 +77,6 @@ it("lets a listing that arrives while the export starts wait for its inventory",
   });
   const client = open();
   try {
-    // The pseudocode request is still deciding between the cache and a build
-    // when the search arrives; the search must not start its own inventory.
     const [text, search] = await Promise.all([
       run(client, "procedure_pseudo_code", { procedure: "main" }),
       run(client, "search_procedures", { pattern: "parse" }),

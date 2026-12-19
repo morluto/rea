@@ -1,3 +1,4 @@
+import { displayedEvidenceSubject } from "../../fixtures/evidenceSubject.js";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -15,7 +16,7 @@ import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js"
 import { silentLogger } from "../../../src/logger.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { withAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
-import { registerEvidenceTools } from "../../../src/server/registerEvidenceTools.js";
+import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -31,8 +32,6 @@ const createSnapshotReplayFixture = async (missingSource: boolean) => {
   const profile = createAnalysisProfile(MANAGED_STATIC_PROVIDER, {
     fixture: "snapshot-source-delivery",
   });
-  // A concrete profile selects the real static reader for this session-boundary
-  // integration. Normal managed composition uses a profileless auxiliary route.
   const session = createTestBinarySession(provider, {
     resolveAnalysisProfile: () => Promise.resolve(ok({ profile })),
   });
@@ -79,8 +78,6 @@ const createSnapshotReplayFixture = async (missingSource: boolean) => {
   const parent = linked(parentFacts, source.evidence_id);
   const exported = session.exportAnalysisSnapshot();
   if (!exported.ok) throw exported.error;
-  // Persist a valid historical snapshot whose primitive entries have source
-  // links. Current record() excludes these because entries alone omit sources.
   const written = await session.writeAnalysisSnapshot(
     {
       ...exported.value,
@@ -132,20 +129,22 @@ for (const missingSource of [false, true])
         historicalBytes,
       } = await createSnapshotReplayFixture(missingSource);
 
-      // Exercise the same named-contract production adapter as the official tools,
-      // directly on the session so managed's independent-service route cannot bypass replay.
       const server = new EvidenceMcpServer(
         { name: "snapshot-source-delivery", version: "1" },
         { capabilities: {} },
         session.recordEvidence.bind(session),
         createToolResultDelivery(undefined),
       );
-      registerEvidenceTools(
+      registerServiceTools(
         server,
-        [toolContract("inspect_managed_artifact")],
+        {
+          providerOperations: {
+            contracts: [toolContract("inspect_managed_artifact")],
+            activeTarget: () => session.activeTarget(),
+          },
+        },
         {
           logger: silentLogger,
-          activeTarget: () => session.activeTarget(),
           recordEvidence: session.recordEvidence.bind(session),
           withAdmittedAnalysis: withAdmittedAnalysis({
             kind: "session",
@@ -173,7 +172,10 @@ for (const missingSource of [false, true])
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
       const replayed = parseEvidence(response.structuredContent);
       expect(replayed.normalized_result).toEqual(parent.normalized_result);
-      expect(replayed.evidence_links).toEqual([source.evidence_id]);
+      expect(replayed.evidence_links).toEqual([
+        source.evidence_id,
+        parent.evidence_id,
+      ]);
       expect(replayed.evidence_links).not.toContain(ancestor.evidence_id);
       expect(session.evidenceById(replayed.evidence_id)).toEqual(replayed);
       expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
@@ -182,21 +184,31 @@ for (const missingSource of [false, true])
       expect(session.evidenceById(source.evidence_id)?.evidence_links).toEqual([
         ancestor.evidence_id,
       ]);
+      const savedAgain = session.exportAnalysisSnapshot();
+      if (!savedAgain.ok) throw savedAgain.error;
+      expect(savedAgain.value.evidence_bundle.records).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ evidence_id: parent.evidence_id }),
+          expect.objectContaining({ evidence_id: replayed.evidence_id }),
+        ]),
+      );
       const firstReplay = await session.execute("inspect_managed_artifact", {});
       if (!firstReplay.ok) throw firstReplay.error;
       expect(firstReplay.value.sourceEvidence?.[0]).toBe(
         session.evidenceForAnalysis(source.evidence_id),
       );
       expect(Object.isFrozen(firstReplay.value.sourceEvidence?.[0])).toBe(true);
+      expect(firstReplay.value.sourceEvidence?.[1]).toBe(
+        session.evidenceForAnalysis(parent.evidence_id),
+      );
 
-      if (source.subject === null)
+      if (source.subject.identity.kind !== "file")
         throw new Error("Expected a file-backed source");
       const relocated = {
         ...source,
-        subject: {
-          ...source.subject,
+        subject: displayedEvidenceSubject(source.subject, {
           local_path: join(directory, "relocated.exe"),
-        },
+        }),
       };
       const imported = session.importEvidenceBundle(
         createEvidenceBundle([relocated]),
@@ -212,6 +224,29 @@ for (const missingSource of [false, true])
         ancestor.evidence_id,
       ]);
       expect(Object.isFrozen(refreshed.value.sourceEvidence?.[0])).toBe(true);
+      if (parent.subject.identity.kind !== "file")
+        throw new Error("Expected a file-backed parent");
+      const relocatedParent = {
+        ...parent,
+        subject: displayedEvidenceSubject(parent.subject, {
+          local_path: join(directory, "relocated-parent.exe"),
+        }),
+      };
+      const importedParent = session.importEvidenceBundle(
+        createEvidenceBundle([relocatedParent]),
+      );
+      if (!importedParent.ok) throw importedParent.error;
+      const refreshedParent = await session.execute(
+        "inspect_managed_artifact",
+        {},
+      );
+      if (!refreshedParent.ok) throw refreshedParent.error;
+      expect(refreshedParent.value.sourceEvidence?.[1]).toBe(
+        session.evidenceForAnalysis(parent.evidence_id),
+      );
+      expect(refreshedParent.value.sourceEvidence?.[1]).toEqual(
+        relocatedParent,
+      );
       const refreshedResponse = await client.callTool({
         name: "inspect_managed_artifact",
         arguments: {},
@@ -222,7 +257,7 @@ for (const missingSource of [false, true])
       ).not.toBe(true);
       expect(
         parseEvidence(refreshedResponse.structuredContent).evidence_links,
-      ).toEqual([source.evidence_id]);
+      ).toEqual([source.evidence_id, parent.evidence_id]);
       expect(session.evidenceById(source.evidence_id)).toEqual(relocated);
       expect((await readFile(snapshotPath)).equals(historicalBytes)).toBe(true);
     },

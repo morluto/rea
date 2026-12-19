@@ -1,83 +1,138 @@
-import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { arch, platform } from "node:os";
-import { join, relative, resolve } from "node:path";
-import { promisify } from "node:util";
+import { join, resolve } from "node:path";
 
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import {
+  assertVerifierCleanupComplete,
+  completeVerifierRun,
+  createVerifierRun,
+} from "./lib/verifier-run.mjs";
 import {
   generateLargeFixture,
   HOPPER_C_ORACLE,
   LARGE_FIXTURE_COUNT,
+  parseConformanceFixtureManifest,
   sha256,
   sourceDigest,
 } from "./lib/conformance-fixtures.mjs";
 
-const exec = promisify(execFile);
 const root = process.cwd();
 const sourceRoot = join(root, "tests/conformance");
-const outputRoot = resolve(
-  process.env.REA_CONFORMANCE_BUILD ?? join(root, "build/conformance"),
-);
+const destination =
+  process.env.REA_CONFORMANCE_BUILD ?? join(root, "build/conformance");
+if (destination.length === 0)
+  throw new Error("REA_CONFORMANCE_BUILD must name a fixture output directory");
+const outputRoot = resolve(destination);
 const hostPlatform = platform();
 if (hostPlatform !== "darwin" && hostPlatform !== "linux")
   throw new Error("Conformance fixtures support macOS and Linux hosts");
 
-await rm(outputRoot, { recursive: true, force: true });
-await mkdir(outputRoot, { recursive: true });
+const manifestPath = join(outputRoot, "manifest.json");
+await prepareOutputDirectory();
 
 const architecture = arch();
-const toolchain =
-  hostPlatform === "darwin"
-    ? await macToolchain(architecture)
-    : await linuxToolchain();
 const symbolPrefix = hostPlatform === "darwin" ? "_" : "";
 const fixtures = [];
-
-await buildPortableFixtures();
-if (hostPlatform === "darwin") await buildDarwinFixtures();
+const run = createVerifierRun({ inheritProcessRunId: true });
+const commands = await createVerifierCommands();
+await withVerifierCleanup(async () => {
+  const toolchain =
+    hostPlatform === "darwin"
+      ? await macToolchain(architecture)
+      : await linuxToolchain();
+  await buildPortableFixtures(toolchain);
+  if (hostPlatform === "darwin") await buildDarwinFixtures(toolchain);
+}, [
+  () => commands.close(),
+  async () =>
+    assertVerifierCleanupComplete(
+      (await completeVerifierRun(run)).process_lineage,
+    ),
+]);
 
 const manifest = {
+  schemaVersion: 2,
   platform: hostPlatform,
   architecture,
   generatedAt: new Date(0).toISOString(),
   fixtures,
 };
-await writeFile(
-  join(outputRoot, "manifest.json"),
-  `${JSON.stringify(manifest, null, 2)}\n`,
-);
+await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, {
+  flag: "wx",
+});
 process.stdout.write(
   `${JSON.stringify({ outputRoot, fixtureCount: fixtures.length, platform: hostPlatform, architecture })}\n`,
 );
 
-async function buildPortableFixtures() {
-  await build({
+async function prepareOutputDirectory() {
+  await mkdir(outputRoot, { recursive: true });
+  if (!(await lstat(outputRoot)).isDirectory())
+    throw new Error("The fixture output directory must not be a symbolic link");
+  const entries = await readdir(outputRoot, { withFileTypes: true });
+  const marker = ".rea-conformance-build";
+  const markerPath = join(outputRoot, marker);
+  const owner = entries.find((entry) => entry.name === marker);
+  const identity = "REA conformance fixtures\n";
+  const unowned = () =>
+    new Error(
+      `Cannot identify an existing REA fixture build in ${outputRoot}. Set REA_CONFORMANCE_BUILD to an empty directory.`,
+    );
+  if (owner) {
+    if (!owner.isFile() || (await readFile(markerPath, "utf8")) !== identity)
+      throw unowned();
+  } else {
+    if (entries.length) {
+      if (
+        !entries.some(
+          (entry) => entry.name === "manifest.json" && entry.isFile(),
+        )
+      )
+        throw unowned();
+      const previous = parseConformanceFixtureManifest(
+        JSON.parse(await readFile(manifestPath, "utf8")),
+      );
+      if (
+        !previous.fixtures.some(
+          ({ name, artifact }) => name === "c" && artifact === "c",
+        )
+      )
+        throw unowned();
+    }
+    await writeFile(markerPath, identity, { flag: "wx" });
+  }
+  await rm(manifestPath, { force: true });
+}
+
+async function buildPortableFixtures(toolchain) {
+  await build(toolchain, {
     name: "c",
     sources: ["c/fixture.c"],
-    arguments: [
-      ...toolchain.common,
-      join(sourceRoot, "c/fixture.c"),
-      "-o",
-      join(outputRoot, "c"),
-    ],
+    arguments: [...toolchain.common, join(sourceRoot, "c/fixture.c")],
     expectations: {
       symbols: ["rea_entry", "rea_branch", "rea_leaf", "rea_c_global"].map(
         (name) => `${symbolPrefix}${name}`,
       ),
-      strings: ["REA_C_ENTRY", "REA_C_LEAF"],
+      stringMarkers: ["REA_C_ENTRY", "REA_C_LEAF"],
       hopperOracle: HOPPER_C_ORACLE,
     },
   });
   for (const version of ["v1", "v2"]) {
     const second = version === "v2";
-    await build({
+    await build(toolchain, {
       name: `version-${version}`,
       sources: [`versions/${version}.c`],
       arguments: [
         ...toolchain.common,
         join(sourceRoot, `versions/${version}.c`),
-        "-o",
-        join(outputRoot, `version-${version}`),
       ],
       expectations: {
         symbols: [
@@ -85,22 +140,18 @@ async function buildPortableFixtures() {
           `${symbolPrefix}rea_version_leaf`,
           ...(second ? [`${symbolPrefix}rea_added`] : []),
         ],
-        strings: [second ? "REA_VERSION_TWO" : "REA_VERSION_ONE"],
+        stringMarkers: [second ? "REA_VERSION_TWO" : "REA_VERSION_ONE"],
       },
     });
   }
   const largeSource = generateLargeFixture();
   const largePath = join(outputRoot, "large.c");
-  await writeFile(largePath, largeSource);
-  await build({
+  await rm(largePath, { force: true });
+  await writeFile(largePath, largeSource, { flag: "wx" });
+  await build(toolchain, {
     name: "large",
     sources: [{ path: "generated/large.c", content: largeSource }],
-    arguments: [
-      ...toolchain.common,
-      largePath,
-      "-o",
-      join(outputRoot, "large"),
-    ],
+    arguments: [...toolchain.common, largePath],
     expectations: {
       symbolPrefix: `${symbolPrefix}rea_inventory_`,
       symbolCount: LARGE_FIXTURE_COUNT,
@@ -110,10 +161,10 @@ async function buildPortableFixtures() {
   });
 }
 
-async function buildDarwinFixtures() {
+async function buildDarwinFixtures(toolchain) {
   const sdkPath = toolchain.sdkPath;
   if (sdkPath === undefined) throw new Error("macOS SDK path is unavailable");
-  await build({
+  await build(toolchain, {
     name: "objc",
     sources: ["objc/fixture.m"],
     arguments: [
@@ -122,16 +173,19 @@ async function buildDarwinFixtures() {
       join(sourceRoot, "objc/fixture.m"),
       "-framework",
       "Foundation",
-      "-o",
-      join(outputRoot, "objc"),
     ],
     expectations: {
       symbols: ["_OBJC_CLASS_$_REAWidget"],
-      strings: ["REAWidget", "REAWidgetDelegate", "performAction:error:"],
+      stringFragments: [
+        "REAWidget",
+        "REAWidgetDelegate",
+        "performAction:error:",
+      ],
     },
   });
-  await build({
+  await build(toolchain, {
     name: "napi",
+    artifact: "fixture.node",
     sources: ["napi/fixture.c"],
     arguments: [
       ...toolchain.common,
@@ -139,18 +193,20 @@ async function buildDarwinFixtures() {
       "-undefined",
       "dynamic_lookup",
       join(sourceRoot, "napi/fixture.c"),
-      "-o",
-      join(outputRoot, "fixture.node"),
     ],
     expectations: {
       symbols: ["_napi_register_module_v1"],
-      strings: ["reaProbeOne", "reaProbeTwo", "reaProbeThree"],
+      stringMarkers: ["reaProbeOne", "reaProbeTwo", "reaProbeThree"],
     },
   });
   try {
-    const swiftc = (await exec("xcrun", ["--find", "swiftc"])).stdout.trim();
-    const swiftVersion = firstLine((await exec(swiftc, ["--version"])).stdout);
-    await build({
+    const swiftc = (
+      await commands.exec("xcrun", ["--find", "swiftc"])
+    ).stdout.trim();
+    const swiftVersion = firstLine(
+      (await commands.exec(swiftc, ["--version"])).stdout,
+    );
+    await build(toolchain, {
       name: "swift",
       sources: ["swift/fixture.swift"],
       arguments: [
@@ -159,17 +215,10 @@ async function buildDarwinFixtures() {
         "-Onone",
         "-g",
         join(sourceRoot, "swift/fixture.swift"),
-        "-o",
-        join(outputRoot, "swift"),
       ],
       expectations: {
-        strings: [
-          "REA_SWIFT_EXECUTE",
-          "REAService",
-          "REARecord",
-          "REAState",
-          "REAProtocol",
-        ],
+        stringMarkers: ["REA_SWIFT_EXECUTE"],
+        stringFragments: ["REAService", "REARecord", "REAState", "REAProtocol"],
       },
       compiler: swiftc,
       compilerVersion: swiftVersion,
@@ -181,7 +230,7 @@ async function buildDarwinFixtures() {
   }
 }
 
-async function build(input) {
+async function build(toolchain, input) {
   const compiler = input.compiler ?? toolchain.compiler;
   const compilerVersion = input.compilerVersion ?? toolchain.version;
   const normalized = await Promise.all(
@@ -193,14 +242,15 @@ async function build(input) {
       };
     }),
   );
-  await exec(compiler, input.arguments, { maxBuffer: 20 * 1024 * 1024 });
-  const artifactPath = input.arguments.at(-1);
-  if (typeof artifactPath !== "string")
-    throw new Error(`Missing output for ${input.name}`);
+  const artifactName = input.artifact ?? input.name;
+  const artifactPath = join(outputRoot, artifactName);
+  const args = [...input.arguments, "-o", artifactPath];
+  await rm(artifactPath, { force: true });
+  await commands.exec(compiler, args, { maxBuffer: 20 * 1024 * 1024 });
   const artifact = await readFile(artifactPath);
   fixtures.push({
     name: input.name,
-    artifact: relative(outputRoot, artifactPath),
+    artifact: artifactName,
     artifactSha256: sha256(artifact),
     sourceSha256: sourceDigest(normalized),
     sources: normalized.map(({ path, content }) => ({
@@ -210,19 +260,23 @@ async function build(input) {
     compiler: {
       path: compiler,
       version: compilerVersion,
-      arguments: input.arguments,
+      arguments: args,
     },
     expectations: input.expectations,
   });
 }
 
 async function macToolchain(architecture) {
-  const compiler = (await exec("xcrun", ["--find", "clang"])).stdout.trim();
-  const sdkPath = (await exec("xcrun", ["--show-sdk-path"])).stdout.trim();
+  const compiler = (
+    await commands.exec("xcrun", ["--find", "clang"])
+  ).stdout.trim();
+  const sdkPath = (
+    await commands.exec("xcrun", ["--show-sdk-path"])
+  ).stdout.trim();
   const clangArchitecture = architecture === "x64" ? "x86_64" : architecture;
   return {
     compiler,
-    version: firstLine((await exec(compiler, ["--version"])).stdout),
+    version: firstLine((await commands.exec(compiler, ["--version"])).stdout),
     sdkPath,
     common: [
       "-arch",
@@ -240,12 +294,12 @@ async function linuxToolchain() {
   const requested = process.env.CC ?? "cc";
   const compiler = requested.includes("/")
     ? resolve(requested)
-    : (await exec("which", [requested])).stdout.trim();
+    : (await commands.exec("which", [requested])).stdout.trim();
   if (compiler.length === 0)
     throw new Error(`C compiler not found: ${requested}`);
   return {
     compiler,
-    version: firstLine((await exec(compiler, ["--version"])).stdout),
+    version: firstLine((await commands.exec(compiler, ["--version"])).stdout),
     common: [
       "-O0",
       "-g",

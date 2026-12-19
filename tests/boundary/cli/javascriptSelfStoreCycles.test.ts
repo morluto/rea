@@ -7,10 +7,6 @@ import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/j
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// CodeMirror 5 modes keep a parser context stack on a state parameter. Popping
-// it stores a value read from the same slot, so each call can select one more
-// `prev` below the slot's original value. An unclosed member-path cycle there
-// exhausted the owned worker heap on `mode/stylus/stylus.js`.
 const contextStack = `
 function Context(type, prev) {
   this.type = type;

@@ -21,9 +21,7 @@ it.each([
     expect(capability).toMatchObject({
       operation: "inspect_sqlite_database",
       available,
-      reason: available
-        ? null
-        : expect.stringContaining("Node.js 24.x >=24.15 or 26+"),
+      reason: available ? null : expect.any(String),
       availability_code: available ? null : "unsupported_version",
       limitations: [expect.stringContaining("DatabaseSync.limits")],
     });

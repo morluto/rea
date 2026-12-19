@@ -1,7 +1,7 @@
 {
   "name": "rea",
-  "version": "6.8.0",
-  "description": "Reverse engineer anything from your terminal or agent with one CLI and MCP server.",
+  "version": "7.1.0",
+  "description": "Reverse engineer anything with agents, from app behavior down to native binaries.",
   "author": {
     "name": "morluto",
     "url": "https://github.com/morluto"
@@ -21,8 +21,9 @@
       "command": "node",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
-        "6.8.0"
+        "7.1.0"
       ]
     }
-  }
+  },
+  "icon": "./assets/rea-plugin.png"
 }

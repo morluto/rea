@@ -1,18 +1,23 @@
 import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlowProjection.js";
 import { createSemanticNodeRangeLookup } from "./JavaScriptSemanticGraphProjection.js";
 import { sourceRangesEqual } from "../../domain/javascript/javascriptStaticAnalysisHelpers.js";
+import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSourceCoordinates.js";
 import {
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
 } from "./JavaScriptSemanticGraphConstruction.js";
 import { unknownSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** Connect retained reads to writes without claiming assignment values or order. */
 export function* projectSemanticAssignments(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {
   const readsWithin = createSemanticNodeRangeLookup(context.readNodes);
   const writesWithin = createSemanticNodeRangeLookup(context.writeNodes);
+  const expressions = new Set(
+    context.ir.expressionFlows.map((flow) =>
+      javascriptSourceRangeKey(flow.location),
+    ),
+  );
   for (const [index, flow] of context.ir.assignmentFlows.entries()) {
     if (index % 64 === 0) yield;
     const owner =
@@ -22,10 +27,11 @@ export function* projectSemanticAssignments(
     const writes = writesWithin(flow.target).filter((node) =>
       sourceRangesEqual(node.identity.source_range, flow.target),
     );
-    const reads = readsWithin(flow.source).filter(
-      (node) => node.function_node_id === owner,
-    );
-    // Compound assignments consume the previous value as well as the RHS.
+    const reads = expressions.has(javascriptSourceRangeKey(flow.source))
+      ? []
+      : readsWithin(flow.source).filter(
+          (node) => node.function_node_id === owner,
+        );
     if (flow.operator !== "=")
       reads.push(
         ...readsWithin(flow.target).filter((node) =>

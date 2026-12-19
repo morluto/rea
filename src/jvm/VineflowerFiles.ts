@@ -4,28 +4,31 @@ import { chmod, lstat } from "node:fs/promises";
 import { extname, isAbsolute, join } from "node:path";
 import { Readable } from "node:stream";
 import { getHeapStatistics } from "node:v8";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
+  ArtifactReaderFailure,
   ArtifactResourceScope,
   type ArtifactResourceOwner,
-} from "../artifacts/ArtifactResourceScope.js";
-import { hashReadable } from "../artifacts/ArtifactHash.js";
-import { DirectoryArtifactReader } from "../artifacts/DirectoryArtifactReader.js";
-import {
   ArtifactPathRegistry,
+  digestReadableToCompletion,
+  DirectoryArtifactReader,
   normalizeArtifactPath,
-} from "../artifacts/ArtifactPaths.js";
-import { SafeOutputTree } from "../artifacts/SafeOutputTree.js";
-import { ZipArtifactReader } from "../artifacts/ZipArtifactReader.js";
+  SafeOutputTree,
+  ZipArtifactReader,
+} from "../resources/index.js";
+import { hasJvmClassHeader } from "../domain/apple/jvmClassFile.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
+  unrecognizedTarget,
 } from "../domain/analysisErrorCore.js";
-import type { JvmDecompilationResult } from "../domain/jvm/jvmAnalysis.js";
+import type {
+  JvmDecompilationResult,
+  JvmOperation,
+} from "../domain/jvm/jvmAnalysis.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
@@ -35,14 +38,16 @@ import {
 } from "../filesystem/RegularFile.js";
 
 const OPERATION = "decompile_jvm_artifact";
-/** Reserve at most 1/32 of the V8 heap for each inventory and its JSON expansion. */
 export const JVM_METADATA_BYTES = Math.floor(
   getHeapStatistics().heap_size_limit / 32,
 );
 
-export const checkJvmCancellation = (signal?: AbortSignal): void => {
+export const checkJvmCancellation = (
+  signal?: AbortSignal,
+  operation: JvmOperation = OPERATION,
+): void => {
   if (signal?.aborted)
-    throw new AnalysisCancelledError(OPERATION, { cause: signal.reason });
+    throw new AnalysisCancelledError(operation, { cause: signal.reason });
 };
 export const jvmInputFailure = (
   field: string,
@@ -53,7 +58,6 @@ export const jvmInputFailure = (
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Account for worst-case JSON escaping before retaining another inventory record. */
 export class JvmMetadataBudget {
   #used = 0;
   add(...values: readonly string[]): void {
@@ -80,7 +84,6 @@ export type JvmSnapshot = {
   readonly snapshot: FileIdentity;
 };
 
-/** Hold the admitted descriptor until its stable bytes have been consumed. */
 const withRegularFile = async <T>(
   scope: ArtifactResourceScope,
   path: string,
@@ -113,7 +116,6 @@ const withRegularFile = async <T>(
   );
 };
 
-/** Stream file fingerprints; never allocate input- or output-sized buffers. */
 export const fingerprintJvmFile = async (
   scope: ArtifactResourceScope,
   path: string,
@@ -121,10 +123,17 @@ export const fingerprintJvmFile = async (
 ) =>
   withRegularFile(scope, path, signal, async (owner) => {
     const before = await owner.handle.stat();
-    const result = await hashReadable(
+    const header = Buffer.alloc(10);
+    let used = 0;
+    const result = await digestReadableToCompletion(
       owner.handle.createReadStream({ autoClose: false }),
       signal,
+      undefined,
+      (chunk) => {
+        if (used < header.length) used += chunk.copy(header, used);
+      },
     );
+    checkJvmCancellation(signal);
     if (
       result.bytes !== before.size ||
       !sameRegularFileState(before, await owner.handle.stat()) ||
@@ -139,12 +148,11 @@ export const fingerprintJvmFile = async (
       path,
       sha256: result.sha256,
       bytes: result.bytes,
-      prefix: result.prefix,
+      prefix: header.subarray(0, used),
       state: before,
     };
   });
 
-/** Validate ZIP entry names and CRCs before giving the snapshot to Vineflower. */
 const validateArchive = async (
   scope: ArtifactResourceScope,
   path: string,
@@ -159,22 +167,25 @@ const validateArchive = async (
       const budget = new JvmMetadataBudget();
       for await (const entry of reader.entries(signal)) {
         budget.add(entry.path);
-        // Normalize only the safety/collision key; the archive snapshot keeps member spellings.
         paths.add(normalizeArtifactPath(entry.path), entry.kind);
         if (entry.kind === "symlink" || entry.encrypted)
-          throw new ArtifactReaderFailure(
-            "format",
+          throw unsupportedTarget(
+            OPERATION,
+            path,
+            "zip",
             `JVM archive contains an unsupported symlink or encrypted entry: ${entry.path}`,
           );
         if (entry.kind === "file") {
-          const digest = await hashReadable(
+          const digest = await digestReadableToCompletion(
             await reader.open(entry, signal),
             signal,
           );
+          checkJvmCancellation(signal);
           if (digest.bytes !== entry.declaredSize)
             throw new ArtifactReaderFailure(
               "integrity",
               `Archive entry size changed: ${entry.path}`,
+              { integrityCheck: "read-coverage" },
             );
         }
       }
@@ -200,9 +211,10 @@ export const snapshotJvmFile = async (
       extension,
     )
   )
-    throw new AnalysisUnsupportedTargetError(
+    throw unsupportedTarget(
       OPERATION,
       path,
+      "jvm",
       dependency
         ? "Classpath entries must be JAR or class files"
         : "Select a .class, .jar, or .zip file",
@@ -210,12 +222,13 @@ export const snapshotJvmFile = async (
   const original = await fingerprintJvmFile(scope, path, signal);
   const classHeader =
     original.prefix.length >= 10 &&
-    original.prefix.readUInt32BE(0) === 0xcafebabe &&
+    hasJvmClassHeader(original.prefix) &&
     original.prefix.readUInt16BE(8) > 0;
   if (extension === ".class" ? !classHeader : !hasZipSignature(original.prefix))
-    throw new AnalysisUnsupportedTargetError(
+    throw unrecognizedTarget(
       OPERATION,
       path,
+      extension === ".class" ? "jvm-class" : "zip",
       "The file header does not match the selected JVM format",
     );
   const relativePath = `${name}${extension}`;
@@ -286,7 +299,6 @@ export const verifyJvmSnapshots = async (
   }
 };
 
-/** Exhaustively inventory generated Java files before publication; reject unsafe output. */
 export const publishJvmSources = async (
   scope: ArtifactResourceScope,
   staging: { path: string; format: "zip" | "directory" },
@@ -328,10 +340,11 @@ export const publishJvmSources = async (
             `Vineflower produced an encrypted entry: ${entry.path}`,
           );
         if (entry.kind === "file" && entry.path.endsWith(".java")) {
-          const digest = await hashReadable(
+          const digest = await digestReadableToCompletion(
             await reader.open(entry, signal),
             signal,
           );
+          checkJvmCancellation(signal);
           const file = await tree.write(
             `sources/${entry.path}`,
             await reader.open(entry, signal),

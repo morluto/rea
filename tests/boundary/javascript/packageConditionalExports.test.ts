@@ -22,7 +22,6 @@ const nodeExportOutcomeSchema = z.strictObject({
   error_code: z.string().nullable(),
 });
 
-/** Resolve through the real Node resolver, retaining its refusal reason. */
 const nodeTarget = async (
   cwd: string,
   moduleKind: "import" | "require",
@@ -50,10 +49,6 @@ const nodeTarget = async (
   );
   return nodeExportOutcomeSchema.parse(JSON.parse(stdout));
 };
-/**
- * Install one real package on disk and mirror it into an artifact inventory,
- * so Node and REA observe the same container, then resolve through both.
- */
 const compareWithNode = async (
   exportsMap: unknown,
   moduleKind: "import" | "require",
@@ -147,7 +142,6 @@ const compareWithNode = async (
 };
 const resolvedLeaf = (outcome: ArtifactPathResolution): string | null =>
   outcome.resolved_path?.split("/").pop() ?? null;
-/** Pin the real Node result, then require REA to select the same target. */
 const expectNodeAgreement = async (
   exportsMap: unknown,
   expected: string | null,
@@ -252,6 +246,12 @@ describe("ordered package exports conditions", () => {
   );
 });
 
+const expectResolvedTo = (outcome: ArtifactPathResolution, path: string) =>
+  expect(outcome).toMatchObject({
+    resolved_path: path,
+    resolution_status: "resolved",
+  });
+
 describe("package exports before sibling files", () => {
   it.each(["import", "require"] as const)(
     "selects the active %s export before a same-named sibling file",
@@ -265,10 +265,7 @@ describe("package exports before sibling files", () => {
       const target = moduleKind === "import" ? "specific.cjs" : "require.cjs";
       expect(node).toBe(target);
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: `node_modules/example/${target}`,
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, `node_modules/example/${target}`);
     },
   );
 
@@ -312,10 +309,7 @@ describe("package exports before sibling files", () => {
       );
       expect(node).toBe("example.js");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: "node_modules/example.js",
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, "node_modules/example.js");
     },
   );
 
@@ -330,12 +324,7 @@ describe("package exports before sibling files", () => {
     });
     expect(node).toBe("default.cjs");
     expect(node_error).toBeNull();
-    expect(mapped).toMatchObject({
-      resolved_path: "node_modules/example/default.cjs",
-      resolution_status: "resolved",
-    });
-    // The Node control has one runtime directory. A different inventoried
-    // container without its loader mapping cannot prove the metadata absent.
+    expectResolvedTo(mapped, "node_modules/example/default.cjs");
     const outcome = resolveStandaloneArtifactPath({
       declaredPath: "example",
       sourcePath: "main.js",
@@ -376,10 +365,7 @@ describe("package exports before sibling files", () => {
       );
       expect(node).toBe("example.js");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: "node_modules/example.js",
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, "node_modules/example.js");
     },
   );
 });
@@ -395,10 +381,7 @@ describe("scalar package exports metadata", () => {
       );
       expect(node).toBe("example.js");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: "node_modules/example.js",
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, "node_modules/example.js");
     },
   );
 
@@ -413,10 +396,7 @@ describe("scalar package exports metadata", () => {
       );
       expect(node).toBe("default.cjs");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: "node_modules/example/default.cjs",
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, "node_modules/example/default.cjs");
     },
   );
 
@@ -451,10 +431,7 @@ describe("package self-reference", () => {
       );
       expect(node).toBe("specific.cjs");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: `node_modules/${packageName}/specific.cjs`,
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, `node_modules/${packageName}/specific.cjs`);
     },
   );
 
@@ -471,10 +448,7 @@ describe("package self-reference", () => {
     );
     expect(node).toBe("specific.cjs");
     expect(node_error).toBeNull();
-    expect(outcome).toMatchObject({
-      resolved_path: "node_modules/fi%xture/specific.cjs",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(outcome, "node_modules/fi%xture/specific.cjs");
   });
 
   it("does not fall back to main or a sibling when self exports block the root", async () => {
@@ -506,10 +480,7 @@ describe("package self-reference", () => {
     );
     expect(node).toBe("example.js");
     expect(node_error).toBeNull();
-    expect(outcome).toMatchObject({
-      resolved_path: "node_modules/example.js",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(outcome, "node_modules/example.js");
   });
 
   it("selects self exports before a same-named nested dependency", async () => {
@@ -526,10 +497,7 @@ describe("package self-reference", () => {
     );
     expect(node).toBe("specific.cjs");
     expect(node_error).toBeNull();
-    expect(outcome).toMatchObject({
-      resolved_path: "node_modules/example/specific.cjs",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(outcome, "node_modules/example/specific.cjs");
   });
 });
 
@@ -552,11 +520,10 @@ describe("package self-reference scope boundaries", () => {
       );
       expect(node).toBe("dependency.js");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path:
-          "node_modules/example/child/node_modules/example/index.js",
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(
+        outcome,
+        "node_modules/example/child/node_modules/example/index.js",
+      );
     },
   );
 
@@ -575,11 +542,10 @@ describe("package self-reference scope boundaries", () => {
     );
     expect(node).toBe("dependency.js");
     expect(node_error).toBeNull();
-    expect(outcome).toMatchObject({
-      resolved_path:
-        "node_modules/example/node_modules/dependency/node_modules/example/index.js",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(
+      outcome,
+      "node_modules/example/node_modules/dependency/node_modules/example/index.js",
+    );
   });
 
   it("reports malformed nearest metadata without resolving an ancestor self export", async () => {
@@ -612,10 +578,7 @@ describe("package self-reference scope boundaries", () => {
     });
     expect(node).toBe("specific.cjs");
     expect(node_error).toBeNull();
-    expect(mapped).toMatchObject({
-      resolved_path: "node_modules/example/specific.cjs",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(mapped, "node_modules/example/specific.cjs");
     const outcome = resolveStandaloneArtifactPath({
       declaredPath: "example",
       sourcePath: "node_modules/example/main.js",
@@ -658,10 +621,7 @@ describe("package exports name eligibility", () => {
       );
       expect(node).toBe(`${packageName}.js`);
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: `node_modules/${packageName}.js`,
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, `node_modules/${packageName}.js`);
     },
   );
 
@@ -696,10 +656,7 @@ describe("package exports name eligibility", () => {
     );
     expect(node).toBe("default.cjs");
     expect(node_error).toBeNull();
-    expect(outcome).toMatchObject({
-      resolved_path: "node_modules/fi%xture/default.cjs",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(outcome, "node_modules/fi%xture/default.cjs");
   });
 
   it.each([
@@ -717,10 +674,7 @@ describe("package exports name eligibility", () => {
       );
       expect(node).toBe("specific.cjs");
       expect(node_error).toBeNull();
-      expect(outcome).toMatchObject({
-        resolved_path: `node_modules/${packageName}/specific.cjs`,
-        resolution_status: "resolved",
-      });
+      expectResolvedTo(outcome, `node_modules/${packageName}/specific.cjs`);
     },
   );
 
@@ -737,10 +691,7 @@ describe("package exports name eligibility", () => {
     );
     expect(node).toBe("specific.cjs");
     expect(node_error).toBeNull();
-    expect(outcome).toMatchObject({
-      resolved_path: "node_modules/fi%xture/specific.cjs",
-      resolution_status: "resolved",
-    });
+    expectResolvedTo(outcome, "node_modules/fi%xture/specific.cjs");
   });
 });
 

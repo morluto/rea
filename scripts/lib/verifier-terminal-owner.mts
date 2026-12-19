@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IDisposable, IPty } from "@lydell/node-pty";
 
-import type { RetainedResourceScope } from "../../src/application/AnalysisProvider.js";
-import { AnalysisCleanupLease } from "../../src/artifacts/AnalysisCleanupLease.js";
-import { ArtifactResourceScope } from "../../src/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import { err, ok, type Result } from "../../src/domain/result.js";
 import {
   cleanupOwnedProcessGroup,
@@ -16,7 +14,7 @@ import {
 } from "../../src/process/ProcessOwnershipObservation.js";
 import { PROCESS_CLEANUP_VERIFICATION_GRACE_MS } from "../../src/process/ProcessLifecycle.js";
 import { ProviderStartupDeadline } from "../../src/process/ProviderDeadline.js";
-import { processCaptureOwnershipUnavailableReason } from "../../src/process/capture/ProcessCaptureCapability.js";
+import { processCaptureHostRefusal } from "../../src/process/capture/ProcessCaptureCapability.js";
 import { retainOwnedCommandCleanup } from "../../src/providers/OwnedCommandCleanup.js";
 import type {
   VerifierCleanupOwner,
@@ -34,13 +32,12 @@ export interface VerifierTerminalOptions {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly timeoutMs: number;
-  /** Capacity of the decoded text's UTF-8 representation, not raw PTY bytes. */
   readonly maxOutputBytes?: number;
   readonly onData?: (output: string, write: (data: string) => void) => void;
   readonly signal?: AbortSignal;
 }
 
-export interface VerifierTerminalDependencies {
+interface VerifierTerminalDependencies {
   readonly loadPty?: () => Promise<typeof import("@lydell/node-pty")>;
   readonly cleanupProcessGroup?: typeof cleanupOwnedProcessGroup;
 }
@@ -58,8 +55,7 @@ type TerminalFailureReason =
   | "output_limit"
   | "unsupported_platform";
 
-/** Expected terminal failures retain the decoded output observed at failure. */
-export class VerifierTerminalFailure extends Error {
+class VerifierTerminalFailure extends Error {
   readonly _tag = "VerifierTerminalFailure";
 
   constructor(
@@ -73,8 +69,7 @@ export class VerifierTerminalFailure extends Error {
   }
 }
 
-/** The adopted owner remains the exact authority for retrying this release. */
-export class VerifierTerminalCleanupFailure extends Error {
+class VerifierTerminalCleanupFailure extends Error {
   readonly _tag = "VerifierTerminalCleanupFailure";
   readonly reason = "cleanup_incomplete";
 
@@ -89,7 +84,6 @@ export class VerifierTerminalCleanupFailure extends Error {
   }
 }
 
-/** Select a code-point prefix before allocating its retained representation. */
 const decodedPrefix = (text: string, capacity: number): string => {
   let end = 0;
   let bytes = 0;
@@ -107,15 +101,7 @@ class VerifierTerminalOwner implements VerifierCleanupOwner {
   readonly #runId = randomUUID();
   readonly #evidence = new ProcessOwnershipEvidenceOwner();
   readonly #preparationResources = new ArtifactResourceScope();
-  readonly #resourceOwner: RetainedResourceScope = {
-    run: (work) => this.#preparationResources.run(work),
-    retain: (owner, resource) =>
-      this.#preparationResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-  };
+  readonly #resourceOwner = this.#preparationResources.forCloseOwners();
   readonly #subscriptions = new Set<IDisposable>();
   readonly #maxOutputBytes: number;
   #output = "";
@@ -169,12 +155,9 @@ class VerifierTerminalOwner implements VerifierCleanupOwner {
   }
 
   start(): void {
-    // Adoption precedes even the first asynchronous preparation operation.
     this.#startup = Promise.resolve()
       .then(() => this.#acquire())
       .then(ok, (cause: unknown) => {
-        // Retain behind the already adopted terminal owner, even while its
-        // parent is closing. Startup cannot settle before transfer completes.
         retainOwnedCommandCleanup(
           cause,
           this.#resourceOwner,
@@ -206,7 +189,6 @@ class VerifierTerminalOwner implements VerifierCleanupOwner {
     return this.release();
   }
 
-  /** Normal finalization releases resources without cancelling its own run. */
   release(): Promise<void> {
     if (this.#released) return Promise.resolve();
     if (this.#releasePromise !== undefined) return this.#releasePromise;
@@ -327,7 +309,6 @@ class VerifierTerminalOwner implements VerifierCleanupOwner {
   }
 
   async #release(): Promise<void> {
-    // Join acquisition, not result(): close itself may be what ends execution.
     await this.#startup;
     this.#disposeDeadline();
     const terminal = await this.#releaseTerminal().then(ok, err);
@@ -389,14 +370,11 @@ class VerifierTerminalOwner implements VerifierCleanupOwner {
   }
 }
 
-/** Run one native POSIX PTY through observed exit and retained family cleanup. */
 export async function runOwnedVerifierTerminal(
   options: VerifierTerminalOptions,
   dependencies: VerifierTerminalDependencies = {},
 ): Promise<VerifierTerminalResult> {
-  const unavailable = processCaptureOwnershipUnavailableReason(
-    process.platform,
-  );
+  const unavailable = processCaptureHostRefusal(process.platform)?.reason;
   if (unavailable !== undefined)
     throw new VerifierTerminalFailure("unsupported_platform", "", unavailable);
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)
@@ -415,8 +393,6 @@ export async function runOwnedVerifierTerminal(
   const finish = (): Promise<void> => (release ??= owner.release());
   return withVerifierCleanup(async () => {
     const result = await owner.result();
-    // Select late cancellation after finalization; composition reuses this exact
-    // attempt, including its rejection, instead of invoking cleanup twice.
     await finish().then(ok, err);
     if (!result.ok) throw result.error;
     owner.throwIfCancelled();

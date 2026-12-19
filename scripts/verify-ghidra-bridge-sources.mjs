@@ -1,17 +1,8 @@
 #!/usr/bin/env node
-// Compile the packaged Ghidra bridge sources against an existing Ghidra
-// installation's jars. Ghidra's script provider compiles the whole bridge
-// directory when a session starts, so one unresolved symbol disables every
-// operation and surfaces only after import and auto-analysis. This check
-// reports the same javac diagnostics without launching Ghidra or selecting,
-// importing or executing a target.
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-// The pinned Node toolchain strips types from these dependency-free owners;
-// this preflight therefore uses runtime facts without needing npm ci or a build.
 import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
 import { parseGhidraJavaProperties } from "../src/ghidra/GhidraJavaProperties.ts";
 import {
@@ -20,6 +11,10 @@ import {
   ghidraReleaseAccepted,
   ghidraReleaseLine,
 } from "../src/ghidra/GhidraReleasePolicy.ts";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 
 const args = process.argv.slice(2);
 if (
@@ -120,9 +115,12 @@ const jars = (
   .sort();
 if (jars.length === 0) fail(`No jars found under ${join(install, "Ghidra")}.`);
 
-const scratch = await mkdtemp(join(tmpdir(), "rea-ghidra-bridge-"));
-try {
-  // An argument file keeps the jar class path below Windows' command length.
+const scratchFixture = await VerifierFixture.open({
+  prefix: "rea-ghidra-bridge-",
+  private: false,
+});
+const scratch = scratchFixture.path;
+await withVerifierFixture(scratchFixture, async () => {
   const argumentFile = join(scratch, "javac.args");
   await writeFile(
     argumentFile,
@@ -132,6 +130,8 @@ try {
       "UTF-8",
       "--release",
       String(SUPPORTED_GHIDRA_JAVA_MAJOR),
+      "-Xlint:deprecation,removal",
+      "-Werror",
       "-cp",
       jars.join(process.platform === "win32" ? ";" : ":"),
       "-d",
@@ -141,10 +141,8 @@ try {
       .map((s) => `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`)
       .join("\n"),
   );
-  // Sources are repository-relative, so diagnostics name bridge/ghidra/<file>:<line>.
   const result = run(javac, ["-J-Xmx1g", `@${argumentFile}`]);
   if (result.error || result.status !== 0) {
-    // Set the status instead of exiting so the scratch directory is removed.
     process.stderr.write(
       `${output(result) || result.error?.message || "javac failed"}\nGhidra ${version} could not compile the packaged bridge sources; the provider would fail at session start.\n`,
     );
@@ -159,9 +157,7 @@ try {
       }),
     );
   }
-} finally {
-  await rm(scratch, { recursive: true, force: true });
-}
+});
 
 function run(command, args) {
   return spawnSync(command, args, {

@@ -44,7 +44,10 @@ it("returns the original validated metadata snapshot with its actual descriptor"
     });
     return handle;
   });
-  const descriptor = await openRegularFile(path, { symlinks: "reject" });
+  const descriptor = await openRegularFile(path, {
+    symlinks: "reject",
+    changeTime: "as-written",
+  });
   try {
     expect(descriptor.handle).toBe(opened);
     expect(descriptor.initial).toBe(validated);
@@ -143,7 +146,6 @@ it.each([
   async (code, errno, outcome) => {
     const failure = Object.assign(new Error(`open ${code}`), { code, errno });
     mockOpen.mockRejectedValue(failure);
-    // The selected path itself is a directory that stat can still describe.
     const cause = await openRegularFile(tmpdir(), { symlinks: "follow" }).catch(
       (rejected: unknown) => rejected,
     );
@@ -156,7 +158,6 @@ it("preserves the non-regular admission failure when cancellation arrives during
   const controller = new AbortController();
   const cancellation = new Error("cancelled during probe");
   mockOpen.mockImplementation(async () => {
-    // The probe stats the path after this rejection; abort before it settles.
     queueMicrotask(() => controller.abort(cancellation));
     throw Object.assign(new Error("open ENXIO"), { code: "ENXIO", errno: -6 });
   });

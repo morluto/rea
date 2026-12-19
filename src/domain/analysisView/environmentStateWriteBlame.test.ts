@@ -1,27 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../../tests/fixtures/analysisView.js";
+import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
 import {
   FIRST_BOOK,
   SECOND_BOOK,
   THIRD_BOOK,
-  environmentStateViewOf,
   renamedBook,
   type Book,
+  planOf,
 } from "../../../tests/fixtures/environmentStateWrites.js";
 
-const planOf = (rows: readonly TimedCaptureRow[], tool: string) => {
-  const plan = environmentStateViewOf(timedCaptureEvidence(rows)).writes.find(
-    (candidate) => candidate.tool === tool,
-  );
-  if (plan === undefined) throw new Error(`No write plan for ${tool}`);
-  return plan;
-};
-
-/** A book as its item reads show it, with the shelves its write responses leave out. */
 const shelved = (entry: Book): Book => ({
   ...entry,
   shelves: [{ id: 7, name: "Main Hall" }],
@@ -29,7 +17,6 @@ const shelved = (entry: Book): Book => ({
 
 const RENAMED_THIRD = renamedBook(THIRD_BOOK, "Renamed Third", 4);
 
-/** Shelved books, a create and an update whose responses leave the shelves out, then a read of the created book. */
 const createdThenRenamed = (
   renamed: Book,
   read: Book = shelved(RENAMED_THIRD),
@@ -49,7 +36,6 @@ describe("blame for a failed item read", () => {
       reviewed(RENAMED_THIRD),
       reviewed(shelved(RENAMED_THIRD)),
     );
-    // The shelves no write's answer shows stay the create's to answer for.
     expect(planOf(rows, "post_books")).toMatchObject({
       reason: "contradicted",
       contradicted_by: 5,
@@ -98,7 +84,6 @@ describe("blame for a failed item read", () => {
       ["GET", "/api/books", [shelved(paged(FIRST_BOOK, 3))]],
       ["GET", "/api/books/1", shelved(paged(FIRST_BOOK, 3))],
       ["POST", "/api/books", paged(THIRD_BOOK, 0), 201, { name: "Third Book" }],
-      // The page count changes unsent by no rule, so the update is refused and its outcome taken as recorded.
       [
         "PUT",
         "/api/books/3",
@@ -200,7 +185,6 @@ describe("differences a failed item read cannot pin on one write", () => {
         { title: "New page" },
       ],
       ["GET", "/api/books/1/pages/6", { id: 6, title: "New page" }],
-      // The revision jumps by no rule, so the update is refused; its answer leaves the page count out.
       [
         "PUT",
         "/api/books/1",

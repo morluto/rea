@@ -3,8 +3,6 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Input admission precedes engine launch, so the configured engine is only
-// fingerprinted here and never started.
 vi.mock(
   "../../../src/javascript/recovery/WakaruCommand.js",
   async (importOriginal) => {
@@ -12,21 +10,9 @@ vi.mock(
       await importOriginal<
         typeof import("../../../src/javascript/recovery/WakaruCommand.js")
       >();
-    return {
-      ...actual,
-      resolveWakaruCommand: async () => ({
-        command: {
-          invocationPath: "/unused/wakaru",
-          resolvedPath: "/unused/wakaru",
-        },
-        limiter: {
-          invocationPath: "/unused/prlimit",
-          resolvedPath: "/unused/prlimit",
-        },
-        sha256: "a".repeat(64),
-        bytes: 1,
-      }),
-    };
+    const { unusedWakaruCommand } =
+      await import("../../fixtures/javascript-recovery/unusedWakaruCommand.js");
+    return { ...actual, resolveWakaruCommand: unusedWakaruCommand };
   },
 );
 
@@ -95,7 +81,6 @@ it.skipIf(process.platform === "win32")(
     expect(single.message).not.toMatch(/Invalid analysis output/u);
     expect(single.remediation.action).toMatch(/retrying the unchanged/u);
 
-    // A selection whose total exceeds the allowance reports what remained.
     const primary = join(root, "primary.js");
     await writeFile(primary, "module.exports = 1;\n");
     const multiple = await recover(root, primary, [exact]);

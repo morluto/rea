@@ -1,21 +1,25 @@
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
-import { resolveArtifactSourcePath } from "../ArtifactSelectedSource.js";
 
 import {
   artifactInventoryResultSchema,
   type ArtifactInventoryResult,
 } from "../../domain/artifactGraph.js";
-import { abortIfNeeded } from "../ArtifactHash.js";
 import {
   scanCanonicalArtifactInventoryInScope,
   scanCanonicalArtifactInventoryForExtractionInScope,
-  type TransferredArtifactInventorySource,
+  scanCanonicalWithMemberAccessInScope,
 } from "./scanCanonical.js";
-import type { ArtifactInventoryOptions } from "./types.js";
+import type {
+  ArtifactInventoryMemberAccess,
+  ArtifactInventoryOptions,
+} from "./types.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
+import {
+  abortIfNeeded,
+  resolveArtifactSourcePath,
+} from "../../resources/index.js";
 
-/** Inventory one local artifact and return every graph collection inline. */
 export const inventoryArtifact = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
@@ -23,7 +27,40 @@ export const inventoryArtifact = async (
   const snapshot = await options.resourceScope.run(() =>
     scanArtifactInventoryInScope(inputPath, options),
   );
-  return artifactInventoryResultSchema.parse(snapshot);
+  return artifactInventoryResultSchema.parse({
+    ...snapshot,
+    ...(options.readerLimits === undefined
+      ? {}
+      : { effective_limits: options.readerLimits }),
+  });
+};
+
+export const inventoryArtifactInScope = async (
+  inputPath: string,
+  options: ArtifactInventoryOptions,
+): Promise<ArtifactInventoryResult> =>
+  artifactInventoryResultSchema.parse(
+    await scanArtifactInventoryInScope(inputPath, options),
+  );
+
+export const withArtifactInventoryMembersInScope = async <T>(
+  inputPath: string,
+  options: ArtifactInventoryOptions,
+  consume: (
+    inventory: ArtifactInventoryResult,
+    members: ArtifactInventoryMemberAccess,
+  ) => Promise<T>,
+): Promise<T> => {
+  abortIfNeeded(options.signal);
+  const path = await resolveArtifactSourcePath(inputPath);
+  return scanCanonicalWithMemberAccessInScope(
+    path,
+    options,
+    (snapshot, members) =>
+      consume(artifactInventoryResultSchema.parse(snapshot), members),
+    undefined,
+    absoluteCallerPath(options.selectedPath ?? inputPath),
+  );
 };
 
 export const scanArtifactInventoryInScope = async (
@@ -44,10 +81,7 @@ export const scanArtifactInventoryForExtractionInScope = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
-): Promise<{
-  readonly snapshot: ArtifactInventorySnapshot;
-  readonly transferredSource: TransferredArtifactInventorySource | undefined;
-}> => {
+) => {
   abortIfNeeded(options.signal);
   const path = await resolveArtifactSourcePath(inputPath);
   return scanCanonicalArtifactInventoryForExtractionInScope(

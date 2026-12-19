@@ -1,7 +1,12 @@
+import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, resolve } from "node:path";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  AnalysisCancelledError,
+} from "../domain/analysisErrorCore.js";
 
 export const VINEFLOWER_COMMAND_ENV = "REA_VINEFLOWER_COMMAND";
 export type VineflowerCommand = {
@@ -9,7 +14,6 @@ export type VineflowerCommand = {
   readonly commandSource: "environment" | "path";
 };
 
-/** Resolve the selected local launcher without installs, downloads, or fallback overrides. */
 export const resolveVineflowerCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
   operation = "inspect_jvm_decompiler",
@@ -45,7 +49,7 @@ export const resolveVineflowerCommand = async (
       await access(path, constants.X_OK);
       return { command: path, commandSource: "path" };
     } catch {
-      /* Continue the caller's PATH search. */
+      continue;
     }
   }
   throw unavailable(
@@ -54,7 +58,6 @@ export const resolveVineflowerCommand = async (
   );
 };
 
-/** Reject unrelated executables instead of treating an arbitrary help line as a version. */
 export const parseVineflowerVersion = (
   stdout: string,
   stderr: string,
@@ -81,3 +84,63 @@ const unavailable = (
     cause,
     userMessage: reason,
   });
+
+export const inspectVineflowerAvailability = async (
+  environment: Readonly<Record<string, string | undefined>>,
+  closing: boolean,
+  pending: boolean,
+  signal?: AbortSignal,
+): Promise<ProviderAvailability> => {
+  if (signal?.aborted)
+    throw new AnalysisCancelledError("inspect_jvm_decompiler", {
+      cause: signal.reason,
+    });
+  if (closing || pending)
+    return {
+      status: "unavailable",
+      code: "runtime_missing",
+      reason: closing
+        ? "Provider is closed"
+        : "Provider resource cleanup remains pending",
+      remediation: closing
+        ? "Start a new REA session."
+        : "Retry provider cleanup before another JVM analysis.",
+      diagnostics: { cleanup_pending: pending },
+    };
+  try {
+    const selected = await resolveVineflowerCommand(environment);
+    if (signal?.aborted)
+      throw new AnalysisCancelledError("inspect_jvm_decompiler", {
+        cause: signal.reason,
+      });
+    return {
+      status: "available",
+      code: null,
+      reason: null,
+      diagnostics: {
+        command: selected.command,
+        command_source: selected.commandSource,
+        version_probe: "not_attempted",
+      },
+    };
+  } catch (cause: unknown) {
+    if (cause instanceof AnalysisCancelledError) throw cause;
+    const configured = environment.REA_VINEFLOWER_COMMAND;
+    const reason =
+      cause instanceof AnalysisCapabilityUnavailableError
+        ? cause.reason
+        : errorMessage(cause);
+    return {
+      status: "unavailable",
+      code:
+        configured !== undefined &&
+        configured.trim() !== "" &&
+        !isAbsolute(configured)
+          ? "not_configured"
+          : "executable_missing",
+      reason,
+      remediation: `${reason}. Select an absolute Vineflower executable with REA_VINEFLOWER_COMMAND or put vineflower on PATH, then run inspect_jvm_decompiler.`,
+      diagnostics: {},
+    };
+  }
+};

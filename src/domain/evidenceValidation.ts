@@ -2,58 +2,135 @@ import { z } from "zod";
 
 import { parseEvidence, immutableEvidence, type Evidence } from "./evidence.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
-import { describeValidationFailure } from "./validationFailure.js";
+import {
+  isUnsupportedEvidenceFormat,
+  type UnsupportedEvidenceFormat,
+} from "./evidenceFormat.js";
+import {
+  describeValidationFailure,
+  firstValidationIssue,
+} from "./validationFailure.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Expected authentication failures, independent of a caller's error contract. */
+export type EvidenceReadFailure = z.ZodError | UnsupportedEvidenceFormat;
+
 export const safeParseEvidence = (
   input: unknown,
-): Result<Evidence, z.ZodError> => authenticateEvidence(input, parseEvidence);
+): Result<Evidence, EvidenceReadFailure> =>
+  authenticateEvidence(input, parseEvidence);
 
-/** Authenticate and seal source records while retaining typed validation failures. */
 export const safeParseImmutableEvidence = (
   input: unknown,
-): Result<Evidence, z.ZodError> =>
+): Result<Evidence, EvidenceReadFailure> =>
   authenticateEvidence(input, immutableEvidence);
 
-/** Authenticate one source record, preserving unexpected implementation failures. */
+/**
+ * Recognize Evidence in a union of partial observations. Input that names no
+ * `evidence_id` is not an Evidence record. A record that names one but fails
+ * authentication, or was written in another format revision, is a refusal,
+ * never absent: callers must not read it as "no Evidence".
+ */
+export const recognizeEvidence = (
+  input: unknown,
+): Result<Evidence | undefined, EvidenceIntegrityError> =>
+  typeof input === "object" && input !== null && "evidence_id" in input
+    ? readEvidence(input)
+    : ok(undefined);
+
+export const unsupportedEvidenceFormatError = (
+  cause: UnsupportedEvidenceFormat,
+  side?: "left" | "right",
+): EvidenceIntegrityError =>
+  new EvidenceIntegrityError(cause.message, {
+    cause,
+    userMessage: cause.message,
+    ...(side === undefined ? {} : { side }),
+  });
+
+export interface EvidenceSourceLocation {
+  readonly side?: "left" | "right";
+  readonly within?: readonly (string | number)[];
+}
+
 export const readEvidence = (
   input: unknown,
+  location?: Pick<EvidenceSourceLocation, "side">,
 ): Result<Evidence, EvidenceIntegrityError> => {
   const parsed = safeParseEvidence(input);
-  return parsed.ok ? parsed : err(integrityFailure(parsed.error));
+  return parsed.ok
+    ? parsed
+    : err(integrityFailure(parsed.error, { ...location, within: [] }));
 };
 
-/** Authenticate and seal source records retained independently of mutable input. */
 export const readImmutableEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceIntegrityError> => {
   const parsed = safeParseImmutableEvidence(input);
-  return parsed.ok ? parsed : err(integrityFailure(parsed.error));
+  return parsed.ok
+    ? parsed
+    : err(integrityFailure(parsed.error, { within: [] }));
 };
 
 const authenticateEvidence = (
   input: unknown,
   parse: (input: unknown) => Evidence,
-): Result<Evidence, z.ZodError> => {
+): Result<Evidence, EvidenceReadFailure> => {
   try {
     return ok(parse(input));
   } catch (cause: unknown) {
-    if (!(cause instanceof z.ZodError)) throw cause;
-    return err(cause);
+    if (cause instanceof z.ZodError || isUnsupportedEvidenceFormat(cause))
+      return err(cause);
+    throw cause;
   }
 };
 
-/** Validate an authenticated source payload, separately from generated output. */
 export const readEvidencePayload = <Output>(
   schema: z.ZodType<Output>,
   input: unknown,
+  location?: EvidenceSourceLocation,
 ): Result<Output, EvidenceIntegrityError> => {
   const parsed = schema.safeParse(input);
-  return parsed.success ? ok(parsed.data) : err(integrityFailure(parsed.error));
+  return parsed.success
+    ? ok(parsed.data)
+    : err(integrityFailure(parsed.error, location));
 };
 
-const integrityFailure = (cause: z.ZodError): EvidenceIntegrityError => {
+export const readEvidenceResult = <Output>(
+  schema: z.ZodType<Output>,
+  evidence: Evidence,
+): Result<Output, EvidenceIntegrityError> =>
+  readEvidencePayload(schema, evidence.normalized_result, {
+    within: ["normalized_result"],
+  });
+
+export const validationIssueOptions = (
+  cause: unknown,
+  within?: readonly (string | number)[],
+): {
+  readonly issuePath?: readonly (string | number)[];
+  readonly constraint?: string;
+  readonly remainingIssueCount?: number;
+} => {
+  const issue = firstValidationIssue(cause);
+  if (issue === undefined) return {};
+  return {
+    ...(within === undefined ? {} : { issuePath: [...within, ...issue.path] }),
+    ...(issue.constraint === undefined ? {} : { constraint: issue.constraint }),
+    remainingIssueCount: issue.remainingIssueCount,
+  };
+};
+
+const integrityFailure = (
+  cause: EvidenceReadFailure,
+  location: EvidenceSourceLocation | undefined,
+): EvidenceIntegrityError => {
+  if (isUnsupportedEvidenceFormat(cause))
+    return unsupportedEvidenceFormatError(cause, location?.side);
   const message = `Evidence validation failed ${describeValidationFailure(cause)}`;
-  return new EvidenceIntegrityError(message, { cause, userMessage: message });
+  return new EvidenceIntegrityError(message, {
+    cause,
+    userMessage: message,
+    ...(location?.side === undefined ? {} : { side: location.side }),
+    ...validationIssueOptions(cause, location?.within),
+  });
 };

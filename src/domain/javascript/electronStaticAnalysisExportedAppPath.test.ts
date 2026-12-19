@@ -37,8 +37,6 @@ it.each(cases)(
     const defining = `const {app}=require('electron');${body}`;
     for (const [index, expected] of calls.entries()) {
       let changed = 0;
-      // Authored module-namespace values model capture and invocation in two
-      // separate VM contexts; the fixture does not execute Electron itself.
       const namespace = runInNewContext(`${defining}({change,app});`, {
         flag: index === 1,
         require: () => ({ app: { setAppPath: () => changed++ } }),

@@ -1,0 +1,558 @@
+import { matchesGlob } from "node:path";
+import { verifiedCommentRemovals } from "./comment-removals.mjs";
+import { isLivingProsePath } from "../lib/docs-facts.mjs";
+import {
+  mayGateTestToDarwin,
+  mayGateTestToWindows,
+} from "./darwin-gate-candidates.mjs";
+import {
+  CI_FLAGS as flags,
+  MANUAL_VERIFIERS,
+  AUTOMATIC_VERIFIERS,
+  CI_LANES,
+  PR_CI_HEALTH_INPUTS,
+  SHARED_BOUNDARY,
+} from "./scopes.mjs";
+import {
+  SELECTION_CAP,
+  planTestSelection,
+  testShards,
+} from "./test-selection.mjs";
+
+const GUARDED_WORKFLOWS = new Set([
+  ".github/workflows/codeql.yml",
+  ".github/workflows/pr-title.yml",
+  ".github/workflows/ci-full-pr.yml",
+  ".github/workflows/release.yml",
+  ".github/workflows/release-recovery.yml",
+  ".github/workflows/release-abandon.yml",
+  ".github/workflows/real-ghidra-windows.yml",
+  ".github/workflows/sqlite-runtime.yml",
+  ".github/workflows/ci-timings.yml",
+  ".github/workflows/cache-retention.yml",
+  ".github/workflows/mutation.yml",
+]);
+const FIXTURE_SOURCES = [
+  "scripts/build-conformance-fixtures.mjs",
+  "scripts/verify-conformance-fixtures.mjs",
+  "scripts/lib/conformance-fixtures.mjs",
+  "tests/conformance/c/**",
+  "tests/conformance/napi/**",
+  "tests/conformance/objc/**",
+  "tests/conformance/swift/**",
+  "tests/conformance/versions/**",
+];
+const PORTABLE_CI_REPORTERS = new Set([
+  "scripts/ci/artifacts.d.mts",
+  "scripts/ci/artifacts.mjs",
+  "scripts/ci/failure-report.d.mts",
+  "scripts/ci/failure-report.mjs",
+  "scripts/ci/github-api.d.mts",
+  "scripts/ci/github-api.mjs",
+  "scripts/ci/job-timings.mjs",
+  "scripts/ci/job-timings-batch.mjs",
+  ...PR_CI_HEALTH_INPUTS,
+  "scripts/ci/summary-text.mjs",
+  "scripts/ci/test-progress-reporter.mjs",
+  "scripts/ci/test-report.mjs",
+  "scripts/ci/test-timing-reporter.mjs",
+  "scripts/ci/test-history.mjs",
+]);
+const STATIC_CODE_ONLY_INPUTS = [
+  "scripts/lib/module-layers.baseline.json",
+  "scripts/lib/module-layers.*",
+  "scripts/lib/module-boundaries.*",
+  "scripts/verify-module-boundaries.mjs",
+  "scripts/verify/architecture-guards.mjs",
+  "scripts/verify/*-guard.*",
+  "scripts/verify/rea-numeric-limits.mjs",
+  "scripts/verify/source-tokens.*",
+  "scripts/verify/keyed-first-match.*",
+  "scripts/verify/reason-marker.*",
+  "scripts/verify/baselines/*.json",
+  "scripts/lint/**",
+  ".oxlintrc.json",
+  ".oxfmtrc.json",
+  ".jscpd.json",
+  "knip.json",
+  "tsconfig.scripts.json",
+  "scripts/verify-advertised-schemas.mjs",
+  "scripts/verify/advertised-schemas/**",
+  "scripts/verify/mcp-client-validation.*",
+  "scripts/verify-test-discovery.mjs",
+  "scripts/verify-test-temp-hygiene.mjs",
+  "scripts/lib/test-projects.mjs",
+];
+const DOCS_AND_CODE_INPUTS = [
+  "scripts/check-doc-facts.mjs",
+  "scripts/generate-completion-ledger.mjs",
+  "scripts/lib/completion-ledger-generation.mts",
+  "scripts/generate-error-schema.mjs",
+  "scripts/generate-third-party-inventory.mjs",
+  "scripts/lib/product-catalog.*",
+  "scripts/lib/catalog-core.*",
+  "scripts/lib/catalog-cli.*",
+];
+const DOCS_CHECK_SCRIPTS = [
+  "artifacts:error-schema",
+  "artifacts:managed-evidence",
+  "artifacts:product-catalog",
+  "docs:check",
+  "docs:check:built",
+  "docs:build",
+  "docs:generate",
+  "docs:prepare",
+  "test:local",
+  "verify:docs:routes",
+];
+const matchesAny = (file, patterns) =>
+  patterns.some((pattern) => matchesGlob(file, pattern));
+
+const isTestFile = (file) =>
+  /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
+
+const isTestFileExcludedFromBuild = (file) =>
+  isTestFile(file) && (file.startsWith("tests/") || file.endsWith(".test.ts"));
+
+const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+const TYPED_LINT_OUTPUT_MAX_BYTES = 16 * 1024;
+
+const selectTypedLintFiles = (files, listCheckedOutFiles) => {
+  const candidates = files.filter((file) =>
+    TYPED_LINT_FILE_EXTENSION.test(file),
+  );
+  if (!candidates.length) return [];
+  const checkedOutFiles = new Set(listCheckedOutFiles());
+  const selected = candidates.filter((file) => checkedOutFiles.has(file));
+  return Buffer.byteLength(JSON.stringify(selected)) <=
+    TYPED_LINT_OUTPUT_MAX_BYTES
+    ? selected
+    : null;
+};
+
+const changedDarwinCandidates = (repository, head, files) => {
+  const changedTests = files.filter((file) =>
+    /^(src|tests)\/.*\.test\.ts$/u.test(file),
+  );
+  if (changedTests.length === 0) return [];
+  const present = new Set(repository.listFiles(head, []));
+  return darwinCandidates(
+    repository.readFiles(
+      head,
+      changedTests.filter((file) => present.has(file)),
+    ),
+  );
+};
+
+const darwinCandidates = (sources) =>
+  [...sources]
+    .filter(([, source]) => mayGateTestToDarwin(source))
+    .map(([file]) => file);
+
+const owningLanes = (file, namedOnly = false) =>
+  Object.entries(CI_LANES)
+    .filter(([, { paths }]) =>
+      matchesAny(
+        file,
+        namedOnly ? paths.filter((pattern) => !pattern.includes("**")) : paths,
+      ),
+    )
+    .map(([owner]) => owner);
+
+/**
+ * @param {import("./change-plan.d.mts").ChangePlanRequest} request
+ * @param {import("./change-plan.d.mts").ChangePlanRepository} repository
+ * @returns {import("./change-plan.d.mts").ChangePlan}
+ */
+export function planChanges(request, repository) {
+  const selected = Object.fromEntries(flags.map((flag) => [flag, false]));
+  const reasons = [];
+  const selectAll = (reason) => {
+    for (const flag of flags) selected[flag] = true;
+    reasons.push(reason);
+  };
+  const selectRuntime = (reason) => {
+    selected.code = true;
+    selected.runtime = true;
+    reasons.push(reason);
+  };
+  function classifyPackage(base, head) {
+    const before = JSON.parse(repository.readFile(base, "package.json"));
+    const after = JSON.parse(repository.readFile(head, "package.json"));
+    const { scripts: beforeScripts, ...beforeRest } = before;
+    const { scripts: afterScripts, ...afterRest } = after;
+    const compilerDependencies = (metadata) => ({
+      dependencies: {
+        typescript: metadata.dependencies?.typescript,
+        tsrs: metadata.dependencies?.tsrs,
+      },
+      devDependencies: {
+        typescript: metadata.devDependencies?.typescript,
+        tsrs: metadata.devDependencies?.tsrs,
+      },
+    });
+    const lifecycleChanged = (name) =>
+      [name, `pre${name}`, `post${name}`].some(
+        (key) => beforeScripts?.[key] !== afterScripts?.[key],
+      );
+    const compilerScripts = [
+      "compile",
+      "typecheck",
+      "build",
+      "build:cached",
+      "test:prepare",
+      "docs:prepare",
+      "verify:frida:bindings",
+    ];
+    selected.package ||=
+      JSON.stringify(compilerDependencies(before)) !==
+        JSON.stringify(compilerDependencies(after)) ||
+      compilerScripts.some(lifecycleChanged);
+    selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
+    selected.readiness ||= [
+      "build:fixtures",
+      "verify:fixtures",
+      "verify:readiness",
+    ].some(lifecycleChanged);
+    if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
+      selectRuntime("Package metadata or dependencies changed");
+      return;
+    }
+    selected.code = true;
+    const changed = [
+      ...new Set([
+        ...Object.keys(beforeScripts ?? {}),
+        ...Object.keys(afterScripts ?? {}),
+      ]),
+    ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
+    for (const script of changed) {
+      const lifecycleTarget = script.replace(
+        /^(?:pre|post)(?=(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u,
+        "",
+      );
+      if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
+        selected.reverse_tools = true;
+        continue;
+      }
+      if (lifecycleTarget === "test:python") {
+        selected.python = true;
+        continue;
+      }
+      if (
+        lifecycleTarget === "test:sqlite" ||
+        lifecycleTarget === "test:sqlite:run"
+      ) {
+        selected.sqlite = true;
+        continue;
+      }
+      if (
+        /^(?:(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u.test(
+          lifecycleTarget,
+        )
+      )
+        continue;
+      if (
+        /^(?:pre|post)?(?:compile:termux|build:termux(?::run)?)$/u.test(script)
+      ) {
+        selected.workflows = true;
+        reasons.push(
+          `Android build script changed; real Android verification remains manual: ${script}`,
+        );
+        continue;
+      }
+      const entrypoint = (command) =>
+        /^(?:npm run build:cached && )?node (scripts\/[\w/-]+\.mjs)(?: [\w./=-]+)*$/.exec(
+          command ?? "",
+        )?.[1];
+      const beforeEntry = entrypoint(beforeScripts?.[script]);
+      const afterEntry = entrypoint(afterScripts?.[script]);
+      const entries = [beforeEntry, afterEntry].filter(Boolean);
+      const simple =
+        (!beforeScripts?.[script] || beforeEntry) &&
+        (!afterScripts?.[script] || afterEntry);
+      const scriptOwners = simple
+        ? entries.map((entry) => owningLanes(entry))
+        : [];
+      if (scriptOwners.length && scriptOwners.every((owners) => owners.length))
+        for (const owner of scriptOwners.flat()) selected[owner] = true;
+      else selectRuntime(`Shared or unknown package script: ${script}`);
+    }
+  }
+
+  const { event } = request;
+  if (
+    !["pull_request", "push", "schedule", "workflow_dispatch"].includes(event)
+  )
+    throw new Error(`Unsupported CI event: ${event}`);
+  const requestedFull =
+    (event === "schedule" && !request.scheduleFast) ||
+    event === "workflow_dispatch" ||
+    request.full;
+  const tier =
+    event === "schedule" && request.skipFull && !request.full
+      ? "reused"
+      : event === "push" && request.pushWarmOnly && !request.full
+        ? "warm"
+        : requestedFull
+          ? "full"
+          : "fast";
+  const classifyFile = (file, base, head) => {
+    for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
+      CI_LANES,
+    ))
+      if (matchesAny(file, earlyAll ? paths : earlyInputs))
+        selected[owner] = true;
+    if (
+      isLivingProsePath(file) ||
+      file === "package-lock.json" ||
+      file === "website/locales/languages.json"
+    )
+      selected.docs = true;
+    if (file === ".git-blame-ignore-revs") return;
+    if (
+      file.startsWith("licenses/") ||
+      file === "THIRD_PARTY_NOTICES.md" ||
+      file === "DISCLAIMER.md" ||
+      file === "LICENSE"
+    ) {
+      selected.docs = true;
+      selected.code = true;
+      return;
+    }
+    if (
+      /^(README(?:_[^/]+)?\.md|AGENTS\.md|CONTRIBUTING\.md|CHANGELOG\.md|SECURITY\.md|native\/windows\/README\.md|\.github\/pull_request_template\.md)$/.test(
+        file,
+      ) ||
+      file.startsWith("docs/") ||
+      file === "scripts/verify-documentation-routes.mjs" ||
+      file.startsWith(".github/ISSUE_TEMPLATE/")
+    ) {
+      selected.docs = true;
+      selected.code ||=
+        file.startsWith("docs/") &&
+        (/\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) ||
+          file.endsWith("/package.json"));
+      const packaged =
+        file.startsWith("docs/") && matchesAny(file, CI_LANES.package.paths);
+      selected.package ||= packaged;
+      selected.code ||= packaged;
+      selected.website ||= matchesAny(file, CI_LANES.website.paths);
+      return;
+    }
+    if (isTestFile(file)) {
+      selected.code = true;
+      for (const [owner, { paths, testInputs }] of Object.entries(CI_LANES))
+        if (testInputs && matchesAny(file, paths)) selected[owner] = true;
+      return;
+    }
+    if (
+      matchesAny(file, MANUAL_VERIFIERS) &&
+      !matchesAny(file, AUTOMATIC_VERIFIERS)
+    ) {
+      selected.code = true;
+      return;
+    }
+    if (PORTABLE_CI_REPORTERS.has(file)) {
+      selected.code = true;
+      return;
+    }
+    if (matchesAny(file, DOCS_AND_CODE_INPUTS)) {
+      selected.docs = true;
+      selected.code = true;
+      return;
+    }
+    if (matchesAny(file, STATIC_CODE_ONLY_INPUTS)) {
+      selected.code = true;
+      return;
+    }
+    if (SHARED_BOUNDARY.test(file)) {
+      selectRuntime(`Shared boundary on fast tier: ${file}`);
+      const owners = owningLanes(file, true);
+      if (owners.length === 1) selected[owners[0]] = true;
+      return;
+    }
+    const owners = owningLanes(file);
+    for (const owner of owners) selected[owner] = true;
+    selected.workflows ||= /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
+    if (
+      file.startsWith(".github/workflows/") ||
+      file.startsWith(".github/codeql/") ||
+      /^\.github\/actionlint\.ya?ml$/u.test(file)
+    ) {
+      selected.workflows = true;
+      if (GUARDED_WORKFLOWS.has(file) || file.startsWith(".github/codeql/"))
+        selected.code = true;
+      if (file !== ".github/workflows/ci.yml") return;
+    }
+    if (file.startsWith("website/public/examples/notes-electron/"))
+      selected.code = true;
+    if (owners.length === 1 && owners[0] === "website") return;
+    if (/^src\/(contracts|domain)\//.test(file)) selected.docs = true;
+    if (file === "package.json") {
+      classifyPackage(base, head);
+      return;
+    }
+    selected.code = true;
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.readiness = true;
+    if (file.startsWith("tests/")) return;
+    if (owners.length) {
+      if (file.startsWith("src/") || file.startsWith("bridge/"))
+        selected.runtime = true;
+    } else if (/^(src|bridge)\//.test(file)) {
+      selectRuntime(`Unowned runtime source: ${file}`);
+    } else if (
+      file.startsWith(".agents/skills/") ||
+      file.startsWith(".cursor-plugin/skills/")
+    ) {
+      selected.runtime = true;
+      selected.docs = true;
+    } else {
+      selectRuntime(`Unclassified input: ${file}`);
+    }
+  };
+  let files = [];
+  let changedAppleTests = [];
+  if (tier === "reused") {
+    reasons.push(
+      "Recent exact-SHA qualification reused; no fresh provider observation",
+    );
+  } else if (tier === "warm") {
+    selected.code = true;
+    reasons.push(
+      "Main push warms shared static and build caches; scheduled fast sweeps verify full suites",
+    );
+  } else if (tier === "full") {
+    selectAll("Full baseline requested by event or ci:full label");
+  } else {
+    const { head } = request;
+    let base;
+    if (event === "pull_request") {
+      base = repository.mergeBase(request.base, head);
+    } else {
+      const candidate = request.base;
+      if (candidate && /^[0-9a-f]{40}$/i.test(candidate)) {
+        try {
+          if (repository.isAncestor(candidate, head)) base = candidate;
+        } catch {
+          base = undefined;
+        }
+      }
+      if (!base) {
+        const selectFallback = event === "schedule" ? selectAll : selectRuntime;
+        selectFallback(
+          request.baselineReason || "No valid successful baseline ancestor",
+        );
+      }
+    }
+    if (base) {
+      files = repository.changedFiles(base, head);
+      const commentsOnly =
+        event === "pull_request" &&
+        request.commentMerge &&
+        verifiedCommentRemovals(
+          repository,
+          request.base,
+          request.commentMerge,
+          files,
+        );
+      if (commentsOnly)
+        reasons.push("Verified standalone TypeScript comment removals");
+      else for (const file of files) classifyFile(file, base, head);
+      if (!commentsOnly && !selected.apple)
+        changedAppleTests = changedDarwinCandidates(repository, head, files);
+    }
+    if (event === "schedule") selected.code = true;
+  }
+  selected.runtime ||= selected.package;
+  const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
+  const intel =
+    tier === "full"
+      ? [{ os: "macos-15-intel", platform: "darwin", architecture: "x64" }]
+      : [];
+  const matrix = {
+    include: selected.package
+      ? [
+          linux,
+          { os: "ubuntu-24.04-arm", platform: "linux", architecture: "arm64" },
+          { os: "macos-15", platform: "darwin", architecture: "arm64" },
+          ...intel,
+        ]
+      : [linux],
+  };
+  let checkedOutFiles;
+  const listCheckedOutFiles = () =>
+    (checkedOutFiles ??= repository.listFiles("HEAD", []));
+  const testSelection = planTestSelection({
+    files,
+    event,
+    tier,
+    code: selected.code,
+    snapshot: {
+      list: listCheckedOutFiles,
+      read: (paths) => repository.readFiles("HEAD", paths),
+    },
+  });
+  const selectedSources =
+    testSelection.mode === "selected" && (!selected.apple || !selected.package)
+      ? repository.readFiles("HEAD", testSelection.files)
+      : new Map();
+  const appleCandidates = selected.apple
+    ? []
+    : [
+        ...new Set([
+          ...changedAppleTests,
+          ...darwinCandidates(selectedSources),
+        ]),
+      ];
+  if (appleCandidates.length > 0) {
+    selected.apple = true;
+    reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
+  }
+  const windowsTestFiles = selected.package
+    ? []
+    : [...selectedSources]
+        .filter(([, source]) => mayGateTestToWindows(source))
+        .map(([file]) => file)
+        .sort();
+  if (windowsTestFiles.length > 0)
+    reasons.push(
+      `Affected Windows test candidates: ${windowsTestFiles.length}`,
+    );
+  const fastPullRequest = event === "pull_request" && tier === "fast";
+  const typedLintFiles =
+    fastPullRequest && selected.code
+      ? selectTypedLintFiles(files, listCheckedOutFiles)
+      : [];
+  return {
+    ...selected,
+    tier,
+    matrix,
+    files,
+    reasons,
+    testSelection,
+    advertisedSchemaChecks:
+      selected.code &&
+      !(
+        fastPullRequest &&
+        files.length > 0 &&
+        files.every(isTestFileExcludedFromBuild)
+      ),
+    appleTestFiles:
+      fastPullRequest && appleCandidates.length <= SELECTION_CAP
+        ? appleCandidates
+        : [],
+    appleSuites:
+      selected.apple &&
+      fastPullRequest &&
+      testSelection.mode === "selected" &&
+      files.every(
+        (path) =>
+          path.endsWith(".test.ts") && testSelection.files.includes(path),
+      )
+        ? ["selected"]
+        : ["tests", "formats"],
+    windowsTestFiles,
+    testShards: testShards(tier, testSelection),
+    typedLintFiles,
+  };
+}

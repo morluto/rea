@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { z } from "zod";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import {
@@ -6,7 +7,10 @@ import {
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { digestSchema } from "../domain/digests.js";
-import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import {
+  compareUtf16Strings,
+  uniqueSorted,
+} from "../domain/canonicalOrdering.js";
 import { firmwareLogicalPath } from "./FirmwareFiles.js";
 
 const integer = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -65,18 +69,16 @@ const multiFile = z.object({
   extraction_reports: z.array(jsonValueSchema),
 });
 const hashes = z.object({ sha256: digestSchema });
-/**
- * The provider's structured missing-dependency report. Non-strict on purpose:
- * unfamiliar extra fields stay in retained diagnostics, only the dependency
- * names are derived here.
- */
+const fileMagic = z.object({ mime_type: z.string() });
+const chunkDetail = z.object({
+  handler_name: z.string(),
+  is_encrypted: z.boolean(),
+  extraction_reports: z.array(jsonValueSchema),
+});
 const missingDependency = z.object({
   __typename__: z.literal("ExtractorDependencyNotFoundReport"),
   dependencies: z.array(z.string()),
 });
-// Unblob reports resolved extraction problems and warnings alongside errors.
-// The declared severity owns failure; a diagnostic's presence or class name
-// alone does not establish that extraction failed.
 const extractionError = z.object({ severity: z.literal("ERROR") });
 type ExtractionFailureKind =
   | "missing-extractor-dependency"
@@ -84,31 +86,36 @@ type ExtractionFailureKind =
 type DependencyFacts = { readonly names: Set<string>; unnamed: boolean };
 interface ExtractionProblemFacts {
   readonly failureKinds: ExtractionFailureKind[];
-  /** null means no dependency report; unnamed preserves unavailable identity. */
   readonly dependencies: DependencyFacts | null;
 }
-/** Parse each stage's direct problems once; nested diagnostic traversal is separate. */
 const extractionProblemFacts = (
   reports: readonly unknown[],
 ): ExtractionProblemFacts => {
   const kinds = new Set<ExtractionFailureKind>();
   let dependencies: DependencyFacts | null = null;
   for (const item of reports) {
-    const parsed = missingDependency.safeParse(item);
-    if (parsed.success) {
+    if (typeof item !== "object" || item === null) continue;
+    const candidate = item as Record<string, unknown>;
+    const parsed =
+      candidate.__typename__ === "ExtractorDependencyNotFoundReport"
+        ? missingDependency.safeParse(item)
+        : null;
+    if (parsed?.success) {
       kinds.add("missing-extractor-dependency");
       dependencies ??= { names: new Set<string>(), unnamed: false };
       if (parsed.data.dependencies.length === 0) dependencies.unnamed = true;
       for (const name of parsed.data.dependencies)
         if (name === "") dependencies.unnamed = true;
         else dependencies.names.add(name);
-    } else if (extractionError.safeParse(item).success)
+    } else if (
+      candidate.severity === "ERROR" &&
+      extractionError.safeParse(item).success
+    )
       kinds.add("extractor-failure");
   }
   return { failureKinds: [...kinds], dependencies };
 };
 
-/** Callers select the owner key; absence and an unnamed failure stay distinct. */
 const accumulateDependencies = (
   owners: Map<string, DependencyFacts>,
   key: string,
@@ -144,7 +151,6 @@ const known = new Set([
   "MultiFileReport",
 ]);
 
-/** Collect the named extractors from any dependency report nested in one value. */
 const diagnosticDependencyNames = (value: unknown): string[] => {
   // Producer-controlled name volume must not make deduplication quadratic;
   // a Set keeps collection linear and uniqueSorted restores canonical order.
@@ -157,25 +163,15 @@ const diagnosticDependencyNames = (value: unknown): string[] => {
     if (typeof node !== "object" || node === null) return;
     const failure = missingDependency.safeParse(node);
     if (failure.success) {
-      // Empty names carry unknown identity, not evidence against the known
-      // names in the same declaration. Ownership facts retain that unknown;
-      // diagnostics project only names and keep the complete source report.
       for (const dependency of failure.data.dependencies)
         if (dependency !== "") found.add(dependency);
     }
-    // A declaration may also carry nested producer diagnostics. Its own
-    // admission does not determine whether those independent reports exist.
     for (const child of Object.values(node)) visit(child);
   };
   visit(value);
   return [...found];
 };
 
-/**
- * Name the missing extractors and the producing stage for one extraction
- * problem so a caller can act without decoding the raw report. The original
- * report stays retained alongside the normalized fields.
- */
 const extractionDiagnostic = (
   inputPath: string,
   stage: string | null,
@@ -192,7 +188,6 @@ const extractionDiagnostic = (
   };
 };
 
-/** Interpret the pinned Binwalk report without inventing validated region lengths. */
 export const normalizeBinwalkReport = (
   raw: unknown,
   inputPath: string,
@@ -227,7 +222,6 @@ export const normalizeBinwalkReport = (
   });
 };
 
-/** Normalize Unblob's unordered task graph, retaining unknown and failed analyses. */
 export const normalizeUnblobReport = (
   raw: unknown,
   context: {
@@ -301,8 +295,14 @@ export const normalizeUnblobReport = (
   const seen = new Set<string>();
   const taskFailures = new Set<string>();
   const missingDependencies = new Map<string, DependencyFacts>();
-  /** Dependencies reported by one chunk's extraction, keyed with its chunk id. */
-  const chunkMissingDependencies = new Map<string, DependencyFacts>();
+  const chunkMissingDependencies = new Map<
+    string,
+    {
+      readonly input_path: string;
+      readonly provider_id: string;
+      readonly facts: DependencyFacts;
+    }
+  >();
   const dependencyRows = (
     facts: DependencyFacts,
   ): readonly { dependencies: readonly string[] }[] => [
@@ -320,9 +320,16 @@ export const normalizeUnblobReport = (
       );
     seen.add(path);
     if (record.task.depth >= context.maxDepth) depths.push(path);
-    const metadata = record.reports.find(
-      (r) => r.__typename__ === "StatReport",
-    );
+    let metadata: (typeof record.reports)[number] | undefined;
+    let hash: (typeof record.reports)[number] | undefined;
+    let magic: (typeof record.reports)[number] | undefined;
+    for (const r of record.reports) {
+      if (metadata === undefined && r.__typename__ === "StatReport")
+        metadata = r;
+      else if (hash === undefined && r.__typename__ === "HashReport") hash = r;
+      else if (magic === undefined && r.__typename__ === "FileMagicReport")
+        magic = r;
+    }
     if (metadata === undefined)
       throw new AnalysisOutputError(
         "extract_firmware",
@@ -348,17 +355,10 @@ export const normalizeUnblobReport = (
         "Selected input was not reported as a regular file",
       );
     sizes.set(path, parsedStat.size);
-    const hash = record.reports.find((r) => r.__typename__ === "HashReport");
-    const magic = record.reports.find(
-      (r) => r.__typename__ === "FileMagicReport",
-    );
     if (parsedStat.is_file && !parsedStat.is_link)
       files.set(path, {
         sha256: hash === undefined ? null : hashes.parse(hash).sha256,
-        mimeType:
-          magic === undefined
-            ? null
-            : z.object({ mime_type: z.string() }).parse(magic).mime_type,
+        mimeType: magic === undefined ? null : fileMagic.parse(magic).mime_type,
         depth: record.task.depth,
       });
     for (const item of record.reports) {
@@ -396,32 +396,29 @@ export const normalizeUnblobReport = (
             `Invalid chunk bounds for ${path}`,
           );
         const detail =
-          item.__typename__ === "ChunkReport"
-            ? z
-                .object({
-                  handler_name: z.string(),
-                  is_encrypted: z.boolean(),
-                  extraction_reports: z.array(jsonValueSchema),
-                })
-                .parse(item)
-            : null;
+          item.__typename__ === "ChunkReport" ? chunkDetail.parse(item) : null;
         const problems = extractionProblemFacts(
           detail?.extraction_reports ?? [],
         );
-        // Chunk-nested reports retain their owning chunk, not the whole task.
-        accumulateDependencies(
-          chunkMissingDependencies,
-          JSON.stringify([path, parsed.id]),
-          problems.dependencies,
-        );
+        if (problems.dependencies !== null) {
+          const chunkKey = JSON.stringify([path, parsed.id]);
+          const knownChunk = chunkMissingDependencies.get(chunkKey);
+          if (knownChunk === undefined) {
+            chunkMissingDependencies.set(chunkKey, {
+              input_path: path,
+              provider_id: parsed.id,
+              facts: problems.dependencies,
+            });
+          } else {
+            for (const name of problems.dependencies.names)
+              knownChunk.facts.names.add(name);
+            knownChunk.facts.unnamed ||= problems.dependencies.unnamed;
+          }
+        }
         if (detail !== null)
           for (const problem of detail.extraction_reports) {
             diagnostics.push(
-              extractionDiagnostic(
-                path,
-                detail.handler_name,
-                jsonValueSchema.parse(problem),
-              ),
+              extractionDiagnostic(path, detail.handler_name, problem),
             );
           }
         addBlobOrigin(path, parsed.id, {
@@ -458,8 +455,6 @@ export const normalizeUnblobReport = (
               jsonValueSchema.parse(item),
             ),
           );
-          // The report owns its failure and dependencies. A produced subtask
-          // is a derivation, not a new owner for the parent's report.
           const problems = extractionProblemFacts(parsed.extraction_reports);
           const dependencies = problems.dependencies;
           const rows = [
@@ -522,11 +517,8 @@ export const normalizeUnblobReport = (
   const reachable = new Set(["$input"]);
   const pending = ["$input"];
   const childrenByParent = new Map<string, string[]>();
-  for (const edge of derivations) {
-    const children = childrenByParent.get(edge.parent_path) ?? [];
-    children.push(edge.child_path);
-    childrenByParent.set(edge.parent_path, children);
-  }
+  for (const edge of derivations)
+    appendToMapList(childrenByParent, edge.parent_path, edge.child_path);
   while (pending.length > 0) {
     const parent = pending.pop();
     for (const child of childrenByParent.get(parent ?? "") ?? []) {
@@ -540,28 +532,40 @@ export const normalizeUnblobReport = (
       "extract_firmware",
       "Report contains tasks disconnected from the selected input",
     );
-  // A producer can emit no UnknownChunkReport for an opaque file. Compute
-  // examined byte coverage from reported intervals rather than from empty errors.
   const unclassifiedRanges: {
     input_path: string;
     range: { offset: number; length: number };
-    root_file_range: { offset: number; length: number };
+    root_file_range: { offset: number; length: number } | null;
   }[] = [];
-  let coveredEnd = 0;
-  const gap = (offset: number, length: number) =>
-    unclassifiedRanges.push({
-      input_path: "$input",
-      range: { offset, length },
-      root_file_range: { offset: context.offset + offset, length },
-    });
-  for (const chunk of chunks
-    .filter((chunk) => chunk.input_path === "$input")
-    .sort((left, right) => left.range.offset - right.range.offset)) {
-    if (chunk.range.offset > coveredEnd)
-      gap(coveredEnd, chunk.range.offset - coveredEnd);
-    coveredEnd = Math.max(coveredEnd, chunk.range.offset + chunk.range.length);
+  const chunksByPath = new Map<string, (typeof chunks)[number][]>();
+  for (const chunk of chunks)
+    appendToMapList(chunksByPath, chunk.input_path, chunk);
+  for (const [path, size] of [...sizes].sort(([left], [right]) =>
+    compareUtf16Strings(left, right),
+  )) {
+    if (!files.has(path)) continue;
+    let coveredEnd = 0;
+    const gap = (offset: number, length: number) =>
+      unclassifiedRanges.push({
+        input_path: path,
+        range: { offset, length },
+        root_file_range:
+          path === "$input"
+            ? { offset: context.offset + offset, length }
+            : null,
+      });
+    for (const chunk of (chunksByPath.get(path) ?? []).sort(
+      (left, right) => left.range.offset - right.range.offset,
+    )) {
+      if (chunk.range.offset > coveredEnd)
+        gap(coveredEnd, chunk.range.offset - coveredEnd);
+      coveredEnd = Math.max(
+        coveredEnd,
+        chunk.range.offset + chunk.range.length,
+      );
+    }
+    if (coveredEnd < size) gap(coveredEnd, size - coveredEnd);
   }
-  if (coveredEnd < context.length) gap(coveredEnd, context.length - coveredEnd);
   return {
     files,
     sizes,
@@ -593,15 +597,14 @@ export const normalizeUnblobReport = (
             ? 1
             : 0,
       ),
-    chunk_missing_dependencies: [...chunkMissingDependencies.entries()]
-      .flatMap(([key, facts]) => {
-        const [input_path, provider_id] = JSON.parse(key) as [string, string];
-        return dependencyRows(facts).map(({ dependencies }) => ({
+    chunk_missing_dependencies: [...chunkMissingDependencies.values()]
+      .flatMap(({ input_path, provider_id, facts }) =>
+        dependencyRows(facts).map(({ dependencies }) => ({
           input_path,
           provider_id,
           dependencies,
-        }));
-      })
+        })),
+      )
       .sort((left, right) =>
         `${left.input_path}\u0000${left.provider_id}` <
         `${right.input_path}\u0000${right.provider_id}`

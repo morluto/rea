@@ -25,19 +25,6 @@ const REQUIRED_LLM_TOPICS = [
   "analyze-javascript-application",
 ];
 
-/**
- * Derive agent setup support from the doctor node check and automated Hopper
- * installer applicability from the facts their owners parse.
- *
- * Host readiness and installer applicability are different facts: a
- * distribution REA supports can still be absent from the Hopper package's
- * tested list, or run on an architecture the package lacks, so the doctor host
- * check cannot answer the second question. On Linux, Hopper readiness is
- * required only where the automated installer applies; elsewhere setup never
- * provides Hopper. Applicability stays undefined when its owning fact is
- * unavailable, which is distinct from a host known to lack an automated
- * installer.
- */
 export function packageSetupSupport(checks, host) {
   const supportedSetupHost =
     checks?.find(({ name }) => name === "node")?.ok === true;
@@ -50,12 +37,6 @@ export function packageSetupSupport(checks, host) {
   return { supportedSetupHost, hopperReadinessRequired, hopperSetupSupported };
 }
 
-/**
- * Whether `rea setup --install-hopper` can install Hopper automatically here.
- * On macOS the doctor host check already is the owner's installer predicate
- * (macOS 12 or later); on Linux it reports REA host support instead, so the
- * distribution's own parsed applicability governs.
- */
 function hopperInstallerSupported(host, hostCheckOk) {
   if (host.platform === "win32") return false;
   if (host.platform === "linux")
@@ -63,12 +44,6 @@ function hopperInstallerSupported(host, hostCheckOk) {
   return hostCheckOk;
 }
 
-/**
- * The distribution facts the Hopper installer owner parses, taken from the
- * built application so the verifier follows the predicate the package ships.
- * Loaded only where a distribution can exist, which also keeps the derivation
- * above testable without a build.
- */
 async function readHostLinuxDistribution() {
   if (process.platform !== "linux") return undefined;
   const { readLinuxDistribution } =
@@ -76,7 +51,6 @@ async function readHostLinuxDistribution() {
   return readLinuxDistribution(process.arch);
 }
 
-/** Validate --help, --llms, and doctor output and determine host setup support. */
 export async function verifyPackageDiscovery({ commands, cli, environment }) {
   const help = await commands.run(cli, ["--help"], environment);
   const llms = await commands.run(cli, ["--llms"], environment);

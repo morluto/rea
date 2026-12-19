@@ -1,8 +1,24 @@
+import { encodeUleb } from "../../../src/native/BinaryInteger.fixture.js";
 import { dosMz } from "../../../src/domain/binaryTarget.fixture.js";
 import { lstat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Actual filesystem paths that fail before Go artifact acquisition begins. */
+import {
+  readGoBinaryImageFromHandle,
+  type ReadGoBinaryImageOptions,
+} from "../../../src/go/GoBinaryImage.js";
+import { bufferByteSource } from "../../../src/domain/byteSource.js";
+
+export const readGoFixture = (
+  bytes: Buffer,
+  options?: ReadGoBinaryImageOptions,
+) =>
+  readGoBinaryImageFromHandle(
+    bufferByteSource(bytes, 4096),
+    options,
+    async () => {},
+  );
+
 export const createGoBinaryPathFailureFixture = async (
   root: string,
   expectedErrno: "ELOOP" | "ENAMETOOLONG",
@@ -35,7 +51,6 @@ export const createGoBinaryPathFailureFixture = async (
   throw new Error(`Expected native lstat to reject path fixture: ${path}`);
 };
 
-/** Producer-shaped Go metadata used for portable binary format regressions. */
 export const GO_MODULE_TEXT =
   "path\texample.com/tool/cmd/tool\n" +
   "mod\texample.com/tool\t(devel)\t\n" +
@@ -48,7 +63,6 @@ export const GO_MODULE_TEXT =
 const MODULE_START = Buffer.from("3077af0c9274080241e1c107e6d618e6", "hex");
 const MODULE_END = Buffer.from("f932433186182072008242104116d8f2", "hex");
 
-/** Build an authored, file-backed ELF/PE/Mach-O image without executing code. */
 export const createGoBinaryFixture = (
   options: {
     format?: "elf" | "pe" | "macho";
@@ -108,9 +122,9 @@ export const createGoBinaryFixture = (
   let versionOffset: number;
   let moduleOffset: number;
   if (encoding === "inline") {
-    const versionLength = encodeVarint(version.length);
+    const versionLength = encodeUleb(version.length);
     versionOffset = headerOffset + 32 + versionLength.length;
-    const moduleLength = encodeVarint(moduleBytes.length);
+    const moduleLength = encodeUleb(moduleBytes.length);
     moduleOffset = versionOffset + version.length + moduleLength.length;
     versionLength.copy(bytes, headerOffset + 32);
     version.copy(bytes, versionOffset);
@@ -141,7 +155,6 @@ export const createGoBinaryFixture = (
   return { bytes, headerOffset, versionOffset, moduleOffset, moduleBytes };
 };
 
-/** Legacy strings in declared PE header memory, with the record still in .data. */
 export const createGoPeHeaderPointerFixture = (
   bits: 32 | 64,
   placement: "contents" | "descriptors",
@@ -159,10 +172,10 @@ export const createGoPeHeaderPointerFixture = (
   };
   const section = 152 + bytes.readUInt16LE(148);
   bytes.writeUInt16LE(0x22, 150);
-  bytes.writeUInt32LE(4096, 184); // SectionAlignment.
-  bytes.writeUInt32LE(512, 188); // FileAlignment.
-  bytes.writeUInt32LE(8192, 208); // SizeOfImage.
-  bytes.writeUInt32LE(1024, 212); // SizeOfHeaders.
+  bytes.writeUInt32LE(4096, 184);
+  bytes.writeUInt32LE(512, 188);
+  bytes.writeUInt32LE(8192, 208);
+  bytes.writeUInt32LE(1024, 212);
   bytes.writeUInt32LE(4096, section + 12);
   const sectionAddress = (offset: number) => 0x11000 + offset - 1024;
   word(headerOffset + 16, sectionAddress(1536));
@@ -189,7 +202,6 @@ export const createGoPeHeaderPointerFixture = (
   return { ...fixture, versionOffset, moduleOffset };
 };
 
-/** A pointer string or its two-word descriptor crossing adjacent ELF PT_LOADs. */
 export const createGoCrossLoadPointerFixture = (
   placement: "contents" | "descriptor",
 ) => {
@@ -207,7 +219,7 @@ export const createGoCrossLoadPointerFixture = (
   bytes.writeBigUInt64LE(4096n, 216);
   bytes.writeBigUInt64LE(4096n, 224);
   bytes.writeBigUInt64LE(4096n, 232);
-  bytes.writeBigUInt64LE(32n, 416); // Named discovery section contains only the record.
+  bytes.writeBigUInt64LE(32n, 416);
   const moduleOffset = 5000;
   fixture.moduleBytes.copy(bytes, moduleOffset);
   bytes.writeBigUInt64LE(0x10000n + BigInt(moduleOffset), 1552);
@@ -227,7 +239,6 @@ export const createGoCrossLoadPointerFixture = (
   return { ...fixture, bytes, versionOffset, moduleOffset };
 };
 
-/** Build an ELF inline record with a selected aggregate string-content size. */
 export const createGoInlineAggregateFixture = (contentBytes: number) => {
   const fixture = createGoBinaryFixture({ moduleText: "" });
   const version = Buffer.from("v");
@@ -237,21 +248,19 @@ export const createGoInlineAggregateFixture = (contentBytes: number) => {
   MODULE_START.copy(moduleBytes);
   MODULE_END.copy(moduleBytes, moduleBytes.length - MODULE_END.length);
   moduleBytes[moduleBytes.length - MODULE_END.length - 1] = 0x0a;
-  const versionLength = encodeVarint(version.length);
-  const moduleLength = encodeVarint(moduleBytes.length);
+  const versionLength = encodeUleb(version.length);
+  const moduleLength = encodeUleb(moduleBytes.length);
   const versionOffset = fixture.headerOffset + 32 + versionLength.length;
   const modulePrefixOffset = versionOffset + version.length;
   const moduleOffset = modulePrefixOffset + moduleLength.length;
   const end = moduleOffset + moduleBytes.length;
   const bytes = Buffer.alloc(Math.ceil(Math.max(4096, end) / 16) * 16);
   fixture.bytes.copy(bytes);
-  // Discovery names the header only; inline strings continue in PT_LOAD.
   bytes.writeBigUInt64LE(32n, 416);
   versionLength.copy(bytes, fixture.headerOffset + 32);
   version.copy(bytes, versionOffset);
   moduleLength.copy(bytes, modulePrefixOffset);
   moduleBytes.copy(bytes, moduleOffset);
-  // ELF64 PT_LOAD p_filesz/p_memsz, matching this fixture's native identity.
   bytes.writeBigUInt64LE(BigInt(bytes.length), 160);
   bytes.writeBigUInt64LE(BigInt(bytes.length), 168);
   return {
@@ -263,17 +272,14 @@ export const createGoInlineAggregateFixture = (contentBytes: number) => {
   };
 };
 
-/** Shorten the ELF file-backed load mapping while retaining the file bytes. */
 export const setGoElfLoadFileSize = (bytes: Buffer, size: number): void => {
   bytes.writeBigUInt64LE(BigInt(size), 160);
 };
 
-/** Set the Go Mach-O discovery section while leaving its segment unchanged. */
 export const setGoMachOSectionSize = (bytes: Buffer, size: number): void => {
   bytes.writeBigUInt64LE(BigInt(size), 144);
 };
 
-/** Shorten a Mach-O segment's file-backed range while retaining the file bytes. */
 export const setGoMachOSegmentFileSize = (
   bytes: Buffer,
   size: number,
@@ -281,7 +287,6 @@ export const setGoMachOSegmentFileSize = (
   bytes.writeBigUInt64LE(BigInt(size), 80);
 };
 
-/** Set the first PE section's declared virtual content size in an authored fixture. */
 export const setGoPeVirtualSize = (
   bytes: Buffer,
   virtualSize: number,
@@ -291,7 +296,6 @@ export const setGoPeVirtualSize = (
   bytes.writeUInt32LE(virtualSize, section + 8);
 };
 
-/** Two writable ELF loads, as in a PIE whose build info is in the later load. */
 export const createGoSplitElfFixture = (
   options: Parameters<typeof createGoBinaryFixture>[0] = {},
 ) => {
@@ -316,10 +320,11 @@ export const createGoSplitElfFixture = (
   return fixture;
 };
 
-/** Many file-backed ELF loads sharing a small input, without any metadata marker. */
-export const createGoOverlappingElfFixture = (duplicate = false): Buffer => {
-  const count = 257;
-  const size = 1024 * 1024;
+export const createGoOverlappingElfFixture = ({
+  duplicate = false,
+  count = 257,
+  size = 1024 * 1024,
+} = {}): Buffer => {
   const dataStart = 65536;
   const bytes = Buffer.alloc(dataStart + size + count * 16);
   createGoBinaryFixture({ sectionless: true, omitBuildInfo: true }).bytes.copy(
@@ -342,7 +347,6 @@ export const createGoOverlappingElfFixture = (duplicate = false): Buffer => {
   return bytes;
 };
 
-/** Embedded invalid UTF-8 alongside valid records, with exact independent byte expectations. */
 export const createGoBinaryByteStringFixture = () => {
   const version = Buffer.from("xgo1.26.0");
   const invalidLine = Buffer.from("build\t-tags=x");
@@ -395,7 +399,6 @@ export const createGoBinaryByteStringFixture = () => {
   };
 };
 
-/** Unsupported DOS/Windows carriers and damaged PE records for public diagnostics. */
 export const createGoBinaryDiagnosticFixtures = () => {
   const unsupported = [
     { name: "dos-short", bytes: dosMz(16) },
@@ -422,12 +425,9 @@ export const createGoBinaryDiagnosticFixtures = () => {
     { name: "damaged-pe", bytes: damagedPe },
     ...highBitSignatures,
   ];
-  const absentDirectories = createGoBinaryFixture({ format: "pe" }).bytes;
-  absentDirectories.writeUInt32LE(1, 152 + 108);
   const shortOptionalHeaders = [0, 1].map((size) => {
     const bytes = createGoBinaryFixture({ format: "pe" }).bytes;
     bytes.writeUInt16LE(size, 148);
-    // Bytes following the declared header must not supply its magic field.
     bytes.fill(0xff, 152 + size, 154);
     return { name: `optional-header-${String(size)}-bytes`, bytes };
   });
@@ -442,29 +442,21 @@ export const createGoBinaryDiagnosticFixtures = () => {
       code: "unsupported_target" as const,
       details: { operation: "inspect_go_binary" },
     })),
-    ...[
-      { name: "absent-directories", bytes: absentDirectories },
-      ...shortOptionalHeaders,
-    ].map((fixture) => ({
+    ...shortOptionalHeaders.map((fixture) => ({
       ...fixture,
-      code: "invalid_request" as const,
+      code: "unsupported_target" as const,
       details: {
         operation: "inspect_go_binary",
-        issues: [{ path: ["path"], reason: "invalid_format" }],
+        reason: "Only PE32 and PE32+ image optional headers are supported",
       },
     })),
   ];
 };
 
-const encodeVarint = (input: number): Buffer => {
-  let value = BigInt(input);
-  const bytes: number[] = [];
-  while (value >= 128n) {
-    bytes.push(Number(value & 127n) | 128);
-    value >>= 7n;
-  }
-  bytes.push(Number(value));
-  return Buffer.from(bytes);
+export const createGoBinaryOneDirectoryFixture = () => {
+  const fixture = createGoBinaryFixture({ format: "pe" });
+  fixture.bytes.writeUInt32LE(1, 152 + 108);
+  return fixture;
 };
 
 const writeFixtureContainer = (

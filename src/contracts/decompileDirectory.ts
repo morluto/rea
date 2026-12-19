@@ -2,23 +2,20 @@ import { z } from "zod";
 
 import { digestSchema } from "../domain/digests.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
+import { analysisSourceDescriptorSchema } from "../domain/analysisSource.js";
+import { pseudocodeAbsenceSchema } from "../domain/native/pseudocodeAbsence.js";
+import { pseudocodeRepresentationFactSchema } from "../domain/native/pseudocodeRepresentation.js";
 
-/** On-disk journal. Append-only so a crash keeps committed function files. */
 export const DECOMPILE_DIRECTORY_JOURNAL_NAME = "decompile-journal.jsonl";
 
-/** Derived catalog of the journal. It never contains pseudocode. */
 export const DECOMPILE_DIRECTORY_INDEX_NAME = "decompile-index.json";
 
-/** Directory of one `.c` file per function, named from the canonical address. */
 export const DECOMPILE_DIRECTORY_FUNCTIONS_DIRECTORY = "functions";
 
-/** First supported journal version. */
 export const DECOMPILE_DIRECTORY_VERSION = 1;
 
-/** Failure reasons returned inline. The index keeps every reason. */
 export const DECOMPILE_DIRECTORY_INLINE_FAILURE_LIMIT = 32;
 
-/** JSON-encoded UTF-8 bytes for one inline failure-detail array. */
 export const DECOMPILE_DIRECTORY_INLINE_FAILURE_BYTES = 2_048;
 
 const layoutSchema = z.enum(["address", "dwarf"]);
@@ -49,17 +46,17 @@ const bodySchema = z.discriminatedUnion("available", [
   }),
 ]);
 
-/**
- * written: a file holds the pseudocode. failed: no file, with a reason.
- * external: procedure_info classifies the function as external. No file is
- * written and no pseudocode is requested; the body fact is kept as observed.
- */
 const functionStatusSchema = z.enum(["written", "failed", "external"]);
 
 const failureFields = {
   address: z.string().min(1),
   code: z.string().min(1),
   message: z.string().min(1),
+  pseudocode_absence: pseudocodeAbsenceSchema
+    .exactOptional()
+    .describe(
+      "The provider's reported reason for null pseudocode; omitted after the name to fit the inline text budget, and always kept in the index.",
+    ),
 };
 
 const failureSchema = z.union([
@@ -82,10 +79,6 @@ export type DecompileDirectoryInlineFailure = z.infer<typeof failureSchema>;
 const countSchema = (description: string) =>
   z.number().int().min(0).describe(description);
 
-/**
- * Caller input for writing pseudocode to a directory.
- * The workflow parses this once at the CLI and MCP boundaries.
- */
 export const decompileDirectoryInputSchema = z.strictObject({
   output_directory: absoluteLocalPathStringSchema.describe(
     "Absolute output directory. The parent must exist. The directory itself must be absent unless resume is true. One run at a time may use a directory; a second run is refused while the first holds it.",
@@ -100,6 +93,12 @@ export const decompileDirectoryInputSchema = z.strictObject({
     .default(false)
     .describe(
       "Continue a journal for the same target SHA-256, provider, analysis profile, and layout. Both digests must be known. Verified files and functions recorded as external are skipped, conflicting files are left unchanged, and functions not yet tried run before retries of recorded failures.",
+    ),
+  retry_failed: z
+    .enum(["independent_fresh"])
+    .optional()
+    .describe(
+      "For a null result explicitly reported as a function failure, retain the failure and try an independent decompile when supported. It can use different analysis context; errors and omissions without that typed fact are not retried.",
     ),
   name: z
     .string()
@@ -143,7 +142,6 @@ export type DecompileDirectoryInput = z.output<
   typeof decompileDirectoryInputSchema
 >;
 
-/** Small tool result. Pseudocode stays in the output files. */
 export const decompileDirectoryManifestSchema = z
   .strictObject({
     output_directory: z
@@ -200,9 +198,16 @@ export const decompileDirectoryManifestSchema = z
       .describe(
         "SHA-256 of the analyzed target, or null when the observation has no file subject.",
       ),
+    inventory_limitations: z
+      .array(z.string())
+      .describe(
+        "Limitations reported by this call's procedure inventory. They describe the selection that produced this run, not every historical function record in the directory.",
+      ),
     limitations: z
       .array(z.string())
-      .describe("Limits of this export. Pseudocode is not included."),
+      .describe(
+        "Limits of this export directory. The body-coverage caveat counts every retained function record, including records earlier runs wrote. Pseudocode is not included.",
+      ),
     resume: z.boolean().describe("Whether this call continued a journal."),
   })
   .superRefine((manifest, context) => {
@@ -230,7 +235,6 @@ export const decompileDirectoryManifestSchema = z
       });
   });
 
-/** One latest journal outcome, without pseudocode. */
 export const decompileDirectoryFunctionSchema = z
   .strictObject({
     address: z.string().min(1),
@@ -245,6 +249,24 @@ export const decompileDirectoryFunctionSchema = z
       )
       .optional(),
     sha256: digestSchema.optional(),
+    provider_source: z
+      .discriminatedUnion("status", [
+        z.strictObject({
+          status: z.literal("reported"),
+          source: analysisSourceDescriptorSchema,
+        }),
+        z.strictObject({
+          status: z.literal("unknown"),
+          reason: z.enum([
+            "source_not_available",
+            "existing_file_origin_unknown",
+          ]),
+        }),
+      ])
+      .optional(),
+    pseudocode_language: pseudocodeRepresentationFactSchema.optional(),
+    pseudocode_representation: pseudocodeRepresentationFactSchema.optional(),
+    pseudocode_absence: pseudocodeAbsenceSchema.optional(),
     body: bodySchema,
     failure: z
       .strictObject({
@@ -252,7 +274,6 @@ export const decompileDirectoryFunctionSchema = z
         message: z.string().min(1),
       })
       .optional(),
-    /** Complete provider caveats of the observations this attempt used. */
     limitations: z.array(z.string().min(1)).min(1).optional(),
   })
   .superRefine((record, context) => {
@@ -263,7 +284,9 @@ export const decompileDirectoryFunctionSchema = z
           ? record.failure !== undefined
           : record.relative_path === undefined &&
             record.sha256 === undefined &&
-            record.failure === undefined;
+            record.failure === undefined &&
+            record.pseudocode_language === undefined &&
+            record.pseudocode_representation === undefined;
     if (!valid)
       context.addIssue({
         code: "custom",
@@ -276,7 +299,6 @@ export type DecompileDirectoryFunctionRecord = z.infer<
   typeof decompileDirectoryFunctionSchema
 >;
 
-/** Header of a decompile journal. Identity for resume. */
 export const decompileJournalHeaderSchema = z.strictObject({
   kind: z.literal("header"),
   version: z.literal(DECOMPILE_DIRECTORY_VERSION),
@@ -290,7 +312,6 @@ export type DecompileJournalHeader = z.infer<
   typeof decompileJournalHeaderSchema
 >;
 
-/** One appended function outcome. */
 export const decompileJournalFunctionSchema =
   decompileDirectoryFunctionSchema.safeExtend({
     kind: z.literal("function"),
@@ -301,7 +322,22 @@ export const decompileJournalLineSchema = z.discriminatedUnion("kind", [
   decompileJournalFunctionSchema,
 ]);
 
-/** Index rewritten from the journal at the end of a call. */
+const decompileSelectionSchema = z.strictObject({
+  name: z.string().nullable(),
+  namespace: z.string().nullable(),
+  address_start: z.string().nullable(),
+  address_end: z.string().nullable(),
+  limit: z.number().int().min(1).nullable(),
+});
+
+const decompileLatestRunSchema = z.strictObject({
+  resume: z.boolean(),
+  selected: countSchema("Functions matching this run's filter."),
+  excluded: countSchema("Inventory functions excluded by this run's filter."),
+  selection: decompileSelectionSchema,
+  inventory_limitations: z.array(z.string()),
+});
+
 export const decompileDirectoryIndexSchema = z.strictObject({
   version: z.literal(DECOMPILE_DIRECTORY_VERSION),
   target_sha256: digestSchema.nullable(),
@@ -309,14 +345,23 @@ export const decompileDirectoryIndexSchema = z.strictObject({
   analysis_profile_digest: digestSchema.nullable(),
   layout: layoutSchema,
   layout_status: z.enum(["address", "debug_layout_unavailable"]),
-  limitations: z.array(z.string()),
+  latest_run: decompileLatestRunSchema
+    .optional()
+    .describe(
+      "Selection and inventory limitations owned by the run that last rewrote this index. Absent in indexes written before this field existed.",
+    ),
+  limitations: z
+    .array(z.string())
+    .describe(
+      "Limits of this export directory. The body-coverage caveat counts every retained function record, including records earlier runs wrote.",
+    ),
   functions: z.array(decompileDirectoryFunctionSchema),
 });
 
-/**
- * A function file path owned by this export: `functions/<safe>.c` with one
- * path segment and no traversal.
- */
+export type DecompileDirectoryIndex = z.infer<
+  typeof decompileDirectoryIndexSchema
+>;
+
 export const isDecompileFunctionRelativePath = (value: string): boolean => {
   if (value.includes("\\") || value.includes("\0")) return false;
   const [directory, name, extra] = value.split("/");

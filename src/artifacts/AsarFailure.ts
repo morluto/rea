@@ -1,6 +1,10 @@
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
+import {
+  ArtifactReaderFailure,
+  malformedArtifact,
+} from "../resources/index.js";
+import { InternalInvariantError } from "../domain/internalInvariant.js";
 
-/** Preserve cancellation at the ASAR boundary with its original abort reason. */
 export const asarCancellationFailure = (
   reason: unknown,
 ): ArtifactReaderFailure =>
@@ -9,26 +13,28 @@ export const asarCancellationFailure = (
   });
 
 export const assertAsarReadActive = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true) throw asarCancellationFailure(signal.reason);
+  if (isAborted(signal)) throw asarCancellationFailure(signal.reason);
 };
 
-/** Classify ASAR boundary failures without replacing ownership-bearing errors. */
 export const asarFailure = (
   path: string,
   operation: string,
   cause: unknown,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
+  if (cause instanceof InternalInvariantError) throw cause;
   if (isFilesystemFailure(cause))
     return new ArtifactReaderFailure(
       "io",
       `Could not ${operation} ASAR at ${path}: ${cause.message}`,
       { cause },
     );
-  return new ArtifactReaderFailure(
-    "format",
+  return malformedArtifact(
+    "asar",
     `Malformed ASAR during ${operation}: ${path}`,
-    { cause },
+    {
+      cause,
+    },
   );
 };
 

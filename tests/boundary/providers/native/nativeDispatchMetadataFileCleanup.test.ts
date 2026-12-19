@@ -10,7 +10,6 @@ import {
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-/** Open a real target and make only its admitted descriptor's close reject until released. */
 const fixture = async (bindActualDigest: boolean, admissionFailure?: Error) => {
   const root = await createTestTempDirectory("rea-native-dispatch-close-");
   const path = join(root, "fixture.macho");
@@ -56,14 +55,12 @@ it("keeps the integrity failure primary and retains the target descriptor when c
   const { client, path, state } = await fixture(false);
 
   const result = await client.execute("inspect_native_dispatch_metadata", {});
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected integrity and close failures");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toEqual([path]);
   expect(result.error.cleanupPrimary?._tag).toBe("EvidenceIntegrityError");
   expect(state.attempts).toBe(1);
 
-  // Client close retries the exact retained descriptor without reopening it.
   const held = await client.close();
   expect(held.ok).toBe(false);
   expect(state.attempts).toBe(2);
@@ -79,7 +76,6 @@ it("reports a completed read whose close rejects as retained cleanup", async () 
   const { client, path, state } = await fixture(true);
 
   const result = await client.execute("inspect_native_dispatch_metadata", {});
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected the close failure");
   expect(result.error).toBeInstanceOf(ProviderCleanupError);
   expect(result.error.cleanupIncomplete).toBe(true);

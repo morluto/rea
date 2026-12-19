@@ -1,18 +1,18 @@
 import { z } from "zod";
 
-/** Observed hexadecimal coordinate; preserve padding and encoded space spelling. */
+export const OBSERVED_NATIVE_ADDRESS_PATTERN =
+  /^(?:(?:[A-Za-z0-9._~\x2d]|%[0-9A-F]{2})+:)?0x[0-9a-f]+$/u;
+
 export const nativeAddressObservationSchema = z
   .string()
-  .regex(/^(?:(?:[A-Za-z0-9._~\x2d]|%[0-9A-F]{2})+:)?0x[0-9a-f]+$/u);
+  .regex(OBSERVED_NATIVE_ADDRESS_PATTERN);
 
-/** Canonical hexadecimal coordinate, retaining its optional address space. */
 export const nativeAddressSchema = z
   .string()
   .regex(
     /^(?:(?:[A-Za-z0-9._~\x2d]|%[0-9A-F]{2})+:)?0x(?:0|[1-9a-f][0-9a-f]*)$/u,
   );
 
-/** Parse caller coordinates once, retaining address-space identity and numeric offset. */
 export const nativeAddressCoordinateInputSchema = z
   .string()
   .regex(/^(?:(?:[A-Za-z0-9._~\x2d]|%[0-9a-fA-F]{2})+:)?0[xX][0-9a-fA-F]+$/u)
@@ -30,7 +30,6 @@ export const nativeAddressCoordinateInputSchema = z
     };
   });
 
-/** Accept equivalent hexadecimal spellings without changing address-space identity. */
 export const nativeAddressInputSchema =
   nativeAddressCoordinateInputSchema.transform(
     ({ space, offset }) =>
