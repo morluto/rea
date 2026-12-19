@@ -49,13 +49,17 @@ If a runtime manager removes the registered executable, run
 `rea doctor --client <client-id> --json` before editing the configuration.
 Check `command_identity` separately from the registration's readiness `state`:
 
+- **`missing` state:** there is no registration to refresh. For example,
+  `rea doctor --client claude_code --json` can report an empty `command` and
+  `command_identity: "unknown"` when the user configuration has no REA entry.
+  Preview the addition with `rea setup --client claude_code --skill=false --dry-run`.
 - **`owned` and `stale`:** the launcher may point to another REA installation
   or runtime. Even if Node or Bun is gone, REA can recognize the saved script
   as the declared CLI of an installed `rea-agents` package. Preview the scoped
   setup plan above, approve the new launcher and restart the client. For a
   removed npm cache entry, see
   [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
-- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+- **Existing entry with `unknown` or `foreign` ownership:** setup leaves it alone. Back up
   the configuration and verify the launcher before following doctor's recovery
   instructions. A script argument alone does not identify an arbitrary missing
   executable as Node.
