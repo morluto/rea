@@ -263,6 +263,10 @@ def prepare_redirects(site):
 def prepare_assets(site):
     """Finish the shared publish artifact before it replaces the current preview."""
     from rcssmin import cssmin
+    for name in ("sitemap.xml", "examples/notes-example.zip"):
+        target = site / name
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"Generated output would overwrite {name}")
     stylesheet = site / "assets/styles.css"
     stylesheet.write_text(cssmin(stylesheet.read_text(encoding="utf-8")), encoding="utf-8")
     prepare_search_images(site)
