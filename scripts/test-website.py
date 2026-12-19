@@ -781,6 +781,24 @@ class WebsiteSearchChecks(unittest.TestCase):
                 errors = VERIFY.check_search_metadata(site, {})[1]
                 self.assertTrue(any("rea-social-card.png" in e for e in errors))
 
+    def test_social_preview_requires_decodable_pixels_even_with_valid_checksums(self):
+        from struct import pack
+        from PIL import Image, PngImagePlugin
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            card = site / "assets/rea-social-card.png"
+            card.parent.mkdir()
+            with card.open("wb") as stream:
+                stream.write(b"\x89PNG\r\n\x1a\n")
+                PngImagePlugin.putchunk(stream, b"IHDR", pack(">IIBBBBB", 1200, 630, 8, 2, 0, 0, 0))
+                PngImagePlugin.putchunk(stream, b"IDAT", b"invalid compressed pixels")
+                PngImagePlugin.putchunk(stream, b"IEND")
+            with Image.open(card) as image:
+                image.verify()
+            errors = VERIFY.check_search_metadata(site, {})[1]
+            self.assertTrue(any("Social preview PNG is invalid: assets/rea-social-card.png" in e for e in errors))
+
     def test_sitemap_and_verifier_use_active_head_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
