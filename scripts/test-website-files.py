@@ -373,6 +373,25 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
 
 
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
+    def test_html_style_attributes_check_local_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title><meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><div style="background:url(present.png)" style="background:url(duplicate.png)"></div>'
+                '<div style="background:image-set(&quot;missing.png&quot; 2x); /* url(comment.png) */"></div>'
+                '<template><img style="background:url(inert.png)"></template>'
+                '<p style="mask:url(missing.svg#mask)">Guide</p></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual([error for error in errors if error.startswith("index.html:")], [
+            "index.html: missing local target: missing.png",
+            "index.html: missing local target: missing.svg#mask",
+        ])
+        self.assertEqual(references, 3)
+
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
