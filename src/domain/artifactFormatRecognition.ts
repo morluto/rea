@@ -238,7 +238,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
       ? { state: "recognized", format: "apple-pef" }
       : undefined,
-  when("mql-program", hasMqlProgramMagic),
+  ({ prefix, fileSize }) =>
+    hasMqlProgramMagic(prefix, fileSize)
+      ? { state: "recognized", format: "mql-program" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasRomfsMagic(prefix, fileSize)
       ? { state: "recognized", format: "romfs" }
