@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a binary plist whose eight-byte header is cut to six or seven bytes as truncated in `inspect_artifact` instead of as complete. [#22012](https://github.com/morluto/rea/pull/22012). Thanks @sx4im.
+
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
