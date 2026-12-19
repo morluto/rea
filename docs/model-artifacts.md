@@ -223,13 +223,20 @@ Safetensors reports the header extent, exact string `__metadata__` values, dtype
 shape and declared data ranges. A null `__metadata__` is treated as omitted;
 unknown fields on tensor entries are ignored within the reader's 32-level JSON
 nesting limit, while the required dtype, shape and data offsets are still
-validated. JSON duplicate keys, invalid UTF-8, out-of-file
-ranges, overlaps, gaps, trailing unindexed data and known dtype/shape byte-length
-contradictions are rejected as an invalid `path` (public code `invalid_request`,
-category `invalid_input`, issue reason `invalid_format`), like any other
-malformed or truncated model header. A form outside the reader's coverage, such
-as a ZIP archive without a `<name>/data.pkl` record or a pickle protocol above
-5, is `unsupported_target`.
+validated.
+
+A damaged safetensors file returns `unsupported_target` with `details.format`
+set to `model`. Check `details.failure_kind` to decide how to recover.
+
+- `malformed` covers duplicate JSON keys, invalid UTF-8, overlapping ranges,
+  gaps, trailing unindexed data and byte lengths inconsistent with a known
+  dtype and shape. Select a well-formed copy.
+- `truncated` covers a recognized header or declared tensor range that extends
+  beyond the file. Compare `details.available_bytes` with
+  `details.required_bytes` and retrieve the complete file.
+
+A form outside the reader's coverage, such as a ZIP archive without a
+`<name>/data.pkl` record or a pickle protocol above 5, is `unsupported_target`.
 A missing, non-regular or otherwise unusable selected path is `target_unavailable`;
 host I/O or resource failures on a valid selection, such as `EMFILE` or `EIO`, are
 `execution_failure` with the path and reason in `details.diagnostics`. Empty
