@@ -76,8 +76,7 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
-import { hasDiskImageSignature } from "../../domain/apple/diskImageFormat.js";
-import { gptHeaderTruncation } from "../../domain/apple/diskImageFormat.js";
+import { gptHeaderTruncation, hasDiskImageSignature } from "../../domain/apple/diskImageFormat.js";
 import {
   DFUSE_SUFFIX_BYTES,
   hasDfuSePrefix,
@@ -505,7 +504,7 @@ const classifyRootFormat = async (
     if (truncation !== undefined)
       throw truncatedArtifact(
         "dmg",
-        `GPT header requires ${String(truncation.requiredBytes)} bytes, but the file is ${String(truncation.availableBytes)} bytes at offset ${String(truncation.offset)}.`,
+        `GPT header requires ${String(truncation.requiredBytes)} bytes, with only ${String(truncation.availableBytes)} bytes available at offset ${String(truncation.offset)}.`,
         truncation,
       );
     if (await hasDiskImageSignature(archiveBytes, read))

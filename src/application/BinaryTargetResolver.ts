@@ -83,8 +83,7 @@ import {
   createXmlPlistSignatureProbe,
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
-import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
-import { gptHeaderTruncation } from "../domain/apple/diskImageFormat.js";
+import { gptHeaderTruncation, hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
   isTruncatedQualcommMbnSelection,
