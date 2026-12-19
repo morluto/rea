@@ -558,6 +558,8 @@
 
 - Use the first occurrence of repeated HTML attributes when publishing search images and evaluating page indexing. [#21541](https://github.com/morluto/rea/pull/21541). Thanks @XiaoBinGan.
 
+- Use the first occurrence of duplicate HTML attributes when extracting website translations. [#21669](https://github.com/morluto/rea/pull/21669). Thanks @XiaoBinGan.
+
 - Report sharing image tags without content before generating website search metadata. [#21630](https://github.com/morluto/rea/pull/21630). Thanks @ShuaixinHuang.
 
 - Resolve form submission targets for each translated website edition and include them in link checks. [#21469](https://github.com/morluto/rea/pull/21469). Thanks @ShuaixinHuang.

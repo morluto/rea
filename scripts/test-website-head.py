@@ -271,6 +271,15 @@ class DuplicateTranslationAttributeChecks(unittest.TestCase):
             [],
         )
 
+    def test_translation_rejects_writing_a_duplicate_attribute(self):
+        source = '<meta name="description" content="Guide description" content="Other description">'
+        messages = {
+            ("page:guide/index.html", "Guide description"): "Description du guide",
+            ("page:guide/index.html", "Other description"): "Autre description",
+        }
+        with self.assertRaisesRegex(ValueError, "Expected one explicit content attribute"):
+            I18N.render_attributes(source, "guide/index.html", messages)
+
 
 if __name__ == "__main__":
     unittest.main()
