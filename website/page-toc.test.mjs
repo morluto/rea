@@ -241,7 +241,10 @@ await test("contents omit headings without a visible label", async (t) => {
   const page = await browser.newPage();
   t.after(() => page.close());
   const sections = ["first", "second", "third"]
-    .map((id) => `<section class="article-section" id="${id}"><h2>${id}</h2></section>`)
+    .map(
+      (id) =>
+        `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
+    )
     .concat(
       '<section class="article-section" id="decorative"><h2><span aria-hidden="true">Ornament</span></h2></section>',
     )
