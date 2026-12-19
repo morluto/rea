@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import path, { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { z } from "zod";
 
 const require = createRequire(import.meta.url);
@@ -85,7 +85,29 @@ const parseChangedLintFiles = () => {
   return files;
 };
 
-try {
+const ordinaryWindowsPath = (value) => {
+  const normalized = path.win32.normalize(value);
+  const { root } = path.win32.parse(normalized);
+  if (root.toLowerCase() === "\\\\?\\unc\\")
+    return `\\\\${normalized.slice(root.length)}`;
+  return /^\\\\\?\\[A-Za-z]:\\$/u.test(root) ? normalized.slice(4) : normalized;
+};
+
+export const duplicateReportPath = (root, filename, paths = path) => {
+  if (paths.sep !== "\\") return paths.relative(root, filename);
+  const from = ordinaryWindowsPath(root);
+  const to = ordinaryWindowsPath(filename);
+  const differentVolume =
+    paths.isAbsolute(to) &&
+    paths.parse(from).root.toLowerCase() !== paths.parse(to).root.toLowerCase();
+  return (
+    differentVolume ? paths.normalize(filename) : paths.relative(from, to)
+  )
+    .split(paths.sep)
+    .join("/");
+};
+
+const main = async () => {
   await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
@@ -214,7 +236,7 @@ try {
     );
     for (const clone of report.duplicates)
       for (const file of [clone.firstFile, clone.secondFile])
-        file.name = relative(process.cwd(), file.name).split(sep).join("/");
+        file.name = duplicateReportPath(process.cwd(), file.name);
     report.reaCheck = { exitCode: result.status };
     await writeFile(reportPath, JSON.stringify(report, null, 2));
     const { sources, clones, percentage } = report.statistics.total;
@@ -228,7 +250,10 @@ try {
       "Expected lint, typed-lint, typed-lint-changed or duplicates",
     );
   }
-} catch (cause) {
-  console.error(cause instanceof Error ? cause.message : String(cause));
-  process.exitCode = 1;
-}
+};
+
+if (import.meta.main)
+  await main().catch((cause) => {
+    console.error(cause instanceof Error ? cause.message : String(cause));
+    process.exitCode = 1;
+  });
