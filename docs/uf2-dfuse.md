@@ -27,13 +27,24 @@ inspection and extraction stop with the required block size and the
 observed end offset. A partial block after a complete first block instead
 leaves the earlier regions readable with unknown coverage.
 
-A DfuSe file of at least 27 bytes must begin with `DfuSe` and format version 1.
-It must end with a 16-byte DFU 1.1a suffix with `bcdDFU` `0x011A`, the `UFD`
-signature, and `bLength` 16. CRC verification happens during decoding.
-REA also recognizes a file shorter than 27 bytes if it ends immediately after
-the `DfuSe` signature or has version 1 after that signature. Inspection and
-extraction report it as truncated, with the available byte count and the
-27-byte minimum.
+A complete DfuSe file starts with `DfuSe` and version 1. It ends with a 16-byte
+DFU 1.1a suffix with `bcdDFU` `0x011A`, the `UFD` signature and `bLength` 16.
+CRC verification happens during decoding.
+
+MCP's `open_binary` can select an incomplete file. In both the CLI and MCP,
+inspection and extraction report `truncated` with `available_bytes` and
+`required_bytes` in two cases.
+
+- Below 27 bytes, the file ends immediately after `DfuSe` or has version 1
+  after that signature. The minimum is 27 bytes.
+- At 27 bytes or more, the file starts with `DfuSe` and version 1, lacks a
+  valid suffix and ends before `DFUImageSize`. REA reports the declared size
+  as `required_bytes`.
+
+When a producer excludes the suffix from `DFUImageSize`, the complete file
+is 16 bytes longer. A copy that reaches the declared size but lacks the
+suffix can go unrecognized. Obtain the complete update from its source
+before retrying.
 
 Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
 
