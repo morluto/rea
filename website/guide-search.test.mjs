@@ -174,7 +174,7 @@ await test("guide search displays results for a restored query", async (t) => {
     if (url.pathname === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><html lang="en"><meta name="guide-search" content="/index.json"><div class="page-heading"><p class="breadcrumb"></p></div><script src="/guide-search.js"></script></html>',
+        body: '<!doctype html><html lang="en"><meta name="Guide-Search" content="/index.json"><div class="page-heading"><p class="breadcrumb"></p></div><script src="/guide-search.js"></script></html>',
       });
     if (url.pathname === "/guide-search.js")
       return route.fulfill({
@@ -192,7 +192,7 @@ await test("guide search displays results for a restored query", async (t) => {
   });
   await page.goto(origin + "/");
   const input = page.getByRole("searchbox");
-  await input.fill("setup");
+  await input.fill("setup", { timeout: 3000 });
   await page.getByRole("link", { name: "Setup" }).click({ timeout: 3000 });
   await page.goBack();
   assert.equal(await input.inputValue(), "setup");

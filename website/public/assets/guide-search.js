@@ -1,5 +1,5 @@
 function initializeGuideSearch() {
-  const index = document.querySelector('meta[name="guide-search"]');
+  const index = document.querySelector('meta[name="guide-search" i]');
   const breadcrumb = document.querySelector(".page-heading .breadcrumb");
   if (!index || !breadcrumb) return;
 
