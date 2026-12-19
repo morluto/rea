@@ -704,9 +704,12 @@ it("rejects a stored ZIP member whose payload disagrees with its CRC", async () 
   );
 });
 
-it.each([0x04034b50, 0x06064b50])(
-  "rejects a truncated ZIP signature %i through artifact inventory",
-  async (signature) => {
+it.each([
+  ["ZIP local file header", 0x04034b50, 30],
+  ["ZIP64 EOCD record", 0x06064b50, 56],
+] as const)(
+  "reports a cut %s as truncated through artifact inventory",
+  async (label, signature, requiredBytes) => {
     const root = await createTestTempDirectory("rea-zip-malformed-");
     const path = join(root, "truncated.zip");
     const bytes = Buffer.alloc(4);
@@ -715,8 +718,8 @@ it.each([0x04034b50, 0x06064b50])(
 
     await expectInventoryFailure(
       path,
-      "malformed",
-      "ZIP archive is malformed: File format is not recognized",
+      "truncated",
+      `${label} needs ${String(requiredBytes)} bytes; the file holds 4`,
     );
   },
 );
