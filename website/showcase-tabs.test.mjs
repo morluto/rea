@@ -72,6 +72,30 @@ await test("showcase arrow keys move visually left and right in each edition", a
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
+      for (const [key, modifier] of [
+        ["ArrowLeft", "altKey"],
+        ["ArrowRight", "metaKey"],
+        ["Home", "ctrlKey"],
+        ["End", "shiftKey"],
+      ]) {
+        const allowed = await start.evaluate(
+          (tab, { key, modifier }) =>
+            tab.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key,
+                [modifier]: true,
+                bubbles: true,
+                cancelable: true,
+              }),
+            ),
+          { key, modifier },
+        );
+        assert.ok(
+          allowed,
+          `${modifier}+${key} remains available to the browser`,
+        );
+        assert.equal(await start.getAttribute("aria-selected"), "true");
+      }
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],

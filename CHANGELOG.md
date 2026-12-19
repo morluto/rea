@@ -8,6 +8,8 @@
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
+- Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
+
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
@@ -22,19 +24,27 @@
 
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
 
+- Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
 
+- Keep browser shortcuts available when a showcase tab has focus. [#21365](https://github.com/morluto/rea/pull/21365). Thanks @2SinceJuly.
+
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Keep the website theme switch usable when label translations fail to load.
+
+- Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
 - Keep contributor search usable while translated result counts load or when translation fails.
 
 - Preserve contributor searches when Escape cancels text composition. [#21363](https://github.com/morluto/rea/pull/21363). Thanks @2SinceJuly.
 
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.
+
+- Verify and localize responsive image preload candidates. [#21376](https://github.com/morluto/rea/pull/21376). Thanks @2SinceJuly.
 
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
@@ -45,6 +55,8 @@
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
 
 - Keep relative meta refresh URLs reachable on localized website pages.
+
+- Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
@@ -60,7 +72,11 @@
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
+- Preserve browser shortcuts on in-page links and Back to top. [#21366](https://github.com/morluto/rea/pull/21366). Thanks @2SinceJuly.
+
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
+
+- Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
 
 ### Features
 

@@ -20,6 +20,10 @@ const script = fileURLToPath(
 const DIRECTORY = "tests/boundary/filesystem";
 
 const FIXTURES = {
+  "darwinTemplate.test.ts":
+    'it.runIf(process.platform === `darwin`)("runs", () => {});',
+  "dynamicTemplate.test.ts":
+    'const target = process.env.TARGET ?? "darwin"; it.runIf(process.platform === `darwin${target}`)("dynamic", () => {});',
   "darwinSkip.test.ts": `it.skipIf(process.platform !== "darwin")("runs", () => {});`,
   "darwinRun.test.ts": `describe.runIf(process.platform === "darwin")("runs", () => {});`,
   "darwinConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.skipIf(!onDarwin)("runs", () => {});`,
@@ -72,6 +76,7 @@ const GATED = [
   "darwinSkip.test.ts",
   "darwinSpread.test.ts",
   "darwinSpreadEmptyAlias.test.ts",
+  "darwinTemplate.test.ts",
   "notLinux.test.ts",
 ].map((name) => `${DIRECTORY}/${name}`);
 

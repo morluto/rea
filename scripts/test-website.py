@@ -2119,6 +2119,31 @@ class WebsiteTranslationChecks(unittest.TestCase):
             '<meta property="og:description" content="Localized description">',
         )
 
+    def test_localized_meta_refresh_targets_without_url_prefix(self):
+        from website_i18n import rewrite_edition_tags
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            page.parent.mkdir(parents=True)
+            (site / "downloads").mkdir()
+            (site / "downloads/guide.pdf").touch()
+            source = (
+                '<meta http-equiv="refresh" content="5; ../downloads/guide.pdf">'
+                '<meta http-equiv="refresh" content="0; \'../downloads/guide.pdf\'">'
+                '<meta http-equiv="refresh" content="5">'
+                '<meta name="description" content="5; ../downloads/guide.pdf">'
+            )
+            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"})
+        self.assertEqual(
+            output,
+            '<meta http-equiv="refresh" content="5; ../../downloads/guide.pdf">'
+            '<meta http-equiv="refresh" content="0; &#x27;../../downloads/guide.pdf&#x27;">'
+            '<meta http-equiv="refresh" content="5">'
+            '<meta name="description" content="5; ../downloads/guide.pdf">',
+        )
+
     def test_attribute_catalog_is_reproducible_across_hash_seeds(self):
         import os
 

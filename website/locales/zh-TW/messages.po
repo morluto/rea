@@ -9030,17 +9030,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "回到頂部"
 
-#: website/public/assets/main.js:204
+#: website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "將此節複製為 Markdown"
 
-#: website/public/assets/main.js:225
+#: website/public/assets/main.js:234
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "手動複製"
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:213
+#: website/public/assets/main.js:71 website/public/assets/main.js:222
 msgctxt "runtime"
 msgid "Copied"
 msgstr "已複製"

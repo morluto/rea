@@ -26,6 +26,11 @@ const WINDOWS_PROCESS_INPUTS = [
   "tests/boundary/process/windowsExecutableSelection.test.ts",
 ];
 
+export const PR_CI_HEALTH_INPUTS = [
+  "scripts/ci/pr-ci-health.d.mts",
+  "scripts/ci/pr-ci-health.mjs",
+];
+
 export const SHARED_BOUNDARY =
   /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
