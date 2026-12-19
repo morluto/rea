@@ -3408,6 +3408,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
+    def test_spaced_runtime_calls_are_extracted_and_validated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/buttons.js"
+            script.parent.mkdir(parents=True)
+            script.write_text('t ("Pause");\nt\n  ("Resume");\nreset ("Other");')
+            labels = read_runtime(root)
+            self.assertIn("Pause", labels)
+            self.assertIn("Resume", labels)
+            self.assertNotIn("Other", labels)
+            script.write_text('t  ("Pause " + label)')
+            with self.assertRaisesRegex(ValueError, "one literal message"):
+                read_runtime(root)
+
     def test_runtime_source_lines_do_not_rescan_previous_calls(self):
         class Source(str):
             scanned = 0
@@ -3428,20 +3442,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
                            if script == "assets/player.js"]
             self.assertEqual(entries, [("One", 1), ("Two", 1), ("Three", 3), ("Four", 5)])
             self.assertLessEqual(source.scanned, len(source))
-
-    def test_spaced_runtime_calls_are_extracted_and_validated(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            script = root / "website/public/assets/buttons.js"
-            script.parent.mkdir(parents=True)
-            script.write_text('t ("Pause");\nt\n  ("Resume");\nreset ("Other");')
-            labels = read_runtime(root)
-            self.assertIn("Pause", labels)
-            self.assertIn("Resume", labels)
-            self.assertNotIn("Other", labels)
-            script.write_text('t  ("Pause " + label)')
-            with self.assertRaisesRegex(ValueError, "one literal message"):
-                read_runtime(root)
 
     def test_runtime_labels_require_a_complete_literal_argument(self):
         with tempfile.TemporaryDirectory() as directory:
