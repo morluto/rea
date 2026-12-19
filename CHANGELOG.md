@@ -64,6 +64,8 @@
 
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
+- Preserve HTML validators and ranges when a requested Markdown sidecar is unavailable. [#21430](https://github.com/morluto/rea/pull/21430). Thanks @2SinceJuly.
+
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.
 
 - Verify and localize responsive image preload candidates. [#21376](https://github.com/morluto/rea/pull/21376). Thanks @2SinceJuly.
