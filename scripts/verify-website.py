@@ -304,6 +304,11 @@ class HtmlReferences(PageMetadata):
         if "canonical" in relations:
             self.canonicals.append(attributes.get("href") or "")
 
+    def handle_data(self, data):
+        super().handle_data(data)
+        if self.cdata_elem == "style" and not self.template_depth:
+            self.style_references.extend(css_references(data))
+
     def handle_page_text(self, data):
         self.text.append(data)
 

@@ -1704,6 +1704,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             ])
             self.assertIn("index.html: missing local target: missing.png", errors)
 
+    def test_embedded_styles_check_local_assets_without_reading_templates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<head><style>@import "theme.css"; .card { background: url(missing.png) }</style>'
+                '<template><style>p { background: url(inert.png) }</style></template></head>'
+                '<body><style>.hero { background: url(ok.png) }</style></body>')
+            (site / "ok.png").touch()
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing local target" in e], [
+                "index.html: missing local target: theme.css",
+                "index.html: missing local target: missing.png",
+            ])
+
     def test_css_feature_tests_do_not_request_placeholder_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
