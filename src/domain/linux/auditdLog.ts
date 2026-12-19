@@ -35,7 +35,9 @@ const NODE_PREFIX = Buffer.from("node=", "ascii");
 const RECORD_HEADER =
   /^(?:node=(?<node>\S+) )?type=(?<type>\S+) msg=audit\((?<sec>\d+)\.(?<millis>\d{1,3}):(?<serial>\d+)\):(?: (?<body>[\s\S]*))?$/u;
 const TRUNCATED_RECORD_HEADER =
-  /^(?:node=\S+ )?type=\S+ msg=audit\(\d*(?:\.\d{0,3})?(?::\d*)?\)?$/u;
+  /^(?:node=\S+ )?type=\S+ msg=audit\((?:\d+\.?|\d+\.\d{1,3}(?::(?:\d+\)?)?)?)?$/u;
+const TRUNCATED_HEADER_MESSAGE =
+  "auditd record header is truncated before its closing `):` delimiter";
 const AUDIT_REFERENCE = /audit\((\d+)\.(\d{1,3}):(\d+)\)/u;
 
 type AuditdLogMetadata = ReadonlySchemaOutput<typeof auditdLogMetadataSchema>;
@@ -163,11 +165,10 @@ class AuditdLogScanner extends AuditLogLines {
 
   finish(): Result<AuditdLogInventory, RegionDecodeFailure> {
     this.finishPendingLine();
-    if (this.#truncatedHeader)
+    if (this.#recordCount === 0 && this.#truncatedHeader)
       return err<RegionDecodeFailure>({
         kind: "truncated",
-        message:
-          "auditd record header is truncated before its audit event identity",
+        message: TRUNCATED_HEADER_MESSAGE,
       });
     if (this.lineNumber === 0)
       return malformedAuditLog("file holds no audit records");
@@ -279,8 +280,11 @@ class AuditdLogScanner extends AuditLogLines {
     if (line.trim() === "") return;
     const match = RECORD_HEADER.exec(line);
     if (match?.groups === undefined) {
-      if (this.trailingBytes > 0 && isTruncatedAuditdRecordHeader(lineBytes))
+      if (this.trailingBytes > 0 && TRUNCATED_RECORD_HEADER.test(line)) {
         this.#truncatedHeader = true;
+        this.#diagnose(this.lineNumber, TRUNCATED_HEADER_MESSAGE, line);
+        return;
+      }
       const reference = AUDIT_REFERENCE.exec(line);
       this.#diagnose(
         this.lineNumber,

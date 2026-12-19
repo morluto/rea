@@ -569,6 +569,30 @@ it("reports a record header cut before its event identity as truncated", async (
   });
 });
 
+it("keeps complete events when the final auditd header is cut", async () => {
+  const tail = "type=SYSCALL msg=audit(1748451600.321:8";
+  const metadata = await metadataOf(
+    record("SYSCALL", 1748451600, 321, 7, "success=yes") + "\n" + tail,
+  );
+  expect(metadata.record_count).toBe(1);
+  expect(metadata.events.map((event) => event.event_id)).toEqual([
+    "1748451600.321:7",
+  ]);
+  expect(metadata.malformed_lines).toMatchObject([{ line: 2, excerpt: tail }]);
+  expect(metadata.trailing_bytes).toBe(tail.length);
+});
+
+it.each(["123:7", "123.:7", "123)", "123.4:9\n"])(
+  "reports %j as malformed where a complete header cannot be recovered",
+  async (suffix) => {
+    await expect(
+      metadataOf("type=SYSCALL msg=audit(" + suffix),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+    });
+  },
+);
+
 it("refuses a file with no auditd record as malformed", async () => {
   const reader = new AuditdLogArtifactReader(
     await writeLog("notes.txt", "just some text\nand more text\n"),
