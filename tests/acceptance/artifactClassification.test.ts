@@ -11,18 +11,26 @@ import {
   machoImage,
 } from "../../src/artifacts/apple/MachoImage.fixture.js";
 import { javaClassFile } from "../fixtures/javaClassFile.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { callOk } from "../support/mcp/toolResult.js";
+import {
+  parseArtifactInspectionEvidence,
+  parseArtifactInventorySubstep,
+} from "../support/parseArtifactInspectionEvidence.js";
 
 cliTest.for(["jar", "zip"])(
   "distinguishes JVM classes from universal Mach-O files in %s inventory",
   async (extension, { cli }) => {
     const root = await createTestTempDirectory("rea-class-inventory-");
+    const { call } = await connectLocalToolsMcp();
+    const large = javaClassFile(32_768, true);
     const classes = [
       ["Hello.class", javaClassFile()],
-      ["pkg/Big.class", javaClassFile(4_000)],
-      ["renamed.bin", javaClassFile()],
+      ["pkg/Big.class", large],
+      ["renamed.bin", javaClassFile(9_000)],
     ] as const;
     const nativeEntries: [string, Uint8Array][] = [];
     for (const wide of [false, true]) {
@@ -56,12 +64,25 @@ cliTest.for(["jar", "zip"])(
         ...(includeNative ? nativeEntries : []),
       ])
         await writer.add(name, new Uint8ArrayReader(bytes));
+      await writer.add("cut.bin", new Uint8ArrayReader(large.subarray(0, -1)));
       await writeFile(path, await writer.close());
 
       const reply = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
       const { graph: inventory } = readArtifactInspection(reply);
+      const mcp = await callOk(call, "inspect_artifact", { path });
+      expect(
+        parseArtifactInventorySubstep(
+          parseArtifactInspectionEvidence(mcp.structuredContent),
+        ),
+      ).toEqual(inventory);
+      expect(inventory.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: "cut.bin",
+          artifact_format: "unknown",
+        }),
+      );
       expect(
         inventory.occurrences
           .filter(({ logical_path }) => logical_path.endsWith(".class"))
@@ -92,6 +113,7 @@ cliTest.for(["jar", "zip"])(
         );
         expect(node, name).toMatchObject({
           format: "jvm-class",
+          architecture: null,
           sha256: createHash("sha256").update(bytes).digest("hex"),
         });
       }
