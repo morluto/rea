@@ -286,6 +286,16 @@ class Document(HTMLParser):
         if self.dom_stack[-1] is node:
             self.dom_stack.pop()
 
+    def handle_comment(self, data):
+        start = self.position()
+        opener_length = 4 if self.source.startswith("<!--", start) else 2
+        closer = self.source.find(">", start + opener_length + len(data))
+        end = len(self.source) if closer == -1 else closer + 1
+        node = Node("!--", [], start, end, self.getpos()[0], parent=self.dom_stack[-1])
+        node.end_start = start
+        node.parent.children.append(node)
+        self.nodes.append(node)
+
     def handle_data(self, data):
         self.dom_stack[-1].children.append((self.position(), self.position() + len(data)))
 
@@ -325,7 +335,7 @@ def translatable(text):
 
 
 def inline(node):
-    return all(not isinstance(child, Node) or (child.tag in INLINE and inline(child)) for child in node.children)
+    return all(not isinstance(child, Node) or child.tag == "!--" or (child.tag in INLINE and inline(child)) for child in node.children)
 
 
 def unit_text(document, node):
@@ -340,7 +350,7 @@ def unit_text(document, node):
     def visit(child):
         if not isinstance(child, Node):
             parts.append(unescape(document.source[child[0]:child[1]]))
-        elif child.tag in {"code", "kbd"} or translation_disabled(child):
+        elif child.tag == "!--" or child.tag in {"code", "kbd"} or translation_disabled(child):
             parts.append(slot(document.source[child.start:child.end]))
         else:
             parts.append(slot(document.source[child.start:child.open_end]))
@@ -477,13 +487,21 @@ def document_runtime(root, page, document, units):
 def figure_units(source, name):
     """Yield gettext keys and source nodes for translatable SVG labels."""
     context = "figure:" + name
-    for node in Document(source).nodes:
+    document = Document(source)
+    for node in document.nodes:
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
-        if not any(isinstance(child, Node) for child in node.children):
-            text = unescape(source[node.open_end:node.end_start]).strip()
-            if translatable(text):
-                yield (context, text), node
+        children = [child for child in node.children if isinstance(child, Node)]
+        if any(child.tag != "!--" for child in children):
+            continue
+        if children:
+            text, slots = unit_text(document, node)
+            visible = PLACEHOLDER.sub("", text).strip()
+        else:
+            text = visible = unescape(source[node.open_end:node.end_start]).strip()
+            slots = {}
+        if translatable(visible):
+            yield (context, text), node, slots
 
 
 def source_catalog(root):
@@ -517,8 +535,8 @@ def source_catalog(root):
         entries[("runtime", text)].comment = note
     for path in sorted((site / "assets/figures").glob("*.svg")):
         source = path.read_text(encoding="utf-8")
-        for (context, text), node in figure_units(source, path.name):
-            add(context, text, {}, "website/public/assets/figures/" + path.name, node.line)
+        for (context, text), node, slots in figure_units(source, path.name):
+            add(context, text, slots, "website/public/assets/figures/" + path.name, node.line)
     return catalog
 
 
@@ -930,7 +948,10 @@ def build_translations(root, destination, finalize=None):
         figure_sources = {}
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
-            spans = [(key, node.open_end, node.end_start) for key, node in figure_units(source, path.name)]
+            spans = [
+                (key, node.open_end, node.end_start, slots)
+                for key, node, slots in figure_units(source, path.name)
+            ]
             figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
@@ -938,8 +959,8 @@ def build_translations(root, destination, finalize=None):
             figures = set()
             for path, (source, spans) in figure_sources.items():
                 edits = [
-                    (start, end, escape(messages[key], quote=False))
-                    for key, start, end in spans
+                    (start, end, restore_inline(messages[key], slots))
+                    for key, start, end, slots in spans
                     if key in messages
                 ]
                 translated = apply_edits(source, edits)
