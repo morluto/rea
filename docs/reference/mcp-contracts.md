@@ -38,6 +38,12 @@ in text (see
 [error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
 and a forwarded provider tool can append upstream content after REA's value.
 
+An explicit JavaScript application summary can append a second text block
+with a [ready-to-use fact query](../guides/javascript/javascript-application-workflows.md#retained-file-and-native-facts).
+This optional example uses the retained parent ID and leaves the Evidence
+record and first text block unchanged. REA omits it if the connection excludes
+`inspect_analysis_view` or the example would exceed the MCP response limit.
+
 When you omit `detail` on a budgeted tool, a session that retains Evidence
 and offers `inspect_analysis_view` can summarize an oversized result.
 If the summary and delivery facts fit together and the session retains the

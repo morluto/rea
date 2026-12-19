@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show how to read retained JavaScript facts with `inspect_analysis_view` and include a runnable package metadata example in MCP summaries when space permits.
+
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
