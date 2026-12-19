@@ -110,6 +110,18 @@ class SelfClosingStructureChecks(unittest.TestCase):
         metadata.feed(source)
         self.assertEqual(metadata.body_end_offset(source), source.index("</html>"))
 
+    def test_linked_current_breadcrumb_keeps_the_visible_trail(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = ('<p class="breadcrumb"><a href="../">Guides</a> / '
+                 '<span><a href="./" aria-current="PAGE">Quick <em>setup</em></a></span></p>')
+        data = PREPARE.breadcrumb_list(trail, url)
+        self.assertIsNotNone(data)
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Guides", "item": "https://rea.tools/guides/"},
+            {"@type": "ListItem", "position": 2, "name": "Quick setup"},
+        ])
+        self.assertIsNone(PREPARE.breadcrumb_list(trail.replace("PAGE", "false"), url))
+
     def test_self_closing_foreign_templates_do_not_hide_breadcrumbs(self):
         url = "https://rea.tools/guide/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
