@@ -323,7 +323,27 @@ it("recognizes Android DTBO partition table magic prefixes", () => {
   expect(recognize(Buffer.from([0xd7, 0xb7, 0xab, 0x1e]))).toMatchObject(
     recognizedFormat("android-dtbo"),
   );
-  expect(recognize(Buffer.from([0xd7, 0xb7, 0xab]))).toBeUndefined();
+  expect(recognize(Buffer.from([0xd7, 0xb7, 0xab]))).toMatchObject(
+    recognizedFormat("android-dtbo"),
+  );
+});
+
+it.each([
+  ["two magic bytes", [0xd7, 0xb7]],
+  ["a mismatched third byte", [0xd7, 0xb7, 0x00]],
+  ["a mismatched fourth byte", [0xd7, 0xb7, 0xab, 0x00]],
+])("does not claim a DTBO file with %s", (_label, bytes) => {
+  expect(recognize(Buffer.from(bytes))).toBeUndefined();
+});
+
+it("requires the observed DTBO prefix to be the physical end of file", () => {
+  expect(
+    recognizeArtifactFormat({
+      prefix: Buffer.from([0xd7, 0xb7, 0xab]),
+      fileSize: 4,
+      espFlashLayout: false,
+    }),
+  ).toBeUndefined();
 });
 
 it("recognizes a standalone AVB0 vbmeta image and leaves an AVBf footer", () => {
