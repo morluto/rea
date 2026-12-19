@@ -516,6 +516,34 @@ rea extract-artifact ./nand.ubi --json
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
 
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
+JAR inventory reports the manifest's multi-release declaration when the
+manifest is readable and the ZIP directory is complete. Duplicate manifest
+names, malformed attributes and unreadable manifests keep the effective
+declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
+selected entry with `extract-artifact` for separate examination. Inventory
+always reports stored class paths.
+
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
+To inspect one class, select the occurrence ID for its exact stored path and
+pass it to `extract-artifact --occurrence-id`. A base class and an entry under
+`META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
+extracted class file. Ask your agent to do this when the inventory has several
+versions or a nested archive.
+
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
 overlap and archive expansion checks. The native streaming decoder keeps the

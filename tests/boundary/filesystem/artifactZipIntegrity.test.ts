@@ -679,6 +679,25 @@ it("preserves encrypted-member and malformed-compression observations", async ()
   );
 });
 
+it.each([
+  ["ordinary.zip", "META-INF/MANIFEST.MF"],
+  ["alias.jar", "./META-INF/MANIFEST.MF"],
+  ["class.jar", "App.class"],
+])(
+  "keeps CRC failures fatal for %s outside a stored JAR manifest",
+  async (filename, name) => {
+    const root = await createTestTempDirectory("rea-zip-crc-scope-");
+    const path = join(root, filename);
+    await writeFile(path, zipArchive([{ name, data: "damaged", crc: 0 }]));
+    await expect(
+      inventoryArtifact(path, { integrity: "record-and-continue" }),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+      message: "ZIP archive is malformed: Invalid CRC32",
+    });
+  },
+);
+
 it("rejects a stored ZIP member whose payload disagrees with its CRC", async () => {
   const root = await createTestTempDirectory("rea-zip-crc-");
   const path = join(root, "corrupt-crc.zip");

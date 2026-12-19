@@ -226,6 +226,7 @@
     "verify:binary-hardening": "node scripts/verify-binary-hardening.mjs",
     "verify:elf:unwind-ranges": "npm run build:cached && node scripts/verify-elf-unwind-ranges.mjs",
     "verify:flutter": "npm run build:cached && node scripts/verify-flutter.mjs",
+    "verify:jvm": "npm run build:cached && node scripts/verify-jvm.mjs",
     "verify:adb": "npm run build:cached && node scripts/verify-adb.mjs",
     "verify:ghidra": "npm run build:cached && node scripts/verify-real-ghidra.mjs",
     "verify:ghidra:project-coverage": "npm run build:cached && node scripts/verify-real-ghidra-project-coverage.mjs",

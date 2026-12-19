@@ -1189,6 +1189,19 @@ it("names the archive record of a malformed opcode inside data.pkl", async () =>
   });
 });
 
+it.each(["little\n", " little", "big\r\n", "Big"])(
+  "refuses a byteorder record of %j, which torch.load rejects",
+  async (byteorder) => {
+    const error = await refusal(pytorchZipFixture({ byteorder }));
+    expect(error).toMatchObject({
+      details: { failure_kind: "malformed" },
+    });
+    expect(error.message).toContain(
+      `PyTorch byteorder record states ${JSON.stringify(byteorder)}; expected little or big`,
+    );
+  },
+);
+
 it("refuses a referenced storage record the archive lacks", async () => {
   const error = await refusal(pytorchZipFixture({ omit: ["archive/data/1"] }));
   expect(error).toMatchObject({

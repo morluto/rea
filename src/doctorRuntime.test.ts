@@ -1,6 +1,6 @@
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
-import { join } from "node:path";
+import { basename, join, posix } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
 import { withVerifierCleanup } from "../scripts/lib/verifier-cleanup.mjs";
@@ -388,6 +388,8 @@ test("joins display finalization before preserving a late cancellation", async (
 
 test("cancels Mastra Code's Git lookup and waits for the command to settle", async () => {
   const home = await createTestTempDirectory("rea-doctor-mastra-cancellation-");
+  const windowsGit = join(home, "git.exe");
+  if (process.platform === "win32") await writeFile(windowsGit, "");
   const controller = new AbortController();
   const reason = new Error("cancel client registration discovery");
   let enter!: () => void;
@@ -416,7 +418,7 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
       return { stdout: Buffer.from(`${home}\n`), stderr: Buffer.alloc(0) };
     });
   const host = createSystemDoctorHost(
-    { HOME: home, USERPROFILE: home },
+    { HOME: home, USERPROFILE: home, PATH: home, PATHEXT: ".exe" },
     controller.signal,
   );
   let settled = false;
@@ -431,6 +433,9 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
   await withVerifierCleanup(async () => {
     await awaitAcknowledgement(entered, pending, "Mastra Code Git query");
     controller.abort(reason);
+    expect(git.mock.calls[0]?.[0]).toBe(
+      process.platform === "win32" ? windowsGit : "git",
+    );
     expect(git.mock.calls[0]?.[2]?.signal?.reason).toBe(reason);
     await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
     expect(settled).toBe(false);
@@ -1356,11 +1361,12 @@ test.each([
   "keeps Hopper selection exact when $kind",
   async ({ homeUnknown, available, classification, timeout }) => {
     const home = await createTestTempDirectory("rea-dsh-hopper-home-");
-    const explicit = join(home, "explicit-hopper");
-    const literalHome = join(home, "client-home");
-    const fallbackHome = join(home, "fallback-home");
+    const macRoot = posix.join("/fixture", basename(home));
+    const explicit = posix.join(macRoot, "explicit-hopper");
+    const literalHome = posix.join(macRoot, "client-home");
+    const fallbackHome = posix.join(macRoot, "fallback-home");
     const userLauncher = (account: string) =>
-      join(
+      posix.join(
         account,
         "Applications",
         "Hopper Disassembler.app",
@@ -1379,7 +1385,7 @@ test.each([
       join(home, ".dsh", "cordis.patch.yml"),
       [
         ...dshRegistrationHeader,
-        `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
+        `          XDG_CONFIG_HOME: ${JSON.stringify(posix.join(macRoot, "config"))}`,
         ...(homeUnknown
           ? [
               "          HOME: !!js caller.home",

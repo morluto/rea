@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
 
 import {
   CPU,
@@ -624,6 +625,16 @@ const expectStreamedFatClassification = (testCase: {
 };
 
 describe("bounded FAT inventory classification", () => {
+  it("identifies complete class bytes without relying on a class suffix", () => {
+    const bytes = javaClassFile(0, true);
+    expect(classifyArtifactBytesAtPath("renamed", bytes)).toEqual(
+      classification("resource", "jvm-class"),
+    );
+    expect(
+      classifyArtifactBytesAtPath("truncated.class", bytes.subarray(0, -1)),
+    ).not.toMatchObject({ format: "jvm-class" });
+  });
+
   it("requires the complete table and an observed slice header", () => {
     const bytes = fat();
     for (const length of [4, 7, 8, 27]) {
