@@ -1013,6 +1013,7 @@
 * **website:** preserve HTML comments inside translated prose ([#21314](https://github.com/morluto/rea/issues/21314)) ([2ab93a5](https://github.com/morluto/rea/commit/2ab93a5bd4af0cd67856137e51495146db790be3))
 * **website:** preserve literal HTML examples in exported Markdown prose ([#21053](https://github.com/morluto/rea/issues/21053)) ([d8ceeaa](https://github.com/morluto/rea/commit/d8ceeaa18f25470d384e6fbce37242dfc3ecbe26))
 * **website:** preserve literal image descriptions in Markdown exports ([#21473](https://github.com/morluto/rea/issues/21473)) ([8bb4856](https://github.com/morluto/rea/commit/8bb485678446a1207d8f80722a99e811766e3c14))
+* **website:** preserve Markdown destinations when titles end in backslashes ([#21497](https://github.com/morluto/rea/issues/21497)) ([02dd0fd](https://github.com/morluto/rea/commit/02dd0fd2401921576c4a9cec9cd2dfd3fb59fc96))
 * **website:** preserve mixed-case sharing metadata in JSON-LD and redirects ([#20980](https://github.com/morluto/rea/issues/20980)) ([8544553](https://github.com/morluto/rea/commit/8544553bad448f582cfd85c71a39699c1b03f09b))
 * **website:** preserve mixed-case translation exclusions in prose and attributes ([#20969](https://github.com/morluto/rea/issues/20969)) ([40c81dc](https://github.com/morluto/rea/commit/40c81dcad6d24e9049ec3cd572494553eaead0ee))
 * **website:** preserve pipes in Markdown evidence tables ([#21204](https://github.com/morluto/rea/issues/21204)) ([193bb33](https://github.com/morluto/rea/commit/193bb332c2bde00766714b54468eefa397d2bf7c))
