@@ -15,8 +15,10 @@
   const applyTheme = () => {
     const theme = choice ?? "dark";
     root.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#0b0e11" : "#ffffff";
+    const metadata = document.querySelector('meta[name="theme-color"]');
+    if (metadata !== null) {
+      metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
+    }
     window.dispatchEvent(new Event("website-theme-change"));
   };
 
