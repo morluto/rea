@@ -31,6 +31,19 @@ const startsWithDevicetreeMagic = (bytes: Buffer): boolean =>
     .subarray(0, FDT_MAGIC_BYTES.length)
     .equals(FDT_MAGIC_BYTES.subarray(0, bytes.length));
 
+export const hasTruncatedDevicetreeMagic = (
+  prefix: Buffer,
+  fileSize: number,
+): boolean => {
+  const length = Math.min(fileSize, FDT_MAGIC_BYTES.length);
+  return (
+    length > 0 &&
+    length < FDT_MAGIC_BYTES.length &&
+    prefix.length >= length &&
+    prefix.subarray(0, length).equals(FDT_MAGIC_BYTES.subarray(0, length))
+  );
+};
+
 export const hasDevicetreeMagic = (prefix: Buffer): boolean =>
   prefix.length >= FDT_MAGIC_BYTES.length && startsWithDevicetreeMagic(prefix);
 

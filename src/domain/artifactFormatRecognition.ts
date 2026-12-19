@@ -82,6 +82,7 @@ import {
 import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
+  hasTruncatedDevicetreeMagic,
   hasDevicetreeMagic,
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
@@ -437,12 +438,18 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const observed = observePythonBytecodePrefix(prefix);
     return observed.state === "framed" && observed.identity !== null;
   }),
-  ({ prefix }) => {
-    if (!hasDevicetreeMagic(prefix)) return undefined;
+  ({ prefix, fileSize }) => {
+    if (
+      !hasDevicetreeMagic(prefix) &&
+      !hasTruncatedDevicetreeMagic(prefix, fileSize)
+    )
+      return undefined;
     try {
       readDevicetreeHeader(prefix);
     } catch (cause: unknown) {
       if (!(cause instanceof BinaryFormatFailure)) throw cause;
+      if (cause.failure.kind === "truncated")
+        return { state: "recognized", format: "devicetree" };
       return {
         state: "refused",
         format: "devicetree",

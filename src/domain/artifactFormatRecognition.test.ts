@@ -597,6 +597,27 @@ it.each([16, 17, 18])(
   },
 );
 
+it.each([1, 2, 3, 4])(
+  "recognizes a whole-file FDT magic cut after %i bytes",
+  (length) => {
+    const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+    expect(recognize(magic.subarray(0, length))).toMatchObject(
+      recognizedFormat("devicetree"),
+    );
+  },
+);
+
+it("does not claim an FDT magic prefix of a longer file", () => {
+  const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+  expect(
+    recognizeArtifactFormat({
+      prefix: magic.subarray(0, 3),
+      fileSize: 64,
+      espFlashLayout: false,
+    }),
+  ).toBeUndefined();
+});
+
 it("keeps FIT recognition within the v16 structure block before the strings block", () => {
   const bytes = devicetreeFixture(
     { name: "", children: [{ name: "images" }] },
