@@ -32,12 +32,10 @@ const { values } = parseArgs({
 for (const name of ["aapt2", "apktool", "framework", "output"])
   if (!values[name]) throw new Error(`Missing --${name}`);
 const output = resolve(values.output);
-await mkdir(output); // Existing destinations are never overwritten.
+await mkdir(output);
 const fixture = resolve(import.meta.dirname, "fixture");
 const commands = [];
 const files = new ArtifactResourceScope();
-// Facts are added only after they are observed, so early failures retain the
-// selected inputs without inventing a framework/source identity or tool result.
 const receipt = {
   scope: "unshipped prototype",
   outcome: "running",
@@ -356,7 +354,6 @@ await withVerifierCleanup(async () => {
   () => files.close(),
   async () => {
     receipt.verifier_run = await completeVerifierRun(run);
-    // The shared owner already verifies the native Job Object on Windows.
     if (process.platform !== "win32")
       assertVerifierCleanupComplete(receipt.verifier_run.process_lineage);
   },
@@ -397,8 +394,6 @@ await withVerifierCleanup(async () => {
       }
     };
     await publish();
-    // The receipt write is the last awaited step of the failure path; a
-    // cancellation that arrives after it still belongs to the run.
     const cancellation = interruption.reason();
     const cancellationRecord =
       cancellation === undefined
@@ -408,9 +403,6 @@ await withVerifierCleanup(async () => {
       receipt.failure.cancellation = cancellationRecord;
       if (published) await publish();
     }
-    // Node's uncaught-error inspector is not a publication boundary: cleanup
-    // errors may carry live owners. Keep bounded producer output in the receipt,
-    // not expanded again through stderr and every parent command's capture.
     const terminalFailure = failureRecord(cause, { diagnostics: false });
     if (cancellationRecord !== undefined)
       terminalFailure.cancellation = cancellationRecord;

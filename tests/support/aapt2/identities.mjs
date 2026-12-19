@@ -7,7 +7,6 @@ import {
   RegularFileCleanupFailure,
 } from "../../../dist/filesystem/OwnedRegularFile.js";
 
-/** Publish each completed physical hash before awaiting another operation or cleanup. */
 export function createIdentityRecorder(
   scope,
   signal,

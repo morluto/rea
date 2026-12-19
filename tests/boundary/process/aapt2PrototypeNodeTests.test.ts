@@ -3,8 +3,6 @@ import { expect, it } from "vitest";
 import { runOwnedCommand } from "../../../src/process/OwnedCommand.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 
-// These suites use Node's runner and import the actual unshipped prototype.
-// Their Vitest owner supplies built artifacts, discovery and CI execution.
 it.each([
   "tests/support/command-scope.node.mjs",
   "tests/support/aapt2/prototype.node.mjs",

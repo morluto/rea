@@ -6,7 +6,6 @@ import {
 import { prepareProcessOwnershipInspection } from "../../dist/process/ProcessOwnershipObservation.js";
 import { retainOwnedCommandCleanup } from "../../dist/providers/OwnedCommandCleanup.js";
 
-/** Physical cleanup facts, without serializing a live process owner. */
 export class ExperimentCommandCleanupFailure extends Error {
   constructor(result) {
     super(`Experiment cleanup remains ${result.status}`);
@@ -15,7 +14,6 @@ export class ExperimentCommandCleanupFailure extends Error {
   }
 }
 
-/** One interpreter and retry owner for the remaining retained commands. */
 async function settleOwnedResources(owners, preparationOwners) {
   const failures = [];
   for (const owner of owners) {
@@ -42,14 +40,11 @@ async function settleOwnedResources(owners, preparationOwners) {
   }
 }
 
-/** Ask nested command owners to stop and settle before forced group cleanup. */
 const EXPERIMENT_TERMINATION = { signal: "SIGTERM", graceMs: 10_000 };
 
-/** Bounded command ownership for manual, unshipped experiments. */
 export async function withCommands(
   work,
   {
-    // Controlled producer seams for lifecycle interleavings, not runtime modes.
     runCommand = runOwnedCommand,
     prepareOwnership = prepareProcessOwnershipInspection,
   } = {},
@@ -65,7 +60,6 @@ export async function withCommands(
       cancellation: { reason: controller.signal.reason },
     });
   const owners = new Set();
-  // Native preparation and commands expose different, producer-owned close capabilities.
   const preparationOwners = new Set();
   const preparationScope = {
     retain: (owner) => {
@@ -74,13 +68,8 @@ export async function withCommands(
     },
   };
   const active = new Set();
-  // Pending-work ownership and durable failed outcomes have different lifetimes.
-  // Do not retain successful output, but keep every failed cause until scope
-  // completion even when its command settled before the callback returned.
   const commandFailures = new Set();
   let accepting = true;
-  // Keep both handlers until the final owned cleanup settles. A second signal
-  // must not restore Node's default termination in the middle of that cleanup.
   process.on("SIGINT", abort);
   process.on("SIGTERM", abort);
   const execute = async (command, args, options) => {
@@ -94,8 +83,6 @@ export async function withCommands(
         "aapt2-prototype",
         "prepare_command",
       );
-      // Only the actual abort reason is replaceable. Other preparation failures
-      // retain their diagnostics and cleanup; finalization adds cancellation separately.
       if (controller.signal.aborted && cause === controller.signal.reason)
         throw cancelled();
       throw cause;
@@ -136,8 +123,6 @@ export async function withCommands(
           "Experiment command scope is closed",
         ),
       );
-    // Own admission before asynchronous preparation. A callback that returns
-    // while a command is starting cannot leave a late command outside cleanup.
     const running = execute(command, args, options);
     const settled = running.then(
       () => {},

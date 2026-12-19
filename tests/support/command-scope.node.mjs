@@ -223,8 +223,6 @@ for (const callbackFails of [false, true])
           commandFailure = cause;
           failed();
         });
-        // Synchronize with the failed producer, then finish independent callback
-        // work after the pending command has already left the scope's active set.
         await observedFailure;
         await setImmediate();
         assert.equal(
@@ -427,9 +425,6 @@ test(
   async () => {
     const scope = await mkdtemp(join(tmpdir(), "rea-command-scope-"));
     const marker = join(scope, "child.ready");
-    // The marker is written by the owned long-running child itself, so the
-    // parent only signals once cancellation must interrupt an active child
-    // rather than ownership preparation.
     const grandchild = `import {writeFileSync,renameSync} from 'node:fs';
 writeFileSync(${JSON.stringify(marker + ".tmp")}, JSON.stringify({pid:process.pid,runId:process.env.REA_PROCESS_RUN_ID}), {flag:'wx'});
 renameSync(${JSON.stringify(marker + ".tmp")}, ${JSON.stringify(marker)});
@@ -516,8 +511,6 @@ catch (error) { process.stdout.write(error.reason+'\\n'); process.exitCode=error
       clearTimeout(timeout);
       if (!wrapperClosed) child.kill("SIGKILL");
       await closed.catch(() => {});
-      // Preserve safe fallback cleanup even if readiness or the exit oracle fails.
-      // This runs after the assertion, so it cannot turn leaked work into a pass.
       if (ownership === undefined && existsSync(marker))
         ownership = await readOwnership();
       if (ownership !== undefined) {

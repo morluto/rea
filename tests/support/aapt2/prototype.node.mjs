@@ -93,7 +93,6 @@ for (const kind of ["cancelled", "cleanup-completed", "cleanup-failed"])
   });
 
 const script = fileURLToPath(new URL("./verify.mjs", import.meta.url));
-// The development source loader can emit a Node warning before the receipt.
 const terminalReceipt = (stderr) =>
   JSON.parse(stderr.trimEnd().split("\n").at(-1));
 for (const diagnostics of [true, false]) {

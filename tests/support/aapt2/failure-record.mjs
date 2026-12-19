@@ -4,14 +4,12 @@ import { ProviderCleanupError } from "../../../dist/domain/providerCleanupError.
 import { projectAnalysisError } from "../../../dist/domain/analysisErrorProjection.js";
 import { ExperimentCommandCleanupFailure } from "../command-scope.mjs";
 
-/** Inspection cleanup entries are recorded like their causes, without live owners. */
 const inspectionCleanupFailures = (inspectionCleanup, options, recordFailure) =>
   inspectionCleanup.failures.map(({ failure, cause }) => ({
     failure: recordFailure(failure, options),
     cause: recordFailure(cause, options),
   }));
 
-/** Stop results retain non-JSON inspection capabilities; reports retain only facts. */
 const cleanupRecord = (result, options, recordFailure) => ({
   status: result.status,
   ...(result.reason === undefined ? {} : { reason: result.reason }),
@@ -29,10 +27,6 @@ const cleanupRecord = (result, options, recordFailure) => ({
       }),
 });
 
-/**
- * Preserve receipt diagnostics without serializing live owners. Use the error
- * types from the same module graph as the command owner (source or built).
- */
 export const createFailureRecorder = ({
   commandFailure = OwnedCommandFailure,
   darwinFailure = DarwinProcessOwnershipInspectionError,
@@ -53,7 +47,6 @@ export const createFailureRecorder = ({
     if (seen.has(cause)) return { ...record, already_recorded: true };
     seen.add(cause);
     if (cause instanceof commandFailure) {
-      // Never serialize a live cleanup capability or the ambient child environment.
       Object.assign(record, {
         reason: cause.reason,
         snapshot:
