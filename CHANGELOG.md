@@ -558,6 +558,8 @@
 
 ### Fixes
 
+- Reject a UBI volume table copy whose volume name holds a NUL byte within `name_len`, is not NUL-terminated at `name_len`, or repeats another volume's name, as Linux UBI attach does, instead of counting the copy valid and inventing sanitized volume paths. Thanks @mvanhorn.
+
 - Refuse a request that cannot fit the whole investigation retention allowance, even in an empty investigation, as not retryable (`change_first`), naming smaller requests (such as `semantic_analysis` `structure-only`) or a larger process heap, instead of offering a same-call retry that cannot succeed.
 
 - Explain the investigation retention allowance when it is exhausted: how it is sized from the REA process heap at session start, that `reset_investigation` keeps it and runtime settings such as `delivery.cli_retained_evidence_bytes` do not change it, where `binary_session` reports it, and how a larger heap at the next start raises it.
