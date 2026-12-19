@@ -921,11 +921,20 @@ diagnostics. Archive and Interface Builder decoding retain their separate
 128-level allowance. Worker limits and host memory do not raise these fixed
 allowances, and the unchanged request fails the same way.
 
-A plist explicitly selected through the path input or as the active plist target
-reports an unreadable or malformed selection as `invalid_request`. A missing or
+On macOS, `rea inspect-plist <path> --json` can return `target_unavailable`
+when the file is readable but cannot be decoded. For example, a file
+containing only `bplist00` has a complete binary header and no object data.
+Check the decoding message before changing the selected path. A missing or
 unreadable default plist of another target reports `capability_unavailable`.
 Permission failures remain `access_denied`; output and cleanup failures retain
 their own error categories.
+
+If the entire file is `bplist` or `bplist0`, REA recognizes a binary plist
+with an incomplete revision. `rea inspect-plist <path> --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated` and
+`details.field` set to `header`. The 6 or 7 available bytes fall short of
+the 8 bytes reported in `details.required_bytes`. Retrieve the complete
+plist before retrying.
 
 Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle
