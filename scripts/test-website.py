@@ -1089,11 +1089,12 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         primary = [{"sha": "first", "author": a}, {"sha": "second", "author": c}]
         commits = subprocess.CompletedProcess([], 0, stdout="\n".join(map(json.dumps, primary)))
 
-        def page(sha, authors):
+        def page(sha, authors, has_next):
             commit = {"oid": sha, "authors": {"totalCount": len(authors), "nodes": [{"user": p} for p in authors]}}
-            return {"data": {"repository": {"object": {"history": {"nodes": [commit]}}}}}
+            history = {"pageInfo": {"hasNextPage": has_next}, "nodes": [commit]}
+            return {"data": {"repository": {"object": {"history": history}}}}
 
-        pages = [page("first", [a, b]), page("second", [None, b])]
+        pages = [page("first", [a, b], True), page("second", [None, b], False)]
         with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, pages]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
             data = WEBSITE.collect_contributors()
@@ -1131,12 +1132,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
 
+    def test_matching_truncated_histories_cannot_replace_contributor_snapshot(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        commit = json.dumps({"sha": sha, "author": author})
+        authors = {"totalCount": 1, "nodes": [{"user": author}]}
+        history = {"pageInfo": {"hasNextPage": True, "endCursor": "more"},
+                   "nodes": [{"oid": sha, "authors": authors}]}
+        page = {"data": {"repository": {"object": {"history": history}}}}
+        with (
+            patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": sha}}, [page]]),
+            patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+            self.assertRaisesRegex(ValueError, "Incomplete GitHub commit history"),
+        ):
+            WEBSITE.collect_contributors()
+
     def test_partial_graphql_errors_cannot_silently_drop_coauthors(self):
         sha = "a" * 40
         author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
                   "avatar_url": "https://avatars.githubusercontent.com/u/1"}
         authors = {"totalCount": 2, "nodes": [{"user": author}, {"user": None}]}
-        history = {"nodes": [{"oid": sha, "authors": authors}]}
+        history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": authors}]}
         page = {"data": {"repository": {"object": {"history": history}}}}
         commit = json.dumps({"sha": sha, "author": author})
         with (
@@ -1161,7 +1178,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         sha = "a" * 40
         person = {"id": 1, "login": "author", "type": "User", "html_url": "https://github.com/author",
                   "avatar_url": "https://avatars.githubusercontent.com/u/1?label=雪"}
-        history = {"nodes": [{"oid": sha, "authors": {"totalCount": 1, "nodes": [{"user": person}]}}]}
+        history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": {"totalCount": 1, "nodes": [{"user": person}]}}]}
         responses = iter([{"object": {"sha": sha}}, {"sha": sha, "author": person},
                           [{"data": {"repository": {"object": {"history": history}}}}]])
         run = subprocess.run
