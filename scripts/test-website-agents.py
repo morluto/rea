@@ -160,6 +160,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertNotIn(excluded, first)
             self.assertIn("Variant", page.with_suffix(".md").read_text())
 
+    def test_inline_code_spaces_survive_both_markdown_exports(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
+                            '<p>Use <code> </code> as a delimiter.</p><pre><code>  x</code></pre>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([node.text for node in rendered.select("p code")], [" foo ", " a`b ", " "])
+                self.assertEqual(rendered.select_one("pre code").text, "  x\n")
+
     def test_markdown_tables_keep_pipes_inside_evidence_cells(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

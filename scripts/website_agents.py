@@ -79,6 +79,14 @@ class ReadingMarkdown(MarkdownConverter):
     def convert_td(self, el, text, parent_tags):
         return super().convert_td(el, text.replace("|", r"\|"), parent_tags)
 
+    def convert_code(self, el, text, parent_tags):
+        if "_noformat" in parent_tags or text == text.strip(" "):
+            return super().convert_code(el, text, parent_tags)
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        delimiter = "`" * (longest + 1)
+        padding = " " if text.strip(" ") else ""
+        return f"{delimiter}{padding}{text}{padding}{delimiter}"
+
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
