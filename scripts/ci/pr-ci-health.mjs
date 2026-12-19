@@ -146,9 +146,11 @@ async function collectApiSnapshot({
     pulls.complete && unresolved.length > MAX_PULL_REQUEST_DETAILS;
   const headLookup =
     apiHeadLookup && (batchDetails || (!pulls.complete && runs.complete))
-      ? await resolveRunHeadProofs({
-          candidates: batchDetails ? unresolved : candidates,
-          runs: batchDetails ? undefined : runs.items,
+      ? await queryHeadDetails({
+          candidates: batchDetails
+            ? unresolved
+            : unresolvedRunHeads(candidates, runs.items),
+          proveRunHeads: !batchDetails,
           identity,
           request,
           apiHeadLookup,
@@ -171,15 +173,9 @@ async function collectApiSnapshot({
   };
 }
 
-async function resolveRunHeadProofs({
-  candidates,
-  runs,
-  identity,
-  request,
-  apiHeadLookup,
-}) {
+function unresolvedRunHeads(candidates, runs) {
   const runsByHead = new Map();
-  for (const row of runs ?? []) {
+  for (const row of runs) {
     const { run } = row;
     if (
       run.event !== "pull_request" ||
@@ -197,23 +193,29 @@ async function resolveRunHeadProofs({
     group.push(row);
     runsByHead.set(key, group);
   }
-  const byRef = new Map();
-  for (const pull of candidates) {
-    if (!pull.identityValid) continue;
+  return candidates.filter((pull) => {
+    if (!pull.identityValid) return false;
     const key = runHeadKey(
       pull.head.repositoryId,
       pull.head.ref,
       pull.head.sha,
     );
-    const matching = runsByHead.get(key) ?? [];
-    if (
-      runs &&
-      !matching.some(
-        ({ run, associations }) =>
-          matchExplicitPullAssociation(run, pull, associations) === "absent",
-      )
-    )
-      continue;
+    return (runsByHead.get(key) ?? []).some(
+      ({ run, associations }) =>
+        matchExplicitPullAssociation(run, pull, associations) === "absent",
+    );
+  });
+}
+
+async function queryHeadDetails({
+  candidates,
+  proveRunHeads,
+  identity,
+  request,
+  apiHeadLookup,
+}) {
+  const byRef = new Map();
+  for (const pull of candidates) {
     const group = byRef.get(pull.head.ref) ?? [];
     group.push(pull);
     byRef.set(pull.head.ref, group);
@@ -222,7 +224,7 @@ async function resolveRunHeadProofs({
   const limit = MAX_HEAD_LOOKUP_REQUESTS * HEAD_LOOKUP_BATCH_SIZE;
   const proven = new Set();
   const errors = new Set();
-  if (runs && refs.length > limit)
+  if (proveRunHeads && refs.length > limit)
     errors.add("pull_request_head_lookup_budget_exhausted");
   for (
     let index = 0;
@@ -267,7 +269,7 @@ async function resolveRunHeadProofs({
             match.isDraft === false &&
             match.baseRefName === pull.base.ref
           ) {
-            proven.add(pull.number);
+            if (proveRunHeads) proven.add(pull.number);
             if (pull.mergeable === undefined) {
               if (match.mergeable === "MERGEABLE") pull.mergeable = true;
               else if (match.mergeable === "CONFLICTING")
