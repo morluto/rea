@@ -163,7 +163,7 @@ def check_repository_links(root):
             continue
         parser = HtmlReferences()
         parser.feed(source)
-        sources[path] = parser.references
+        sources[path] = [reference for reference, _ in parser.references]
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
@@ -237,7 +237,6 @@ class HtmlReferences(PageMetadata):
         self.form_targets = []
         self.empty_asset_attributes = []
         self.style_references = []
-        self.sprite_references = []
 
     def handle_element_start(self, tag, attrs):
         inside_template = self.template_depth > 0
@@ -279,10 +278,9 @@ class HtmlReferences(PageMetadata):
         for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
-                targets = self.sprite_references if attribute == selected_use_href else self.references
-                targets.append(reference)
-        self.references.extend(srcset_references(tag, attributes))
-        self.references.extend(refresh_references(tag, attrs))
+                self.references.append((reference, attribute == selected_use_href))
+        self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
+        self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if tag == "label" and attributes.get("for"):
@@ -552,9 +550,18 @@ def check_site(site):
                 errors.append(f"{label}: missing HTML fragment: {reference}")
         return target
 
-    def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
-        for reference in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
-            check_local_reference(path, label, *reference, document_links=document_links)
+    def check_local_references(path, label, raw_references):
+        for reference in checked_references(raw_references, label, errors):
+            check_local_reference(path, label, *reference)
+
+    def check_document_reference(path, label, reference, is_use_target, *, obsolete_hint=""):
+        checked = checked_reference(reference, label, errors, obsolete_hint=obsolete_hint)
+        if checked is None:
+            return
+        target = check_local_reference(path, label, *checked, document_links=True)
+        _, url, _ = checked
+        if is_use_target and target is not None and url.fragment and (url.path or not url.query):
+            sprite_links.append((label, reference, target, unquote(url.fragment)))
 
     for path in sorted(site.rglob("*.html")):
         label = path.relative_to(site).as_posix()
@@ -589,13 +596,9 @@ def check_site(site):
             elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        check_local_references(path, label, page.references + text_urls, document_links=True, obsolete_hint="; use rea.tools")
+        for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
+            check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
         check_local_references(path, label, page.style_references)
-        for checked in checked_references(page.sprite_references, label, errors, obsolete_hint="; use rea.tools"):
-            target = check_local_reference(path, label, *checked, document_links=True)
-            reference, url, _ = checked
-            if target is not None and url.path and url.fragment:
-                sprite_links.append((label, reference, target, unquote(url.fragment)))
 
     for path in sorted(site.rglob("*.css")):
         label = path.relative_to(site).as_posix()
@@ -615,13 +618,7 @@ def check_site(site):
         identifiers = {element.get("id") for element in root_element.iter() if "id" in element.attrib}
         svg_ids[path] = identifiers
         for reference, is_use_target in svg_reference_attributes(root_element):
-            checked = checked_reference(reference, label, errors)
-            if checked is None:
-                continue
-            target = check_local_reference(path, label, *checked, document_links=True)
-            _, url, _ = checked
-            if is_use_target and target is not None and url.fragment and (url.path or not url.query):
-                sprite_links.append((label, reference, target, unquote(url.fragment)))
+            check_document_reference(path, label, reference, is_use_target)
         check_local_references(path, label, svg_css_references(root_element))
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
