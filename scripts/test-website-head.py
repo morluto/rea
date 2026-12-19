@@ -66,6 +66,23 @@ class SelfClosingStructureChecks(unittest.TestCase):
         hidden = '<svg><foreignObject><template/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template></foreignObject></svg>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
 
+    def test_self_closing_breadcrumb_parts_stay_open(self):
+        url = "https://rea.tools/guide/"
+        trails = (
+            '<p class="breadcrumb"/><a href="/">Home</a> / Guide</p>',
+            '<p class="breadcrumb"><a href="/"/>Home</a> / Guide</p>',
+        )
+        expected = [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Guide"},
+        ]
+        for trail in trails:
+            with self.subTest(trail=trail):
+                data = PREPARE.breadcrumb_list(f"<html><body><main>{trail}</main></body></html>", url)
+                self.assertEqual(data["itemListElement"], expected)
+        hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
+        self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -113,27 +113,27 @@ def site_identity(description):
     ]
 
 
-TEMPLATE_START = re.compile(r"<template(?=[\s/>])", re.IGNORECASE)
-
-
-class SelfClosingTemplateScanner(HeadTitleParser):
+class SelfClosingHtmlScanner(HeadTitleParser):
     def __init__(self):
         super().__init__()
         self.positions = []
 
     def handle_startendtag(self, tag, attrs):
         context = self._templates[-1] if self._templates else self._elements
-        if tag == "template" and context.namespace_for(tag, attrs) == "html":
+        if (
+            tag not in context.HTML_VOID_ELEMENTS
+            and context.namespace_for(tag, attrs) == "html"
+        ):
             line, column = self.getpos()
             self.positions.append((line, column + self.get_starttag_text().rindex("/")))
         super().handle_startendtag(tag, attrs)
 
 
-def expand_self_closing_templates(source):
-    """Ignore the self-closing flag on HTML template start tags."""
-    if not TEMPLATE_START.search(source):
+def expand_self_closing_html(source):
+    """Ignore the self-closing flag on non-void HTML start tags, as browsers do."""
+    if "/>" not in source:
         return source
-    scanner = SelfClosingTemplateScanner()
+    scanner = SelfClosingHtmlScanner()
     scanner.feed(source)
     scanner.close()
     if not scanner.positions:
@@ -152,7 +152,7 @@ def expand_self_closing_templates(source):
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
     from bs4 import BeautifulSoup, Comment, SoupStrainer
-    source = expand_self_closing_templates(source)
+    source = expand_self_closing_html(source)
     def inactive(name, attrs):
         return name in ("template", "script", "style") or (
             attrs is not None and (
