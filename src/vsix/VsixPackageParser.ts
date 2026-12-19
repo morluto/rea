@@ -9,6 +9,7 @@ import {
   decodeLimit,
   hostRangeErrorKind,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
@@ -47,7 +48,7 @@ import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import { ZIP_SIGNATURES, hasZipSignature } from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -735,6 +736,21 @@ interface InventoriedMember {
   readonly encrypted: boolean;
 }
 
+const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+
+const zipSignatureShortfall = (
+  bytes: Uint8Array,
+): { availableBytes: number; requiredBytes: number } | undefined =>
+  bytes.length === 0 ||
+  bytes.length >= ZIP_SIGNATURE_BYTES ||
+  !ZIP_SIGNATURES.some((signature) =>
+    signature
+      .slice(0, bytes.length)
+      .every((byte, index) => byte === bytes[index]),
+  )
+    ? undefined
+    : { availableBytes: bytes.length, requiredBytes: ZIP_SIGNATURE_BYTES };
+
 export const parseVsixPackage = async (
   bytes: Uint8Array,
   artifact: { path: string; sha256: string; bytes: number },
@@ -746,11 +762,19 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(bytes))
+  if (!hasZipSignature(bytes)) {
+    const shortfall = zipSignatureShortfall(bytes);
+    if (shortfall !== undefined)
+      throw truncatedInput(
+        VSIX_PACKAGE_FORMAT,
+        "VS Code extension ends inside its four-byte ZIP signature.",
+        { offset: 0, field: "header", extent: shortfall },
+      );
     throw unrecognizedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
+  }
   const reader = new ZipReader(
     new Zip64TailReader(new Uint8ArrayReader(bytes)),
     ZIP_READER_OPTIONS,
