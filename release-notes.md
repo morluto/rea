@@ -2305,6 +2305,7 @@
 * **managed:** state budgeted delivery for feature inventory ([#21124](https://github.com/morluto/rea/issues/21124)) ([ffa6e76](https://github.com/morluto/rea/commit/ffa6e767522dceea4c320fe27253f14d06de6c70))
 * **managed:** state budgeted delivery for omitted detail ([#20680](https://github.com/morluto/rea/issues/20680)) ([3cae2f0](https://github.com/morluto/rea/commit/3cae2f0c87db4fe6abae679e0ae081bbe3a50ff3))
 * **managed:** state budgeted delivery for protobuf descriptors ([#21129](https://github.com/morluto/rea/issues/21129)) ([3b3d6af](https://github.com/morluto/rea/commit/3b3d6af240c2968972638c1f62e16672324d8849))
+* **managed:** state withheld-summary recovery for inspect_managed_artifact ([#21579](https://github.com/morluto/rea/issues/21579)) ([915a48c](https://github.com/morluto/rea/commit/915a48cc9e206f54e136708d086c9090c8af547a))
 * **managed:** state withheld-summary recovery for inspect_managed_members ([#21489](https://github.com/morluto/rea/issues/21489)) ([577923a](https://github.com/morluto/rea/commit/577923aa24e4615c2accb00b730ea8181a19a71c))
 * **mcp:** clarify which tool families expose guided workflows ([#20649](https://github.com/morluto/rea/issues/20649)) ([769d997](https://github.com/morluto/rea/commit/769d997e471bf514d1b1be4d4583f86aba6e5ed0))
 * **mcp:** correct prompt completion behavior after close_binary ([#20671](https://github.com/morluto/rea/issues/20671)) ([057db59](https://github.com/morluto/rea/commit/057db5956e96fc4abc0c5fea7848174b45128650))
