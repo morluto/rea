@@ -702,6 +702,7 @@ def main():
     translations.add_argument("--strict", action="store_true", help="Fail on missing or fuzzy translations")
     serve = commands.add_parser("serve", help="Prepare and preview the static site")
     serve.add_argument("--port", type=int, default=4173)
+    serve.add_argument("--reuse-build", action="store_true", help="Serve the existing website/_site without rebuilding")
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
@@ -761,11 +762,17 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
-            sync_pages(root)
-            run_script(root, "prepare-website.py")
+            site = root / "website/_site"
+            if args.reuse_build:
+                if not (site / "index.html").is_file():
+                    raise ValueError("No built website/_site/index.html. Run python3 scripts/website.py serve first.")
+                print("Serving the existing website/_site; source changes are not rebuilt.", flush=True)
+            else:
+                sync_pages(root)
+                run_script(root, "prepare-website.py")
             prefix = args.base_path
 
-            handler = preview_handler(root / "website/_site", prefix)
+            handler = preview_handler(site, prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
                 server.serve_forever()
