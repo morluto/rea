@@ -213,7 +213,9 @@ without the artifacts lock, so it can record hashes while `check:pr` or
 Use `npm run lint:details` or `npm run jscpd:details` for all console diagnostics.
 Use `npm run jscpd -- --list` to list supported formats without replacing the
 last report. Use `--semantic-models` instead for the model list, or `--debug`
-for the merged configuration.
+for the merged configuration. To scan a directory named `--list` instead, use
+`npm run jscpd -- -- --list`: npm consumes the first `--`, and jscpd treats
+everything after the second as a path.
 Both duplicate commands scan production and test code using the limit in
 [`.jscpd.json`](https://github.com/morluto/rea/blob/main/.jscpd.json).
 The summary commands preserve checker failures and restore reports from cached
