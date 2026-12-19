@@ -138,6 +138,8 @@
 
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
 
+- Report a WebAssembly module cut inside its header as truncated in `inspect_rust_binary`, with the header field and its available and required bytes. Thanks @Plastic-time.
+
 - Require a translated page’s English hreflang link to point to its own route. [#21595](https://github.com/morluto/rea/pull/21595). Thanks @2SinceJuly.
 
 - Reject new website pages whose routes are already generated for a translation. [#21468](https://github.com/morluto/rea/pull/21468). Thanks @ShuaixinHuang.
