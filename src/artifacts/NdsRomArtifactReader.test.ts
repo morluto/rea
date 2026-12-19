@@ -154,18 +154,29 @@ describe("Nintendo DS ROM reader", () => {
     );
   });
 
-  it("lists a banner whose CRC does not match and reports unknown coverage", async () => {
-    const rom = ndsRomWithBanner(1);
-    const at = ndsRomFixture().length;
-    rom[at + 0x100] = rom[at + 0x100]! ^ 0xff;
-    const result = await read(rom);
-    expect(result.coverage[0]?.status).toBe("unknown");
-    expect(result.coverage[0]?.limitations).toHaveLength(1);
-    expect(result.coverage[0]?.limitations[0]).toMatch(
-      /^DS banner CRC at banner offset 0x0002 does not match: declared 0x[0-9a-f]{4}, computed 0x[0-9a-f]{4}\.$/u,
-    );
-    expect(result.entries.map((entry) => entry.path)).toContain("banner.bin");
-  });
+  it.each([
+    { version: 1, changedAt: 0x100, checksumOffset: "0x0002" },
+    { version: 2, changedAt: 0x840, checksumOffset: "0x0004" },
+    { version: 3, changedAt: 0x940, checksumOffset: "0x0006" },
+    { version: 0x103, changedAt: 0x1240, checksumOffset: "0x0008" },
+  ] as const)(
+    "reports a banner CRC mismatch at $checksumOffset and keeps the member",
+    async ({ version, changedAt, checksumOffset }) => {
+      const rom = ndsRomWithBanner(version);
+      const at = ndsRomFixture().length + changedAt;
+      rom[at] = rom[at]! ^ 0xff;
+      const result = await read(rom);
+      expect(result.coverage[0]).toEqual({
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            `DS banner CRC at banner offset ${checksumOffset} does not match`,
+          ),
+        ],
+      });
+      expect(result.entries.map((entry) => entry.path)).toContain("banner.bin");
+    },
+  );
 
   it("reports a payload appended past the cartridge capacity as unknown coverage", async () => {
     const base = ndsRomFixture();
