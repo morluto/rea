@@ -53,6 +53,28 @@ it.each([
   expect(plan.reasons).toEqual([]);
 });
 
+it.each(["jscpd:details", "prejscpd:details", "postjscpd:details"])(
+  "selects code checks without the runtime matrix for %s",
+  (name) => {
+    const plan = classifyScript(
+      name,
+      "jscpd src/ tests/ --no-tips",
+      "jscpd src/ tests/ --no-tips --verbose",
+    );
+    expect(plan).toMatchObject({ code: true, runtime: false });
+    expect(plan.reasons).toEqual([]);
+  },
+);
+
+it.each(["jscpd:details:unknown", "prejscpd:unknown", "postjscpd:unknown"])(
+  "keeps the runtime fallback for an unknown script %s",
+  (name) => {
+    const plan = classifyScript(name, "node old-hook.mjs", "node new-hook.mjs");
+    expect(plan).toMatchObject({ code: true, runtime: true });
+    expect(plan.reasons).toContain(`Shared or unknown package script: ${name}`);
+  },
+);
+
 it("keeps routing a test lifecycle hook that selects its own lane", () => {
   expect(
     classifyScript("pretest:python", "python -m pytest", "python -m pytest -q"),

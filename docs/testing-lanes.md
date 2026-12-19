@@ -810,8 +810,10 @@ checks and the complete portable suite without selecting unrelated host/provider
 lanes. Classification, qualification, gate, release receipt, and unknown CI
 scripts keep that fast baseline.
 Package script-only edits select their owning verifier when its entrypoint is
-identifiable; unknown or shared script changes select the fast baseline. Android
-build-script edits retain the Linux suite and workflow validation; real Android
+identifiable; unknown or shared script changes select the fast baseline.
+Changes to `jscpd`, `jscpd:details`, or their npm pre/post hooks select code
+checks without selecting the installed-package runtime lane.
+Android build-script edits retain the Linux suite and workflow validation; real Android
 verification stays manual. Renames account for both paths.
 
 The `agentenv` scope owns the environment application and server modules, the
