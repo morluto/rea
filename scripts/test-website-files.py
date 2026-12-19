@@ -470,7 +470,8 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
                 "[Dot](../docs/guide.md/.#guide) [Encoded](/docs/guide.md/%2e) "
                 "[Parent](/docs/guide.md/child/..) "
                 "[Blob](https://github.com/morluto/rea/blob/main/docs/guide.md/.) "
-                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.)",
+                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.) "
+                "[Encoded directory](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.)",
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
@@ -482,6 +483,7 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
             "website/index.md: missing repository directory: /docs/guide.md/child/..",
             "website/index.md: missing repository file: https://github.com/morluto/rea/blob/main/docs/guide.md/.",
             "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.",
         ])
 
 

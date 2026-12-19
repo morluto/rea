@@ -338,6 +338,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 if status == "broken":
                     self.assertEqual(report["reason"], "GitHub tree URL points to a file")
 
+    def test_github_file_routes_keep_terminal_directory_separators(self):
+        sha = "a" * 40
+        for base in (
+            "https://github.com/example/project/blob",
+            "https://github.com/example/project/raw",
+            "https://raw.githubusercontent.com/example/project",
+        ):
+            for suffix in ("/", "%2F", "%2f", "/.", "/%2E", "%2F."):
+                with self.subTest(base=base, suffix=suffix), patch.object(
+                    AUDIT, "github_api", return_value={"type": "file"}
+                ) as lookup:
+                    report = AUDIT.probe_url(f"{base}/{sha}/README.md{suffix}?download=1")
+                    self.assertEqual(report["status"], "broken")
+                    lookup.assert_not_called()
+            with self.subTest(base=base), patch.object(AUDIT, "github_api", return_value={"type": "file"}) as lookup:
+                report = AUDIT.probe_url(f"{base}/{sha}/README.md%252F")
+                self.assertEqual(report["status"], "ok")
+                lookup.assert_called_once_with(f"repos/example/project/contents/README.md%252F?ref={sha}")
+        with patch.object(AUDIT, "github_api", return_value=[]):
+            report = AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}/docs/")
+            self.assertEqual(report["status"], "ok")
+
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"

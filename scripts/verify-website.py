@@ -26,6 +26,7 @@ from website_references import (
     reference_attributes,
     refresh_references,
     split_reference,
+    url_path_requires_directory,
     srcset_attribute,
     srcset_references,
     svg_css_references,
@@ -104,9 +105,7 @@ def checked_reference(reference, label, errors, *, obsolete_hint=""):
     if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
         errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
         return None
-    final_segment = unquote(url.path.rsplit("/", 1)[-1])
-    requires_directory = bool(url.path) and final_segment in ("", ".", "..")
-    return reference, url, requires_directory
+    return reference, url, url_path_requires_directory(url.path)
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
@@ -178,7 +177,7 @@ def check_repository_links(root):
                     target = resolve_target(root / file_path, label, reference)
                     if target is None:
                         continue
-                    if not file_path or requires_directory or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
+                    if not file_path or requires_directory or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
             repository_kind = None
@@ -204,7 +203,7 @@ def check_repository_links(root):
                 continue
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif repository_kind == "blob" and (requires_directory or repository_path.endswith("/") or not target.is_file()):
+            elif repository_kind == "blob" and (requires_directory or not target.is_file()):
                 errors.append(f"{label}: missing repository file: {reference}")
             elif (repository_kind == "tree" or requires_directory) and not target.is_dir():
                 errors.append(f"{label}: missing repository directory: {reference}")
