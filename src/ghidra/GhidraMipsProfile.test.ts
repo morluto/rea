@@ -119,6 +119,21 @@ describe("bounded Ghidra MIPS admission", () => {
       expect(ghidra.inspectTargetSupport(firmware)).toMatchObject({
         status: "supported",
       });
+      const windows = new GhidraProvider(
+        config,
+        silentLogger,
+        {},
+        {
+          ...host,
+          platform: "win32",
+          architecture: "x64",
+        },
+      );
+      expect(windows.inspectTargetSupport(firmware)).toMatchObject({
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason: expect.stringContaining("#elf-targets-on-windows"),
+      });
       const result = await ghidra.resolveAnalysisProfile(firmware);
       if (!result.ok) throw result.error;
       expect(result.value.profile?.parameters).toMatchObject({

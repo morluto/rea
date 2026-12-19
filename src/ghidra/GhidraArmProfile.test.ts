@@ -65,6 +65,25 @@ const target = (change: Partial<ArmElfMetadata> = {}): BinaryTarget => ({
 });
 
 describe("bounded Ghidra ARM admission", () => {
+  it("uses the same ARM ELF profile requirements on Windows", () => {
+    const windows = new GhidraProvider(
+      config(),
+      silentLogger,
+      {},
+      {
+        ...host,
+        platform: "win32",
+        architecture: "x64",
+      },
+    );
+    expect(windows.inspectTargetSupport(target()).status).toBe("supported");
+    expect(windows.inspectTargetSupport(target({ type: 3 }))).toMatchObject({
+      status: "unsupported",
+      code: "architecture_unsupported",
+      reason: expect.stringContaining("ET_EXEC"),
+    });
+  });
+
   it("admits a verified armhf header with a pinned 32-bit v7 language", async () => {
     const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
     expect(ghidra.inspectTargetSupport(target()).status).toBe("supported");

@@ -1252,13 +1252,6 @@ describe("Ghidra Windows platform support", () => {
       code: "managed_target_unsupported",
     });
     expect(
-      ghidra.inspectTargetSupport(executableTarget("elf", "x86_64")),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("#elf-targets-on-windows"),
-    });
-    expect(
       ghidra.inspectTargetSupport(executableTarget("pe", "arm64")).status,
     ).toBe("supported");
     expect(
@@ -1355,12 +1348,6 @@ describe("Windows Ghidra native failure diagnostics", () => {
         status: "unsupported",
         code: "managed_target_unsupported",
       });
-      expect(
-        ghidra.inspectTargetSupport(executableTarget("elf", "x86_64")),
-      ).toMatchObject({
-        status: "unsupported",
-        code: "target_format_unsupported",
-      });
       const client = ghidra.createClient(nativeApplication);
       const health = await client.execute("health", {});
       if (health.ok)
@@ -1376,6 +1363,44 @@ describe("Windows Ghidra native failure diagnostics", () => {
       expect(load).toHaveBeenCalledTimes(3);
     },
   );
+});
+
+describe("Windows Ghidra ELF and thin Mach-O admission", () => {
+  it.each([
+    ["elf", "x86_64"],
+    ["elf", "arm64"],
+    ["mach-o", "x86_64"],
+    ["mach-o", "arm64"],
+  ] as const)(
+    "admits %s %s targets for read-only import",
+    (format, architecture) => {
+      const ghidra = provider(installationHost("win32"));
+      expect(
+        ghidra.inspectTargetSupport(executableTarget(format, architecture)),
+      ).toMatchObject({
+        status: "supported",
+        diagnostics: { host_platform: "win32", target_format: format },
+      });
+    },
+  );
+
+  it("declines a universal Mach-O even when its selected CPU is supported", () => {
+    const ghidra = provider(installationHost("win32"));
+    expect(
+      ghidra.inspectTargetSupport({
+        path: "/tmp/fixture",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "mach-o-universal",
+        architecture: "arm64",
+        availableArchitectures: ["x86_64", "arm64"],
+        universalSlice: { offset: 0, size: 32 },
+      }),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "target_format_unsupported",
+    });
+  });
 });
 
 describe("Ghidra Windows PE fixture admission", () => {

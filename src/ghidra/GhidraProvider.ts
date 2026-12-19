@@ -292,8 +292,10 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         reason: `Ghidra v1 imports executable targets, not ${target.kind} targets.`,
         diagnostics,
       };
-    if (hostPlatform === "win32")
-      return inspectWindowsP0TargetSupport(target, diagnostics);
+    if (hostPlatform === "win32") {
+      const windowsSupport = inspectWindowsP0TargetSupport(target, diagnostics);
+      if (windowsSupport !== null) return windowsSupport;
+    }
     const processorReason =
       isGhidraPspTarget(target) &&
       (hostPlatform !== "linux" ||
@@ -826,13 +828,22 @@ const existingProjectUnsupported = (): ConfigurationError => {
 const inspectWindowsP0TargetSupport = (
   target: BinaryTarget,
   diagnostics: Readonly<Record<string, JsonValue>>,
-): ProviderTargetSupport => {
+): ProviderTargetSupport | null => {
+  if (
+    (target.format === "elf" &&
+      (target.architecture === "x86_64" ||
+        target.architecture === "arm" ||
+        target.architecture === "arm64")) ||
+    (target.format === "mach-o" &&
+      (target.architecture === "x86_64" || target.architecture === "arm64"))
+  )
+    return null;
   if (target.format === "elf")
     return {
       status: "unsupported",
       code: "target_format_unsupported",
       reason:
-        "Windows Ghidra P0 does not admit ELF targets. For a Linux import, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
+        "Windows Ghidra P0 admits x86-64, ARMv7 and ARM64 ELF targets within its supported profiles. For other ELF targets, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
       diagnostics,
     };
   if (target.format === "raw-binary" && target.architecture === "6502")
@@ -852,7 +863,7 @@ const inspectWindowsP0TargetSupport = (
       status: "unsupported",
       code: "target_format_unsupported",
       reason:
-        "Windows Ghidra P0 accepts native PE, DOS MZ, and explicitly selected raw 6502 targets only.",
+        "Windows Ghidra P0 accepts native PE, supported ELF and thin Mach-O, DOS MZ, and explicitly selected raw 6502 targets.",
       diagnostics,
     };
   if (!WINDOWS_P0_NATIVE_PE_ARCHITECTURES.includes(target.architecture))
