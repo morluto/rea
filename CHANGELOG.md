@@ -1050,6 +1050,8 @@
 
 - Report unknown coverage for UBI images containing corrupt physical eraseblocks, preserving complete volumes and existing diagnostics. [#20060](https://github.com/morluto/rea/pull/20060) Thanks @Plastic-time.
 
+- Show the full end offset of a romfs file data range that passes 4 GiB in its truncation limitation, instead of wrapping it to 32 bits. Thanks @Plastic-time.
+
 - Report a UBI erase-counter header cut off after its magic as truncated and include the available and required bytes. [#20964](https://github.com/morluto/rea/pull/20964). Thanks @XiaoBinGan.
 
 - Report LabVIEW RSRC headers cut off after the complete magic as truncated and include the available and required byte counts. [#20977](https://github.com/morluto/rea/pull/20977). Thanks @XiaoBinGan.

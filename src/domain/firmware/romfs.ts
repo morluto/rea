@@ -852,7 +852,7 @@ export async function inventoryRomfsImage(
           if (truncated) {
             truncatedFileEncountered = true;
             complete = false;
-            const range = `[${formatHex32(dataOffset)}, ${formatHex32(dataEnd)})`;
+            const range = `[${formatHex32(dataOffset)}, 0x${dataEnd.toString(16).padStart(8, "0")})`;
             truncation = exceedsFullSize
               ? {
                   boundary: "full_size",
