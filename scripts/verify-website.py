@@ -19,6 +19,7 @@ from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown
 from website_i18n import is_language_code
 from website_references import (
     css_references,
+    first_attributes,
     markdown_references,
     parse_markdown,
     reference_attributes,
@@ -90,17 +91,6 @@ def read_utf8(path, label, errors):
     except (OSError, UnicodeDecodeError) as error:
         errors.append(f"{label}: cannot read file ({error})")
         return None
-
-
-def first_attributes(attrs):
-    """Keep the first value for each duplicated HTML attribute, as a browser does."""
-    seen = set()
-    unique = []
-    for name, value in attrs:
-        if name not in seen:
-            seen.add(name)
-            unique.append((name, value))
-    return unique
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):

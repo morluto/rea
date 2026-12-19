@@ -1019,6 +1019,8 @@ class WebsiteDuplicateAttributeChecks(unittest.TestCase):
                 '<img srcset="missing-first.png 1x" srcset="present.png 1x">'
                 '<video poster="missing-poster.png" poster="present.png"></video>'
                 '<object data="missing-object.svg" data="present.png"></object>'
+                '<img src="" src="present.png">'
+                '<object data data="present.png"></object>'
                 '</body></html>',
                 encoding="utf-8",
             )
@@ -1027,6 +1029,8 @@ class WebsiteDuplicateAttributeChecks(unittest.TestCase):
                 if error.startswith("index.html:")
             ]
         self.assertEqual(errors, [
+            "index.html: empty src on <img>",
+            "index.html: empty data on <object>",
             "index.html: missing local target: missing.png",
             "index.html: missing local target: missing.html",
             "index.html: missing local target: missing-first.png",
