@@ -3,6 +3,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
@@ -37,7 +38,10 @@ import {
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipSignatureShortfall,
+} from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
@@ -438,11 +442,23 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix))
+  if (!hasZipSignature(source.prefix)) {
+    const extent = zipSignatureShortfall(source.prefix, source.size);
+    if (extent !== undefined)
+      throw truncatedInput(
+        NUGET_NUPKG_FORMAT,
+        "NuGet package ends inside its four-byte ZIP signature.",
+        {
+          offset: 0,
+          field: "header",
+          extent,
+        },
+      );
     throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
+  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,

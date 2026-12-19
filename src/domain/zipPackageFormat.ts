@@ -52,14 +52,31 @@ export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x07, 0x08],
 ] as const;
 
+const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+
 export const hasZipLocalHeader = (bytes: Uint8Array): boolean =>
   ZIP_SIGNATURES[0].every((byte, index) => bytes[index] === byte);
 
 export const hasZipSignature = (bytes: Uint8Array): boolean =>
-  bytes.length >= 4 &&
+  bytes.length >= ZIP_SIGNATURE_BYTES &&
   ZIP_SIGNATURES.some((signature) =>
     signature.every((byte, index) => bytes[index] === byte),
   );
+
+export const zipSignatureShortfall = (prefix: Uint8Array, fileSize: number) => {
+  if (
+    prefix.length !== fileSize ||
+    prefix.length === 0 ||
+    prefix.length >= ZIP_SIGNATURE_BYTES ||
+    !ZIP_SIGNATURES.some((signature) =>
+      signature
+        .slice(0, prefix.length)
+        .every((byte, index) => byte === prefix[index]),
+    )
+  )
+    return undefined;
+  return { availableBytes: prefix.length, requiredBytes: ZIP_SIGNATURE_BYTES };
+};
 
 const ZIP_DATA_DESCRIPTOR_BYTES = 16;
 
