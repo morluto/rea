@@ -147,7 +147,6 @@ def breadcrumb_list(source, url):
     ]
     if not links:
         return None
-    # The current label can follow a wrapper around the last link.
     parts = []
     cursor = links[-1][0]
     while cursor is not trail:
