@@ -11,6 +11,7 @@ import { unpairedSurrogateIndex } from "../../kernel/hasUnpairedSurrogate.js";
 import { logicalPathNfc } from "../artifactIdentity.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import {
+  bothEndianHalves,
   extentOf,
   ISO9660_DIRECTORY_RECORD_HEADER_BYTES,
   ISO9660_FLAG_DIRECTORY,
@@ -40,6 +41,7 @@ export interface Iso9660Member {
   readonly identifier: string;
   readonly name: string;
   readonly rockRidgeName?: string;
+  readonly rockRidgeContinuation?: Iso9660PendingAlternateName;
   readonly directory: boolean;
   readonly flags: number;
   readonly recordingDate: string | null;
@@ -114,31 +116,79 @@ const iso9660SuspSkip = (systemUse: Buffer): number | undefined => {
   return undefined;
 };
 
-const inlineAlternateName = (
+export interface Iso9660ContinuationArea {
+  readonly block: number;
+  readonly offset: number;
+  readonly length: number;
+  readonly halvesDisagree: boolean;
+}
+
+export interface Iso9660PendingAlternateName {
+  readonly parts: Buffer[];
+  readonly continuation: Iso9660ContinuationArea;
+}
+
+export type Iso9660AlternateNameStep =
+  | { readonly kind: "name"; readonly name: string }
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "continued";
+      readonly pending: Iso9660PendingAlternateName;
+    };
+
+const NO_ALTERNATE_NAME = { kind: "none" } as const;
+const SUSP_CE_BYTES = 28;
+
+const alternateNameStep = (
   area: Buffer,
-  skip: number,
-): string | undefined => {
-  const parts: Buffer[] = [];
-  for (let at = skip; at + 4 <= area.length;) {
+  start: number,
+  parts: Buffer[],
+): Iso9660AlternateNameStep => {
+  let continuation: Iso9660ContinuationArea | undefined;
+  for (let at = start; at + 4 <= area.length;) {
     const signature = area.toString("latin1", at, at + 2);
     const length = area[at + 2]!;
     if (length < 4 || at + length > area.length || signature === "ST") break;
     if (signature === "NM") {
       const flags = area[at + 4];
       if (area[at + 3] !== 1 || length < 5 || (flags !== 0 && flags !== 1))
-        return undefined;
+        return NO_ALTERNATE_NAME;
       parts.push(area.subarray(at + 5, at + length));
       if (flags === 0) {
         const name = decodeUtf8PreservingBomOrNull(Buffer.concat(parts));
         return name && !name.includes("/") && !name.includes("\0")
-          ? name
-          : undefined;
+          ? { kind: "name", name }
+          : NO_ALTERNATE_NAME;
       }
+    } else if (
+      signature === "CE" &&
+      length === SUSP_CE_BYTES &&
+      area[at + 3] === 1
+    ) {
+      const block = bothEndianHalves(area, at + 4, 4);
+      const offset = bothEndianHalves(area, at + 12, 4);
+      const size = bothEndianHalves(area, at + 20, 4);
+      continuation = {
+        block: block.value,
+        offset: offset.value,
+        length: size.value,
+        halvesDisagree:
+          block.value !== block.copy ||
+          offset.value !== offset.copy ||
+          size.value !== size.copy,
+      };
     }
     at += length;
   }
-  return undefined;
+  return continuation === undefined
+    ? NO_ALTERNATE_NAME
+    : { kind: "continued", pending: { parts, continuation } };
 };
+
+export const continueIso9660AlternateName = (
+  pending: Iso9660PendingAlternateName,
+  area: Buffer,
+): Iso9660AlternateNameStep => alternateNameStep(area, 0, pending.parts);
 
 const memberOf = (
   first: Iso9660DirectoryRecord,
@@ -159,15 +209,18 @@ const memberOf = (
       : "ascii";
   const alternate =
     suspSkip !== undefined && first.systemUse
-      ? inlineAlternateName(first.systemUse, suspSkip)
-      : undefined;
+      ? alternateNameStep(first.systemUse, suspSkip, [])
+      : NO_ALTERNATE_NAME;
   const directory = (first.flags & ISO9660_FLAG_DIRECTORY) !== 0;
   return {
     recordOffset: first.offset,
     identifier,
     identifierCharset,
     name: memberName(identifier, directory),
-    ...(alternate === undefined ? {} : { rockRidgeName: alternate }),
+    ...(alternate.kind === "name" ? { rockRidgeName: alternate.name } : {}),
+    ...(alternate.kind === "continued"
+      ? { rockRidgeContinuation: alternate.pending }
+      : {}),
     directory,
     flags: first.flags,
     recordingDate: first.recordingDate,
