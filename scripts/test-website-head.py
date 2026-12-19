@@ -1,0 +1,60 @@
+"""Check that self-closing HTML structure tags stay open for head parsing."""
+
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+WEBSITE = load_script("website")
+PREPARE = load_script("prepare-website")
+
+
+class SelfClosingStructureChecks(unittest.TestCase):
+    def test_self_closing_head_keeps_metadata_for_sharing(self):
+        source = (
+            '<!doctype html><html lang="en"><head/><title>Guide</title>'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website"></head>'
+            '<body><main><h1>Guide</h1></main></body></html>'
+        )
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.titles, ["Guide"])
+        self.assertEqual(metadata.properties["og:image"], ["https://rea.tools/assets/preview.png"])
+        self.assertEqual(metadata.head_end_offset(source), source.index("</head>"))
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(source, encoding="utf-8")
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            marker = '<script type="application/ld+json">'
+            self.assertEqual(result.count(marker), 1)
+            payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
+            self.assertEqual(payload["name"], "Guide")
+            self.assertLess(result.index(marker), result.rindex("</head>"))
+
+    def test_self_closing_body_keeps_the_implicit_document_end(self):
+        source = '<html lang="en"><head><title>Guide</title></head><body/><main>Body</main></html>'
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.body_end_offset(source), source.index("</html>"))
+
+
+if __name__ == "__main__":
+    unittest.main()
