@@ -1991,6 +1991,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_reports_invalid_data_once_per_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in ("index.html", "other.html"):
+                (site / name).write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            index = site / "guide-search.json"
+            for data in ("[", "{}", '[{"title":"Demo","path":"demo/","sections":[["Step"]]}]'):
+                with self.subTest(data=data):
+                    index.write_text(data)
+                    errors = VERIFY.check_site(site)[3]
+                    self.assertEqual(len([e for e in errors if "guide-search.json:" in e]), 1)
+            index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
+            self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
+
     def test_guide_search_must_resolve_to_the_current_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

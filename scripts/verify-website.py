@@ -577,6 +577,30 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
     return len(indexable), errors
 
 
+def check_guide_index(path, site, errors):
+    label = path.relative_to(site).as_posix()
+    source = read_utf8(path, label, errors)
+    if source is None:
+        return
+    try:
+        guides = json.loads(source)
+    except json.JSONDecodeError as error:
+        errors.append(f"{label}: invalid JSON: {error}")
+        return
+    if not isinstance(guides, list):
+        errors.append(f"{label}: expected a list of guides")
+        return
+    for position, guide in enumerate(guides, 1):
+        if not (
+            isinstance(guide, dict)
+            and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
+            and isinstance(guide.get("sections"), list)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+                    for pair in guide["sections"])
+        ):
+            errors.append(f"{label}: invalid guide at position {position}")
+
+
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
@@ -657,6 +681,7 @@ def check_site(site):
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
+    checked_indexes = set()
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
@@ -671,6 +696,9 @@ def check_site(site):
                 checked = checked_reference(values[0], label, errors)
                 if checked is None or check_local_reference(path, label, *checked) != expected:
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
+                elif expected not in checked_indexes:
+                    checked_indexes.add(expected)
+                    check_guide_index(expected, site, errors)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
