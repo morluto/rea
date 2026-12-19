@@ -1,13 +1,25 @@
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { execTakesFiles, unwrapDesktopCommand } from "./desktopEntry.js";
+import {
+  expandDesktopExec,
+  tokenizeDesktopExec,
+  unwrapDesktopCommand,
+  type DesktopExecContext,
+} from "./desktopEntry.js";
 
 export type LaunchDocument =
   | { readonly kind: "seed"; readonly document: string }
   | { readonly kind: "captured" }
   | { readonly kind: "empty" }
   | { readonly kind: "none"; readonly reason: string };
+
+export type EmbeddedSeedArgument = {
+  readonly index: number;
+  readonly prefix: string;
+  readonly path: string;
+  readonly suffix: string;
+};
 
 export type TraversingSeedPath =
   | { readonly kind: "mapped"; readonly path: string }
@@ -89,6 +101,7 @@ export const openSeedDocument = (
     readonly home: string;
     readonly workingDirectory: string;
     readonly exec: string | null;
+    readonly execContext?: DesktopExecContext;
     readonly documents: readonly string[];
     readonly isDocument: (homePath: string) => boolean;
     readonly spell?: (homePath: string) => string;
@@ -97,7 +110,11 @@ export const openSeedDocument = (
     readonly mapOutside?: (absolutePath: string) => string | null;
     readonly mapTraversal?: MapTraversal;
   },
-): { readonly argv: readonly string[]; readonly opens: LaunchDocument } => {
+): {
+  readonly argv: readonly string[];
+  readonly opens: LaunchDocument;
+  readonly embeddedSeed?: EmbeddedSeedArgument;
+} => {
   const { home, exec, documents } = facts;
   const spelled = (path: string) => facts.spell?.(path) ?? path;
   const directoryMoved =
@@ -224,12 +241,43 @@ export const openSeedDocument = (
     return none(
       "the capture launched the program without a desktop entry, so whether it takes a file is unknown",
     );
-  if (!execTakesFiles(exec))
+  const tokens = tokenizeDesktopExec(exec);
+  if (!tokens.ok) return none("the captured Exec cannot be expanded");
+  const expanded = expandDesktopExec(
+    tokens.value,
+    facts.execContext ?? { name: null, icon: null, location: null },
+    [],
+  );
+  if (!expanded.ok) return none("the captured Exec cannot be expanded");
+  const slot = expanded.value.fileArgument;
+  if (slot === undefined)
     return none(
       "its desktop entry's Exec takes no file (no %f, %F, %u or %U field code)",
     );
+  const path = `${home}/${document}`;
+  const opens = { kind: "seed", document } as const;
+  if (slot.kind === "standalone")
+    return { argv: [...argvSpelled, path], opens };
+  if (
+    slot.index < firstArgument ||
+    !expanded.value.argv.every((argument, index) => argv[index] === argument)
+  )
+    return none(
+      "the embedded file argument could not be located in the captured launch command",
+    );
+  const replaceCount = slot.prefix.length + slot.suffix.length > 0 ? 1 : 0;
   return {
-    argv: [...argvSpelled, `${home}/${document}`],
-    opens: { kind: "seed", document },
+    argv: [
+      ...argvSpelled.slice(0, slot.index),
+      `${slot.prefix}${path}${slot.suffix}`,
+      ...argvSpelled.slice(slot.index + replaceCount),
+    ],
+    opens,
+    embeddedSeed: {
+      index: slot.index,
+      prefix: slot.prefix,
+      path,
+      suffix: slot.suffix,
+    },
   };
 };
