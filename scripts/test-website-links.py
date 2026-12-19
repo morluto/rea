@@ -125,6 +125,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(reports[0]["status"], "ok")
 
 
+class WebsiteStylesheetReferenceChecks(unittest.TestCase):
+    def test_image_set_string_candidates_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "hero.png").touch()
+            (site / "site.css").write_text(
+                '.hero { background: image-set("hero.png" 1x, /* high */ "wide,hero.png" 2x type("image/png"), '
+                'url("hero-large.png") 3x); content: "caption"; }'
+                '.badge { background: -webkit-image-set("badge.png" 1x); }',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("site.css:")]
+        self.assertEqual(errors, [
+            "site.css: missing local target: wide,hero.png",
+            "site.css: missing local target: hero-large.png",
+            "site.css: missing local target: badge.png",
+        ])
+
+
 class WebsiteXlinkReferenceChecks(unittest.TestCase):
     def test_svg_xlink_href_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
