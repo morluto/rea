@@ -238,8 +238,11 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             {"website/public/index.html"},
         )
 
-    def test_github_app_pages_are_ui_routes_not_repositories(self):
+    def test_github_discovery_pages_are_ui_routes_not_repositories(self):
         for value in (
+            "https://github.com/topics/reverse-engineering",
+            "https://github.com/sponsors/octocat?frequency=one-time",
+            "https://github.com/marketplace/actions",
             "https://github.com/apps/github-actions",
             "https://github.com/apps/dependabot?tab=installations",
         ):
