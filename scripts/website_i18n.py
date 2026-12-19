@@ -635,10 +635,11 @@ def document_runtime(root, page, document, units):
     return list(dict.fromkeys(text for script, text, _, _ in units if script in scripts))
 
 
-def figure_units(source, name):
+def figure_units(source, name, *, document=None):
     """Yield gettext keys and source nodes for translatable SVG labels."""
     context = "figure:" + name
-    document = Document(source)
+    if document is None:
+        document = Document(source)
     for node in document.nodes:
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
@@ -1102,6 +1103,24 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     return source
 
 
+def figure_image_edits(document, path, site, output):
+    for node in document.nodes:
+        if node.tag not in ("image", "feimage"):
+            continue
+        ancestor = node
+        while ancestor and "xml:base" not in ancestor.attrs:
+            ancestor = ancestor.parent
+        if ancestor:
+            continue
+        for name in ("href", "xlink:href"):
+            value = node.attrs.get(name)
+            if not value or value.lstrip().startswith("/"):
+                continue
+            target = relative_reference(value, path, output, site, (), "en", ())
+            if target != value:
+                yield attribute_edit(node, name, target)
+
+
 def build_translations(root, destination, finalize=None):
     """Build one clean publish directory from English sources and versioned PO catalogs."""
     site = root / "website/public"
@@ -1148,17 +1167,20 @@ def build_translations(root, destination, finalize=None):
         figure_sources = {}
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
+            document = Document(source, track_attribute_spans=True)
+            relocated = site / localized_figure_path(path.relative_to(site), editions[0]["code"])
+            images = list(figure_image_edits(document, path, site, relocated))
             spans = [
                 (key, node.open_end, node.end_start, slots)
-                for key, node, slots in figure_units(source, path.name)
+                for key, node, slots in figure_units(source, path.name, document=document)
             ]
-            figure_sources[path] = source, spans
+            figure_sources[path] = source, spans, images
         for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
             figures = set()
-            for path, (source, spans) in figure_sources.items():
-                edits = [
+            for path, (source, spans, images) in figure_sources.items():
+                edits = images + [
                     (start, end, restore_inline(messages[key], slots))
                     for key, start, end, slots in spans
                     if key in messages
