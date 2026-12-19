@@ -314,6 +314,32 @@ const readGodotPckHeader = async (
       "unavailable",
       `Godot PCK declares unknown pack flags 0x${flags.toString(16)}`,
     );
+  const directoryOffset = version >= 3 ? fixedReader.word(32, 64) : undefined;
+  if (directoryOffset !== undefined && directoryOffset > BigInt(end - start)) {
+    const availableBytes = end - start;
+    const requiredBytes = Number(directoryOffset);
+    if (!Number.isSafeInteger(requiredBytes))
+      throw formatFailure(
+        `directory offset ${String(directoryOffset)} exceeds the supported byte range`,
+        { offset: start, field: "directory" },
+      );
+    throw truncatedArtifact(
+      "godot-pck",
+      `Godot PCK is truncated: directory offset ${String(directoryOffset)} is past the ${String(availableBytes)}-byte pack`,
+      {
+        offset: start,
+        field: "directory",
+        availableBytes,
+        requiredBytes,
+      },
+    );
+  }
+  const directory =
+    directoryOffset === undefined
+      ? godotPckHeaderEnd(start, version)
+      : toSafeOffset(directoryOffset, start, end, "directory");
+  if (!godotPckDataStartsAfterHeader(start, version, directory))
+    throw formatFailure("directory overlaps the pack header");
   const fileBase =
     version === 1
       ? 0
@@ -323,12 +349,6 @@ const readGodotPckHeader = async (
           end,
           "file base",
         );
-  const directory =
-    version >= 3
-      ? toSafeOffset(fixedReader.word(32, 64), start, end, "directory")
-      : godotPckHeaderEnd(start, version);
-  if (!godotPckDataStartsAfterHeader(start, version, directory))
-    throw formatFailure("directory overlaps the pack header");
   const count = new BinaryReader(
     await readArtifactFileBytes("godot-pck", handle, directory, 4, end, signal),
     true,
