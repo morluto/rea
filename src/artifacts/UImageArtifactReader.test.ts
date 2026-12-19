@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { buildMultiPayload, buildUImage } from "../../tests/fixtures/uimage.js";
 import {
   parseMultiImageTable,
@@ -486,3 +487,16 @@ it("keeps shorter and different uImage signature prefixes unrecognized", () => {
       "file",
     );
 });
+
+it.each([1, 2, 3])(
+  "keeps a %i-byte uImage signature prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: buildUImage().subarray(0, length),
+        fileSize: UIMAGE_HEADER_SIZE,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("uimage");
+  },
+);

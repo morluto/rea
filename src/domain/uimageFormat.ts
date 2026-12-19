@@ -200,10 +200,12 @@ const UIMAGE_MAGIC_BYTES = Buffer.from(
   "hex",
 );
 
-export const hasUImageMagic = (prefix: Buffer): boolean => {
+export const hasUImageMagic = (prefix: Buffer, fileSize: number): boolean => {
   const observed = prefix.subarray(0, UIMAGE_MAGIC_BYTES.length);
   return (
-    observed.length >= UIMAGE_MAGIC_BYTES.length - 1 &&
+    (observed.length === UIMAGE_MAGIC_BYTES.length ||
+      (fileSize === UIMAGE_MAGIC_BYTES.length - 1 &&
+        observed.length === fileSize)) &&
     observed.equals(UIMAGE_MAGIC_BYTES.subarray(0, observed.length))
   );
 };
