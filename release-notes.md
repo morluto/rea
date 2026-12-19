@@ -951,6 +951,7 @@
 * **website:** keep the theme switch usable when translations fail ([#21309](https://github.com/morluto/rea/issues/21309)) ([5097e8c](https://github.com/morluto/rea/commit/5097e8c86638cbcdffe49a5c13ef49dd7242dd9e))
 * **website:** keep the theme switch usable while translations load ([#21275](https://github.com/morluto/rea/issues/21275)) ([5e145ad](https://github.com/morluto/rea/commit/5e145ad9c63e562ec28d72c56d56e00351f3eb7c))
 * **website:** keep visible breadcrumbs after self-closing foreign templates ([#21346](https://github.com/morluto/rea/issues/21346)) ([3ab63f7](https://github.com/morluto/rea/commit/3ab63f72952ffe0a10ebdefaa3790a5f7a36bfbc))
+* **website:** leave modified home navigation clicks in the browser ([#21408](https://github.com/morluto/rea/issues/21408)) ([696bb96](https://github.com/morluto/rea/commit/696bb964a780d3f75a4e2af7d8c8af1faa4b609e))
 * **website:** leave modified navigation keys available in showcase tabs ([#21365](https://github.com/morluto/rea/issues/21365)) ([2a47a99](https://github.com/morluto/rea/commit/2a47a99ed43f7c13339a487ce221a279c824a036))
 * **website:** link guide search results to their actual HTML files ([#20991](https://github.com/morluto/rea/issues/20991)) ([54aa969](https://github.com/morluto/rea/commit/54aa969d4e6881e6cd34911a9299b8e56ab9519b))
 * **website:** load list thumbnails with the page ([#18848](https://github.com/morluto/rea/issues/18848)) ([3ba4be4](https://github.com/morluto/rea/commit/3ba4be43b0ee6eaed271c9f96aa6d3bf0a10adb4))
