@@ -16,6 +16,8 @@ import { inspectElfDependenciesInputSchema } from "../../../src/domain/native/el
 import { inspectNativeExportsInputSchema } from "../../../src/domain/native/nativeExports.js";
 import { inspectAppleIpsInputSchema } from "../../../src/domain/native/appleIps.js";
 import { inspectWindowsShortcutInputSchema } from "../../../src/domain/native/windowsShortcut.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../../src/domain/native/autoitAutohotkey.js";
+import { AutoitAutohotkeyProvider } from "../../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { inspectApkSignatureInputSchema } from "../../../src/domain/apkSignature/apkSignatureQuery.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { PeCertificatesProvider } from "../../../src/native/pe/PeCertificatesProvider.js";
@@ -65,6 +67,30 @@ const cases = [
   {
     name: "PE imports",
     make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
+  },
+  {
+    name: "AutoIt and AutoHotkey",
+    fixture: () =>
+      peResourceFixture(false, [
+        {
+          type: 10,
+          name: ">AUTOHOTKEY SCRIPT<",
+          language: 1033,
+          payload: Buffer.from("; <COMPILER: v2.0.18>\nMsgBox 'Hi'\n"),
+        },
+      ]).bytes,
+    report: {
+      verdict: { compiler: "autohotkey" },
+      autohotkey_scripts: [
+        expect.objectContaining({
+          text: "; <COMPILER: v2.0.18>\nMsgBox 'Hi'\n",
+        }),
+      ],
+    },
+    make: inspectionFactory(
+      AutoitAutohotkeyProvider,
+      inspectAutoitAutohotkeyInputSchema,
+    ),
   },
   {
     name: "ELF notes",

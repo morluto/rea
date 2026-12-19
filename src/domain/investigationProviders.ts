@@ -64,6 +64,12 @@ export const DWARF_UNITS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const AUTOIT_AUTOHOTKEY_PROVIDER = Object.freeze({
+  id: "rea-autoit-autohotkey",
+  name: "REA AutoIt and AutoHotkey compiled-script reader",
+  version: "1",
+} as const);
+
 export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
   id: "rea-native-toolchain",
   name: "REA native toolchain marker search",
