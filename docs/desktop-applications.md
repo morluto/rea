@@ -245,9 +245,19 @@ observations, not an atomic directory snapshot. Unread bytes remain unknown.
 
 ## Resource bounds and reuse
 
-Defaults are 20,000 examined entries and 8 MiB of total probe reads. Callers may
-select up to 100,000 entries and 64 MiB. A separate 32 MiB representation
-budget bounds retained rows, paths and facts before growth. Each retained path
+Use `--max-entries` (`max_entries` on MCP) to examine 1 to 100,000 directory
+entries, with 20,000 by default. Set `--max-probe-bytes` (`max_probe_bytes`)
+to allow 4,096 to 67,108,864 bytes of total probe reads, with 8 MiB by default.
+
+If `coverage.status` is `partial`, check `limitations` before interpreting an
+empty candidate list. For example, with `--max-entries 1`, the `resources`
+directory alone can exhaust the count before the scan reaches
+`resources/app/package.json`. If traversal reached `max_entries`, rerun the
+inspection with a higher entry limit. Paging retained files cannot reveal
+unvisited paths.
+
+A separate 32 MiB representation budget bounds retained rows, paths and
+facts before growth. Each retained path
 is charged at the larger of its UTF-16 heap size and its escaped JSON size, so
 typical macOS bundle paths fit about 20,000 rows, and control-character paths
 fewer. Limits and failed probes produce partial coverage. Traversal and reads
