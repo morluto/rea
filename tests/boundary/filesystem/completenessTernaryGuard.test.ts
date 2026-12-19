@@ -76,7 +76,7 @@ it.each([
   ['// const s = truncated ? "partial" : "complete";', 0],
   ['const s = a ? "partial" : "unknown";', 0],
   ['const s = a ? b : "complete" ? c : d;', 0],
-  ['const s = a ? b : `complete` ? c : d;', 0],
+  ["const s = a ? b : `complete` ? c : d;", 0],
   ['const s = a ? "complete" : b ? "complete" : "x";', 2],
   ['const s = a ? b : c ? "complete" : d ? "complete" : e;', 2],
   ['const s = failed ? "partial" : "complete" ? cached : "partial";', 0],

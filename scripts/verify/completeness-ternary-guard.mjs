@@ -26,7 +26,6 @@ const EXPRESSION_CONTINUATIONS = new Set([
   "&&",
   "||",
   "??",
-  // A literal followed by ? is the condition of a nested ternary, not a branch value.
   "?",
   "in",
   "instanceof",
