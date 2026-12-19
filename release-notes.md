@@ -175,6 +175,7 @@
 * **baml:** mark coverage partial when serializer values go undecoded ([bbafb88](https://github.com/morluto/rea/commit/bbafb88e7f6cb4aa13e8910d3298d40bc4ed263c)), refs [#18805](https://github.com/morluto/rea/issues/18805)
 * **baml:** report a short MSBAML header as truncated ([#20995](https://github.com/morluto/rea/issues/20995)) ([29f1cdd](https://github.com/morluto/rea/commit/29f1cddbe5d193efd08b9abe62d71d5d8c3d8886))
 * **beam:** bound retained table pages by bytes ([#18564](https://github.com/morluto/rea/issues/18564)) ([b80e4b6](https://github.com/morluto/rea/commit/b80e4b604573a8e6f649afa495e11b5dd098aed6))
+* **bflt:** report a cut bFLT magic as truncated ([#21967](https://github.com/morluto/rea/issues/21967)) ([071d9eb](https://github.com/morluto/rea/commit/071d9eb8c7fe8650a262db3f3df8c1ab3e7e8459))
 * **bflt:** report a header cut short after its magic as truncated ([#20926](https://github.com/morluto/rea/issues/20926)) ([0820321](https://github.com/morluto/rea/commit/08203219855db93838edaffe1d1db4e49e65e94e))
 * **bink2:** report a magic-only header as truncated ([#21153](https://github.com/morluto/rea/issues/21153)) ([5d3e7e4](https://github.com/morluto/rea/commit/5d3e7e4d4e6f9e734c481c988f21aaf2609addcb))
 * **browser:** accept a browser socket in Electron tools ([#19909](https://github.com/morluto/rea/issues/19909)) ([c07206a](https://github.com/morluto/rea/commit/c07206a3fffd16167e336f11c0fae4c5adb1270a))
