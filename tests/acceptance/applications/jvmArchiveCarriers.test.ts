@@ -365,8 +365,7 @@ cliTest(
       {
         internalName: "app/Main",
         release: 9,
-        entry: "app/Main.class",
-        data: "base",
+        files: [{ entry: "app/Main.class", data: "base" }],
       },
       {
         internalName: "app/Main",
