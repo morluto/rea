@@ -5,12 +5,15 @@ import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
-import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHeadless.js";
+import {
+  createBinaryNinjaHeadlessFixture,
+  expectHeadlessEvidenceParity,
+} from "../../fixtures/binaryNinjaHeadless.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
 workspaceCliTest(
-  "retains the complete CLI search when a headless MCP client requests a summary and a page",
+  "retains a headless MCP search matching the CLI observation behind a summary and a page",
   async ({ cli, processes, workspace }) => {
     const fixture = await createBinaryNinjaHeadlessFixture(
       workspace,
@@ -44,7 +47,11 @@ workspaceCliTest(
     const cleanups: (() => Promise<void>)[] = [];
     await withVerifierCleanup(async () => {
       const { call, client } = await connectLocalToolsMcp(
-        { ...fixture.environment, REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
+        {
+          ...fixture.environment,
+          REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+          REA_MCP_TOOL_FAMILIES: "direct,application,session",
+        },
         (cleanup) => cleanups.push(cleanup),
       );
       const request = async (name: string, args: Record<string, unknown>) => {
@@ -68,11 +75,13 @@ workspaceCliTest(
           detail: "summary",
         }),
       );
+      const parentId = analysisViewResultSchema.parse(
+        summary.normalized_result,
+      ).parent_evidence_id;
       expect(summary).toMatchObject({
         operation: "inspect_analysis_view",
-        evidence_links: [full.evidence_id],
+        evidence_links: [parentId],
         normalized_result: {
-          parent_evidence_id: full.evidence_id,
           source_provider: full.provider,
           source_analysis_profile_digest: full.analysis_profile?.digest,
           summary: { row_count: 1, discovery_coverage: "unknown" },
@@ -80,16 +89,16 @@ workspaceCliTest(
       });
       const page = parseEvidence(
         await request("inspect_analysis_view", {
-          source: { kind: "retained-evidence", evidence_id: full.evidence_id },
+          source: { kind: "retained-evidence", evidence_id: parentId },
           view: { kind: "native-inventory", offset: 0, limit: 1 },
         }),
       );
-      expect(page.evidence_links).toEqual([full.evidence_id]);
+      expect(page.evidence_links).toEqual([parentId]);
       const inventory = analysisViewResultSchema.parse(page.normalized_result);
       if (inventory.kind !== "native-inventory")
         throw new Error("Expected the retained procedure inventory");
       expect(inventory).toMatchObject({
-        parent_evidence_id: full.evidence_id,
+        parent_evidence_id: parentId,
         source_parameters: full.parameters,
         coverage: { total: 1, exhausted: true, next_offset: null },
         rows: [{ source_index: 0 }],
@@ -102,11 +111,15 @@ workspaceCliTest(
         .parse(
           await request("get_evidence_bundle", { detail: "complete" }),
         ).result;
-      const retained = bundle.records.find(
-        (entry) => entry.evidence_id === full.evidence_id,
+      const retained = parseEvidence(
+        bundle.records.find((entry) => entry.evidence_id === parentId),
       );
-      expect(retained?.raw_result).toEqual(full.raw_result);
-      expect(retained?.normalized_result).toEqual(full.normalized_result);
+      const context = parseEvidence(
+        bundle.records.find(
+          (entry) => entry.evidence_id === retained.evidence_links[0],
+        ),
+      );
+      expectHeadlessEvidenceParity(full, retained, context);
       await request("close_binary", {});
       expect(await fixture.events()).toBe("opened\nclosed\nopened\nclosed\n");
     }, cleanups);
