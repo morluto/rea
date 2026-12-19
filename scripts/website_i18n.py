@@ -19,7 +19,7 @@ import polib
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
 from website_references import (
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
-    split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
 
 
@@ -944,7 +944,8 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     destination = os.path.relpath(site / relative, output_path.parent).replace(os.sep, "/")
     if parsed.path.endswith("/") and not destination.endswith("/"):
         destination += "/"
-    return urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
+    result = urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
+    return preserve_empty_delimiters(reference, result)
 
 
 class LanguageDocument(Document):
