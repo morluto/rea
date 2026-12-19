@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -259,18 +259,18 @@ function release() { clearInterval(timer); clearTimeout(deadline); socket.end();
 );
 
 it("does not pass the built shard deadline to selected test children", async () => {
-  const root = await createTestTempDirectory("rea-selected-deadline-");
-  await copyScriptsWithImports(["scripts/ci/test-group.mjs"], root);
-  await mkdir(join(root, "scripts"), { recursive: true });
+  const root = await fixture();
   await writeFile(
-    join(root, "scripts/run-exclusive.mjs"),
+    join(root, "scripts/run-exact-tests.mjs"),
     "console.log(JSON.stringify({ deadline: process.env.REA_SHARD_DEADLINE_SECONDS ?? null }));\n",
   );
-  const child = spawn(
+  const { stdout } = await execFileOutput(
     process.execPath,
     ["scripts/ci/test-group.mjs", "selected", "1/1"],
     {
       cwd: root,
+      timeout: 10_000,
+      maxBuffer: 1024 * 1024,
       env: {
         ...process.env,
         CI_TEST_SELECTION: JSON.stringify({
@@ -284,17 +284,5 @@ it("does not pass the built shard deadline to selected test children", async () 
       },
     },
   );
-  let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    stdout += chunk;
-  });
-  const [code, signal] = await new Promise<
-    [number | null, NodeJS.Signals | null]
-  >((resolve) =>
-    child.once("close", (exitCode, exitSignal) =>
-      resolve([exitCode, exitSignal]),
-    ),
-  );
-  expect({ code, signal }).toEqual({ code: 0, signal: null });
   expect(JSON.parse(stdout.trim())).toEqual({ deadline: null });
 });
