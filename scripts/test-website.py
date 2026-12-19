@@ -661,8 +661,12 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
 
-    def test_generated_images_cannot_replace_authored_files(self):
-        for name in ("favicon.ico", "assets/rea-social-card.png", "assets/share/aegis.png"):
+    def test_generated_images_and_discovery_cannot_replace_authored_files(self):
+        for name in (
+            "favicon.ico", "assets/rea-social-card.png", "assets/share/aegis.png",
+            ".well-known/agent-skills/reverse-engineer-anything.zip",
+            ".well-known/agent-skills/index.json", ".well-known/ai-catalog.json", ".well-known/ard.json",
+        ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
                 target = site / name

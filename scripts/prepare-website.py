@@ -12,7 +12,7 @@ from website import (
     HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
     head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
 )
-from website_agents import prepare_discovery, prepare_markdown
+from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
 
 
 SITEMAP_PATH = "sitemap.xml"
@@ -268,7 +268,7 @@ def prepare_assets(site):
     from rcssmin import cssmin
     images = {social_image_path(route) for route in SOCIAL_FIGURES}
     images.update(("favicon.ico", "assets/rea-social-card.png"))
-    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *sorted(images)):
+    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images)):
         target = site / name
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Generated output would overwrite {name}")
