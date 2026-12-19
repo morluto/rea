@@ -304,21 +304,28 @@ class WebsiteObjectReferenceChecks(unittest.TestCase):
 
 
 class WebsiteDirectoryReferenceChecks(unittest.TestCase):
-    def test_stylesheet_urls_cannot_add_a_slash_to_an_existing_file(self):
+    def test_stylesheet_urls_cannot_require_an_existing_file_to_be_a_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "logo.svg").touch()
             (site / "site.css").write_text(
-                '.a{background:url(logo.svg?v=2)}.b{background:url(logo.svg/?v=2)}',
+                ".a{background:url(logo.svg?v=2)}.b{background:url(logo.svg/?v=2)}"
+                ".c{background:url(logo.svg/.)}.d{background:url(logo.svg/%2e)}"
+                ".e{background:url(logo.svg/child/..)}",
                 encoding="utf-8",
             )
             errors = VERIFY.check_site(site)[3]
         self.assertEqual(
             [error for error in errors if error.startswith("site.css:")],
-            ["site.css: missing local target: logo.svg/?v=2"],
+            [
+                "site.css: missing local target: logo.svg/?v=2",
+                "site.css: missing local target: logo.svg/.",
+                "site.css: missing local target: logo.svg/%2e",
+                "site.css: missing local target: logo.svg/child/..",
+            ],
         )
 
-    def test_markdown_paths_ending_in_a_slash_require_directories(self):
+    def test_markdown_paths_preserve_terminal_directory_segments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "website").mkdir()
@@ -326,13 +333,22 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
             (root / "docs/guide.md").write_text("# Guide", encoding="utf-8")
             (root / "website/index.md").write_text(
                 "[Directory](../docs/) [File](../docs/guide.md#guide) "
-                "[Relative](../docs/guide.md/#guide) [Root](/docs/guide.md/)",
+                "[Relative](../docs/guide.md/#guide) [Root](/docs/guide.md/) "
+                "[Dot](../docs/guide.md/.#guide) [Encoded](/docs/guide.md/%2e) "
+                "[Parent](/docs/guide.md/child/..) "
+                "[Blob](https://github.com/morluto/rea/blob/main/docs/guide.md/.) "
+                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.)",
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
         self.assertEqual(errors, [
             "website/index.md: missing repository directory: ../docs/guide.md/#guide",
             "website/index.md: missing repository directory: /docs/guide.md/",
+            "website/index.md: missing repository directory: ../docs/guide.md/.#guide",
+            "website/index.md: missing repository directory: /docs/guide.md/%2e",
+            "website/index.md: missing repository directory: /docs/guide.md/child/..",
+            "website/index.md: missing repository file: https://github.com/morluto/rea/blob/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.",
         ])
 
 
