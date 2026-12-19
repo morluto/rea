@@ -110,8 +110,6 @@
 
 - Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
 
-- Report Binary Ninja headless initialization errors, including license refusals after a successful Python import, in the CLI and MCP.
-
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
@@ -232,6 +230,8 @@
 - Compare scalar fields directly when borrowing immutable Evidence to reduce temporary work on large parsed results.
 
 - Stop active reverse-engineering commands and version probes when the caller cancels. [#19747](https://github.com/morluto/rea/pull/19747). Thanks @ShuaixinHuang01.
+
+- Report Binary Ninja headless initialization errors, including license refusals after a successful Python import, in the CLI and MCP.
 
 - Save analysis snapshots faster by reusing validation while preserving their canonical bytes.
 
