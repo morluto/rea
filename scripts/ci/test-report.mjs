@@ -144,6 +144,8 @@ if (passed && verifyInventory) {
     });
   }
 }
+const summaryCell = (value) =>
+  value.replaceAll("|", "\\|").replace(/\r?\n|\r/gu, " ");
 const publishesHistory = passed && !selected;
 const failureListLimit = 20;
 const failureDetails = [];
@@ -231,7 +233,7 @@ const summary = [
       ]
     : []),
   ...(skippedFiles.length ? [""] : []),
-  ...skippedFiles.map(({ name }) => `- ${name.replaceAll("|", "\\|")}`),
+  ...skippedFiles.map(({ name }) => `- ${summaryCell(name)}`),
   "",
   publishesHistory
     ? "Successful timing history is available."
@@ -244,10 +246,7 @@ const summary = [
   ...files
     .toSorted((left, right) => right.durationMs - left.durationMs)
     .slice(0, 20)
-    .map(
-      ({ name, durationMs }) =>
-        `| ${name.replaceAll("|", "\\|")} | ${durationMs} |`,
-    ),
+    .map(({ name, durationMs }) => `| ${summaryCell(name)} | ${durationMs} |`),
   "",
 ].join("\n");
 if (process.env.GITHUB_STEP_SUMMARY) {
