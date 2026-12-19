@@ -17,7 +17,7 @@ from zlib import error as DeflateError
 import yaml
 
 from website_references import html_named_anchors, render_markdown
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
     css_references,
@@ -160,7 +160,7 @@ def check_repository_links(root):
         source = markdown_source(path)
         if source is not None:
             sources[path] = list(markdown_references(source))
-    for path in sorted((root / "website/public").rglob("*.html")):
+    for path in html_documents(root / "website/public"):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
             continue
@@ -196,7 +196,7 @@ def check_repository_links(root):
                 if repository_kind == "blob" and not repository_path and match["qualifier"] is None:
                     continue
                 target = resolve_target(root / repository_path, label, reference)
-            elif url.scheme or url.netloc or path.suffix == ".html":
+            elif url.scheme or url.netloc or path.suffix.lower() == ".html":
                 continue
             elif url.path.startswith("/"):
                 target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)
@@ -653,7 +653,7 @@ def check_site(site):
         if is_use_target and target is not None and url.fragment and (url.path or not url.query):
             sprite_links.append((label, reference, target, unquote(url.fragment)))
 
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is None:
@@ -774,7 +774,8 @@ def check_site(site):
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    indexable, metadata_errors = check_search_metadata(site, pages, unreadable, resolve_target=resolve_target)
+    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
+    indexable, metadata_errors = check_search_metadata(site, search_pages, unreadable, resolve_target=resolve_target)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 

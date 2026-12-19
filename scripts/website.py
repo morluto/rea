@@ -238,6 +238,10 @@ def refresh_contributors(root):
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
+def html_documents(site):
+    return sorted(site.rglob("*.[hH][tT][mM][lL]"))
+
+
 def authored_markdown(root):
     """Discover website documentation while excluding local environments and vendors."""
     site = root / "website"

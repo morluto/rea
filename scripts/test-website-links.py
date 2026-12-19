@@ -451,6 +451,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 self.assertIn(reason, report["reason"])
 
 
+class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
+    def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text('<a href="Guide.HtMl#absent">Guide</a>')
+            repo = "https://github.com/morluto/rea/blob/main/missing.md"
+            external = "https://example.org/guide"
+            (site / "Guide.HtMl").write_text(
+                f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
+            self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/Guide.HtMl: missing repository target: {repo}",
+            ])
+            self.assertCountEqual(AUDIT.external_links(root).links, [repo, external])
+
+
 class WebsiteXlinkReferenceChecks(unittest.TestCase):
     def test_svg_xlink_href_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:

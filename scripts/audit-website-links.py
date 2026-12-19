@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 import idna
 
-from website import authored_markdown
+from website import authored_markdown, html_documents
 from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references, url_path_requires_directory
 
 
@@ -287,7 +287,7 @@ def external_links(root):
             yield path, text
 
     public = root / "website/public"
-    for path, text in text_sources(sorted(public.rglob("*.html"))):
+    for path, text in text_sources(html_documents(public)):
         for value in html_references(text, include_css=True):
             add(value, path)
     for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):
