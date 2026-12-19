@@ -109,6 +109,9 @@ async function fetchSidecar(env, request) {
   }
 }
 
+const multipartRanges = (response) =>
+  response?.status === 206 && mediaType(response) === "multipart/byteranges";
+
 async function lookupMarkdown(env, markdown, request, useMarkdown) {
   const candidate = await fetchSidecar(
     env,
@@ -117,7 +120,8 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
       : new Request(markdown, { method: "HEAD" }),
   );
   const metadata =
-    useMarkdown && [304, 412, 416].includes(candidate?.status)
+    useMarkdown &&
+    ([304, 412, 416].includes(candidate?.status) || multipartRanges(candidate))
       ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
       : candidate;
   if (!metadata?.ok || mediaType(metadata) === "text/html") {
@@ -171,7 +175,7 @@ export default {
     );
     if (useMarkdown) {
       await original.body?.cancel();
-      if (candidate.status < 400)
+      if (candidate.status < 400 && !multipartRanges(candidate))
         response.headers.set("Content-Type", "text/markdown; charset=utf-8");
     } else {
       await candidate.body?.cancel();

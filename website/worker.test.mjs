@@ -504,3 +504,46 @@ await test("a failed page fetch still propagates the original error", async () =
     (error) => error === failure,
   );
 });
+
+await test("multipart Markdown ranges retain their boundary and verify the sidecar", async () => {
+  const type = "Multipart/ByteRanges; boundary=parts";
+  const body = [
+    "--parts",
+    "Content-Range: bytes 0-0/7",
+    "",
+    "#",
+    "--parts",
+    "Content-Range: bytes 2-3/7",
+    "",
+    "Gu",
+    "--parts--",
+    "",
+  ].join("\r\n");
+  for (const fallback of [false, true]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) => {
+      if (!request.url.endsWith(".md")) return fetch(request);
+      if (request.method === "HEAD")
+        return new Response(null, {
+          headers: { "Content-Type": fallback ? "text/html" : "text/plain" },
+        });
+      return new Response(body, {
+        status: 206,
+        headers: { "Content-Type": type },
+      });
+    };
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", {
+        headers: { Accept: "text/markdown", Range: "bytes=0-0,2-3" },
+      }),
+      env,
+    );
+    assert.equal(response.status, fallback ? 200 : 206);
+    assert.equal(
+      response.headers.get("Content-Type"),
+      fallback ? "text/html" : type,
+    );
+    assert.equal(await response.text(), fallback ? "<h1>Guide</h1>" : body);
+  }
+});
