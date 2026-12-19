@@ -15,6 +15,7 @@ export const analysisErrorWithCleanupFailure = (
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
+  cleanupDiagnostic = cleanup,
 ): AnalysisError =>
   new ProviderAdapterError(
     cleanup instanceof ProviderAdapterError ? cleanup.providerId : "rea",
@@ -52,7 +53,7 @@ export const analysisErrorWithCleanupFailure = (
             ? {}
             : { capturedOutput: "omit" as const }),
         },
-        cleanup_error: { error: cleanup },
+        cleanup_error: { error: cleanupDiagnostic },
       }),
     },
   );
