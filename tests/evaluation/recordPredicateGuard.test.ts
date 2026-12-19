@@ -36,3 +36,11 @@ it.each([
     });
   },
 );
+
+it("counts the same predicate with spaced arguments in both block forms", () => {
+  const predicate =
+    'typeof input === "object" && input !== null && !Array.isArray( input )';
+  const source = `const arrow = (input) => { return ${predicate}; };
+function declaration(input) { return ${predicate}; }`;
+  expect(recordPredicateCounts(source)).toEqual({ named: 0, bodies: 2 });
+});
