@@ -36,11 +36,12 @@ jobs:
           node-version-file: .nvmrc
       - uses: ./.github/actions/npm-cache
         if: inputs.verify_jvm
+      - name: Install locked dependencies for the JVM check
+        if: inputs.verify_jvm
+        run: npm ci
       - name: Compile REA for the JVM check
         if: inputs.verify_jvm
-        run: |
-          npm ci
-          npm run build:cached
+        run: npm run build:cached
       - name: Download the pinned Termux app and verify its release checksum
         shell: bash
         run: |
