@@ -8,6 +8,7 @@ import { projectNativeProcedureReferencesView } from "./nativeProcedureReference
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
 import { projectWebPageView } from "./webPageView.js";
 import { projectWebExecutionView } from "./webExecutionView.js";
+import { projectJvmSourceView } from "./jvmSourceView.js";
 import { projectApktoolResourcesView } from "./apktoolResourcesView.js";
 import { projectAndroidReferencesView } from "./androidReferencesView.js";
 import { projectArtifactExtractionView } from "./artifactExtractionView.js";
@@ -289,6 +290,7 @@ const retainedViewProjectors: {
   inspect_web_page: projectWebPageView,
   observe_web_execution: projectWebExecutionView,
   decode_android_resources: projectApktoolResourcesView,
+  decompile_jvm_artifact: projectJvmSourceView,
   trace_android_references: projectAndroidReferencesView,
   extract_artifact: projectArtifactExtractionView,
   trace_web_source_location: projectWebSourceLocationView,

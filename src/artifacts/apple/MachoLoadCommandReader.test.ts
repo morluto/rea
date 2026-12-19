@@ -34,7 +34,7 @@ import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { traceDylibResolution } from "./DylibResolutionReader.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
-import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/apple/jvmClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/java/jvmClassFile.js";
 import { DirectoryArtifactReader } from "../../resources/index.js";
 
 const MAX_LAZY_INFO_DEPENDENCIES = 1024;

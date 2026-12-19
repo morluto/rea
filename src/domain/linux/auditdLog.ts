@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 
 import { matchesMagic } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
-import { ok, type Result } from "../result.js";
+import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import type {
   RegionDecodeFailure,
@@ -34,6 +34,10 @@ const NODE_PREFIX = Buffer.from("node=", "ascii");
 
 const RECORD_HEADER =
   /^(?:node=(?<node>\S+) )?type=(?<type>\S+) msg=audit\((?<sec>\d+)\.(?<millis>\d{1,3}):(?<serial>\d+)\):(?: (?<body>[\s\S]*))?$/u;
+const TRUNCATED_RECORD_HEADER =
+  /^(?:node=\S+ )?type=\S+ msg=audit\((?:\d+\.?|\d+\.\d{1,3}(?::(?:\d+\)?)?)?)?$/u;
+const TRUNCATED_HEADER_MESSAGE =
+  "auditd record header is truncated before its closing `):` delimiter";
 const AUDIT_REFERENCE = /audit\((\d+)\.(\d{1,3}):(\d+)\)/u;
 
 type AuditdLogMetadata = ReadonlySchemaOutput<typeof auditdLogMetadataSchema>;
@@ -85,6 +89,11 @@ const decodeHeaderBytes = (bytes: Uint8Array): string => {
   return text;
 };
 
+export const isTruncatedAuditdRecordHeader = (bytes: Uint8Array): boolean => {
+  if (bytes.includes(0x0a)) return false;
+  return TRUNCATED_RECORD_HEADER.test(decodeHeaderBytes(bytes));
+};
+
 const headerBytes = (text: string): Buffer =>
   Buffer.from(
     Array.from(text, (character) => {
@@ -122,6 +131,7 @@ const typeCount = (type: string, count: number): AuditEventTypeCount => {
 
 class AuditdLogScanner extends AuditLogLines {
   #recordCount = 0;
+  #truncatedHeader = false;
   // not-an-allowance: observed per-type record totals for the whole file; admitted at most AUDITD_RETAINED_TYPE_LIMIT distinct labels, which the scanner tallies rather than refuses.
   readonly #typeCounts = new Map<string, number>();
   // not-an-allowance: distinct record-type labels the tail (events past the window) held past AUDITD_RETAINED_TYPE_LIMIT; a tally reported as an omission.
@@ -155,6 +165,11 @@ class AuditdLogScanner extends AuditLogLines {
 
   finish(): Result<AuditdLogInventory, RegionDecodeFailure> {
     this.finishPendingLine();
+    if (this.#recordCount === 0 && this.#truncatedHeader)
+      return err<RegionDecodeFailure>({
+        kind: "truncated",
+        message: TRUNCATED_HEADER_MESSAGE,
+      });
     if (this.lineNumber === 0)
       return malformedAuditLog("file holds no audit records");
     if (this.#recordCount === 0)
@@ -265,6 +280,11 @@ class AuditdLogScanner extends AuditLogLines {
     if (line.trim() === "") return;
     const match = RECORD_HEADER.exec(line);
     if (match?.groups === undefined) {
+      if (this.trailingBytes > 0 && TRUNCATED_RECORD_HEADER.test(line)) {
+        this.#truncatedHeader = true;
+        this.#diagnose(this.lineNumber, TRUNCATED_HEADER_MESSAGE, line);
+        return;
+      }
       const reference = AUDIT_REFERENCE.exec(line);
       this.#diagnose(
         this.lineNumber,

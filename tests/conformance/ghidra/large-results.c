@@ -1,4 +1,3 @@
-// A real initialized data range, with independently recognizable endpoints.
 volatile unsigned char rea_large_payload[REA_PAYLOAD_BYTES] = {
     [0] = 0x5a, [REA_PAYLOAD_BYTES - 1] = 0xa5};
 

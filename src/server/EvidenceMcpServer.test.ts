@@ -848,7 +848,7 @@ describe("unknown MCP tool remediation", () => {
     throw new Error(`expected unknown tool call ${name} to fail`);
   };
 
-  it("suggests batch_decompile, decompile_all, and procedure_pseudo_code for decompile on the real registered catalog", async () => {
+  it("suggests advertised decompilers and narrows native procedure requests on the real catalog", async () => {
     const server = registerRealCatalogServer();
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -859,7 +859,7 @@ describe("unknown MCP tool remediation", () => {
 
       const decompileMessage = await callUnknownMessage(client, "decompile");
       expect(decompileMessage).toContain(
-        "Closest advertised tools: batch_decompile, decompile_all, decompile_jeb_item, inspect_android_method, procedure_pseudo_code.",
+        "Closest advertised tools: batch_decompile, decompile_all, decompile_jeb_item, decompile_jvm_artifact, inspect_jvm_decompiler.",
       );
       expect(decompileMessage).not.toContain("discover_tools");
 
@@ -872,7 +872,12 @@ describe("unknown MCP tool remediation", () => {
       );
       expect(fallbackMessage).toContain("batch_decompile");
       expect(fallbackMessage).toContain("decompile_all");
-      expect(fallbackMessage).toContain("procedure_pseudo_code");
+      expect(fallbackMessage).toContain("decompile_jvm_artifact");
+      const procedureMessage = await callUnknownMessage(
+        client,
+        "decompile-procedure",
+      );
+      expect(procedureMessage).toContain("procedure_pseudo_code");
 
       const secretProbe = `untrusted_probe_${"z".repeat(200)}`;
       const oversizedMessage = await callUnknownMessage(client, secretProbe);
