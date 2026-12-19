@@ -1,3 +1,12 @@
+import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  inspectAnalysisViewValidated,
+  summarizeOverBudgetEvidence,
+} from "../../src/application/analysisView/AnalysisViewService.js";
+import { summarizeDeliveredEvidence } from "../../src/application/analysisView/DeliveredAnalysisView.js";
+import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import type { JvmRequest } from "../../src/domain/jvm/jvmAnalysis.js";
 import { jvmFixtureExecution } from "../fixtures/jvmExecution.js";
 import { createCommandCli } from "../support/cli/commandCli.js";
@@ -165,6 +174,41 @@ const exportWithCli = async (
   expect(close).toHaveBeenCalledTimes(1);
   return JSON.parse(stdout) as unknown;
 };
+
+it("matches the full view service when delivering the saved JVM export", async () => {
+  const directory = await createTestTempDirectory("rea-jvm-summary-");
+  const bundlePath = join(directory, "export.json");
+  const delivered = await exportWithCli("check 🧩", [
+    "--detail",
+    "summary",
+    "--evidence_output",
+    bundlePath,
+  ]);
+  expect(delivered).toMatchObject({ evidence_bundle: { path: bundlePath } });
+  const bundle = parseEvidenceBundle(
+    JSON.parse(await readFile(bundlePath, "utf8")),
+  );
+  const parent = bundle.records.find(
+    (record) => record.operation === "decompile_jvm_artifact",
+  );
+  if (!parent) throw new Error("Missing JVM parent");
+  const view = { kind: "summary" } as const;
+  const expected = inspectAnalysisViewValidated({
+    source: { kind: "inline", evidence: parent },
+    view,
+  });
+  if (!expected.ok) throw expected.error;
+  expect(delivered).toMatchObject({
+    summary: {
+      evidence_id: expected.value.evidence_id,
+      normalized_result: expected.value.normalized_result,
+      evidence_links: [parent.evidence_id],
+    },
+  });
+  expect(await summarizeDeliveredEvidence(parent)).toEqual(
+    summarizeOverBudgetEvidence(parent),
+  );
+});
 
 const largeDiagnostic = "observed warning\n".repeat(3_000);
 
