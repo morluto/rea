@@ -148,6 +148,12 @@ const evaluate = (path, platform, resolving = new Set()) => {
       if (!known(left) || !known(right)) return UNKNOWN;
       return negated ? left !== right : left === right;
     }
+    case "ConditionalExpression": {
+      const condition = visit(path.get("test"));
+      return known(condition)
+        ? visit(path.get(condition ? "consequent" : "alternate"))
+        : UNKNOWN;
+    }
     case "LogicalExpression": {
       const left = visit(path.get("left"));
       const right = visit(path.get("right"));
