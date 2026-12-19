@@ -78,6 +78,17 @@ value and required minimum when known. No REA restart is needed. Summary
 delivery and paging do not change producer admission, and larger reader
 budgets do not raise MCP response or Node representation limits.
 
+If a host ends immediately after a valid entry count, the reader cannot
+read the first byte of the bundle ID length. The error reports
+`details.failure_kind: "truncated"` at the absolute host offset 12 bytes
+past the manifest start, with `available_bytes: 0` and `required_bytes: 1`.
+The reader needs one byte for this read alone. Later fields can require
+more bytes. Obtain the complete host and retry without padding it.
+
+If that byte is present but `metadata_bytes` is set to 12, the same read
+returns `resource_constraint` instead. Raise the named allowance for a
+complete host. The reported minimum of 13 bytes only covers this read.
+
 Extraction hashes the whole host again through the same descriptor used to read
 members and compares it with the inventory's root digest before creating an
 output directory. This adds a full-host read pass to extraction, including when

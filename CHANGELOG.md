@@ -14,9 +14,15 @@
 
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
+- Report truncated NRO segments and assets with the required and available byte counts.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
+
+- Pause showcase rotation while the page is hidden and resume from the same progress.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
@@ -31,6 +37,8 @@
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
+
+- Keep relative meta refresh URLs reachable on localized website pages.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 

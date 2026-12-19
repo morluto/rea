@@ -598,6 +598,16 @@ versions 10.0–10.2 from raw super images and metadata-only templates such as
 `super_empty.img`. For a sparse super image, first use the Android sparse
 image reader's `extract-artifact` workflow and then inspect `image.raw`.
 
+REA reads the 52-byte geometry structure at offset 4096 in a raw image
+and tries the backup at 8192 if the primary fails. A metadata-only template
+has one geometry structure at offset 0. If a raw capture ends just after
+the four-byte primary geometry magic, inspection fails before it can list
+partitions. The error describes both failed copies. Its `details` identify
+the primary with `failure_kind: "truncated"`, `field: "geometry"`,
+`offset: 4096`, `available_bytes: 4` and `required_bytes: 52`.
+Obtain the complete image and retry. Padding the capture cannot recover
+the missing geometry.
+
 The root reports the selected geometry and metadata copies, their byte offsets,
 and their verified SHA-256 checksums. Each raw slot prefers its primary
 metadata and tries a backup if that copy cannot be decoded. Evidence retains
