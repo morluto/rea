@@ -204,7 +204,7 @@ const scanCanonical = async <T = undefined>(
           };
     const {
       rootDigest: treeDigest,
-      terminalLimit,
+      terminalFailure,
       readerResources,
       ...scan
     } = await scanReader(
@@ -231,10 +231,10 @@ const scanCanonical = async <T = undefined>(
         jvmClass,
         treeDigest,
       },
-      terminalLimit,
+      terminalFailure,
     );
     snapshotBuilt = true;
-    if (terminalLimit === undefined) {
+    if (terminalFailure === undefined) {
       let consumed = undefined as T;
       if (memberConsumer !== undefined) {
         const { consume: consumeMembers, boundEntries } = memberConsumer;
@@ -332,7 +332,7 @@ const scanCanonical = async <T = undefined>(
       );
       outcome = {
         kind: "failed",
-        cause: terminalLimit.retainPartialObservation(evidence),
+        cause: terminalFailure.retainPartialObservation(evidence),
       };
     }
   } catch (cause: unknown) {
@@ -545,7 +545,7 @@ const cleanupInventoryOwners = async <T>({
 
 interface SnapshotBuildInput extends Omit<
   Awaited<ReturnType<typeof scanReader>>,
-  "rootDigest" | "terminalLimit" | "readerResources"
+  "rootDigest" | "terminalFailure" | "readerResources"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly jvmClass?: JvmClassMetadata | undefined;
@@ -562,7 +562,7 @@ interface SnapshotBuildInput extends Omit<
 
 const buildInventorySnapshot = async (
   input: SnapshotBuildInput,
-  terminalLimit?: ArtifactReaderFailure,
+  terminalFailure?: ArtifactReaderFailure,
 ): Promise<ArtifactInventorySnapshot> => {
   const { path, metadata, rootFormat, rootDigest, rootSource, reader, signal } =
     input;
@@ -639,12 +639,12 @@ const buildInventorySnapshot = async (
       signal,
     );
   } catch (cause: unknown) {
-    if (terminalLimit === undefined) throw cause;
+    if (terminalFailure === undefined) throw cause;
     const failure =
       cause instanceof ArtifactReaderFailure
         ? cause
         : new ArtifactReaderFailure("io", errorMessage(cause), { cause });
-    throw failure.retainSecondaryFailure(terminalLimit);
+    throw failure.retainSecondaryFailure(terminalFailure);
   }
 
   const graphSha256 = artifactGraphDigest({

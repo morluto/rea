@@ -342,6 +342,11 @@ const escapeMarkdownText = (value: string): string =>
       .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2"),
   );
 
+const markdownHeadingKey = (key: string): string =>
+  key === "" || key.includes(".") || key.startsWith('"')
+    ? JSON.stringify(key)
+    : key;
+
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
@@ -463,7 +468,7 @@ const formatMarkdown = (value: unknown): string => {
     }
     const [key, child] = next.value;
     path.length = frames.length - 1;
-    path.push(key);
+    path.push(markdownHeadingKey(key));
     visit(child);
   }
   return sections.join("\n\n");

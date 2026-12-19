@@ -21,7 +21,7 @@ await test("Turkish guide search folds ASCII acronyms and preserves Turkish dott
   });
   let search;
   const nodes = new Map([
-    ['meta[name="guide-search"]', { content: "/tr/guide-search.json" }],
+    ['meta[name="guide-search" i]', { content: "/tr/guide-search.json" }],
     [".page-heading .breadcrumb", { after: (element) => (search = element) }],
   ]);
   globalThis.document = {

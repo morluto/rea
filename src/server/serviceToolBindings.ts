@@ -1,5 +1,6 @@
 import type {
   UefiAnalysisService,
+  JvmAnalysisService,
   ApktoolResourceAnalysisService,
   FlutterBuildAnalysisService,
   JebAnalysisService,
@@ -344,6 +345,11 @@ const SERVICE_TOOL_BINDINGS = {
         ),
     },
   })) satisfies Bind<ApktoolResourceAnalysisService>,
+  jvmAnalysis: ((service) =>
+    contractServiceBindings(service, [
+      "inspect_jvm_decompiler",
+      "decompile_jvm_artifact",
+    ])) satisfies Bind<JvmAnalysisService>,
   jebAnalysis: ((service) =>
     contractServiceBindings(service, [
       "inspect_jeb_client",
