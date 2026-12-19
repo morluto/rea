@@ -239,6 +239,37 @@ it.each([0x01c0, 0x01c2, 0x01c4, 0xaa64])(
   },
 );
 
+it("admits SH4 PE machine 0x01a6 as sh4 through file-backed target resolution", async () => {
+  const directory = await createTestTempDirectory("rea-pe-superh-");
+  const path = join(directory, "image.exe");
+  await writeFile(path, pe(0x01a6));
+  const target = await parseBinaryTarget(path);
+  expect(target).toMatchObject({
+    ok: true,
+    value: {
+      format: "pe",
+      architecture: "sh4",
+      peMachine: 0x01a6,
+    },
+  });
+});
+
+it.each([0x01a2, 0x01a3, 0x01a4, 0x01a8] as const)(
+  "refuses unsupported SuperH PE machine %i through file-backed target resolution",
+  async (peMachine) => {
+    const directory = await createTestTempDirectory("rea-pe-superh-refuse-");
+    const path = join(directory, "image.exe");
+    await writeFile(path, pe(peMachine));
+    const target = await parseBinaryTarget(path);
+    expect(target).toMatchObject({
+      ok: false,
+      error: {
+        reason: `unsupported PE architecture (COFF machine 0x${peMachine.toString(16).padStart(4, "0")})`,
+      },
+    });
+  },
+);
+
 it.each([{ cpus: [0x0100000c] }, { cpus: [0x01000007, 0x0100000c] }])(
   "preserves a FAT container's format in the resolved target and Evidence ($cpus)",
   async ({ cpus }) => {

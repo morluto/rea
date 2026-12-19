@@ -46,6 +46,13 @@ Ghidra's Java requirements. If `remediation` names an unavailable
 `Ghidra/application.properties`. Run doctor again to learn the supported
 Java range before changing `JAVA_HOME`.
 
+SH4 PE files (`IMAGE_FILE_MACHINE_SH4` `0x01A6`) are admitted on Linux
+and macOS. REA reports `sh4` from the COFF machine and leaves Ghidra's
+header-selected language standing. Windows Ghidra P0, Hopper, IDA, and
+Kuna refuse `sh4` with an architecture reason. SH3 (`0x01A2`), SH3DSP
+(`0x01A3`), SH3E (`0x01A4`), and SH5 (`0x01A8`) remain unsupported
+because Ghidra's PE opinion maps only machine `422` (`0x01A6`).
+
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
 Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares

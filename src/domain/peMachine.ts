@@ -1,11 +1,16 @@
-import type { HeaderArchitecture } from "./binaryTargetTypes.js";
+import type {
+  HeaderArchitecture,
+  PeOnlyArchitecture,
+} from "./binaryTargetTypes.js";
 import {
   readPeOptionalHeaderStructure,
   type PeOptionalHeaderStructure,
 } from "./peOptionalHeader.js";
 import { err, ok, type Result } from "./result.js";
 
-export type PeArchitecture = Exclude<HeaderArchitecture, "hexagon">;
+export type PeArchitecture =
+  | Exclude<HeaderArchitecture, "hexagon">
+  | PeOnlyArchitecture;
 
 export interface PeMachine {
   readonly architecture: PeArchitecture;
@@ -26,6 +31,8 @@ const architectureForMachine = (
       return "arm";
     case 0xaa64:
       return "arm64";
+    case 0x01a6:
+      return "sh4";
   }
   return undefined;
 };

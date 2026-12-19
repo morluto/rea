@@ -1,8 +1,7 @@
 import { rangeFits } from "./managedByteRange.js";
 import { indexPeSectionRvas } from "../pe/peSectionRvaIndex.js";
-import { hasDosMzMagic } from "../dosMz.js";
+import { hasDosMzMagic, observeMzWindowsHeader } from "../dosMz.js";
 import { BinaryReader } from "../binaryContainer.js";
-import { observeMzWindowsHeader } from "../dosMz.js";
 import {
   PE_SIZE_OF_HEADERS_OFFSET,
   readPeOptionalHeaderFixedFields,
@@ -63,7 +62,7 @@ export const managedCliIsMixedClrNative = (cli: ManagedCliHeader): boolean =>
 
 export interface ManagedPeLayout {
   readonly machine: number;
-  readonly architecture: "x86" | "x86_64" | "arm" | "arm64";
+  readonly architecture: ManagedPeArchitecture;
   readonly optionalHeader: "pe32" | "pe32-plus";
   readonly sectionCount: number;
   readonly characteristics: number;
@@ -132,12 +131,24 @@ const add = (left: number, right: number, scope: string): number => {
   return result;
 };
 
+const MANAGED_PE_ARCHITECTURES = ["x86", "x86_64", "arm", "arm64"] as const;
+type ManagedPeArchitecture = (typeof MANAGED_PE_ARCHITECTURES)[number];
+
+const isManagedPeArchitecture = (
+  architecture: string,
+): architecture is ManagedPeArchitecture =>
+  (MANAGED_PE_ARCHITECTURES as readonly string[]).includes(architecture);
+
 const architectureFor = (
   machine: number,
   managed: boolean,
 ): ManagedPeLayout["architecture"] => {
   const decoded = decodePeMachine(machine);
-  if (decoded === undefined || (decoded.nativeOsOverride && !managed))
+  if (
+    decoded === undefined ||
+    (decoded.nativeOsOverride && !managed) ||
+    !isManagedPeArchitecture(decoded.architecture)
+  )
     throw managedFailure(
       "invalid-directory",
       "pe.machine",

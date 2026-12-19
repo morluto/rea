@@ -81,6 +81,14 @@ const targets: readonly BinaryTarget[] = [
     managed: false,
     executableRole: "application",
   },
+  {
+    ...executable,
+    format: "pe",
+    architecture: "sh4",
+    availableArchitectures: ["sh4"],
+    managed: false,
+    executableRole: "application",
+  },
   ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k", "8051"] as const).map(
     (architecture) => ({
       ...executable,
@@ -133,6 +141,9 @@ const impossible = [
   { kind: "executable", format: "mach-o", architecture: "hexagon" },
   { kind: "executable", format: "elf", architecture: "arm64_32" },
   { kind: "executable", format: "pe", architecture: "mips" },
+  { kind: "executable", format: "elf", architecture: "sh4" },
+  { kind: "executable", format: "mach-o", architecture: "sh4" },
+  { kind: "executable", format: "dos-mz", architecture: "sh4" },
   { kind: "database", format: "hopper", architecture: null },
   {
     kind: "executable",

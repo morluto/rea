@@ -14,6 +14,7 @@ import {
   type MipsElfMetadata,
   type PeCodeViewPath,
   type PeCodeViewRecord,
+  type PeOnlyArchitecture,
   type RiscvElfMetadata,
   type UniversalMachOSlice,
   type UniversalMachOSliceIdentity,
@@ -132,8 +133,11 @@ export type ExecutableMetadata =
   | {
       readonly format: "pe";
       readonly peMachine: number;
-      readonly architecture: HeaderArchitecture;
-      readonly availableArchitectures: readonly HeaderArchitecture[];
+      readonly architecture: HeaderArchitecture | PeOnlyArchitecture;
+      readonly availableArchitectures: readonly (
+        | HeaderArchitecture
+        | PeOnlyArchitecture
+      )[];
       readonly executableRole:
         | "application"
         | "shared-library"

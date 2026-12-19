@@ -96,7 +96,7 @@ import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { parseExecutableHeader } from "../domain/binaryTarget.js";
-import { elf, thinMach } from "../domain/binaryTarget.fixture.js";
+import { elf, pe, thinMach } from "../domain/binaryTarget.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import type { GhidraExtensionResult } from "./extensions/GhidraExtensions.js";
 import { GhidraClient, type GhidraTargetSnapshot } from "./GhidraClient.js";
@@ -718,6 +718,51 @@ describe("Ghidra Xtensa ELF support", () => {
       },
     });
   });
+  it("admits SH4 PE machine 0x01a6 as sh4 and leaves the header-selected language standing", async () => {
+    const parsed = parseExecutableHeader(pe(0x01a6), "x64");
+    if (!parsed.ok || parsed.value.format !== "pe")
+      throw new Error("Expected valid SH4 PE target");
+    const target: BinaryTarget = {
+      path: "/tmp/wince.exe",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      ...parsed.value,
+    };
+    expect(target).toMatchObject({ architecture: "sh4", peMachine: 0x01a6 });
+    const ghidra = provider();
+    expect(ghidra.inspectTargetSupport(target)).toMatchObject({
+      status: "supported",
+    });
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    expect(resolved.ok && resolved.value).toMatchObject({
+      profile: {
+        parameters: {
+          target_format: "pe",
+          architecture: "sh4",
+          loader: "auto-from-header",
+          language_id: "auto-from-header",
+          compiler_spec_id: "auto-default",
+        },
+      },
+    });
+    expect(
+      provider(installationHost("win32")).inspectTargetSupport(target),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "architecture_unsupported",
+      reason:
+        "Windows Ghidra P0 accepts x86, x86-64, ARM and ARM64 PE targets only.",
+    });
+  });
+  it.each([0x01a2, 0x01a3, 0x01a4, 0x01a8] as const)(
+    "refuses unsupported SuperH PE machine %i before Ghidra import",
+    (machine) => {
+      expect(parseExecutableHeader(pe(machine), "x64")).toEqual({
+        ok: false,
+        error: `unsupported PE architecture (COFF machine 0x${machine.toString(16).padStart(4, "0")})`,
+      });
+    },
+  );
 });
 
 describe("Ghidra raw-binary profile", () => {
@@ -884,6 +929,7 @@ describe("Ghidra Mach-O slice support", () => {
         "6502",
         "m68k",
         "8051",
+        "sh4",
       ]),
     );
   });
@@ -5508,9 +5554,13 @@ const peTarget = (
   sha256: "a".repeat(64),
   kind: "executable",
   format: "pe",
-  peMachine: { x86: 0x014c, x86_64: 0x8664, arm: 0x01c4, arm64: 0xaa64 }[
-    architecture
-  ],
+  peMachine: {
+    x86: 0x014c,
+    x86_64: 0x8664,
+    arm: 0x01c4,
+    arm64: 0xaa64,
+    sh4: 0x01a6,
+  }[architecture],
   architecture,
   availableArchitectures: [architecture],
   executableRole: "application",
