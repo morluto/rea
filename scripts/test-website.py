@@ -1216,6 +1216,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     if header == b"PK\x03\x04":
                         self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_lzma_member_errors_do_not_hide_later_source_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from lzma import LZMAError
+
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"original")
+            PREPARE.prepare_notes_example(site)
+            (source / "renderer.js").write_bytes(b"changed")
+            read = VERIFY.ZipFile.read
+
+            def read_member(archive, name):
+                if name == "notes-example/main.js":
+                    raise LZMAError("invalid stream")
+                return read(archive, name)
+
+            with patch.object(VERIFY.ZipFile, "read", read_member):
+                self.assertEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot be read: notes-example/main.js: invalid stream",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+
     def test_archive_io_failures_keep_later_mismatches(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
