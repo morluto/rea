@@ -52,6 +52,8 @@ function initializeScrollProgress() {
 
   window.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule, { passive: true });
+  if ("ResizeObserver" in window)
+    new ResizeObserver(schedule).observe(document.body);
   update();
 }
 
