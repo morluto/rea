@@ -36,6 +36,7 @@ import {
   type Evidence,
 } from "./evidence.js";
 import { offsetText } from "./firmware/espImageStructures.js";
+import type { EspImageMetadata } from "./formatMetadata/firmwareMetadata.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -443,8 +444,8 @@ const formatProbes = (
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
-  if (format === "esp-image") return espFlashDumpProbes(inventory);
-  if (format === "esp-flash-image") return espFlashImageProbes(inventory);
+  if (format === "esp-image" || format === "esp-flash-image")
+    return espImageProbes(inventory);
   if (format === "zip") return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
@@ -566,13 +567,28 @@ const zipPackageProbes = (
       ]
     : [];
 
-const espFlashDumpProbes = (
+const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
+  const descriptor = image?.descriptor;
+  return (
+    descriptor?.kind === "app" &&
+    descriptor.app_elf_sha256 !== null &&
+    descriptor.app_elf_sha256 !== "0".repeat(64)
+  );
+};
+
+const espImageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const root = artifactRootOccurrence(inventory)?.format_metadata;
-  if (root?.kind !== "esp-image") return [];
+  if (root?.kind !== "esp-image" && root?.kind !== "esp-flash-image") return [];
+  if (root.kind === "esp-flash-image") {
+    const nvs = espNvsProbes(inventory);
+    return root.apps.some(({ facts }) => hasBuildDigest(facts.image))
+      ? [...nvs, espBuildProbe]
+      : nvs;
+  }
   const dump = root.flash_dump;
-  if (dump === null) return [];
+  if (dump === null) return hasBuildDigest(root) ? [espBuildProbe] : [];
   const offset = offsetText(dump.flash_offset);
   return [
     {
@@ -583,7 +599,14 @@ const espFlashDumpProbes = (
   ];
 };
 
-const espFlashImageProbes = (
+const espBuildProbe: ArtifactInspectionResult["next_probes"][number] = {
+  operation: "inspect_artifact",
+  rationale:
+    "Skip this step unless you have the build ELF. Supply its absolute path. Compare the ELF result's subject.identity.sha256 with the app's app_elf_sha256. Even if they match, check addresses and bytes before using symbols.",
+  authority: "artifact-bytes",
+};
+
+const espNvsProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const nvs = inventory.occurrences.find(
@@ -949,7 +972,9 @@ const allUnexploredBranches = (
     ...nextProbes.map((probe) =>
       branch(
         "format-specific-analysis-required",
-        `${probe.operation} was not run by provider-neutral artifact inspection.`,
+        probe.operation === "inspect_artifact"
+          ? "This inspection covered only the selected input."
+          : `${probe.operation} was not run by provider-neutral artifact inspection.`,
         probe,
         evidenceId,
       ),

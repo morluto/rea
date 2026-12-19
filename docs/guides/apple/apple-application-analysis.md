@@ -114,14 +114,20 @@ macOS mounting adapter. When a DMG has only its root identity, the projection is
 `partial` and says that bundle absence is unknown. Other inventory formats, such
 as APK or ASAR, are rejected as input errors.
 
-A raw disk image can fail before child inventory starts. For example, if
+A raw disk image can fail before child inventory starts. If
 `rea inspect-artifact ./capture.dmg --json` reports `target_unavailable`
 with `details.constraint` set to `file_format_rejected`, check
-`details.reason`. A capture ending just after `EFI PART` at offset 512
-has only 8 of the minimum 92 bytes of the GPT header. The byte counts
-refer to the header, even though the file is 520 bytes long. Recover the
-complete image before retrying. Changing the mounting adapter cannot
-supply the missing bytes.
+`details.reason`. The byte counts describe the incomplete field. For example,
+the field at offset 512 depends on the partition scheme.
+
+- A 520-byte capture ending with `EFI PART` at offset 512 has only 8 of
+  the minimum 92 bytes of the GPT header.
+- A 513-byte capture starting with `ER` and ending with `P` at offset 512
+  has only the first byte of the Apple partition map signature `PM`.
+  The two bytes required in this case cover the signature alone.
+
+Recover the complete image before retrying. Changing the mounting adapter
+cannot supply the missing bytes.
 
 An inventoried directory whose name ends in `.app` is its own root even when its
 inventory is partial or lacks `Contents/`. For directory, ZIP, and DMG

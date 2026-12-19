@@ -338,6 +338,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 if status == "broken":
                     self.assertEqual(report["reason"], "GitHub tree URL points to a file")
 
+    def test_github_file_routes_keep_terminal_directory_separators(self):
+        sha = "a" * 40
+        for base in (
+            "https://github.com/example/project/blob",
+            "https://github.com/example/project/raw",
+            "https://raw.githubusercontent.com/example/project",
+        ):
+            for suffix in ("/", "%2F", "%2f", "/.", "/%2E", "%2F."):
+                with self.subTest(base=base, suffix=suffix), patch.object(
+                    AUDIT, "github_api", return_value={"type": "file"}
+                ) as lookup:
+                    report = AUDIT.probe_url(f"{base}/{sha}/README.md{suffix}?download=1")
+                    self.assertEqual(report["status"], "broken")
+                    lookup.assert_not_called()
+            with self.subTest(base=base), patch.object(AUDIT, "github_api", return_value={"type": "file"}) as lookup:
+                report = AUDIT.probe_url(f"{base}/{sha}/README.md%252F")
+                self.assertEqual(report["status"], "ok")
+                lookup.assert_called_once_with(f"repos/example/project/contents/README.md%252F?ref={sha}")
+        with patch.object(AUDIT, "github_api", return_value=[]):
+            report = AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}/docs/")
+            self.assertEqual(report["status"], "ok")
+
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"
@@ -404,6 +426,32 @@ class WebsiteMarkdownReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(list(VERIFY.markdown_references(source)), ["live.md", "visible.png"])
 
+    def test_markdown_raw_html_style_references_are_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "website/guide.md").write_text(
+                '<style>.hero { background: url(./missing-style.png) }</style>\n\n'
+                '<div style="background: url(\'./missing-inline.png\')"></div>\n\n'
+                '<div style="background: url(https://example.org/from-style-attr.png)"></div>\n\n'
+                '<style>.other { background: url(https://example.org/from-style-block.png) }</style>\n\n'
+                'Before <style>.inline { background: url(./missing-paragraph.png); '
+                'cursor: url(https://example.org/from-style-paragraph.cur), auto }</style> after.\n',
+                encoding="utf-8",
+            )
+            links = AUDIT.external_links(root).links
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(set(links), {
+            "https://example.org/from-style-attr.png",
+            "https://example.org/from-style-block.png",
+            "https://example.org/from-style-paragraph.cur",
+        })
+        self.assertEqual(errors, [
+            "website/guide.md: missing repository target: ./missing-style.png",
+            "website/guide.md: missing repository target: ./missing-inline.png",
+            "website/guide.md: missing repository target: ./missing-paragraph.png",
+        ])
+
 
 class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
     def test_meta_refresh_targets_are_local_references(self):
@@ -430,6 +478,21 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing-quoted.html",
             "index.html: missing local target: missing.html",
             "index.html: missing local target: missing notes.html",
+        ])
+
+    def test_refresh_uses_the_rest_of_an_unclosed_quoted_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content="0; url=&apos;missing.html">'
+                '<meta http-equiv="refresh" content="2; &quot;release notes.html">'
+                '<meta http-equiv="refresh" content="0; url=&apos;">',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if "local target" in error]
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing.html",
+            "index.html: missing local target: release notes.html",
         ])
 
     def test_comma_separated_refresh_preserves_punctuation_in_targets(self):

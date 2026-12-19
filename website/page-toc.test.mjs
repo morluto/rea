@@ -276,3 +276,55 @@ await test("contents omit headings without a visible label", async (t) => {
     null,
   );
 });
+
+await test("contents omit headings in hidden sections", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const sections =
+    ["first", "second", "third"]
+      .map(
+        (id) =>
+          `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
+      )
+      .join("") +
+    '<section class="article-section" id="hidden-section" hidden><h2>Hidden section</h2></section>' +
+    '<section class="article-section" id="hidden-ancestor"><div hidden><h2>Hidden ancestor</h2></div></section>' +
+    '<section class="article-section" id="aria-hidden" aria-hidden="true"><h2>Decorative</h2></section>';
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html lang="en"><head><script src="/assets/page.js" defer></script></head><body><main id="main"><article class="article">${sections}</article></main></body></html>`,
+      });
+    if (url.pathname === "/assets/page.js" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.goto(`${origin}/`);
+  await page.locator(".toc a").first().waitFor();
+  assert.deepEqual(await page.locator(".toc a").allTextContents(), [
+    "first",
+    "second",
+    "third",
+  ]);
+  for (const id of ["hidden-section", "hidden-ancestor", "aria-hidden"]) {
+    assert.equal(
+      await page.locator(`#${id} .anchor-btn`).count(),
+      0,
+      `${id} has no copy control`,
+    );
+    assert.equal(
+      await page.locator(`#${id} h2`).getAttribute("aria-label"),
+      null,
+      `${id} keeps its heading unlabeled`,
+    );
+  }
+});
