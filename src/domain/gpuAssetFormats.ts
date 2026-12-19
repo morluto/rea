@@ -18,22 +18,25 @@ export const hasGlbHeader = (prefix: Uint8Array): boolean =>
   matchesMagic(prefix, GLB_MAGIC) &&
   (prefix.length < 8 || readUint32At(prefix, 4, true) === 2);
 
-export const KTX_IDENTIFIER_VERSION_BYTES = 6;
+const KTX_IDENTIFIER_VERSION_BYTES = 6;
 
-const hasKtxIdentifierPrefix = (
+const hasKtxIdentifier = (
   prefix: Uint8Array,
+  fileSize: number,
   identifier: Uint8Array,
 ): boolean =>
-  matchesMagic(prefix, identifier.subarray(0, KTX_IDENTIFIER_VERSION_BYTES));
+  matchesMagic(prefix, identifier) ||
+  (fileSize >= KTX_IDENTIFIER_VERSION_BYTES &&
+    fileSize < identifier.length &&
+    prefix.length === fileSize &&
+    prefix.every((byte, index) => byte === identifier[index]));
 
-export const hasKtx1Identifier = (prefix: Uint8Array): boolean =>
-  matchesMagic(prefix, KTX1_IDENTIFIER);
+export const hasKtx1Identifier = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => hasKtxIdentifier(prefix, fileSize, KTX1_IDENTIFIER);
 
-export const hasKtx1IdentifierPrefix = (prefix: Uint8Array): boolean =>
-  hasKtxIdentifierPrefix(prefix, KTX1_IDENTIFIER);
-
-export const hasKtx2Identifier = (prefix: Uint8Array): boolean =>
-  matchesMagic(prefix, KTX2_IDENTIFIER);
-
-export const hasKtx2IdentifierPrefix = (prefix: Uint8Array): boolean =>
-  hasKtxIdentifierPrefix(prefix, KTX2_IDENTIFIER);
+export const hasKtx2Identifier = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => hasKtxIdentifier(prefix, fileSize, KTX2_IDENTIFIER);
