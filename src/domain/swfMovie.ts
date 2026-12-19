@@ -246,6 +246,7 @@ class SwfTags {
         return malformed("SWF SymbolClass name has no terminator.");
       const name = decodeUtf8PreservingBomOrNull(bytes.subarray(offset, end));
       if (name === null) return malformed("SWF SymbolClass name is not UTF-8.");
+      if (name === "") return malformed("SWF SymbolClass name is empty.");
       appendToMapList(this.#symbols, id, name);
       offset = end + 1;
     }
