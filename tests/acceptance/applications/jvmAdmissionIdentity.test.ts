@@ -255,10 +255,44 @@ cliTest.skipIf(realFixtureRoot === undefined)(
   },
 );
 
-cliTest.skipIf(realFixtureRoot === undefined)(
-  "distinguishes a Java 8 bridge method from its typed declaration through CLI and MCP",
-  async ({ cli }) => {
-    const path = join(realFixtureRoot!, "8", "sample", "Word.class");
+const libraryRoot = process.env.REA_TEST_JVM_LIBRARIES;
+
+for (const { title, root, internalName, name, declarations } of [
+  {
+    title:
+      "distinguishes a Java 8 bridge method from its typed declaration through CLI and MCP",
+    root:
+      realFixtureRoot === undefined ? undefined : join(realFixtureRoot, "8"),
+    internalName: "sample/Word",
+    name: "compareTo",
+    declarations: [
+      ["(Lsample/Word;)I", ["public"]],
+      ["(Ljava/lang/Object;)I", ["public", "bridge", "synthetic"]],
+    ],
+  },
+  {
+    title:
+      "reads Kotlin Pair's static synthetic default helper through CLI and MCP",
+    root: libraryRoot,
+    internalName: "kotlin/Pair",
+    name: "copy$default",
+    declarations: [
+      [
+        "(Lkotlin/Pair;Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/Object;)Lkotlin/Pair;",
+        ["public", "static", "synthetic"],
+      ],
+    ],
+  },
+  {
+    title: "reads Scala Some's instance default helper through CLI and MCP",
+    root: libraryRoot,
+    internalName: "scala/Some",
+    name: "copy$default$1",
+    declarations: [["()Ljava/lang/Object;", ["public"]]],
+  },
+] as const) {
+  cliTest.skipIf(root === undefined)(title, async ({ cli }) => {
+    const path = join(root!, `${internalName}.class`);
     const bytes = await readFile(path);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     expect(bytes.readUInt16BE(6)).toBe(52);
@@ -269,7 +303,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
         "--table",
         "methods",
         "--name",
-        "compareTo",
+        name,
         "--include-bytecode",
         "--json",
       ],
@@ -279,27 +313,27 @@ cliTest.skipIf(realFixtureRoot === undefined)(
     await callOk(call, "open_binary", { path });
     const reply = await callOk(call, "inspect_jvm_members", {
       table: "methods",
-      name: "compareTo",
+      name,
       include_bytecode: true,
     });
     const page = memberPage(reply.structuredContent, sha256);
     expect(memberPage(listed.json, sha256)).toEqual(page);
     expect(page).toMatchObject({
-      internal_name: "sample/Word",
-      coverage: { total: 2, exhausted: true },
+      internal_name: internalName,
+      coverage: { total: declarations.length, exhausted: true },
       filter_coverage: { unresolved: 0 },
       limitations: [],
     });
     if (page.table !== "methods") throw new Error("Expected methods");
-    expect(page.items).toHaveLength(2);
-    for (const [descriptor, flags] of [
-      ["(Lsample/Word;)I", ["public"]],
-      ["(Ljava/lang/Object;)I", ["public", "bridge", "synthetic"]],
-    ] as const) {
+    expect(page.items).toHaveLength(declarations.length);
+    for (const [descriptor, flags] of declarations) {
       const method = page.items.find((item) => item.descriptor === descriptor);
       if (method?.bytecode?.status !== "present")
-        throw new Error(`Missing compareTo${descriptor} bytecode`);
-      expect(method.name).toBe("compareTo");
+        throw new Error(
+          `Missing ${internalName}.${name}${descriptor} bytecode`,
+        );
+      expect(method.name).toBe(name);
+      expect(method.access_flags).toBe(bytes.readUInt16BE(method.byte_offset));
       expect(method.access_flag_names).toEqual(flags);
       const code = method.bytecode;
       expect(code.byte_offset).toBeGreaterThan(method.byte_offset);
@@ -314,13 +348,13 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       expect(code.sha256).toBe(
         createHash("sha256").update(original).digest("hex"),
       );
-      if (descriptor === "(Ljava/lang/Object;)I")
+      if (method.access_flag_names.includes("bridge"))
         expect(code.bytes_hex).toMatch(/^2a2bc0[0-9a-f]{4}b6[0-9a-f]{4}ac$/u);
     }
     await callOk(call, "close_binary", {});
     expect((await readFile(path)).equals(bytes)).toBe(true);
-  },
-);
+  });
+}
 
 cliTest(
   "identifies standalone JVM class bytes with a digest through CLI and stdio MCP",
