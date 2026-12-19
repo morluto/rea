@@ -17,10 +17,11 @@ import { JVM_MEMBER_FLAGS, jvmMemberFlagNames } from "./jvmAccessFlags.js";
 const unreadableText =
   "Null names or descriptors could not be decoded as JVM modified UTF-8.";
 const unresolvedText =
-  "Some declarations could not be matched because a selected name or descriptor was undecodable. Omit the filters to inspect those rows.";
+  "Some rows could not be matched because a selected name or descriptor was undecodable. Omit the filters to inspect those rows.";
 const unavailableCode =
   "Some requested method bytecode is unavailable. The affected rows retain the declaration and a reason.";
-const table = z.enum(["fields", "methods"]);
+const declarations = z.enum(["fields", "methods"]);
+const table = z.enum([...declarations.options, "references"]);
 const u16 = z.int().min(0).max(65_535);
 
 export const jvmMemberInputSchema = requirePresence(
@@ -67,7 +68,7 @@ const jvmBytecodeSchema = z.discriminatedUnion("status", [
 ]);
 export type JvmBytecode = z.infer<typeof jvmBytecodeSchema>;
 
-const memberSchema = z.strictObject({
+const memberIdentity = {
   index: u16,
   byte_offset: z.int().nonnegative(),
   byte_length: z.int().positive(),
@@ -75,6 +76,10 @@ const memberSchema = z.strictObject({
   name: z.string().nullable(),
   descriptor_index: u16.positive(),
   descriptor: z.string().nullable(),
+} as const;
+
+const memberSchema = z.strictObject({
+  ...memberIdentity,
   access_flags: u16,
   access_flag_names: z.array(
     z.enum([
@@ -89,33 +94,59 @@ const memberSchema = z.strictObject({
   bytecode: jvmBytecodeSchema.exactOptional(),
 });
 
-export const jvmMemberResultSchema = z.strictObject({
+const referenceSchema = z.strictObject({
+  ...memberIdentity,
+  constant_pool_index: u16.positive(),
+  kind: z.enum(["field", "method", "interface-method"]),
+  class_index: u16.positive(),
+  owner_index: u16.positive(),
+  owner: z.string().nullable(),
+  name_and_type_index: u16.positive(),
+});
+
+const resultFacts = {
   internal_name: z.string().nullable(),
-  table,
-  items: z.array(memberSchema),
   coverage: analysisViewCoverageSchema,
   filter_coverage: z
     .strictObject({ table_total: u16, unresolved: u16 })
     .exactOptional(),
   byte_limited: z.boolean(),
   limitations: z.array(z.string()),
-});
+};
 
+export const jvmMemberResultSchema = z.discriminatedUnion("table", [
+  z.strictObject({
+    ...resultFacts,
+    table: declarations,
+    items: z.array(memberSchema),
+  }),
+  z.strictObject({
+    ...resultFacts,
+    table: z.literal("references"),
+    items: z.array(referenceSchema),
+  }),
+]);
+
+type Reference = z.infer<typeof referenceSchema>;
 type Member = z.infer<typeof memberSchema>;
 type Selection = z.infer<typeof jvmMemberInputSchema>;
 
-export class JvmMemberPage {
+class MemberPage<
+  Table extends Selection["table"],
+  Row extends Member | Reference,
+> {
   private readonly matchesName: ReturnType<typeof matchUtf8Constant>;
   private readonly matchesDescriptor: ReturnType<typeof matchUtf8Constant>;
   private matches = 0;
   private unresolved = 0;
-  private readonly items: Member[] = [];
+  private tableTotal = 0;
+  private readonly items: Row[] = [];
   private readonly budget: RowByteBudget;
   private byteLimited = false;
 
   constructor(
-    private readonly selection: Selection,
-    private readonly identity: JvmClassMetadata,
+    private readonly selection: Selection & { table: Table },
+    protected readonly identity: JvmClassMetadata,
   ) {
     this.matchesName = matchUtf8Constant(selection.name);
     this.matchesDescriptor = matchUtf8Constant(selection.descriptor);
@@ -145,7 +176,7 @@ export class JvmMemberPage {
     );
   }
 
-  get table(): Selection["table"] {
+  get table(): Table {
     return this.selection.table;
   }
 
@@ -158,6 +189,7 @@ export class JvmMemberPage {
     descriptorIndex: number,
     read: ReadUtf8Constant,
   ): boolean {
+    this.tableTotal += 1;
     const name = this.matchesName?.(nameIndex, read);
     if (name === false) return false;
     const descriptor = this.matchesDescriptor?.(descriptorIndex, read);
@@ -174,32 +206,20 @@ export class JvmMemberPage {
     );
   }
 
-  add(
-    facts: Omit<Member, "access_flag_names" | "name" | "descriptor">,
-    read: ReadUtf8Constant,
-  ): void {
-    const row = {
-      ...facts,
-      name: read(facts.name_index),
-      descriptor: read(facts.descriptor_index),
-      access_flag_names: jvmMemberFlagNames(
-        this.table,
-        facts.access_flags,
-        this.identity.major_version,
-      ),
-    };
+  protected admit(row: Row): void {
     if (this.budget.admit(row)) this.items.push(row);
     else this.byteLimited = true;
   }
 
-  result(): z.infer<typeof jvmMemberResultSchema> {
-    const tableTotal =
-      this.table === "fields"
-        ? this.identity.field_count
-        : this.identity.method_count;
+  result() {
     const undecodable =
       this.identity.internal_name === null ||
-      this.items.some((row) => row.name === null || row.descriptor === null);
+      this.items.some(
+        (row) =>
+          row.name === null ||
+          row.descriptor === null ||
+          ("owner" in row && row.owner === null),
+      );
     return {
       internal_name: this.identity.internal_name,
       table: this.table,
@@ -212,7 +232,7 @@ export class JvmMemberPage {
       ...(this.filtered
         ? {
             filter_coverage: {
-              table_total: tableTotal,
+              table_total: this.tableTotal,
               unresolved: this.unresolved,
             },
           }
@@ -221,10 +241,47 @@ export class JvmMemberPage {
       limitations: [
         ...(undecodable ? [unreadableText] : []),
         ...(this.unresolved > 0 ? [unresolvedText] : []),
-        ...(this.items.some((row) => row.bytecode?.status === "unavailable")
+        ...(this.items.some(
+          (row) => "bytecode" in row && row.bytecode?.status === "unavailable",
+        )
           ? [unavailableCode]
           : []),
       ],
     };
+  }
+}
+
+export class JvmMemberPage extends MemberPage<
+  z.infer<typeof declarations>,
+  Member
+> {
+  add(
+    facts: Omit<Member, "access_flag_names" | "name" | "descriptor">,
+    read: ReadUtf8Constant,
+  ): void {
+    this.admit({
+      ...facts,
+      name: read(facts.name_index),
+      descriptor: read(facts.descriptor_index),
+      access_flag_names: jvmMemberFlagNames(
+        this.table,
+        facts.access_flags,
+        this.identity.major_version,
+      ),
+    });
+  }
+}
+
+export class JvmReferencePage extends MemberPage<"references", Reference> {
+  add(
+    facts: Omit<Reference, "name" | "owner" | "descriptor">,
+    read: ReadUtf8Constant,
+  ): void {
+    this.admit({
+      ...facts,
+      name: read(facts.name_index),
+      owner: read(facts.owner_index),
+      descriptor: read(facts.descriptor_index),
+    });
   }
 }

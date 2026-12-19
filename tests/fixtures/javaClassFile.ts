@@ -148,3 +148,29 @@ export const javaClassFileWithSizedCode = (
   });
   return Buffer.concat([header, ...methods, Buffer.alloc(2)]);
 };
+
+export const javaClassFileWithReferences = (): Buffer =>
+  declarationFixture(
+    [
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      Buffer.from([10, 0, 13, 0, 14]),
+      Buffer.from([9, 0, 13, 0, 15]),
+      Buffer.from([11, 0, 16, 0, 14]),
+      Buffer.from([10, 0, 13, 0, 17]),
+      Buffer.from([10, 0, 13, 0, 14]),
+      Buffer.from([15, 5, 0, 7]),
+      Buffer.from([7, 0, 18]),
+      Buffer.from([12, 0, 19, 0, 20]),
+      Buffer.from([12, 0, 21, 0, 22]),
+      Buffer.from([7, 0, 23]),
+      Buffer.from([12, 0, 19, 0, 24]),
+      utf8("sample/Targets"),
+      utf8("read"),
+      utf8("()I"),
+      utf8("size"),
+      utf8("I"),
+      utf8("sample/Reader"),
+      utf8("(I)I"),
+    ],
+    [0x21, 1, 3, 0, 0, 0, 0],
+  );

@@ -71,10 +71,10 @@ export const registerInventoryCommands = (
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
     {
       description:
-        "Read field or method declarations from a standalone JVM class",
+        "Read declarations or symbolic member references from a standalone JVM class",
       sessionTarget: { description: "JVM class file" },
       fields: {
-        table: { description: "Declaration table to read" },
+        table: { description: "Read fields, methods or symbolic references" },
         name: { description: "Exact JVM member name, case-sensitive" },
         include_bytecode: {
           description:
@@ -82,9 +82,9 @@ export const registerInventoryCommands = (
         },
         descriptor: { description: "Exact JVM descriptor, such as (I)V" },
         offset: {
-          description: "Zero-based offset within matching declarations",
+          description: "Zero-based offset within matching JVM rows",
         },
-        limit: { description: "Maximum declarations to return" },
+        limit: { description: "Maximum matching rows to return" },
       },
     },
     run,
