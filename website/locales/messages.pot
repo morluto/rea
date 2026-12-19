@@ -15503,12 +15503,12 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
-#: website/public/assets/theme.js:46
+#: website/public/assets/theme.js:57
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr ""
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:58
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr ""
