@@ -20,7 +20,11 @@ it("reports a source-map framing prefix cut before its line terminator as trunca
     complete: false,
     failure: { failure: truncated },
   });
-  expect(() => inspectSourceMap(cut)).toThrow();
+  expect(() => inspectSourceMap(cut)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining(truncated),
+    }),
+  );
   expect(inspectLocalSourceMapDeclarations(cut).limitations).toEqual([
     "Source map framing prefix is truncated before its line terminator.",
   ]);
