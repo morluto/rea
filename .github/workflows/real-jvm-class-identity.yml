@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/real-jvm-class-identity.yml
+      - docs/guides/artifacts/jvm-selected-class.md
       - tests/fixtures/jvm/Probe.java
       - tests/fixtures/jvm/Word.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
@@ -151,3 +152,43 @@ jobs:
         run: |
           npm run compile
           node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - name: Compare external source views with the original class fixtures
+        run: |
+          jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
+          word="$REA_TEST_JVM_CLASSES/8/sample/Word.class"
+          pair="$REA_TEST_JVM_LIBRARIES/kotlin/Pair.class"
+          work="$RUNNER_TEMP/rea-jvm-source"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jdk="$(cygpath -u "$jdk")"
+            word="$(cygpath -u "$word")"
+            pair="$(cygpath -u "$pair")"
+            work="$(cygpath -u "$work")"
+          fi
+          mkdir "$work"
+          cd "$work"
+          digest=(sha256sum)
+          if [[ "$RUNNER_OS" == macOS ]]; then digest=(shasum -a 256); fi
+          curl --fail --silent --show-error --retry 3 --max-time 60 \
+            https://repo.maven.apache.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar -o vineflower.jar
+          echo '1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d  vineflower.jar' | "${digest[@]}" -c -
+          "${digest[@]}" "$word" "$pair" > inputs.sha256
+          source_view() {
+            local output="$1" expected="$2" input="$3"
+            shift 3
+            mkdir "$output"
+            "$jdk/bin/java" -Xmx384m -XX:ActiveProcessorCount=2 -jar vineflower.jar \
+              --folder --include-runtime=current --include-classpath=0 --decompile-inner=0 \
+              --remove-synthetic=0 --skip-extra-files=1 --log-level=warn "$@" "$input" "$output"
+            test "$(find "$output" -type f)" = "$output/$expected"
+            "${digest[@]}" -c inputs.sha256
+          }
+          source_view typed Word.java "$word"
+          grep -F 'int compareTo(Word ' typed/Word.java
+          test "$(grep -Fc 'int compareTo(' typed/Word.java)" -eq 1
+          source_view bridge Word.java "$word" --remove-bridge=0
+          grep -F 'int compareTo(Word ' bridge/Word.java
+          grep -F 'int compareTo(Object ' bridge/Word.java
+          source_view kotlin Pair.kt "$pair"
+          grep -F 'val first:' kotlin/Pair.kt
+          source_view java Pair.java "$pair" --kt-enable=0
+          grep -F ' A getFirst()' java/Pair.java
