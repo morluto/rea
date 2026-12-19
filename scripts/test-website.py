@@ -3087,7 +3087,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<select><option><em>One<option>Two</select>")
 
-
     def test_omitted_paragraphs_close_with_implicit_list_items(self):
         source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
         self.assertEqual(
