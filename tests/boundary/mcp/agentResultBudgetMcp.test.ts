@@ -31,8 +31,6 @@ const connect = async (overrides: Record<string, string> = {}) => {
   const session = createTestBinarySession(() => {
     throw new Error("Entropy inspection must not start a deep provider");
   });
-  // Exercise the default budget, not the complete-delivery seed the test
-  // environment gives spawned processes.
   const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...environment } = process.env;
   const server = createServer(
     { kind: "session", session },
@@ -51,7 +49,25 @@ const connect = async (overrides: Record<string, string> = {}) => {
   return client;
 };
 
-/** Random bytes in 256-byte blocks give one entropy row per block. */
+const setAgentResultBudgetAtRuntime = async (
+  client: Client,
+  budget: number,
+) => {
+  const lowered = await client.callTool({
+    name: "update_analysis_settings",
+    arguments: {
+      changes: [
+        {
+          setting: AGENT_RESULT_BUDGET_SETTING,
+          action: "set",
+          value: budget,
+        },
+      ],
+    },
+  });
+  expect(lowered.isError).not.toBe(true);
+};
+
 const entropyTarget = async (bytes: number) => {
   const root = await createTestTempDirectory("rea-agent-budget-");
   const path = join(root, "bytes");
@@ -84,12 +100,6 @@ type Link = {
   readonly size: number;
 };
 
-/**
- * The summary and its delivery facts as the model receives them, whether
- * its client forwards only `structuredContent` (Codex, VS Code) or only the
- * text blocks (Gemini CLI, LangChain), and the resource link to the
- * complete record for clients that read resources.
- */
 const deliveryOf = (result: {
   readonly content?: unknown;
   readonly structuredContent?: unknown;
@@ -101,7 +111,6 @@ const deliveryOf = (result: {
     readonly summary: unknown;
     readonly delivery: Delivery;
   };
-  // _meta reaches no model, so it carries no delivery facts of its own.
   expect(Object.keys(result._meta ?? {})).not.toContain(
     "rea/agent-budget-delivery",
   );
@@ -117,7 +126,6 @@ type EvidenceJsonPage = {
   readonly coverage: { readonly next_offset: number | null };
 };
 
-/** Page the retained record through inspect_analysis_view until exhausted. */
 const pageEvidenceJson = async (
   client: Client,
   next: NonNullable<Delivery["next"]>,
@@ -134,7 +142,6 @@ const pageEvidenceJson = async (
       },
     });
     expect(page.isError).not.toBe(true);
-    // Each default page, with its view Evidence, fits the agent result budget.
     expect(textBytes(page.content)).toBeLessThanOrEqual(budgetBytes);
     const result = parseEvidence(page.structuredContent)
       .normalized_result as unknown as EvidenceJsonPage;
@@ -187,8 +194,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
     },
   });
 
-  // The budgeted summary is the same record detail summary delivers, so its
-  // identity holds wherever a summary is accepted.
   const explicit = await client.callTool({
     name: "inspect_byte_entropy",
     arguments: { ...input, detail: "summary" },
@@ -196,7 +201,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(parseEvidence(explicit.structuredContent).evidence_id).toBe(
     summary.evidence_id,
   );
-  // The delivered summary is itself retained, as an explicit one is.
   const summaryRecord = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -206,7 +210,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   });
   expect(summaryRecord.isError).not.toBe(true);
 
-  // An explicit per-call detail keeps complete inline delivery.
   const complete = await client.callTool({
     name: "inspect_byte_entropy",
     arguments: { ...input, detail: "complete" },
@@ -218,13 +221,10 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(complete.content).toHaveLength(1);
   expect(textBytes(complete.content)).toBe(delivery.complete_bytes);
 
-  // Paging the cursor reproduces the complete retained Evidence exactly.
   const joined = await pageEvidenceJson(client, delivery.next!);
   expect(joined).toBe(JSON.stringify(complete.structuredContent));
   expect(JSON.parse(joined)).toEqual(complete.structuredContent);
 
-  // The link names the same retained parent, and one read returns its exact
-  // JSON: the bytes the cursor pages and that complete detail delivers.
   expect(delivery.link).toEqual({
     type: "resource_link",
     uri: `rea://evidence/${view.parent_evidence_id}`,
@@ -250,50 +250,44 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
 
 it.each([
   { budget: MINIMUM_AGENT_RESULT_BUDGET_BYTES, source: "setting" },
-  { budget: 12_000, source: "runtime" },
+  { budget: MINIMUM_AGENT_RESULT_BUDGET_BYTES, source: "runtime" },
 ] as const)(
-  "pages the retained record within a $source budget of $budget bytes",
+  "refuses an over-budget summary and binds the $source budget of $budget bytes",
   async ({ budget, source }) => {
     const client = await connect(
       source === "setting"
         ? { REA_AGENT_RESULT_BUDGET_BYTES: String(budget) }
         : {},
     );
-    if (source === "runtime") {
-      const lowered = await client.callTool({
-        name: "update_analysis_settings",
-        arguments: {
-          changes: [
-            {
-              setting: AGENT_RESULT_BUDGET_SETTING,
-              action: "set",
-              value: budget,
-            },
-          ],
-        },
-      });
-      expect(lowered.isError).not.toBe(true);
-    }
+    if (source === "runtime")
+      await setAgentResultBudgetAtRuntime(client, budget);
     const input = await entropyTarget(256 * 1024);
     const delivered = await client.callTool({
       name: "inspect_byte_entropy",
       arguments: input,
     });
-    // A summary that fits is delivered; one whose answer is over the budget
-    // too is refused with the same delivery facts. Either names next.
-    const delivery = (
-      delivered.isError === true
-        ? (
-            parseMcpToolError(delivered).error.details as {
-              readonly reported_limits: { readonly agent_budget: Delivery };
-            }
-          ).reported_limits.agent_budget
-        : deliveryOf(delivered)
-    ) as Delivery & { readonly budget_source?: string };
-    if (delivered.isError === true)
-      expect(parseMcpToolError(delivered).error.code).toBe(
-        "resource_constraint",
-      );
+    expect(delivered.isError).toBe(true);
+    const refused = parseMcpToolError(delivered).error;
+    const details = refused.details as {
+      readonly reported_limits: { readonly agent_budget: Delivery };
+      readonly limit: Record<string, unknown>;
+      readonly refusal: Record<string, unknown>;
+    };
+    expect(refused.code).toBe("resource_constraint");
+    expect(details.limit).toMatchObject({
+      setting: AGENT_RESULT_BUDGET_SETTING,
+      effective_value: budget,
+      unit: "bytes",
+      source,
+      applies_at: "next_operation",
+    });
+    expect(details.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      setting: AGENT_RESULT_BUDGET_SETTING,
+      effective_value: budget,
+      source,
+    });
+    const delivery = details.reported_limits.agent_budget;
     expect(delivery).toMatchObject({
       budget_bytes: budget,
       budget_source: source,
@@ -303,17 +297,36 @@ it.each([
       arguments: { ...input, detail: "complete" },
     });
     expect(complete.isError).not.toBe(true);
-    // Every page from next onward fits the budget, and the pages joined in
-    // offset order are the complete record.
     const joined = await pageEvidenceJson(client, delivery.next!, budget);
     expect(joined).toBe(JSON.stringify(complete.structuredContent));
   },
 );
 
+it("delivers and pages a summary that fits the runtime budget", async () => {
+  const client = await connect();
+  await setAgentResultBudgetAtRuntime(client, 12_000);
+  const input = await entropyTarget(256 * 1024);
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: input,
+  });
+  expect(delivered.isError).not.toBe(true);
+  const delivery = deliveryOf(delivered);
+  expect(delivery).toMatchObject({
+    budget_bytes: 12_000,
+    budget_source: "runtime",
+  });
+  const complete = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: { ...input, detail: "complete" },
+  });
+  expect(complete.isError).not.toBe(true);
+  const joined = await pageEvidenceJson(client, delivery.next!, 12_000);
+  expect(joined).toBe(JSON.stringify(complete.structuredContent));
+});
+
 it("advertises the summary result in the compact output schema the client validates", async () => {
   const client = await connect({ REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" });
-  // Listing caches each advertised output schema; the client then validates
-  // every structured result against it.
   const { tools } = await client.listTools();
   expect(
     tools.find(({ name }) => name === "inspect_byte_entropy")?.outputSchema,
@@ -337,10 +350,8 @@ it("serves retained Evidence by template only, and refuses an ID this session do
       mimeType: "application/json",
     }),
   ]);
-  // Records are linked from the results that summarize them, not listed.
   expect((await client.listResources()).resources).toEqual([]);
 
-  // Complete Evidence that fits is delivered inline, with no link.
   const fitting = await client.callTool({
     name: "inspect_byte_entropy",
     arguments: await entropyTarget(4096),
@@ -350,7 +361,6 @@ it("serves retained Evidence by template only, and refuses an ID this session do
     (fitting.content as { type: string }[]).map(({ type }) => type),
   ).toEqual(["text"]);
   const retained = parseEvidence(fitting.structuredContent);
-  // Any record the session retains reads exactly.
   const read = await client.readResource({
     uri: `rea://evidence/${retained.evidence_id}`,
   });
@@ -358,8 +368,6 @@ it("serves retained Evidence by template only, and refuses an ID this session do
     JSON.stringify(fitting.structuredContent),
   );
 
-  // An unknown ID, one another session retained, or one a reset cleared is
-  // not found.
   const other = await connect();
   const cleared = await connect();
   const before = await cleared.callTool({
@@ -384,6 +392,19 @@ it("serves retained Evidence by template only, and refuses an ID this session do
       code: -32602,
       message: expect.stringContaining("is not retained in this MCP session"),
     });
+});
+
+it("refuses a retained Evidence URI whose template variable is not valid percent-encoding", async () => {
+  const client = await connect();
+  for (const uri of ["rea://evidence/%E0%A4%A", "rea://evidence/ev_%ZZ"]) {
+    await expect(client.readResource({ uri })).rejects.toMatchObject({
+      code: -32602,
+      message: expect.stringContaining(
+        `Resource URI ${uri} is not valid percent-encoding.`,
+      ),
+      data: { uri, reason: "invalid_uri" },
+    });
+  }
 });
 
 it("delivers complete Evidence that fits, and follows a runtime budget override", async () => {
@@ -459,7 +480,6 @@ it("budgets tools whose SDK schema defers validation to the application", async 
 
 it("writes nothing for CLI overflow with --no-retain and names both rerun commands", async () => {
   const input = await entropyTarget(1024 * 1024);
-  // Every location a spill could use is a fresh, empty directory.
   const home = await createTestTempDirectory("rea-agent-budget-home-");
   const temporary = await createTestTempDirectory("rea-agent-budget-tmp-");
   const cache = await createTestTempDirectory("rea-agent-budget-cache-");
@@ -503,8 +523,6 @@ it("writes nothing for CLI overflow with --no-retain and names both rerun comman
   expect(parseEvidence(output.summary).operation).toBe("inspect_analysis_view");
   expect(output.evidence_bundle).toBeUndefined();
   expect(output.delivery).toMatchObject({ retained: "not-retained" });
-  // Only the arguments to add: caller inputs, which can carry access
-  // credentials such as a browser socket ID, are never echoed.
   expect(output.delivery.rerun).toEqual({
     complete: ["--detail", "complete"],
     retained: ["--evidence_output", EVIDENCE_OUTPUT_PLACEHOLDER],
@@ -519,7 +537,6 @@ it("writes nothing for CLI overflow with --no-retain and names both rerun comman
 
 it("keeps admission refusals unchanged by the delivery budget", async () => {
   const client = await connect();
-  // 32,769 blocks of 256 bytes exceed the 32,768-block admission limit.
   const input = await entropyTarget(256 * 32_769);
   for (const detail of [undefined, "complete"] as const) {
     const refused = await client.callTool({
@@ -565,7 +582,6 @@ it("delivers a target failure unchanged by the delivery budget", async () => {
   expect(JSON.parse(first!.text)).toMatchObject({
     error: { code: "unsupported_target" },
   });
-  // The failure keeps its own projection: no summary, no delivery facts.
   expect(JSON.parse(first!.text).error.details).not.toHaveProperty(
     "partial_observation_delivery",
   );
@@ -606,8 +622,6 @@ it("delivers the same over-budget summary through CLI publication, with complete
   expect(parseEvidence(await publish("complete")).evidence_id).toBe(
     complete.evidence_id,
   );
-  // The invocation's captured seed, a valid value below the result size,
-  // decides the budget.
   const seeded = (await withCliEvidencePublication(() => publish(undefined), {
     agentBudgetSeed: "8192",
   })) as { readonly delivery: Delivery & { readonly budget_source: string } };

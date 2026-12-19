@@ -47,7 +47,6 @@ export const TEXT_EXTENSION =
 
 export type PeHeaderState = "other" | "unexamined" | "malformed" | "pe";
 
-/** Judge a PE header by the same structural parser as inventory. */
 export const peHeaderState = (
   bytes: Buffer,
   size: number | null,
@@ -98,11 +97,6 @@ export const hasCompanionName = (logical: string): boolean => {
   );
 };
 
-/**
- * FAT identity from the container owner. A prefix can only rule a universal
- * image out against the member's real size: without one, or with slices past
- * the prefix, the image may be native and stays counted as one.
- */
 export const sniffFatFormat = (
   bytes: Buffer,
   size: number | null,
@@ -116,7 +110,6 @@ export const sniffFatFormat = (
     : "mach-o-universal";
 };
 
-/** Header facts from the executable owners. A JVM class is not a FAT Mach-O. */
 export const sniffNativeFormat = (
   bytes: Buffer,
   size: number | null = bytes.length,

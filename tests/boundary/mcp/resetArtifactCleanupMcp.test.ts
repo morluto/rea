@@ -95,16 +95,12 @@ it("drains ordinary exports and refuses reset until their retained artifact owne
       },
     },
   );
-  // The mixed-owner control simulates only the existing process scope's retry
-  // result; it never launches or signals a target.
   const retryProcess = vi
     .spyOn(ProcessCaptureResourceScope.prototype, "retryCleanup")
     .mockImplementation(async function (this: ProcessCaptureResourceScope) {
       if (!processCleanupAllowed) throw processFailure;
       await originalProcessRetry.call(this);
     });
-  // Only the final cleanup fault is simulated. Public MCP export publishes a
-  // real canonical bundle and its actual scope retains the real staging owner.
   const close = vi
     .spyOn(OwnedStagedOutput.prototype, "close")
     .mockImplementation(async function (this: OwnedStagedOutput) {
@@ -207,8 +203,6 @@ it("drains ordinary exports and refuses reset until their retained artifact owne
     });
     expect(cleanupAttempts).toBe(5);
     expect(await currentBundle(client)).toEqual(createEvidenceBundle([]));
-    // Reset retries the shared scope without closing it: a fresh import/export
-    // still works, including both original Unknown revisions and Evidence IDs.
     await call(client, "import_evidence_bundle", { path: exportPath });
     const restoredPath = join(root, "restored.json");
     await call(client, "export_evidence_bundle", { path: restoredPath });

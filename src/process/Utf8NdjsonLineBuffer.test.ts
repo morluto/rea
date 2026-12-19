@@ -160,9 +160,119 @@ describe("UTF-8 NDJSON line buffer", () => {
   );
 });
 
+it("owns unread lines and partial bytes when the consumer returns the input slab", () => {
+  const lines = new Utf8NdjsonLineBuffer(() => 128);
+  const chunk = Buffer.from("1\n2\n3");
+  const iterator = lines.pushRaw(chunk);
+  expect(iterator.next().value).toEqual(ok("1"));
+  iterator.return(undefined);
+  chunk.fill(0x39);
+  expect(texts(lines.pushRaw(Buffer.from("4\n")))).toEqual(["2", "34"]);
+});
+it("releases a large slab after early return with a short unread line", () => {
+  const lines = new Utf8NdjsonLineBuffer(() => Buffer.poolSize * 4);
+  const chunk = Buffer.alloc(Buffer.poolSize * 4, 0x61);
+  chunk.write("\nx\n", chunk.length - 3);
+  const iterator = lines.push(chunk);
+  iterator.next();
+  iterator.return(undefined);
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
+    Buffer.poolSize,
+  );
+  expect(texts(lines.push(Buffer.alloc(0)))).toEqual(["x"]);
+});
+
+it.each(["exact", "trimmed"] as const)(
+  "preserves the next frame while a malformed %s frame is yielded",
+  (mode) => {
+    const lines = new Utf8NdjsonLineBuffer(() => 128);
+    const chunk = Buffer.from([0xff, 10, 0x32, 10]);
+    const iterator =
+      mode === "exact" ? lines.pushRaw(chunk) : lines.push(chunk);
+    expect(iterator.next().value).toMatchObject({ ok: false });
+    chunk.fill(0);
+    expect(iterator.next().done).toBe(true);
+    expect(texts(lines.pushRaw(Buffer.alloc(0)))).toEqual(["2"]);
+  },
+);
+
 it("releases the backing allocation of an empty input view", () => {
   const lines = new Utf8NdjsonLineBuffer(() => 128);
   const empty = Buffer.allocUnsafeSlow(65536).subarray(0, 0);
   expect(texts(lines.push(empty))).toEqual([]);
   expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
 });
+
+it("releases a large backing store while awaiting a split character", () => {
+  const bytes = Buffer.alloc(Buffer.poolSize * 4);
+  const encoded = Buffer.from("界\n");
+  encoded.copy(bytes, 0, 0, 2);
+  const lines = new Utf8NdjsonLineBuffer(() => 4);
+  expect([...lines.push(bytes.subarray(0, 2))]).toEqual([]);
+  expect(lines.retainedTail().pendingBytes).toBe(2);
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
+    Buffer.poolSize,
+  );
+  expect(texts(lines.push(encoded.subarray(2)))).toEqual(["界"]);
+});
+
+for (const prefix of ["", "0\n"]) {
+  it("owns partial records after draining " + JSON.stringify(prefix), () => {
+    const lines = new Utf8NdjsonLineBuffer(() => 128);
+    const input = Buffer.from(prefix + "12");
+    const complete = [...lines.pushRaw(input)];
+    expect(complete).toHaveLength(prefix === "" ? 0 : 1);
+    input.fill(57);
+    expect([...lines.pushRaw(Buffer.from("3\n"))]).toEqual([
+      { ok: true, value: "123" },
+    ]);
+  });
+}
+
+it("bounds storage for thousands of one-byte fragments and preserves their order", () => {
+  const count = 32768;
+  const lines = new Utf8NdjsonLineBuffer(() => count);
+  const byte = Buffer.alloc(1);
+  for (let index = 0; index < count; index++) {
+    byte[0] = index % 2 === 0 ? 97 : 98;
+    for (const line of lines.pushRaw(byte))
+      throw new Error(JSON.stringify(line));
+  }
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(count * 2);
+  expect(texts(lines.push(Buffer.from("\n")))).toEqual([
+    "ab".repeat(count / 2),
+  ]);
+  expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
+});
+
+it.each([
+  { label: "complete", bytes: Buffer.from("abcé"), result: ok(null) },
+  {
+    label: "split",
+    bytes: Buffer.from("abcé").subarray(0, -1),
+    result: {
+      ok: false,
+      error: { failure: { kind: "malformed", format: "ndjson" } },
+    },
+  },
+])(
+  "decodes only used bytes at EOF with a $label UTF-8 tail",
+  ({ bytes, result }) => {
+    const lines = new Utf8NdjsonLineBuffer(() => 32);
+    expect(texts(lines.pushRaw(bytes.subarray(0, 3)))).toEqual([]);
+    expect(texts(lines.pushRaw(bytes.subarray(3)))).toEqual([]);
+    expect(lines.retainedTail().backingBytes).toBeGreaterThan(bytes.length);
+
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      const finished = lines.finish();
+      expect(decode).toHaveBeenCalledTimes(1);
+      const [input] = decode.mock.calls[0]!;
+      expect(input?.byteLength).toBe(bytes.length);
+      expect(input).toEqual(bytes);
+      expect(finished).toMatchObject(result);
+    } finally {
+      decode.mockRestore();
+    }
+  },
+);

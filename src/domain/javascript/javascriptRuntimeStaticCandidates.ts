@@ -44,18 +44,14 @@ export interface MappedRuntimePath {
     | "operator-url-mapping";
 }
 
-/** Precomputed mapping scope and graph paths for static load-state decisions. */
 export interface StaticRuntimeScope {
   readonly artifactPrefixes: readonly string[];
-  /** Prefixes beneath which a runtime script or worker had no artifact path. */
   readonly untranslatedArtifactPrefixes: readonly string[];
   readonly pathsByNodeId: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Where one static node falls relative to the runtime-exercised mappings. */
 export type StaticRuntimeScopeMembership = "outside" | "within" | "uncertain";
 
-/** Index statically reconstructed entities that can receive runtime matches. */
 export const collectStaticRuntimeCandidates = (
   layers: readonly ParsedStaticLayer[],
 ): StaticRuntimeCandidate[] =>
@@ -67,7 +63,6 @@ export const collectStaticRuntimeCandidates = (
         compareUnicodeCodePoints(left.node.node_id, right.node.node_id),
     );
 
-/** Translate one already-authorized runtime location into artifact paths. */
 export const mappedRuntimePaths = (
   layer: ParsedStaticLayer,
   entity: RuntimeReconciliationEntity,
@@ -108,7 +103,6 @@ export const mappedRuntimePaths = (
   return uniqueMappedPaths(paths);
 };
 
-/** Precompute the artifact prefixes exercised by a bounded runtime set. */
 export const createStaticRuntimeScope = (
   layer: ParsedStaticLayer,
   entities: readonly RuntimeReconciliationEntity[],
@@ -117,11 +111,6 @@ export const createStaticRuntimeScope = (
   pathsByNodeId: indexStaticPaths(layer.graph),
 });
 
-/**
- * Classify one static node against the mappings exercised by this runtime set.
- * A node beneath a prefix whose runtime script or worker location could not be
- * translated is uncertain: that location may name it, so absence is unproven.
- */
 export const staticNodeRuntimeScope = (
   node: ApplicationNode,
   scope: StaticRuntimeScope,
@@ -209,6 +198,8 @@ const nodePaths = (node: ApplicationNode): string[] => {
       paths.push(observation.properties.path);
     const applicationPath = ownedApplicationPath(observation);
     if (applicationPath !== undefined) paths.push(applicationPath);
+    const workerPath = anchoredWorkerPath(node, observation);
+    if (workerPath !== undefined) paths.push(workerPath);
     if (rawApplicationFile) continue;
     if (typeof observation.properties.resolved_path === "string")
       paths.push(observation.properties.resolved_path);
@@ -232,8 +223,6 @@ const nodePaths = (node: ApplicationNode): string[] => {
     );
 };
 
-// Raw filesystem expressions have host syntax only when a captured file location
-// establishes that format. Genuinely owned artifact facts take precedence.
 const hasOwnedArtifactPath = (node: ApplicationNode): boolean =>
   node.identity.strategy === "canonical-path" ||
   node.observations.some(
@@ -246,8 +235,6 @@ const hasOwnedArtifactPath = (node: ApplicationNode): boolean =>
         typeof observation.properties.resolved_path === "string"),
   );
 
-// Ownership of the application base survives missing target bytes. A confined
-// candidate is a path identity, not proof that a static file exists.
 const ownedApplicationPath = (
   observation: ApplicationNode["observations"][number],
 ): string | undefined => {
@@ -268,14 +255,26 @@ const ownedApplicationPath = (
   return undefined;
 };
 
-// Native declaration matching is needed only without an owned logical path.
+const anchoredWorkerPath = (
+  node: ApplicationNode,
+  observation: ApplicationNode["observations"][number],
+): string | undefined => {
+  const properties = observation.properties;
+  return node.kind === "worker" &&
+    properties.path_base === "source-directory" &&
+    (properties.resolution_status === "not-found" ||
+      properties.resolution_status === "unavailable") &&
+    typeof properties.candidate_path === "string"
+    ? properties.candidate_path
+    : undefined;
+};
+
 const isRawApplicationFileObservation = (
   observation: ApplicationNode["observations"][number],
 ): boolean =>
   observation.properties.runtime_path_base === "application-root"
     ? ownedApplicationPath(observation) === undefined
-    : // Compatibility for captures reconstructed before the producer retained its base.
-      observation.properties.resolution_context === "filesystem-expression" &&
+    : observation.properties.resolution_context === "filesystem-expression" &&
       typeof observation.properties.mechanism === "string" &&
       observation.properties.mechanism.startsWith("call:") &&
       observation.properties.mechanism.endsWith("loadFile");
@@ -324,8 +323,6 @@ const nativeDeclarationPaths = (
   return { posix: normalized(false), windows: normalized(true) };
 };
 
-// A source anchor constrains the selected application namespace; it does not
-// supply a module-relative base for the raw filesystem declaration.
 const nativeDeclarationSource = (
   observation: ApplicationNode["observations"][number],
 ): string | null => {
@@ -395,10 +392,6 @@ export const absolutePathStyle = (path: string): "posix" | "windows" | null => {
   return path.startsWith("/") ? "posix" : null;
 };
 
-/**
- * How a runtime location relates to one mapping: outside it, beneath it with
- * an artifact-relative suffix, or beneath it without any artifact path.
- */
 type RuntimeLocationTranslation =
   | { readonly kind: "outside" }
   | { readonly kind: "untranslatable" }
@@ -435,7 +428,6 @@ const pathBelowUrlPrefix = (
   )
     return OUTSIDE_MAPPING;
   const encoded = candidate.pathname.slice(base.pathname.length);
-  // The prefix itself names the mapped directory or a page, not a file below it.
   if (encoded === "") return OUTSIDE_MAPPING;
   const decoded = decodeUrlPathSegments(encoded);
   const suffix = decoded === null ? null : relativeLogicalPath(decoded);
@@ -444,12 +436,6 @@ const pathBelowUrlPrefix = (
     : { kind: "translated", suffix };
 };
 
-/**
- * Decode each URL path segment separately. An encoded slash is a byte inside
- * one segment, never an artifact directory boundary, so a segment containing
- * one after decoding has no artifact path. An encoded backslash stays a literal
- * name byte, and malformed or non-UTF-8 escapes have no artifact path.
- */
 const decodeUrlPathSegments = (value: string): string | null => {
   const segments: string[] = [];
   for (const segment of value.split("/")) {
@@ -457,7 +443,6 @@ const decodeUrlPathSegments = (value: string): string | null => {
     try {
       decoded = decodeURIComponent(segment);
     } catch (cause: unknown) {
-      // Malformed escapes are represented by the null return.
       void cause;
       return null;
     }
@@ -491,7 +476,6 @@ const exercisedArtifactPrefixes = (
       if (prefixes.has(prefix) && untranslated.has(prefix)) break;
       const translation = translateRuntimeLocation(mapping, entity.location);
       if (translation.kind === "translated") prefixes.add(prefix);
-      // Only scripts and workers can correspond to load-state nodes.
       else if (
         translation.kind === "untranslatable" &&
         (entity.kind === "script" || entity.kind === "worker")
@@ -517,7 +501,6 @@ const safeArtifactPath = (prefix: string, suffix: string): string | null =>
   relativeLogicalPath(prefix === "" ? suffix : posix.join(prefix, suffix));
 
 const relativeLogicalPath = (value: string): string | null => {
-  // These are artifact names or already parsed runtime paths, not declarations.
   const normalized = normalizeJoinedLogicalPath(value);
   return normalized !== "" &&
     normalized !== "." &&

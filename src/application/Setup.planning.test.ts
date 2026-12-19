@@ -673,7 +673,6 @@ describe("explicit setup authorization and dry runs", () => {
     host.clients = [
       {
         name: "claude",
-        // Source-only planning actor models the Claude Code registration contract.
         registrationProfile: supportedClientRegistrationProfile("claude_code"),
         configPath: "/claude.json",
       },

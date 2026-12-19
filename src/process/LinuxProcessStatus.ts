@@ -1,7 +1,5 @@
-/** Real, effective, saved and filesystem IDs from one Linux status row. */
 export type LinuxProcessIds = readonly [number, number, number, number];
 
-/** Parse the single `Uid:` or `Gid:` row of one Linux `/proc/<pid>/status` record. */
 export const parseLinuxProcessIds = (
   value: string,
   row: "Uid" | "Gid",
@@ -29,19 +27,11 @@ export const parseLinuxProcessIds = (
   return ids;
 };
 
-/**
- * Why Linux withholds `/proc/<pid>/environ` from a caller without
- * CAP_SYS_PTRACE (PTRACE_MODE_READ_FSCREDS): the target's real, effective or
- * saved UID/GID differs from the caller's, the target is non-dumpable (which
- * procfs reports as root ownership of `/proc/<pid>/environ`), or the target
- * occupies another user namespace.
- */
 export type LinuxEnvironmentRestriction =
   | "credentials"
   | "non-dumpable"
   | "user-namespace";
 
-/** Different readable UID maps prove distinct namespaces; equal maps do not prove sameness. */
 export const linuxUidMapsDiffer = (
   target: string | undefined,
   caller: string | undefined,
@@ -66,7 +56,6 @@ export const linuxUidMapsDiffer = (
     : targetMap !== callerMap;
 };
 
-/** Derive the kernel's environment restriction from one generation's procfs facts. */
 export const linuxEnvironmentRestriction = (facts: {
   readonly uids: LinuxProcessIds;
   readonly gids: LinuxProcessIds | undefined;

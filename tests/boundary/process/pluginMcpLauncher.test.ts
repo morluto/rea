@@ -66,7 +66,6 @@ it("runs the matching runtime in-process and preserves cwd, stdio, and exit stat
   const caller = await createTestTempDirectory("rea-plugin-caller-");
   const cwd = join(caller, "caller with spaces");
   await mkdir(cwd);
-  // Built source plugins and npm artifacts use the same runtime owner.
   await writeFile(join(root, ".git"), "gitdir: /fixture/worktree");
   const { child, closed } = start(entry, cwd);
   child.stdin.end('{"jsonrpc":"2.0","id":1}\n');

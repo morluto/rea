@@ -3,7 +3,6 @@ import { z } from "zod";
 import { debPackageSchema } from "../deb/debPackage.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/** Package identity and counts; member rows and relationships stay in the complete parent. */
 export const debPackageSummarySchema = debPackageSchema
   .pick({
     artifact: true,
@@ -21,7 +20,6 @@ export const debPackageSummarySchema = debPackageSchema
     limitation_count: z.int().nonnegative(),
   });
 
-/** Summarize retained Debian package facts without reopening the .deb. */
 export const projectDebPackageView = createSummaryReportProjector(
   debPackageSchema,
   "Debian package Evidence supports the summary view.",

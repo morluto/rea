@@ -14,7 +14,6 @@ const client = {
   apktool_version: "3.0.3",
 };
 
-/** A decode whose default table holds `count` strings beside a long manifest. */
 const decode = (
   count: number,
   locales: readonly string[] | undefined,
@@ -76,7 +75,6 @@ const connect = async (count: number, valueBytes = 0) => {
   };
   const { client: mcp } = await createApplicationMcpHarness({
     serverOptions: { apktoolAnalysis: provider },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call, reply } = await listedEvidenceCaller(mcp);

@@ -19,11 +19,13 @@ export type CallRelationshipDirection = z.output<
   typeof callRelationshipDirectionSchema
 >;
 
-/** Input schemas shared by MCP registration and enhanced application dispatch. */
 export const enhancedInputSchemas = {
   trace_native_values: nativeValueTraceInputSchema,
   inspect_native_dispatch_metadata: nativeDispatchMetadataInputSchema,
-  get_objc_classes: z.strictObject({ pattern: z.string().default("") }),
+  get_objc_classes: z.strictObject({
+    pattern: z.string().default(""),
+    max_input_bytes: nativeDispatchMetadataInputSchema.shape.max_input_bytes,
+  }),
   get_objc_protocols: z.strictObject({}),
   batch_decompile: z.strictObject({
     addresses: z
@@ -94,7 +96,6 @@ export const enhancedInputSchemas = {
       .describe("Zero-based starting xref index; defaults to 0"),
   }),
   binary_overview: z.strictObject({}),
-  // Provider input excludes delivery detail, which belongs to the MCP tool contract.
   analyze_function: nativeProcedureInputSchema,
   inspect_native_api: nativeProcedureInputSchema,
   inspect_procedure_hardware_instructions:

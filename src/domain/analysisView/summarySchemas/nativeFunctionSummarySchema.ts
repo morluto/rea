@@ -2,7 +2,6 @@ import { z } from "zod";
 import { functionFacetAvailabilitySchema } from "../../native/functionDossier.js";
 import { summaryViewResultBase } from "../analysisViewBase.js";
 
-/** Rows observed for one facet, or null when the provider declared that facet unavailable. */
 const declaredFacetCountSchema = z
   .number()
   .int()
@@ -12,7 +11,6 @@ const declaredFacetCountSchema = z
     "Observed rows; null when facet_availability declares the facet unavailable, so no rows is not evidence of none.",
   );
 
-/** Rows of an optional dossier record, or null when the dossier omitted it. */
 const recordedFacetCountSchema = z
   .number()
   .int()
@@ -22,7 +20,6 @@ const recordedFacetCountSchema = z
     "Observed rows; null when the dossier did not record the facet (the native facet view reports it not recorded), so no rows is not evidence of none.",
   );
 
-/** Rows of one value-flow facet, or null when value flow is unavailable. */
 const valueFlowFacetCountSchema = z
   .number()
   .int()
@@ -32,7 +29,6 @@ const valueFlowFacetCountSchema = z
     "Observed rows; null when value_flow.available is false because native_value_flow was not recorded or the provider declared it unavailable (unknowns names which), so no rows is not evidence of none.",
   );
 
-/** Compact analyze_function dossier; the complete dossier stays retained for facet paging. */
 const nativeFunctionSummarySchema = z.strictObject({
   procedure: z.strictObject({
     name: z.string(),
@@ -89,7 +85,6 @@ const nativeFunctionSummarySchema = z.strictObject({
   limitation_count: z.number().int().nonnegative(),
 });
 
-/** Compact analyze_function summary that retains the complete native dossier Evidence. */
 export const nativeFunctionSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   parent_operation: z.literal("analyze_function"),

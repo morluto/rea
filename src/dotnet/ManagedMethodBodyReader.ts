@@ -74,6 +74,16 @@ const requireMethodBodyBytes = (available: number, required: number): void => {
     );
 };
 
+const admitInstruction = (
+  budget: ManagedDecodeBudget,
+  offset: number,
+  switchCount: number | undefined,
+): void => {
+  budget.admitTransient(256, offset);
+  if (switchCount !== undefined)
+    budget.admitTransient(64 + switchCount * 8, offset);
+};
+
 const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
   const first = reader.u8(0);
   if ((first & 3) === 2)
@@ -105,10 +115,6 @@ const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
   };
 };
 
-/**
- * A method's decoded CIL, for scans that keep only what they report. Records
- * are admitted as transient against the budget, not retained.
- */
 export const methodInstructions = (
   bytes: Buffer,
   pe: ManagedPeLayout,
@@ -117,12 +123,9 @@ export const methodInstructions = (
   budget: ManagedDecodeBudget,
 ): {
   readonly instructions: readonly ParsedInstruction[];
-  /** The IL bytes, for operands the records summarise, such as switch tables. */
-  readonly il: Buffer;
-  /** Whether every instruction decoded; a method without CIL has none left. */
   readonly scanned: boolean;
 } => {
-  const none = { instructions: [], il: Buffer.alloc(0), scanned: true };
+  const none = { instructions: [], scanned: true };
   if (
     rva === 0 ||
     implementation.codeType !== "il" ||
@@ -139,12 +142,11 @@ export const methodInstructions = (
   requireMethodBodyBytes(available, header.size + header.ilSize);
   const il = methodBytes.subarray(header.size, header.size + header.ilSize);
   const ilOffset = offset + header.size;
-  const decoded = decodeInstructions(il, (start) =>
-    budget.admitTransient(256, ilOffset + start),
+  const decoded = decodeInstructions(il, (start, _hasReference, switchCount) =>
+    admitInstruction(budget, ilOffset + start, switchCount),
   );
   return {
     instructions: decoded.parsed,
-    il,
     scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
@@ -157,7 +159,6 @@ export interface MethodBodyContext {
   readonly memberRefKinds: ReadonlyMap<string, "field" | "method">;
 }
 
-/** Decode admitted managed CIL, retaining unavailable implementation metadata as partial. */
 export const methodBody = (
   bytes: Buffer,
   pe: ManagedPeLayout,
@@ -168,14 +169,9 @@ export const methodBody = (
   readonly tokenInstructions: readonly ParsedTokenInstruction[];
   readonly catchTokens: ReadonlyMap<number, MetadataTokenFact>;
   readonly issues: readonly ManagedParseIssue[];
-  /**
-   * Whether every CIL instruction was decoded, independent of exception-region
-   * validity. A body with no CIL, absent or native, has nothing left unscanned.
-   */
   readonly scanned: boolean;
 } => {
   const issues: ManagedParseIssue[] = [];
-  // Without CIL there is nothing left unscanned.
   if (rva === 0)
     return {
       body: emptyMethodBody(rva, "absent", null),
@@ -212,13 +208,10 @@ export const methodBody = (
     requireMethodBodyBytes(methodExtent, bodySize);
     const ilOffset = offset + header.size;
     const il = methodBytes.subarray(header.size, bodySize);
-    // Bound the actual instruction records before allocating them. One raw
-    // byte is only an upper bound on count; wide operands do not create a
-    // separate instruction for every byte. Retained output is charged below.
     const decoded = decodeInstructions(
       il,
-      (start, hasReference) => {
-        context.budget.admitTransient(256, ilOffset + start);
+      (start, hasReference, switchCount) => {
+        admitInstruction(context.budget, ilOffset + start, switchCount);
         if (hasReference) context.budget.admitTransient(256, ilOffset + start);
       },
       (token) => context.memberRefKinds.get(token),
@@ -227,13 +220,17 @@ export const methodBody = (
     for (const instruction of decoded.parsed)
       opcodeCounts[instruction.opcode] =
         (opcodeCounts[instruction.opcode] ?? 0) + 1;
-    // Keep every decoded instruction: implicit constants such as ldc.i4.N
-    // are encoded in opcodes whose operand kind is "none".
     const anchors = decoded.parsed.map((instruction) => ({
       il_offset: instruction.offset,
       opcode: instruction.opcode,
       operand_kind: instruction.operandKind,
       operand: instruction.operand,
+      ...(instruction.switchTable === undefined
+        ? {}
+        : {
+            switch_targets: instruction.switchTable.targets,
+            switch_fallthrough: instruction.switchTable.fallthrough,
+          }),
     }));
     const normalized = Buffer.from(
       JSON.stringify(
@@ -333,8 +330,6 @@ export const methodBody = (
       exceptionRegions,
       localSigFailure,
     );
-    // Independent decoding failures must survive together. Present malformed
-    // instruction/section facts before local-signature limitations.
     const bodyIssues = [
       decoded.issue,
       exceptionRegions?.status === "malformed" ? exceptionRegions.issue : null,
@@ -365,7 +360,6 @@ export const methodBody = (
     };
     const admittedBody = admitManagedProjection(body, context.budget);
     const tokenInstructions: ParsedTokenInstruction[] = [];
-    // These records outlive transient decoding; the public projection contains only strings.
     for (const instruction of decoded.parsed) {
       if (!isParsedTokenInstruction(instruction)) continue;
       context.budget.reserve(
@@ -409,7 +403,6 @@ export const methodBody = (
       issues,
     };
   } finally {
-    // IL and exception-section bookkeeping coexist until the body is built.
     context.budget.releaseTransient();
   }
 };

@@ -1,0 +1,203 @@
+import {
+  allKeyed,
+  keyedBy,
+  uniqueKeyed,
+  type Keyed,
+} from "../keyedCollection.js";
+
+export interface PythonWheelHeaderField {
+  readonly name: string;
+  readonly value: string;
+}
+
+export type PythonWheelHeaders = Keyed<PythonWheelHeaderField>;
+
+export const parsePythonWheelHeaders = (
+  text: string,
+): { fields: PythonWheelHeaders; unparsedLines: number } => {
+  const folded: { name: string; lines: string[] }[] = [];
+  let currentLines: string[] | undefined;
+  let unparsedLines = 0;
+  for (const line of text.split(/\r\n|\r|\n/u)) {
+    if (line === "") break;
+    if (line.startsWith(" ") || line.startsWith("\t")) {
+      if (currentLines === undefined) unparsedLines += 1;
+      else currentLines.push(line.trim());
+      continue;
+    }
+    const colon = line.indexOf(":");
+    const name = colon === -1 ? "" : line.slice(0, colon);
+    // A field name is printable ASCII without spaces (RFC 822 section 3.1.2).
+    if (!/^[\x21-\x39\x3b-\x7e]+$/u.test(name)) {
+      currentLines = undefined;
+      unparsedLines += 1;
+      continue;
+    }
+    currentLines = [line.slice(colon + 1).trim()];
+    folded.push({ name: name.toLowerCase(), lines: currentLines });
+  }
+  const fields = folded.map(({ name, lines }) => ({
+    name,
+    value: lines.join("\n").trim(),
+  }));
+  return { fields: keyedBy(fields, ({ name }) => name), unparsedLines };
+};
+
+export const pythonWheelHeaderValue = (
+  fields: PythonWheelHeaders,
+  name: string,
+  repeated: string[],
+): string | null => {
+  const selected = uniqueKeyed(fields, name);
+  if (!selected.ok) {
+    repeated.push(name);
+    return null;
+  }
+  return selected.value === undefined || selected.value.value === ""
+    ? null
+    : selected.value.value;
+};
+
+export const pythonWheelHeaderValues = (
+  fields: PythonWheelHeaders,
+  name: string,
+): string[] =>
+  allKeyed(fields, name).flatMap(({ value }) => (value === "" ? [] : [value]));
+
+export interface PythonWheelEntryPoint {
+  readonly group: string;
+  readonly name: string;
+  readonly value: string;
+}
+
+/**
+ * Read `entry_points.txt`: `[group]` sections holding `name = value` lines.
+ * `#` and `;` start a comment line. The value is the declared object
+ * reference text; it is not resolved or imported.
+ */
+export const parsePythonWheelEntryPoints = (
+  text: string,
+): { entries: PythonWheelEntryPoint[]; unparsedLines: number } => {
+  const entries: PythonWheelEntryPoint[] = [];
+  let unparsedLines = 0;
+  let group: string | undefined;
+  for (const raw of text.split(/\r\n|\r|\n/u)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    if (line.startsWith("[")) {
+      const name = line.endsWith("]") ? line.slice(1, -1).trim() : "";
+      group = name === "" ? undefined : name;
+      if (group === undefined) unparsedLines += 1;
+      continue;
+    }
+    const equals = line.indexOf("=");
+    const name = equals === -1 ? "" : line.slice(0, equals).trim();
+    if (group === undefined || name === "") {
+      unparsedLines += 1;
+      continue;
+    }
+    entries.push({ group, name, value: line.slice(equals + 1).trim() });
+  }
+  return { entries, unparsedLines };
+};
+
+export interface PythonWheelRecordRow {
+  readonly path: string;
+  readonly algorithm: string | null;
+  /** urlsafe-base64 digest without padding; null when the hash field is empty. */
+  readonly digest: string | null;
+  readonly size: number | "out-of-range" | null;
+}
+
+const recordSize = (text: string): PythonWheelRecordRow["size"] => {
+  if (!/^\d+$/u.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : "out-of-range";
+};
+
+/** Fields a RECORD row has; a row keeps no more than these while it is read. */
+const RECORD_FIELDS = 3;
+
+function* csvRows(
+  text: string,
+): Generator<{ readonly fields: string[]; readonly count: number }, void> {
+  let fields: string[] = [];
+  let count = 0;
+  let field = "";
+  let quoted = false;
+  let fieldStarted = false;
+  let rowStarted = false;
+  const endField = () => {
+    if (count < RECORD_FIELDS) fields.push(field);
+    count += 1;
+    field = "";
+    fieldStarted = false;
+  };
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (quoted) {
+      if (char !== '"') field += char;
+      else if (text[index + 1] === '"') {
+        field += '"';
+        index += 1;
+      } else quoted = false;
+      continue;
+    }
+    if (char === "\n" || char === "\r") {
+      if (char === "\r" && text[index + 1] === "\n") index += 1;
+      if (rowStarted) {
+        endField();
+        yield { fields, count };
+      }
+      fields = [];
+      count = 0;
+      rowStarted = false;
+      continue;
+    }
+    rowStarted = true;
+    if (char === ",") endField();
+    else if (char === '"' && !fieldStarted) {
+      quoted = true;
+      fieldStarted = true;
+    } else {
+      field += char;
+      fieldStarted = true;
+    }
+  }
+  if (rowStarted) {
+    endField();
+    yield { fields, count };
+  }
+}
+
+export function* pythonWheelRecordRows(
+  text: string,
+): Generator<PythonWheelRecordRow | undefined, void> {
+  for (const { fields, count } of csvRows(text)) {
+    const [path, hash, size] = fields;
+    const equals = hash?.indexOf("=") ?? -1;
+    if (
+      count !== RECORD_FIELDS ||
+      path === undefined ||
+      path === "" ||
+      hash === undefined ||
+      size === undefined ||
+      (hash !== "" && equals <= 0)
+    ) {
+      yield undefined;
+      continue;
+    }
+    const digest =
+      hash === "" ? null : hash.slice(equals + 1).replace(/=+$/u, "");
+    if (digest === "") {
+      yield undefined;
+      continue;
+    }
+    yield {
+      path,
+      algorithm: hash === "" ? null : hash.slice(0, equals).toLowerCase(),
+      digest,
+      size: recordSize(size),
+    };
+  }
+}

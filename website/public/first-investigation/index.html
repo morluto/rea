@@ -19,8 +19,10 @@
         // Dark unless the visitor picked light with the switch.
         if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
-        document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#0b0e11" : "#ffffff";
+        const metadata = document.querySelector('meta[name="theme-color" i]');
+        if (metadata !== null) {
+          metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
+        }
       })();
     </script>
     <script defer src="../assets/theme.js"></script>
@@ -182,7 +184,7 @@
               const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
               if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
                 const count = document.currentScript.previousElementSibling.lastElementChild;
-                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang || undefined).format(saved.stars);
                 count.hidden = false;
               }
             } catch {}
@@ -259,10 +261,10 @@
           <section class="article-section" id="setup">
             <h2>1. Connect your agent to REA</h2>
             <p>
-              Use a coding agent such as Claude Code, Codex or Cursor. You’ll
-              need <span translate="no">Node.js</span> and npm; the
-              <a href="../get-started/">setup guide lists supported versions</a
-              >.
+              Ask your agent to check the
+              <a href="../get-started/">setup guide</a>. Linux needs
+              <code>ps</code> from procps. On macOS the first run may need
+              Swift. Windows needs x64 Node.js.
             </p>
             <div class="agent-terminal">
               <div class="terminal-header">
@@ -597,5 +599,6 @@ process.stdout.write(toCsv([{ id: 1, title: 'Hello, "REA"' }]));
       <span aria-hidden="true">↑</span> Top
     </a>
     <!-- website:footer:end -->
+    <script src="../assets/guide-search.js" type="module"></script>
   </body>
 </html>

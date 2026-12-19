@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
-/** The public result keeps one using node and exposes its two raw DEX invokes. */
 export const verifyAndroidDirectInvokes = async ({
   apk,
   dexEntry,
@@ -45,11 +45,13 @@ export const verifyAndroidDirectInvokes = async ({
     process.execPath,
     [
       entrypoint,
-      "trace-android-references",
-      apk,
-      "fixture.Target",
-      "--method-name",
-      "mark",
+      ...(await completeEvidenceCliArguments([
+        "trace-android-references",
+        apk,
+        "fixture.Target",
+        "--method-name",
+        "mark",
+      ])),
       "--format",
       "json",
     ],

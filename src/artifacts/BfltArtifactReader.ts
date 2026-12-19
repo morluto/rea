@@ -29,9 +29,7 @@ const bfltRegions = (
   }),
 });
 
-/** Inventory a uClinux flat executable's segments without running it. */
 export class BfltArtifactReader extends DecodedRegionArtifactReader<BfltExecutable> {
-  /** `expandedBytes` is `artifact_limits.expanded_bytes` for gzip bodies. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,

@@ -39,8 +39,6 @@ it.runIf(process.platform === "linux").each([
     const executable = join(directory, name);
     await copyFile("/usr/bin/true", executable);
     await chmod(executable, 0o700);
-    // WNOWAIT observes exit without reaping. The parent keeps the zombie until
-    // the test closes its stdin, then waitpid performs the actual cleanup.
     const parent = execFileAsync(
       "/usr/bin/python3",
       [
@@ -170,9 +168,6 @@ it.runIf(process.platform === "linux")(
 );
 
 const launchReapedOrphan = (runId: string, parentCode: string) => {
-  // The short-lived Node launcher still exits before observation. A retained
-  // subreaper adopts its child and waits after owned cleanup, even when the
-  // container's PID 1 does not reap. It is a sibling of the verifier below.
   const reaper = execFileAsync(
     "/usr/bin/python3",
     [
@@ -302,8 +297,6 @@ it.runIf(process.platform === "linux").each([
       );
       await copyFile(helper, join(directory, "unrelated.py"));
     }
-    // The fixture must be the cause of a refusal; a retained host runtime
-    // would otherwise mask a broken classification or executable-identity check.
     await assertCleanLinuxHopperRuntime(
       alternateMode ? [launcher] : [],
       procRoot,
@@ -386,7 +379,6 @@ it.runIf(process.platform === "linux").each([
           "Clean Linux runner retained a Hopper demo process",
         );
       else expect(refusal).toBeUndefined();
-      // Observation must not terminate the fixture, even though it resembles Xvfb.
       const { stdout: alive } = await execFileAsync("ps", [
         "-p",
         String(pid),

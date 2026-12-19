@@ -9,10 +9,6 @@ import {
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 
-/**
- * Keep TOML integers distinct from integral floats: native client fields can
- * require an integer, and a refresh must preserve the types of caller settings.
- */
 export const parseClientToml = (text: string): Record<string, unknown> => {
   const parsed = parseToml(text, { integersAsBigInt: true });
   const pending: unknown[] = [parsed];
@@ -27,7 +23,6 @@ export const parseClientToml = (text: string): Record<string, unknown> => {
       value !== null &&
       !(value instanceof Date)
     )
-      // Large documents can exceed argument limits, so do not spread.
       for (const nested of Object.values(value)) pending.push(nested);
   }
   return parsed;
@@ -49,7 +44,6 @@ const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
   "\\": "\\",
 };
 
-/** A `[table]` or `[[array]]` header outside strings, with decoded key segments. */
 export interface TomlTableHeader {
   readonly path: readonly string[];
   readonly array: boolean;
@@ -69,7 +63,6 @@ const decodeBasicEscape = (
   if (escape === undefined) return undefined;
   const simple = TOML_BASIC_ESCAPES[escape];
   if (simple !== undefined) return { value: simple, next: slash + 2 };
-  // smol-toml accepts `\xHH` even though TOML 1.0 does not.
   if (escape === "x") {
     const hex = line.slice(slash + 2, slash + 4);
     if (!/^[0-9A-Fa-f]{2}$/u.test(hex)) return undefined;
@@ -88,7 +81,6 @@ const decodeBasicEscape = (
   return { value: String.fromCodePoint(code), next: slash + 2 + length };
 };
 
-/** Read one single-line quoted key. Multiline quotes are not a header key. */
 const parseQuotedKey = (
   line: string,
   start: number,
@@ -133,10 +125,6 @@ const parseBareKey = (
   return { value: line.slice(start, index), next: index };
 };
 
-/**
- * Parse a table header. Quoted segments stay one key, so `mcp_servers."rea.env"`
- * is not the dotted path `mcp_servers.rea.env`.
- */
 export const parseTomlTableHeader = (
   line: string,
 ): TomlTableHeader | undefined => {
@@ -152,10 +140,6 @@ export const parseTomlTableHeader = (
   return { path: key.segments, array };
 };
 
-/**
- * String state after one physical line, starting at `start`. A multiline
- * closer does not end the scan: `""", """` closes one string and opens another.
- */
 export const tomlStringModeAfter = (
   line: string,
   mode: TomlStringMode,
@@ -194,7 +178,6 @@ export const tomlStringModeAfter = (
   return "none";
 };
 
-/** Index after a multiline delimiter, or undefined when this line does not close it. */
 const closeMultiline = (
   line: string,
   start: number,
@@ -209,7 +192,6 @@ const closeMultiline = (
       continue;
     }
     if (line.startsWith(delimiter, index)) {
-      // One or two quotes before the closer belong to the string: """keep""""
       let end = index + delimiter.length;
       const quote = delimiter[0];
       let extra = 0;
@@ -232,7 +214,6 @@ export const isBlankOrComment = (line: string): boolean => {
 const looksLikeTomlHeader = (line: string): boolean =>
   line.trimStart().startsWith("[");
 
-/** `mcp_servers.<server>` and tables nested under it, compared by key segment. */
 const isTomlServerTable = (
   path: readonly string[],
   serverKey: string,
@@ -290,7 +271,6 @@ export const skipWsAndComments = (text: string, start: number): number => {
   return index;
 };
 
-/** Index after one TOML value. Containers and multiline strings may cross lines. */
 export const endOfTomlValue = (text: string, start: number): number => {
   const index = skipWsAndComments(text, start);
   if (index >= text.length) return index;
@@ -324,9 +304,7 @@ export const endOfTomlValue = (text: string, start: number): number => {
   return cursor;
 };
 
-/** Index physical lines without changing CRLF bytes in TOML strings or trivia. */
 export const tomlSourceLayout = (originalText: string) => {
-  // Omit the BOM from the editor's offsets so it can read the first header.
   const source = originalText.replace(/^\uFEFF/u, "");
   const crlf =
     source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
@@ -360,7 +338,6 @@ export const tomlAssignmentSpan = (
     statementEnd += 1;
   const lastOffset = Math.max(statementEnd - 1, lineStart);
   let endLine = lineIndex;
-  // Statements advance through the source; only inspect their own lines.
   while (
     endLine + 1 < lineStarts.length &&
     (lineStarts[endLine + 1] ?? 0) <= lastOffset
@@ -411,7 +388,6 @@ export const endOfContainer = (text: string, open: number): number => {
   return index;
 };
 
-/** TOML basic string. JSON leaves U+007F raw, which TOML rejects. */
 const tomlBasicString = (value: string): string =>
   JSON.stringify(value).replaceAll("\u007f", "\\u007f");
 
@@ -428,7 +404,6 @@ export const tomlInlineValue = (value: unknown): string => {
     if (Object.is(value, -0)) return "-0.0";
     return Number.isInteger(value) ? value.toFixed(1) : String(value);
   }
-  // TomlDate overrides toISOString to retain local date/time and offset kinds.
   if (value instanceof Date) return value.toISOString();
   if (typeof value === "bigint") return String(value);
   if (Array.isArray(value))
@@ -444,8 +419,6 @@ export const tomlInlineValue = (value: unknown): string => {
   throw new TypeError("Unsupported TOML inline value");
 };
 
-/** Emit table headers separately so every assigned value uses the same TOML
- * scalar writer, including signed zero in nested arrays and inline tables. */
 export const stringifyToml = (table: object, path = ""): string => {
   const fields: string[] = [];
   const sections: string[] = [];
@@ -460,8 +433,6 @@ export const stringifyToml = (table: object, path = ""): string => {
       sections.push(stringifyToml(value, path === "" ? key : `${path}.${key}`));
     else fields.push(`${key} = ${tomlInlineValue(value)}`);
   }
-  // Leave parents with only subtables implicit. The surrounding document may
-  // already declare the parent of a section being inserted.
   if (path !== "" && (fields.length > 0 || sections.length === 0))
     fields.unshift(`[${path}]`);
   if (fields.length > 0) sections.unshift(`${fields.join("\n")}\n`);
@@ -518,10 +489,6 @@ const hasSeparatorComma = (trivia: string): boolean =>
     return code.includes(",");
   });
 
-/**
- * Rebuild `{ ... }` or `[ ... ]` after dropping entries. An empty container
- * keeps comment trivia; a table with no comments stays `{}`.
- */
 export const rebuildDelimitedEntries = (
   pairs: readonly InlinePair[],
   trailing: string,
@@ -531,7 +498,6 @@ export const rebuildDelimitedEntries = (
 ): string => {
   const parts: string[] = [open];
   let emitted = false;
-  // A comma already emitted in a dropped pair's comment trivia.
   let separatorPending = false;
   for (const pair of pairs) {
     if (pair.drop) {
@@ -571,10 +537,6 @@ export const rebuildDelimitedEntries = (
   return parts.join("");
 };
 
-/**
- * Decoded TOML string, or undefined when the token is not a string.
- * The document parser accepts multiline basic and literal strings.
- */
 const tomlStringValue = (text: string): string | undefined => {
   try {
     const value = parseClientToml(`value = ${text}`)["value"];
@@ -585,7 +547,6 @@ const tomlStringValue = (text: string): string | undefined => {
   }
 };
 
-/** Scan and edit one server table or disabled-server list while retaining trivia. */
 const editDelimitedServerEntries = (
   text: string,
   open: "{" | "[",
@@ -641,7 +602,6 @@ const editDelimitedServerEntries = (
   };
 };
 
-/** Replacement lines for a root Grok disable list, or undefined to keep its source. */
 const disabledServerListReplacement = (
   text: string,
   { lineStart, valueEnd, statementEnd }: ReturnType<typeof tomlAssignmentSpan>,
@@ -659,14 +619,12 @@ const disabledServerListReplacement = (
   return `${text.slice(lineStart, open)}${edited.text}${suffix}`.split("\n");
 };
 
-/** Strip terminal LF without rescanning internal blank-line runs. */
 export const withoutTrailingLineFeeds = (text: string): string => {
   let end = text.length;
   while (end > 0 && text.charCodeAt(end - 1) === 10) end -= 1;
   return text.slice(0, end);
 };
 
-/** Assemble a surgical TOML edit with the original document's line endings and BOM. */
 export const finishTomlEdit = (
   kept: readonly string[],
   originalText: string,
@@ -674,7 +632,6 @@ export const finishTomlEdit = (
   appendedTable?: string,
 ): string => {
   let body = kept.join("\n");
-  // The last kept CRLF line has no following LF from the join.
   if (body.endsWith("\r")) body += "\n";
   if (appendedTable !== undefined) {
     let fragment = withoutTrailingLineFeeds(appendedTable);
@@ -689,13 +646,11 @@ export const finishTomlEdit = (
         ? `${fragment}${nl}`
         : `${trimmed}${nl}${nl}${fragment}${nl}`;
   }
-  // Removing a final table also drops the file's last line break.
   if (originalText.endsWith("\n") && !body.endsWith("\n"))
     body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
   return originalText.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
 };
 
-/** Retain comment trivia from removed code without promoting string contents. */
 export const tomlCommentLines = (text: string): readonly string[] => {
   const comments: string[] = [];
   let index = 0;
@@ -716,14 +671,6 @@ export const tomlCommentLines = (text: string): readonly string[] => {
   return comments;
 };
 
-/**
- * Replace REA's TOML server tables and assignments. Every comment line stays
- * where it was, including comments before, inside, and after REA's own table;
- * inline comments on replaced code become standalone comment lines.
- * Only blank lines that separated a removed table go with it. Text inside
- * strings is not treated as a header. Only Grok Build reads the root
- * `disabled_mcp_servers` list that registration also edits.
- */
 const upsertTomlServerSection = (
   originalText: string,
   serverKey: string,
@@ -737,8 +684,6 @@ const upsertTomlServerSection = (
     crlf,
   } = tomlSourceLayout(originalText);
   const kept: string[] = [];
-  // Blank lines held until the next statement shows whether they belong to a
-  // removed REA table. Comments are user text and are never held.
   const pending: string[] = [];
   let skipping = false;
   let inlineServerTable = false;
@@ -840,8 +785,6 @@ const upsertTomlServerSection = (
               ? text.slice(lineStart, statementEnd)
               : `${prefix}${edited.text}${suffix}`;
           appendLines(replacement.split("\n"));
-          // TOML 1.0 inline tables cannot gain standalone comments between
-          // their fields. Retain removed value comments after the assignment.
           if (edited !== undefined) appendLines(edited.comments);
           inlineServerTable = true;
         } else {
@@ -902,7 +845,6 @@ const tomlServerEntry = (
   return servers.data[serverKey];
 };
 
-/** Keep an existing Grok document intact aside from the REA server tables. */
 export const serializeGrokConfiguration = (
   document: Record<string, unknown>,
   originalText: string | undefined,
@@ -917,7 +859,6 @@ export const serializeGrokConfiguration = (
   );
 };
 
-/** Removing the last server leaves an empty table, which equals an absent one. */
 const withoutEmptyServerTable = (
   document: Record<string, unknown>,
 ): Record<string, unknown> => {
@@ -930,11 +871,6 @@ const withoutEmptyServerTable = (
   return rest;
 };
 
-/**
- * Keep an existing Codex document intact aside from the REA server tables.
- * An edit that would change any other parsed value falls back to a full
- * rewrite, which keeps every value but not comments or spelling.
- */
 export const serializeCodexConfiguration = (
   document: Record<string, unknown>,
   originalText: string | undefined,
@@ -955,7 +891,6 @@ export const serializeCodexConfiguration = (
     : stringifyToml(document);
 };
 
-/** Check what the proposed edit preserves after applying the caller's normalization. */
 export const tomlTextHolds = (
   text: string,
   document: Record<string, unknown>,

@@ -46,8 +46,6 @@ it("keeps advertised decimal bounds aligned across decimal-width transitions", (
       }
     }
   }
-  // Keep every numeric spelling within the chosen range, so its syntax is
-  // what causes refusal.
   const decimal = cliDecimalField(z.number().int().min(0).max(256));
   const validate = ajv.compile(z.toJSONSchema(decimal));
   for (const token of ["", "1e2", "0x10", "+1", "1.0", "1\n", " 1"]) {

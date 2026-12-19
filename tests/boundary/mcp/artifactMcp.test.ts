@@ -955,8 +955,6 @@ const verifyComparableDeclarations = async (
   declarationsPath: string,
   declarationsCopyPath: string,
 ) => {
-  // Complete PyInstaller declarations can prove equality even when their
-  // payloads were not hashed. Verification must reuse that producer rule.
   const manifest = artifactInventoryResultSchema.parse(
     clean.normalized_result,
   ).manifest;
@@ -1602,7 +1600,6 @@ it("evaluates hypotheses for an unchanged artifact member the comparison omits f
       status: "correlated",
       correlations: { items: [{ static: { status: "changed" } }] },
     });
-    // A path neither inventory observed is still a malformed selector.
     const absent = await correlate("lib/missing.js", "both_unchanged");
     expect(absent.isError).toBe(true);
     expect(parseMcpToolError(absent).error).toMatchObject({

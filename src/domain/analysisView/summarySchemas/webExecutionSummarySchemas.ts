@@ -12,7 +12,6 @@ import {
   webExecutionViewRequestSchema,
 } from "../webExecutionView.js";
 
-/** Counts and context of one retained observe_web_execution observation. */
 export const webExecutionSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   artifact: artifactSchema.nullable(),
@@ -27,7 +26,6 @@ const page = z.strictObject({
   kind: z.literal("web-execution"),
   parent_operation: z.literal("observe_web_execution"),
   target_url: z.string(),
-  // Keep the serialized field order when each collection narrows its view.
   view: webExecutionViewRequestSchema,
   coverage_context: webExecutionObservationSchema.shape.coverage.omit({
     scripts: true,
@@ -39,7 +37,6 @@ const page = z.strictObject({
   }),
 });
 
-/** Keep outer kind dispatch while validating each collection with its own rows. */
 export const webExecutionPageViewResultSchema = viewPageVariants(
   page.shape.kind,
   page.extend(webExecutionCollections.functions),

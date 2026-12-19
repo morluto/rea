@@ -6,7 +6,6 @@ import { createSummaryReportProjector } from "./analysisViewParent.js";
 const count = z.int().nonnegative();
 const rowsShape = sqliteDatabaseSchema.shape.rows.unwrap().shape;
 
-/** Snapshot identity, schema counts and the selected row window; cells stay in the complete parent. */
 export const sqliteDatabaseSummarySchema = sqliteDatabaseSchema
   .pick({
     artifact: true,
@@ -35,7 +34,6 @@ export const sqliteDatabaseSummarySchema = sqliteDatabaseSchema
     limitation_count: count,
   });
 
-/** Summarize a retained SQLite inspection without reopening the snapshot. */
 export const projectSqliteDatabaseView = createSummaryReportProjector(
   sqliteDatabaseSchema,
   "SQLite database Evidence supports the summary view.",

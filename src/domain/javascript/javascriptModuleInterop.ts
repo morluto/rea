@@ -41,8 +41,6 @@ import {
 } from "./javascriptSemanticEffectRecord.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
-// Match the complete Rolldown runtime operations, including its live getters.
-// Names and formatting are irrelevant; lexical roles, operators and keys are not.
 const TO_ESM = parseExpression(`(mod, isNodeMode, target) => (
   target = mod != null ? __create(__getProtoOf(mod)) : {},
   __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default")
@@ -97,12 +95,10 @@ interface InteropHelper {
   readonly identity: boolean;
 }
 
-/** Prove one inert namespace conversion without relaxing general assignment semantics. */
 export const createSemanticModuleInterop = (
   state: JavaScriptSemanticAnalysisState,
   options?: {
     readonly intrinsicPath: (node: t.Node) => readonly string[] | undefined;
-    /** The caller's path lookup uses fixed lexical captures for this phase. */
     readonly fixedIntrinsicPaths?: true;
   },
 ) => {
@@ -189,9 +185,6 @@ export const createSemanticModuleInterop = (
       }
     });
 
-  // A nominal alias path is sufficient for conservative mutation lookup, but
-  // helper proof also needs each read to follow initialization. An alias copy
-  // retains the earlier function capture; a member read captures it anew.
   const capturedIntrinsic = (
     node: t.Node,
   ): Required<IntrinsicDependency> | undefined => {
@@ -276,14 +269,30 @@ export const createSemanticModuleInterop = (
     );
   };
 
+  const boundValuePath = (createdAt: t.CallExpression) =>
+    createdAt.start == null || createdAt.end == null
+      ? undefined
+      : ["bound-function", String(createdAt.start), String(createdAt.end)];
+
   const resolveBoundIntrinsic = (
     node: t.Node,
     mayObserve?: IntrinsicReadObserver,
-  ): JavaScriptIntrinsicInvocation | undefined => {
+    externalPath?: (node: t.Node) => readonly string[] | undefined,
+  ):
+    | (JavaScriptIntrinsicInvocation & { readonly createdAt: t.CallExpression })
+    | undefined => {
+    const capturedCallable = (node: t.Node) => {
+      const intrinsic = capturedIntrinsic(node);
+      if (intrinsic !== undefined) return intrinsic;
+      const path = externalPath?.(node);
+      return path === undefined ? undefined : { path, capturedAt: node };
+    };
     const visited = new Set<string>();
     const argumentGroups: t.CallExpression["arguments"][] = [];
     const bindReads: t.Node[] = [];
     let opaqueArguments = false;
+    let createdAt: t.CallExpression | undefined;
+    let boundBindRead: t.Node | undefined;
     let receiver: t.Node | undefined;
     let current = node;
     for (;;) {
@@ -308,6 +317,17 @@ export const createSemanticModuleInterop = (
         continue;
       }
       if (!t.isCallExpression(current)) return undefined;
+      createdAt ??= current;
+      if (boundBindRead !== undefined) {
+        const path = boundValuePath(current);
+        if (path !== undefined)
+          opaqueArguments ||= intrinsicReadChanged(
+            boundBindRead,
+            [...path, "bind"],
+            mayObserve,
+          );
+        boundBindRead = undefined;
+      }
       const { root, members } = electronMemberPath(current.callee);
       let bindTarget = root;
       let bindingArguments: JavaScriptIntrinsicInvocation["arguments"] =
@@ -315,19 +335,18 @@ export const createSemanticModuleInterop = (
           current.arguments,
           nativeArrayIteration,
         );
-      let captured = capturedIntrinsic(current.callee);
+      let captured = capturedCallable(current.callee);
       let terminal = captured?.path.at(-1) === "bind";
       let path: readonly string[] | undefined = captured?.path.slice(0, -1);
       if (members.at(-1) === "bind") {
-        // A direct .bind may continue a bound callable, without discarding members.
         if (!terminal && members.length !== 1) return undefined;
         bindReads.push(captured?.capturedAt ?? current.callee);
+        if (!terminal) boundBindRead = current.callee;
       } else {
-        // Reuse the invocation owner for generic call/apply/Reflect.apply of bind.
         const invocation = resolveJavaScriptIntrinsicInvocation(
           current,
           intrinsicPath,
-          (callee) => boundIntrinsic(callee, mayObserve),
+          (callee) => boundIntrinsic(callee, mayObserve, externalPath),
           (reference, selected) =>
             intrinsicReadChanged(reference, selected, mayObserve),
           nativeArrayIteration,
@@ -340,7 +359,7 @@ export const createSemanticModuleInterop = (
           return undefined;
         bindTarget = invocation.receiver;
         bindingArguments = invocation.arguments;
-        captured = capturedIntrinsic(bindTarget);
+        captured = capturedCallable(bindTarget);
         terminal = captured !== undefined;
         path = captured?.path;
       }
@@ -382,8 +401,8 @@ export const createSemanticModuleInterop = (
       return {
         kind: opaqueArguments ? "opaque" : "known",
         path,
+        createdAt,
         ...(receiver === undefined ? {} : { receiver }),
-        // Rebinding appends arguments to the earlier bound argument list.
         arguments: opaqueArguments
           ? undefined
           : argumentGroups.toReversed().flat(),
@@ -395,11 +414,12 @@ export const createSemanticModuleInterop = (
   const boundIntrinsic = (
     node: t.Node,
     mayObserve?: IntrinsicReadObserver,
-  ): JavaScriptIntrinsicInvocation | undefined => {
+    externalPath?: (node: t.Node) => readonly string[] | undefined,
+  ): ReturnType<typeof resolveBoundIntrinsic> => {
     if (activeBoundValues.has(node)) return undefined;
     activeBoundValues.add(node);
     try {
-      return resolveBoundIntrinsic(node, mayObserve);
+      return resolveBoundIntrinsic(node, mayObserve, externalPath);
     } finally {
       activeBoundValues.delete(node);
     }
@@ -529,8 +549,6 @@ export const createSemanticModuleInterop = (
       return undefined;
     return {
       input,
-      // A truthy node mode forces the module-valued default. Other modes
-      // preserve named exports without proving the source's default property.
       defaultIsModule: !proof.identity && Boolean(literalMode.value),
       dependencies: proof.dependencies.map((dependency) => ({
         ...dependency,
@@ -743,8 +761,6 @@ export const createSemanticModuleInterop = (
     record?.dependencies.some(({ path, capturedAt }) => {
       if (capturedAt === undefined) return true;
       const scope = opaqueMutationPath(capturedAt).join(".");
-      // Captured function values survive later replacement of global
-      // properties. Other callable bodies are not execution evidence.
       return writes.some(
         (write) =>
           (write.scope === scope || write.scope === "intrinsic") &&
@@ -752,8 +768,6 @@ export const createSemanticModuleInterop = (
           write.coverage.covers(path),
       );
     }) ?? false;
-  // Reuse normalized dispatch for the same source site under fixed capture
-  // lookup. Custom observation functions and live iterator proofs still run.
   const dispatches =
     options?.fixedIntrinsicPaths === true
       ? new WeakMap<
@@ -822,6 +836,15 @@ export const createSemanticModuleInterop = (
         ? intrinsicInvocationFacts(node).invocation
         : resolveIntrinsicInvocation(node, callablePath, mayObserve),
     boundIntrinsic,
+    boundExternalValuePath: (
+      node: t.Node,
+      externalPath: (node: t.Node) => readonly string[] | undefined,
+    ) => {
+      const bound = boundIntrinsic(node, undefined, externalPath);
+      return bound?.path[0] === "electron"
+        ? boundValuePath(bound.createdAt)
+        : undefined;
+    },
     staticString,
     isFreshObject,
     opaqueMutationPath,
@@ -908,7 +931,6 @@ const unprojectedInitializer = (
   return initializer?.projection.length === 0 ? initializer.node : undefined;
 };
 
-/** Match operations and lexical roles, allowing single-statement control blocks. */
 const canonicalRoles = (
   actual: t.Node,
   pattern: t.Node,
@@ -984,9 +1006,6 @@ const canonicalRoles = (
   return roles;
 };
 
-// Braces around one control-body statement do not add operations. Keep other
-// blocks, directives and extra statements intact; their semantics need proof.
-// Lexical declarations/references still pass through canonicalRoles' bijection.
 const controlBodyOperation = (node: t.Node): t.Node => {
   while (
     t.isBlockStatement(node) &&
@@ -1005,11 +1024,6 @@ const ambientWriteInterops = semanticConsumerMemo<{
   readonly interop: ReturnType<typeof createSemanticModuleInterop>;
 }>();
 
-/**
- * Module interop that retains every recorded ambient global write, so an
- * intrinsic invocation is resolved only while its intrinsic is unreplaced at
- * the call. It is rebuilt when a later ambient write is recorded.
- */
 export const semanticModuleInteropWithAmbientWrites = (
   state: JavaScriptSemanticAnalysisState,
 ): ReturnType<typeof createSemanticModuleInterop> => {

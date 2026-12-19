@@ -35,7 +35,6 @@ it("checks the original manifest bytes after the CLI refuses", async () => {
   await expect(
     assertCheckpointRefusalPreservesManifest(
       async () => {
-        // The same expected refusal must not hide replacement of the owned state.
         await writeFile(path, JSON.stringify({ replaced: true }));
         throw refusal();
       },

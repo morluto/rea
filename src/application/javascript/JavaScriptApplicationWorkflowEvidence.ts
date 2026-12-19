@@ -36,7 +36,6 @@ const workflowEvidence = (
     },
   );
 
-/** Create derived Evidence for one bounded application-graph feature trace. */
 export const createApplicationFeatureTraceEvidence = (
   subject: EvidenceSubjectTarget | undefined,
   parameters: EvidenceObservation["parameters"],
@@ -50,7 +49,6 @@ export const createApplicationFeatureTraceEvidence = (
     subject,
   );
 
-/** Create derived Evidence for one bounded JavaScript semantic trace. */
 export const createJavaScriptSemanticTraceEvidence = (
   subject: EvidenceSubjectTarget | undefined,
   parameters: EvidenceObservation["parameters"],
@@ -64,7 +62,6 @@ export const createJavaScriptSemanticTraceEvidence = (
     subject,
   );
 
-/** Create derived Evidence for one tiered application version comparison. */
 export const createApplicationVersionComparisonEvidence = (
   parameters: EvidenceObservation["parameters"],
   result: ApplicationVersionComparisonResult,
@@ -76,7 +73,6 @@ export const createApplicationVersionComparisonEvidence = (
     result,
   );
 
-/** Create derived Evidence for one historical-source to bundle comparison. */
 export const createSourceToBundleComparisonEvidence = (
   parameters: EvidenceObservation["parameters"],
   result: SourceToBundleComparisonResult,
@@ -88,7 +84,6 @@ export const createSourceToBundleComparisonEvidence = (
     result,
   );
 
-/** Create derived Evidence for one bounded static export-shape comparison. */
 export const createJavaScriptExportShapeComparisonEvidence = (
   parameters: EvidenceObservation["parameters"],
   result: JavaScriptExportShapeComparisonResult,

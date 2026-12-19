@@ -18,7 +18,6 @@ import {
 
 const code = pythonPycSchema.shape.code_objects.element;
 
-/** Names match retained display strings; every matching source index survives. */
 export const pythonPycViewRequestSchema = z.strictObject({
   kind: z.literal("python-pyc"),
   collection: z.literal("code_objects"),
@@ -38,7 +37,6 @@ export const pythonPycViewItemsSchema = z.array(
   code.partial().extend({ source_index: z.int().nonnegative() }),
 );
 
-/** Source coverage and constructor/header qualifications stay separate from paging. */
 export const pythonPycSummarySchema = z.strictObject({
   artifact: pythonPycSchema.shape.artifact,
   header: pythonPycSchema.shape.header,
@@ -46,7 +44,6 @@ export const pythonPycSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-/** Project code-constant references from historical facts, without reopening the pyc. */
 export const projectPythonPycView = createReportProjector(
   pythonPycSchema,
   ["summary", "python-pyc"],

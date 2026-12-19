@@ -16,7 +16,6 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-");
     const fwPath = join(dir, "riscv.bin");
     const img = Buffer.alloc(64, 0);
-    // LUI a5 (x15), 0x40013 (0x400137b7); LW a4 (x14), 0(a5) (0x0007a703); SW a4, 4(a5) (0x00e7a223)
     img.writeUInt32LE(0x400137b7, 0);
     img.writeUInt32LE(0x0007a703, 4);
     img.writeUInt32LE(0x00e7a223, 8);
@@ -118,7 +117,6 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
       mcpStructured.normalized_result,
     );
 
-    // MCP summary + inspect_analysis_view pagination
     const mcpSummaryRes = await client.callTool({
       name: "inspect_firmware_mmio",
       arguments: {

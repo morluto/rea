@@ -24,11 +24,6 @@ type PeCoffFrame =
       readonly coff: ReturnType<typeof readPeCoffHeader>;
     };
 
-/**
- * Borrow the signature and its COFF record in one bounded observation. A
- * short frame may still identify an NE/LE/LX signature or a truncated PE.
- * Drivers own exact-read behavior and consumers own format admission.
- */
 export function* observePeCoffFrame(
   prefix: Buffer,
   fileSize: number,
@@ -66,7 +61,6 @@ export function* observePeCoffFrame(
     : { kind: "other", observation };
 }
 
-/** Fixed 20-byte COFF record, excluding the PE signature; callers own admission. */
 export const readPeCoffHeader = (bytes: Buffer) => {
   if (bytes.length < PE_COFF_HEADER_BYTES)
     return err({

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   unknownTarget,
   type SessionTargetIdentity,
@@ -50,6 +51,7 @@ import {
   cancelledBy,
   OwnerCancellation,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   GDB_SESSION_TOOLS,
@@ -131,7 +133,6 @@ const copiedTimeoutGuidance = (
     : { diagnostics: cause.diagnostics }),
   ...(cause.limit === undefined ? {} : { limit: cause.limit }),
 });
-/** The selected GDB executable could not be started. */
 const gdbLaunchUnavailable = (
   command: string,
   failure: LaunchUnavailableFailure,
@@ -165,7 +166,6 @@ type GdbStarted = {
 
 interface GdbStartupFailure {
   readonly error: AnalysisError;
-  /** A load attempt or a physical launch refusal cannot be repaired by MI2. */
   readonly retryDialect: boolean;
 }
 
@@ -203,7 +203,6 @@ interface PendingCommand {
   readonly evidenceCommand: string;
   readonly lines: string[];
   outputBytes: number;
-  /** Caller output uses the setting. Startup and detach replies use the control budget. */
   readonly outputBudgetBytes: number;
   readonly outputLimits: Set<GdbOutputLimit["kind"]>;
   outputInvalidUtf8: boolean;
@@ -215,7 +214,6 @@ interface PendingCommand {
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** Preserve the producer's exact exhaustion facts through every completion path. */
 const gdbOutputCapture = (
   pending: PendingCommand,
 ): Pick<GdbCommandResult, "output_truncated" | "output_limits"> => ({
@@ -262,7 +260,6 @@ class GdbCommandProcessExitError extends Error {
   }
 }
 
-/** Preserve the current output when command completion is unknown. */
 const incompleteGdbCommandResult = (
   pending: PendingCommand,
 ): GdbCommandResult => ({
@@ -287,11 +284,9 @@ interface GdbSession {
   readonly id: string;
   readonly launchFile: GdbLaunchFile;
   readonly miVersion: "mi3" | "mi2";
-  /** Identity for this session's Evidence; version is set from -gdb-version. */
   provider: GdbProviderIdentity;
   readonly launched: SpawnedOwnedProviderProcess;
   readonly supervisor: ProviderProcessSupervisor;
-  /** Confirms target disposition and any durable sink before process cleanup. */
   readonly detachInferior: () => Promise<OwnedDebuggerDetachResult>;
   readonly verifiedInferior: () => VerifiedInferiorDisposition | undefined;
   readonly verifyInferiorsEndedAfterExit: () => Promise<boolean>;
@@ -300,13 +295,9 @@ interface GdbSession {
   readonly stdoutSettled: Promise<void>;
   readonly settleStdout: () => void;
   inferiorTtyVerified: boolean;
-  /** Inferior state verified since the last target command, if any. */
   inferiorDisposition: "none_observed" | "detached" | undefined;
-  /** Sticky admission seal once destructive cleanup starts, including failed stops. */
   cleanupStarted: boolean;
-  /** close_gdb_session started cleanup, so a successful retry releases the ID. */
   closeRequested: boolean;
-  /** One close may queue past the command bound, so release is never refused. */
   closeQueued: boolean;
   readonly pending: Map<number, PendingCommand>;
   readonly lines: string[];
@@ -330,10 +321,6 @@ interface GdbSession {
   recentRecordsTruncated: boolean;
 }
 
-/**
- * The session names its initial file selection. Later unrestricted console
- * commands do not rebind it or establish the current inferior's identity.
- */
 const gdbSessionSubject = (
   session: Pick<GdbSession, "id" | "launchFile">,
 ): SessionTargetIdentity => ({
@@ -343,7 +330,6 @@ const gdbSessionSubject = (
   target: session.launchFile.identity,
 });
 
-/** Preserve initial selection facts across complete and partial observations. */
 const createGdbSessionEvidence = (
   session: Pick<GdbSession, "id" | "provider" | "launchFile">,
   observation: Omit<EvidenceObservationInput, "parameters"> & {
@@ -382,8 +368,6 @@ const createGdbSessionEvidence = (
 const gdbCloseUnavailable = (): AnalysisInputError =>
   unknownDebuggerSessionError(GDB_SESSION_TOOLS, "close_gdb_session");
 
-/** Owns persistent GDB/MI sessions independently from the active binary target. */
-/** The detach result a GDB-verified inferior state already establishes. */
 const verifiedDetachResult = {
   none_observed: { status: "no-inferior" },
   detached: { status: "detached", outputSink: "durable" },
@@ -508,7 +492,7 @@ export class GdbSessionManager {
     signal: AbortSignal,
     options: GdbStartOptions = {},
   ): Promise<Result<GdbStarted, AnalysisError>> {
-    if (signal?.aborted) return err(cancelledBy("start_gdb_session", signal));
+    if (isAborted(signal)) return err(cancelledBy("start_gdb_session", signal));
     if (!persistentDebuggerHostSupported(this.#platform))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -567,7 +551,7 @@ export class GdbSessionManager {
         },
       };
     }
-    if (signal.aborted) return err(cancelledBy("start_gdb_session", signal));
+    if (isAborted(signal)) return err(cancelledBy("start_gdb_session", signal));
     const id = randomUUID();
     const mi3 = await this.#startProtocol(
       id,
@@ -578,7 +562,7 @@ export class GdbSessionManager {
       launchFile,
     );
     if (mi3.ok) return mi3;
-    if (signal.aborted || this.#sessions.has(id) || !mi3.error.retryDialect)
+    if (isAborted(signal) || this.#sessions.has(id) || !mi3.error.retryDialect)
       return err(mi3.error.error);
     const mi2 = await this.#startProtocol(
       id,
@@ -616,7 +600,7 @@ export class GdbSessionManager {
       launched = await this.#spawnProcess(spawnOptions);
     } catch (cause) {
       if (
-        (signal?.aborted && cause === signal.reason) ||
+        (isAborted(signal) && cause === signal.reason) ||
         cause instanceof AnalysisCancelledError
       )
         return failed(cancelledBy("start_gdb_session", carriedReason(cause)));
@@ -674,8 +658,6 @@ export class GdbSessionManager {
       stdoutSettled,
       settleStdout,
       inferiorTtyVerified: false,
-      // GDB is launched with --nx and receives no target-execution commands
-      // during startup, so no inferior can exist until execute() is called.
       inferiorDisposition: "none_observed",
       cleanupStarted: false,
       closeRequested: false,
@@ -737,17 +719,16 @@ export class GdbSessionManager {
       void this.#settleExitedCommands(session, code, signalCode);
     });
     let startupTimer!: ReturnType<typeof setTimeout>;
-    let startupAbortListener!: () => void;
+    let startupSubscription: Disposable | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         session.startupResolve = resolve;
         session.startupReject = reject;
-        startupAbortListener = () =>
+        const startupAbortListener = () =>
           reject(cancelledBy("start_gdb_session", signal));
-        signal?.addEventListener("abort", startupAbortListener, {
-          once: true,
-        });
-        if (signal?.aborted) startupAbortListener();
+        if (isAborted(signal)) startupAbortListener();
+        else
+          startupSubscription = addAbortListener(signal, startupAbortListener);
         startupTimer = setTimeout(
           () =>
             reject(
@@ -769,15 +750,13 @@ export class GdbSessionManager {
         );
         startupTimer.unref();
       });
-      if (signal?.aborted) throw cancelledBy("start_gdb_session", signal);
-      // -gdb-version loads nothing, so it may precede the auto-load setting.
+      if (isAborted(signal)) throw cancelledBy("start_gdb_session", signal);
       const reported = await this.#request(
         session,
         "-gdb-version",
         signal,
         "start_gdb_session",
       );
-      // The version is text: a lossy decode would report replacement text.
       if (
         reported.completion_status === "complete" &&
         !reported.output_truncated &&
@@ -859,20 +838,15 @@ export class GdbSessionManager {
             `GDB did not confirm loading the selected executable (${loaded.mi}). Check the selected file and GDB's load diagnostic before retrying start_gdb_session.`,
           );
       }
-      if (signal?.aborted) throw cancelledBy("start_gdb_session", signal);
-      // Give queued exit notifications a turn before publishing startup.
+      if (isAborted(signal)) throw cancelledBy("start_gdb_session", signal);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (signal?.aborted) throw cancelledBy("start_gdb_session", signal);
+      if (isAborted(signal)) throw cancelledBy("start_gdb_session", signal);
       if (session.exited || session.protocolError !== undefined)
         throw new Error(
           session.protocolError?.reason ??
             "GDB exited during startup readiness.",
         );
-      // Publish readiness only after every mandatory startup check completes.
-      // Retained failed-start owners remain addressable for cleanup, not work.
       session.ready = true;
-      // Before publication no target command can run. Once usable, the
-      // inferior state is no longer inferred from startup phase.
       session.inferiorDisposition = undefined;
       this.#sessions.add(session);
       releaseReservation();
@@ -1058,7 +1032,7 @@ export class GdbSessionManager {
       return failed(error);
     } finally {
       clearTimeout(startupTimer);
-      signal?.removeEventListener("abort", startupAbortListener);
+      startupSubscription?.[Symbol.dispose]();
     }
   }
 
@@ -1080,15 +1054,12 @@ export class GdbSessionManager {
       return err(
         stoppedDebuggerSessionError(GDB_SESSION_TOOLS, "gdb_console", stopped),
       );
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledWithCallerReason("gdb_console", signal));
     try {
       const completed = await this.#serialize(
         session,
         async () => {
-          // Retained cleanup ownership and a delayed exit event do not imply
-          // command readiness. Recheck admission when this queued turn starts.
-          // Every path that releases a session first records why it stopped.
           const stoppedWhileQueued = this.#stopReason(session);
           if (stoppedWhileQueued !== undefined)
             return err(
@@ -1277,7 +1248,6 @@ export class GdbSessionManager {
     };
   }
 
-  /** Why a retained session accepts no commands, or undefined while it is ready. */
   #stopReason(session: GdbSession): DebuggerSessionStop | undefined {
     if (session.protocolError !== undefined) return session.protocolError;
     if (this.#closing)
@@ -1317,7 +1287,6 @@ export class GdbSessionManager {
       return await this.#serialize(
         session,
         async () => {
-          // An earlier close can remove this session while this close waits.
           if (this.#sessions.get(sessionId) !== session)
             return err(gdbCloseUnavailable());
           if (session.exited || session.cleanupStarted)
@@ -1353,10 +1322,7 @@ export class GdbSessionManager {
                     ? "Multiple live GDB inferiors require an explicit disposition because automatic detach supports only one inferior."
                     : "Live GDB inferiors require an explicit disposition because no durable inferior TTY is verified.",
                   {
-                    // The caller must detach or kill the inferiors first.
                     retry: "change_first",
-                    // Why automatic detach is refused, as the cleanup code a
-                    // forced stop would report, and how many inferiors remain.
                     diagnostics: {
                       inferior_disposition_required:
                         groupCount > 1
@@ -1374,8 +1340,6 @@ export class GdbSessionManager {
                   },
                 ),
               );
-            // Refusing inferior disposition above leaves console remediation
-            // available; from here onward only owned cleanup may be retried.
             session.cleanupStarted = true;
             session.closeRequested = true;
             if (groupCount === 0) {
@@ -1388,9 +1352,6 @@ export class GdbSessionManager {
           } catch {
             // If MI synchronization is lost, stop only the owned debugger process.
           }
-          // Every path here stops the debugger; mark the session as closing
-          // first so an incomplete stop is retried as owned cleanup rather
-          // than kept as a live, ready session.
           session.cleanupStarted = true;
           return this.#finishSessionCleanup(session);
         },
@@ -1403,7 +1364,6 @@ export class GdbSessionManager {
     }
   }
 
-  /** Stop the owned debugger and report the inferior state it established. */
   async #finishSessionCleanup(
     session: GdbSession,
   ): Promise<
@@ -1475,8 +1435,6 @@ export class GdbSessionManager {
     signal?: AbortSignal,
     operationName: "gdb_console" | "close_gdb_session" = "gdb_console",
   ): Promise<Value> {
-    // Release must stay admissible behind stuck commands; one queued close is
-    // enough, so repeated closes still respect the bound.
     const closeAdmission =
       operationName === "close_gdb_session" && !session.closeQueued;
     if (
@@ -1512,9 +1470,6 @@ export class GdbSessionManager {
         session.pendingCommandCount -= 1;
         release?.();
       } else {
-        // The cancelled placeholder still occupies commandTail until its turn.
-        // Keep its reservation until then so repeated cancellations cannot
-        // bypass the per-session queue bound while an earlier command stalls.
         void previous.then(() => {
           session.pendingCommandCount -= 1;
           release?.();
@@ -1585,8 +1540,6 @@ export class GdbSessionManager {
         session.bufferChunks.length === 0 &&
         session.bufferTailBytes === 0
       ) {
-        // Fast path: complete line sits contiguously inside `data`, avoiding a
-        // 64 KiB slab allocation and Buffer.concat copy per line.
         record = piece;
       } else {
         this.#appendLineBytes(session, piece);
@@ -1651,9 +1604,6 @@ export class GdbSessionManager {
         }
       }
       if (line === "(gdb)" || line === "(gdb) ") {
-        // Shell stdout can precede its result token without an LF. Never scan
-        // caller output for a token-looking suffix. Once GDB returns its prompt,
-        // correlate a fresh read-only query before completing that console turn.
         for (const pending of session.pending.values()) {
           if (
             session.ready &&
@@ -1702,9 +1652,6 @@ export class GdbSessionManager {
           header.resultClass === "running" &&
           pending.completionToken === undefined
         ) {
-          // ^running and *stopped describe inferior execution, not completion
-          // of an outer CLI command such as a multi-run command file. GDB
-          // processes this read-only query after returning to its command loop.
           pending.completionToken = session.nextToken++;
           this.#writeMiRequest(
             session,
@@ -1720,8 +1667,6 @@ export class GdbSessionManager {
 
       pending.resolve({
         command: "",
-        // A query proves return to the command loop, not the class of a
-        // result record that raw stdout prevented us from framing separately.
         mi:
           pending.terminalRecord ??
           (token === pending.completionToken ? "" : line),
@@ -1838,8 +1783,6 @@ export class GdbSessionManager {
   async #detachInferior(
     session: GdbSession,
   ): Promise<OwnedDebuggerDetachResult> {
-    // A verified state stands until a target command clears it, so owned
-    // cleanup reports the detach close already performed, not a bare absence.
     if (session.inferiorDisposition !== undefined)
       return verifiedDetachResult[session.inferiorDisposition];
     if (session.exited)
@@ -1847,11 +1790,7 @@ export class GdbSessionManager {
         "inferior-state-unknown",
         "GDB exited before inferior state could be verified.",
       );
-    // A new MI inspection replaces the old snapshot. If this read is
-    // incomplete, malformed, or reports multiple inferiors, no earlier PID
-    // can stand in for the current unknown inventory.
     session.knownInferiorIdentities.clear();
-    // Queue reservations have not sent MI requests and do not affect synchronization.
     if (session.protocolError !== undefined || session.pending.size > 0)
       throw new OwnedDebuggerDetachFailure(
         "inferior-state-unknown",
@@ -1924,8 +1863,6 @@ export class GdbSessionManager {
         "GDB did not confirm inferior detachment.",
       );
     session.knownInferiorIdentities.clear();
-    // The sole recursively inventoried inferior is now detached. Retain this
-    // fact for owned shutdown even if the MI transport becomes unavailable.
     session.inferiorDisposition = "detached";
     return { status: "detached", outputSink: "durable" };
   }
@@ -2006,9 +1943,9 @@ export class GdbSessionManager {
       ? (accepted?.output ?? this.#commandOutput)
       : debuggerControlReplyOutput;
     return new Promise<GdbCommandResult>((resolve, reject) => {
-      let abortListener!: () => void;
+      let subscription: Disposable | undefined;
       const cleanup = (): void => {
-        signal?.removeEventListener("abort", abortListener);
+        subscription?.[Symbol.dispose]();
       };
       let pending!: PendingCommand;
       const timer = setTimeout(() => {
@@ -2111,7 +2048,7 @@ export class GdbSessionManager {
         completionToken: undefined,
       };
       session.pending.set(token, pending);
-      abortListener = (): void => {
+      const abortListener = (): void => {
         clearTimeout(pending.timer);
         const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const evidence = createGdbSessionEvidence(session, {
@@ -2171,11 +2108,11 @@ export class GdbSessionManager {
           );
         });
       };
-      signal?.addEventListener("abort", abortListener, { once: true });
-      if (signal?.aborted) {
+      if (isAborted(signal)) {
         abortListener();
         return;
       }
+      subscription = signal && addAbortListener(signal, abortListener);
       this.#writeMiRequest(session, token, command);
     }).then((result) => ({ ...result, command }));
   }

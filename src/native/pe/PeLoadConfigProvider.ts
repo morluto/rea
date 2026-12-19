@@ -28,7 +28,6 @@ import {
 const OPERATION = "inspect_pe_load_config";
 const PE_HEADER_PREFIX_BYTES = 4096;
 
-/** Portable TLS/load-config reader over one bounded, identity-checked regular file. */
 export class PeLoadConfigProvider implements PeLoadConfigPort {
   readonly identity = PE_LOAD_CONFIG_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -101,7 +100,6 @@ const peLoadConfigFailure = (
         bytes: PE_FILE_CEILING_BYTES,
       },
       limits: PE_LOAD_CONFIG_LIMITS,
-      // A running callback count knows only the budget it passed.
       limitRecovery: (_limit, failure) => ({
         retryable: false,
         limit: peLoadConfigCallbackLimit(failure.maximum_bytes),

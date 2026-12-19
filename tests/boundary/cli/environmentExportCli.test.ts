@@ -125,7 +125,6 @@ cliTest(
       status: "exported",
       directory,
       name: "grafana-example",
-      // The served read tools of the state the export derived, as the bundle's server serves them.
       tool_count: 14,
       evidence_id: capture.evidence_id,
       manifest_evidence_id: manifest.evidence_id,
@@ -355,14 +354,13 @@ const HOST_PATH_MAX: Partial<Record<NodeJS.Platform, number>> = {
 };
 
 cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
-  "reports a later nested-file pathname-limit failure as a host write failure and keeps the partial folder",
+  "reports a later nested-file pathname-limit failure and rolls back the export",
   async ({ cli }) => {
     const limit = HOST_PATH_MAX[process.platform] ?? 0;
     const root = await realpath(
       await createTestTempDirectory("rea-export-long-path-"),
     );
     const files = await writeEnvironmentServeFiles(root);
-    // Shorter bundle paths fit; the 41-byte nested verifier path reaches the host limit.
     const length = limit - 40;
     let parent = join(root, "long");
     while (Buffer.byteLength(parent) + 1 + 200 < length - 1)
@@ -391,6 +389,6 @@ cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
       .reason;
     expect(reason).toContain("ENAMETOOLONG");
     expect(reason).toContain(failed);
-    expect(await readFile(join(directory, "README.md"))).not.toHaveLength(0);
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

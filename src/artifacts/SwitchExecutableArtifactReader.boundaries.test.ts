@@ -113,11 +113,51 @@ it("lists a truncated segment with a limitation and refuses its content", async 
     expect(data?.limitations.join(" ")).toContain("truncated");
     expect(data?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
     expect(coverage?.status).toBe("unknown");
-    await expect(reader.open(data!)).rejects.toThrow(/truncated/u);
+    const failure = await reader.open(data!).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+    expect((failure as Error).cause).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "nso",
+        field: "data",
+        offset: data!.byteOffset,
+        extent: {
+          availableBytes: data!.compressedSize! - 3,
+          requiredBytes: data!.compressedSize,
+        },
+      },
+    });
     const rodata = entries.find((entry) => entry.path === "rodata.bin");
     expect((await buffer(await reader.open(rodata!))).toString()).toBe(
       "read-only data segment",
     );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports zero available bytes when an NSO segment starts beyond EOF", async () => {
+  const bytes = buildNso({ truncateBy: 15 });
+  const reader = new SwitchExecutableArtifactReader(
+    await fixture(bytes),
+    "nso",
+  );
+  try {
+    const { entries } = await collect(reader);
+    const data = entries.find((entry) => entry.path === "data.bin");
+    expect(data?.byteOffset).toBe(bytes.length + 1);
+    await expect(reader.open(data!)).rejects.toMatchObject({
+      cause: {
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nso",
+          field: "data",
+          extent: { availableBytes: 0, requiredBytes: 14 },
+        },
+      },
+    });
   } finally {
     await reader.close();
   }
@@ -313,7 +353,6 @@ it("charges a segment's stored bytes against the budget shared with later segmen
 
 it("reports invalid LZ4 data as a segment limitation", async () => {
   const bytes = buildNso();
-  // The text segment's literal-run length claims more literals than stored.
   bytes[0x101] = 200;
   const reader = new SwitchExecutableArtifactReader(
     await fixture(bytes),
@@ -329,46 +368,58 @@ it("reports invalid LZ4 data as a segment limitation", async () => {
   }
 });
 
-it("lists a truncated NRO asset with a limitation", async () => {
-  const reader = new SwitchExecutableArtifactReader(
-    await fixture(
-      buildNro({
-        assets: { romfs: Buffer.from("romfs-bytes") },
-        truncateBy: 2,
-      }),
-    ),
-    "nro",
-  );
-  try {
-    const { entries, coverage } = await collect(reader);
-    const romfs = entries.find((entry) => entry.path === "assets/romfs.bin");
-    const text = entries.find((entry) => entry.path === "text.bin");
-    expect(romfs?.limitations.join(" ")).toContain("truncated");
-    expect(romfs?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
-    expect(text?.formatMetadata).toMatchObject({ hash_status: "not-checked" });
-    expect(coverage?.status).toBe("unknown");
-    await expect(reader.open(romfs!)).rejects.toThrow(/NRO is malformed/u);
-  } finally {
-    await reader.close();
-  }
-
-  const truncatedSegment = new SwitchExecutableArtifactReader(
-    await fixture(buildNro({ truncateBy: 2 })),
-    "nro",
-  );
-  try {
-    const { entries, coverage } = await collect(truncatedSegment);
-    const data = entries.find((entry) => entry.path === "data.bin");
-    expect(data?.limitations.join(" ")).toContain("truncated");
-    expect(data?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
-    expect(coverage?.status).toBe("unknown");
-    await expect(truncatedSegment.open(data!)).rejects.toThrow(
-      /NRO is malformed/u,
+it.each([
+  {
+    path: "assets/romfs.bin",
+    field: "romfs",
+    bytes: buildNro({
+      assets: { romfs: Buffer.from("romfs-bytes") },
+      truncateBy: 2,
+    }),
+  },
+  { path: "data.bin", field: "data", bytes: buildNro({ truncateBy: 2 }) },
+])(
+  "lists truncated NRO $field content with a typed refusal",
+  async ({ path, field, bytes }) => {
+    const reader = new SwitchExecutableArtifactReader(
+      await fixture(bytes),
+      "nro",
     );
-  } finally {
-    await truncatedSegment.close();
-  }
-});
+    try {
+      const { entries, coverage } = await collect(reader);
+      const entry = entries.find((candidate) => candidate.path === path);
+      const text = entries.find((candidate) => candidate.path === "text.bin");
+      expect(entry?.limitations.join(" ")).toContain("truncated");
+      expect(entry?.formatMetadata).toMatchObject({
+        hash_status: "unavailable",
+      });
+      expect(text?.formatMetadata).toMatchObject({
+        hash_status: "not-checked",
+      });
+      expect(coverage?.status).toBe("unknown");
+
+      const failure = await reader
+        .open(entry!)
+        .catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+      expect((failure as Error).cause).toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nro",
+          field,
+          offset: entry!.byteOffset,
+          extent: {
+            availableBytes: entry!.declaredSize! - 2,
+            requiredBytes: entry!.declaredSize,
+          },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("lists valid NRO assets and reports a skipped unsafe range", async () => {
   const bytes = buildNro({
@@ -425,7 +476,6 @@ it("keeps the NSO inventory when segment content is refused", async () => {
   expect(occurrence(truncated, "data.bin")).toMatchObject({
     hash_status: "unavailable",
   });
-  // The entry's limitation and the refusal's name one reason, reported once.
   expect(occurrence(truncated, "data.bin")?.limitations).toEqual([
     expect.stringContaining("data segment is truncated"),
   ]);
@@ -459,7 +509,6 @@ it("keeps the NSO inventory when segment content is refused", async () => {
 
 it("keeps NRO segments when the ASET header is cut short", async () => {
   const full = buildNro({ assets: { icon: Buffer.from("icon") } });
-  // Keep "ASET" and a few header bytes, well short of the 0x38-byte header.
   const imageSize = full.readUInt32LE(0x18);
   const reader = new SwitchExecutableArtifactReader(
     await fixture(full.subarray(0, imageSize + 0x10)),
@@ -503,7 +552,6 @@ it("reports 1-3 bytes after an NRO image as uninterpreted", async () => {
 it("reports an NRO shorter than its declared image size", async () => {
   const full = buildNro();
   const header = Buffer.from(full);
-  // Declare 16 bytes more image than the file holds; segments still fit.
   header.writeUInt32LE(full.readUInt32LE(0x18) + 16, 0x18);
   const reader = new SwitchExecutableArtifactReader(
     await fixture(header),
@@ -541,11 +589,9 @@ it("retires a compressed segment's decode when the reader closes", async () => {
     const text = entries.find((entry) => entry.path === "text.bin");
     const stream = await reader.open(text!);
     const read = buffer(stream).catch((cause: unknown) => cause);
-    // Let the owned stream start its carrier read and decode before close.
     await new Promise((resolve) => setImmediate(resolve));
     await reader.close();
     closed = true;
-    // Close waited for the owned member stream, as it does for stored ranges.
     expect(stream.destroyed).toBe(true);
     const failure = await read;
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);

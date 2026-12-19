@@ -14,6 +14,7 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { ipcChannelGroupsView } from "../../../src/contracts/javascript/javascriptViewExamples.js";
 
 const preload = `const { contextBridge, ipcRenderer } = require("electron");
 const dynamic = globalThis.channelName;
@@ -77,16 +78,19 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     );
   };
 
-  const where = { paths: ["preload.js"], kinds: ["ipc-channel"] };
-  const groups = await view({
-    kind: "javascript-fact-groups",
-    where,
-    group_by: ["operation", "channel"],
-  });
+  const allChannels = await view(ipcChannelGroupsView);
+  if (allChannels.kind !== "javascript-fact-groups")
+    throw new Error("Expected application-wide fact groups");
+  expect(allChannels.rows.map((row) => row.properties)).toEqual(
+    expect.arrayContaining([
+      { operation: "on", channel: "ready" },
+      { operation: "send", channel: "ready" },
+    ]),
+  );
+  const where = { ...ipcChannelGroupsView.where, paths: ["preload.js"] };
+  const groups = await view({ ...ipcChannelGroupsView, where });
   if (groups.kind !== "javascript-fact-groups")
     throw new Error("Expected fact groups");
-  // The repeated send is one group with two observations; the dynamic channel
-  // keeps its retained null rather than disappearing or merging.
   expect(groups.rows).toEqual([
     {
       properties: { operation: "invoke", channel: "get-info" },
@@ -112,9 +116,8 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
   expect(groups.coverage).toMatchObject({ total: 4, exhausted: true });
 
   const firstGroup = await view({
-    kind: "javascript-fact-groups",
+    ...ipcChannelGroupsView,
     where,
-    group_by: ["operation", "channel"],
     limit: 1,
   });
   if (firstGroup.kind !== "javascript-fact-groups")
@@ -175,7 +178,6 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     next_offset: 2,
   });
 
-  // The same selector reads the grouped observations with provenance.
   const ready = await view({
     kind: "javascript-facts",
     where: {
@@ -197,7 +199,6 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     });
   }
 
-  // A missing key never matches, and empty values select nothing.
   for (const properties of [
     [{ key: "not_retained", values: [null] }],
     [{ key: "operation", values: [] }],

@@ -9,7 +9,6 @@ import {
 } from "./evidenceInputCommand.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 
-/** Reuse standard CLI publication so summaries keep their complete source closure on disk. */
 export const registerStaticObservedEndpointsCommand = (
   cli: CliInstance,
   logger: Logger,

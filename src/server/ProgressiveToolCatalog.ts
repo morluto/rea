@@ -5,7 +5,11 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { ownedJsonObjectSchema } from "../domain/jsonValue.js";
-import { encodeToolResult } from "./toolResultEncoding.js";
+import {
+  encodeToolResult,
+  mcpResultStringAllowance,
+} from "./toolResultEncoding.js";
+import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import {
   DISCOVER_TOOLS,
@@ -34,16 +38,12 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
   };
 };
 
-/** Per-connection visibility; canonical SDK handles retain validation and authority. */
 export class ProgressiveToolCatalog {
   readonly identity: CatalogIdentity;
-  /** In-scope domain tools; the adapter is never a search result or reset. */
-  private readonly tools: ReadonlyMap<
-    string,
-    CatalogListing & SearchableCatalogTool
-  >;
-  /** Exact names and counts also cover the always-advertised adapter. */
+  private readonly tools: ReadonlyMap<string, CatalogListing>;
   private readonly inventory: ReadonlyMap<string, CatalogListing>;
+  private browseNames: readonly string[] | undefined;
+  private searchableTools: readonly SearchableCatalogTool[] | undefined;
   private readonly inputSchemas = new WeakMap<
     RegisteredTool,
     Record<string, unknown>
@@ -57,27 +57,16 @@ export class ProgressiveToolCatalog {
     private readonly delivery: () => ToolResultDelivery,
   ) {
     this.identity = progressiveCatalogIdentity(identity);
-    // Disabled family registrations are outside the discoverable scope. Never
-    // let discovery re-enable a tool the caller excluded from this server.
-    this.tools = new Map(
-      [...registrations]
-        .filter(([, tool]) => tool.enabled)
-        .map(([name, registered]) => [
-          name,
-          {
-            ...catalogListing(registered),
-            ...createSearchableCatalogTool(name, registered.description),
-          },
-        ]),
-    );
-    this.inventory = new Map<string, CatalogListing>([
-      ...this.tools,
-      [DISCOVER_TOOLS.name, catalogListing(adapter)],
-    ]);
+    const tools = new Map<string, CatalogListing>();
+    for (const [name, registered] of registrations)
+      if (registered.enabled) tools.set(name, catalogListing(registered));
+    this.tools = tools;
+    const inventory = new Map(tools);
+    inventory.set(DISCOVER_TOOLS.name, catalogListing(adapter));
+    this.inventory = inventory;
     this.reset();
   }
 
-  /** A reused HTTP server starts each new transport with the hot inventory. */
   reset(): void {
     this.batchChanges(() => {
       for (const [name, { registered }] of this.tools) {
@@ -87,7 +76,6 @@ export class ProgressiveToolCatalog {
     });
   }
 
-  /** In-scope tools this connection could load through discovery. */
   unloadedTools(): ReadonlySet<string> {
     const unloaded = new Set<string>();
     for (const [name, { registered }] of this.tools)
@@ -107,16 +95,16 @@ export class ProgressiveToolCatalog {
   }
 
   private rankMatches(query: string | undefined): readonly string[] {
-    const words = [
-      ...new Set(
-        (query ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean),
-      ),
-    ];
-    return rankCatalogToolMatches(
-      this.tools.values(),
-      words,
-      words.length === 0 ? "all" : "any",
+    const normalized = (query ?? "").trim().toLowerCase();
+    if (normalized === "")
+      return (this.browseNames ??= [...this.tools.keys()].sort());
+    const words = [...new Set(normalized.split(/\s+/u))];
+    this.searchableTools ??= Array.from(
+      this.tools,
+      ([name, { fullDescription }]) =>
+        createSearchableCatalogTool(name, fullDescription),
     );
+    return rankCatalogToolMatches(this.searchableTools, words, "any");
   }
 
   discover(input: z.infer<typeof DISCOVER_TOOLS.inputSchema>) {
@@ -154,7 +142,7 @@ export class ProgressiveToolCatalog {
       if (registered.enabled) loadedCount += 1;
     }
     for (let i = 0; i < selected.length; i++) {
-      if (!selected[i]!.registered.enabled) loadedCount += 1;
+      if (input.load && !selected[i]!.registered.enabled) loadedCount += 1;
     }
     const result: z.infer<typeof DISCOVER_TOOLS.outputSchema> = {
       profile: "hot-cold",
@@ -169,7 +157,9 @@ export class ProgressiveToolCatalog {
         ({ name, description, fullDescription, registered }) => ({
           name,
           description: names !== undefined ? fullDescription : description,
-          input_schema: this.inputSchemaFor(registered),
+          ...(input.load
+            ? { input_schema: this.inputSchemaFor(registered) }
+            : {}),
         }),
       ),
       next_step:
@@ -177,10 +167,10 @@ export class ProgressiveToolCatalog {
           ? matches.length === 0
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
-          : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
+          : !input.load
+            ? "Use discover_tools with the exact names of the tools you want to load."
+            : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
     };
-    // This reply borrows read-only SDK schema projections for synchronous
-    // encoding; validate the new reply without copying their complete trees.
     const payload = ownedJsonObjectSchema.parse(result);
     const delivery = this.delivery();
     const encoded = encodeToolResult(payload, delivery.resultBudgetBytes);
@@ -195,20 +185,24 @@ export class ProgressiveToolCatalog {
             response_bytes_at_least: encoded.bytesAtLeast,
             constraint: encoded.constraint,
           },
-          {
-            remediationAction:
-              "Reduce limit or request fewer exact names, then retry.",
-          },
+          encoded.constraint === "string-length"
+            ? mcpResultStringAllowance(
+                "Request fewer exact names or a smaller limit, then retry.",
+              )
+            : {
+                remediationAction:
+                  "Reduce limit or request fewer exact names, then retry.",
+                limit: mcpResponseBudgetLimit(delivery.maximumResponseBytes),
+              },
         ),
         false,
       );
-    // Visibility changes only after both reply representations fit. A failed
-    // page can be retried without silently enabling unreported definitions.
-    this.batchChanges(() => {
-      for (const { registered } of selected) {
-        if (!registered.enabled) registered.enable();
-      }
-    });
+    if (input.load)
+      this.batchChanges(() => {
+        for (const { registered } of selected) {
+          if (!registered.enabled) registered.enable();
+        }
+      });
     return {
       content: [{ type: "text" as const, text: encoded.text }],
       structuredContent: payload,

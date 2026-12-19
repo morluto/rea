@@ -19,7 +19,6 @@ export interface RecoveryBackupSelectionFailure {
   readonly detail: string;
 }
 
-/** Select a persistent snapshot only when its bytes match this transaction's original. */
 export const selectCurrentRecoveryBackup = async (
   firstBackupPath: string,
   original: string | Buffer,
@@ -72,17 +71,10 @@ const copyExclusive = (source: string, destination: string): Promise<void> =>
   copyFile(source, destination, fsConstants.COPYFILE_EXCL);
 
 export interface RecoveryBackupPreservationOptions {
-  /** Copy without replacing an existing destination; reject one with EEXIST. */
   readonly copy?: (source: string, destination: string) => Promise<void>;
-  /** Scope that retains a backup read whose handle cleanup failed. */
   readonly resources?: ArtifactResourceScope;
 }
 
-/**
- * Preserve a transaction's original bytes before it edits the file: keep a
- * matching first backup, otherwise copy them to the content-addressed recovery
- * path without replacing an earlier file, then verify the selected snapshot.
- */
 export const preserveCurrentRecoveryBackup = async (
   firstBackupPath: string,
   source: string,

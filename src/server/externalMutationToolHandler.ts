@@ -23,33 +23,15 @@ import {
 } from "./externalMutationAdmission.js";
 import { logToolExecution } from "./toolLogging.js";
 
-/** A command's value and the facts its cancellation report keeps. */
 export interface MutationValue {
   readonly value: JsonValue;
-  /** Identifiers the command created, kept when retirement is cancelled. */
   readonly retained?: Readonly<Record<string, string>>;
 }
 
-/** A prepared command that observes through an owned resource. */
 export type EvidenceCommand = (
   signal: AbortSignal,
 ) => Promise<Result<Evidence, AnalysisError>>;
 
-/**
- * What one command that may change the bound artifact does:
- *
- * - `evidence`: observe through an owned resource; a retirement failure keeps
- *   the observation as partial Evidence. `detail: "delivery"` selects a
- *   retained summary.
- * - `value`: create or change an owned resource and report it.
- * - `owned-cleanup`: release the owned resource the input names. Admission
- *   runs it at most once, including when that same resource is the blocker
- *   admission has to clear first.
- *
- * Before an `evidence` or `value` command, `retryCleanup` retries cleanup an
- * earlier command left incomplete; a cleanup that still fails refuses the
- * command and stays owned for the next retry.
- */
 export type ExternalMutation<Input = unknown> =
   | ({
       readonly kind: "evidence";
@@ -64,11 +46,6 @@ export type ExternalMutation<Input = unknown> =
           readonly prepare?: never;
         }
       | {
-          /**
-           * Validate the request and settle the owner's cleanup before
-           * admission, returning the command to run. A refusal here never
-           * reaches admission, so the bound target stays open.
-           */
           readonly prepare: (
             input: Input,
           ) => Promise<Result<EvidenceCommand, AnalysisError>>;
@@ -89,12 +66,6 @@ export type ExternalMutation<Input = unknown> =
       readonly run: (input: Input) => Promise<Result<JsonValue, AnalysisError>>;
     };
 
-/**
- * Run a command under the session's external-mutation admission, which
- * retires the bound analysis around it, and deliver its result. Without a
- * session the command runs after any pending cleanup retry. A failure
- * delivers its partial Evidence through the session writer.
- */
 export const createExternalMutationToolHandler =
   (
     server: EvidenceMcpServer,

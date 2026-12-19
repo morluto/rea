@@ -9,7 +9,6 @@ import {
 import { inferredSemanticEvidenceAt } from "./JavaScriptSemanticGraphEvidence.js";
 import { ELECTRON_CANDIDATE_LIMITATION } from "./ElectronBoundaryGraphContext.js";
 
-/** Give discovered process-boundary paths budget before bulk library definitions. */
 export function* projectElectronSemanticCallPaths(
   file: JavaScriptArtifactFile,
   paths: readonly ElectronCallPath[],

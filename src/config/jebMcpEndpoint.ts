@@ -3,16 +3,8 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { urlDeclaresQueryOrFragment } from "../domain/urlComponents.js";
 
-/** Default JEB MCP endpoint documented by the engine's headless client. */
 export const DEFAULT_JEB_MCP_ENDPOINT = "http://127.0.0.1:8425/mcp";
 
-/**
- * Normalize the caller-selected JEB MCP endpoint.
- *
- * Only the scheme, host, and port select the engine; credentials, paths with
- * segments beyond the MCP route, queries, and fragments are rejected rather
- * than silently dropped.
- */
 export const parseJebMcpEndpoint = (
   value: string | undefined,
 ): Result<URL, AnalysisError> => {

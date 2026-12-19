@@ -38,7 +38,6 @@ it.each(formats)(
       view.setUint32(protections + index * 4, value, littleEndian),
     );
     const before = Buffer.from(backing);
-    // A borrowed window may include following command bytes; only fixed fields belong here.
     const parsed = readMachoSegmentHeader(
       backing.subarray(7),
       wide,
@@ -130,7 +129,6 @@ it("admits a segment's VM sizes, section table and file range", () => {
     ok: false,
     error: { kind: "malformed", code: "file-range-overflow" },
   });
-  // A segment with no file bytes owns no file range, wherever fileoff points.
   expect(admit({ ...segment, fileOffset: 1n << 40n, fileSize: 0n }).ok).toBe(
     true,
   );

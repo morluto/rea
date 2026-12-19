@@ -65,7 +65,6 @@ const invalidatedSnapshot = (reason: string) =>
     userMessage: `${reason}. Export session observations through export_evidence_bundle if needed. Close the active target without saving a snapshot, then reopen it before importing or saving a snapshot.`,
   });
 
-/** A missing replay prerequisite is not an Evidence integrity failure. */
 const snapshotUnavailable = (reason: string) =>
   new AnalysisCapabilityUnavailableError(
     "rea",
@@ -81,11 +80,9 @@ const snapshotUnavailable = (reason: string) =>
 export interface ActiveAnalysisBinding {
   readonly target: BinaryTarget;
   readonly profile: AnalysisProfileCommitment | null;
-  /** Current route profile for the single profileless native dispatch workflow. */
   readonly profilelessWorkflowProfile?: AnalysisProfileCommitment;
 }
 
-/** Validated composed-workflow payload bound to the active target and profile. */
 export interface WorkflowSnapshotRecordInput {
   readonly operation: AnalysisOperation;
   readonly bindingProfile: AnalysisProfileCommitment;
@@ -95,7 +92,6 @@ export interface WorkflowSnapshotRecordInput {
   >[0]["execution"];
 }
 
-/** Own binary snapshots and coordinate the composed investigation records. */
 export abstract class BinarySessionRecords {
   readonly #records: InvestigationRecords;
   protected readonly fileResources = new ArtifactResourceScope();
@@ -122,7 +118,6 @@ export abstract class BinarySessionRecords {
     this.#records = records;
   }
 
-  /** Observe changes to the mutable current analysis snapshot resource. */
   onAnalysisSnapshotChanged(listener: () => void | Promise<void>): () => void {
     this.#snapshotListeners.add(listener);
     return () => this.#snapshotListeners.delete(listener);
@@ -155,10 +150,6 @@ export abstract class BinarySessionRecords {
     return this.#records.admitRecoveryObservation(input, operation, additional);
   }
 
-  retainedEvidenceCount(): number {
-    return this.#records.statistics().evidenceRecords;
-  }
-
   hasEvidence(evidenceId: string): boolean {
     return this.#records.hasEvidence(evidenceId);
   }
@@ -167,7 +158,6 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceById(evidenceId);
   }
 
-  /** Borrow immutable investigation Evidence without copying a complete graph. */
   evidenceForAnalysis(evidenceId: string): Evidence | undefined {
     return this.#records.evidenceForAnalysis(evidenceId);
   }
@@ -180,21 +170,22 @@ export abstract class BinarySessionRecords {
     return this.#records.exportEvidenceBundle();
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return this.#records.evidenceInspectionRecords();
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords(operation);
   }
 
-  /** Borrow the record owner's immutable bundle for read-only workflows. */
+  ownsEvidenceMembership(records: readonly Evidence[]): boolean {
+    return this.#records.evidenceInspectionRecords().records === records;
+  }
+
   immutableEvidenceBundle(): EvidenceBundle {
     return this.#records.immutableEvidenceBundle();
   }
 
-  /** Read one snapshot while retaining failed descriptors under this session. */
   readAnalysisSnapshot(path: string, signal?: AbortSignal) {
     return readSnapshotFile(path, signal, this.fileResources);
   }
 
-  /** Persist one provider-neutral snapshot under this session's resource owner. */
   writeAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
     path: string,
@@ -210,10 +201,10 @@ export abstract class BinarySessionRecords {
         this.activeAnalysisBinding()?.target,
       ),
       this.fileResources,
+      { operation: "close_binary" },
     );
   }
 
-  /** Retry retained target reads and snapshot files at the owning session shutdown. */
   async closeFileResources(): Promise<Result<null, AnalysisError>> {
     try {
       await this.fileResources.retryCleanup();
@@ -254,7 +245,9 @@ export abstract class BinarySessionRecords {
 
   protected abstract activeAnalysisBinding(): ActiveAnalysisBinding | undefined;
 
-  exportAnalysisSnapshot(): Result<AnalysisSnapshot, AnalysisError> {
+  exportAnalysisSnapshot(
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError> {
     const active = this.activeAnalysisBinding();
     if (this.#snapshotInvalidated)
       return err(
@@ -295,7 +288,9 @@ export abstract class BinarySessionRecords {
         : evidenceBundleForTarget(
             this.#records.immutableEvidenceBundle(),
             target.sha256,
+            "immutable",
           ),
+      ownership,
     );
   }
 
@@ -390,7 +385,6 @@ export abstract class BinarySessionRecords {
       : bindSnapshotReplayExecution(replay, source);
   }
 
-  /** Why recording this execution would keep no replay entry, if anything. */
   protected snapshotRecordingRefusal(
     input: Parameters<AnalysisSnapshotCache["recordingRefusal"]>[0],
   ): string | undefined {
@@ -407,7 +401,6 @@ export abstract class BinarySessionRecords {
     this.#emitSnapshotChanged();
   }
 
-  /** Retain one derived workflow result alongside its provider cache entries. */
   recordWorkflowSnapshot(
     input: WorkflowSnapshotRecordInput,
   ): Result<null, EvidenceIntegrityError> {
@@ -473,26 +466,23 @@ export abstract class BinarySessionRecords {
     this.#emitSnapshotChanged();
   }
 
-  /** Clear replay and engine invalidation state when the engine is retired. */
   protected clearEngineRecords(): void {
     this.#snapshot.clear();
     this.#snapshotInvalidated = false;
     this.#emitSnapshotChanged();
   }
 
-  /** End investigation history without making mutated engine state replayable again. */
   protected clearInvestigationRecords(): void {
     this.#records.clear();
     this.clearSnapshot();
   }
 
-  /** Terminal runtime disposal also seals direct record-port writes. */
   protected disposeInvestigationRecords(): void {
     this.#investigationDisposed = true;
     this.clearInvestigationRecords();
   }
 
-  protected investigationStatistics(): InvestigationStatistics {
+  investigationStatistics(): InvestigationStatistics {
     const statistics = this.#records.statistics();
     return {
       evidence_records: statistics.evidenceRecords,
@@ -571,6 +561,10 @@ export abstract class BinarySessionRecords {
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
     return this.#records.listUnknownsPage(query);
+  }
+
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    return this.#records.listUnresolvedUnknownIds(prefix);
   }
 
   verifyUnknownResolution(unknownId: string): Result<

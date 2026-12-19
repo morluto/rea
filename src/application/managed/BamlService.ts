@@ -15,7 +15,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_baml";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
 export class BamlService extends ArtifactProviderService<BamlPort> {
   inspect(
     rawInput: unknown,

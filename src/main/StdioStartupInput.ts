@@ -7,7 +7,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 
-/** Raw startup bytes remain owned until the SDK's stdio transport can consume them. */
 export const ownStdioStartupInput = (
   input: Readable,
   stop: (failure?: AnalysisError) => void,
@@ -67,7 +66,6 @@ export const ownStdioStartupInput = (
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     let offset = 0;
     while (offset < bytes.byteLength) {
-      // Bound chunk bookkeeping too, even when stdin delivers one byte per event.
       tail ??= Buffer.allocUnsafe(
         Math.min(64 * 1024, STDIO_DEFAULT_MAX_BUFFER_SIZE - retainedBytes),
       );
@@ -100,7 +98,6 @@ export const ownStdioStartupInput = (
         chunks.push(tail.subarray(0, tailBytes));
       tail = undefined;
       tailBytes = 0;
-      // Unshift in reverse chunk order; the SDK remains the only frame parser.
       for (let index = chunks.length - 1; index >= 0; index -= 1)
         input.unshift(chunks[index]!);
       chunks.length = 0;

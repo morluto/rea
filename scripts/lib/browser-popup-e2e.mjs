@@ -19,8 +19,6 @@ import { compareBrowserScenarios } from "../../dist/domain/browserScenarioDiff.j
 import { browserScenarioCaptureSchema } from "../../dist/domain/browserScenarioCapture.js";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 
-// Readiness includes descendant document loads, so complete network capture
-// does not depend on whether an inline script runs before an iframe finishes.
 const document = (path) => {
   const icon = '<link rel="icon" href="data:,">';
   if (path.startsWith("/nested"))
@@ -209,7 +207,6 @@ const verifyTransports = async (executable, origin) => {
   }
 };
 
-/** Verify popup timing, selection, coverage, and shared-context isolation on Chromium. */
 export async function verifyPopupEventCoverage(executable) {
   let slowChild = true;
   let childTimer;
@@ -221,8 +218,6 @@ export async function verifyPopupEventCoverage(executable) {
     } else {
       response.setHeader("Content-Type", "text/html");
       if (slowChild && request.url === "/child") {
-        // Keep one response open while the nested page can announce readiness.
-        // This exposes premature capture cutoff even on fast local browsers.
         response.writeHead(200);
         response.write(document("/child"));
         childStarted.resolve();

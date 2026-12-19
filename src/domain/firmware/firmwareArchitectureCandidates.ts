@@ -8,18 +8,12 @@ import { BINARY_ARCHITECTURES } from "../rawBinary.js";
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/** Smallest caller-selected file read budget (bytes). */
 export const MIN_FIRMWARE_ARCH_FILE_BYTES = 16;
-/** Default caller-selected file read budget: 64 MiB. */
 export const DEFAULT_FIRMWARE_ARCH_FILE_BYTES = 64 * 1024 * 1024;
-/** Maximum caller-selected file read budget: 256 MiB. */
 export const MAX_FIRMWARE_ARCH_FILE_BYTES = 256 * 1024 * 1024;
 
-/** Smallest caller-selected scan window (bytes). */
 export const MIN_FIRMWARE_ARCH_SCAN_BYTES = 64;
-/** Default caller-selected scan window: 4 MiB. */
 export const DEFAULT_FIRMWARE_ARCH_SCAN_BYTES = 4 * 1024 * 1024;
-/** Maximum caller-selected scan window: 64 MiB. */
 export const MAX_FIRMWARE_ARCH_SCAN_BYTES = 64 * 1024 * 1024;
 
 export const FIRMWARE_ARCH_CANDIDATE_BUDGETS = {
@@ -55,6 +49,7 @@ export const FIRMWARE_DETECTOR_IDS = [
   "embedded-elf-census",
   "cortex-m-vector-table",
   "instruction-signature-census",
+  "elf-dynamic-table",
 ] as const;
 
 export const FIRMWARE_CPU_FAMILIES = [
@@ -257,6 +252,104 @@ export type InstructionCensusProfile = z.infer<
   typeof instructionCensusProfileSchema
 >;
 
+const signedHexValue = z.string().regex(/^-?0x[0-9a-f]+$/u);
+
+export const elfDynamicSymbolSchema = z.strictObject({
+  name: z.string(),
+  name_cut: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Present when the name is longer than 1024 characters and was cut.",
+    ),
+  address: hexAddress,
+  size: hexAddress,
+  type: z.string(),
+  binding: z.string(),
+  section_index: z.number().int().min(0).max(0xffff),
+  location: z
+    .enum([
+      "in-file",
+      "past-end",
+      "before-start",
+      "undefined",
+      "absolute",
+      "tls",
+    ])
+    .describe(
+      "Where the symbol address falls under this load base: inside the file, past its end (such as .bss), before its start, undefined (section index 0), absolute, or tls (a thread-local storage offset, not an address).",
+    ),
+  file_offset: uint.nullable(),
+});
+export type ElfDynamicSymbol = z.infer<typeof elfDynamicSymbolSchema>;
+
+export const elfDynamicRelocationSchema = z.strictObject({
+  table: z.enum(["rela", "rel", "jmprel"]),
+  address: hexAddress,
+  type: z.number().int().min(0),
+  symbol: z.string().nullable(),
+  symbol_index: z.number().int().min(0),
+  addend: signedHexValue.nullable(),
+  location: z.enum(["in-file", "past-end", "before-start"]),
+});
+export type ElfDynamicRelocation = z.infer<typeof elfDynamicRelocationSchema>;
+
+export const elfDynamicLoadBaseCandidateSchema = z.strictObject({
+  base_address: hexAddress.describe(
+    "Address of file offset 0 under which the symbol and string tables decode; a file offset is an address minus this base.",
+  ),
+  dynamic_address: hexAddress,
+  checks: z.array(
+    z.strictObject({
+      check: z.enum([
+        "symbol-names-resolve",
+        "pointers-in-file",
+        "dynamic-address-referenced",
+        "dynamic-symbol",
+        "relocations-not-before-start",
+      ]),
+      passed: z.boolean(),
+      detail: z.string(),
+    }),
+  ),
+  symbols: z.strictObject({
+    total: z.number().int().min(0),
+    omitted: z.number().int().min(0),
+    items: z.array(elfDynamicSymbolSchema),
+  }),
+  relocations: z.strictObject({
+    total: z.number().int().min(0),
+    omitted: z.number().int().min(0),
+    unread_tables: z
+      .array(z.string())
+      .describe(
+        "Relocation tables the dynamic table names that were not read, or read only in part, each with the reason: no size entry, no usable DT_PLTREL, an unexpected entry size, outside the file, or trailing bytes that are not a whole record.",
+      ),
+    items: z.array(elfDynamicRelocationSchema),
+  }),
+});
+export type ElfDynamicLoadBaseCandidate = z.infer<
+  typeof elfDynamicLoadBaseCandidateSchema
+>;
+
+export const elfDynamicTableSchema = z.strictObject({
+  file_offset: uint,
+  end: uint,
+  elf_class: z.union([z.literal(32), z.literal(64)]),
+  byte_order: z.enum(["little", "big"]),
+  entries: z.array(z.strictObject({ tag: z.string(), value: hexAddress })),
+  load_base_candidates: z.array(elfDynamicLoadBaseCandidateSchema),
+  omitted_load_base_candidates: z
+    .number()
+    .int()
+    .min(0)
+    .nullable()
+    .describe(
+      "Number of decoded candidates omitted, or null when further plausible placements were not examined",
+    ),
+});
+export type ElfDynamicTable = z.infer<typeof elfDynamicTableSchema>;
+
 export const detectorRunSummarySchema = z.strictObject({
   detector: z.enum(FIRMWARE_DETECTOR_IDS),
   examined_bytes: uint,
@@ -299,6 +392,11 @@ export const firmwareArchitectureCandidatesSchema = z.strictObject({
     runner_up_profile_id: z.string().nullable(),
     margin_hits: z.number().int().min(0).nullable(),
     profiles: z.array(instructionCensusProfileSchema),
+  }),
+  elf_dynamic_tables: z.strictObject({
+    total: z.number().int().min(0),
+    omitted: z.number().int().min(0),
+    items: z.array(elfDynamicTableSchema),
   }),
   limitations: z.array(z.string()),
 });
@@ -372,7 +470,6 @@ const SIXTY_FOUR_BIT_FAMILIES: ReadonlySet<FirmwareCpuFamily> = new Set([
   "sparc64",
 ]);
 
-/** Derive architectural decoder bit width without conflating ILP32 ELF classes (such as x32 or MIPS n32) with 32-bit ISAs. */
 export const elfCpuDecoderWordSize = (
   cpuFamily: FirmwareCpuFamily,
   elfClass: 32 | 64,
@@ -424,7 +521,6 @@ const computeRizinHint = (
   return null;
 };
 
-/** Describe how a proposed CPU candidate maps to current `open_binary` raw-binary admission. */
 export const buildRawBinarySuggestion = (options: {
   readonly cpuFamily: FirmwareCpuFamily;
   readonly byteOrder: FirmwareByteOrder;

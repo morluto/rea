@@ -1,4 +1,3 @@
-/** Write a property on a JSON record while treating every key as data. */
 export const setJsonProperty = (
   target: Record<string, unknown>,
   key: string,

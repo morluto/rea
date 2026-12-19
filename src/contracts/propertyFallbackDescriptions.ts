@@ -1,11 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
 import type { PropertyDescriber } from "./inputSchemaPresentation.js";
 
-/**
- * Fallback descriptions by property name, each for the JSON type it
- * describes. A property of another type keeps no description rather than
- * one written for a different field. `undefined` describes any type.
- */
 const PROPERTY_DESCRIPTIONS: Readonly<
   Record<string, readonly [JsonType | undefined, string]>
 > = {
@@ -94,7 +89,6 @@ type JsonType =
   | "array"
   | "object";
 
-/** The one JSON type a property accepts besides null, or undefined. */
 const declaredType = (
   schema: Readonly<Record<string, unknown>>,
 ): JsonType | undefined => {
@@ -114,7 +108,6 @@ const declaredType = (
     : undefined;
 };
 
-/** Name-derived fallbacks, each for the JSON types it describes. */
 const NAME_FALLBACKS: readonly (readonly [
   (property: string) => boolean,
   readonly JsonType[],
@@ -180,7 +173,6 @@ const NAME_FALLBACKS: readonly (readonly [
   ],
 ];
 
-/** The fallback description for a property its contract left undescribed. */
 export const fallbackPropertyDescription: PropertyDescriber = (
   property,
   schema,
@@ -199,6 +191,5 @@ export const fallbackPropertyDescription: PropertyDescriber = (
       return type !== undefined && types.includes(type)
         ? describe(words)
         : undefined;
-  // A generic sentence would only restate the property name in every schema.
   return undefined;
 };

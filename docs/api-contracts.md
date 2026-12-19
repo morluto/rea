@@ -1,15 +1,38 @@
 # Offline API contract inventory
 
 `inspect_api_contract` / `rea inspect-api-contract` supports local OpenAPI JSON
-and GraphQL SDL (`format: "graphql-sdl"`). Neither profile contacts endpoints.
+(`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
+and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
+
+For YAML input, pass `--contract-format openapi-yaml` on the CLI or
+`format: "openapi-yaml"` in MCP. The filename extension does not select
+the parser. The CLI's `--format` option controls output, so you can read a
+YAML specification and return JSON:
+
+```sh
+rea inspect-api-contract ./openapi.yaml --contract-format openapi-yaml --detail complete --json
+```
 
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
-3.0, 3.1 or 3.2 JSON document. It inventories operations declared directly under
-`paths` or through same-document Path Item references; the facts describe declarations, not implemented, reachable or
-authorized runtime behavior. YAML, AsyncAPI, callbacks/webhooks, schema graphs,
-contract diffs and traffic correlation are outside this version.
+3.0, 3.1 or 3.2 JSON document; `openapi-yaml` reads the same declarations from
+an equivalent YAML document. Both inventory operations declared under `paths`,
+including those reached through same-document Path Item references. These facts
+describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
+diffs and traffic correlation are outside this version.
+
+YAML is composed into the same JSON-compatible shape before inventory, so
+anchors, aliases, recognised tags and comments change nothing in the reported
+facts. A local tag the parser cannot resolve (for example `!custom`) is refused
+with an `AnalysisInputError` instead of being inventoried: the tag may define
+the value's meaning, so composing the document without it would report facts
+the author did not write. Remove the tag or use a recognised one to inventory
+the document.
+Unlike JSON, a repeated mapping key is rejected instead of resolving
+last-value-wins: YAML composition cannot express which declaration the author
+meant. `source_coverage.duplicate_json_members` records `last-value-wins` for
+JSON and `rejected` for YAML.
 
 The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
 remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
@@ -41,14 +64,19 @@ state and unknown reason remain. The other collections are
 `["unresolved","malformed"]` to skip resolved references) and `diagnostics`
 (optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
-Query a retained result with `inspect_analysis_view`, using the same view and
-`source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
-parent ID from `normalized_result.parent_evidence_id`, not the summary's own ID.
+Query a retained result with `inspect_analysis_view`. Set
+`source.kind` to `retained-evidence` and `source.evidence_id` to the summary's
+own ID or its `normalized_result.parent_evidence_id`. Both select the complete
+result for typed views. The `evidence-json` view reads the exact record named
+by the supplied ID.
 These pages use immutable retained facts without rereading the specification.
 Complete Evidence remains available through `get_evidence_bundle`.
 
-CLI defaults to complete Evidence. For a selected answer, save that complete
-Evidence in an absent bundle path:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` if a script reads `normalized_result.operations`
+directly. To select a page and save the full inventory, use a new bundle path:
 
 ```sh
 rea inspect-api-contract ./openapi.json --detail summary \
@@ -121,7 +149,11 @@ Evidence is attached.
 
 The file-byte allowance and conservative expanded-facts allowance are each
 32 MiB resource policies, not OpenAPI format limits. `max_file_bytes` can lower
-the input allowance. Native JSON parsing additionally checks available heap
+the input allowance. `max_alias_expansions` bounds YAML alias expansion for an
+OpenAPI YAML document (default 100, up to 1,000,000); a document that shares an
+anchor across more nodes than the budget admits is refused with `details.limit`
+naming the parameter, so raise it rather than editing the anchors. Native JSON
+parsing additionally checks available heap
 against the shared representation-expansion estimate before decoding. The
 shared JSON nesting limit is 1,000, including uninterpreted schema regions.
 Capacity refusals are typed; reply paging does not increase parser allowances.

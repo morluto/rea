@@ -25,7 +25,6 @@ import {
   supportedClientRegistrationProfile,
 } from "../../tests/fixtures/clientRegistrationProfile.js";
 
-// Host joins keep containment checks meaningful on POSIX test hosts too.
 const PROFILE = String.raw`C:\Users\a`;
 const ROAMING = join(PROFILE, "AppData", "Roaming");
 const LOCAL = join(PROFILE, "AppData", "Local");
@@ -40,7 +39,6 @@ const PRIVATE_CONFIG = join(
 );
 const APPDATA_CONFIG = join(ROAMING, "Claude", "claude_desktop_config.json");
 
-/** Claude Desktop as setup resolves it from its MSIX package storage. */
 const msixClaudeDesktop = (
   processView: MsixPackageView["processView"],
 ): SetupClient => ({
@@ -386,7 +384,6 @@ describe("configured Linux Hopper selection", () => {
     host.hopperLauncherConfigured = configured;
     const initial = await host.initialSetupState();
     expect(initial.providerConfigured).toBe(true);
-    // A linker failure ends discovery before version and demo probes run.
     const doctor: DoctorReport = {
       ...(await host.doctor()),
       healthy: linkerOk,
@@ -616,13 +613,11 @@ describe("setup configuration failure recovery", () => {
     host.clients = [
       {
         name: "internal_client_key",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/agent.json",
       },
     ];
     host.clientResults.set("internal_client_key", { status: "failed", reason });
-    // Exercise registration recovery without selecting a synthetic skill client.
     const result = await runSetup(
       {
         ...options(true),
@@ -695,7 +690,6 @@ describe("MSIX Claude Desktop setup", () => {
   });
 
   it("names the files to edit by hand when the process view is unknown", () => {
-    // The package reads its private copy, so a manual setup edit belongs there.
     const client = msixClaudeDesktop("unknown");
     expect(registrationWriteBlocker(client, "setup")).toContain(
       `Add REA's entry to ${PRIVATE_CONFIG} by hand`,
@@ -871,8 +865,6 @@ describe("setup tool family scope", () => {
       host,
     );
 
-    // The advertised family scope is a registration setting, not provider
-    // discovery; it must not suppress the Hopper installation offer.
     expect(result.plannedActions.map(({ kind }) => kind)).toContain(
       "install_hopper",
     );

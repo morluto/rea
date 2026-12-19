@@ -7,7 +7,6 @@ import {
   type XmlParseFailure,
 } from "../xmlDocument.js";
 
-/** Read the decoded root and its package without validating package-name syntax. */
 export const parseDecodedAndroidManifest = (
   source: string,
   doctype: "allow" | "reject",

@@ -44,7 +44,6 @@ it.each(
     expect(
       result.electron.call_paths?.some(({ channel }) => channel === "live"),
     ).toBe(true);
-    // Unreachable syntax remains observed; only a derived invocation path is removed.
     expect(result.electron.ipc.some(({ channel }) => channel === "dead")).toBe(
       true,
     );
@@ -303,8 +302,6 @@ it("keeps sibling guards, definite exits and nested shadowing separate", () => {
       conditions: ["!(stop)"],
     },
   ]);
-  // Raw syntax after a definite exit remains an observation, not a reachable
-  // callback path. The shadowed ordinary object provides no Electron identity.
   expect(result.electron.ipc.map(({ channel }) => channel)).toEqual([
     "guarded",
     "unreachable",
@@ -537,8 +534,6 @@ describe("wrapped contextBridge exposure methods", () => {
         `const worldId = selectWorld(); electron.contextBridge.exposeInIsolatedWorld(worldId, "isolatedApi", {ping: true});`,
       ),
     );
-    // The proven Webpack bootstrap resolves `load(2)` directly, so the complete
-    // direct observation is retained instead of a wrapper substitution.
     expect(result.electron.context_bridge_apis).toEqual([
       expect.objectContaining({
         world: "isolated",
@@ -721,8 +716,6 @@ describe("contextBridge helper invocations", () => {
       function relay(label, api) { expose(api); }
       relay("label", { ping() {} });
       if (globalThis.flag) relay("label", { pong() {} });`);
-    // The site's own scope leaves the API unknown; the guarded object is not
-    // recorded as an unconditional member.
     expect(apis).toEqual([
       {
         api_key: "fixed",
@@ -925,13 +918,174 @@ it("resolves a site-determined constant channel in place of its dynamic observat
   expect(result.electron.call_paths).toContainEqual(
     expect.objectContaining({ entry: "desktop.ping", channel: "ping" }),
   );
-  // The syntax pass's unknown channel is resolved, not left as partial.
   expect(result.parse_status).toBe("partial");
   expect(result.analysis_coverage.syntax.status).toBe("complete");
   expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });
+it.each([
+  [
+    "tsc",
+    `var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });`,
+  ],
+  [
+    "minified tsc",
+    `var Channel;(function(e){e.Ping="app:ping"})(Channel||(Channel={})),contextBridge.exposeInMainWorld("desktop",{ping:()=>ipcRenderer.send(Channel.Ping)});`,
+  ],
+  [
+    "Babel",
+    `var Channel = /*#__PURE__*/function (Channel) {
+      Channel["Ping"] = "app:ping";
+      return Channel;
+    }(Channel || {});
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });`,
+  ],
+])(
+  "resolves a %s enum member channel in place of its dynamic observation",
+  (_emitter, preload) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const {contextBridge,ipcRenderer}=require("electron");
+      ${preload}
+    `);
+    expect(result.electron.ipc).toEqual([
+      expect.objectContaining({
+        side: "renderer",
+        operation: "send",
+        channel: "app:ping",
+        resolution_basis: "wrapper-substitution",
+      }),
+    ]);
+    expect(result.electron.call_paths).toContainEqual(
+      expect.objectContaining({ entry: "desktop.ping", channel: "app:ping" }),
+    );
+    expect(result.parse_status).toBe("partial");
+  },
+);
+it("resolves an enum member channel in a bundle module factory", () => {
+  const result = analyzeJavaScriptStaticSource(
+    bundle(
+      `const Channel=function(e){return e.Ping="app:ping",e}({});
+       electron.contextBridge.exposeInMainWorld("desktop",{ping:()=>electron.ipcRenderer.send(Channel.Ping)});`,
+    ),
+  );
+  expect(result.electron.call_paths).toContainEqual(
+    expect.objectContaining({ entry: "desktop.ping", channel: "app:ping" }),
+  );
+});
+const exportedEnums = [
+  `let Channel=exports.Channel=function(e){return e.Ping="app:ping",e}({});`,
+  `var Channel;(function(e){e.Ping="app:ping"})(Channel||(exports.Channel=Channel={}));`,
+];
+const exportsSetter = `Object.defineProperty(exports,"Channel",{set(value){Object.defineProperty(value,"Ping",{get:()=>runtimeChannel,set(){}})}});`;
+const pingThroughChannel = `electron.contextBridge.exposeInMainWorld("desktop",{ping:()=>electron.ipcRenderer.send(Channel.Ping)});`;
+const commonJs = (body: string) =>
+  `const electron=require("electron");${body}${pingThroughChannel}`;
+const replacedModuleExports = (enumeration: string) =>
+  `module.exports={set Channel(value){value.Ping=runtimeChannel}};${enumeration.replace("exports.Channel", "module.exports.Channel")}`;
+it.each([
+  ["the CommonJS exports object", commonJs],
+  [
+    "the CommonJS exports object with a setter",
+    (enumeration: string) => commonJs(`${exportsSetter}${enumeration}`),
+  ],
+  [
+    "a bundle factory's exports",
+    (enumeration: string) => bundle(`${enumeration}${pingThroughChannel}`),
+  ],
+  [
+    "a bundle factory's exports with a setter",
+    (enumeration: string) =>
+      bundle(`${exportsSetter}${enumeration}${pingThroughChannel}`),
+  ],
+  [
+    "a replaced module.exports",
+    (enumeration: string) => commonJs(replacedModuleExports(enumeration)),
+  ],
+  [
+    "a replaced module.exports in a bundle factory",
+    (enumeration: string) =>
+      bundle(`${replacedModuleExports(enumeration)}${pingThroughChannel}`),
+  ],
+  [
+    "a parameter of an unknown function",
+    (enumeration: string) =>
+      `const electron=require("electron");(function(module,exports){${enumeration}${pingThroughChannel}})({},{set Channel(value){value.Ping=runtimeChannel}});`,
+  ],
+])("keeps an enum stored on %s unresolved", (_receiver, source) => {
+  for (const enumeration of exportedEnums) {
+    const result = analyzeJavaScriptStaticSource(source(enumeration));
+    expect(result.electron.ipc).toContainEqual(
+      expect.objectContaining({
+        channel: null,
+        channel_expression: "Channel.Ping",
+      }),
+    );
+    expect(result.electron.ipc).not.toContainEqual(
+      expect.objectContaining({ channel: "app:ping" }),
+    );
+    expect(result.electron.call_paths ?? []).not.toContainEqual(
+      expect.objectContaining({ channel: "app:ping" }),
+    );
+  }
+});
+it("keeps an enum member channel unresolved after another member write", () => {
+  const result = analyzeJavaScriptStaticSource(`
+    const {contextBridge,ipcRenderer}=require("electron");
+    var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));
+    Channel.Ping = runtimeChannel;
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });
+  `);
+  expect(result.electron.ipc).toEqual([
+    expect.objectContaining({
+      channel: null,
+      channel_expression: "Channel.Ping",
+    }),
+  ]);
+  expect(result.parse_status).toBe("partial");
+});
+it.each([
+  [
+    "tsc",
+    `var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));`,
+  ],
+  [
+    "Babel",
+    `var Channel = function (Channel) {
+      Channel["Ping"] = "app:ping";
+      return Channel;
+    }(Channel || {});`,
+  ],
+])(
+  "keeps a %s enum member channel unresolved after a function receives the enum",
+  (_emitter, enumeration) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const {contextBridge,ipcRenderer}=require("electron");
+      ${enumeration}
+      function mutate(value) { value.Ping = runtimeChannel; }
+      mutate(Channel);
+      contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });
+    `);
+    expect(result.electron.ipc).toEqual([
+      expect.objectContaining({
+        channel: null,
+        channel_expression: "Channel.Ping",
+      }),
+    ]);
+    expect(result.electron.call_paths ?? []).toEqual([]);
+    expect(result.parse_status).toBe("partial");
+  },
+);
 it("resolves a site-determined registration whose handler is a named local", () => {
   const result = analyzeJavaScriptStaticSource(`
     const {contextBridge,ipcRenderer}=require("electron");
@@ -989,9 +1143,6 @@ it.each([
       register("app:typed" as const, () => 4);
       ${extra}
     `);
-    // Quoted, template and type-asserted spellings are one exact channel. A
-    // template with a substitution stays dynamic, so the wrapper's own site
-    // may still receive a channel no traced invocation supplied.
     expect(
       result.electron.ipc.map((finding) => [
         finding.channel,
@@ -1075,8 +1226,6 @@ it("keeps distinct handlers that separate outer calls pass through one wrapper c
   const registrations = result.electron.ipc.filter(
     ({ channel }) => channel === "same",
   );
-  // The wrapper call traced alone has an unresolved handler; each outer call
-  // supplies its own concrete handler.
   expect(registrations.map(({ handler_kind }) => handler_kind).sort()).toEqual([
     "dynamic-expression",
     "inline-function",
@@ -1109,7 +1258,6 @@ it("keeps the source registration when only its channel is site-determined", () 
   ]);
 });
 it.each([
-  // The wrapper registers its rewritten channel, not the argument's member.
   ['def.channel = "app:" + tag', "stale", []],
   ["def.registered = true", "app:ping", [["app:ping", "wrapper-substitution"]]],
 ])(
@@ -1132,7 +1280,6 @@ it.each([
   },
 );
 it.each([
-  // The wrapper spreads its rewritten element, not the argument.
   ['args[0] = "app:" + args[0]', []],
   ['args[2] = "added"', [["ping", "wrapper-substitution"]]],
   ["args.registered = true", [["ping", "wrapper-substitution"]]],
@@ -1156,7 +1303,6 @@ it.each([
   },
 );
 it.each([
-  // A spread of unknown length leaves the later argument's position unknown.
   ["a written length", "args.length = 2;", "args", []],
   ["an unknown spread", "", "extraArguments", []],
   ["a known spread", "", "args", [["app:ping", "wrapper-substitution"]]],
@@ -1225,7 +1371,6 @@ it.each([
     const { ipcMain } = require("electron");
     ${wrapper}
   `);
-    // One value selected from a list is one argument, so the rest list is empty.
     expect(
       result.electron.ipc.map(({ channel, resolution_basis }) => [
         channel,
@@ -1247,7 +1392,6 @@ it("does not trace a bridge member its wrapper replaces before exposure", () => 
       keep: () => ipcRenderer.invoke("kept"),
     });
   `);
-  // The exposed object has the wrapper's members; their values stay unresolved.
   expect(
     result.electron.call_paths?.map(({ entry, channel }) => [entry, channel]),
   ).toEqual([["api.keep", "kept"]]);
@@ -1307,8 +1451,6 @@ it.each([
       contextBridge.exposeInMainWorld("first", { on: () => register(A) });
       contextBridge.exposeInMainWorld("second", { on: () => register(B) });
     `);
-  // Each invocation installs its own closure; the direct source observation
-  // stays for callers this pass does not trace.
   expect(
     result.electron.ipc
       .filter(({ mode }) => mode === "listen")
@@ -1424,8 +1566,6 @@ it("keeps separate outer calls that pass one shared handler through a wrapper", 
   const registrations = result.electron.ipc.filter(
     ({ channel }) => channel === "same",
   );
-  // The shorter entry traced the same wrapper call alone; both outer calls
-  // supersede it as distinct invocations.
   expect(registrations).toHaveLength(2);
   expect(
     new Set(
@@ -1495,8 +1635,6 @@ it.each([
         channel === "same" && resolution_basis === "wrapper-substitution",
     )
     .map(({ invocation_location }) => JSON.stringify(invocation_location));
-  // Both outer calls stay, beside the shorter entry that traced the same
-  // wrapper call without either caller's value.
   expect(new Set(invocations).size).toBe(3);
 });
 it("counts one exposed renderer listener callsite once and retains its bridge path", () => {
@@ -1958,9 +2096,6 @@ it.each([
     ).toEqual([{ channel: "rhs", conditions: [condition] }]);
   },
 );
-// A synthetic module record establishes identity, not the value of its mutable
-// exports slot. These are guarded candidates, including when runtime evaluation
-// might skip the RHS; they must not claim execution or select a stale value.
 const expectGuardedRoot = (
   source: string,
   operator: string,
@@ -2580,8 +2715,6 @@ it.each([false, true])(
   },
 );
 
-// Webpack 5's runtime helpers, `d` (export getters) and `o` (own-property
-// check), each installed by its own statement before the entry call.
 const DEFINE_GETTERS = `__webpack_require__.d = (exports, definition) => {
   for (var key in definition) {
     if (__webpack_require__.o(definition, key) && !__webpack_require__.o(exports, key)) {

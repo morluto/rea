@@ -9,7 +9,6 @@ import {
   withArtifactMcp,
 } from "../../lib/artifact-e2e.mjs";
 
-/** Verify native file roles and permissions on the real compiled bundle fixture. */
 export async function verifyMachOOccurrences(app, executable) {
   const originalMode = (await stat(executable)).mode & 0o7777;
   const originalBytes = await readFile(executable);

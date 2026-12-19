@@ -39,7 +39,6 @@ import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/** The VSIX parse ceilings, with recovery for each caller-selected budget. */
 const vsixParseLimit = (
   cause: Parameters<typeof parseLimitConstraint>[2],
   input: InspectVsixPackageInput,
@@ -73,7 +72,7 @@ const vsixParseLimit = (
       path: input.path,
       retryable: false,
       ...(parameter === undefined
-        ? {}
+        ? { limit: undefined }
         : {
             limit: vsixPackageBudgetLimit(
               parameter,
@@ -85,12 +84,6 @@ const vsixParseLimit = (
   );
 };
 
-/**
- * The VSIX dialect for the shared provider failure classifier: only the
- * package's own parse ceilings, format refusals and fixed reader allowances.
- * Cancellation, identity, path and selected-file failures are the shared
- * owner's.
- */
 const vsixFailureDialect = (
   input: InspectVsixPackageInput,
 ): ProviderFailureDialect => ({
@@ -135,7 +128,6 @@ const vsixFailureDialect = (
         cause.fixedAllowance,
         { ...details, cause },
       );
-    // The shared file classifier handles path refusals.
     if (cause.reason === "path") return undefined;
     return projectOwnedArtifactInputFailure(facts, OPERATION, input.path);
   },
@@ -168,10 +160,6 @@ const vsixFailureDialect = (
   },
 });
 
-/**
- * Classify through the shared owner. A parser failure after a completed read
- * carries no read identity of its own, so the held snapshot supplies it.
- */
 const vsixFailure = (
   cause: unknown,
   input: InspectVsixPackageInput,
@@ -188,7 +176,6 @@ const vsixFailure = (
   return failure;
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class VsixPackageProvider {
   readonly identity = VSIX_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();

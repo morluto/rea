@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, it } from "vitest";
 
 import { ParseFailureError } from "../parseFailure.js";
@@ -50,11 +52,11 @@ import {
 
 const sourceOf = (
   bytes: Buffer,
-  onRead?: (length: number) => void,
+  onRead?: (length: number, offset: number) => void,
 ): Image4ByteSource => ({
   length: bytes.length,
   read: async (offset, length) => {
-    onRead?.(length);
+    onRead?.(length, offset);
     return bytes.subarray(offset, Math.min(bytes.length, offset + length));
   },
 });
@@ -338,6 +340,100 @@ it("exposes IMG4 payload, manifest and redacted restore info", async () => {
   ).toBe(true);
 });
 
+it("hashes the encoded Image4 payload in bounded positional reads", async () => {
+  const chunk = 64 * 1024;
+  const payload = Buffer.concat([
+    Buffer.alloc(chunk, 0x19),
+    Buffer.alloc(chunk, 0x2b),
+    Buffer.alloc(chunk, 0x37),
+    Buffer.alloc(chunk, 0x4d),
+    Buffer.from("tail"),
+  ]);
+  const element = im4p({ type: "ibot", payload });
+  const digest = createHash("sha384").update(element).digest();
+  const bytes = img4(element, im4m({ digest }));
+  const offset = bytes.indexOf(element);
+  expect(offset).toBeGreaterThanOrEqual(0);
+  const remainderOffset = offset + 4 * chunk;
+  const reads: Array<readonly [number, number]> = [];
+
+  const result = await inspectImage4(
+    sourceOf(bytes, (length, at) => reads.push([at, length])),
+  );
+
+  expect(result).toMatchObject({ kind: "image4", limitations: [] });
+  expect(
+    reads.filter(([at, length]) => length >= chunk || at === remainderOffset),
+  ).toEqual([
+    [offset, chunk],
+    [offset + chunk, chunk],
+    [offset + 2 * chunk, chunk],
+    [offset + 3 * chunk, chunk],
+    [remainderOffset, element.length - 4 * chunk],
+  ]);
+});
+
+it("compares the manifest DGST with the encoded IM4P digest", async () => {
+  const payload = Buffer.from("kernel-bytes");
+  const element = im4p({ type: "ibot", payload });
+  for (const [algorithm, label, length] of [
+    ["sha1", "SHA-1", 20],
+    ["sha384", "SHA-384", 48],
+  ] as const) {
+    const matching = await image4(
+      img4(
+        element,
+        im4m({ digest: createHash(algorithm).update(element).digest() }),
+      ),
+    );
+    expect(matching.limitations).toEqual([]);
+
+    const mismatched = await image4(
+      img4(element, im4m({ digest: Buffer.alloc(length, 0xab) })),
+    );
+    expect(mismatched.limitations).toEqual([
+      `Image4 manifest DGST does not match the ${label} digest of the encoded IM4P element.`,
+    ]);
+  }
+
+  const redescribed = await image4(
+    img4(
+      im4p({ type: "ibot", description: "Other", payload }),
+      im4m({ digest: createHash("sha384").update(element).digest() }),
+    ),
+  );
+  expect(redescribed.limitations).toEqual([
+    "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+  ]);
+
+  const unknownLength = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(32, 0xab) })),
+  );
+  expect(unknownLength.limitations).toEqual([
+    "Image4 manifest DGST is 32 bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.",
+  ]);
+
+  const omitted = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(65, 0xab) })),
+  );
+  expect(omitted.limitations).toContain(
+    "Image4 manifest DGST value was omitted; it was not compared to the payload.",
+  );
+
+  const compressed = im4p({
+    type: "ibot",
+    payload: Buffer.from("bvx2-stored-bytes"),
+  });
+  const storedMatch = await image4(
+    img4(
+      compressed,
+      im4m({ digest: createHash("sha384").update(compressed).digest() }),
+    ),
+  );
+  expect(storedMatch.facts.payload?.compression).toBe("bvx2");
+  expect(storedMatch.limitations).toEqual([]);
+});
+
 it("leaves a missing or non-decimal manifest version unknown", async () => {
   const absent = await image4(
     sequence(ia5("IM4M"), derSet(), octet(SAMPLE_SIGNATURE)),
@@ -465,6 +561,96 @@ it("rejects a truncated container and a high-tag form for a low tag number", asy
   ).rejects.toMatchObject({ failure: { kind: "malformed" } });
 });
 
+it("reports the offset, field and extent of a truncated container or value", async () => {
+  const full = im4p();
+  for (const available of [12, 20, full.length - 1]) {
+    await expect(inspect(full.subarray(0, available))).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 0,
+        field: "value",
+        extent: { availableBytes: available, requiredBytes: full.length },
+      },
+    });
+  }
+  const value = sequence(
+    ia5("IM4P"),
+    sequence(octet(Buffer.alloc(2)), Buffer.from([0x04, 0x05, 0x01])),
+  );
+  await expect(inspect(value)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 14,
+      field: "value",
+      extent: { availableBytes: 3, requiredBytes: 7 },
+    },
+  });
+  await expect(
+    inspect(sequence(ia5("IM4P"), Buffer.from([0x3f, 0x81]))),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 8,
+      field: "header",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+  for (const markerBytes of [0, 1]) {
+    const indefinite = sequence(
+      ia5("IM4P"),
+      Buffer.from([
+        0x30,
+        0x80,
+        0x05,
+        0x00,
+        ...Array<number>(markerBytes).fill(0),
+      ]),
+    );
+    await expect(inspect(indefinite)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 8,
+        field: "value",
+        extent: { availableBytes: 4 + markerBytes, requiredBytes: 6 },
+      },
+    });
+  }
+});
+
+it("reports a short read of an indefinite manifest as a value", async () => {
+  const manifest = Buffer.concat([
+    Buffer.from([0x30, 0x80]),
+    ia5("IM4M"),
+    sequence(octet(Buffer.alloc(20))),
+    Buffer.alloc(2),
+  ]);
+  await expect(
+    inspectImage4({
+      length: manifest.length,
+      read: async (offset, length) =>
+        manifest.subarray(
+          offset,
+          offset + length - (length === manifest.length ? 1 : 0),
+        ),
+    }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 0,
+      field: "value",
+      extent: {
+        availableBytes: manifest.length - 1,
+        requiredBytes: manifest.length,
+      },
+    },
+  });
+});
+
 it("ranges a payload larger than the nested parse without reading it", async () => {
   const payload = Buffer.alloc(IMAGE4_MAX_NESTED_BYTES, 0x5a);
   payload.write("bvx2");
@@ -525,7 +711,6 @@ it("never reports a payload as plain when its keybag is not recognized", async (
     octet(Buffer.from([0x30, 0x05, 0x02])),
   ]) {
     const result = await image4(im4p({ keybag: bag }));
-    // A keybag that was not decoded has an unknown count, not zero.
     expect(result.facts.payload).toMatchObject({
       encrypted: true,
       keybag_count: null,
@@ -538,7 +723,6 @@ it("never reports a payload as plain when its keybag is not recognized", async (
 
 it("encodes manifest and restore entries as private four-character tags", async () => {
   const manifest = im4m();
-  // The MANB entry: PRIVATE, constructed, high-tag-number form.
   expect(manifest.includes(privateIdentifier("MANB"))).toBe(true);
   expect(privateIdentifier("MANB")[0]).toBe(0xff);
   const result = await image4(img4(im4p(), manifest, im4r()));
@@ -568,7 +752,6 @@ it("notes a private tag whose number does not match the entry name", async () =>
 const utf8String = (text: string | Buffer): Buffer =>
   tlv(0x0c, typeof text === "string" ? Buffer.from(text, "utf8") : text);
 
-/** IM4M with the given certificate-chain slot. */
 const manifestWithCertificates = (certificates: Buffer): Buffer =>
   sequence(
     ia5("IM4M"),
@@ -584,7 +767,6 @@ const manifestWithCertificates = (certificates: Buffer): Buffer =>
     certificates,
   );
 
-/** A constructed OCTET STRING (identifier 0x24) holding one segment. */
 const constructedOctet = (segment: Buffer): Buffer => tlv(0x24, octet(segment));
 
 it("reports a constructed string by its universal tag number in both parse paths", async () => {
@@ -680,7 +862,6 @@ it("decodes an unsigned 32-bit keybag type that DER sign-pads to five octets", a
     keybag_count: 1,
     keybag_types: [0xffffffff],
   });
-  // The only limitation is the unknown compression of an encrypted payload.
   expect(result.limitations).toEqual([
     "Image4 payload is encrypted and has no compression field; its compression is unknown.",
   ]);
@@ -784,7 +965,6 @@ it("charges each element of a large wrapper once however often it is read", asyn
 
 it("reads the optional IM4P fields from their reference slots", async () => {
   const bag = keybag([{ type: 1, iv: SAMPLE_IV, key: SAMPLE_KEY }]);
-  // img4tool and img4lib: data, [keybag], [compression], [PAYP in [0]].
   const ordered = await image4(
     im4p({
       keybag: bag,
@@ -800,7 +980,6 @@ it("reads the optional IM4P fields from their reference slots", async () => {
   });
   expect(ordered.limitations.join("\n")).toContain("PAYP");
 
-  // An OCTET STRING after the compression slot is not a keybag.
   const misplaced = await image4(
     im4p({ compression: compressionInfo(LZFSE_ALGORITHM, 64), extra: [bag] }),
   );
@@ -862,16 +1041,14 @@ it("reads IMG4 slots by position instead of searching for a matching tag", async
 });
 
 it("decodes a hand-encoded IM4P laid out as img4lib, img4tool and pyimg4 describe", async () => {
-  // Written byte by byte, not with the fixture builders, so the expected
-  // layout is independent of the code under test.
   const iv = "11".repeat(16);
   const key = "22".repeat(32);
   const bytes = Buffer.from(
     [
-      "305c", // SEQUENCE, 92 content bytes
-      "1604494d3450", // IA5String "IM4P"
-      "16046b726e6c", // IA5String "krnl" (type)
-      "1603616263", // IA5String "abc" (description)
+      "305c",
+      "1604494d3450",
+      "16046b726e6c",
+      "1603616263",
       "040444415441", // OCTET STRING "DATA" (payload)
       "043b", // OCTET STRING keybag, 59 bytes
       "3039", //   SEQUENCE OF keybag, 57 bytes
@@ -944,7 +1121,6 @@ it("keeps an unreadable restore entry redacted instead of walking its value", as
 });
 
 it("does not load or retain opaque bytes it never decodes", async () => {
-  // Large OCTET STRINGs are ranged, never read.
   const largeOctets = Array.from({ length: 8 }, () =>
     octet(Buffer.alloc(IMAGE4_MAX_NESTED_BYTES - 64)),
   );
@@ -960,7 +1136,6 @@ it("does not load or retain opaque bytes it never decodes", async () => {
   );
   expect(read).toBeLessThan(IMAGE4_MAX_NESTED_BYTES);
 
-  // Small constructed values are tree-parsed only up to the retained budget.
   const wrapped = Array.from(
     { length: Math.ceil(IMAGE4_MAX_RETAINED_BYTES / (64 * 1024)) + 8 },
     () => sequence(octet(Buffer.alloc(64 * 1024))),
@@ -979,8 +1154,6 @@ it("does not load or retain opaque bytes it never decodes", async () => {
 });
 
 it("keeps a stopped keybag in its slot so the payload stays encrypted", async () => {
-  // A definite IM4P whose keybag is an indefinite constructed OCTET STRING
-  // with more than the nested parse left in the parent.
   const indefiniteKeybag = Buffer.concat([
     Buffer.from([0x24, 0x80]),
     octet(Buffer.from("kbag")),
@@ -1061,14 +1234,11 @@ it("keeps IMG4 manifest and restore slots after an unsupported payload value", a
 it("never reports names from inside a restore property value", async () => {
   const secret = sequence(ia5("secret-value"), octet(SAMPLE_NONCE));
   const cases = [
-    // An INTEGER where the PRIVATE property's name belongs: unknown entry.
     { entry: privateTagged("BNCN", sequence(integer(1), secret)), names: [] },
-    // A property that names itself IM4R is one ordinary property.
     {
       entry: privateTagged("IM4R", sequence(ia5("IM4R"), secret)),
       names: ["IM4R"],
     },
-    // An unnamed SEQUENCE that is not the property SET: unknown entry.
     { entry: sequence(integer(1), secret), names: [] },
   ];
   for (const { entry, names } of cases) {
@@ -1083,9 +1253,6 @@ it("never reports names from inside a restore property value", async () => {
 });
 
 it("reads small fields after the retained budget is used", async () => {
-  // Exhaust the retained budget completely: large children use most of it,
-  // then smaller and smaller ones drain what is left below the size of the
-  // two-byte value that ends the padding, so nothing later can be retained.
   const child = (encoded: number): Buffer =>
     encoded === 2
       ? sequence()
@@ -1133,9 +1300,6 @@ it("never reserves tree budget for a value it only ranges", async () => {
     derSet(property("BNCN", octet(SAMPLE_NONCE))),
     Buffer.from([0x00, 0x00]),
   ]);
-  // Size the payload so the root and IM4P wrappers together are just under
-  // the retained budget: reserving their bytes would leave too little for the
-  // small indefinite IM4R, which must still be tree-parsed to find its end.
   const build = (length: number): { file: Buffer; payload: Buffer } => {
     const payload = im4p({ payload: Buffer.alloc(length) });
     return { file: img4(payload, im4m(), indefiniteRestore), payload };
@@ -1247,11 +1411,7 @@ it("reports a manifest value that names itself but is not an entry SEQUENCE", as
 });
 
 it("keeps IMG4 restore info after an unsupported manifest slot", async () => {
-  for (const manifestSlot of [
-    integer(1),
-    // A primitive [0] in the manifest position.
-    tlv(0x80, Buffer.from([0x01])),
-  ]) {
+  for (const manifestSlot of [integer(1), tlv(0x80, Buffer.from([0x01]))]) {
     const result = await image4(
       sequence(ia5("IMG4"), im4p(), manifestSlot, explicit(1, im4r())),
     );
@@ -1263,7 +1423,6 @@ it("keeps IMG4 restore info after an unsupported manifest slot", async () => {
     ]);
     expect(result.limitations.join("\n")).toContain("Unknown Image4 tag");
   }
-  // A restore value directly after the payload still fills its own slot.
   const direct = await image4(
     sequence(ia5("IMG4"), im4p(), explicit(1, im4r())),
   );

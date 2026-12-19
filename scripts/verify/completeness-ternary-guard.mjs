@@ -1,14 +1,8 @@
 import { tokenize } from "./source-tokens.mjs";
 
-// CI runs architecture-guards.mjs before `npm ci`, so this guard must use the
-// zero-dependency scripts/verify/source-tokens.mjs scanner rather than a
-// package parser such as `typescript6` or `@babel/parser`.
-
 const MENTIONS_COMPLETE = /["'`]complete["'`]/u;
 const OPENERS = new Set(["(", "[", "{"]);
 const CLOSERS = new Set([")", "]", "}"]);
-// `,` is intentionally excluded because generic type arguments (`Record<A, B>`)
-// after `extends` contain commas at the same bracket depth.
 const EXTENDS_BOUNDARIES = new Set([";", "=", "?"]);
 const EXPRESSION_CONTINUATIONS = new Set([
   ".",
@@ -32,6 +26,7 @@ const EXPRESSION_CONTINUATIONS = new Set([
   "&&",
   "||",
   "??",
+  "?",
   "in",
   "instanceof",
 ]);
@@ -308,7 +303,6 @@ export const adhocCompletenessTernaryCount = (content) => {
   const { tokens } = tokenize(content);
   /** @type {{ qIndex: number, depth: number }[]} */
   const ternaryStack = [];
-  // Undefined means there is no active constraint at this bracket depth.
   /** @type {(number | undefined)[]} */
   const extendsAngleDepth = [];
   let depth = 0;

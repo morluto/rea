@@ -25,7 +25,6 @@ describe("DWARF compile-unit stable filesystem boundary", () => {
         alias,
         path,
       });
-      // Malformed bytes are a target refusal, not a request-field error.
       const malformedResult = await service.inspect({ path: malformed });
       if (malformedResult.ok) throw new Error("Expected a malformed target");
       expect(malformedResult.error).toMatchObject({

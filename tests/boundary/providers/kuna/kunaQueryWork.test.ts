@@ -8,7 +8,6 @@ import { KunaTargetCommands } from "../../../../src/kuna/KunaTargetCommands.js";
 
 it("does not materialize values for a cancelled queued regex query", async () => {
   const lifetime = new AbortController();
-  // This test exercises worker admission only; no native command reads this target.
   const commands = new KunaTargetCommands(
     {
       path: "/unused/program",

@@ -50,14 +50,12 @@ const layoutPartial = (
 ): FileSnapshotPartialObservation | undefined =>
   cause instanceof OciImageLayoutRefusal ? cause.layoutObservation : undefined;
 
-/** The host errno that says the selected path names no reachable directory. */
 const selectionErrorCode = (cause: unknown): string | undefined => {
   const code: unknown =
     cause instanceof Error ? Reflect.get(cause, "code") : undefined;
   return code === "ENOENT" || code === "ENOTDIR" ? code : undefined;
 };
 
-/** OCI layout decisions supplied to the shared provider failure owner. */
 const layoutFailureDialect = (
   input: InspectOciImageLayoutInput,
 ): ProviderFailureDialect => ({
@@ -80,15 +78,12 @@ const layoutFailureDialect = (
         `${cause.message} Select an OCI image-layout directory containing oci-layout, index.json, and blobs/.`,
         { ...options, cause },
       );
-    // A missing selection, or one under a regular-file ancestor, is a bad
-    // `path` rather than an I/O failure; other root I/O stays an I/O failure.
     if (
       cause instanceof DirectoryArtifactRootFailure &&
       cause.reason === "io"
     ) {
       const code = selectionErrorCode(cause.cause);
       if (code !== undefined) {
-        // The path is well formed; no directory resolves at it.
         const message = `No directory can be read at the selected path (${code}): ${input.path}.`;
         return new AnalysisInputError(
           OPERATION,
@@ -121,6 +116,7 @@ const layoutFailureDialect = (
       const parameter = (
         Object.keys(OCI_IMAGE_LAYOUT_BUDGETS) as OciImageLayoutBudget[]
       ).find((name) => name === limit.name);
+      const { limit: _ignoredLimit, ...restOptions } = options ?? {};
       return parseLimitConstraint(
         OPERATION,
         limit.name === "max_entries" || limit.name === "max_descriptors"
@@ -130,9 +126,9 @@ const layoutFailureDialect = (
         {
           path: input.path,
           retryable: false,
-          ...options,
+          ...restOptions,
           ...(parameter === undefined
-            ? {}
+            ? { limit: undefined }
             : {
                 limit: {
                   ...ociImageLayoutBudgetLimit(parameter, limit.maximum),
@@ -151,13 +147,10 @@ const layoutFailureDialect = (
       options,
     );
     if (formatFailure !== undefined) return formatFailure;
-    // A cancelled read goes to the shared cancellation path.
     if (cause instanceof ArtifactReaderFailure && cause.reason !== "cancelled")
       return translateArtifactFailure(OPERATION, input.path, cause);
     return undefined;
   },
-  // A file read whose handle close failed reports its own parse outcome as
-  // primary, with the unresolved close bound to that read's exact lease.
   readCleanup: (read, primary) => {
     if (primary === undefined) {
       return translateArtifactFailure(OPERATION, input.path, read);
@@ -168,8 +161,6 @@ const layoutFailureDialect = (
       { reason: read.cleanup.reason },
       { operation: OPERATION, cause: read },
     );
-    // The parser attaches the completed layout hash to the read, not to the
-    // classified parse failure, so carry it over before composing.
     if (read.partialObservation !== undefined)
       primary.retainPartialObservation(read.partialObservation);
     bindArtifactFileCleanup(read, cleanup);
@@ -196,7 +187,6 @@ const layoutFailureDialect = (
 const layoutFailure = (cause: unknown, input: InspectOciImageLayoutInput) =>
   classifyProviderFailure(cause, layoutFailureDialect(input));
 
-/** Portable parser over one bounded, identity-checked directory. */
 export class OciImageLayoutProvider {
   readonly identity = OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -234,7 +224,6 @@ export class OciImageLayoutProvider {
         }
         const closed = await this.#resources.release(owner);
         if (closed.kind === "failed") {
-          // A completed inventory survives as the cleanup failure's partial.
           if (outcome.kind === "completed")
             throw this.#resources.cleanupFailure(
               outcome,
@@ -249,7 +238,6 @@ export class OciImageLayoutProvider {
             { kind: "completed" },
             [closed],
           );
-          // The parse's own failure, with its partial facts, stays primary.
           return err(
             analysisErrorWithCleanupDependencies(
               layoutFailure(outcome.cause, input),

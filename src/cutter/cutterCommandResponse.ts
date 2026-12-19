@@ -7,11 +7,7 @@ type Parent = {
   readonly commandOutput: boolean;
 };
 
-/** Decode authenticated JSON-mode command replies with exact output integers. */
 export const parseCutterCommandResponse = (text: string): unknown => {
-  // Integers outside the safe range need at least 16 digits. Keep ordinary
-  // replies on the native path and avoid a source reviver's per-node storage
-  // when a large output does contain an unsafe integer.
   if (!/\d{16}/u.test(text)) return JSON.parse(text) as unknown;
 
   const parents: Parent[] = [];

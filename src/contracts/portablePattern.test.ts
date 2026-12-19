@@ -11,9 +11,6 @@ import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import { projectPortablePattern } from "./portablePattern.js";
 
-// Short strings over an alphabet that reaches every class boundary the
-// projection reasons about: ASCII letters, digits, punctuation, whitespace,
-// line terminators, NUL, non-ASCII spaces and letters, and a lone surrogate.
 const ALPHABET = [
   "a",
   "Z",
@@ -47,7 +44,6 @@ const ALPHABET = [
   "n",
 ];
 
-// Cover each pair and the final class boundary in ^\S\W\D$.
 const samples = [
   "",
   ...ALPHABET,
@@ -64,10 +60,9 @@ const SOURCES = [
   ["^\\/", "/tmp"],
   ["^\\d+$", "0727"],
   ["^[A-Za-z0-9._-]+$", "module-name_1.js"],
-  // Advertised before projection (input and output catalogs).
   ["^-?\\d+$", "-27"],
   ["^[^\\s\\x5b\\x5d]+$", "name:"],
-  ["^[^\\x00\\s\"']+$", "multipart/mixed"],
+  ["^[^\\x00\\s\"']+(?: +[^\\x00\\s\"']+)*$", "adb-A1 (2)._adb._tcp"],
   ["^(?:....)*$", "aZ07"],
   ["^1\\.0\\.\\d+$", "1.0.22"],
   ["^\\x2F(?:[^\\x2F\\x5C]|$)", "/example"],
@@ -81,7 +76,6 @@ const SOURCES = [
     "^[\\x01-\\x20]*(?:\\+|-)?(?:NaN|Infinity|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE](?:\\+|-)?\\d+)?[fFdD]?|0[xX](?:[\\da-fA-F]+(?:\\.[\\da-fA-F]*)?|\\.[\\da-fA-F]+)[pP](?:\\+|-)?\\d+[fFdD]?))[\\x01-\\x20]*$",
     " +0x1.9p-2F ",
   ],
-  // Constructs other engines refuse.
   ["^[^\\0]*$", "abc😀"],
   ["^[^\\uD800-\\uDFFF]*$", "fox😀"],
   ["^[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])", "demo-1"],
@@ -115,8 +109,6 @@ describe("portable pattern projection", () => {
       const projected = new RegExp(projection.pattern, "u");
       expect(original.test(witness), "canonical witness").toBe(true);
       expect(projected.test(witness), "portable witness").toBe(true);
-      // Engines differ only on astral characters (see `projectPortablePattern`):
-      // V8 without `u` matches UTF-16 units, the other modes code points.
       for (const flags of ["", "v"]) {
         const mode = new RegExp(projection.pattern, flags);
         if (flags === "v" || !/[\u{10000}-\u{10FFFF}]/u.test(witness))
@@ -134,7 +126,6 @@ describe("portable pattern projection", () => {
       if (projection.kind === "exact")
         expect(differences.map((value) => JSON.stringify(value))).toEqual([]);
       else
-        // A wider projection may only admit more strings.
         expect(
           differences
             .filter((value) => original.test(value))
@@ -143,8 +134,6 @@ describe("portable pattern projection", () => {
     },
   );
 
-  // An astral literal is two UTF-16 units in V8 without `u`; a one-or-two
-  // unit atom would backtrack exponentially under a repeat.
   it.each([
     "^(a)\\1$",
     "^(?<n>a)\\k<n>$",
@@ -173,7 +162,6 @@ describe("portable pattern projection", () => {
     });
     if (projected.kind === "unexpressible") throw new Error("Expected a form");
     const large = "A".repeat(8 * 1024 * 1024);
-    // V8 `v` mode overflows on any long class repetition, the source included.
     for (const flags of ["", "u"])
       expect(new RegExp(projected.pattern, flags).test(large)).toBe(true);
   });
@@ -196,7 +184,6 @@ describe("portable pattern projection", () => {
 const PRESENTERS = [
   [
     "input",
-    // The input schema a client receives: presentation, then the dialect.
     (schema: Record<string, unknown>) =>
       advertiseToolInput(
         undefined,
@@ -247,13 +234,10 @@ describe("advertised pattern presentation", () => {
   it.each(PRESENTERS)(
     "keeps only widening around a widened %s pattern",
     (kind, present) => {
-      // Widening a pattern under `not` would narrow the enclosing schema.
       const negated = present(
         property({ type: "string", not: { pattern: lookAround } }),
       );
       expect(negated).toEqual(property({ type: "string" }));
-      // Exact re-emission keeps an output negation; the advertised input
-      // dialect has no `not`, so the input drops it.
       expect(
         present(property({ type: "string", not: { pattern: "^\\d+$" } })),
       ).toEqual(
@@ -263,7 +247,6 @@ describe("advertised pattern presentation", () => {
             : { type: "string", not: { pattern: "^[0-9]+$" } },
         ),
       );
-      // A widened branch could match alongside a sibling, so `oneOf` becomes `anyOf`.
       expect(
         present(
           property({
@@ -275,7 +258,6 @@ describe("advertised pattern presentation", () => {
         ),
       ).toEqual(
         property({
-          // The input dialect types a union whose branches share one type.
           ...(kind === "input" ? { type: "string" } : {}),
           anyOf: [
             { type: "string", pattern: "^[a-z]+$" },
@@ -333,8 +315,6 @@ describe("advertised pattern presentation", () => {
         type: "object",
         properties: { name: { not: { $dynamicRef: "#name" } } },
       };
-      // Ajv does not resolve this dynamic anchor, so check the structure: the
-      // negation of a widened target cannot remain.
       const presented = present(schema);
       expect(JSON.stringify(presented)).not.toContain(lookAround);
       expect(
@@ -350,7 +330,6 @@ describe("advertised pattern presentation through pointers", () => {
   it.each(PRESENTERS)(
     "keeps %s pointers valid into locations presentation may remove",
     (_kind, present) => {
-      // A widened `oneOf` becomes `anyOf`; a widened `not` or `if` is dropped.
       const widened = { type: "string", pattern: lookAround };
       const schema = {
         $defs: {
@@ -388,8 +367,6 @@ describe("advertised pattern presentation through pointers", () => {
   it.each(PRESENTERS)(
     "reads %s pointer segments by schema position, not by spelling",
     (_kind, present) => {
-      // `properties` and `items` here are definition names, so the `not`
-      // after each is the removable keyword, not a map entry.
       const widened = { type: "string", pattern: lookAround };
       const schema = {
         $defs: { properties: { not: widened }, items: { not: widened } },
@@ -502,8 +479,6 @@ describe("advertised pattern presentation through collapsing unions", () => {
   it.each(PRESENTERS)(
     "keeps %s pointers valid into a union whose relaxed reference becomes boolean",
     (_kind, present) => {
-      // Relaxing the reference into `flags` leaves `outer`'s first branch a
-      // plain boolean; `outer` must still keep the branch `item` targets.
       const schema = {
         $defs: {
           flags: { anyOf: [{ type: "boolean" }, { type: "boolean" }] },
@@ -528,8 +503,6 @@ describe("advertised pattern presentation through collapsing unions", () => {
   it.each(PRESENTERS)(
     "keeps %s pointers valid into a union whose resource reference relaxes",
     (_kind, present) => {
-      // The widened sibling pattern relaxes the reference to the embedded
-      // resource, leaving both branches boolean after normalization.
       const schema = {
         $defs: {
           bool: { $id: "https://example.test/bool", type: "boolean" },
@@ -551,8 +524,6 @@ describe("advertised pattern presentation through collapsing unions", () => {
   it.each(PRESENTERS)(
     "does not collapse %s draft-07 references with ignored literal siblings",
     (_kind, present) => {
-      // Embedded resources are unresolved here, so once a pattern widens the
-      // references relax; draft-07 ignores each reference's `const` sibling.
       const schema = {
         $schema: "http://json-schema.org/draft-07/schema#",
         definitions: {

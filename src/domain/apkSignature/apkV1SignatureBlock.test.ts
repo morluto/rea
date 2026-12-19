@@ -23,7 +23,6 @@ import {
 } from "../../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import { decodeV1SignatureBlock } from "./apkV1SignatureBlock.js";
 
-// Fixed input boundaries exercise the decoder without importing its internal limits.
 const MAX_V1_BLOCK_CERTIFICATES = 32;
 const MAX_V1_SIGNER_INFOS = 32;
 const MAX_ASN1_ELEMENTS = 65_536;
@@ -127,7 +126,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
       certificates: [LEAF_CERTIFICATE],
       signerInfos: [signerInfo({ names: LEAF_CERTIFICATE })],
     });
-    // Re-wrap the outer ContentInfo with an indefinite length.
     const definite = decoded(inner);
     const header = inner[1]! > 0x80 ? 2 + (inner[1]! & 0x7f) : 2;
     const ber = indefinite(0x30, inner.subarray(header));
@@ -171,7 +169,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
         }),
       ).kind,
     ).toBe("malformed-pkcs7");
-    // An unterminated indefinite length must not be read as complete.
     expect(errorOf(Uint8Array.from([0x30, 0x80, 0x05, 0x00])).kind).toBe(
       "malformed-pkcs7",
     );
@@ -214,7 +211,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
       resource: "asn1-elements",
       limit: MAX_ASN1_ELEMENTS,
     });
-    // Deep nesting is bounded before recursion can exhaust the stack.
     let nested: Uint8Array = Uint8Array.from([0x05, 0x00]);
     for (let i = 0; i < 64; i += 1) nested = indefinite(0x30, nested);
     expect(errorOf(nested)).toEqual({
@@ -314,7 +310,6 @@ it("matches supported issuer strings across encodings and RDN attribute order, p
     ),
   ).toBeNull();
   expect(identify(withIssuer(ROOT_CERTIFICATE, equivalent))).toBeNull();
-  // Unsupported string forms never become equal merely from display similarity.
   expect(
     identify(
       withIssuer(
@@ -326,8 +321,6 @@ it("matches supported issuer strings across encodings and RDN attribute order, p
 });
 
 it("matches v1 signer serials by signed INTEGER value, preserving raw certificates", () => {
-  // apksig tolerates redundant sign padding, although DER requires minimal
-  // encoding. A sign octet remains significant when the next high bit differs.
   const identify = (certificate: Uint8Array, serial: Uint8Array) => {
     const block = decoded(
       signedDataBlock({
@@ -361,7 +354,6 @@ it("matches v1 signer serials by signed INTEGER value, preserving raw certificat
     expect(identify(paddedCertificate, canonical)).toBe(0);
     expect(identify(paddedCertificate, padded)).toBe(0);
   }
-  // 0x00 0x80 is +128; a bare 0x80 is -128. 0xff 0x7f is -129, not 0x7f.
   expect(
     identify(
       withSerial(LEAF_CERTIFICATE, tlv(0x02, Uint8Array.of(0x00, 0x80))),

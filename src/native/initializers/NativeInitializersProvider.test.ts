@@ -50,17 +50,15 @@ it.each([true, false])(
 
 const elf64WithAndroidPackedRela = (packed: Buffer): Buffer => {
   const file = Buffer.alloc(Math.max(0x600, 0x300 + packed.length));
-  // ELF64 little-endian ET_DYN x86_64 header
   file.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
   file.writeUInt16LE(3, 16);
   file.writeUInt16LE(62, 18);
   file.writeUInt32LE(1, 20);
-  file.writeBigUInt64LE(64n, 32); // e_phoff
-  file.writeUInt16LE(64, 52); // e_ehsize
-  file.writeUInt16LE(56, 54); // e_phentsize
-  file.writeUInt16LE(2, 56); // e_phnum
+  file.writeBigUInt64LE(64n, 32);
+  file.writeUInt16LE(64, 52);
+  file.writeUInt16LE(56, 54);
+  file.writeUInt16LE(2, 56);
 
-  // PT_LOAD covering the full file at VA 0
   file.writeUInt32LE(1, 64);
   file.writeUInt32LE(7, 68);
   file.writeBigUInt64LE(0n, 72);
@@ -70,7 +68,6 @@ const elf64WithAndroidPackedRela = (packed: Buffer): Buffer => {
   file.writeBigUInt64LE(BigInt(file.length), 104);
   file.writeBigUInt64LE(1n, 112);
 
-  // PT_DYNAMIC at 0x200 with 6 entries (96 bytes)
   const dynOffset = 0x200;
   file.writeUInt32LE(2, 120);
   file.writeUInt32LE(6, 124);
@@ -100,7 +97,6 @@ const elf64WithAndroidPackedRela = (packed: Buffer): Buffer => {
 it("bounds Android APS2 packed relocation tables with max_structure_bytes and reports details.limit", async () => {
   const dir = await createTestTempDirectory("rea-native-init-aps2-");
   const target = join(dir, "aps2.so");
-  // 100 RELA64 entries = 2,400 expanded bytes (exceeds 1,024, fits in 4,096).
   const packed = aps2Table([100, 0x180 - 8, 100, 15, 8, 8, 0x100]);
   await writeFile(target, elf64WithAndroidPackedRela(packed));
   const provider = new NativeInitializersProvider();
@@ -140,7 +136,6 @@ it("bounds Android APS2 packed relocation tables with max_structure_bytes and re
     expect(admitted.value.entries).toHaveLength(1);
     expect(admitted.value.entries[0]?.value_va).toBe("0x100");
 
-    // Non-APS2 garbage exceeding max_structure_bytes remains malformed, not a budget refusal.
     const badPath = join(dir, "non-aps2.so");
     await writeFile(
       badPath,
@@ -160,9 +155,8 @@ it("bounds Android APS2 packed relocation tables with max_structure_bytes and re
       ),
     ).toBe(true);
 
-    // Omitting max_structure_bytes enforces the 16 MiB default and raising it admits >16 MiB tables.
     const largePath = join(dir, "aps2-large.so");
-    const largeCount = 700_000; // 700,000 * 24 = 16,800,000 > 16 MiB
+    const largeCount = 700_000;
     const largePacked = aps2Table([
       largeCount,
       0x180 - 8,

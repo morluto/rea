@@ -76,7 +76,6 @@ it("refuses an unsupported host before reading the mitmdump configuration", asyn
     .catch((cause: unknown) => cause);
   if (!(refusal instanceof AnalysisCapabilityUnavailableError))
     throw new Error("Expected a capability refusal");
-  // The variable is already set; the remediation names the host instead.
   expect(projectAnalysisError(refusal)).toMatchObject({
     code: "capability_unavailable",
     remediation: {
@@ -99,7 +98,6 @@ it("keeps the admitted decoder environment across adapter preparation and refres
         format: "har",
         identity: HAR_CAPTURE_PROVIDER_IDENTITY,
         command: async (_, selectedRuntime) => {
-          // Adapter preparation can yield while callers reconfigure the next operation.
           await Promise.resolve();
           environment.REA_CAPTURE_TEST_VALUE = "changed-during-preparation";
           return {
@@ -169,7 +167,6 @@ fs.writeFileSync(request.reply_path, ${JSON.stringify(JSON.stringify({ ok: true,
         { mode: 0o700 },
       );
     }
-    // Exercise the Linux adapter gate while the actual owned inert child uses this host.
     const command = MitmproxyCaptureAdapter.prototype.command;
     vi.spyOn(MitmproxyCaptureAdapter.prototype, "command").mockImplementation(
       function (this: MitmproxyCaptureAdapter, request, runtime) {

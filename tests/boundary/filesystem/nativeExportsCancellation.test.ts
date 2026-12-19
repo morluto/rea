@@ -21,7 +21,6 @@ const PE_NAME = "cancellable_export";
 const PE_FORWARDER = "dependency.cancellable_export";
 type PeStage = "names" | "addresses" | "aliases";
 
-/** Keep each large PE traversal separate, including many aliases of one slot. */
 const peCheckpointImage = (stage: PeStage): Buffer => {
   const functionCount = stage === "addresses" ? PE_ROWS : 1;
   const nameCount = stage === "addresses" ? 0 : PE_ROWS;
@@ -69,8 +68,6 @@ describe("ELF export parsing cancellation", () => {
       .mockImplementation((...args) => {
         const result = readSymbol(...args);
         decoded += 1;
-        // Queue the interrupt only after real parsing began, not during the
-        // asynchronous file read. The production decoder remains unchanged.
         if (decoded === 17)
           interrupt = setImmediate(() => controller.abort(reason));
         return result;
@@ -149,8 +146,6 @@ describe("ELF export parsing cancellation", () => {
         if (cancelled.ok)
           throw new Error("Expected cancellation during version traversal");
         expect(cancelled.error.cause).toBe(reason);
-        // Positional version traversal precedes symbol decoding. No exported
-        // symbol is read before the queued cancellation is observed.
         expect(symbols).not.toHaveBeenCalled();
       } finally {
         clearImmediate(interrupt);
@@ -180,8 +175,6 @@ describe("PE export parsing cancellation", () => {
         if (visited === 17)
           interrupt = setImmediate(() => controller.abort(reason));
       };
-      // Forward every real read and text-budget charge, scheduling cancellation
-      // only after the selected parser loop has actually processed entries.
       const byteLength = Buffer.byteLength;
       const retained = vi
         .spyOn(Buffer, "byteLength")

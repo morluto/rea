@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -24,21 +25,16 @@ import {
   sequenceNumber,
   spelledLike,
   type ClockFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
-/** A clock value counts as written by the request when it lies this close to the request's start. */
 const CLOCK_WINDOW_MS = 10 * 60_000;
 
-/** A created object's clocks lie at most this long after the request that stamped them, as a read's restamp of a write's lies from it. */
 const NESTED_WINDOW_MS = 2_000;
 
-/** A clock stored in whole seconds may read up to this long before the request that stamped it. */
 const TRUNCATION_MS = 1_000;
 
-/** An opaque generated token: letters and digits, optionally `_` or `-`, long enough to name one entity. */
 const OPAQUE_TOKEN = /^[A-Za-z0-9_-]{16,64}$/u;
 
-/** Verbs a field naming who last changed an entity starts with, where its `created` counterpart names who made it. */
 const CHANGED_BY: ReadonlySet<string> = new Set([
   "modified",
   "updated",
@@ -46,13 +42,10 @@ const CHANGED_BY: ReadonlySet<string> = new Set([
   "changed",
 ]);
 
-/** Trailing words that name a reference rather than what it refers to. */
 const REFERENCE_WORDS: ReadonlySet<string> = new Set(["id", "ids", "name"]);
 
-/** The shortest sent text a derived value must show to come from it. */
 const DERIVED_TEXT_MIN = 8;
 
-/** A value naming one of a few states, as `draft` or `published` does. */
 const STATE_WORD = /^[a-z][a-z_-]{0,23}$/u;
 
 export const isClockNear = (
@@ -67,7 +60,6 @@ export const isClockNear = (
   );
 };
 
-/** Whether a value is an opaque token other than a UUID or clock, spelled like the exemplar when one is given. */
 export const isOpaqueToken = (
   value: JsonValue | undefined,
   exemplar?: JsonValue,
@@ -81,7 +73,6 @@ export const isOpaqueToken = (
   !isUuid(value) &&
   readClock(value) === undefined;
 
-/** A body that wraps one object in a one-element array under its only member, as `{"posts":[{...}]}` does: the member and the object. */
 export const envelopeOf = (
   body: JsonValue | undefined,
 ): { readonly member: string; readonly object: JsonObject } | undefined => {
@@ -94,7 +85,6 @@ export const envelopeOf = (
     : undefined;
 };
 
-/** A call's body as a plan with this envelope takes it: the object it wraps, the body itself without one, or undefined when the envelope is missing. */
 export const unenveloped = (
   body: JsonValue | undefined,
   envelope: string | undefined,
@@ -104,7 +94,6 @@ export const unenveloped = (
   return wrapped?.member === envelope ? wrapped.object : undefined;
 };
 
-/** The request object and its wrapping, decided once from known entity fields and retained by the plan. */
 export const plannedBody = (
   body: JsonValue | undefined,
   plan: { readonly built: boolean; readonly envelope: string | undefined },
@@ -122,7 +111,6 @@ export const plannedBody = (
     : undefined;
 };
 
-/** Whether two queries name the same values; a query repeating a name with another value matches none. */
 export const sameQuery = (
   left: string | null | undefined,
   right: string | null | undefined,
@@ -131,7 +119,6 @@ export const sameQuery = (
   return key !== undefined && key === queryKey(right);
 };
 
-/** Allow omitted query arguments and require each supplied value to match the captured write. */
 export const validatePinnedQuery = (
   recorded: string | null | undefined,
   call: ReadonlyMap<string, string>,
@@ -150,13 +137,13 @@ export const validatePinnedQuery = (
   );
 };
 
-/** Whether the type's other entities hold the field as objects agreeing with this one but in the members, which hold other clocks. */
 const sharedBesides = (
   field: string,
   object: JsonObject,
   members: readonly string[],
   others: readonly JsonObject[],
 ): boolean => {
+  const clocks = new Set(members);
   const held = others.flatMap((other) => {
     const value = ownMember(other, field);
     return value !== undefined && isObject(value) ? [value] : [];
@@ -166,7 +153,7 @@ const sharedBesides = (
     held.every((other) =>
       [...new Set([...Object.keys(other), ...Object.keys(object)])].every(
         (key) =>
-          members.includes(key)
+          clocks.has(key)
             ? readClock(ownMember(other, key)) !== undefined &&
               !same(ownMember(other, key), ownMember(object, key))
             : same(ownMember(other, key), ownMember(object, key)),
@@ -175,7 +162,6 @@ const sharedBesides = (
   );
 };
 
-/** The nested-clock rule for an object whose members hold clocks in one format, when the type shows them stamped per entity. */
 const nestedRule = (
   field: string,
   object: JsonObject,
@@ -199,7 +185,6 @@ const nestedRule = (
     : undefined;
 };
 
-/** The rule for an object field an update changed only in clocks the request wrote. */
 export const nestedClockRule = (
   field: string,
   values: { readonly before: JsonValue | undefined; readonly after: JsonValue },
@@ -222,7 +207,6 @@ export const nestedClockRule = (
     : undefined;
 };
 
-/** On a create, an object whose every clock the request stamped, where the type's other entities show the same object stamped otherwise. */
 export const createdNestedClock = (
   field: string,
   value: JsonValue,
@@ -236,7 +220,6 @@ export const createdNestedClock = (
   const members = Object.keys(value).filter(
     (key) => readClock(value[key]) !== undefined,
   );
-  // A clock read before the request, past a whole second's truncation, belongs to an entity made earlier.
   const stamped = members.every((key) => {
     const ms = readClock(ownMember(value, key))!.ms;
     return ms >= startMs - TRUNCATION_MS && ms <= startMs + NESTED_WINDOW_MS;
@@ -244,7 +227,6 @@ export const createdNestedClock = (
   return stamped ? nestedRule(field, value, members, evidence.type) : undefined;
 };
 
-/** Whether an application that answers a clock as `written` stores it as `read` spells it: both ISO, the read at a coarser precision and otherwise alike. Replay and serving respell an update's clocks by this one rule. */
 export const readSpellsCoarser = (
   written: JsonValue | undefined,
   read: JsonValue | undefined,
@@ -258,7 +240,6 @@ export const readSpellsCoarser = (
   );
 };
 
-/** An update's fields as its application stores them: each clock at the coarser precision its plan's read-back spelled it. */
 export const readSpelledClocks = (
   rules: readonly FieldRule[],
   written: JsonObject,
@@ -282,7 +263,6 @@ export const readSpelledClocks = (
   return fields;
 };
 
-/** Whether a clock is one a request starting at `startMs` stamped, in the given format. */
 export const stampedBy = (
   value: JsonValue | undefined,
   format: ClockFormat,
@@ -298,7 +278,6 @@ export const stampedBy = (
   );
 };
 
-/** The largest integer the objects hold at a member, spelled as the exemplar spells it. */
 const largestAt = (
   objects: readonly JsonObject[],
   member: string,
@@ -313,7 +292,6 @@ const largestAt = (
   return largest;
 };
 
-/** The objects held entities keep at a field. */
 export const heldObjects = (
   entities: readonly JsonObject[],
   field: string,
@@ -323,7 +301,6 @@ export const heldObjects = (
     return value !== undefined && isObject(value) ? [value] : [];
   });
 
-/** One past the largest integer held objects show at a member, never below a start. */
 export const nextMadeCount = (
   objects: readonly JsonObject[],
   count: { readonly member: string; readonly start: number },
@@ -336,11 +313,6 @@ export const nextMadeCount = (
   );
 };
 
-/**
- * On a create, an object the application made with the entity: members holding a clock the request stamped, others the
- * entity's own identity or one past the largest integer held objects show there, and the rest as every held object
- * shows them. Undefined without a stamped clock, since only that shows the request made the object.
- */
 export const createdMadeObject = (
   field: string,
   value: JsonValue,
@@ -370,15 +342,15 @@ export const createdMadeObject = (
   )
     return undefined;
   const id = scalarText(ownMember(evidence.entity, evidence.idField));
+  const varying = new Set(clocks);
   const own = keys.filter(
     (key) =>
-      !clocks.includes(key) &&
-      id !== undefined &&
-      scalarText(value[key]) === id,
+      !varying.has(key) && id !== undefined && scalarText(value[key]) === id,
   );
+  for (const key of own) varying.add(key);
   const held = heldObjects(evidence.type, field);
   const counts = keys.flatMap((key) => {
-    if (clocks.includes(key) || own.includes(key)) return [];
+    if (varying.has(key)) return [];
     const integer = sequenceNumber(value[key]);
     const largest = largestAt(held, key, value[key]);
     return integer !== undefined &&
@@ -387,11 +359,7 @@ export const createdMadeObject = (
       ? [{ member: key, start: integer }]
       : [];
   });
-  const varying = new Set([
-    ...clocks,
-    ...own,
-    ...counts.map(({ member }) => member),
-  ]);
+  for (const { member } of counts) varying.add(member);
   const alike = held.every((object) =>
     [...new Set([...Object.keys(object), ...keys])].every(
       (key) =>
@@ -403,7 +371,6 @@ export const createdMadeObject = (
     : undefined;
 };
 
-/** A served made object: the exemplar's, its clocks set to the write's clock and each count to the value `next` gives; its own members follow the entity's identity once written. */
 export const madeObjectValue = (
   base: JsonValue | undefined,
   rule: Extract<FieldRule, { rule: "made-object" }>,
@@ -423,7 +390,6 @@ export const madeObjectValue = (
   return ok(made);
 };
 
-/** A served nested clock: the object the entity holds, or the observed one for a create, with its stamped members set to the clock. */
 export const nestedClockValue = (
   base: JsonValue | undefined,
   rule: Extract<FieldRule, { rule: "nested-clock" }>,
@@ -436,7 +402,6 @@ export const nestedClockValue = (
       })
     : err(`The entity holds no ${rule.field} object for the write to stamp.`);
 
-/** A created opaque token's proof: independent generation, an unsupported nested link, or insufficient evidence. */
 export const createdToken = (
   field: string,
   entity: JsonObject,
@@ -467,16 +432,13 @@ export const createdToken = (
   return "independent";
 };
 
-/** What judging an unsent change reads: the entity before and after, the call's body and the type's other entities. */
 export interface ChangeEvidence {
   readonly before: JsonObject;
   readonly after: JsonObject;
   readonly call: { readonly body: JsonObject };
-  /** The type's other entities, none of which may hold a value the update generated. */
   readonly others: readonly JsonObject[];
 }
 
-/** An update's new opaque token: not sent, not held elsewhere, spelled like the one it replaced. */
 export const freshToken = (
   evidence: ChangeEvidence,
   field: string,
@@ -495,7 +457,6 @@ export const freshToken = (
   );
 };
 
-/** A name's words, lower case: camel case, `_`, `-` and spaces split them. */
 const wordsOf = (name: string): string[] =>
   name
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
@@ -503,14 +464,12 @@ const wordsOf = (name: string): string[] =>
     .split(/[^a-z0-9]+/u)
     .filter((word) => word.length > 0);
 
-/** A name without the trailing words that make it a reference: `assignedUserId` and `assignedUserName` share `assigned user`. */
 const referentOf = (name: string): string => {
   const words = wordsOf(name);
   while (words.length > 1 && REFERENCE_WORDS.has(words.at(-1)!)) words.pop();
   return words.join(" ");
 };
 
-/** The words of the `created…by` counterpart of a `modified…by`-style field, as `createdByName` is `modifiedByName`'s. */
 const creatorOf = (field: string): string | undefined => {
   const words = wordsOf(field);
   const at = words[0] === "last" ? 1 : 0;
@@ -519,7 +478,6 @@ const creatorOf = (field: string): string | undefined => {
     : undefined;
 };
 
-/** The acting user an update stamps on a `modified…by`-style field, as the entity's `created…by` counterpart already names them. */
 export const stampRule = (
   evidence: ChangeEvidence,
   field: string,
@@ -528,7 +486,6 @@ export const stampRule = (
   const creator = creatorOf(field);
   if (typeof after !== "string" || after.length === 0 || creator === undefined)
     return undefined;
-  // A field naming what the call sent refers to that, not to the acting user.
   if (
     Object.keys(evidence.call.body).some(
       (member) => referentOf(member) === referentOf(field),
@@ -542,33 +499,33 @@ export const stampRule = (
     : undefined;
 };
 
-/** The other `…by` field naming the acting user (`modifiedById` beside `modifiedByName`), stamped with it when the recorded call shows it at its `created…by` counterpart's value. */
 export const pairedStamps = (
   evidence: ChangeEvidence,
   rules: readonly FieldRule[],
 ): FieldRule[] => {
+  const stamps = rules.filter((rule) => rule.rule === "stamp");
+  if (stamps.length === 0) return [];
   const ruled = new Set(rules.map((rule) => rule.field));
-  return rules.flatMap((rule) =>
-    rule.rule === "stamp"
-      ? Object.keys(evidence.after).flatMap((sibling): FieldRule[] => {
-          const value = evidence.after[sibling] ?? null;
-          const creator = creatorOf(sibling);
-          return !ruled.has(sibling) &&
-            value !== null &&
-            creator !== undefined &&
-            referentOf(sibling) === referentOf(rule.field) &&
-            Object.entries(evidence.before).some(
-              ([other, held]) =>
-                same(held, value) && wordsOf(other).join(" ") === creator,
-            )
-            ? [{ field: sibling, rule: "stamp", value }]
-            : [];
-        })
-      : [],
-  );
+  const targets = stamps.map((rule) => referentOf(rule.field));
+  const requested = new Set(targets);
+  const creators = new Map<string, JsonValue[]>();
+  for (const [name, value] of Object.entries(evidence.before))
+    appendToMapList(creators, wordsOf(name).join(" "), value);
+  const pairs = new Map<string, FieldRule[]>();
+  for (const [field, value] of Object.entries(evidence.after)) {
+    if (ruled.has(field) || value === null) continue;
+    const creator = creatorOf(field);
+    if (creator === undefined) continue;
+    const key = referentOf(field);
+    if (
+      requested.has(key) &&
+      creators.get(creator)?.some((held) => same(held, value))
+    )
+      appendToMapList(pairs, key, { field, rule: "stamp", value });
+  }
+  return targets.flatMap((key) => pairs.get(key) ?? []);
 };
 
-/** A sent string's text, markup aside: what a value derived from it shows. */
 const textOf = (value: JsonValue | undefined): string | undefined =>
   typeof value === "string"
     ? value
@@ -577,7 +534,6 @@ const textOf = (value: JsonValue | undefined): string | undefined =>
         .trim()
     : undefined;
 
-/** A value an update derived from the one member it sent and stores nowhere: one that shows that member's text. */
 export const derivedRule = (
   evidence: ChangeEvidence,
   field: string,
@@ -606,7 +562,6 @@ export const derivedRule = (
     : undefined;
 };
 
-/** Why a call cannot take an update's rules: a derived value for an entity holding another than the recorded one, or a held clock not sent or sent otherwise than the entity holds it. */
 export const stampProblem = (
   rules: readonly FieldRule[],
   before: JsonObject,
@@ -630,7 +585,6 @@ export const stampProblem = (
   return undefined;
 };
 
-/** The identity values of the objects an entity nests, by the stem of the field each sits under: what a member like `collection_id` names. */
 const nestedIdentities = (entity: JsonObject): Map<string, Set<string>> => {
   const index = new Map<string, Set<string>>();
   for (const [field, nested] of Object.entries(entity)) {
@@ -646,7 +600,6 @@ const nestedIdentities = (entity: JsonObject): Map<string, Set<string>> => {
   return index;
 };
 
-/** Whether a state word goes with other values elsewhere: one entities share, where every entity in another state holds a field the new one leaves null, or the reverse. */
 const stateOf = (
   entity: JsonObject,
   member: string,
@@ -657,7 +610,6 @@ const stateOf = (
   const held = type.flatMap((other) =>
     Object.hasOwn(other, member) ? [JSON.stringify(other[member])] : [],
   );
-  // A value every entity holds its own of names it, not a state.
   if (new Set(held).size === held.length) return false;
   const others = type.filter(
     (other) => Object.hasOwn(other, member) && !same(other[member], value),
@@ -676,17 +628,12 @@ const stateOf = (
   );
 };
 
-/**
- * Echoed members accepted only with their recorded value: one naming an object the entity nests, which serving
- * would keep as recorded, and on a create a state other fields go with.
- */
 export const pinnedEchoes = (
   entity: JsonObject,
   body: JsonObject,
   type?: readonly JsonObject[],
 ): Set<string> => {
   const nested = nestedIdentities(entity);
-  // A member names the object nested under the field it refers to, as `collection_id` does `collection`.
   const namesNested = (member: string, value: JsonValue): boolean => {
     const text = scalarText(value);
     return (
@@ -703,10 +650,6 @@ export const pinnedEchoes = (
   );
 };
 
-/**
- * A write's fields as stored: each nested clock as the first later read of the entity shows it restamped, else as the
- * call showed it.
- */
 export const restampedFields = (
   search: ObservationSearch,
   target: Parameters<typeof laterObservation>[1],
@@ -730,7 +673,6 @@ export const restampedFields = (
   return fields;
 };
 
-/** A read's object where it differs from a write's only in the stamped members, each within seconds: the instant the application stored. */
 export const storedRestamp = (
   own: JsonValue | undefined,
   read: JsonValue | undefined,
@@ -738,8 +680,9 @@ export const storedRestamp = (
 ): JsonValue | undefined => {
   if (own === undefined || read === undefined) return undefined;
   if (!isObject(own) || !isObject(read)) return undefined;
+  const clocks = new Set(members);
   for (const key of new Set([...Object.keys(own), ...Object.keys(read)])) {
-    if (!members.includes(key)) {
+    if (!clocks.has(key)) {
       if (!same(ownMember(own, key), ownMember(read, key))) return undefined;
       continue;
     }

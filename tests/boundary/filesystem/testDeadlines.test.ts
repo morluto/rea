@@ -4,8 +4,6 @@ import {
   TEST_DEADLINE_MS,
 } from "../../support/testDeadlines.js";
 
-// These probes read the deadline Vitest collected, so they fail if project
-// inheritance or tag resolution stops applying the configured policy.
 const scale = inject("testDeadlineScale");
 
 it("applies the built project deadline to an untagged test", ({ task }) => {

@@ -47,8 +47,8 @@ paths must be absolute.
   - `JUMP_TABLE32`
   - `ABS_JUMP_TABLE32`
   - Any other kind stays the numeric `uint16`.
-- `owner` is the greatest decoded start at or before that VM address, with
-  that start's index.
+- `owner` gives the greatest decoded start at or before that VM address
+  and its index, or `null` when no such start is available.
 - `coverage` counts every start and every complete 8-byte data entry. It also
   counts duplicate commands, commands whose `cmdsize` is not 16, tables outside
   `__LINKEDIT`, commands that extend past the file, truncated or overflowing
@@ -73,9 +73,19 @@ paths must be absolute.
 The starts are the addresses the linker recorded. A stripped image can still
 carry the list. A missing command is `absent`, and the standing limitations
 say what that absence leaves unknown. Compare a provider procedure address
-with `starts[].vmaddr`. A data-in-code entry names the start that owns its
-address, so a jump table or literal pool inside a function stays attached to
-that start.
+with `starts[].vmaddr`.
+
+A mapped data-in-code entry before the first function start has
+`owner: null` even with complete coverage. Check `vmaddr` and `issues`
+before treating that entry as unmapped.
+
+With `--kind data`, the `starts` array is empty but REA still resolves owners
+against the full list. Use `owner.index` to retrieve a start by its position
+in that list. For example, for `owner.index: 2` on a thin image, run:
+
+```sh
+rea inspect-macho-function-starts ./program --kind starts --offset 2 --limit 1 --json
+```
 
 When a command is declared more than once, the first one is decoded. Decoding
 stops at the first wrapped or out-of-text start, and that address stays in

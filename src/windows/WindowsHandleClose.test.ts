@@ -16,7 +16,6 @@ describe.skipIf(process.platform === "win32" && compilerMissing)(
   "Windows native handle close gate",
   () => {
     it("retains a value unless close succeeds or the table no longer contains it", async () => {
-      // Injected close and liveness results. This does not call CloseHandle.
       const include = fileURLToPath(
         new URL("../../native/windows/src/", import.meta.url),
       );

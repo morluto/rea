@@ -1,19 +1,7 @@
-// Counts a guard's matches in source, skipping the ones a reason marker
-// exempts. A marker is a line comment `// <name>: <reason>` with a non-empty
-// reason, either trailing the matched line or in the run of whole-line
-// comments directly above it. A marker without a reason exempts nothing, and
-// marker text inside a block comment, a string, a template or a regular
-// expression is not a marker.
-//
-// Comments come from source-tokens.mjs, which tells them apart from strings,
-// templates (including `${…}` substitutions) and regular expressions. Matches
-// are taken from the code with every comment blanked (newlines kept).
-
 import { blankComments, tokenize } from "./source-tokens.mjs";
 
 const newlines = (text) => text.split("\n").length - 1;
 
-/** The lines with comments blanked, and each line's `//` comment. */
 const scan = (raw) => {
   const { comments } = tokenize(raw);
   const lineComments = new Map();

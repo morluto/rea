@@ -12,20 +12,11 @@ import type {
   ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 
-/** A completed execution and its result parsed once against its named contract. */
 export interface AnalysisFactExecution<Fact> {
-  /** The provider's execution; its result stays the source value. */
   readonly execution: AnalysisExecution;
   readonly fact: Fact;
 }
 
-/**
- * Run one native operation through `port` and parse its result once against
- * the named contract. The call goes through the port's own `execute`, so a
- * wrapping port observes it as any other call. A mismatch is an
- * `AnalysisOutputError` naming the failed fields, keeping the execution as
- * partial observed Evidence.
- */
 export const executeFact = async <Operation extends AnalysisOperation, Fact>(
   port: AnalysisOperationPort,
   contract: NativeOperationFactContract<Operation, Fact>,

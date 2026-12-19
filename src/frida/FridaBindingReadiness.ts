@@ -9,13 +9,9 @@ import {
   execFileOutputFailure,
 } from "../process/ExecFileOutput.js";
 
-// Readiness is an import, not an analysis workload: stop an unhealthy module
-// and retain enough output for its diagnostic without blocking a successful update.
 const PROBE_TIMEOUT_MS = 10_000;
 const PROBE_OUTPUT_BYTES = 64 * 1024;
 
-// Resolve from the installation being checked, not this updater's cached modules.
-// Import only: never create a device manager, enumerate devices or control a target.
 const probe = String.raw`
 import { createRequire, findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -58,7 +54,6 @@ const responseSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Check only whether the installed Frida native module can load in a fresh Node process. */
 export const fridaBindingReadiness = async (
   packageRoot: string,
   manager: "npm" | "bun",

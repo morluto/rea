@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { unavailableNativeFactSchema } from "./nativeFactAvailability.js";
 
-/** Typed string evidence shared by inventories and referenced function literals. */
 export const analysisStringSchema = z.object({
   address: z.string(),
   value: z.string(),

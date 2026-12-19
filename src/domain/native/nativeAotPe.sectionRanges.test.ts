@@ -157,8 +157,6 @@ it.each([
       NATIVE_AOT_MAX_REPORT_BYTES,
     );
     if (admitted) {
-      // Existing fixture pointers do not relocate to the new base. No directory
-      // recovery is claimed; only the image interval itself remains supported.
       expect(result.summary.coverage.basis).toBe("no-rtr-header");
     } else {
       expect(result.summary).toMatchObject({

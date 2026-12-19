@@ -158,8 +158,6 @@ it.each([
 ] as const)(
   "reads the $algorithm key hash of an image signed with $key",
   async ({ algorithm, digestType, signatureType, signature }) => {
-    // MCUboot hashes the header, payload and protected TLVs, which is the
-    // whole image when the unprotected TLV area is omitted.
     const digest = createHash(algorithm)
       .update(buildMcubootImage({ omitUnprotectedTlv: true }))
       .digest();
@@ -306,8 +304,6 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
 });
 
 it("lists a pure Ed25519 signature once and keeps its sig-pure flag as a TLV record", async () => {
-  // imgtool sign --pure --public-key-format full writes the SHA-512 image
-  // digest, then sig-pure, the public key and the signature.
   const digest = createHash("sha512")
     .update(buildMcubootImage({ omitUnprotectedTlv: true }))
     .digest();
@@ -399,6 +395,30 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
   }
 });
 
+it("fails a file cut inside the unprotected TLV info header", async () => {
+  const cut = Buffer.concat([
+    buildMcubootImage({ omitUnprotectedTlv: true }),
+    Buffer.from([0x07, 0x69]),
+  ]);
+  const reader = new McubootArtifactReader(
+    await writeMcuboot("short-tlv-info.bin", cut),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "mcuboot",
+        field: "image_tlv_info",
+        offset: cut.length - 2,
+        extent: { availableBytes: cut.length, requiredBytes: cut.length + 2 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails truncated payloads, truncated TLV areas, and inconsistent protected TLV sizes", async () => {
   const truncatedPayload = buildMcubootImage({
     declaredImageSize: 1024,
@@ -430,7 +450,6 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
   const badProtectedTot = buildMcubootImage({
     protectedTlvs: [{ type: 0x50, value: Buffer.alloc(4) }],
   });
-  // Overwrite ih_protect_tlv_size to 16 while the 0x6908 header still says 12.
   badProtectedTot.writeUInt16LE(16, 10);
   const r3 = new McubootArtifactReader(
     await writeMcuboot("bad-prot.bin", badProtectedTot),
@@ -443,7 +462,6 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await r3.close();
   }
 
-  // Malformed header field preserves structured offset and field through artifactParseFailure
   const badHdrSize = buildMcubootImage();
   badHdrSize.writeUInt16LE(16, 8);
   const r4 = new McubootArtifactReader(
@@ -463,7 +481,6 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await r4.close();
   }
 
-  // Standard SHA-384 (0x11) mismatch fails under integrity_policy: "fail", and summaryRootMetadata bounds samples
   const badSha384 = buildMcubootImage({
     includeSha256: false,
     unprotectedTlvs: [

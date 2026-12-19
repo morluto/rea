@@ -16,7 +16,6 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 const RENAMED = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-/** An update recorded with a query the served write pins. */
 const PINNED_ROWS: readonly TimedCaptureRow[] = [
   ...BOOK_INIT_ROWS,
   [
@@ -30,7 +29,6 @@ const PINNED_ROWS: readonly TimedCaptureRow[] = [
 ];
 
 const LONG = "select * from shelves where ".padEnd(160, "x");
-/** A book as the application stores its edition details, which a create sends otherwise. */
 const edition = (book: Book) => ({
   ...book,
   format: "HC",
@@ -38,7 +36,6 @@ const edition = (book: Book) => ({
   featured: 1,
 });
 const STORED = edition(THIRD_BOOK);
-/** A create wrapping its object, which stores `format`, `query` and `featured` otherwise than sent. */
 const FIXED_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/books", [edition(FIRST_BOOK), edition(SECOND_BOOK)]],
   ["GET", "/api/books/1", edition(FIRST_BOOK)],

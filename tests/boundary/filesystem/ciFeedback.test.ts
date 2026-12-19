@@ -3,10 +3,14 @@ import {
   scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -19,7 +23,7 @@ import { testShards } from "../../../scripts/ci/test-selection.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const workflow = async () =>
+const workflow = async (filename = "ci.yml") =>
   z
     .object({
       jobs: z.record(
@@ -28,19 +32,7 @@ const workflow = async () =>
           .object({
             needs: z.union([z.string(), z.array(z.string())]).optional(),
             if: z.string().optional(),
-            steps: z
-              .array(
-                z
-                  .object({
-                    run: z.string().optional(),
-                    if: z.string().optional(),
-                    uses: z.string().optional(),
-                    with: z.record(z.string(), z.unknown()).optional(),
-                    env: z.record(z.string(), z.string()).optional(),
-                  })
-                  .passthrough(),
-              )
-              .optional(),
+            steps: stepsSchema.element.passthrough().array().optional(),
           })
           .passthrough(),
       ),
@@ -48,7 +40,7 @@ const workflow = async () =>
     .parse(
       parse(
         await readFile(
-          new URL("../../../.github/workflows/ci.yml", import.meta.url),
+          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
           "utf8",
         ),
       ),
@@ -57,36 +49,24 @@ const workflow = async () =>
 const evaluateCondition = (
   condition: string,
   context: Record<string, unknown>,
-): boolean =>
-  z
-    .boolean()
-    .parse(
-      runInNewContext(
-        condition.startsWith("${{") ? condition.slice(3, -2) : condition,
-        context,
-        { timeout: 1_000 },
-      ),
-    );
+): boolean => z.boolean().parse(conditionValue(condition, context));
 
-it("fetches historical durations when portable tests can use them", async () => {
+it("fetches historical durations only to balance multiple portable shards", async () => {
   const steps = (await workflow()).build!.steps!;
   const condition = z
     .string()
     .parse(steps.find((step) => step.id === "history")?.if);
-  for (const [code, tier, mode, files, expected] of [
-    ["true", "fast", "selected", ["a.test.ts"], false],
-    ["true", "fast", "selected", ["a.test.ts", "b.test.ts"], true],
-    ["true", "fast", "full", [], true],
-    ["true", "full", "full", [], true],
-    ["true", "warm", "full", [], false],
-    ["false", "fast", "full", [], false],
+  for (const [code, tier, shards, expected] of [
+    ["true", "fast", ["1/1"], false],
+    ["true", "fast", ["1/2", "2/2"], true],
+    ["true", "full", ["1/2", "2/2"], true],
+    ["true", "warm", ["1/2", "2/2"], false],
+    ["false", "fast", ["1/2", "2/2"], false],
   ] as const) {
-    const selection = mode === "selected" ? { mode, files } : { mode };
     const outputs = {
       code,
       tier,
-      test_mode: mode,
-      test_selection: JSON.stringify(selection),
+      test_shards: JSON.stringify(shards),
     };
     expect(
       evaluateCondition(condition, {
@@ -153,10 +133,6 @@ it.each(["fast", "full"] as const)(
   "requires coverage and both actual mutation preflights in %s qualification",
   async (tier) => {
     const jobs = await workflow();
-    expect(jobs["reverse-tools-quality"]?.if).toBe(
-      "needs.changes.outputs.reverse_tools == 'true'",
-    );
-    expect(jobs.required?.needs).toContain("reverse-tools-quality");
     const steps = jobs["reverse-tools-quality"]?.steps ?? [];
     const commands = steps
       .filter(
@@ -281,6 +257,96 @@ it("retains available quality diagnostics after failure without keeping canceled
   expect(options["if-no-files-found"]).toBe("warn");
 });
 
+it("skips routing after cancelled title runs and keeps the other routing events", async () => {
+  const { route } = await workflow("labeler.yml");
+  const condition = z.string().parse(route?.if);
+  const routes = (
+    eventName: string,
+    trigger?: { event: string; conclusion: string },
+  ) =>
+    evaluateCondition(condition, {
+      github: { event_name: eventName, event: { workflow_run: trigger } },
+    });
+
+  expect(routes("issues")).toBe(true);
+  expect(routes("schedule")).toBe(true);
+  expect(routes("pull_request")).toBe(false);
+  for (const conclusion of ["success", "failure", "timed_out"]) {
+    expect(routes("workflow_run", { event: "pull_request", conclusion })).toBe(
+      true,
+    );
+  }
+  expect(
+    routes("workflow_run", { event: "pull_request", conclusion: "cancelled" }),
+  ).toBe(false);
+  expect(routes("workflow_run", { event: "push", conclusion: "success" })).toBe(
+    false,
+  );
+});
+
+it("runs workflow validation inside required static checks when selected", async () => {
+  const jobs = await workflow();
+  expect(jobs.workflows).toBeUndefined();
+  const steps =
+    jobs.static?.steps?.filter((step) => step.run?.includes("actionlint")) ??
+    [];
+  expect(steps).toHaveLength(1);
+  const [validation] = steps;
+  expect(validation?.["continue-on-error"] ?? false).toBe(false);
+
+  const condition = z.string().parse(validation?.if);
+  for (const [tier, code, workflows] of [
+    ["fast", "false", "true"],
+    ["fast", "true", "true"],
+    ["fast", "true", "false"],
+    ["fast", "false", "false"],
+    ["full", "true", "true"],
+    ["warm", "true", "false"],
+  ] as const) {
+    const outputs = { tier, code, workflows };
+    expect(
+      evaluateCondition(condition, { needs: { changes: { outputs } } }),
+      JSON.stringify(outputs),
+    ).toBe(workflows === "true");
+  }
+});
+
+it("wires changed-file typed lint into fast Static checks", async () => {
+  const jobs = await workflow();
+  expect(jobs.changes?.outputs).toMatchObject({
+    typed_lint_files: "${{ steps.plan.outputs.typed_lint_files }}",
+  });
+  const steps =
+    jobs.static?.steps?.filter(
+      (step) =>
+        step.run?.trim() ===
+        "node scripts/ci/static-check-report.mjs typed-lint-changed",
+    ) ?? [];
+  expect(steps).toHaveLength(1);
+  const [lint] = steps;
+  expect(lint?.env?.CI_TYPED_LINT_FILES).toBe(
+    "${{ needs.changes.outputs.typed_lint_files }}",
+  );
+  expect(lint?.["continue-on-error"] ?? false).toBe(false);
+
+  const condition = z.string().parse(lint?.if);
+  const files = '["src/file.ts"]';
+  for (const [tier, code, typedLintFiles, expected] of [
+    ["fast", "true", files, true],
+    ["fast", "true", "null", true],
+    ["fast", "true", "[]", false],
+    ["fast", "false", files, false],
+    ["full", "true", files, false],
+    ["warm", "true", files, false],
+  ] as const) {
+    const outputs = { tier, code, typed_lint_files: typedLintFiles };
+    expect(
+      evaluateCondition(condition, { needs: { changes: { outputs } } }),
+      JSON.stringify(outputs),
+    ).toBe(expected);
+  }
+});
+
 it("starts source feedback before build and requires both groups without waiving missing jobs", async () => {
   const jobs = await workflow();
   expect(
@@ -328,14 +394,17 @@ it("starts source feedback before build and requires both groups without waiving
   expect(contextIndex).toBeGreaterThanOrEqual(0);
   expect(checkIndex).toBeGreaterThan(contextIndex);
   expect(uploadIndex).toBeGreaterThan(checkIndex);
-  expect(jobs["test-source"]?.needs).toBe("changes");
+  const sourceJob = jobs["test-source"];
+  expect(sourceJob?.needs).toBe("changes");
   expect(jobs["test-shard"]?.needs).toEqual(["changes", "build"]);
-  expect(
-    jobs["test-source"]?.steps?.some(
-      (step) =>
-        step.run === "npm run test:fast -- --reporter=default --reporter=blob",
-    ),
-  ).toBe(true);
+  const sourceStep = sourceJob?.steps?.find(
+    (step) =>
+      step.run === "npm run test:fast -- --reporter=default --reporter=blob",
+  );
+  const minutes = z.number().int().positive();
+  expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
+    minutes.parse(sourceStep?.["timeout-minutes"]),
+  );
   const required = fileURLToPath(
     new URL("../../../scripts/ci/required.mjs", import.meta.url),
   );
@@ -414,9 +483,7 @@ it("records the actual static task graph with explicit source identity and no am
     script: "check:ci:deep:tasks",
   });
   expect(deep.taskHashes.jscpd).toMatch(/^[a-f0-9]{16}$/u);
-  // Knip runs in the build job, after the workers it resolves exist.
   expect(deep.taskHashes).not.toHaveProperty("knip");
-  // The Python producer suite later in the deep job imports the runtime.
   expect(deep.taskHashes.compile).toMatch(/^[a-f0-9]{16}$/u);
   expect(deep.taskHashes).not.toHaveProperty("lint");
   await expect(
@@ -464,60 +531,75 @@ it("removes old static task context when recording the new graph fails", async (
   });
 });
 
-it("collects basic CI telemetry before optional dependency installation can fail", async () => {
-  const { jobs } = z
-    .object({
-      jobs: z.object({
-        report: z.object({
-          steps: z.array(
-            z.object({
-              id: z.string().optional(),
-              uses: z.string().optional(),
-              with: z.record(z.string(), z.unknown()).optional(),
-              run: z.string().optional(),
-              if: z.string().optional(),
-              "continue-on-error": z.boolean().optional(),
-            }),
-          ),
-        }),
-      }),
-    })
-    .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci-timings.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
-  const steps = jobs.report.steps;
-  const installation = steps.findIndex((step) => step.id === "failure-deps");
-  for (const script of ["pr-ci-health.mjs", "job-timings-batch.mjs"]) {
-    const collection = steps.findIndex(
-      (step) => step.run === `node scripts/ci/${script}`,
-    );
-    expect(collection).toBeGreaterThanOrEqual(0);
-    expect(installation).toBeGreaterThan(collection);
-  }
-  for (const name of ["ci-job-timings-batch", "ci-health-diagnostics"]) {
+it("collects basic CI telemetry independently of optional failure attribution", async () => {
+  const steps = (await workflow("ci-timings.yml")).report!.steps!;
+  const command = (run: string) => {
+    const matches = steps.filter((step) => step.run?.trim() === run);
+    expect(matches, run).toHaveLength(1);
+    return matches[0]!;
+  };
+  const upload = (name: string) => {
     const uploads = steps.filter(
       (step) =>
         step.uses?.startsWith("actions/upload-artifact@") &&
         step.with?.name === name,
     );
-    expect(uploads).toHaveLength(1);
+    expect(uploads, name).toHaveLength(1);
     expect(uploads[0]?.with?.overwrite, name).toBe(true);
-  }
-  expect(steps[installation]).toMatchObject({
-    run: "npm ci --omit=dev --ignore-scripts",
-    "continue-on-error": true,
-  });
+    return uploads[0]!;
+  };
+  const install = command("npm ci --omit=dev --ignore-scripts");
+  const report = command("node scripts/ci/failure-report.mjs");
+  const diagnostics = upload("ci-health-diagnostics");
+  const batch = command("node scripts/ci/job-timings-batch.mjs");
+  const health = command("node scripts/ci/pr-ci-health.mjs");
+  expect(steps.indexOf(upload("ci-job-timings-batch"))).toBeGreaterThan(
+    steps.indexOf(batch),
+  );
+  for (const prior of [batch, health])
+    expect(steps.indexOf(install)).toBeGreaterThan(steps.indexOf(prior));
+  expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(install));
+  expect(steps.indexOf(diagnostics)).toBeGreaterThan(steps.indexOf(report));
   expect(
     steps.find((step) => step.id === "npm-cache")?.["continue-on-error"],
   ).toBe(true);
-  expect(
-    steps.find((step) => step.run === "node scripts/ci/failure-report.mjs")?.if,
-  ).toContain("steps.failure-deps.outcome == 'success'");
+  for (const step of [install, report])
+    expect(step["continue-on-error"]).toBe(true);
+
+  const id = z.string().min(1).parse(install.id);
+  const evaluate = (
+    condition: string | undefined,
+    context: Record<string, unknown>,
+  ) =>
+    stepConditionValue(
+      condition?.replaceAll(`steps.${id}`, `steps[${JSON.stringify(id)}]`),
+      context,
+    );
+  for (const [cancelled, manifest, outcome, installs, reports] of [
+    [false, true, "success", true, true],
+    [false, true, "failure", true, false],
+    [false, true, "skipped", true, false],
+    [false, true, "cancelled", true, false],
+    [false, false, "skipped", false, false],
+    [false, false, "success", false, false],
+    [true, true, "success", false, false],
+  ] as const) {
+    const conclusion = outcome === "failure" ? "success" : outcome;
+    const context = {
+      steps: { [id]: { outcome, conclusion } },
+      cancelled: () => cancelled,
+      always: () => true,
+      success: () => !cancelled,
+      hashFiles: (path: string) =>
+        manifest && path === ".cache/ci-job-timings/batch-manifest.json"
+          ? "hash"
+          : "",
+    };
+    const scenario = `cancelled=${cancelled}, manifest=${manifest}, install=${outcome}`;
+    expect(evaluate(install.if, context), scenario).toBe(installs);
+    expect(evaluate(report.if, context), scenario).toBe(reports);
+    expect(evaluate(diagnostics.if, context), scenario).toBe(!cancelled);
+  }
 });
 
 it("merges source and built reports exactly once using the workflow's shard matrix", async () => {
@@ -531,27 +613,24 @@ it("merges source and built reports exactly once using the workflow's shard matr
     .array(z.string().regex(/^\d+\/\d+$/u))
     .min(1)
     .parse(
-      runInNewContext(
-        matrix.slice(3, -2),
-        {
-          fromJSON: JSON.parse,
-          needs: {
-            changes: {
-              outputs: {
-                test_shards: JSON.stringify(
-                  testShards("fast", {
-                    version: 3,
-                    mode: "full",
-                    reason: "Complete fast suite",
-                  }),
-                ),
-              },
+      conditionValue(matrix, {
+        fromJSON: JSON.parse,
+        needs: {
+          changes: {
+            outputs: {
+              test_shards: JSON.stringify(
+                testShards("fast", {
+                  version: 3,
+                  mode: "full",
+                  reason: "Complete fast suite",
+                }),
+              ),
             },
           },
         },
-        { timeout: 1_000 },
-      ),
+      }),
     );
+  expect(shards).toHaveLength(10);
   const labels = Object.fromEntries(
     ["source", "built"].map((group) => [
       group,
@@ -586,6 +665,9 @@ it("merges source and built reports exactly once using the workflow's shard matr
   const vitest = fileURLToPath(
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
+  const progressReporter = fileURLToPath(
+    new URL("../../../scripts/ci/test-progress-reporter.mjs", import.meta.url),
+  );
   const blobs = new Map<string, Buffer>();
   const runs = [
     { group: "source", shard: [] },
@@ -602,6 +684,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
         "--project",
         group,
         "--reporter=blob",
+        ...(group === "built" ? [`--reporter=${progressReporter}`] : []),
         ...shard,
       ],
       {
@@ -617,7 +700,6 @@ it("merges source and built reports exactly once using the workflow's shard matr
       expect(blobs.has(filename)).toBe(false);
       blobs.set(filename, await readFile(join(root, ".vitest/blob", filename)));
     }
-    // Separate hosted jobs start with independent report directories.
     await rm(join(root, ".vitest/blob"), { recursive: true });
   }
   expect(blobs.size).toBe(runs.length);

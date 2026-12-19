@@ -1,16 +1,12 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
-/** One half-open address range `[start, end)` and the value it names. */
 export interface AddressRange<T> {
   readonly start: bigint;
   readonly end: bigint;
   readonly value: T;
 }
 
-const compareBigInt = (left: bigint, right: bigint): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-/** Minimal binary heap; `before(a, b)` is true when `a` belongs on top. */
 const heap = <T>(before: (left: T, right: T) => boolean) => {
   const items: T[] = [];
   const swap = (a: number, b: number): void => {
@@ -51,17 +47,10 @@ const heap = <T>(before: (left: T, right: T) => boolean) => {
   };
 };
 
-/**
- * Disjoint pieces of overlapping ranges, each naming the preferred range that
- * covers it. Built once in O(n log n) so per-address lookups are binary
- * searches instead of walks over every header.
- */
 export interface AddressRangeIndex<T> {
-  /** The preferred range covering `address`, if any. */
   readonly at: (address: bigint) => AddressRange<T> | undefined;
 }
 
-/** `prefer(a, b) < 0` when `a` wins where both cover an address. It must be a total order. */
 export const buildAddressRangeIndex = <T>(
   ranges: readonly AddressRange<T>[],
   prefer: (left: T, right: T) => number,

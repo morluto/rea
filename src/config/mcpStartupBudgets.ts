@@ -5,10 +5,8 @@ import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.j
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Smallest phase budget. Zero is not a deadline, and Node's timer needs a positive delay. */
 export const MCP_PHASE_BUDGET_FLOOR_MS = 1;
 
-/** One MCP startup phase budget and where its effective milliseconds came from. */
 export interface McpPhaseBudget {
   readonly setting: string;
   readonly phase: string;
@@ -19,7 +17,6 @@ export interface McpPhaseBudget {
   readonly maximumMilliseconds: number;
 }
 
-/** Effective initialize, tools/list, first-catalog, and doctor budgets. */
 export interface McpStartupBudgets {
   readonly initialize: McpPhaseBudget;
   readonly toolsList: McpPhaseBudget;
@@ -85,16 +82,12 @@ const [
   doctorSetting,
 ] = phaseSettings;
 
-/** Optional decimal millisecond count for the MCP initialize phase budget. */
 export const mcpInitializeBudgetMsSchema = initializeSetting.schema;
 
-/** Optional decimal millisecond count for the MCP tools/list phase budget. */
 export const mcpToolsListBudgetMsSchema = toolsListSetting.schema;
 
-/** Optional decimal millisecond count for the MCP first-catalog phase budget. */
 export const mcpFirstCatalogBudgetMsSchema = firstCatalogSetting.schema;
 
-/** Optional decimal millisecond count for the MCP doctor startup deadline. */
 export const mcpDoctorDeadlineMsSchema = doctorSetting.schema;
 
 const phaseBudget = (
@@ -110,11 +103,6 @@ const phaseBudget = (
   maximumMilliseconds: MAX_NODE_TIMER_DELAY_MS,
 });
 
-/**
- * Resolve every phase budget from one environment. Invalid values are
- * configuration errors and do not fall back to the defaults. Every invalid
- * setting is reported together.
- */
 export const parseMcpStartupBudgets = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<McpStartupBudgets, ConfigurationError> => {
@@ -148,10 +136,6 @@ export const parseMcpStartupBudgets = (
   return ok({ initialize, toolsList, firstCatalog, doctor });
 };
 
-/**
- * Resolve the budgets from a composition root's selected environment. An
- * invalid setting is refused, not ignored.
- */
 export const resolveMcpStartupBudgets = (
   environment: Readonly<Record<string, string | undefined>>,
 ): McpStartupBudgets => {
@@ -160,7 +144,6 @@ export const resolveMcpStartupBudgets = (
   return parsed.value;
 };
 
-/** How to read and change one MCP startup phase budget. */
 export const mcpPhaseBudgetRecovery = (budget: McpPhaseBudget): string =>
   [
     `The effective ${budget.setting} value for the ${budget.phase} is ${String(budget.milliseconds)} ms (source ${budget.source}; default ${String(budget.defaultMilliseconds)} ms, floor ${String(budget.floorMilliseconds)} ms, maximum ${String(budget.maximumMilliseconds)} ms).`,

@@ -5,14 +5,13 @@ import {
 } from "../../dotnet/ManagedPe.fixture.js";
 import { locateManagedImage } from "./ManagedImageLocation.js";
 
-const locate = (bytes: Buffer) =>
+const locate = (bytes: Buffer, fileSize = bytes.length) =>
   locateManagedImage(
     async (offset, length) =>
       bytes.subarray(offset, Math.min(bytes.length, offset + length)),
-    bytes.length,
+    fileSize,
   );
 
-/** The fixture's CLI header: size 72, runtime 2.5, metadata at RVA 0x2100. */
 const cliHeader = (bytes: Buffer): number =>
   bytes.indexOf(Buffer.of(72, 0, 0, 0, 2, 0, 5, 0, 0, 0x21, 0, 0));
 
@@ -55,15 +54,23 @@ it("rejects a Resources directory that maps outside the image", async () => {
   const bytes = buildManagedPeFixture();
   bytes.writeUInt32LE(0x7fff_0000, cliHeader(bytes) + 24);
   expect(await locate(bytes)).toEqual({
-    state: "malformed",
-    reason: "The CLI Resources directory cannot be mapped",
+    state: "invalid",
+    failure: {
+      kind: "malformed",
+      format: "dotnet-assembly",
+      field: "cli-header",
+      detail: "The CLI Resources directory cannot be mapped",
+    },
   });
 });
 
 it("rejects an unmappable metadata directory", async () => {
   const bytes = buildManagedPeFixture();
   bytes.writeUInt32LE(0x7fff_0000, cliHeader(bytes) + 8);
-  expect(await locate(bytes)).toMatchObject({ state: "malformed" });
+  expect(await locate(bytes)).toMatchObject({
+    state: "invalid",
+    failure: { kind: "malformed" },
+  });
 });
 
 it("rejects a Resources directory past the end of the file", async () => {
@@ -72,33 +79,74 @@ it("rejects a Resources directory past the end of the file", async () => {
   if (located.state !== "located") throw new Error(located.state);
   const end = located.location.resources!.offset + 2;
   expect(await locate(bytes.subarray(0, end))).toEqual({
-    state: "malformed",
-    reason: "The CLI Resources directory cannot be mapped",
+    state: "invalid",
+    failure: {
+      kind: "malformed",
+      format: "dotnet-assembly",
+      field: "cli-header",
+      detail: "The CLI Resources directory cannot be mapped",
+    },
   });
 });
 
-it("rejects a CLI header that declares or holds fewer than 72 bytes", async () => {
+it("rejects a CLI header that declares fewer than 72 bytes", async () => {
   const short = buildManagedPeFixture();
   short.writeUInt32LE(48, cliHeader(short));
   expect(await locate(short)).toEqual({
-    state: "malformed",
-    reason: "The CLI header is truncated",
+    state: "invalid",
+    failure: {
+      kind: "malformed",
+      format: "dotnet-assembly",
+      field: "cli-header",
+      detail: "The CLI header declares an invalid size",
+    },
   });
+});
+
+it("reports the available bytes when the file is cut inside the CLI header", async () => {
   const bytes = buildManagedPeFixture();
-  const cut = bytes.subarray(0, cliHeader(bytes) + 40);
-  expect(await locate(cut)).toMatchObject({ state: "malformed" });
+  const cli = cliHeader(bytes);
+  for (const availableBytes of [8, 24, 40]) {
+    const cut = bytes.subarray(0, cli + availableBytes);
+    expect(await locate(cut)).toEqual({
+      state: "invalid",
+      failure: {
+        kind: "truncated",
+        format: "dotnet-assembly",
+        detail: "The CLI header is truncated",
+        offset: cli,
+        field: "cli-header",
+        extent: { availableBytes, requiredBytes: 72 },
+      },
+    });
+  }
+
+  const cut = bytes.subarray(0, cli + 8);
+  expect(await locate(cut, bytes.length)).toMatchObject({
+    state: "invalid",
+    failure: {
+      kind: "truncated",
+      extent: { availableBytes: 8, requiredBytes: 72 },
+    },
+  });
 });
 
 it("requires the header's whole declared size inside the file", async () => {
   const bytes = buildManagedPeFixture();
   const cli = cliHeader(bytes);
-  // PE32 data directory 14 (CLI header) holds its RVA and size.
   const directory = bytes.readUInt32LE(0x3c) + 24 + 96 + 14 * 8;
   bytes.writeUInt32LE(96, directory + 4);
   bytes.writeUInt32LE(96, cli);
   expect(await locate(bytes)).toMatchObject({ state: "located" });
   expect(await locate(bytes.subarray(0, cli + 80))).toEqual({
-    state: "malformed",
-    reason: "The CLI header is truncated",
+    state: "invalid",
+    failure: {
+      kind: "truncated",
+      format: "dotnet-assembly",
+      detail: "The CLI header is truncated",
+      offset: cli,
+      field: "cli-header",
+      extent: { availableBytes: 80, requiredBytes: 96 },
+    },
   });
 });

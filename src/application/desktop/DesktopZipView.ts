@@ -35,11 +35,6 @@ import { accountZipMemberRegion } from "../../domain/zip/zipMemberRegion.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
-/**
- * An archive as zip.js reads it: its entries in place, then a directory of the
- * kept records alone, so zip.js parses no more records than the view lists.
- * Reads are copies, as zip.js's own byte array reader returns.
- */
 class BoundedArchiveReader extends Reader<Uint8Array> {
   readonly #entries: Uint8Array;
   readonly #tail: Uint8Array;
@@ -66,7 +61,6 @@ class BoundedArchiveReader extends Reader<Uint8Array> {
   }
 }
 
-/** The central-directory facts a reader judges before it inflates an entry. */
 const entryHeader = (entry: FileEntry): ZipEntryHeader => ({
   name: zipEntryPath(entry),
   size: entry.uncompressedSize,
@@ -75,7 +69,6 @@ const entryHeader = (entry: FileEntry): ZipEntryHeader => ({
   encrypted: entry.encrypted,
 });
 
-/** An entry's view, its bytes checked against its CRC-32 and declared size, which bounds them. */
 const readEntry = async (
   entry: FileEntry,
   header: ZipEntryHeader,
@@ -95,16 +88,11 @@ const readEntry = async (
   return zipEntry(header, bytes, policy);
 };
 
-/**
- * The records the view lists, then a reader over those records alone.
- * Undefined when the central directory cannot be read.
- */
 const openListedZip = (
   bytes: Uint8Array,
   policy: DesktopViewPolicy,
   payloadDirectories = false,
 ) => {
-  // The directory is scanned first, so zip.js sees only the records the view lists.
   const directory = scanZipDirectory(
     bytes,
     policy.zip_entries,
@@ -125,21 +113,14 @@ const openListedZip = (
   };
 };
 
-/** One file entry's uncompressed bytes, for a scan that has to see what the entry holds. */
 export interface ZipMemberBytes {
   readonly name: string;
   readonly bytes: Uint8Array;
 }
 
-/**
- * zip.js types a directory mark as having no `getData`. `isZipFileEntry`
- * therefore treats that mark as absent. The runtime method is still present,
- * and a mark that carries bytes is a member this scan has to read.
- */
 const carriesMemberData = (entry: Entry): entry is FileEntry =>
   "getData" in entry;
 
-/** An entry's bytes, or why this archive's budgets refuse the read. */
 const readMember = async (
   entry: FileEntry,
   spent: number,
@@ -163,12 +144,6 @@ const readMember = async (
   }
 };
 
-/**
- * A zip archive's view, read from the digest-checked bytes in memory rather
- * than reopened from disk: file entries in archive order up to the listing
- * limit, each read by the state view's own readers within the entry and
- * archive budgets. Nothing is extracted and no archive inside is opened.
- */
 export const readZipView = async (
   bytes: Uint8Array,
   signal?: AbortSignal,
@@ -203,11 +178,6 @@ export const readZipView = async (
   return ok(zipView(entries, directory.count));
 };
 
-/**
- * Every file entry's bytes, or why the archive was not read through.
- * A listing past `zip_entries` is a failure: the omitted files are not a
- * result that those files hold nothing.
- */
 export const readZipMemberBytes = async (
   bytes: Uint8Array,
   options?: {
@@ -241,8 +211,6 @@ export const readZipMemberBytes = async (
           bytes.subarray(offset, Math.min(bytes.length, offset + length)),
         ),
     );
-    // A successful read is positive evidence the directory covers every byte
-    // before it. An unaccounted range can hide a member the directory omits.
     if (zipListingCoverage(account).status !== "complete")
       return err(UNREADABLE_ZIP);
     for await (const entry of opened.reader.getEntriesGenerator({

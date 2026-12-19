@@ -10,10 +10,6 @@ import {
 } from "../zipEndOfCentralDirectory.js";
 import { ZIP_CENTRAL_HEADER } from "./zipCentralHeader.js";
 
-/**
- * Total central-directory bytes read across candidate end records when a
- * generic ZIP may be a standalone APK. An unexamined entry stays unknown.
- */
 export const ANDROID_ZIP_DIRECTORY_PROBE_BYTES = 8 * 1024 * 1024;
 
 const MANIFEST = Buffer.from("AndroidManifest.xml");
@@ -30,10 +26,6 @@ const sameBytes = (
   return true;
 };
 
-/**
- * Root central-directory file name of a standalone Android package.
- * `classes.dex` and `classes2.dex` match; a slash or any other spelling does not.
- */
 const isRootAndroidPackageEntryName = (name: Uint8Array): boolean => {
   if (name.length === MANIFEST.length && sameBytes(name, 0, MANIFEST))
     return true;
@@ -54,11 +46,6 @@ const isRootAndroidPackageEntryName = (name: Uint8Array): boolean => {
   return true;
 };
 
-/**
- * `true` when this end record's directory lists an Android package entry,
- * `false` when the complete directory contains no such entry, and `undefined`
- * when the record is unusable or the directory was not completely examined.
- */
 const directoryDeclaresAndroidPackage = async (
   tailStart: number,
   candidate: ZipEndOfCentralDirectory,
@@ -77,16 +64,11 @@ const directoryDeclaresAndroidPackage = async (
   const { directorySize, entriesOnDisk, directoryOffset } = candidate;
   const eocd = tailStart + candidate.offset;
   if (!Number.isSafeInteger(eocd) || directorySize > eocd) return undefined;
-  // The directory abuts the end record. A declared offset before that point
-  // is the unadjusted value from bytes prepended to the archive.
   const directory = eocd - directorySize;
   if (directory < directoryOffset) return undefined;
-  // An empty record can be a decoy inside a comment. Skip it and let a
-  // later candidate decide; a genuinely empty archive has no other record.
   if (entriesOnDisk === 0 || directorySize < ZIP_CENTRAL_HEADER.bytes)
     return undefined;
   const headerBytes = ZIP_CENTRAL_HEADER.bytes;
-  // Reject comment decoys before allocating or reading a full directory prefix.
   const header = Buffer.from(await read(directory, headerBytes));
   if (
     header.length !== headerBytes ||
@@ -122,7 +104,6 @@ const directoryDeclaresAndroidPackage = async (
       isRootAndroidPackageEntryName(bytes.subarray(at + headerBytes, nameEnd))
     )
       return true;
-    // The examined prefix ends inside this record, so later entries are unseen.
     if (next > bytes.length) return undefined;
     seen += 1;
     at = next;
@@ -130,13 +111,6 @@ const directoryDeclaresAndroidPackage = async (
   return seen === entriesOnDisk ? false : undefined;
 };
 
-/**
- * Whether a verified ZIP lists a root `AndroidManifest.xml` or `classes*.dex`
- * entry in its central directory. The name field is compared as stored bytes.
- * `false` requires a completely examined directory. A missing, split,
- * Zip64-sentinel, malformed, or over-budget directory is `undefined`; callers
- * keep the path classification without claiming that Android entries are absent.
- */
 export const zipDeclaresAndroidPackage = async (
   size: number,
   read: PositionalRead,

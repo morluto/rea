@@ -11,7 +11,6 @@ import {
   type MemberText,
 } from "./memberTextDecoding.js";
 
-/** Interpretation is separate from the member's source path. */
 export interface SourceMapReference {
   readonly location: string;
   readonly kind: "javascript-source-map" | "possible-linker-map";
@@ -34,11 +33,6 @@ export const namedMapReference = (
     : "possible-linker-map",
 });
 
-/**
- * A map's text in the encoding its byte order mark names, or null for one this
- * reader does not decode, which leaves the map unresolved. Unmarked bytes are
- * read as UTF-8, as a source map is.
- */
 export const mapText = (bytes: Buffer): MemberText | null => {
   const encoding = byteOrderMarkEncoding(bytes);
   if (encoding === null)
@@ -69,12 +63,10 @@ export const mayHaveSourceMapText = (decoded: string): boolean => {
   return text.length === 0 || text.startsWith("{");
 };
 
-/** A visible ASCII non-JSON prefix remains evidence even if later text is lossy. */
 export const hasVisibleNonMapPrefix = (text: string): boolean => {
   const envelope = text.startsWith(")]}'");
   if (envelope && !/[\r\n]/u.test(text)) return false;
   const first = sourceMapJsonText(text).trimStart().charCodeAt(0);
-  // A leading ')' without a complete envelope may still begin one.
   return (
     first >= 0x21 &&
     first <= 0x7e &&

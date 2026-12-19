@@ -14,26 +14,20 @@ import {
 import { readLeb128, ULEB64 } from "../domain/leb128.js";
 import { readElfDeclarations } from "./ElfDeclarationReader.js";
 
-/** Observed AEABI declarations and coverage of their source tables. */
 export interface ArmElfAttributesInspection {
   readonly cpuArch: number | null;
   readonly cpuArchProfile: string | null;
-  /** Declared Tag_DIV_use, Tag_T2EE_use and Tag_Virtualization_use pairs, in payload order. */
   readonly extensions: readonly ArmIsaExtensionDeclaration[];
   readonly limitations: readonly string[];
 }
 
-/** SHT_ARM_ATTRIBUTES carries the AEABI declarations for an ELF32 ARM image. */
 const SHT_ARM_ATTRIBUTES = 0x70000003;
 const ARM_ATTRIBUTES_MAX_BYTES = 65536;
 const ARM_ATTRIBUTES_MAX_TAGS = 4096;
-/** Tag_CPU_arch (6) and Tag_CPU_arch_profile (7), a one-byte character. */
 const TAG_CPU_ARCH = 6;
 const TAG_CPU_ARCH_PROFILE = 7;
-/** Tag_DIV_use (44), Tag_T2EE_use (66) and Tag_Virtualization_use (68) declare ISA extensions. */
 const ISA_EXTENSION_TAGS = new Set([44, 66, 68]);
 
-/** AEABI attributes admit up to five ULEB128 bytes, with all 35 payload bits. */
 const readUleb128 = (
   bytes: Buffer,
   start: number,
@@ -54,7 +48,6 @@ const skipAttributesString = (
   return terminator < 0 || terminator >= end ? null : terminator + 1;
 };
 
-/** AEABI declarations read from one attributes payload. */
 interface AeabiDeclarations {
   readonly observed: {
     readonly cpuArch: number | null;
@@ -62,13 +55,7 @@ interface AeabiDeclarations {
   };
   readonly cpuArch: number | null;
   readonly cpuArchProfile: string | null;
-  /** ISA-extension declarations from every scope; any scope can enable one. */
   readonly extensions: readonly ArmIsaExtensionDeclaration[];
-  /**
-   * A Section or Symbol scope, or a repeated File scope, declared an ISA or
-   * profile that disagrees with the File-scope declaration; the payload then
-   * reads as no declaration instead of proof of the last writer.
-   */
   readonly declarationConflict: boolean;
 }
 
@@ -80,14 +67,6 @@ const NO_AEABI_DECLARATIONS: AeabiDeclarations = {
   declarationConflict: false,
 };
 
-/**
- * Walk one scope block's tag/value pairs. Scope tags cannot nest, Tag_NULL is
- * not a valid attribute boundary, Tag_nodefaults (64) carries an ignored ULEB
- * value, tags
- * 4, 5, and 32 carry strings, odd tags above 32 carry NUL-terminated strings
- * such as Tag_also_compatible_with, and every other declared tag carries one
- * ULEB value. Repeated ISA or profile tags must agree.
- */
 const scanAeabiScope = (
   section: Buffer,
   start: number,
@@ -159,7 +138,6 @@ const scanAeabiScope = (
   };
 };
 
-/** Skip a scope's NUL-terminated ULEB128 index list; the tags follow it. */
 const skipAeabiIndices = (
   section: Buffer,
   start: number,
@@ -174,12 +152,6 @@ const skipAeabiIndices = (
   }
 };
 
-/**
- * Walk one aeabi subsection's length-delimited scope blocks. File scopes carry
- * the primary declaration and must agree when repeated; Section and Symbol
- * scopes can refine declarations per region or symbol, so a disagreement with
- * the File scope is a conflict rather than an override.
- */
 const aeabiDeclarations = (
   section: Buffer,
   start: number,
@@ -209,8 +181,6 @@ const aeabiDeclarations = (
       cursor +
       new BinaryReader(section, true, "ARM attributes").u32(scope.next);
     if (blockEnd < scope.next + 4 || blockEnd > end) return null;
-    // Section and Symbol scopes open with a NUL-terminated ULEB128
-    // index list naming the regions or symbols their tags apply to.
     const tagsStart =
       scope.value === 1
         ? scope.next + 4
@@ -240,13 +210,6 @@ const aeabiDeclarations = (
   };
 };
 
-/**
- * Parse an AEABI attributes payload: 'A', then subsections of a 4-byte
- * length, a NUL-terminated owner, and length-delimited scope blocks. Only
- * the public aeabi subsections declare the architecture and must agree;
- * other owners and every malformed or conflicting shape read back as no
- * declaration.
- */
 const armAttributesDeclarations = (section: Buffer): AeabiDeclarations => {
   if (section.length < 2 || section[0] !== 0x41) return NO_AEABI_DECLARATIONS;
   let cursor = 1;
@@ -264,8 +227,6 @@ const armAttributesDeclarations = (section: Buffer): AeabiDeclarations => {
     if (ownerEnd === null) return NO_AEABI_DECLARATIONS;
     const owner = section.toString("binary", cursor + 4, ownerEnd - 1);
     if (owner === "aeabi") {
-      // Every public subsection must agree; a later declaration is a
-      // conflict, not an overwrite of the first.
       const declarations = aeabiDeclarations(section, ownerEnd, subsectionEnd);
       if (declarations === null || declarations.declarationConflict)
         return NO_AEABI_DECLARATIONS;
@@ -305,13 +266,6 @@ const armAttributesDeclarations = (section: Buffer): AeabiDeclarations => {
     : NO_AEABI_DECLARATIONS;
 };
 
-/**
- * Read Tag_CPU_arch from .ARM.attributes of the caller's already-open ELF32
- * ARM file, including sections beyond the initial header probe. A missing
- * declaration is unknown, not a default architecture; the ELF header cannot
- * establish the CPU ISA. The caller supplies its cancellation check so its
- * tagged error is preserved.
- */
 export const readArmElfCpuArch = async (
   handle: FileHandle,
   metadata: ArmElfMetadata,
@@ -385,7 +339,6 @@ export const readArmElfCpuArch = async (
         truncation.declaredCount +
         " complete headers. Declarations in unavailable headers remain unknown.",
     );
-  // Use the full declared extent even when only a prefix was captured.
   const declaredSectionCount =
     truncation?.kind === "truncated_section_table"
       ? truncation.declaredCount
@@ -410,8 +363,6 @@ export const readArmElfCpuArch = async (
   > => {
     let section: Buffer | undefined;
     let attributeSectionSeen = false;
-    // Section zero owns numbering, never attribute payload. Read fixed prefixes
-    // in bounded windows so padding cannot multiply the allocation.
     const width = elfSectionHeaderWidth(elfClass);
     const perRead = Math.max(
       1,
@@ -467,8 +418,6 @@ export const readArmElfCpuArch = async (
   };
   const section = await locateAttributesSection();
   if (!section.ok) return section;
-  // Preserve the declarations verbatim, including unknown enum values.
-  // Provider admission, not parsing, decides which ISAs have been verified.
   return ok({
     ...(section.value === undefined
       ? { cpuArch: null, cpuArchProfile: null, extensions: [] }

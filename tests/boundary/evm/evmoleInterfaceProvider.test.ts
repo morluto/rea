@@ -10,6 +10,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { evmInterfaceSchema } from "../../../src/domain/evm/evmInterface.js";
 import { EvmoleInterfaceProvider } from "../../../src/evm/EvmoleInterfaceProvider.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
@@ -60,7 +61,7 @@ it.runIf(unsupportedHost)(
   },
 );
 
-it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"])(
+it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"] as const)(
   "preserves %s with configured limits distinct from unknown effective limits",
   async (failure) => {
     const { path } = await fixture();
@@ -71,15 +72,7 @@ it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"])(
         await writeFile(join(ownedPath, "resource.failure"), "F");
       return spawnOwnedProviderProcess({
         ...spawn,
-        command: process.execPath,
-        arguments: [
-          "-e",
-          failure === "EFBIG"
-            ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-            : failure === "SIGXFSZ"
-              ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-              : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-        ],
+        ...linuxResourceFailureFixture(failure),
       });
     });
     const result = await provider.inspect({ path, encoding: "hex" });
@@ -174,7 +167,6 @@ it.runIf(!unsupportedHost)(
     const result = await provider.inspect({ path, encoding: "hex" });
     if (result.ok) throw new Error("Expected compounded lifecycle failure");
     expect(result.error.cleanupIncomplete).toBe(true);
-    // Inspect the retained error chain without diffing a megabyte of stdout.
     const cleanup = z
       .object({
         reason: z.string(),

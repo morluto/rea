@@ -33,6 +33,7 @@ export const findWindowsExecutable = async (
     readonly signal: AbortSignal;
     readonly cwd?: string;
     readonly allowBatch?: boolean;
+    readonly relativeEntries?: "skip";
   },
 ): Promise<Result<string, WindowsExecutableFailure>> => {
   if (options.signal.aborted) return err({ kind: "interrupted" });

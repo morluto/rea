@@ -12,14 +12,12 @@ import {
 } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
 import { javaScriptAnalysisTransferDescriptorSchema } from "./JavaScriptAnalysisTransfer.js";
 
-/** Independent worker execution budget; source length is not an admission rule. */
 export const JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS = {
   ...JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS,
   checkpointBytes: JAVASCRIPT_STATIC_FACT_BYTES,
   protocolBytes: 64 * 1024,
 } as const;
 
-/** The static checkpoint byte ceiling has no caller argument. */
 export const javaScriptCheckpointFixedAllowanceOptions = (
   checkpointBytes: number,
 ) =>
@@ -30,7 +28,6 @@ export const javaScriptCheckpointFixedAllowanceOptions = (
       "Analyze a smaller source whose static facts fit the checkpoint; raising max_heap_mb, paging, or exporting session Evidence does not admit the omitted checkpoint.",
   });
 
-/** Caller-selected artifact identity, separate from the decoded source-text digest. */
 export const javaScriptWorkerRequestSchema = z.strictObject({
   id: z.uuid(),
   semantic_precision: javaScriptSemanticPrecisionSchema.optional(),
@@ -47,24 +44,29 @@ export const javaScriptWorkerRequestSchema = z.strictObject({
     kind: z.literal("javascript"),
     unpacked: z.boolean(),
   }),
-  /** Type of the source's inventoried package scope, observed by the parent. */
   package_type: z.enum(["module", "commonjs", "unspecified", "unknown"]),
   purpose: z.enum(["analysis", "preload-discovery", "structure-only"]),
 });
 
-/** Parent admission after validated static observations have been retained. */
 export const javaScriptWorkerAdmissionSchema = z.strictObject({
   id: z.uuid(),
   semantic_result_budget_bytes: z.int().nonnegative(),
+  projection_fit: z
+    .strictObject({
+      capacity: z.strictObject({
+        nodes: z.int().min(0).max(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM),
+        unknowns: z.int().min(0).max(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM),
+      }),
+      maximum_transfer_bytes: z.int().nonnegative(),
+    })
+    .optional(),
 });
 
 const identity = { id: z.uuid() };
 
-/** Control frames never contain AST, full IR, graph rows or source text. */
 export const javaScriptWorkerMessageSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("ready"),
-    // Null when the worker runtime (Bun) does not enforce V8 heap flags.
     heap_limit_bytes: z.int().positive().nullable(),
   }),
   z.strictObject({
@@ -82,6 +84,14 @@ export const javaScriptWorkerMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("complete"),
     ...identity,
     descriptor: javaScriptAnalysisTransferDescriptorSchema.nullable(),
+    source_projection_limits: z
+      .strictObject({
+        nodes: z.boolean(),
+        unknowns: z.boolean(),
+        applicationNodes: z.boolean(),
+        applicationUnknowns: z.boolean(),
+      })
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal("failure"),
@@ -93,7 +103,6 @@ export const javaScriptWorkerMessageSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** One decoded control frame from the independently owned worker. */
 export type JavaScriptWorkerMessage = z.output<
   typeof javaScriptWorkerMessageSchema
 >;

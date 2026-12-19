@@ -10,8 +10,6 @@ const requireReferences = (
     .references.filter(({ kind }) => kind === "require")
     .map(({ expression, specifier }) => ({ expression, specifier }));
 
-// More alias alternatives than one alias_selections unit admits, so the
-// loader walks exhaust their budget on the callee of `pick.read(input)`.
 const exhaustingCall = `export function run(input, table) {
   let pick = table.first;
   ${Array.from(

@@ -6,6 +6,7 @@ import {
   canonicalJsonParts,
   jsonParts,
   jsonByteLength,
+  jsonStringCodeUnits,
   jsonTextCodeUnits,
   equalJsonText,
 } from "./jsonSerialization.js";
@@ -18,7 +19,6 @@ const expectComparisonError = (
   expect(() => equalJsonText(left, right)).toThrow(reason);
 };
 
-/** Compact and pretty streamed JSON must equal native JSON. */
 const expectNativeJson = (value: unknown): void => {
   const text = JSON.stringify(value);
   expect(jsonByteLength(value)).toBe(Buffer.byteLength(text, "utf8"));
@@ -30,6 +30,18 @@ const expectNativeJson = (value: unknown): void => {
     JSON.stringify(value, null, 2),
   );
 };
+
+it.each([
+  "a".repeat(31),
+  "a".repeat(32),
+  "a".repeat(64),
+  "中文😀".repeat(16),
+  '"\\\t\u0000' + "a".repeat(64),
+  "a".repeat(32) + "😀\ud800X\udc00😀",
+  "a".repeat(64) + "\ud800",
+])("matches native JSON string size for %j", (value) => {
+  expect(jsonStringCodeUnits(value)).toBe(JSON.stringify(value).length);
+});
 
 describe("streamed JSON representation", () => {
   it.each([
@@ -50,6 +62,19 @@ describe("streamed JSON representation", () => {
     expect(bounded).toBeLessThan(exact);
   });
 
+  it("sizes scalars and bounded UTF-8 output across the string chunk boundary", () => {
+    for (const value of [null, true, -0, 1e21, "é😀\n", "\0".repeat(8192)]) {
+      const json = JSON.stringify(value);
+      expect(jsonByteLength(value, 0)).toBe(Buffer.byteLength(json));
+      expect(jsonTextCodeUnits(value)).toBe(json.length);
+    }
+    const long = "x".repeat(8191) + "😀";
+    const json = JSON.stringify(long);
+    expect(jsonByteLength(long, 0)).toBe(1);
+    expect(jsonByteLength(long)).toBe(Buffer.byteLength(json));
+    expect(jsonTextCodeUnits(long)).toBe(json.length);
+  });
+
   it("preserves surrogate pairs across string and buffer boundaries", () => {
     const value = { text: `${"x".repeat(8190)}😀${'中文\n"'.repeat(20000)}` };
     expectNativeJson(value);
@@ -64,6 +89,32 @@ describe("streamed JSON representation", () => {
     expect([...canonicalJsonParts({ "\ud800": "\udc00" })].join("")).toBe(
       '{"\\ud800":"\\udc00"}',
     );
+  });
+
+  it("preserves repeated escaped keys around long and unique row keys", () => {
+    const key = '名"\n\\😀';
+    const rows = [
+      { [key]: 1 },
+      ...Array.from({ length: 1024 }, (_, index) => ({
+        ["field-" + String(index)]: index,
+      })),
+      { ["k".repeat(8191) + "😀"]: true },
+      { [key]: 2 },
+    ];
+    expectNativeJson(rows);
+    expect([...canonicalJsonParts(rows)].join("")).toBe(JSON.stringify(rows));
+  });
+
+  it("keeps canonical order when rows of equal width change keys", () => {
+    const rows = [
+      { z: 1, a: 2, "😀": 3 },
+      { z: 4, a: 5, "😀": 6 },
+      { z: 7, a: 8, "😀": 9 },
+      { z: 10, b: 11, "\ue000": 12 },
+      { a: 13, "😀": 14, z: 15 },
+    ];
+    expect([...canonicalJsonParts(rows)].join("")).toBe(canonicalize(rows));
+    expectNativeJson(rows);
   });
 
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {
@@ -136,7 +187,6 @@ describe("iterative JSON encoding", () => {
     const first = parts.next();
     expect(first.done).toBe(false);
     expect(first.value?.length).toBeLessThanOrEqual(64 * 1024);
-    // Many small members are grouped into parts instead of one per token.
     const small = Object.fromEntries(
       Array.from({ length: 10_000 }, (_, index) => [
         `k${String(index)}`,
@@ -201,7 +251,6 @@ describe("JSON text equality without whole-document strings", () => {
     expect(equalJsonText([1, frozen], [2, frozen])).toBe(false);
     expect(equalJsonText({ a: 1, omitted: undefined }, { b: 1 })).toBe(false);
 
-    // Invalid values behind unequal object keys or value mismatches
     expectComparisonError({ a: Number.NaN }, { b: 1 }, "ordinary JSON values");
     expectComparisonError(
       { a: 1 },
@@ -220,7 +269,6 @@ describe("JSON text equality without whole-document strings", () => {
       "ordinary JSON values",
     );
 
-    // Invalid extra elements in arrays or objects
     expectComparisonError([], [new Date(0)], "ordinary JSON objects");
     expectComparisonError([], [1, undefined], "ordinary JSON values");
     expectComparisonError([1, Number.NaN], [1], "ordinary JSON values");
@@ -228,7 +276,6 @@ describe("JSON text equality without whole-document strings", () => {
     expectComparisonError([1, Symbol("s")], [1], "ordinary JSON values");
     expectComparisonError({}, { a: new Date(0) }, "ordinary JSON objects");
 
-    // Mismatched scalar / container types and cycles behind mismatches
     expectComparisonError("x", Number.NaN, "ordinary JSON values");
     expectComparisonError("x", { a: Number.NaN }, "ordinary JSON values");
     expectComparisonError(1, [new Date(0)], "ordinary JSON objects");

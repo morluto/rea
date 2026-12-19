@@ -38,7 +38,6 @@ import {
   type GhidraRiscvLoadPreparation,
 } from "../../../../src/ghidra/GhidraRiscvProfile.js";
 
-// ESP-IDF v6.1 ESP32-C6 hello_world's committed preparation.
 const ESP_PREPARATION: GhidraRiscvLoadPreparation = {
   policy: "nobits-reservation-overlay-v1",
   code: {
@@ -211,7 +210,6 @@ describe("Ghidra raw-binary loader", () => {
     expect(prepare).toBeLessThan(arguments_.indexOf("-postScript"));
     expect(arguments_).toContain("-readOnly");
     expect(arguments_).toContain("-deleteProject");
-    // A load without a variant keeps the language's default labels.
     expect(arguments_).not.toContain("-loader-applyLabels");
   });
 
@@ -325,6 +323,7 @@ describe("Ghidra GameCube DOL loader", () => {
     ["DOS MZ", { dosMz: true }],
     ["DOS COM", { dosCom: { loader: "ComLoader" } }],
     ["MIPS soft-float", { mipsSoftFloat: true }],
+    ["Xtensa call0", { xtensaCall0: true }],
     [
       "RISC-V calling convention",
       { riscvCallingConvention: "ilp32-prototype-v1" },
@@ -400,7 +399,6 @@ describe("Ghidra headless launcher", () => {
       ["-scriptPath", "/package/bridge"],
       ["-postScript", "/package/bridge/ReaGhidraNoReturnFix.java"],
     ]);
-    // The no-return repair must finish before the bridge starts serving.
     const fix = arguments_.indexOf("/package/bridge/ReaGhidraNoReturnFix.java");
     const bridge = arguments_.indexOf("/package/bridge/ReaGhidraBridge.java");
     expect(fix).toBeLessThan(bridge);
@@ -408,6 +406,9 @@ describe("Ghidra headless launcher", () => {
     expect(arguments_).toContain("-readOnly");
     expect(arguments_).toContain("-deleteProject");
   });
+});
+
+describe("Ghidra post-analysis calling-convention scripts", () => {
   it("remaps soft-float storage after the no-return fix and before the bridge", () => {
     const base = {
       platform: "linux" as const,
@@ -473,7 +474,6 @@ describe("Ghidra RISC-V calling-convention policy", () => {
         },
       };
       const script = "/package/bridge/ReaGhidraRiscvCallingConvention.java";
-      // PSP, DOS and raw imports carry their own languages, so they omit the pin.
       const { languageOverride: _pin, ...unpinned } = base;
       expect(ghidraHeadlessArguments(base)).not.toContain(script);
       const arguments_ = ghidraHeadlessArguments({
@@ -601,6 +601,58 @@ describe("Ghidra RISC-V load preparation arguments", () => {
         },
       }),
     ).toThrow(expect.objectContaining({ code: "gamecube_dol_combined" }));
+  });
+  it("assigns the call0 prototype after the no-return fix and before the bridge", () => {
+    const base = {
+      platform: "linux" as const,
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/target",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+    };
+    const call0 = "/package/bridge/ReaGhidraXtensaCall0.java";
+    expect(ghidraHeadlessArguments(base)).not.toContain(call0);
+    const arguments_ = ghidraHeadlessArguments({ ...base, xtensaCall0: true });
+    const restored = ghidraHeadlessArguments({
+      ...base,
+      xtensaCall0: true,
+      packedProgramPath: "/tmp/runtime/restored-program.gzf",
+    });
+    expect(restored).not.toContain(call0);
+    expect(restored).toContain("-noanalysis");
+    expect(restored).toContain(base.bridgeScriptPath);
+    expect(arguments_[arguments_.indexOf(call0) - 1]).toBe("-postScript");
+    expect(
+      arguments_.indexOf("/package/bridge/ReaGhidraNoReturnFix.java"),
+    ).toBeLessThan(arguments_.indexOf(call0));
+    expect(arguments_.indexOf(call0)).toBeLessThan(
+      arguments_.indexOf("/package/bridge/ReaGhidraBridge.java"),
+    );
+    for (const conflict of [
+      { psp: true as const },
+      { dosMz: true as const },
+      { dosCom: { loader: "ComLoader" } as const },
+      { mipsSoftFloat: true as const },
+      { riscvCallingConvention: "ilp32-prototype-v1" as const },
+      {
+        rawBinary: {
+          languageId: "x86:LE:32:default",
+          compilerSpecId: "default",
+          baseAddr: "0x1000",
+          entryPoint: "0x1000",
+        },
+      },
+    ])
+      expect(() =>
+        ghidraHeadlessArguments({ ...base, xtensaCall0: true, ...conflict }),
+      ).toThrow(
+        expect.objectContaining({
+          _tag: "GhidraAdmissionError",
+          code: "xtensa_call0_scope",
+        }),
+      );
   });
 });
 
@@ -761,8 +813,6 @@ describe("Ghidra committed ELF image base", () => {
       },
       "elf_image_base_scope",
     ],
-    // A restored Program keeps the base it was saved at; the loader option
-    // would not re-apply, so the restore is refused rather than ignored.
     [
       { packedProgramPath: "/tmp/runtime/restored-program.gzf" },
       "elf_image_base_scope",
@@ -946,6 +996,7 @@ describe("Ghidra existing project", () => {
       { riscvLoadPreparation: ESP_PREPARATION },
       "existing_project_riscv_load_preparation",
     ],
+    [{ xtensaCall0: true as const }, "existing_project_xtensa_call0"],
     [{ elfImageBase: "0" }, "existing_project_elf_image_base"],
     [{ seedPath: "/tmp/runtime/seeds/seeds.tsv" }, "existing_project_analysis"],
     [
@@ -1023,7 +1074,6 @@ const fakeSpawnedProcess = (runId: string): SpawnedOwnedProviderProcess => {
 const createFakeJavaHome = async (parent: string): Promise<string> => {
   const javaHome = join(parent, "jdk");
   await mkdir(join(javaHome, "bin"), { recursive: true });
-  // LaunchSupport only consults this helper; an empty report is valid.
   await writeFile(join(javaHome, "bin", "java"), "#!/bin/sh\nexit 0\n", {
     mode: 0o755,
   });
@@ -1156,7 +1206,6 @@ describe("Ghidra existing project launcher", () => {
         { spawned },
       );
       if (launched.ok) throw new Error("launch unexpectedly succeeded");
-      // The launcher wraps the copy failure; the reason stays on the cause.
       expect(String(launched.error.cause)).toMatch(/does not exist/u);
       expect(spawned).toHaveLength(0);
     },
@@ -1192,9 +1241,6 @@ describe("Ghidra existing project symlink overlap", () => {
       const parent = await createTestTempDirectory("rea-launcher-test-");
       const runtime = await createGhidraTestRuntime(parent);
       runtimes.push(runtime);
-      // A valid project directory inside the owned runtime, reached only
-      // through a symbolic link outside it: the lexical path never overlaps
-      // the runtime, so only a realpath-based comparison can refuse the copy.
       const hidden = join(runtime.path, "link-target");
       await mkdir(hidden, { recursive: true });
       await writeFile(join(hidden, "rea-project.gpr"), "", {
@@ -1384,8 +1430,6 @@ describe("Ghidra Windows release configuration", () => {
         ),
         javaHome: "C:\\Java\\jdk-21",
         bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        // The preflight validates the inspected JVM's LaunchSupport output;
-        // these fixtures assert batch-spawn behavior without a working JDK.
         javaLaunch: async () => ({
           command: "C:\\Java\\jdk-21\\bin\\java.exe",
           arguments: [],
@@ -1433,17 +1477,12 @@ describe("Ghidra Windows launcher process ownership", () => {
       const token = "secret-token-that-must-not-leak";
       const javaHome = "C:\\Java\\jdk-21";
       const launcher = new GhidraHeadlessLauncher({
-        // Select the fixture's Node PATH and injected JVM options explicitly.
         environment: process.env,
         analyzeHeadlessPath: fixturePath,
         configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-        // POSIX follows the real inspected-JVM route; Windows uses the official
-        // batch script because its launcher contract differs.
         platform: "win32",
         javaHome,
         bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-        // The preflight validates the inspected JVM's LaunchSupport output;
-        // this fixture captures the batch launcher without a working JDK.
         javaLaunch: async () => ({
           command: `${javaHome}\\bin\\java.exe`,
           arguments: [],
@@ -1497,9 +1536,6 @@ describe("Ghidra Windows launcher process ownership", () => {
 });
 
 describe("Ghidra GameCube DOL section file", () => {
-  // The fixture forces the POSIX launch path (platform "darwin": posix paths,
-  // 0600 files, direct JVM). Windows CI returns a launch error before spawn,
-  // so this runs only where that path is the real host path.
   it.skipIf(process.platform === "win32")(
     "writes the canonical section table next to session.json before spawn",
     async () => {
@@ -1613,8 +1649,6 @@ describe("Ghidra universal Mach-O slice descriptor", () => {
 });
 
 describe("Ghidra raw-binary entry context descriptor", () => {
-  // Like the DOL section file test, the launch stops before process creation
-  // after the descriptor is written.
   it("lets the bridge accept exactly the registers the launcher can commit", async () => {
     const bridge = await readFile(
       fileURLToPath(

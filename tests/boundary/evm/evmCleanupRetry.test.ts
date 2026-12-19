@@ -720,7 +720,6 @@ it.each([
           replyPath,
           scenario === "malformed-cancel" ? "malformed" : JSON.stringify(reply),
         );
-        // Controlled worker output, with a real owned process and actual reply FD.
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -909,7 +908,6 @@ it.each([
             new Error("physical marker EIO"),
             { code: "EIO" },
           );
-        // The inert owned child authors a controlled marker; this does not run EVMole or target bytecode.
         const launched = await spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -1052,7 +1050,6 @@ it.each([
       { REA_EVM_PRLIMIT_COMMAND: process.execPath },
       async () => {
         controller.abort(callerReason);
-        // An abort error raised while the caller's signal is also aborted.
         throw thrown === "reasonless"
           ? new DOMException("Aborted elsewhere", "AbortError")
           : Object.assign(new Error("The operation was aborted"), {

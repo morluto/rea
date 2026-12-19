@@ -114,9 +114,6 @@ describe("macOS Hopper launcher paths", () => {
   );
 
   it("finds the same renamed user bundles through runtime and doctor scans", async () => {
-    // Keep native ownership for all I/O, including UNC temporary directories.
-    // On Windows, a checkout-relative home models POSIX separators without
-    // discarding the drive/share or normalizing a UNC prefix through posix.join.
     const root =
       process.platform === "win32" ? join(process.cwd(), "build") : tmpdir();
     await mkdir(root, { recursive: true });

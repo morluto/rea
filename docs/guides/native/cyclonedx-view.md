@@ -51,6 +51,14 @@ Components use Package URLs:
   `scope` is omitted, so `rea:cargo:kind` with the value `omitted` and a
   document limitation record that the kind is unknown.
 
+To follow a dependency edge, match `dependencies[].ref` and each
+`dependsOn` value to the full `bom-ref` in the document. Two components
+can share a `purl`. For example, if Go records `example.com/tool` at
+`v1.0.0` as both the main module and a dependency, the main module's
+`bom-ref` is `pkg:golang/example.com/tool@v1.0.0` and the dependency's
+is `pkg:golang/example.com/tool@v1.0.0#1`. Joining on `purl` or stripping
+`#1` would turn that edge into an apparent self-dependency.
+
 Rust dependency entries follow the embedded package indices, including a
 recorded self-edge. When the embedded record names a root package, a dependency
 entry from `metadata.component` to that package and the document property
@@ -80,12 +88,17 @@ and the recovery names `export_evidence_bundle`.
 One parent produces one document. Several parents are not merged, and SPDX is
 not produced.
 
+Use a fresh directory for each export. A failed command can still emit a JSON
+error. Check each exit status with `&&` and publish `sbom.cdx.json` only
+after `jq` finds a CycloneDX document.
+
 ```bash
-rea inspect-go-binary /absolute/path/to/program --json > go-evidence.json
-cat > cyclonedx-view.json <<'JSON'
-{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
-JSON
-rea inspect-analysis-view cyclonedx-view.json --json | jq '.normalized_result.document' > sbom.cdx.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json &&
+  jq -e '.normalized_result.document | select(.bomFormat == "CycloneDX")' projection.json > sbom.tmp &&
+  mv sbom.tmp sbom.cdx.json
 ```
 
 The same request works for Rust Evidence from `inspect-rust-binary`. MCP uses

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   hasWindowsReservedFilenameCharacter,
@@ -52,14 +53,12 @@ import {
 } from "./SafeOutputTreeIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** One file durably written to an operation-owned output tree. */
 export interface SafeOutputFile {
   readonly relativePath: string;
   readonly sha256: string;
   readonly bytesWritten: number;
 }
 
-/** Cleanup state established while rolling back an uncommitted tree. */
 export type SafeOutputCleanup =
   | { readonly status: "not-required" }
   | { readonly status: "complete"; readonly residualPaths: readonly [] }
@@ -68,11 +67,9 @@ export type SafeOutputCleanup =
       readonly residualPaths: readonly [string, ...string[]];
     };
 
-/** Admit an output root's own syntax before any filesystem effect. */
 const admitOutputRootSyntax = (outputRoot: string): string => {
   if (!isAbsolute(outputRoot))
     throw new SafeOutputTreeDestinationRefusal("Output root must be absolute");
-  // Path syntax follows the host; `platform` selects only the name policy.
   const requested = absoluteCallerPath(outputRoot);
   const name = basename(requested);
   if (name === "." || name === "..")
@@ -80,11 +77,6 @@ const admitOutputRootSyntax = (outputRoot: string): string => {
   return requested;
 };
 
-/**
- * Create a root's missing parents only after its syntax is admitted, so a
- * refused selection leaves no directories behind. A file in the parent path
- * refuses the selection instead of surfacing as a host write failure.
- */
 const createOutputParents = async (outputRoot: string): Promise<void> => {
   const requested = admitOutputRootSyntax(outputRoot);
   await mkdir(dirname(requested), { recursive: true, mode: 0o700 }).catch(
@@ -106,12 +98,6 @@ const createOutputParents = async (outputRoot: string): Promise<void> => {
   );
 };
 
-/**
- * Materialize files in a tree created by this operation.
- *
- * Path identities are revalidated around operations, but Node has no portable
- * descriptor-relative traversal; a syscall-boundary pathname race remains.
- */
 export class SafeOutputTree {
   readonly #registry = new ArtifactPathRegistry();
   readonly #outputRoot: string;
@@ -120,9 +106,7 @@ export class SafeOutputTree {
   readonly #creatingDirectories = new Map<string, Promise<DirectoryIdentity>>();
   readonly #unknownDirectories = new Set<string>();
   readonly #ownedFiles = new Map<string, FileIdentity>();
-  /** Exclusive files whose path is not yet admitted. */
   readonly #pendingFiles = new Map<string, OwnedFileHandle>();
-  /** Identity taken from a pending exclusive handle, before the path check. */
   readonly #pendingFileIdentity = new Map<string, FileIdentity>();
   readonly #openHandles = new Set<OwnedFileHandle>();
   #published = false;
@@ -139,20 +123,11 @@ export class SafeOutputTree {
     this.#outputRoot = outputRoot;
   }
 
-  /**
-   * Exclusively create the destination, or explicitly admit a caller-owned empty
-   * directory. Admission never grants authority to remove that existing root.
-   *
-   * Windows inherits ACLs: mode bits do not establish owner-only access there.
-   * Directory `fchmod`/`fsync` are skipped on Windows because those operations
-   * have no equivalent on the directory descriptor.
-   */
   static async create(
     outputRoot: string,
     platform: NodeJS.Platform = HOST_PLATFORM.platform,
     options: {
       readonly acceptExistingEmpty?: boolean;
-      /** Create missing parents, after the root's own syntax is admitted. */
       readonly createParents?: boolean;
     } = {},
   ): Promise<SafeOutputTree> {
@@ -175,8 +150,6 @@ export class SafeOutputTree {
     try {
       const rootIdentity = await readDirectoryIdentity(canonicalOutput).catch(
         (cause: unknown) => {
-          // An accepted existing root that is not a directory refuses the
-          // selection itself; a root this call created was replaced by a host race.
           if (
             !created &&
             cause instanceof ArtifactReaderFailure &&
@@ -210,7 +183,6 @@ export class SafeOutputTree {
     }
   }
 
-  /** Read-only early admission; create() still rechecks and acquires exclusively. */
   static async checkDestination(outputRoot: string): Promise<void> {
     const { canonicalOutput } = await this.resolveDestination(outputRoot);
     const existing = await lstat(canonicalOutput).catch((cause: unknown) => {
@@ -245,15 +217,12 @@ export class SafeOutputTree {
     });
   }
 
-  /** Resolve an admissible parent without acquiring output; create rechecks it. */
   static async resolveDestination(outputRoot: string) {
     const requested = admitOutputRootSyntax(outputRoot);
     const name = basename(requested);
     let parent: string;
     try {
       const selectedParent = dirname(requested);
-      // Darwin realpath can collapse file/.. despite stat rejecting that
-      // traversal. Admit the selected directory before canonicalizing it.
       if (!(await stat(selectedParent)).isDirectory())
         throw new SafeOutputTreeDestinationRefusal(
           "Output parent must be a directory",
@@ -284,7 +253,6 @@ export class SafeOutputTree {
     return this.#outputRoot;
   }
 
-  /** The output was durably committed, even if descriptor cleanup later failed. */
   get published(): boolean {
     return this.#published;
   }
@@ -293,7 +261,6 @@ export class SafeOutputTree {
     return structuredClone(this.#cleanup);
   }
 
-  /** Stream one regular file with exact byte and digest verification. */
   async write(
     relativePath: string,
     source: Readable,
@@ -353,8 +320,6 @@ export class SafeOutputTree {
             "path",
             "Could not establish private output file permissions",
           );
-        // Bind to the open file handle's post-chmod (dev, ino) so virtualized
-        // mounts that allocate a new inode on fchmod keep ownership.
         fileIdentity = {
           dev: postFileStat.dev,
           ino: postFileStat.ino,
@@ -435,14 +400,12 @@ export class SafeOutputTree {
     }
   }
 
-  /** Sync files' containing directories from children to root, then publish the root in its parent. */
   async commit(signal?: AbortSignal): Promise<void> {
     this.#assertWritable();
     abortIfNeeded(signal);
     await this.#assertOwnedDirectories();
     await this.#assertExactEntries();
     abortIfNeeded(signal);
-    // Windows has no directory fsync; file contents are already synced in write().
     if (this.platform === "win32") {
       this.#published = true;
       return;
@@ -461,8 +424,6 @@ export class SafeOutputTree {
           readonly cause: unknown;
         } = { kind: "synced" };
     try {
-      // A directory's entries become durable before its parent publishes the
-      // child directory name. Keep only one nested descriptor open at a time.
       const directories = [...this.#nestedDirectories].reverse();
       directories.push([this.#outputRoot, this.#requireRootIdentity()]);
       for (const [path, identity] of directories) {
@@ -522,7 +483,6 @@ export class SafeOutputTree {
     }
   }
 
-  /** Remove only this operation's unsealed tree and verify absence. */
   async rollback(): Promise<SafeOutputCleanup> {
     if (this.#published) {
       await this.closeHandles();
@@ -543,8 +503,6 @@ export class SafeOutputTree {
     }
     let closeFailure: unknown;
     try {
-      // The exclusive handle is the only safe identity source. Close it only
-      // after that identity is stored. A later rollback checks the path.
       await (admitFailure === undefined
         ? this.closeHandles()
         : this.#closeAdmittedHandles());
@@ -617,8 +575,6 @@ export class SafeOutputTree {
             cause.code !== "EACCES"
           )
             throw cause;
-          // Owner-read can be masked at mkdir; repair only the proven created
-          // directory under the same portable pathname-race boundary.
           await assertPathIdentity(path, identity);
           await chmod(path, 0o700);
           await assertPathIdentity(path, identity);
@@ -642,8 +598,6 @@ export class SafeOutputTree {
           "path",
           "Could not establish owner access to output directory",
         );
-      // Bind to the open directory handle's post-chmod (dev, ino) so
-      // virtualized mounts that mutate ino on fchmod keep ownership.
       setup = {
         kind: "ready",
         identity: { dev: postStat.dev, ino: postStat.ino },
@@ -692,7 +646,7 @@ export class SafeOutputTree {
         const existingIdentity = this.#nestedDirectories.get(current);
         if (existingIdentity === undefined) throw replacedDirectory(current);
         await assertPathIdentity(current, existingIdentity);
-      } else {
+      } else if (!this.#nestedDirectories.has(current)) {
         const ensureDir = async (): Promise<DirectoryIdentity> => {
           const creation = await mkdir(current, { mode: 0o700 }).then(
             () => ({ kind: "created" }) as const,
@@ -711,10 +665,7 @@ export class SafeOutputTree {
               logicalPath,
               creation.cause,
             );
-            const known = this.#nestedDirectories.get(current);
-            if (known === undefined) throw replacedDirectory(current);
-            await assertPathIdentity(current, known);
-            return known;
+            throw replacedDirectory(current);
           }
           const createdIdentity = await readDirectoryIdentity(current).catch(
             (cause: unknown) => {
@@ -812,12 +763,10 @@ export class SafeOutputTree {
     this.#openHandles.delete(owner);
   }
 
-  /** Release descriptors without deleting an inspectable partial output tree. */
   async closeHandles(): Promise<void> {
     await this.#closeOpenHandles();
   }
 
-  /** Close handles whose identity is already known. Unidentified pending files stay open. */
   async #closeAdmittedHandles(): Promise<void> {
     const retain = new Set<OwnedFileHandle>();
     for (const [path, owner] of this.#pendingFiles)
@@ -890,20 +839,14 @@ const normalizeDestinationPath = (
         "path",
         `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`,
       );
-    // Win32 has no file name for these characters, so creating the destination
-    // fails with a bare ENOENT that reads as a missing path. Refuse the name
-    // itself, before any extraction path is created.
     if (hasWindowsReservedFilenameCharacter(path))
       throw new DestinationPathUnrepresentableFailure(path, {});
-    // Node creates these names literally; other Win32 programs resolve them
-    // without the trailing character.
     if (path.split("/").some(hasWindowsTrailingDotOrSpace))
       throw new DestinationPathUnrepresentableFailure(
         path,
         {},
         "Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.",
       );
-    // Node creates this name literally; Win32 opens it as the null device.
     if (path.split("/").some(isWindowsNullDeviceName))
       throw new DestinationPathUnrepresentableFailure(
         path,
@@ -915,7 +858,7 @@ const normalizeDestinationPath = (
 };
 
 const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "Artifact extraction cancelled",
@@ -931,7 +874,6 @@ const isCancellationFailure = (
 const isAlreadyExists = (cause: unknown): boolean =>
   cause instanceof Error && "code" in cause && cause.code === "EEXIST";
 
-/** Fail when this directory already holds another spelling of the requested segment. */
 const throwIfDestinationCaseCollision = async (
   parentDirectory: string,
   logicalPath: string,

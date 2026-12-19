@@ -24,10 +24,6 @@ type PinvokeImport = ManagedNativeBoundaryInspection["pinvoke_imports"][number];
 type NativeImplementation =
   ManagedNativeBoundaryInspection["native_implementations"][number];
 
-/**
- * Display label for a metadata name. Metadata may hold an empty name; the
- * graph then has no label, while the node's properties keep the source value.
- */
 import {
   managedModuleRow,
   type ManagedModuleRow,
@@ -36,13 +32,11 @@ import {
 const metadataLabel = (name: string | null): string | null =>
   name === "" ? null : name;
 
-/** Options for a managed contains relationship edge. */
 export interface ContainsEdgeOptions {
   readonly kind: string;
   readonly coverage: ApplicationGraphEvidence["coverage"];
 }
 
-/** Add the root managed artifact node to the graph state. */
 export const addArtifactNode = (state: GraphBuildState): ApplicationNode => {
   const node = createJavaScriptApplicationNode({
     kind: "artifact",
@@ -66,7 +60,6 @@ export const addArtifactNode = (state: GraphBuildState): ApplicationNode => {
   return node;
 };
 
-/** Add managed assembly and module identity nodes for the artifact. */
 export const addArtifactIdentityNodes = (
   state: GraphBuildState,
   artifactNode: ApplicationNode,
@@ -157,7 +150,6 @@ const selectModuleSource = (
   );
 };
 
-/** Add managed type, method, and field nodes from member evidence. */
 export const addMemberNodes = (
   state: GraphBuildState,
   artifactNode: ApplicationNode,
@@ -233,7 +225,6 @@ export const addMemberNodes = (
   }
 };
 
-/** Build a managed type application node. */
 const addTypeNode = (
   state: GraphBuildState,
   type: ManagedType,
@@ -255,7 +246,6 @@ const addTypeNode = (
     evidence,
   });
 
-/** Add P/Invoke import and native implementation boundary nodes. */
 export const addBoundaryNodes = (
   state: GraphBuildState,
   artifactNode: ApplicationNode,
@@ -328,7 +318,6 @@ export const addBoundaryNodes = (
   }
 };
 
-/** Build a managed P/Invoke import application node. */
 const addPinvokeNode = (
   state: GraphBuildState,
   pinvoke: PinvokeImport,
@@ -352,7 +341,6 @@ const addPinvokeNode = (
     evidence,
   });
 
-/** Build a managed native implementation application node. */
 const addNativeImplementationNode = (
   state: GraphBuildState,
   implementation: NativeImplementation,
@@ -376,7 +364,6 @@ const addNativeImplementationNode = (
     evidence,
   });
 
-/** Add a contains relationship edge between two nodes. */
 const addContainsEdge = (
   state: GraphBuildState,
   source: ApplicationNode,
@@ -398,7 +385,6 @@ const addContainsEdge = (
   );
 };
 
-/** Register one node and observation on a key scoped to this exact managed artifact. */
 const addManagedLocalNode = (
   state: GraphBuildState,
   {
@@ -432,7 +418,6 @@ const addManagedLocalNode = (
   return node;
 };
 
-/** Build managed static-analysis evidence for a graph observation. */
 export const sourceManagedEvidence = (
   state: GraphBuildState,
   source: Evidence,
@@ -502,7 +487,6 @@ const createManagedEvidence = (
   evidence_ids: [...evidenceIds],
 });
 
-/** Sanitize an artifact path into a managed graph location. */
 const graphArtifactPath = (path: string): string => {
   const name = basename(path).replaceAll(/[^A-Za-z0-9._-]/gu, "_");
   return `managed/${name.length === 0 ? "artifact.pe" : name}`;

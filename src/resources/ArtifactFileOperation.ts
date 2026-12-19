@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { FileHandle } from "node:fs/promises";
 import { scheduler } from "node:timers/promises";
 import {
@@ -31,7 +32,6 @@ import type { ArtifactLimitBoundary } from "../domain/artifactOperationError.js"
 import { ParseFailureError, type LimitRef } from "../domain/parseFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Artifact projection plus the exact descriptor owner and physical operation outcome. */
 export class ArtifactFileCleanupFailure<
   Value = unknown,
 > extends ArtifactReaderFailure {
@@ -105,7 +105,6 @@ export class ArtifactFileCleanupFailure<
   }
 }
 
-/** A primary file failure with unresolved cleanup from sibling operations. */
 export class ArtifactFileFailureGroup extends ArtifactReaderFailure {
   constructor(
     readonly primary: unknown,
@@ -134,14 +133,12 @@ export class ArtifactFileFailureGroup extends ArtifactReaderFailure {
   }
 }
 
-/** Errnos raised while the caller-selected artifact path is being resolved. */
 export type ArtifactSelectedPathErrno =
   | "ENOENT"
   | "ENOTDIR"
   | "ELOOP"
   | "ENAMETOOLONG";
 
-/** Return only known path-resolution errnos; permissions and I/O remain distinct. */
 export const artifactSelectedPathErrno = (
   cause: unknown,
 ): ArtifactSelectedPathErrno | undefined => {
@@ -160,7 +157,6 @@ export const artifactSelectedPathErrno = (
   }
 };
 
-/** Normalize the physical primary failure without replacing its exact cleanup owner. */
 export const mapArtifactFileFailure = (
   cause: unknown,
   classify: (cause: unknown) => unknown,
@@ -198,7 +194,6 @@ export interface ArtifactFilePrimaryFacts {
   readonly origin: "opaque-operation" | "owned-or-classified";
 }
 
-/** Preserve physical origin while inspecting only explicit nested operation owners. */
 export const artifactFilePrimaryFacts = (
   cause: unknown,
 ): ArtifactFilePrimaryFacts => {
@@ -219,7 +214,6 @@ export const artifactFilePrimaryFacts = (
   return { cause, origin: "owned-or-classified" };
 };
 
-/** Cancellation after confirmed close retains the completed physical operation. */
 export class ArtifactFileCancelled<
   Value = unknown,
 > extends ArtifactReaderFailure {
@@ -235,7 +229,6 @@ export class ArtifactFileCancelled<
   }
 }
 
-/** Completion facts recorded by the file owner, independent of later caller state. */
 export const artifactFileCompletion = (
   cause: unknown,
 ):
@@ -261,7 +254,6 @@ export const artifactFileCompletion = (
   return undefined;
 };
 
-/** Bind a translated failure to its exact descriptor leases, including failed retries. */
 export const bindArtifactFileCleanup = (
   cause: unknown,
   error: AnalysisError,
@@ -271,7 +263,6 @@ export const bindArtifactFileCleanup = (
   if (leases !== undefined) new AnalysisCleanupLeaseGroup(error, leases);
 };
 
-/** Interpret this owner's typed cancellation, preserving an undefined reason. */
 export const artifactFileCancellationCause = (
   cause: ArtifactReaderFailure,
 ): unknown => {
@@ -280,20 +271,15 @@ export const artifactFileCancellationCause = (
     : cause.cancellation.reason;
 };
 
-/** Report cancellation at the read stage that actually observed the caller signal. */
 export const assertArtifactReadActive = (
   signal: AbortSignal | undefined,
 ): void => {
-  if (signal?.aborted)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
       cause: signal.reason,
     });
 };
 
-/**
- * Let a queued abort land, then report it. Synchronous multi-frame decoding
- * cannot observe the signal until the caller yields.
- */
 export const yieldArtifactRead = async (
   signal: AbortSignal | undefined,
 ): Promise<void> => {
@@ -301,19 +287,12 @@ export const yieldArtifactRead = async (
   assertArtifactReadActive(signal);
 };
 
-/**
- * Project a failure raised by a domain byte parser over artifact bytes onto the
- * reader's reasons: the caller's cancellation (`signal.reason`) becomes
- * `cancelled`, parser failure kinds and limit facts survive, and
- * `limitBoundary` describes what a decode budget constrains. Every other cause
- * passes through unchanged.
- */
 export const artifactParseFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
   limitBoundary?: (limit: LimitRef) => ArtifactLimitBoundary | undefined,
 ): unknown => {
-  if (signal?.aborted === true && Object.is(cause, signal.reason))
+  if (isAborted(signal) && Object.is(cause, signal.reason))
     return new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
       cause,
     });
@@ -333,18 +312,16 @@ export const artifactParseFailure = (
   });
 };
 
-/** Recognize only the originating caller's cancellation without discarding cleanup ownership. */
 export const artifactReadCancelledBy = (
   cause: unknown,
   signal: AbortSignal | undefined,
 ): boolean =>
-  signal?.aborted === true &&
+  isAborted(signal) &&
   cause instanceof ArtifactReaderFailure &&
   cause.reason === "cancelled" &&
   cause.cleanup === undefined &&
   Object.is(cause.cancellation?.reason, signal.reason);
 
-/** Admit a regular file without blocking on pipes, retaining failed admission closes. */
 export const withArtifactRegularFile = async <Value>(
   path: string,
   resources: {
@@ -391,7 +368,6 @@ export const withArtifactRegularFile = async <Value>(
   }
 };
 
-/** Keep admission, operation outcome, final close and failed-owner transfer together. */
 export const withArtifactFileHandle = async <Value>(
   path: string,
   file: FileHandle | OwnedFileHandle,
@@ -427,7 +403,6 @@ export const withArtifactFileHandle = async <Value>(
   }
 };
 
-/** Convert only cancellation produced by the regular-file owner. */
 export const artifactOperationCause = (cause: unknown): unknown =>
   cause instanceof RegularFileOperationCancelled
     ? new ArtifactReaderFailure(

@@ -533,7 +533,6 @@ it("finishes EOF drain when cancellation preceded the response write", async () 
   const sending = transport.send({ jsonrpc: "2.0", id: 1, result: {} });
   stdin.end();
   try {
-    // Let the EOF drain check run while the write is still held.
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
@@ -549,3 +548,52 @@ it("finishes EOF drain when cancellation preceded the response write", async () 
     await sending.catch(() => undefined);
   }
 });
+
+it.each([
+  { pending: 1, acknowledgedBeforeClose: false },
+  { pending: 3, acknowledgedBeforeClose: true },
+])(
+  "retires $pending pending MCP sends on silent stdout closure before stdin EOF",
+  async ({ pending, acknowledgedBeforeClose }) => {
+    const input = new PassThrough();
+    let acknowledge = acknowledgedBeforeClose;
+    const output = new Writable({
+      write(_chunk, _encoding, done) {
+        if (!acknowledge) return;
+        acknowledge = false;
+        done();
+      },
+    });
+    const failed = vi.fn();
+    const transport = new DrainingStdioTransport(input, output, {
+      onDeliveryError: failed,
+    });
+    await transport.start();
+    try {
+      if (acknowledgedBeforeClose)
+        await transport.send({ jsonrpc: "2.0", id: 0, result: {} });
+
+      const sends = Promise.allSettled(
+        Array.from({ length: pending }, (_, index) =>
+          transport.send({ jsonrpc: "2.0", id: index + 1, result: {} }),
+        ),
+      );
+      const closed = new Promise<void>((resolve) =>
+        output.once("close", resolve),
+      );
+      output.destroy();
+      await closed;
+
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(input.listenerCount("data")).toBe(0);
+      expect(output.listenerCount("close")).toBe(0);
+      expect((await sends).map(({ status }) => status)).toEqual(
+        Array.from({ length: pending }, () => "rejected"),
+      );
+    } finally {
+      await transport.close();
+      output.destroy();
+      input.destroy();
+    }
+  },
+);

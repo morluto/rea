@@ -14,7 +14,6 @@ import { ownedJsonValueSchema } from "../jsonValue.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import type { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 
-/** Bind a projected artifact to the parent subject when one is recorded. */
 export const validateAnalysisViewSubject = (
   subject: Evidence["subject"] | undefined,
   artifactSha256: string | null | undefined,
@@ -29,11 +28,6 @@ export const validateAnalysisViewSubject = (
       );
 };
 
-/** Parent record already resolved from inline Evidence or a session reference. */
-/**
- * One row of a `format_record_headers` page. Owned here, beside the parent it
- * travels on, so projectors and the request hub never import each other.
- */
 export type FormatRecordHeader = z.output<
   typeof systemdJournalObjectHeaderSchema
 >;
@@ -48,20 +42,12 @@ export interface AnalysisViewParent {
   readonly analysisProfile?: Evidence["analysis_profile"];
   readonly authority?: Evidence["authority"];
   readonly environment?: Evidence["environment"];
-  /** The owner proved normalizedResult belongs to a sealed, deep-frozen Evidence snapshot. */
   readonly sealedResult?: boolean;
-  /** Subject presentation for this delivery, including explicit absence. */
   readonly subject?: Evidence["subject"];
   readonly limitations: readonly string[];
   readonly artifact?: { readonly path: string; readonly sha256: string } | null;
-  /** Parent Evidence parameters, when the parent operation records them. */
   readonly parameters?: unknown;
-  /** The complete authenticated parent record, for views that page its exact JSON. */
   readonly evidence?: Evidence;
-  /**
-   * A `format_record_headers` page the application re-read from the unchanged
-   * root file, with the parent inventory's exact record total.
-   */
   readonly formatRecordPage?: {
     readonly items: readonly FormatRecordHeader[];
     readonly total: number;
@@ -73,7 +59,6 @@ import {
   isImmutableJsonSnapshot,
 } from "../immutableJson.js";
 
-/** One owning schema reuses validated immutable facts for their retained lifetime. */
 export const createAnalysisViewResultReader = <Value>(parser: {
   readonly safeParse: (input: unknown) => z.ZodSafeParseResult<Value>;
 }): ((parent: AnalysisViewParent) => Result<Value, AnalysisError>) => {
@@ -101,7 +86,6 @@ export const createAnalysisViewResultReader = <Value>(parser: {
   };
 };
 
-/** Admit an owned view and read its retained report before projecting it. */
 export const createReportProjector = <
   Report,
   View extends AdmittedView,
@@ -123,7 +107,6 @@ export const createReportProjector = <
   };
 };
 
-/** Admit a summary and read its retained report before projecting it. */
 export const createSummaryReportProjector = <
   Report,
   Output extends Result<unknown, AnalysisError>,
@@ -137,7 +120,6 @@ export const createSummaryReportProjector = <
   ) => Output,
 ) => createReportProjector(parser, ["summary"], unsupportedMessage, project);
 
-/** Parse a parent's result with its owning parser; issues point into the view source. */
 export const parseAnalysisViewResult = <Value>(
   parser: {
     readonly safeParse: (input: unknown) => z.ZodSafeParseResult<Value>;
@@ -151,7 +133,6 @@ export const parseAnalysisViewResult = <Value>(
   );
 };
 
-/** Locate schema failures inside the retained result, including throwing parsers. */
 export const analysisViewResultInputError = (
   input: unknown,
   cause: z.ZodError,
@@ -166,7 +147,6 @@ export const analysisViewResultInputError = (
     { cause },
   );
 
-/** Path named by a parent result, or the Evidence id when the result has none. */
 export const parentArtifactPath = (parent: AnalysisViewParent): string => {
   if (
     typeof parent.normalizedResult === "object" &&

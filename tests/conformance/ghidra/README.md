@@ -49,25 +49,37 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   complete operand. The `ghidra-bridge-sources` CI job runs it for `ARM:LE:32:Cortex`,
   `ARM:LE:32:v8-m` and `Xtensa:LE:32:default`; the bytes are never executed.
 
-- `xtensa-fixture.mjs` writes a windowed-ABI Xtensa ELF from annotated
-  instruction bytes (`entry`, `l32r`, `call8`, `retw.n`), so the base lane needs
-  no Xtensa compiler. `npm run verify:ghidra:xtensa` compares REA with GNU or
-  LLVM readelf and exercises real CLI/MCP decoding, decompilation, output
-  schemas, the header-selected language, snapshots, `.xtensa.info`
-  declaration checks (call0 limitation and refusals), immutable source bytes
-  and owned cleanup. `REA_XTENSA_CC` (for example
-  `xtensa-esp32-elf-gcc`) also builds `../c/xtensa.c`; `REA_XTENSA_READELF`
-  selects the reader. It requires BYO Ghidra 12.2/JDK 25+.
+- `xtensa-fixture.mjs` writes windowed and call0 Xtensa ELF from annotated
+  instruction bytes (`entry`, `l32r`, `call8`, `retw.n`; `call0`, `callx0`,
+  `ret.n`), so the base lane needs no Xtensa compiler. `npm run
+  verify:ghidra:xtensa` compares REA with GNU or LLVM readelf and exercises
+  real CLI/MCP decoding, decompilation, output schemas, the header-selected
+  language, the call0 `__call0` prototype, snapshots, `.xtensa.info`
+  refusals, immutable source bytes and owned cleanup. `REA_XTENSA_CC` (for
+  example `xtensa-esp32-elf-gcc`) also builds `../c/xtensa.c` and, with
+  `-mabi=call0`, `../c/xtensa-call0.c`; `REA_XTENSA_LX106_CC` builds the call0
+  source with an ESP8266 compiler; `REA_XTENSA_READELF` selects the reader. It
+  requires BYO Ghidra 12.2/JDK 25+.
 
 - `ReaComputedCallCoverageProbe.java` decodes source-owned x86-64 calls
   through a writable slot, a register and a direct target, injects only the
   slot call's recorded `COMPUTED_CALL` target, and reads callees through the
-  production bridge. The recorded target stays an observed callee while callee
-  coverage is `partial` and names the call site; the targetless call stays
-  `partial` without that candidate limitation, and the direct call stays
-  `complete`. The `ghidra-bridge-sources` CI job runs it; the bytes are never
+  production bridge. The slot case reports `complete` coverage of the recorded
+  target. Callee discovery stays `unknown` and names the site. The targetless
+  call has `partial` coverage and the direct call has `complete` coverage.
+  Incoming coverage can also be complete with unknown caller discovery.
+  The `ghidra-bridge-sources` CI job runs it. The bytes are never
   executed. It does not establish which references Ghidra's own analysis
   records for other slot shapes.
+- `ReaParameterListProbe.java` decompiles source-owned x86-64 functions, two
+  with Ghidra's default signature and four with authored `int f(void)`,
+  `int f(...)`, `int f(int x)` and `int f(int x, ...)` signatures, through the
+  production bridge. The `ghidra-bridge-sources` CI job checks each
+  `native_api.parameter_list` basis and varargs flag, that value-flow
+  parameters match the boundary, and that the named parameter before an
+  ellipsis keeps the storage it has without one.
+  It does not establish how analysis or imports set signatures; the bytes are
+  never executed.
 - `inventory.c` produces separate x86-64 debug and stripped ELF executables.
   It covers imports, an external `puts` function, linker thunks, source symbols,
   direct calls, a targetless callback call, two referenced strings, and a
@@ -154,6 +166,16 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   permissions must remain unchanged. `npm run
   verify:ghidra:loader-relocation` requires Linux, BYO Ghidra/JDK with its
   native decompiler, and a C compiler; the fixture is never executed.
+- `shared-thunks.c` builds an ELF `-fPIC` shared library whose exported entry
+  calls an exported leaf through a PLT thunk named after the leaf.
+  `npm run verify:ghidra:thunk-calls` checks, through MCP and the CLI, that the
+  leaf's callers include the entry rather than the thunk and that the thunk's
+  callees include the leaf. `ReaThunkCallCoverageProbe.java` then moves the
+  entry's call reference from the thunk's entry into its body, where Ghidra's
+  caller getter does not look, and requires the production bridge to report
+  partial caller coverage for the leaf. It requires Linux, a C compiler and
+  BYO Ghidra 12.2 (other builds are refused) with JDK 25+. Fixture code is
+  never executed.
 
 `scripts/verify-real-ghidra.mjs` uses `cc`, `clang`, and `lld-link` by default;
 `REA_CC`, `REA_CLANG`, and `REA_LLD_LINK` can select alternate commands. The
@@ -170,9 +192,11 @@ callback fixture also proves that an unresolved targetless flow is not silently
 promoted to a direct callee. Every target runs in a separate owned project and
 must leave no process, socket, project, or runtime root after close.
 
-`relative-switch-signed.S` covers signed halfword offsets, the CBZ zero-entry
-route, and selector biases of 0, 2 and 10 in the AArch64 jump-table lane. The
-nonzero biases exercise overlapping and disjoint typed label/index ranges. REA
+`relative-switch-signed.S` models the AOSP RenderScript dispatch reported in
+[issue #487](https://github.com/morluto/rea/issues/487#issuecomment-6087737312).
+The AArch64 jump-table lane checks signed halfword offsets, the CBZ zero-entry
+route, and selector biases of 0, 2 and 10. The nonzero biases exercise
+overlapping and disjoint typed label/index ranges. REA
 retains Ghidra's typed labels when the compared selector has an earlier register
 definition; additional labels remain unknown until their relationship to the
 typed switch selector can be proved. The oracle rejects extra numeric labels

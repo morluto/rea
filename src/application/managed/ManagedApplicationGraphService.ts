@@ -22,10 +22,6 @@ import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 
 const OPERATION = "project_managed_application_graph" as const;
 
-/**
- * Project authenticated managed Evidence into a provider-neutral graph; the
- * selected artifact, member and boundary records are its sources.
- */
 export const projectManagedApplicationGraphExecution = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -38,8 +34,6 @@ export const projectManagedApplicationGraphExecution = (
     lookup,
     {
       ...options,
-      // Summary receipts are inspect_analysis_view Evidence; resolve each to
-      // the parent producer this projection authenticates.
       completeProducers: [
         "inspect_managed_artifact",
         "inspect_managed_members",
@@ -77,7 +71,6 @@ export const projectManagedApplicationGraphExecution = (
   });
 };
 
-/** Project authenticated managed Evidence into a provider-neutral graph. */
 export const projectManagedApplicationGraphEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,

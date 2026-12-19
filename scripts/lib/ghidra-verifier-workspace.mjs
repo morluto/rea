@@ -12,7 +12,6 @@ import { VerifierFixture } from "./verifier-fixture.mjs";
 export async function openGhidraVerifierWorkspace(prefix, installation, runId) {
   const workspaceFixture = await VerifierFixture.open({
     prefix,
-    // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
     private: false,
   });
   const workspace = workspaceFixture.path;

@@ -14,7 +14,9 @@ import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { ok } from "../result.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedAnalysisTextPage } from "./analysisViewText.js";
+import { WIDEST_VIEW_PAGE_COVERAGE } from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const captureSchema = pcapResultSchemas.inspect_pcap_capture;
@@ -214,7 +216,6 @@ const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   }
 };
 
-/** Historical packet facts are paged without reopening the source or rerunning Wireshark. */
 export const projectPcapCaptureView = createReportProjector(
   captureSchema,
   ["summary", "pcap"],
@@ -253,29 +254,37 @@ export const projectPcapCaptureView = createReportProjector(
         view.stream === "tshark"
           ? capture.diagnostics?.tshark_stderr
           : capture.diagnostics?.capinfos_stderr;
-      const text = analysisTextPage(
+      const status =
+        value === undefined ? ("unknown" as const) : ("retained" as const);
+      const unknowns =
+        value === undefined
+          ? [
+              ...shared.unknowns,
+              "The parent did not retain diagnostics; an empty text page does not establish their absence.",
+            ]
+          : shared.unknowns;
+      const base = pageEnvelope(view);
+      const text = byteBoundedAnalysisTextPage(
         value ?? "",
-        view.offset,
-        view.limit,
+        view,
+        {
+          ...base,
+          page: { facet: "diagnostics" as const, text: "", status },
+          coverage: WIDEST_VIEW_PAGE_COVERAGE,
+          unknowns,
+        } as JsonValue,
         "Diagnostics",
       );
       if (!text.ok) return text;
       return ok({
-        ...pageEnvelope(view),
+        ...base,
         page: {
           facet: "diagnostics" as const,
           text: text.value.item.text,
-          status:
-            value === undefined ? ("unknown" as const) : ("retained" as const),
+          status,
         },
         coverage: text.value.coverage,
-        unknowns:
-          value === undefined
-            ? [
-                ...shared.unknowns,
-                "The parent did not retain diagnostics; an empty text page does not establish their absence.",
-              ]
-            : shared.unknowns,
+        unknowns,
       });
     }
     return selectRows(capture, view, pageEnvelope(view));

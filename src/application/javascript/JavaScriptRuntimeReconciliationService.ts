@@ -19,10 +19,10 @@ import {
 import { runtimeReconciliationIdentitiesSchema } from "../../domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { createJavaScriptRuntimeReconciliationEvidence } from "./JavaScriptRuntimeReconciliationEvidence.js";
+import { applicationGraphSummaryProducers } from "./JavaScriptApplicationEvidenceGraph.js";
 
 const OPERATION = "reconcile_javascript_runtime" as const;
 
-/** Derive a combined JAG from verified static and passive-runtime Evidence. */
 export const reconcileJavaScriptRuntimeEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -33,7 +33,7 @@ export const reconcileJavaScriptRuntimeEvidence = (
     rawInput,
     reconcileJavaScriptRuntimeRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const parsed = readRuntimeReconciliationInput(

@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { malformedInput } from "../domain/parseFailure.js";
 import {
   createSwiftContextReader,
@@ -10,8 +11,6 @@ import type {
   SwiftRelativeValue,
 } from "./AppleSwiftDispatchFacets.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
-
-const hex = (value: bigint) => `0x${value.toString(16)}`;
 
 export const swiftImportBinding = (
   requestedAddress: bigint,
@@ -28,7 +27,6 @@ export const swiftImportBinding = (
 
 export interface SwiftConformanceTypeReference {
   readonly kind: number;
-  /** Descriptor, inline class-name, local ObjC class pointer, or raw target. */
   readonly target: bigint | null;
   readonly name: string | null;
   readonly module: string | null;
@@ -212,7 +210,6 @@ const decodeObjcClass = (
   });
 };
 
-/** Decode source-encoded class identity; ObjC runtime lookup remains unavailable. */
 export const decodeSwiftConformanceTypeReference = (
   input: SwiftTypeReferenceInput,
 ): SwiftConformanceTypeReference => {

@@ -44,18 +44,15 @@ const OPERATION = "recover_javascript_sources";
 const WAKARU_REQUIREMENT =
   "Provide an absolute REA_WAKARU_COMMAND pointing to a Wakaru ^1.13.0 Linux x64 binary (verified with 1.14.0); no tool is installed by REA. See docs/guides/javascript/javascript-recovery.md#install-wakaru.";
 
-/** Wakaru recovery runs only on Linux x64; discovery and execution share this check. */
 export const wakaruHostSupported = (
   platform: NodeJS.Platform,
   arch: string,
 ): boolean => platform === "linux" && arch === "x64";
 
-/** Inject the owned process launcher while retaining production protocol parsing. */
 export type WakaruLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** Cleanup failure carrying the live supervisor so the provider can retry it. */
 export class WakaruCleanupFailure extends ProviderCleanupError {
   constructor(
     readonly cleanupOwner: ProviderProcessSupervisor,
@@ -87,21 +84,17 @@ export class WakaruCleanupFailure extends ProviderCleanupError {
   }
 }
 
-/** Resolve and fingerprint explicitly configured tools; acquire nothing at startup. */
 export const resolveWakaruCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
-  /** The host Wakaru runs on; it is admitted on Linux x64 only. */
   host: HostPlatform,
   resources?: ArtifactResourceScope,
   signal?: AbortSignal,
 ) => {
-  // No setting makes another host supported, so the host is refused before
-  // the configuration is read.
   if (!wakaruHostSupported(host.platform, host.architecture)) {
     const reason = `Wakaru recovery runs only on Linux x64; this host is ${host.platform} ${host.architecture}`;
     throw new AnalysisCapabilityUnavailableError("wakaru", OPERATION, reason, {
       userMessage: `${reason}.`,
-      remediationAction: `Run ${OPERATION} on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.`,
+      remediationAction: `Run recover_javascript_sources on Linux x64 with REA_WAKARU_COMMAND set, or analyze an externally recovered modules directory on this host with analyze_javascript_application. See docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows.`,
     });
   }
   const configured = environment.REA_WAKARU_COMMAND;
@@ -159,7 +152,6 @@ type WakaruCommandContext = {
   resources: ArtifactResourceScope;
 };
 
-/** Run one bounded command and verify cleanup before consuming its output. */
 export const runWakaruCommand = async (context: WakaruCommandContext) => {
   checkRecoveryDeadline(context.deadline, context.signal);
   const runId = `rea-wakaru-${randomUUID()}`;

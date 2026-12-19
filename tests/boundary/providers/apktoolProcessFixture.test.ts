@@ -57,8 +57,6 @@ it
           ? expect.any(SyntaxError)
           : expect.objectContaining({ code: "EISDIR" });
       await expect(fixture.readMarker()).rejects.toThrow(markerFailure);
-      // No cancellation has run: fallback teardown must use the last valid
-      // token owner even when the current marker cannot be read or parsed.
       await expect(fixture.cleanup()).rejects.toThrow(markerFailure);
       await waitForPosixObservation(
         async () =>
@@ -69,8 +67,6 @@ it
             : undefined,
         { interval: 25 },
       );
-      // The still-running version probe would also stop them at its own
-      // deadline (ApktoolConfiguration: 20 s); fixture teardown must be first.
       expect(performance.now() - probeStarted).toBeLessThan(
         VERSION_PROBE_DEADLINE_MS,
       );

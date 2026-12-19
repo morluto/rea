@@ -31,7 +31,6 @@ type Projection = Pick<
 const validateHarDocument = (raw: unknown) =>
   createHarValidator()(projectHar(raw, [], "validation").reported);
 
-/** Decode a retained HAR, validating a disposable projection of source facts. */
 export const decodeHarCapture = (
   text: string,
   sensitiveValues: readonly string[],
@@ -72,7 +71,6 @@ export const decodeHarCapture = (
     "container",
   );
   const records = entries.map((entry, ordinal): WebNetworkCaptureRecord => {
-    // Validate each original record even when a structural ancestor excludes it.
     const projected = projectRecordedHarEntry(entry, sensitiveValues);
     const projection: Projection = recordsExcluded
       ? {
@@ -122,13 +120,11 @@ export const decodeHarCapture = (
   };
 };
 
-/** Project producer-owned HAR entry facts without pretending another format is a HAR document. */
 export const projectRecordedHarEntry = (
   value: unknown,
   sensitiveValues: readonly string[],
 ): Projection => projectHar(value, sensitiveValues, "entry");
 
-/** Relative HTTP paths belong only to entries, never similarly named container extensions. */
 const projectHar = (
   value: unknown,
   sensitiveValues: readonly string[],
@@ -327,10 +323,6 @@ const projectHar = (
   };
 };
 
-/**
- * A JSON number lexeme as the validation copy carries it: its nearest double, unless rounding or
- * overflow erased a fractional part, so the schema's `integer` checks the lexeme, not the double.
- */
 const validationNumber = (literal: string): number => {
   const nearest = Number(literal);
   if (integerLexeme(literal)) return nearest;
@@ -338,7 +330,6 @@ const validationNumber = (literal: string): number => {
   return literal.startsWith("-") ? -0.5 : 0.5;
 };
 
-/** Whether a JSON number lexeme denotes an integer, decided from its digits and exponent. */
 const integerLexeme = (literal: string): boolean => {
   const match = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(literal);
   if (match === null) return false;
@@ -358,7 +349,5 @@ const decodeHarBase64 = (value: string, pointer: string) => {
       "HAR content declares base64 but its text is not valid canonical base64 (ASCII whitespace is allowed).",
       pointer,
     );
-  // The validated spelling has canonical padding and pad bits. Reuse it for
-  // the sidecar instead of allocating another full-size encoding of the bytes.
   return { bytes: Buffer.from(compact, "base64"), contentBase64: compact };
 };

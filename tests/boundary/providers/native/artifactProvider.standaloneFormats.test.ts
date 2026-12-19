@@ -6,7 +6,9 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
+import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import {
   gameBoyRom,
@@ -18,6 +20,7 @@ import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -34,13 +37,13 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
-/** A v17 FDT holding only an empty root node. */
 const devicetreeBlob = (): Buffer => {
   const structure = Buffer.alloc(16);
-  structure.writeUInt32BE(1, 0); // FDT_BEGIN_NODE, empty name padded to 4
+  structure.writeUInt32BE(1, 0);
   structure.writeUInt32BE(2, 8); // FDT_END_NODE
   structure.writeUInt32BE(9, 12); // FDT_END
   const reservations = Buffer.alloc(16);
@@ -62,7 +65,6 @@ const devicetreeBlob = (): Buffer => {
   return Buffer.concat([header, reservations, structure]);
 };
 
-/** A CPython 3.11 pyc header followed by a marshalled None. */
 const pythonPyc = (): Buffer => {
   const bytes = Buffer.alloc(17);
   bytes.writeUInt16LE(3495, 0);
@@ -71,7 +73,6 @@ const pythonPyc = (): Buffer => {
   return bytes;
 };
 
-/** A 4096-byte active ESP-IDF v2 NVS page with a valid header CRC32. */
 const espNvsPartition = (): Buffer => {
   const page = Buffer.alloc(4096, 0xff);
   page.writeUInt32LE(0xffff_fffe, 0);
@@ -155,7 +156,6 @@ it.each([
     operation: "inspect_esp_nvs",
   },
   {
-    // An NVRAM variable store declares a file-system GUID REA does not walk.
     name: "a UEFI variable-store volume",
     create: writeBytes(
       "vars.fd",
@@ -198,10 +198,29 @@ it.each([
   },
 );
 
+it("inventories a Prefetch header through the public artifact route", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "GOOGLE.EXE-1.pf");
+  await writeFile(path, prefetchFixture({ version: "23" }));
+
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("windows-prefetch");
+  expect(evidence.subject?.identity).toMatchObject({
+    kind: "file",
+    format: "windows-prefetch",
+  });
+});
+
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "data.pyc");
-  // CR LF framing with a magic no pinned CPython release uses.
   await writeFile(path, Buffer.from([0x01, 0x00, 0x0d, 0x0a, 0, 0, 0, 0]));
 
   await expect(
@@ -237,6 +256,21 @@ it("inventories a plain ar archive and its members", async () => {
   );
 });
 
+it("inventories an Amiga Hunk load file without a follow-up probe", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("program.hunk", () =>
+    amigaLoadFile({
+      hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
+    }),
+  )(directory);
+
+  expect(await inspect(path)).toEqual({
+    format: "amiga-hunk",
+    subject: "amiga-hunk",
+    probes: [],
+  });
+});
+
 it("inventories an Image4 IM4P payload", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "kernelcache.im4p");
@@ -253,6 +287,39 @@ it("inventories an Image4 IM4P payload", async () => {
   const inventory = inspection.substeps[0]?.evidence.normalized_result;
   expect(
     inventory?.occurrences.some((row) => row.logical_path === "payload"),
+  ).toBe(true);
+});
+
+it("inventories a Classic Mac OS PEF container and decodes CFM loader tables", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "ClassicApp");
+  await writeFile(path, applePefContainer());
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("apple-pef");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "apple-pef",
+    architecture: "pwpc",
+    loader: {
+      imported_library_count: 2,
+      total_imported_symbol_count: 3,
+      exported_symbol_count: 2,
+    },
+  });
+  expect(
+    inventory?.occurrences.some(
+      (row) => row.logical_path === "sections/0-code-text.bin",
+    ),
   ).toBe(true);
 });
 
@@ -290,6 +357,46 @@ it.each(["ex4", "ex5"] as const)(
     expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual(
       [".", "body.stored", "resources/0000.stored"],
     );
+  },
+);
+
+it.each([false, true])(
+  "preserves MQL resource-tail coverage (nonzero: %s)",
+  async (nonzero) => {
+    const original = mqlProgram({
+      resources: [{ name: "a", payload: Buffer.from("RESOURCE") }],
+    });
+    const bytes = Buffer.concat([
+      original,
+      nonzero ? Buffer.from("HIDDEN") : Buffer.alloc(6),
+    ]);
+    bytes.writeUInt32LE(bytes.length - bytes.readUInt32LE(0x18), 0x1c);
+    const directory = await createTestTempDirectory("rea-mql-tail-");
+    const path = await writeBytes("Program.ex5", () => bytes)(directory);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(
+        await runProviderAnalysis(path, "inspect_artifact", {}).then(
+          projectCliAnalysisResult,
+        ),
+      ).normalized_result,
+    );
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(inventory.coverage.status).toBe(nonzero ? "unknown" : "complete");
+    expect(inspection.coverage.status).toBe(
+      nonzero ? "partial" : "complete-within-substeps",
+    );
+    expect(inventory.occurrences).toHaveLength(3);
+    expect(
+      inventory.occurrences.find(
+        (row) => row.logical_path === "resources/0000.stored",
+      )?.hash_status,
+    ).toBe("verified");
+    if (nonzero)
+      expect(inventory.limitations).toContain(
+        `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(original.length)}, were not exposed as entries.`,
+      );
   },
 );
 
@@ -530,6 +637,68 @@ it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs",
       rationale: expect.stringContaining("partition_offset 36864"),
     }),
   ]);
+});
+
+it("inventories a synthetic Linux romfs image regardless of file extension", async () => {
+  const directory = await createTestTempDirectory("rea-romfs-standalone-");
+  const built = buildRomfsImage({
+    volumeName: "embedded-root",
+    entries: [
+      {
+        kind: "directory",
+        name: "etc",
+        children: [{ kind: "file", name: "version", content: "1.0\n" }],
+      },
+      { kind: "symlink", name: "current", target: "/etc/version" },
+      { kind: "character-device", name: "console", major: 5, minor: 1 },
+    ],
+  });
+  const paddedBytes = Buffer.concat([
+    built.bytes,
+    Buffer.alloc((1024 - (built.fullSize % 1024)) % 1024),
+  ]);
+  const path = await writeBytes("rootfs.bin", () => paddedBytes)(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("romfs");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "romfs",
+    volume_name: "embedded-root",
+    full_size: built.fullSize,
+    file_size: paddedBytes.length,
+    trailing_bytes: paddedBytes.length - built.fullSize,
+    superblock_checksum: { valid: true, computed_sum: 0 },
+    directory_count: 1,
+    file_count: 1,
+    symlink_count: 1,
+    special_node_count: 1,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "current")
+      ?.link_target,
+  ).toEqual({
+    text: "/etc/version",
+    hex: Buffer.from("/etc/version").toString("hex"),
+  });
+  expect(
+    inventory?.limitations.some((line) => line.includes("trailing byte")),
+  ).toBe(false);
+  expect(
+    inventory?.limitations.some((line) =>
+      line.includes("omitted character-device"),
+    ),
+  ).toBe(true);
 });
 
 it("retains the ar prefix and exact reader-limit recovery through public inspection", async () => {

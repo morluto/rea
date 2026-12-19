@@ -76,7 +76,6 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
 it("advertises exact contracts and recovers a full large-index archive over one MCP connection", async () => {
   const root = await createTestTempDirectory("rea-runtime-settings-");
   const archive = join(root, "application.asar");
-  // Large header, small payload: tests index admission independently of input/member size.
   const first = Buffer.from("export const answer = 42;\n");
   const second = Buffer.from(
     "import { answer } from './main.js'; export const result = answer;\n",
@@ -356,8 +355,6 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
   } finally {
     await seeded.client.close();
   }
-  // An invalid seed is refused by matching alone; MCP stays available and a
-  // runtime override repairs the effective allowance.
   const invalid = await connectLocalToolsMcp({
     ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     REA_NATIVE_MATCHING_REPRESENTATION_BYTES: "0",

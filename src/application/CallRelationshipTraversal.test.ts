@@ -33,7 +33,6 @@ const cleanupFailure = () =>
     { cleanup: { reason: "worker cleanup failed", resources: ["worker"] } },
   );
 
-/** 0x1 calls 0x2 and 0x3. Each of those calls 0x4. */
 const port = (
   reads: string[],
   fail?: (signal?: AbortSignal) => AnalysisError,

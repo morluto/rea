@@ -13,14 +13,12 @@ import {
   type MachoTargetSelection,
 } from "../apple/machoTargetSelection.js";
 
-/** Provider-owned native image selection and deterministic loader mapping. */
 const functionCoordinateContextSchema = z.strictObject({
   kind: z.literal("native-function-coordinate-context-v1"),
   selected_image: machoTargetSelectionSchema.nullable(),
   mapping_sha256: digestSchema,
 });
 
-/** The provider selects only inputs affecting its executable coordinates. */
 export const createFunctionCoordinateContext = (
   mapping: Readonly<Record<string, JsonValue>>,
   selectedImage: MachoTargetSelection | null = null,
@@ -34,7 +32,6 @@ export const createFunctionCoordinateContext = (
     ),
   });
 
-/** Missing or malformed commitments cannot establish coordinate applicability. */
 export const functionCoordinateContextsEqual = (
   left: AnalysisProfileCommitment | null,
   right: AnalysisProfileCommitment | null,

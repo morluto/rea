@@ -55,7 +55,6 @@ describe("client deadline planning", () => {
         inputs,
       ).map(({ write }) => write),
     ).toEqual([undefined, undefined]);
-    // Seconds win when both are present, so a short one is raised.
     expect(
       planClientDeadlines(
         codex,

@@ -12,7 +12,6 @@ import {
 } from "./CdpElectronScriptEvents.js";
 import { captureElectronScripts } from "./CdpElectronScripts.js";
 
-// Exercise the existing byte-admission boundary without allocating an 8 MiB fixture.
 vi.mock("./CdpCaptureEventTypes.js", () => ({
   CDP_CAPTURE_SCRIPT_METADATA_LIMITS: { retainedBytes: 2048, scripts: 50_000 },
 }));
