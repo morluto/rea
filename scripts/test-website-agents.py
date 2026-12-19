@@ -541,14 +541,15 @@ class AgentPublishingChecks(unittest.TestCase):
     def test_fence_examples_cannot_swallow_following_links(self):
         from website_references import markdown_references
 
-        for marker in ("```python", "~~~text"):
-            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as directory:
+        for marker, inline in (("```python", False), ("~~~text", False), ("```python", True)):
+            with self.subTest(marker=marker, inline=inline), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
                 page = site / "guides/demo/index.html"
                 page.parent.mkdir(parents=True)
+                link = '<a href="/next/">Next</a>'
+                prose = f'<p>{marker} {link} ``</p>' if inline else f'<p>{marker}</p><p>{link}</p>'
                 page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
-                                f'<h2>Guide</h2><p>{marker}</p><p><a href="/next/">Next</a></p>'
-                                '</section></main></body></html>')
+                                f'<h2>Guide</h2>{prose}</section></main></body></html>')
                 prepare_markdown(site)
                 payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
                 for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):

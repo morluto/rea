@@ -506,6 +506,8 @@
 
 - Preserve literal placeholder text inside code examples in website translations. [#20917](https://github.com/morluto/rea/pull/20917). Thanks @ShuaixinHuang.
 
+- Keep literal Markdown fences and backticks from swallowing links in guide exports. [#21585](https://github.com/morluto/rea/pull/21585). Thanks @ShuaixinHuang.
+
 - Reject duplicate copyable section IDs before writing a guide or its Markdown export. [#21525](https://github.com/morluto/rea/pull/21525). Thanks @ShuaixinHuang.
 
 - Catch Markdown download collisions before scaffolding a reading page or exporting its Markdown. [#21571](https://github.com/morluto/rea/pull/21571). Thanks @ShuaixinHuang.
