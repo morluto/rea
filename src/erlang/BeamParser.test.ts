@@ -554,3 +554,31 @@ it.each([
       expect(report[field]).toEqual(control[field]);
   },
 );
+
+it.each([
+  ["AtU8", Buffer.of(0, 0, 0, 1, 3, 65), 8],
+  ["AtU8", Buffer.of(0, 0, 0, 2, 3, 65), 9],
+  ["AtU8", Buffer.of(255, 255, 255, 254, 48, 65), 9],
+  ["AtU8", Buffer.of(255, 255, 255, 254, 24, 1), 8],
+  ["Atom", Buffer.alloc(2), 4],
+  ["ExpT", Buffer.of(0, 0, 0, 2), 28],
+  ["ImpT", Buffer.alloc(1), 4],
+  ["FunT", Buffer.of(0, 0, 0, 1), 28],
+  ["Code", Buffer.alloc(5), 20],
+] as const)(
+  "measures the short %s payload independently of its padding",
+  async (name, payload, requiredBytes) => {
+    const bytes = erlangBeamChunksFixture([
+      ["Test", Buffer.of(0)],
+      [name, payload],
+    ]);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        field: name,
+        offset: 32,
+        extent: { availableBytes: payload.length, requiredBytes },
+      },
+    });
+  },
+);
