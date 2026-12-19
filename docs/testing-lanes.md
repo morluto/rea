@@ -256,8 +256,10 @@ every command and the stdio transport to confirm cleanup. Linux and macOS
 also require a clean process lineage. The workflow pins the Vineflower JAR
 by SHA-256. It creates the test launcher only on the runner.
 
-The compiled CLI and stdio MCP analyze a Java 17 class, a JAR containing
-a nested class and a lambda, and prefix selections in a JAR and ZIP with two
+The compiled CLI and stdio MCP analyze classes built for Java 8, Java 17 and
+the selected JDK's default release. The report records the observed class-file
+major versions. Archive cases include a JAR containing a nested class and a
+lambda, and prefix selections in a JAR and ZIP with two
 explicit dependencies. It checks which overload gains an inferred `@Override` with
 the matching interface, compares omitted and unrelated dependencies, and
 refuses a missing dependency at its exact classpath index. A truncated JAR

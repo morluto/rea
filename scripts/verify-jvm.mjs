@@ -136,6 +136,7 @@ const report = await withVerifierFixture(root, async () => {
     host_arch: process.arch,
     cleanup_basis: windows ? "windows_job_objects" : "verified_process_lineage",
     javac_version: fixture.javacVersion,
+    class_majors: fixture.classVersions,
     workflows: scenarios.map(({ name }) => `${name}:cli+stdio-mcp`),
     source_counts: scenarios.map((scenario, index) => ({
       scenario: scenario.name,
