@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote
@@ -17,7 +18,7 @@ from urllib.request import Request, urlopen
 import idna
 
 from website import authored_markdown
-from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference
+from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references
 
 
 @lru_cache(maxsize=None)
@@ -223,9 +224,15 @@ def probe_url(value):
         return dict(result, status="unknown", reason=str(error))
 
 
+class ExternalLinkDiscovery(NamedTuple):
+    links: dict[str, set[AuthoredReference]]
+    skipped_sources: list[dict[str, str]]
+
+
 def external_links(root):
-    """Collect authored HTTP candidates, including malformed ones with source locations."""
+    """Collect authored HTTP candidates and record skipped SVG sources."""
     references = {}
+    skipped_sources = []
 
     def add(value, source):
         authored = value
@@ -243,10 +250,24 @@ def external_links(root):
     for path in sorted(public.rglob("*.css")):
         for value in css_references(path.read_text(encoding="utf-8")):
             add(value, path)
+    for path in sorted(public.rglob("*.svg")):
+        try:
+            document = ET.parse(path).getroot()
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
+            skipped_sources.append({
+                "source": path.relative_to(root).as_posix(),
+                "status": "unknown",
+                "reason": f"cannot audit SVG: {error}",
+            })
+            continue
+        for value in svg_references(document):
+            add(value, path)
+        for value in svg_css_references(document):
+            add(value, path)
     for path in authored_markdown(root):
         for value in markdown_references(path.read_text(encoding="utf-8")):
             add(value, path)
-    return references
+    return ExternalLinkDiscovery(references, skipped_sources)
 
 
 def audit_links(links):
@@ -267,18 +288,26 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    results = audit_links(external_links(root))
+    discovered = external_links(root)
+    results = audit_links(discovered.links)
     if args.report:
         if args.report.resolve().is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
-        args.report.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        args.report.write_text(
+            json.dumps(results + discovered.skipped_sources, indent=2) + "\n",
+            encoding="utf-8",
+        )
     counts = {status: sum(item["status"] == status for item in results) for status in ("ok", "broken", "unknown")}
     print(f"External links: {counts['ok']} reachable, {counts['broken']} broken, {counts['unknown']} need manual verification.")
     print("GitHub checks establish target existence; external fragment IDs are not checked.")
     for item in results:
         if item["status"] != "ok":
             print(f"{item['status']}: {item['url']} — {item['reason']}")
-    return 1 if counts["broken"] else 0
+    if discovered.skipped_sources:
+        print(f"Skipped source files: {len(discovered.skipped_sources)}")
+        for source in discovered.skipped_sources:
+            print(f"{source['status']}: {source['source']} — {source['reason']}")
+    return 1 if counts["broken"] or discovered.skipped_sources else 0
 
 
 if __name__ == "__main__":

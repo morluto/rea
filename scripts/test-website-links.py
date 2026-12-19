@@ -53,7 +53,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 '<a href=" https://example.com/doc ">Doc</a>',
                 encoding="utf-8",
             )
-            links = AUDIT.external_links(root)
+            links = AUDIT.external_links(root).links
         self.assertEqual(
             list(links),
             [
@@ -80,6 +80,61 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_external_svg_links_include_styles_and_preserve_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "bad.svg").write_text("<svg>")
+            (public / "map.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<image xlink:href="//cdn.example/map.png"/><a href="https://example.org/help"/>'
+                '<style>.map { fill: url(https://example.org/colors.svg#blue) }</style>'
+                '<rect fill="url(#local)"/><text>https://example.org/ignored</text></svg>')
+            discovered = AUDIT.external_links(root)
+            links = discovered.links
+            self.assertEqual(
+                [source["source"] for source in discovered.skipped_sources],
+                ["website/public/bad.svg"],
+            )
+            self.assertEqual(set(links), {"https://cdn.example/map.png", "https://example.org/help",
+                                          "https://example.org/colors.svg#blue"})
+            self.assertEqual(links["https://cdn.example/map.png"], {
+                AUDIT.AuthoredReference("website/public/map.svg", "//cdn.example/map.png"),
+            })
+
+    def test_audit_report_keeps_skipped_svg_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "bad.svg").write_text("<svg>", encoding="utf-8")
+            (public / "good.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.org/guide"/></svg>',
+                encoding="utf-8",
+            )
+            report = root / "report.json"
+            with (
+                patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                patch.object(AUDIT, "probe_url", return_value={"status": "ok"}) as probe,
+                patch("builtins.print") as printed,
+            ):
+                status = AUDIT.main()
+            probe.assert_called_once_with("https://example.org/guide")
+            results = AUDIT.json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(status, 1)
+            self.assertEqual(results[0], {
+                "url": "https://example.org/guide",
+                "sources": ["website/public/good.svg"],
+                "status": "ok",
+            })
+            self.assertEqual(len(results), 2)
+            self.assertEqual(results[1]["source"], "website/public/bad.svg")
+            self.assertEqual(results[1]["status"], "unknown")
+            self.assertTrue(results[1]["reason"].startswith("cannot audit SVG:"))
+            self.assertIn("Skipped source files: 1", str(printed.call_args_list))
+
     def test_external_stylesheet_links_share_probes_and_keep_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -96,7 +151,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 '.note { content: "https://example.org/text"; mask: url(icon.svg); }',
                 encoding="utf-8",
             )
-            links = AUDIT.external_links(root)
+            links = AUDIT.external_links(root).links
         with patch.object(AUDIT, "probe_url", return_value={"status": "broken"}) as probe:
             reports = {report["url"]: report for report in AUDIT.audit_links(links)}
         self.assertCountEqual([call.args[0] for call in probe.call_args_list], [image, theme])
@@ -128,7 +183,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 '<div style="background: url(https://example.org/inert-inline.png)"></div></template>',
                 encoding="utf-8",
             )
-            links = AUDIT.external_links(root)
+            links = AUDIT.external_links(root).links
         self.assertEqual(
             sorted(links),
             [
