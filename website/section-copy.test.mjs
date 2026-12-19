@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -251,6 +252,26 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
         .getByRole("link", { name: "REA on GitHub (٤٢)" })
         .waitFor({ timeout: 3000 });
       assert.equal(await page.locator(".nav-github-count").textContent(), "٤٢");
+      assert.equal(requests, 1);
+    },
+  );
+  await t.test(
+    "the shared header shows cached stars before main.js runs",
+    async () => {
+      const header = await readFile(
+        new URL("./templates/header.html.tmpl", import.meta.url),
+        "utf8",
+      );
+      await page.route(origin + "/", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html lang=""><body>${header}</body></html>`,
+        }),
+      );
+      await page.reload();
+      const count = page.locator(".nav-github-count");
+      assert.ok(await count.isVisible());
+      assert.equal(await count.textContent(), "٤٢");
       assert.equal(requests, 1);
     },
   );
