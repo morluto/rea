@@ -1344,18 +1344,18 @@ offset 0. The MIPS lane admits ELF, and `raw-binary` does not admit
 big-endian MIPS, so REA does not open this image as MIPS. See
 [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md).
 
-Lua precompiled chunks (`lua-bytecode`, `luac` output for Lua 5.1 to 5.4) are
-detected from the `\x1bLua` signature and use the same inspection and
-extraction workflows. `root_format_metadata` holds the version, byte order,
-declared sizes, conversion checks and prototype count. Each function
-prototype is a member `prototypes/NNNN/code.bin` holding its instruction
-array, with its line range, declared counts and nesting in the entry metadata.
-Constant values and debug names are not decoded, and nothing is disassembled
-or run; a Lua-aware disassembler for the reported version reads the extracted
-bytes. `raw-binary` does not admit them. A declared width REA does not decode,
-a truncated chunk or a tree past the prototype, nesting or path ceilings is
-refused with the field and offset. LuaJIT chunks (`\x1bLJ`) are not
-recognized. See
+Lua precompiled chunks (`lua-bytecode`, `luac` output for Lua 5.1 to 5.4 and
+LuaJIT 2.0/2.1 dumps) are detected from `\x1bLua` or `\x1bLJ` and use the same
+inspection and extraction workflows. `root_format_metadata` holds the version,
+byte order, declared sizes, conversion checks, prototype count, and (for LuaJIT)
+header flags. Each function prototype is a member `prototypes/NNNN/code.bin`
+holding its instruction array, with its line range, declared counts and nesting
+(when decoded) in the entry metadata. Constant values and debug names are not
+decoded, and nothing is disassembled or run; a disassembler for the reported
+version reads the extracted bytes. `raw-binary` does not admit them. A declared
+width or LuaJIT flag bit REA does not decode, a truncated chunk or a tree past
+the prototype, nesting or path ceilings is refused with the field and offset.
+See
 [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md).
 
 PlayStation executables (`psx-exe`) are detected from the `PS-X EXE` magic,
