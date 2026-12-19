@@ -167,6 +167,7 @@
 * **artifacts:** disclose unaccounted bytes inside the vbmeta auxiliary block ([#20363](https://github.com/morluto/rea/issues/20363)) ([6426dc6](https://github.com/morluto/rea/commit/6426dc670bae6859de53b35a163b5ed73181126d))
 * **artifacts:** disclose unexplained bytes between the FIT devicetree and image data ([#19859](https://github.com/morluto/rea/issues/19859)) ([25b36ba](https://github.com/morluto/rea/commit/25b36ba702ebbfceb845838ae61a5f851b4ef270))
 * **artifacts:** disclose unexplained vbmeta tail bytes ([#20058](https://github.com/morluto/rea/issues/20058)) ([92c66a5](https://github.com/morluto/rea/commit/92c66a593494e4312ef3e2aa51b8c216405d8428))
+* **artifacts:** explain unresolved JVM identity for oversized members ([#21761](https://github.com/morluto/rea/issues/21761)) ([98f8f53](https://github.com/morluto/rea/commit/98f8f53e9b9a20c7bcd8e9fc84c619982c37b3d0))
 * **artifacts:** identify streamed JVM classes beyond the archive prefix ([#21746](https://github.com/morluto/rea/issues/21746)) ([2138ec5](https://github.com/morluto/rea/commit/2138ec5e1c30e136f0b0bba1a7e77f5c6d868caa))
 * **artifacts:** keep Bun coverage unknown for unreferenced module-graph bytes ([#20366](https://github.com/morluto/rea/issues/20366)) ([812e3c4](https://github.com/morluto/rea/commit/812e3c4015641c4bf9c2e387d4b3e889abbdc787))
 * **artifacts:** keep KTX2 coverage unknown for unaccounted extent bytes ([#19867](https://github.com/morluto/rea/issues/19867)) ([260e0ee](https://github.com/morluto/rea/commit/260e0eef81a8f50ea3b40adbabc773528b9457f7))
