@@ -17,6 +17,7 @@ class ReferenceMarkdown(MarkdownIt):
 
 
 _MARKDOWN = ReferenceMarkdown("commonmark").enable("table")
+CSS_CONDITION_AT_RULES = frozenset(("supports", "media", "container"))
 _FRONT_MATTER = re.compile(
     r"\A\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)",
     re.MULTILINE | re.DOTALL,
@@ -58,7 +59,7 @@ def _css_rule_urls(rules):
                     yield first.value
                 elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
                     yield from _css_component_urls([first])
-        elif keyword != "supports":
+        elif keyword not in CSS_CONDITION_AT_RULES:
             yield from _css_component_urls(rule.prelude)
         if rule.content is not None:
             yield from _css_rule_urls(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
