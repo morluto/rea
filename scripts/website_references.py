@@ -213,7 +213,7 @@ def markdown_references(source):
                 html.feed(token.content)
                 yield from html.references
                 html.references.clear()
-            elif not html.template_depth:
+            elif not html.template_depth and html.cdata_elem is None:
                 if token.type == "link_open":
                     yield token.attrGet("href")
                 elif token.type == "image":
