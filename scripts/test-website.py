@@ -2993,6 +2993,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 entry = catalog.find(label, msgctxt="page:index.html")
                 self.assertEqual(entry.occurrences, [("website/public/index.html", line)])
 
+    def test_malformed_placeholder_identifies_catalog_and_message(self):
+        entry = polib.POEntry(msgctxt="page:guide", msgid="Items {count}", msgstr="Articles {count")
+        catalog = polib.POFile()
+        catalog.metadata = {"Language": "fr"}
+        catalog.append(entry)
+        with self.assertRaisesRegex(ValueError, "messages.po.*page:guide.*Items") as raised:
+            checked_catalog(Path("."), {"code": "fr"}, [entry], catalog=catalog)
+        parser_message = "expected '}' before end of string"
+        self.assertIn(parser_message, str(raised.exception))
+        self.assertIsInstance(raised.exception.__cause__, ValueError)
+        self.assertEqual(str(raised.exception.__cause__), parser_message)
+
     def test_catalog_rejects_empty_format_specs_that_leave_raw_placeholders(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
