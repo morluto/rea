@@ -2089,6 +2089,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([e for e in errors if "[headers]" in e],
                              ["index.html: td[headers] requires a header in the same table: outer"] * 2)
 
+    def test_indirect_aria_ownership_cycles_are_reported_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id="a" aria-owns="b"></div><div id="b" aria-owns="c"></div>'
+                '<div id="c" aria-owns="a"></div><div id="x" aria-owns="y"></div>'
+                '<div id="y"></div><template><div aria-owns="x"></div></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            cycles = [e for e in errors if "aria-owns cycle" in e]
+            self.assertEqual(len(cycles), 1)
+            self.assertNotIn("x", cycles[0].split("cycle")[-1])
+
     def test_aria_owns_rejects_multiple_owners_and_self_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
