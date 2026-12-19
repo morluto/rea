@@ -288,7 +288,6 @@ class Document(HTMLParser):
 
     def handle_comment(self, data):
         start = self.position()
-        # HTMLParser supplies the exact payload of both ordinary and bogus comments.
         opener_length = 4 if self.source.startswith("<!--", start) else 2
         closer = self.source.find(">", start + opener_length + len(data))
         end = len(self.source) if closer == -1 else closer + 1
