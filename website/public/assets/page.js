@@ -3,6 +3,7 @@ function headingLabel(heading) {
   const collect = (node) => {
     if (node.nodeType === 3) return node.textContent;
     if (node.nodeType !== 1 || node.hidden) return "";
+    if (node.getAttribute("aria-hidden") === "true") return "";
     if (node.tagName === "BR") return " ";
     if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
     return Array.from(node.childNodes, collect).join("");
@@ -111,8 +112,8 @@ function initializeSectionEnhancements(t) {
         announce(t("Link added to address bar"));
       }
     });
-    // Keep the control label out of the heading's accessible name.
-    heading.setAttribute("aria-label", text);
+    if (!heading.hasAttribute("aria-label"))
+      heading.setAttribute("aria-label", text);
     heading.appendChild(button);
   });
 

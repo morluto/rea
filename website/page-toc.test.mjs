@@ -200,10 +200,16 @@ await test("copy controls keep heading accessible names unchanged", async (t) =>
   t.after(() => browser.close());
   const page = await browser.newPage();
   t.after(() => page.close());
+  const namedBody = body
+    .replace("<h2>first</h2>", '<h2 aria-label="Opening title">first</h2>')
+    .replace(
+      "<h2>second</h2>",
+      '<h2>second<span aria-hidden="true"> decoration</span></h2>',
+    );
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/" && url.origin === origin)
-      return route.fulfill({ contentType: "text/html", body });
+      return route.fulfill({ contentType: "text/html", body: namedBody });
     if (url.pathname === "/assets/page.js" && url.origin === origin)
       return route.fulfill({
         contentType: "text/javascript",
@@ -213,7 +219,7 @@ await test("copy controls keep heading accessible names unchanged", async (t) =>
   });
   await page.goto(`${origin}/`);
   await page.locator(".toc a").first().waitFor();
-  for (const name of ["first", "second", "third"]) {
+  for (const name of ["Opening title", "second", "third"]) {
     await page
       .getByRole("heading", { name, exact: true })
       .waitFor({ timeout: 5000 });
