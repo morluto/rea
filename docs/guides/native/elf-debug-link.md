@@ -116,8 +116,14 @@ which admits distribution glibc builds and their SystemTap probe notes. The scan
 checks the framing of each entry and decodes GNU build-id payloads. A debuglink
 or debugaltlink name longer than 4096 bytes is not copied. A build-id longer
 than 256 bytes is not copied. Malformed image ELF headers and exhausted image
-note budgets fail without partial success. Whole-file gzip, xz, and zstd
-containers are not ELF images and fail as invalid input.
+note budgets fail without partial success.
+
+If the entire image is compressed with gzip, xz, or zstd,
+`inspect-elf-debug-link --json` returns `unsupported_target` with
+`details.failure_kind` set to `unrecognized` and `details.format` set to
+`elf`. Decompress the image into a separate file and pass that file as
+`path`. An xz payload inside an ELF `.gnu_debugdata` section needs no
+such preparation for the section and magic checks described above.
 
 This workflow does not execute the image, search for debug files, or use the
 network. It does not decode the `.gnu_debugdata` xz payload.

@@ -710,7 +710,47 @@ it("keeps the caller's own source when a page cannot fit, without retaining its 
   const inline = { kind: "inline", evidence: parent };
   const overflowed = await inspect(inline, withBodies);
   expect(parseMcpToolError(overflowed).error.code).toBe("resource_constraint");
-  expect(continuationOf(overflowed)).toBeUndefined();
+  const paging = z
+    .object({
+      name: z.literal("inspect_analysis_view"),
+      arguments: z.object({
+        source: z.object({
+          kind: z.literal("retained-evidence"),
+          evidence_id: z.string(),
+        }),
+        view: z.object({
+          kind: z.literal("evidence-json"),
+          offset: z.literal(0),
+        }),
+        retain_page: z.literal(false),
+      }),
+    })
+    .parse(continuationOf(overflowed));
+  const viewId = paging.arguments.source.evidence_id;
+  const recorded = parseEvidence(session.evidenceById(viewId));
+  expect(viewOf(recorded)).toMatchObject({
+    kind: "batch-decompile",
+    parent_evidence_id: parent.evidence_id,
+  });
+  const first = await client.callTool({
+    ...paging,
+    arguments: {
+      ...paging.arguments,
+      view: { ...paging.arguments.view, limit: 4096 },
+    },
+  });
+  expect(first.isError, JSON.stringify(first.content).slice(0, 1000)).not.toBe(
+    true,
+  );
+  const page = parseEvidence(first.structuredContent);
+  const json = analysisViewResultSchema.parse(page.normalized_result);
+  if (json.kind !== "evidence-json") throw new Error("Expected a JSON page");
+  expect(json.parent_evidence_id).toBe(viewId);
+  expect(json.text.length).toBeGreaterThan(0);
+  expect(json.text).toBe(JSON.stringify(recorded).slice(0, json.text.length));
+  expect(session.hasEvidence(page.evidence_id)).toBe(false);
+
+  expect(session.hasEvidence(parent.evidence_id)).toBe(false);
 
   const unretained = createServer(
     {
@@ -738,6 +778,18 @@ it("keeps the caller's own source when a page cannot fit, without retaining its 
   });
   await unretained.connect(serverTransport);
   await fixedClient.connect(clientTransport);
+  const inlineWithoutRetention = await fixedClient.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: inline,
+      view: { kind: "batch-decompile", ...withBodies },
+    },
+  });
+  expect(parseMcpToolError(inlineWithoutRetention).error.code).toBe(
+    "resource_constraint",
+  );
+  expect(continuationOf(inlineWithoutRetention)).toBeUndefined();
+
   const noRecorder = continuationOf(
     await fixedClient.callTool({
       name: "inspect_analysis_view",

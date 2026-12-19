@@ -147,6 +147,16 @@ allowances bound JSON nesting (64 levels), unlisted key names per object
 truncated crash body, invalid UTF-8, a NUL in the text, and exhausted budgets
 fail without partial success.
 
+`--max-frames` and `--max-registers` each count across all threads. Two
+threads with one frame each exceed `--max-frames 1`. Raising `--max-threads`
+does not increase either allowance. On a `resource_constraint` error for one
+of these counts, check `details.limit.cli_flag` and `details.limit.maximum`
+in the JSON reply. Retry with a larger value for that flag, for example:
+
+```bash
+rea inspect-apple-ips /absolute/path/to/report.ips --max-frames 16384 --json
+```
+
 `max_integer_text_bytes` (`--max-integer-text-bytes` in the CLI) separately
 bounds retained decimal and hexadecimal integer text, including every derived
 runtime address and rejected lookup literal. Its default is 8 MiB of UTF-16 text storage and its maximum is

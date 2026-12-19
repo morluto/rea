@@ -56,11 +56,6 @@ describe("flattened devicetree", () => {
   );
   it.each([
     [
-      "truncated header",
-      (b: Buffer) => b.subarray(0, 32),
-      "Truncated FDT header",
-    ],
-    [
       "overlapping blocks",
       (b: Buffer) => {
         b.writeUInt32BE(72, 12);
@@ -109,6 +104,48 @@ describe("flattened devicetree", () => {
       }),
     ),
   );
+  it.each([
+    [4, 28],
+    [32, 40],
+  ])(
+    "reports an FDT header cut to %i bytes as truncated",
+    (availableBytes, requiredBytes) => {
+      expect(() =>
+        parse(devicetreeFixture().subarray(0, availableBytes)),
+      ).toThrow(
+        expect.objectContaining({
+          _tag: "ParseFailureError",
+          kind: "truncated",
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "devicetree",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes, requiredBytes },
+          }),
+        }),
+      );
+    },
+  );
+  it("reports a file ending before the declared totalsize as truncated", () => {
+    const full = devicetreeFixture();
+    expect(() => parse(full.subarray(0, full.length - 16))).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "devicetree",
+          offset: 0,
+          field: "totalsize",
+          extent: {
+            availableBytes: full.length - 16,
+            requiredBytes: full.length,
+          },
+        }),
+      }),
+    );
+  });
   it.each([16, 17])(
     "checks padding and required closing tokens before the v%s property limit",
     (version) => {

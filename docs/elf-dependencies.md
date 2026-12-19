@@ -116,9 +116,31 @@ disagree keeps the records read before the conflict, marks that table
 `unreadable`, and reports partial coverage. `$ORIGIN`, `$LIB`, and `$PLATFORM` remain unexpanded.
 Derived version maxima do not establish ABI compatibility.
 
-Omitted or `complete` detail returns the inventory inline. `detail: "summary"`
-retains the complete Evidence and returns identity, counts, and source
-coverage. Query `inspect_analysis_view` with `kind: "elf-dependencies"` and
+With `detail` omitted, the CLI and MCP return the complete inventory inline
+when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger result can use a
+retained summary when the summary fits and can be retained. MCP budgeted
+delivery requires a session with Evidence retention and paging. The summary
+keeps the identity, counts, and source coverage. The complete inventory
+remains available for `inspect_analysis_view`.
+
+When budgeted delivery withholds the summary, the CLI prints the retention
+and paging details. MCP returns `resource_constraint` with the paging call
+at `details.reported_limits.agent_budget.next`.
+
+`detail: "complete"` requests the full inventory inline even when it exceeds
+the agent result budget. The MCP transport limit still applies.
+`detail: "summary"` requests the summary explicitly. On the CLI, pass
+`--evidence_output` to save the complete Evidence bundle.
+
+```sh
+rea inspect-elf-dependencies /absolute/path/to/program --json
+rea inspect-elf-dependencies /absolute/path/to/program --detail summary \
+  --evidence_output /absolute/path/to/dependencies.bundle.json --json
+```
+
+Query `inspect_analysis_view` with `kind: "elf-dependencies"` and
 collection `needed`, `versions`, `definitions`, `maxima`, or `imports`, using
 exact names (namespaces for `maxima`), `name_prefixes` such as `["Py"]`, or
 original indices, selected fields, and matching-row pagination. With both
@@ -126,8 +148,7 @@ original indices, selected fields, and matching-row pagination. With both
 every matching row, so `limit: 1` returns a count. Collection `issues` accepts original indices and
 pagination only; its rows are returned whole and have no name filter. Summaries and pages report
 version-definition and derived-maximum counts; those rows are paged through
-their own collections. CLI summary
-requires `--evidence_output`.
+their own collections.
 
 This workflow does not execute the image, invoke the dynamic loader, or resolve
 `DT_NEEDED` paths against the host filesystem.

@@ -16,16 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-/**
- * Undo wrong no-return flags from auto-analysis. A function flagged no-return that contains a
- * real RET is an ordinary function (stream readers, cxa_guard_acquire, ...). Known returning
- * libc/TLS imports have no body to inspect, so clear their flags by exact external ABI name.
- * Callers treated the call as a terminator and the decompiler truncated them. Clear the flag, then re-disassemble only
- * the call sites of the functions that were cleared and refit their owning functions in place.
- * Then end the computed calls whose target the instruction stream fixes to a function that keeps
- * its flag: Ghidra applies the flag only to calls with a decoded flow, so these calls keep a
- * fallthrough the decompiler never follows.
- */
 public final class ReaGhidraNoReturnFix extends GhidraScript {
   private static final Set<String> RETURNING_IMPORTS = Set.of(
       "malloc", "__tls_get_addr", "memcpy", "memset", "strlen", "__errno_location");
@@ -84,9 +74,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
         }
       }
     }
-    // The disassembler applies a callee's flag only to a call it decoded a flow for. A computed
-    // call that analysis resolves later, such as a RISC-V auipc+jalr pair, keeps its fallthrough.
-    // A recorded reference is only a candidate, so each call must also prove its target constant.
     TreeSet<Address> computed = new TreeSet<>();
     for (Function f : fm.getFunctions(true)) {
       monitor.checkCancelled();
@@ -101,7 +88,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
     TreeSet<Address> ended = new TreeSet<>();
     for (Address s : computed) {
       monitor.checkCancelled();
-      // Ghidra's own idiom (FixupNoReturnFunctionsScript): the call keeps its reference, not its fallthrough.
       li.getInstructionAt(s).setFlowOverride(FlowOverride.CALL_RETURN);
       Function owner = fm.getFunctionContaining(s);
       if (owner != null && !owner.isThunk()) ended.add(owner.getEntryPoint());
@@ -124,19 +110,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
     return flows.length == 1 && flows[0].equals(callee) && constantTarget(instruction, callee);
   }
 
-  /**
-   * Prove that the call's one CALLIND reads the callee's address computed only from constants.
-   * Ghidra's references are candidates: a slot or register that other code can change gives no
-   * such proof. The trace walks back through the call's own p-code and at most
-   * TARGET_INSTRUCTIONS - 1 fallthrough predecessors. It accepts COPY, INT_ADD, INT_SUB,
-   * INT_AND, INT_NEGATE, INT_LEFT, INT_ZEXT and INT_SEXT on constants, registers and unique
-   * values that it defines; RISC-V auipc+jalr needs INT_LEFT, INT_ADD, INT_NEGATE and INT_AND.
-   * The window must be straight-line as a whole: a control-flow op anywhere in a predecessor's
-   * p-code or before the CALLIND, such as the CBRANCH of x86 CMOVcc or ARM ADREQ, can skip a
-   * definition the trace relies on. It also refuses memory, a register defined outside the
-   * window, a partial definition, delay slots, and a join: a function entry, an external entry
-   * or any referenced instruction between the oldest instruction it reads and the call.
-   */
   private boolean constantTarget(Instruction call, Address callee) {
     if (call.getDelaySlotDepth() != 0) return false;
     PcodeOp[] operations = call.getPcode();

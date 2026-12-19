@@ -61,6 +61,7 @@ export interface AndroidOtaApexFixture {
 }
 
 export interface AndroidOtaPayloadFixture {
+  readonly rawBlob?: Uint8Array;
   readonly majorVersion?: number;
   readonly minorVersion?: number;
   readonly blockSize?: number;
@@ -372,7 +373,7 @@ export const buildAndroidOtaPayload = (
     fixture.payloadSignature ??
     androidOtaSignatureBlob(Buffer.from("payload-sig"));
   encodeManifest(fixture, layout, 0, payloadSignature.length);
-  const data = Buffer.concat(layout.chunks);
+  const data = fixture.rawBlob ?? Buffer.concat(layout.chunks);
   const signaturesOffset =
     fixture.signaturesOffset === undefined
       ? data.length
@@ -407,7 +408,7 @@ export const buildAndroidOtaPayload = (
     header,
     Buffer.from(manifest),
     Buffer.from(metadataSignature),
-    Buffer.concat(laidOut.chunks),
+    Buffer.from(fixture.rawBlob ?? Buffer.concat(laidOut.chunks)),
     Buffer.from(payloadSignature),
   ]);
   return fixture.truncateTo === undefined

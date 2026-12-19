@@ -111,7 +111,8 @@ configuration-level diagnostic while every original reference remains available.
 
 | Situation                                                                                      | Outcome                              |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Malformed devicetree, truncated header, `totalsize` past the end of the file                   | Fails as malformed                   |
+| Malformed devicetree                                                                           | Fails as malformed                   |
+| Short devicetree header or `totalsize` past the end of the file                                | Fails as truncated                   |
 | No data source, more than one data source, external data without `data-size`                   | Fails as malformed                   |
 | `data-offset`, `data-position` or `data-size` not one 32-bit cell, `image-data` not one string | Fails as malformed                   |
 | External data outside the file, overlapping the devicetree or another image                    | Fails as malformed                   |

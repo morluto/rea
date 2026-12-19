@@ -13,11 +13,13 @@ import {
   type EspImageObservations,
   type ObservedSegmentHeader,
 } from "./espImageFacts.js";
+import { espChipForId } from "./espChips.js";
 import {
   ESP_APP_DESC_BYTES,
   ESP_FLASH_SECTOR_BYTES,
   ESP_IMAGE_DIGEST_BYTES,
   ESP_IMAGE_SEGMENT_HEADER_BYTES,
+  espImageHeaderChipId,
   firstUnerased,
   offsetText,
   u32,
@@ -46,10 +48,19 @@ export const ESP8266_REGION_REFUSAL = `The region begins with an ESP8266 image h
 
 export type EspImageRecognition = "esp-image" | "esp8266";
 
-export interface EspImageFailure {
-  readonly kind: "malformed" | "unsupported";
-  readonly message: string;
-}
+export type EspImageFailure =
+  | {
+      readonly kind: "malformed" | "unsupported";
+      readonly message: string;
+    }
+  | {
+      readonly kind: "truncated";
+      readonly message: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    };
 
 export interface EspImageDecoder<
   Metadata extends EspImageMetadata | Esp8266ImageMetadata = EspImageMetadata,
@@ -70,7 +81,10 @@ const recognizeHeader = (
     return undefined;
   const count = prefix[1] ?? 0;
   if (count > ESP_IMAGE_MAX_SEGMENTS) return undefined;
-  if (count > 0 && prefix.length >= 16 && fileSize >= 16) {
+  const held = Math.min(prefix.length, fileSize);
+  const firstEsp8266SegmentEnd =
+    ESP8266_IMAGE_HEADER_BYTES + ESP_IMAGE_SEGMENT_HEADER_BYTES;
+  if (count > 0 && held >= firstEsp8266SegmentEnd) {
     const firstLoad = u32(prefix, 8);
     if (
       ESP8266_LOAD_REGIONS.some(
@@ -81,13 +95,16 @@ const recognizeHeader = (
       return "esp8266";
   }
   if (
-    fileSize < ESP_IMAGE_HEADER_BYTES ||
-    prefix.length < ESP_IMAGE_HEADER_BYTES
+    held < firstEsp8266SegmentEnd ||
+    (prefix[2] ?? 0) > LAST_SPI_MODE ||
+    !SPI_SPEEDS.has((prefix[3] ?? 0) & 0x0f)
   )
     return undefined;
-  return (prefix[2] ?? 0) > LAST_SPI_MODE ||
-    !SPI_SPEEDS.has((prefix[3] ?? 0) & 0x0f) ||
-    (prefix[23] ?? 0) > 1
+  if (fileSize < ESP_IMAGE_HEADER_BYTES)
+    return espChipForId(espImageHeaderChipId(prefix)) === undefined
+      ? undefined
+      : "esp-image";
+  return held < ESP_IMAGE_HEADER_BYTES || (prefix[23] ?? 0) > 1
     ? undefined
     : "esp-image";
 };
@@ -106,16 +123,32 @@ export const recognizeEspImage = (
   return u32(prefix, 28) % 4 === 0 ? "esp-image" : undefined;
 };
 
+const incompleteHeader = (
+  header: Uint8Array,
+  availableBytes: number,
+  requiredBytes: number,
+  label: string,
+): EspImageFailure => {
+  const message = `${label} header needs ${String(requiredBytes)} bytes; the file holds ${String(availableBytes)}`;
+  return availableBytes > 0 && header[0] === ESP_IMAGE_MAGIC
+    ? { kind: "truncated", message, extent: { availableBytes, requiredBytes } }
+    : { kind: "malformed", message };
+};
+
 export const admitEsp8266ImageHeader = (
   header: Uint8Array,
   fileSize: number,
 ): Result<null, EspImageFailure> => {
   const held = Math.min(header.length, fileSize);
   if (held < ESP8266_IMAGE_HEADER_BYTES)
-    return err({
-      kind: "malformed",
-      message: `ESP8266 image header needs ${String(ESP8266_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(held)}`,
-    });
+    return err(
+      incompleteHeader(
+        header,
+        held,
+        ESP8266_IMAGE_HEADER_BYTES,
+        "ESP8266 image",
+      ),
+    );
   if (header[0] === ESP8266_V2_MAGIC)
     return err({
       kind: "unsupported",
@@ -279,10 +312,14 @@ class StreamingEspImageDecoder<
         message: `${label} input ended at offset ${offsetText(this.#position)}, before the admitted size ${offsetText(this.#fileSize)}`,
       });
     if (this.#stage === "header")
-      return err({
-        kind: "malformed",
-        message: `${label} header needs ${String(this.#layout.headerBytes)} bytes; the file holds ${String(this.#position)}`,
-      });
+      return err(
+        incompleteHeader(
+          this.#header,
+          this.#position,
+          this.#layout.headerBytes,
+          label,
+        ),
+      );
     return ok(
       this.#layout.derive({
         fileSize: this.#fileSize,

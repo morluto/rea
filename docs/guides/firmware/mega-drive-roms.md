@@ -12,9 +12,11 @@ dump is recognized when bytes 8 and 9 are `0xAA 0xBB`, byte 0 equals the
 16 KiB block count modulo 256, and every `SEGA` byte the examined prefix
 actually holds matches. The odd half of that marker (`E`, `A`) is at file
 offsets 640 and 641, so a 4 KiB or 8 KiB prefix is enough to claim the file.
-The reader still checks all four bytes after de-interleave. An ELF, Mach-O,
-DOS MZ or FAT header is left to that format when it also contains `SEGA` at
-`0x100`.
+The same mark and visible `SEGA` bytes claim an SMD file cut inside its first
+16 KiB block; decoding refuses it as truncated with the available and
+required byte counts. The reader still checks all four bytes after
+de-interleave. An ELF, Mach-O, DOS MZ or FAT header is left to that format
+when it also contains `SEGA` at `0x100`.
 
 ## What the root reports
 
@@ -77,8 +79,10 @@ Each 16 KiB block after the 512-byte copier header stores the odd image bytes
 in its first half and the even image bytes in its second half. `program.bin`
 is those blocks de-interleaved. Header byte 1 is the copier ID (normally
 `0x03`). Header byte 2 is the split flag: `0x40` means more parts follow, and
-that flag is a limitation. The file is still read as one image. A file whose
-size is not a whole number of blocks is not this format.
+that flag is a limitation. The file is still read as one image. A file shorter
+than the 512-byte copier header and one 16 KiB block, with the copier mark and
+visible `SEGA` bytes present, is refused as truncated. A longer file whose size
+is not a whole number of blocks is not this format.
 
 ## Ranges and checksum
 
