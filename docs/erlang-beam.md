@@ -76,8 +76,8 @@ Complete Evidence is returned inline when it fits the
   limit.
 - On the CLI, an over-budget result prints delivery facts and includes
   `summary` only when it fits. Follow `delivery.next` to page a saved result;
-  if no copy was saved, use `delivery.rerun.complete` or
-  `delivery.rerun.retained` instead of retyping the inputs.
+  if no copy was saved, append the flags from `delivery.rerun.complete` or
+  `delivery.rerun.retained` to the original command, keeping its inputs.
 - Explicit `detail: "complete"` returns all Evidence inline. Explicit
   `detail: "summary"` retains complete Evidence in the MCP session or saves it
   through the CLI `--evidence_output` option and returns the summary.
