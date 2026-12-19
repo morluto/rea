@@ -44,6 +44,8 @@
 
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
 
+- Keep both file names in Windows duplicate-code reports relative to the checkout when they are on its volume. [#21829](https://github.com/morluto/rea/pull/21829). Thanks @Plastic-time.
+
 - Require pending fixed ceilings to name a positive tracking issue number. [#21589](https://github.com/morluto/rea/pull/21589). Thanks @2SinceJuly.
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.

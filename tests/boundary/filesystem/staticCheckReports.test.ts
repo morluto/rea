@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, sep } from "node:path";
+import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -478,6 +478,37 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     }
   },
 );
+
+it("uses repository paths on the same Windows volume without rewriting foreign paths or POSIX names", async () => {
+  const { duplicateReportPath } =
+    await import("../../../scripts/ci/duplicate-report-path.mjs");
+  expect(duplicateReportPath("C:/repo", "//?/C:/repo/src/same.ts", win32)).toBe(
+    "src/same.ts",
+  );
+  expect(
+    duplicateReportPath(
+      String.raw`\\host\share\repo`,
+      String.raw`\\?\UNC\host\share\repo\tests\same.ts`,
+      win32,
+    ),
+  ).toBe("tests/same.ts");
+  expect(duplicateReportPath("e:/repo", "//?/E:/repo/src/same.ts", win32)).toBe(
+    "src/same.ts",
+  );
+  expect(duplicateReportPath("C:/repo", "//?/D:/other/same.ts", win32)).toBe(
+    "//?/D:/other/same.ts",
+  );
+  expect(
+    duplicateReportPath(
+      String.raw`\\host\share\repo`,
+      "//?/UNC/host/other/same.ts",
+      win32,
+    ),
+  ).toBe("//?/UNC/host/other/same.ts");
+  expect(
+    duplicateReportPath("/repo", String.raw`/repo/src/a\b.ts`, posix),
+  ).toBe(String.raw`src/a\b.ts`);
+});
 
 it("preserves the duplication threshold and complete clone locations", async () => {
   const root = await fixture();
