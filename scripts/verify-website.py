@@ -28,7 +28,7 @@ from website_references import (
     split_reference,
     srcset_references,
     svg_css_references,
-    svg_references,
+    svg_reference_attributes,
 )
 
 LEGACY_ORIGIN = "morluto.github.io"
@@ -94,20 +94,26 @@ def read_utf8(path, label, errors):
         return None
 
 
+def checked_reference(reference, label, errors, *, obsolete_hint=""):
+    try:
+        url = split_reference(reference)
+    except ValueError as error:
+        errors.append(f"{label}: invalid URL {reference!r}: {error}")
+        return None
+    if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
+        errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
+        return None
+    final_segment = unquote(url.path.rsplit("/", 1)[-1])
+    requires_directory = bool(url.path) and final_segment in ("", ".", "..")
+    return reference, url, requires_directory
+
+
 def checked_references(references, label, errors, *, obsolete_hint=""):
     """Yield parsed references while recording rejected URLs in encounter order."""
     for reference in references:
-        try:
-            url = split_reference(reference)
-        except ValueError as error:
-            errors.append(f"{label}: invalid URL {reference!r}: {error}")
-            continue
-        if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
-            errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
-            continue
-        final_segment = unquote(url.path.rsplit("/", 1)[-1])
-        requires_directory = bool(url.path) and final_segment in ("", ".", "..")
-        yield reference, url, requires_directory
+        checked = checked_reference(reference, label, errors, obsolete_hint=obsolete_hint)
+        if checked is not None:
+            yield checked
 
 
 def check_repository_links(root):
@@ -459,31 +465,34 @@ def check_site(site):
     errors = []
     references = 0
 
-    def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
+    def check_local_reference(path, label, reference, url, requires_directory, *, document_links=False):
         nonlocal references
-        for reference, url, requires_directory in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
-            target = local_target(path, label, reference, url)
-            if target is None:
-                continue
-            references += 1
-            if not target.is_relative_to(site):
-                errors.append(f"{label}: reference leaves the website: {reference}")
-                continue
-            if document_links and target.is_dir():
-                target /= "index.html"
-            elif requires_directory:
-                errors.append(f"{label}: missing local target: {reference}")
-                continue
-            if not target.is_file():
-                errors.append(f"{label}: missing local target: {reference}")
-            elif document_links and target in pages:
-                identifiers = browser_fragment_ids(url.fragment)
-                if (
-                    identifiers
-                    and identifiers.isdisjoint(pages[target].ids)
-                    and identifiers.isdisjoint(pages[target].named_anchors)
-                ):
-                    errors.append(f"{label}: missing HTML fragment: {reference}")
+        target = local_target(path, label, reference, url)
+        if target is None:
+            return
+        references += 1
+        if not target.is_relative_to(site):
+            errors.append(f"{label}: reference leaves the website: {reference}")
+            return
+        if document_links and target.is_dir():
+            target /= "index.html"
+        elif requires_directory:
+            errors.append(f"{label}: missing local target: {reference}")
+            return
+        if not target.is_file():
+            errors.append(f"{label}: missing local target: {reference}")
+        elif document_links and target in pages:
+            identifiers = browser_fragment_ids(url.fragment)
+            if (
+                identifiers
+                and identifiers.isdisjoint(pages[target].ids)
+                and identifiers.isdisjoint(pages[target].named_anchors)
+            ):
+                errors.append(f"{label}: missing HTML fragment: {reference}")
+
+    def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
+        for reference in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
+            check_local_reference(path, label, *reference, document_links=document_links)
 
     for path in sorted(site.rglob("*.html")):
         label = path.relative_to(site).as_posix()
@@ -527,7 +536,20 @@ def check_site(site):
             errors.append(f"{label}: invalid SVG XML: {error}")
             continue
         root_element = document.getroot()
-        check_local_references(path, label, svg_references(root_element), document_links=True)
+        identifiers = {element.get("id") for element in root_element.iter() if "id" in element.attrib}
+        for reference, is_use_target in svg_reference_attributes(root_element):
+            checked = checked_reference(reference, label, errors)
+            if checked is None:
+                continue
+            check_local_reference(path, label, *checked, document_links=True)
+            _, url, _ = checked
+            if (
+                is_use_target
+                and url.fragment
+                and not (url.scheme or url.netloc or url.path or url.query)
+                and unquote(url.fragment) not in identifiers
+            ):
+                errors.append(f"{label}: missing SVG fragment: {reference}")
         check_local_references(path, label, svg_css_references(root_element))
     indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
