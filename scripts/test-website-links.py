@@ -303,6 +303,20 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                     self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
                     lookup.assert_not_called()
 
+    def test_github_tree_routes_require_a_directory(self):
+        sha = "a" * 40
+        base = f"https://github.com/example/project/tree/{sha}"
+        for path, response, status in (
+            ("", [], "ok"),
+            ("/docs", [{"type": "file"}], "ok"),
+            ("/docs/guide.md", {"type": "file"}, "broken"),
+        ):
+            with self.subTest(path=path), patch.object(AUDIT, "github_api", return_value=response):
+                report = AUDIT.probe_url(base + path)
+                self.assertEqual(report["status"], status)
+                if status == "broken":
+                    self.assertEqual(report["reason"], "GitHub tree URL points to a file")
+
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"
