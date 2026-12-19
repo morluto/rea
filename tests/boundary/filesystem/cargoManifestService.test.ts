@@ -115,6 +115,47 @@ it("reports adjustable max_file_bytes when the default 32 MiB budget refuses a f
   }
 });
 
+it("reads a valid manifest larger than 32 MiB when max_file_bytes is raised", async () => {
+  const paddingBytes =
+    CARGO_MANIFEST_MAX_FILE_BYTES + 1024 - Buffer.byteLength(MANIFEST) - 3;
+  const text = `${MANIFEST}# ${"x".repeat(paddingBytes)}\n`;
+  const requiredBytes = Buffer.byteLength(text);
+  expect(requiredBytes).toBeGreaterThan(CARGO_MANIFEST_MAX_FILE_BYTES);
+  const path = await manifestFile(text);
+  const resources = new ArtifactResourceScope();
+  try {
+    const error = refusal(
+      await inspectCargoManifestEvidence({ path }, resources),
+    );
+    expect(error.resource).toBe("file-size");
+    expect(error.fixedAllowance).toBeUndefined();
+    const projected = projectAnalysisError(error);
+    expect(projected.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      effective_value: CARGO_MANIFEST_MAX_FILE_BYTES,
+      unit: "bytes",
+      minimum: 1,
+      maximum: CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum,
+      default_value: CARGO_MANIFEST_MAX_FILE_BYTES,
+      applies_at: "next_call",
+      required_value: requiredBytes,
+    });
+    const retry = await inspectCargoManifestEvidence(
+      { path, max_file_bytes: 36 * 1024 * 1024 },
+      resources,
+    );
+    if (!retry.ok) throw retry.error;
+    expect(retry.value.observation.bytes).toBe(requiredBytes);
+    expect(retry.value.evidence.parameters).toEqual({
+      path,
+      max_file_bytes: 36 * 1024 * 1024,
+    });
+  } finally {
+    await resources.close();
+  }
+});
+
 it("reports max_file_bytes at its maximum when a file exceeds 256 MiB", async () => {
   const file = await manifestFile();
   const path = `${file}.max`;

@@ -496,6 +496,19 @@ version = "0.1.0"
     expect(accepted.packages[0]?.name).toBe("demo");
   });
 
+  it("succeeds above the default 32 MiB max_fact_bytes when raised", () => {
+    const member = "x".repeat(17_000_000);
+    const document = { workspace: { members: [member] } };
+    expect(
+      retainedFactsRefusal(parseCargoManifest(document, artifact)),
+    ).toBeUndefined();
+    const accepted = required(
+      parseCargoManifest(document, artifact, 36 * 1024 * 1024),
+    );
+    expect(accepted.workspace.members).toHaveLength(1);
+    expect(accepted.workspace.members[0]?.length).toBe(17_000_000);
+  });
+
   it("rejects a document that is neither a package nor a workspace", () => {
     expect(parse(`[profile.release]\nlto = true\n`).ok).toBe(false);
   });
