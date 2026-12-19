@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a binary plist whose eight-byte header is cut to six or seven bytes as truncated in `inspect_artifact` instead of as complete. [#22012](https://github.com/morluto/rea/pull/22012). Thanks @sx4im.
+
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
 
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
