@@ -80,6 +80,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_embedded_url_tabs_and_newlines_share_the_browser_target(self):
+        target = "https://example.org/guide?part=1"
+        wrapped = "htt\nps://example.org/gu\tide?pa\rrt=1"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "guide.html").write_text(
+                '<a href="htt&#10;ps://example.org/gu&#9;ide?pa&#13;rt=1">Wrapped</a>'
+                '<a href="https://example.org/gu&#9;ide?part=1">Tabbed</a>'
+                f'<a href="{target}">Plain</a>'
+                '<a href="https://example.org/gu%09ide">Encoded</a>'
+            )
+            links = AUDIT.external_links(root).links
+        self.assertEqual(list(links), [target, "https://example.org/gu%09ide"])
+        self.assertEqual({reference.url for reference in links[target]}, {
+            target, wrapped, "https://example.org/gu\tide?part=1",
+        })
+
     def test_inline_svg_presentation_urls_reach_verification_and_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
