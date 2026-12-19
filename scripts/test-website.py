@@ -2089,6 +2089,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([e for e in errors if "[headers]" in e],
                              ["index.html: td[headers] requires a header in the same table: outer"] * 2)
 
+    def test_aria_owns_rejects_multiple_owners_and_self_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id="a" aria-owns="item a"></div><div id="b" aria-owns="item"></div>'
+                '<template><div aria-owns="other"></div></template>'
+                '<div aria-owns="other"></div><span id="item"></span><span id="other"></span>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "aria-owns" in e], [
+                "index.html: aria-owns references its own element: a",
+                "index.html: multiple aria-owns owners for: item",
+            ])
+
     def test_form_associations_resolve_after_later_controls_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

@@ -239,6 +239,8 @@ class HtmlReferences(PageMetadata):
         self.text = []
         self.copy_targets = []
         self.aria_targets = []
+        self.owned_ids = set()
+        self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
         self.header_targets = []
@@ -346,6 +348,14 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append(("input[list]", attributes["list"] or ""))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
+        if owns := attributes.get("aria-owns"):
+            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
+                if target == identifier:
+                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
+                elif target in self.owned_ids:
+                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
+                else:
+                    self.owned_ids.add(target)
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -667,6 +677,7 @@ def check_site(site):
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
+        errors.extend(f"{label}: {error}" for error in page.ownership_errors)
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
