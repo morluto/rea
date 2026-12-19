@@ -35,12 +35,15 @@ export const readFileHandleRange = async (
       length - filled,
       MAX_FILE_HANDLE_READ_CHUNK_BYTES,
     );
-    const { bytesRead } = await handle.read(
-      bytes.subarray(filled, filled + chunkLength),
-      0,
-      chunkLength,
-      position + filled,
-    );
+    const { bytesRead } =
+      filled < 0x8000_0000
+        ? await handle.read(bytes, filled, chunkLength, position + filled)
+        : await handle.read(
+            bytes.subarray(filled, filled + chunkLength),
+            0,
+            chunkLength,
+            position + filled,
+          );
     if (bytesRead === 0) break;
     filled += bytesRead;
     assertActive(filled);

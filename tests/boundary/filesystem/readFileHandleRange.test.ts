@@ -174,7 +174,7 @@ it("reads ranges larger than one chunk in bounded handle.read calls", async () =
       position: 7,
     },
     {
-      offset: 0,
+      offset: MAX_FILE_HANDLE_READ_CHUNK_BYTES,
       length: 13,
       position: 7 + MAX_FILE_HANDLE_READ_CHUNK_BYTES,
     },
