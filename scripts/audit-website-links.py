@@ -101,7 +101,7 @@ def github_target(url):
         raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
     if len(parts) < 2:
         return None
-    if not raw_host and len(parts) == 2 and parts[0] == "apps":
+    if not raw_host and len(parts) == 2 and parts[0] in {"apps", "marketplace", "sponsors", "topics"}:
         return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_parts is not None:
