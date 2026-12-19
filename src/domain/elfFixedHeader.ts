@@ -45,32 +45,101 @@ export const requireElfMagic = (
     throw new BinaryFormatFailure("unrecognized", mismatch, { format });
 };
 
-export const readElfHeaderFacts = (
+export const ELF_IDENTIFICATION_BYTES = 16;
+
+const truncatedHeaderMessage = (
+  elfClass: 32 | 64,
+  minimumSize: number,
+  totalBytes: number,
+) =>
+  `truncated ELF header: an ELF${elfClass} header needs ${minimumSize} bytes; the file has ${totalBytes}`;
+
+export const readElfHeaderLayout = (
   bytes: Buffer,
-  totalBytes = bytes.length,
-): Result<ElfHeaderFacts, string> => {
+  totalBytes: number,
+): Result<
+  { elfClass: 32 | 64; littleEndian: boolean; minimumSize: 52 | 64 },
+  BinaryFormatFailure
+> => {
   const mismatch = elfMagicMismatch(bytes);
-  if (mismatch !== undefined) return err(mismatch);
-  if (bytes.length < 16) return err("ELF identification is truncated");
+  if (mismatch !== undefined)
+    return err(
+      new BinaryFormatFailure("unrecognized", mismatch, { format: "elf" }),
+    );
+  if (bytes.length < ELF_IDENTIFICATION_BYTES)
+    return err(
+      new BinaryFormatFailure("truncated", "ELF identification is truncated", {
+        format: "elf",
+        field: "identification",
+        offset: 0,
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: ELF_IDENTIFICATION_BYTES,
+        },
+      }),
+    );
   const classByte = bytes[4];
-  if (classByte !== 1 && classByte !== 2) return err("unsupported ELF class");
+  if (classByte !== 1 && classByte !== 2)
+    return err(
+      new BinaryFormatFailure("malformed", "unsupported ELF class", {
+        format: "elf",
+      }),
+    );
   const dataByte = bytes[5];
   if (dataByte !== 1 && dataByte !== 2)
-    return err("unsupported ELF endianness");
-  if (bytes[6] !== 1) return err("unsupported ELF identification version");
-
+    return err(
+      new BinaryFormatFailure("malformed", "unsupported ELF endianness", {
+        format: "elf",
+      }),
+    );
+  if (bytes[6] !== 1)
+    return err(
+      new BinaryFormatFailure(
+        "malformed",
+        "unsupported ELF identification version",
+        { format: "elf" },
+      ),
+    );
   const elfClass = classByte === 1 ? 32 : 64;
   const minimumSize = elfFixedHeaderWidth(elfClass);
   if (
     !Number.isSafeInteger(totalBytes) ||
     totalBytes < bytes.length ||
-    totalBytes < minimumSize ||
-    bytes.length < minimumSize
+    totalBytes < minimumSize
   )
     return err(
-      `truncated ELF header: an ELF${elfClass} header needs ${minimumSize} bytes; the file has ${totalBytes}`,
+      new BinaryFormatFailure(
+        "truncated",
+        truncatedHeaderMessage(elfClass, minimumSize, totalBytes),
+        {
+          format: "elf",
+          field: "header",
+          offset: 0,
+          ...(totalBytes >= bytes.length &&
+          totalBytes < minimumSize &&
+          Number.isSafeInteger(totalBytes)
+            ? {
+                extent: {
+                  availableBytes: totalBytes,
+                  requiredBytes: minimumSize,
+                },
+              }
+            : {}),
+        },
+      ),
     );
-  const littleEndian = dataByte === 1;
+  return ok({ elfClass, littleEndian: dataByte === 1, minimumSize });
+};
+
+export const readElfHeaderFacts = (
+  bytes: Buffer,
+  totalBytes = bytes.length,
+): Result<ElfHeaderFacts, string> => {
+  const layout = readElfHeaderLayout(bytes, totalBytes);
+  if (!layout.ok) return err(layout.error.message);
+  const { elfClass, littleEndian, minimumSize } = layout.value;
+  if (bytes.length < minimumSize)
+    return err(truncatedHeaderMessage(elfClass, minimumSize, totalBytes));
   const reader = new BinaryReader(bytes, littleEndian, "elf");
   const machine = reader.u16(18);
   const headerSize = reader.u16(elfClass === 32 ? 40 : 52);

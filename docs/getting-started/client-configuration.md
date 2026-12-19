@@ -208,9 +208,15 @@ rea setup --client codex --tool-catalog-profile hot-cold
 The plan shows `REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` before approval. This
 selects server catalog loading; enable and verify the client's catalog refresh
 separately. Setup preserves its existing feature flags and tool approval lists.
-To restore upfront advertisement, use `--tool-catalog-profile full`, then
-reconnect. Omitting the option preserves the saved profile and keeps `full` for
-a new registration. Existing explicit environment selections are also retained.
+To advertise all tools in the selected families upfront, use
+`--tool-catalog-profile full`, then reconnect. Omitting the option preserves
+the saved profile and keeps `full` for a new registration.
+
+Changing the profile leaves the family selection in place. For example, if you
+previously selected `--tool-families session`, switching to `full` still exposes
+only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
+from REA's registration and restart the client. Omitting `--tool-families`
+during setup preserves the saved selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit
@@ -1152,6 +1158,14 @@ working directory up to the Git root, or only the working directory outside a
 Git repository. A same-named server there overrides the user entry, and doctor
 reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
 row from the workspace file in `DIR`.
+
+REA can inspect and remove an existing Amp workspace entry, but
+`rea mcp add --agent amp --no-global` cannot create one. Including Amp in a
+project-only request rejects the entire selection with
+`AMP_PROJECT_SCOPE_UNSUPPORTED` before any client settings change. Keep
+`--no-global` and omit `--agent amp` to register the other project clients.
+If you want a user-wide Amp registration, run `rea mcp add --agent amp`
+separately.
 
 Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
 block a server. Doctor reports workspace approval as unknown. Run

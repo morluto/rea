@@ -17,7 +17,14 @@ by its result. The caller owns that successful extraction directory.
 
 ## Header and file regions
 
-Inspection returns `container-header` and `reconstruction` observations inline.
+The four signature bytes identify the container even if the file ends before
+the 16-byte header is complete. For files of 4 to 15 bytes with that signature,
+`inspect-artifact --json` returns `unsupported_target` with `details.format`
+set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
+The reported offset of 0 marks the start of the header. Obtain a complete
+dump before interpreting mapper flags or extracting PRG and CHR regions.
+
+On success, inspection returns `container-header` and `reconstruction` observations inline.
 The single inventory Evidence under `substeps[].evidence.normalized_result`
 contains the complete graph and an `ines` object:
 

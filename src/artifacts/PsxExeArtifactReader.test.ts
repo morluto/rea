@@ -116,8 +116,28 @@ describe("PS-X EXE reader", () => {
       parseFailure: { kind: "truncated", format: "psx-exe", offset: 0x100 },
     });
     expect(await parseBinaryTarget(await write(exe))).toMatchObject({
-      ok: false,
-      error: { constraint: "file_format_rejected" },
+      ok: true,
+      value: { kind: "archive", format: "psx-exe" },
+    });
+  });
+
+  it("reports a magic-only header as truncated through the resolved reader", async () => {
+    const exe = psxExe().subarray(0, 8);
+    const path = await write(exe, "magic-only.bin");
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "psx-exe" },
+    });
+    await expect(
+      readArtifactEntries(new PsxExeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "psx-exe",
+        offset: 8,
+        extent: { availableBytes: 8, requiredBytes: 0x800 },
+      },
     });
   });
 

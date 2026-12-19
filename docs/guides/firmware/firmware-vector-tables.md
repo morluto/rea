@@ -75,12 +75,30 @@ rea inspect-firmware-vector-table firmware.bin \
 In MCP, call `inspect_firmware_vector_table` with `path`, `architecture`, and
 `base_address`, plus optional `vector_table_offset`, `max_entries`, `svd_xml`,
 `max_svd_xml_nodes`, `max_svd_expanded_chars`, `max_file_bytes`, and `detail`
-(`"complete"` or `"summary"`). When `detail: "summary"` is selected (or when
-omitted `detail` exceeds the agent response budget), complete Evidence is
-retained and individual slots, shared-handler groups, and anomalies can be paged
-with `inspect_analysis_view` (`kind: "firmware-vector-table"`, collections
-`arm_entries`, `riscv_slots`, `shared_handler_groups`, and `anomalies`, or
-`kind: "evidence-json"`).
+(`"complete"` or `"summary"`).
+
+`inspect_firmware_vector_table` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). A larger CLI result prints delivery facts and
+includes a summary only when the summary fits. Follow `delivery.next` to page a
+saved result with `inspect-analysis-view`; if the CLI saved no copy, use
+`delivery.rerun.complete` for inline output or `delivery.rerun.retained` to save
+a new bundle. `--detail complete` returns the full Evidence inline, and
+`--detail summary --evidence_output /absolute/path/vector-table.evidence.json`
+saves a bundle before printing the summary.
+
+On MCP, an over-budget result returns the retained summary when it fits and can
+be retained; if the summary is withheld, use
+`details.reported_limits.agent_budget.next` from the `resource_constraint`
+error. Other sessions return complete Evidence within the transport limit.
+Explicit `detail: "complete"` returns all decoded slots inline;
+`detail: "summary"` retains the complete Evidence and returns its summary. Page
+retained Evidence with `inspect_analysis_view` (`kind:
+"firmware-vector-table"`, collections `arm_entries`, `arm_ar_slots`,
+`riscv_slots`, `avr_slots`, `m68k_entries`, `shared_handler_groups`, and
+`anomalies`, or `kind: "evidence-json"`).
 
 ## Provenance and limitations
 

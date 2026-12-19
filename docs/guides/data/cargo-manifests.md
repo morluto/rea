@@ -68,11 +68,32 @@ unknown package edition does not establish that the spelling is invalid.
 `workspace_member_manifests`) and its `status` is `partial` whenever a
 diagnostic was recorded.
 
-## Select a useful answer
+Check `diagnostics` for `unsupported-manifest-form` at `/patch` or `/replace`.
+REA leaves those source overrides out of the inventory and marks coverage
+partial. For example, if `[dependencies]` declares `helper = "1"` and
+`[patch.crates-io]` points `helper` at a Git repository, the dependency row
+still describes the registry declaration. Read the override in the supplied
+`Cargo.toml` before drawing conclusions about the dependency's source.
+
+## Inspect a manifest over MCP
+
+Call `inspect_cargo_manifest` with the absolute local path to the manifest.
+A relative path returns `invalid_request`.
 
 ```json
-{ "path": "/artifacts/Cargo.toml" }
+{
+  "name": "inspect_cargo_manifest",
+  "arguments": { "path": "/artifacts/Cargo.toml" }
+}
 ```
+
+In `normalized_result.dependencies`, use `source_pointer` to distinguish
+declarations with the same name. For example, a single manifest can contain
+both `serde = { workspace = true }` under `[dependencies]` and
+`serde = "1.0.200"` under `[workspace.dependencies]`. The row at
+`/dependencies/serde` has `source: "workspace"` and `requirement: null`.
+The row at `/workspace/dependencies/serde` has `source: "registry"` and
+`requirement: "1.0.200"`. Keep both rows when comparing declarations.
 
 `max_file_bytes` defaults to and is capped at 32 MiB. Retained facts are bounded
 by a separate 32 MiB allowance, so a manifest large enough to parse can still be
