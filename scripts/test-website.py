@@ -1106,6 +1106,27 @@ class WebsiteSearchChecks(unittest.TestCase):
 
 
 class WebsiteMaintenanceChecks(unittest.TestCase):
+    def test_form_owners_and_suggestion_lists_require_the_right_element(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button form="panel">Save</button><input list="panel"><div id="panel"></div>'
+                '<input form="editor" list="choices"><form id="editor"></form><datalist id="choices"></datalist>'
+                '<textarea form="gone"></textarea><div form="ignored"></div>'
+                '<input form="foreign-form" list="foreign-list">'
+                '<svg><form id="foreign-form"/><datalist id="foreign-list"/>'
+                '<input form="ignored-svg-owner" list="ignored-svg-list"/>'
+                '<foreignObject><form id="html-form"></form><datalist id="html-list"></datalist></foreignObject>'
+                '</svg><input form="html-form" list="html-list">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if "form association" in error], [
+                "index.html: form association button[form] requires a form: panel",
+                "index.html: form association input[list] requires a datalist: panel",
+                "index.html: missing form association textarea[form]: gone",
+                "index.html: form association input[form] requires a form: foreign-form",
+                "index.html: form association input[list] requires a datalist: foreign-list",
+            ])
+
     """Exercise contributor edits and the static preview through real consumers."""
 
     def test_home_navigation_starts_closed(self):
