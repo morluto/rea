@@ -155,9 +155,11 @@ function initializeHomeNavigation() {
   menu.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && dismiss()) summary?.focus();
   });
-  document.addEventListener("pointerdown", (event) => {
+  const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
-  });
+  };
+  document.addEventListener("pointerdown", dismissOutside);
+  document.addEventListener("focusin", dismissOutside);
   window.addEventListener("scroll", schedulePosition, { passive: true });
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
