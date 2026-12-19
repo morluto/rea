@@ -92,6 +92,17 @@ def read_utf8(path, label, errors):
         return None
 
 
+def first_attributes(attrs):
+    """Keep the first value for each duplicated HTML attribute, as a browser does."""
+    seen = set()
+    unique = []
+    for name, value in attrs:
+        if name not in seen:
+            seen.add(name)
+            unique.append((name, value))
+    return unique
+
+
 def checked_references(references, label, errors, *, obsolete_hint=""):
     """Yield parsed references while recording rejected URLs in encounter order."""
     for reference in references:
@@ -199,6 +210,7 @@ class HtmlReferences(PageMetadata):
         self.empty_asset_attributes = []
 
     def handle_starttag(self, tag, attrs):
+        attrs = first_attributes(attrs)
         inside_template = self.template_depth > 0
         super().handle_starttag(tag, attrs)
         if inside_template:
