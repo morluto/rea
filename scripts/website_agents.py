@@ -128,13 +128,17 @@ def prepare_discovery(root, site):
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
+def has_edition_prefix(parts, soup):
+    language = (soup.html.get("lang") or "").lower() if soup.html else ""
+    return bool(parts and language and language != "en" and parts[0].lower() == language)
+
+
 def index_guide(site, path, soup, main, indexes):
     """Return the index URL relative to this guide, including on project Pages."""
     parts = path.parent.relative_to(site).parts
-    language = soup.html.get("lang", "en") if soup.html else "en"
     edition = site
-    if parts and language != "en" and parts[0] == language:
-        edition /= language
+    if has_edition_prefix(parts, soup):
+        edition /= parts[0]
         parts = parts[1:]
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
@@ -215,7 +219,7 @@ def prepare_markdown(site):
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
         parts = path.relative_to(site).parts
-        if parts[0] == (soup.html or {}).get("lang"):
+        if has_edition_prefix(parts, soup):
             parts = parts[1:]
         alternate = page_url(site, sidecar)
         links = (

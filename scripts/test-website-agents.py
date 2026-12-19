@@ -202,6 +202,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 prepare_discovery(root, site)
             self.assertFalse((site / ".well-known").exists())
 
+    def test_guide_language_matching_preserves_directory_case(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "zh-CN/guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html lang="zh-cn"><head></head><body><main><h1>Demo</h1>'
+                            '<section class="article-section" id="read"><h2>Read</h2></section>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            soup = BeautifulSoup(page.read_text(), "html.parser")
+            self.assertIsNotNone(soup.find(id="section-markdown"))
+            self.assertEqual(soup.find("meta", attrs={"name": "guide-search"})["content"],
+                             "../../guide-search.json")
+            guide, = json.loads((site / "zh-CN/guide-search.json").read_text())
+            self.assertEqual(guide["path"], "guides/demo/")
+            self.assertIn("https://rea.tools/zh-CN/guides/demo/#read",
+                          json.loads(soup.find(id="section-markdown").string)["read"])
+
     def test_search_distinguishes_sibling_html_files_in_localized_guides(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
