@@ -51,6 +51,7 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
                 '<output for="missing&#9;also-missing">Total</output>'
                 '<input id="quantity" value="2"><output id="result" for="quantity">2</output>'
                 '<output for="missing&#10;quantity">Mixed</output>'
+                '<input id="route&nbsp;hint"><output for="route&nbsp;hint">Hint</output>'
                 '<template><output for="inert">Inert</output></template>',
                 encoding="utf-8",
             )
