@@ -204,14 +204,15 @@ def prepare_search_images(site):
         end = head.head_end_offset(source)
         if end is None:
             continue
-        fields = {key: attrs.get("content", "") for key, attrs in head.meta_tags}
-        if "og:image" not in fields:
+        if "og:image" not in head.properties:
             continue
-        # Match the verifier's singleton contract before serializing the page.
-        keys = [key for key, _ in head.meta_tags]
+        fields = {}
         for key in ("og:image", "og:url", "og:title", "og:type", "og:description"):
-            if keys.count(key) > 1:
+            values = head.properties.get(key, ())
+            if len(values) > 1:
                 raise ValueError(f"{path.relative_to(site).as_posix()}: duplicate sharing metadata: {key}")
+            if values:
+                fields[key] = values[0]
         missing = [
             key for key in ("og:image", "og:url", "og:title", "og:type")
             if not fields.get(key, "").strip()
