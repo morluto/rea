@@ -54,6 +54,7 @@ const AUG_P = 0x50;
 const AUG_R = 0x52;
 const AUG_S = 0x53;
 const AUG_B = 0x42;
+const AUG_G = 0x47;
 const SHT_SYMTAB = 2;
 const SHT_STRTAB = 3;
 const SHT_DYNAMIC = 6;
@@ -1657,7 +1658,7 @@ const decodeCie = function* (args: {
       cursor += 1;
     } else if (letter === AUG_S) signal = true;
     else if (letter === AUG_B) bKey = true;
-    else {
+    else if (letter !== AUG_G) {
       fail(UNKNOWN_AUGMENTATION);
       return "unknown-augmentation";
     }
