@@ -27,13 +27,13 @@ error rather than producing ciphertext.
 For a damaged plaintext package, check `details.failure_kind` in the
 `inspect-artifact --json` response.
 
-- `truncated` means the declared table or data region extends past the
-  file, or the table cannot hold the minimum number of bytes for the
-  declared rows. A file ending just after the `0xED` mark also reports
+- `truncated` covers a declared table or data region that extends past
+  the file. A file ending just after the `0xED` mark also reports
   `truncated`, with 14 bytes available and 18 required for the header.
   Retrieve the complete package.
-- `malformed` covers invalid UTF-8 member names and inconsistent member
-  extents. All members must fit the data region under the same index-length
+- `malformed` covers a declared index length too small for the declared
+  row count, invalid UTF-8 member names, and inconsistent member extents.
+  All members must fit the data region under the same index-length
   convention.
 
 Coverage is complete only when the header, the parsed rows and the members
