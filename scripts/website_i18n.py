@@ -618,12 +618,16 @@ def read_runtime(root, page=None, *, units=None):
 
 def document_runtime(root, page, document, units):
     site = root / "website/public"
-    scripts = set()
+    paths = set()
     for node in document.nodes:
         if node.tag == "script" and not node.in_template and node.attrs.get("src"):
             reference = local_reference(node.attrs["src"])
             if reference is not None:
-                scripts.add((page.parent / unquote(reference.path)).resolve().relative_to(site.resolve()).as_posix())
+                paths.add(page.parent / unquote(reference.path))
+    if not paths:
+        return []
+    resolved_site = site.resolve()
+    scripts = {path.resolve().relative_to(resolved_site).as_posix() for path in paths}
     return list(dict.fromkeys(text for script, text, _, _ in units if script in scripts))
 
 
