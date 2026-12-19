@@ -1,4 +1,8 @@
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  EVTX_FILE_HEADER_BYTES,
+  hasEvtxHeader,
+} from "../domain/evtxArchive/evtxArchiveFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import { truncatedInput } from "../domain/parseFailure.js";
 import {
@@ -13,6 +17,13 @@ import {
 } from "./PositionalArtifactReader.js";
 
 const headers = {
+  evtx: {
+    label: "EVTX event log",
+    bytes: EVTX_FILE_HEADER_BYTES,
+    matches: hasEvtxHeader,
+    malformed: "EVTX header magic does not match",
+    required: `EVTX file header needs ${String(EVTX_FILE_HEADER_BYTES)} bytes`,
+  },
   "hermes-bytecode": {
     label: "Hermes bytecode",
     bytes: 12,

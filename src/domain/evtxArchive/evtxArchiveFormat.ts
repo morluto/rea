@@ -9,6 +9,8 @@ const EVTX_SIGNATURE = Uint8Array.of(
   0x00,
 );
 
+export const EVTX_FILE_HEADER_BYTES = 128;
+
 const CUT_SIGNATURE_MIN_BYTES = 4;
 
 export const hasEvtxHeader = (bytes: Uint8Array, fileSize: number): boolean => {

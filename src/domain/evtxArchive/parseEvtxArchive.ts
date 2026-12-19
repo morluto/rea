@@ -1,5 +1,5 @@
 import { crc32 } from "node:zlib";
-import { hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { EVTX_FILE_HEADER_BYTES, hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { readEvtxEventXml } from "./eventXml.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -16,7 +16,7 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
-const FILE_HEADER_BYTES = 128;
+const FILE_HEADER_BYTES = EVTX_FILE_HEADER_BYTES;
 const NO_HEADER_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;

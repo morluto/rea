@@ -716,7 +716,11 @@ const NON_ZIP_FORMATS = {
       new UefiArtifactReader(path, sourceOf(options)),
   }),
   plist: described("plist", plain),
-  evtx: described("evtx", plain),
+  evtx: described("evtx", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
+  }),
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", {
     ...headerOnly,
