@@ -20,6 +20,8 @@
 
 - Trace static Vitest template arguments when selecting affected tests. [#21519](https://github.com/morluto/rea/pull/21519). Thanks @XiaoBinGan.
 
+- Include tests affected by changed dependencies reached through static CommonJS `require()` calls. [#21556](https://github.com/morluto/rea/pull/21556). Thanks @2SinceJuly.
+
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.

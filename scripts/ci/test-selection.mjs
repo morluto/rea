@@ -318,13 +318,16 @@ const literalPath = (source, token) => {
 const endsArgument = (tokens, index) =>
   tokens[index + 1]?.text === "," || tokens[index + 1]?.text === ")";
 
-const moduleSpecifiers = function* (source, tokens, literals) {
+const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
   for (const [index, path] of literals) {
     const previous = tokens[index - 1]?.text;
     const callee = tokens[index - 2]?.text;
     const call =
       previous === "(" &&
       (callee === "import" ||
+        (commonJs &&
+          callee === "require" &&
+          ![".", "?."].includes(tokens[index - 3]?.text)) ||
         (callee === "URL" && tokens[index - 3]?.text === "new"));
     if (call) {
       if (endsArgument(tokens, index)) yield path;
@@ -361,7 +364,7 @@ const referencesOf = (path, source) => {
     if (value?.includes("/")) literals.set(index, value);
   });
   const imports = [
-    ...moduleSpecifiers(source, tokens, literals),
+    ...moduleSpecifiers(source, tokens, literals, path.endsWith(".cjs")),
     ...vitestSpecifiers(source, tokens, literals),
   ]
     .filter(
