@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -5,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   CPU,
   machoImage,
@@ -35,7 +35,6 @@ describe("artifact extraction", () => {
         });
         expect(refused).toMatchObject({
           ok: false,
-          // A refused destination is the caller's output_root.
           error: {
             _tag: "AnalysisInputError",
             issues: [expect.objectContaining({ path: ["output_root"] })],
@@ -103,7 +102,6 @@ describe("artifact extraction", () => {
       ]),
       extraction_manifest: { output_root_alias: "$OUTPUT_ROOT" },
     });
-    // artifacts names every extracted path; the Evidence does not repeat them.
     expect(result.value.locations).toEqual([]);
     expect(await readFile(join(output, "assets", "selected.js"), "utf8")).toBe(
       "selected();\n",
@@ -146,15 +144,13 @@ describe("artifact extraction", () => {
   });
 });
 
-/** A real bundle target has an executable identity distinct from its resource tree. */
 const target = async (path: string): Promise<BinaryTarget> => {
   await writeFile(
     join(path, "Info.plist"),
     '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Main</string></dict></plist>',
   );
   await writeFile(join(path, "Main"), machoImage({ cpu: CPU.arm64 }));
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.bundleInfoPlist).toBe(join(path, "Info.plist"));
-  return parsed.value;
+  const admitted = await admittedTarget(path);
+  expect(admitted.bundleInfoPlist).toBe(join(path, "Info.plist"));
+  return admitted;
 };

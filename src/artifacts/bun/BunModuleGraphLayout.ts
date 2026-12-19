@@ -42,7 +42,8 @@ import {
   machoSegmentSectionTableFits,
   readMachoSegmentHeader,
 } from "../../domain/apple/machoSegmentHeader.js";
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../../domain/byteSource.js";
+import { readExactArtifactSource } from "../ArtifactFileRange.js";
 
 import {
   DEFAULT_BUN_READER_LIMITS,
@@ -50,22 +51,19 @@ import {
 } from "../../domain/artifactReaderLimits.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
-/** Exact trailer written by Bun's standalone module graph serializer. */
 const BUN_TRAILER = Buffer.from("\n---- Bun! ----\n");
 const BUN_TRAILER_BYTES = BUN_TRAILER.length;
 const BUN_OFFSETS_BYTES = 32;
 const BUN_GRAPH_SUFFIX_BYTES = BUN_OFFSETS_BYTES + BUN_TRAILER_BYTES;
-/** Current compilers prefix a section with this little-endian payload length. */
 export const BUN_LENGTH_PREFIX_BYTES = 8;
-/** Bun 1.3.3 through 1.3.8 module records. */
 export const BUN_RECORD_BYTES_1_3_3 = 36;
-/** Bun 1.3.9 through at least 1.4.4 module records. */
 export const BUN_RECORD_BYTES_1_3_9 = 52;
 
 const MAX_PE_SECTIONS = 96;
@@ -85,13 +83,11 @@ export interface BunStringPointer {
   readonly length: number;
 }
 
-/** Bounded metadata windows; the artifact reader streams stored member bodies. */
 export interface BunGraphData {
   readonly length: number;
   read(offset: number, length: number): Promise<Buffer>;
 }
 
-/** One located graph payload. Pointers are relative to `data`. */
 export interface LocatedBunGraph extends BunGraphClaim {
   readonly data: BunGraphData;
   readonly modules: BunStringPointer;
@@ -100,7 +96,6 @@ export interface LocatedBunGraph extends BunGraphClaim {
   readonly flags: number;
 }
 
-/** A graph whose extent and suffix were validated without reading its data. */
 export interface BunGraphClaim {
   readonly carrier: BunCarrier;
   readonly payloadOffset: number;
@@ -124,8 +119,7 @@ export type BunStandaloneRecognition = BunStandaloneResult<{
 }>;
 
 interface BunProbeSource {
-  readonly handle: FileHandle;
-  readonly fileSize: number;
+  readonly input: ByteSource;
   readonly signal: AbortSignal | undefined;
   readonly limits: BunReaderLimits;
 }
@@ -134,40 +128,30 @@ interface SectionWindow {
   readonly carrier: Exclude<BunCarrier, "appended-trailer">;
   readonly fileOffset: number;
   readonly available: number;
-  /** The declared section extent ends past EOF. */
   readonly truncated: boolean;
-  /** The Mach-O table could not be fully framed after this section was located. */
   readonly loadCommandsFailure?: string;
 }
 
 type SectionClaim = SectionWindow | { readonly failure: ArtifactReaderFailure };
 
-/** A rejected slice has no authority over any embedded graph at its offsets. */
 interface RejectedFatSlice {
   readonly rejectedSlice: FatSliceDeclaration;
-  /** Only set when the bounded command metadata actually names a Bun slot. */
   readonly namedFailure?: ArtifactReaderFailure;
 }
 
 type SectionObservation = SectionClaim | RejectedFatSlice;
 
-/**
- * Locate at most one graph claim with bounded reads of headers, length
- * prefixes, and suffixes. Payload data is not read. Multiple real claims are
- * an unsupported ambiguity.
- */
 export const probeBunStandaloneGraph = async (
-  handle: FileHandle,
-  fileSize: number,
+  input: ByteSource,
   signal?: AbortSignal,
   limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
 ): Promise<BunStandaloneProbe> => {
   abortIfNeeded(signal);
-  const source = { handle, fileSize, signal, limits };
+  const source = { input, signal, limits };
   let claims: readonly SectionObservation[];
   try {
     claims = [
-      ...(await machOClaims(source, 0, fileSize)),
+      ...(await machOClaims(source, 0, input.size)),
       ...(await peClaims(source)),
       ...(await elfClaims(source)),
     ];
@@ -209,9 +193,8 @@ export const probeBunStandaloneGraph = async (
     : appended;
 };
 
-/** Read a probed payload once and validate its suffix against the claim. */
 export const loadBunStandaloneGraph = async (
-  handle: FileHandle,
+  input: ByteSource,
   claim: BunGraphClaim,
   signal?: AbortSignal,
   limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
@@ -222,7 +205,7 @@ export const loadBunStandaloneGraph = async (
       failure: bunPayloadBytesLimit(claim.payloadLength, limits),
     };
   const parsed = await readBunSuffix(
-    handle,
+    input,
     claim.payloadOffset,
     claim.payloadLength,
     signal,
@@ -234,7 +217,7 @@ export const loadBunStandaloneGraph = async (
     graph: {
       ...claim,
       data: new BunGraphRangeReader(
-        handle,
+        input,
         claim.payloadOffset,
         claim.payloadLength - BUN_GRAPH_SUFFIX_BYTES,
         signal,
@@ -251,13 +234,12 @@ export const loadBunStandaloneGraph = async (
 const METADATA_CACHE_BYTES = 256 * 1024;
 const METADATA_CACHE_ENTRIES = 1024;
 
-/** Exact-range caching avoids page amplification from file-controlled pointers. */
 class BunGraphRangeReader implements BunGraphData {
   readonly #ranges = new Map<string, Buffer>();
   readonly #retained = new Budget(METADATA_CACHE_BYTES);
   readonly #read: Budget;
   constructor(
-    private readonly handle: FileHandle,
+    private readonly input: ByteSource,
     private readonly start: number,
     readonly length: number,
     private readonly signal: AbortSignal | undefined,
@@ -266,7 +248,6 @@ class BunGraphRangeReader implements BunGraphData {
     this.#read = new Budget(maximumReadBytes);
   }
 
-  /** Drop the least recently used range and return its retained size. */
   readonly #evictOldest = (): number | undefined => {
     const oldest = this.#ranges.keys().next();
     if (oldest.done === true) return undefined;
@@ -278,10 +259,7 @@ class BunGraphRangeReader implements BunGraphData {
   async read(offset: number, length: number): Promise<Buffer> {
     abortIfNeeded(this.signal);
     if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(length) ||
-      offset < 0 ||
-      length < 0 ||
+      !isSafeByteRange(offset, length) ||
       offset > this.length ||
       length > this.length - offset
     )
@@ -294,7 +272,6 @@ class BunGraphRangeReader implements BunGraphData {
       this.#ranges.set(key, existing);
       return Buffer.from(existing);
     }
-    // Charge physical work before allocation or I/O, including uncached large names.
     this.#read.charge(length, () =>
       artifactReaderLimitFailure(
         "artifact_limits.bun.metadata_read_bytes",
@@ -304,7 +281,7 @@ class BunGraphRangeReader implements BunGraphData {
       ),
     );
     const bytes = await readExact(
-      this.handle,
+      this.input,
       this.start + offset,
       length,
       this.signal,
@@ -351,16 +328,15 @@ export const bunModuleCountLimit = (
     count,
   );
 
-export const bunFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact(
-    "bun-standalone",
-    `Bun standalone module graph is malformed: ${detail}`,
-  );
+export const bunFormatFailure = malformedArtifactFor(
+  "bun-standalone",
+  "Bun standalone module graph",
+);
 
 const bunTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact(
     "bun-standalone",
-    `Bun standalone module graph is malformed: ${detail}`,
+    `Bun standalone module graph is truncated: ${detail}`,
   );
 
 const presentFailure = (
@@ -371,7 +347,7 @@ const evaluateSection = async (
   source: BunProbeSource,
   claim: SectionWindow,
 ): Promise<BunStandaloneProbe | { readonly status: "placeholder" }> => {
-  const { handle, signal, limits } = source;
+  const { input, signal, limits } = source;
   if (claim.truncated)
     return presentFailure(
       bunTruncatedFailure("section extends past the end of the file"),
@@ -379,22 +355,20 @@ const evaluateSection = async (
   if (claim.available < BUN_LENGTH_PREFIX_BYTES)
     return presentFailure(bunTruncatedFailure("trailer is truncated"));
   const prefix = new BinaryReader(
-    await readExact(handle, claim.fileOffset, BUN_LENGTH_PREFIX_BYTES, signal),
+    await readExact(input, claim.fileOffset, BUN_LENGTH_PREFIX_BYTES, signal),
     true,
     "bun-standalone",
   );
   let prefixBytes = BUN_LENGTH_PREFIX_BYTES;
   let payloadLength = prefix.word(0, 64);
-  // Legacy Mach-O writers used a u32 length. Validate its suffix before
-  // interpreting payload bytes as the upper half of a current u64 prefix.
-  if (claim.carrier === "mach-o-section") {
+  if (claim.carrier === "mach-o-section" || claim.carrier === "pe-section") {
     const legacyLength = prefix.u32(0);
     if (
       legacyLength >= BUN_GRAPH_SUFFIX_BYTES &&
       legacyLength + 4 <= claim.available
     ) {
       const suffix = await readBunSuffix(
-        handle,
+        input,
         claim.fileOffset + 4,
         legacyLength,
         signal,
@@ -413,9 +387,8 @@ const evaluateSection = async (
     return presentFailure(bunTruncatedFailure("trailer is truncated"));
   const length = Number(payloadLength);
   const payloadOffset = claim.fileOffset + prefixBytes;
-  // The legacy width is selected only after its suffix has been validated.
   if (prefixBytes === BUN_LENGTH_PREFIX_BYTES) {
-    const parsed = await readBunSuffix(handle, payloadOffset, length, signal);
+    const parsed = await readBunSuffix(input, payloadOffset, length, signal);
     if (!parsed.ok) return presentFailure(parsed.error);
   }
   if (claim.loadCommandsFailure !== undefined)
@@ -430,24 +403,36 @@ const evaluateSection = async (
   };
 };
 
-/**
- * Older ELF builds append the graph at EOF without a named section. The
- * trailer has to be the exact final bytes; this does not scan backward.
- */
 const evaluateAppendedTrailer = async (
   source: BunProbeSource,
   rejectedSlices: readonly FatSliceDeclaration[],
 ): Promise<BunStandaloneProbe> => {
-  const { handle, fileSize, signal, limits } = source;
+  const { input, signal, limits } = source;
+  const fileSize = input.size;
   const outsideRejectedSlices = (start: number, end: number): boolean =>
     !rejectedSlices.some(
       (slice) => start < slice.offset + slice.size && slice.offset < end,
     );
   const readTrailer = async (end: number): Promise<Buffer | null> =>
     outsideRejectedSlices(end - BUN_GRAPH_SUFFIX_BYTES, fileSize)
-      ? readExact(handle, end - BUN_TRAILER_BYTES, BUN_TRAILER_BYTES, signal)
+      ? readExact(input, end - BUN_TRAILER_BYTES, BUN_TRAILER_BYTES, signal)
       : null;
-  if (fileSize < BUN_GRAPH_SUFFIX_BYTES) return { status: "absent" };
+  if (fileSize < BUN_GRAPH_SUFFIX_BYTES) {
+    if (
+      fileSize < BUN_TRAILER_BYTES ||
+      !outsideRejectedSlices(fileSize - BUN_TRAILER_BYTES, fileSize)
+    )
+      return { status: "absent" };
+    const trailer = await readExact(
+      input,
+      fileSize - BUN_TRAILER_BYTES,
+      BUN_TRAILER_BYTES,
+      signal,
+    );
+    return trailer.equals(BUN_TRAILER)
+      ? presentFailure(bunTruncatedFailure("trailer is truncated"))
+      : { status: "absent" };
+  }
   let graphEnd = fileSize;
   let trailer = await readTrailer(graphEnd);
   if (!trailer?.equals(BUN_TRAILER)) {
@@ -455,7 +440,7 @@ const evaluateAppendedTrailer = async (
     graphEnd -= 8;
     trailer = await readTrailer(graphEnd);
     if (!trailer?.equals(BUN_TRAILER)) return { status: "absent" };
-    const length = await readExact(handle, graphEnd, 8, signal);
+    const length = await readExact(input, graphEnd, 8, signal);
     if (
       new BinaryReader(length, true, "bun-standalone").word(0, 64) !==
       BigInt(fileSize)
@@ -465,7 +450,7 @@ const evaluateAppendedTrailer = async (
       );
   }
   const offsets = await readExact(
-    handle,
+    input,
     graphEnd - BUN_GRAPH_SUFFIX_BYTES,
     BUN_OFFSETS_BYTES,
     signal,
@@ -498,15 +483,14 @@ const evaluateAppendedTrailer = async (
 const graphPayloadLength = (offsets: BinaryReader): bigint =>
   offsets.word(0, 64) + BigInt(BUN_GRAPH_SUFFIX_BYTES);
 
-/** Validate framing before exposing the Offsets record at the end of a graph. */
 const readBunSuffix = async (
-  handle: FileHandle,
+  input: ByteSource,
   payloadOffset: number,
   payloadLength: number,
   signal?: AbortSignal,
 ): Promise<Result<BinaryReader, ArtifactReaderFailure>> => {
   const suffix = await readExact(
-    handle,
+    input,
     payloadOffset + payloadLength - BUN_GRAPH_SUFFIX_BYTES,
     BUN_GRAPH_SUFFIX_BYTES,
     signal,
@@ -539,11 +523,12 @@ const machOClaims = async (
   imageLimit: number,
   fat?: FatSliceDeclaration,
 ): Promise<readonly SectionObservation[]> => {
-  const { handle, fileSize, signal, limits } = source;
+  const { input, signal, limits } = source;
+  const fileSize = input.size;
   if (imageOffset < 0 || imageOffset >= fileSize) return [];
   const imageSize = Math.min(fileSize - imageOffset, imageLimit);
   const imageEnd = imageOffset + imageSize;
-  const header = await tryRead(handle, imageOffset, 12, imageEnd, signal);
+  const header = await tryRead(input, imageOffset, 12, imageEnd, signal);
   if (header === null || header.length < 4) return [];
   const facts = readMachoHeaderPrefixFacts(header);
   if (facts.identity === null)
@@ -553,7 +538,7 @@ const machOClaims = async (
   const rejected: readonly RejectedFatSlice[] =
     fat !== undefined && identityIssue !== null ? [{ rejectedSlice: fat }] : [];
   const full = await tryRead(
-    handle,
+    input,
     imageOffset,
     Math.min(32, imageSize),
     imageEnd,
@@ -578,7 +563,7 @@ const machOClaims = async (
     );
   }
   const commands = await tryRead(
-    handle,
+    input,
     imageOffset + headerBytes,
     sizeofcmds,
     imageEnd,
@@ -604,8 +589,6 @@ const machOClaims = async (
         imageOffset,
         imageSize,
       )) {
-        // A mismatched slice can identify a named declaration from bounded
-        // metadata, but cannot contribute graph bytes or veto another slice.
         if (fat !== undefined && identityIssue !== null)
           return [
             {
@@ -677,7 +660,6 @@ const segmentClaims = (
       Number(section.size),
       imageOffset + imageSize,
     );
-    // A named section with a missing tail already carries its own failure.
     if (admission.ok || window.truncated) claims.push(window);
     else claims.push({ failure: bunFormatFailure(admission.error.message) });
   }
@@ -688,11 +670,12 @@ const fatClaims = async (
   source: BunProbeSource,
   prefix: Buffer,
 ): Promise<readonly SectionObservation[]> => {
-  const { handle, fileSize, signal } = source;
+  const { input, signal } = source;
+  const fileSize = input.size;
   let parsed = readFatContainerHeader(prefix, fileSize);
   if (parsed.state === "needs-data") {
     const table = await tryRead(
-      handle,
+      input,
       0,
       parsed.requiredBytes,
       fileSize,
@@ -720,8 +703,9 @@ const fatClaims = async (
 const peClaims = async (
   source: BunProbeSource,
 ): Promise<readonly SectionWindow[]> => {
-  const { handle, fileSize, signal } = source;
-  const dos = await tryRead(handle, 0, 64, fileSize, signal);
+  const { input, signal } = source;
+  const fileSize = input.size;
+  const dos = await tryRead(input, 0, 64, fileSize, signal);
   if (dos === null || !hasDosMzMagic(dos)) return [];
   const probe = observePeCoffFrame(
     dos,
@@ -731,7 +715,7 @@ const peClaims = async (
   let frame = probe.next();
   while (!frame.done) {
     const { offset, size } = frame.value;
-    const bytes = await tryRead(handle, offset, size, fileSize, signal);
+    const bytes = await tryRead(input, offset, size, fileSize, signal);
     if (bytes === null) return [];
     frame = probe.next(bytes);
   }
@@ -753,7 +737,7 @@ const peClaims = async (
     sectionCount,
   );
   const table = await tryRead(
-    handle,
+    input,
     sectionTableOffset,
     sectionTableBytes,
     fileSize,
@@ -768,8 +752,6 @@ const peClaims = async (
     const parsed = readPeSectionHeader(entry);
     if (!parsed.ok) continue;
     const section = parsed.value;
-    // Virtual size omits alignment padding. Admit the entire raw span before
-    // exposing only the section's initialized content to the graph decoder.
     const raw = declaredFileRange(
       fileSize,
       BigInt(section.offset),
@@ -794,8 +776,9 @@ const MAX_SAFE_FILE_WORD = BigInt(Number.MAX_SAFE_INTEGER);
 const elfClaims = async (
   source: BunProbeSource,
 ): Promise<readonly SectionWindow[]> => {
-  const { handle, fileSize, signal, limits } = source;
-  const header = await tryRead(handle, 0, 64, fileSize, signal);
+  const { input, signal, limits } = source;
+  const fileSize = input.size;
+  const header = await tryRead(input, 0, 64, fileSize, signal);
   if (header === null) return [];
   const format = readElfHeaderFacts(header, fileSize);
   if (!format.ok) return [];
@@ -804,7 +787,6 @@ const elfClaims = async (
   if (!declarations.ok) return [];
   const { offset, width, count, namesIndex } = declarations.value.sections;
   const sectionWidth = elfSectionHeaderWidth(elfClass);
-  // Unsupported extended numbering does not establish a Bun graph.
   if (
     (width !== 0 && width !== sectionWidth) ||
     offset === 0n ||
@@ -823,7 +805,7 @@ const elfClaims = async (
       tableBytes,
     );
   const table = await tryRead(
-    handle,
+    input,
     Number(offset),
     tableBytes,
     fileSize,
@@ -844,8 +826,6 @@ const elfClaims = async (
   if (strings === null || strings.type !== ELF_SHT_STRTAB) return [];
   const stringRange = declaredFileRange(fileSize, strings.offset, strings.size);
   if (!stringRange.file_backed) return [];
-  // Only ".bun" and its terminator are needed. Duplicate offsets share one
-  // bounded lookup, even when the referenced string is much longer.
   const names = new Map<number, boolean>();
   const claims: SectionWindow[] = [];
   for (let index = 0; index < count; index += 1) {
@@ -865,7 +845,7 @@ const elfClaims = async (
         nameOffset >= stringRange.size
           ? null
           : await tryRead(
-              handle,
+              input,
               stringRange.offset + nameOffset,
               Math.min(ELF_BUN_NAME.length + 1, stringRange.size - nameOffset),
               fileSize,
@@ -924,7 +904,7 @@ const exactName = (bytes: Buffer, text: string): boolean => {
 };
 
 const tryRead = async (
-  handle: FileHandle,
+  input: ByteSource,
   position: number,
   length: number,
   fileSize: number,
@@ -932,44 +912,26 @@ const tryRead = async (
 ): Promise<Buffer | null> => {
   abortIfNeeded(signal);
   if (
-    !Number.isSafeInteger(position) ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    position < 0 ||
+    !isSafeByteRange(position, length) ||
     length === 0 ||
     position > fileSize ||
     fileSize - position < length
   )
     return length === 0 ? Buffer.alloc(0) : null;
-  return readExact(handle, position, length, signal);
+  return readExact(input, position, length, signal);
 };
 
-const readExact = async (
-  handle: FileHandle,
+const readExact = (
+  input: ByteSource,
   position: number,
   length: number,
   signal?: AbortSignal,
-): Promise<Buffer> => {
-  const bytes = Buffer.alloc(length);
-  let offset = 0;
-  while (offset < length) {
-    abortIfNeeded(signal);
-    const read = await handle.read(
-      bytes,
-      offset,
-      length - offset,
-      position + offset,
-    );
-    abortIfNeeded(signal);
-    // Every caller checked the range against the measured file size, so a
-    // short read means the file changed underneath the read.
-    if (read.bytesRead === 0)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        "Bun standalone carrier ended before its measured extent",
-        { integrityCheck: "read-coverage" },
-      );
-    offset += read.bytesRead;
-  }
-  return bytes;
-};
+): Promise<Buffer> =>
+  readExactArtifactSource(
+    "Bun standalone",
+    input,
+    position,
+    length,
+    input.size,
+    signal,
+  );

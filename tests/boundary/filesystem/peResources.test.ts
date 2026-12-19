@@ -68,10 +68,6 @@ describe("PE resource stable filesystem boundary", () => {
   });
 
   it("admits the largest measured stock Windows resource table by default", async () => {
-    // Windows 11 25H2 SystemResources measures imageres.dll.mun at 6476
-    // examined entries; the default budget must admit real system images, not
-    // only small fixtures. Two types with 1620 and 1617 one-language names
-    // examine 2 + 2 * 3237 entries.
     const resources = [
       ...Array.from({ length: 1620 }, (_unused, index) => ({
         type: 10,

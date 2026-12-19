@@ -16,7 +16,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { elfImage, macho64, peImage } from "../dwarf/DwarfUnits.fixture.js";
 import { NativeToolchainProvider } from "./NativeToolchainProvider.js";
 
-/** NUL-separated strings, as compilers store literals and symbol names. */
 const strings = (...values: readonly string[]): Buffer =>
   Buffer.from(`\0${values.join("\0")}\0`, "latin1");
 
@@ -91,7 +90,6 @@ it("identifies a stripped Nim ELF from runtime text alone", async () => {
     "nim.stdlib_path",
   ]);
   const [first] = value.markers;
-  // The ELF64 fixture places section data after its header and three section headers.
   const rodataStart = 64 + 3 * 64;
   expect(first?.locations).toEqual([
     {
@@ -221,6 +219,124 @@ it("identifies D from druntime names and options", async () => {
   });
 });
 
+it("identifies a stripped gfortran Mach-O from imports and check messages", async () => {
+  const value = await report(
+    macho64({
+      cpuType: CPU_X86_64,
+      sections: [
+        {
+          name: "__cstring",
+          segment: "__TEXT",
+          body: strings(
+            "../src/hello.f90",
+            "In file '../src/hello.f90', around line 36",
+            "At line 38 of file ../src/hello.f90",
+          ),
+        },
+        {
+          name: "__const",
+          segment: "__DATA",
+          body: strings(
+            "__gfortran_st_write",
+            "__gfortran_set_args",
+            "___geometry_MOD_circle_area",
+            "_MAIN__",
+          ),
+        },
+      ],
+    }),
+  );
+  expect(value.verdict).toMatchObject({
+    status: "identified",
+    language: "fortran",
+    confidence: "high",
+    version: null,
+  });
+  expect(
+    value.markers.map((marker) => [marker.id, marker.occurrences]),
+  ).toEqual([
+    ["fortran.gfortran_runtime", 2],
+    ["fortran.gfortran_module", 1],
+    ["fortran.gfortran_check_message", 2],
+    ["fortran.main_program", 1],
+    ["fortran.source_path", 1],
+  ]);
+  expect(
+    value.markers.find((marker) => marker.id === "fortran.gfortran_module")
+      ?.locations[0]?.text,
+  ).toBe("___geometry_MOD_circle_area");
+});
+
+it("identifies Intel Fortran in a PE image with its compiler version", async () => {
+  const value = await report(
+    peImage([
+      {
+        name: ".rdata",
+        body: strings(
+          "libifcoremd.dll",
+          "for_write_seq_lis",
+          "GEOMETRY_mp_CIRCLE_AREA",
+          "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10.0 Build 20230609_000000",
+        ),
+      },
+    ]),
+  );
+  expect(value.verdict).toMatchObject({
+    language: "fortran",
+    confidence: "high",
+    version: "2021.10.0",
+  });
+  expect(value.candidates).toEqual([
+    {
+      language: "fortran",
+      strong_markers: 3,
+      weak_markers: 1,
+      supported: true,
+      versions: ["2021.10.0"],
+    },
+  ]);
+});
+
+it("identifies an LLVM Flang ELF from its runtime API and main program", async () => {
+  const value = await report(
+    elfImage({
+      sections: [
+        {
+          name: ".dynstr",
+          body: strings(
+            "_FortranAioBeginExternalListOutput",
+            "_FortranAProgramStart",
+          ),
+        },
+        { name: ".strtab", type: 3, body: strings("_QQmain") },
+        { name: ".comment", body: strings("flang version 19.1.7") },
+      ],
+    }),
+  );
+  expect(value.verdict).toMatchObject({
+    language: "fortran",
+    confidence: "high",
+    version: "19.1.7",
+  });
+});
+
+it("keeps a C image with one Fortran-looking name unknown", async () => {
+  const value = await report(
+    elfImage({
+      sections: [
+        {
+          name: ".rodata",
+          body: strings("MAIN__", "hello, world", "data/table.f"),
+        },
+      ],
+    }),
+  );
+  expect(value.verdict).toMatchObject({
+    status: "unknown",
+    unknown_reason: "insufficient_markers",
+  });
+});
+
 it("reports conflicting markers as unknown while keeping every observation", async () => {
   const value = await report(
     elfImage({
@@ -287,7 +403,6 @@ it("keeps one marker insufficient", async () => {
 });
 
 it("reports partial coverage when max_scan_bytes stops before a marker", async () => {
-  // SHF_ALLOC | SHF_EXECINSTR: an instruction section is searched last.
   const image = elfImage({
     sections: [
       { name: ".text", flags: 6n, body: strings("GHCRTS", "hs_init") },
@@ -326,8 +441,6 @@ it("searches data sections before instruction sections", async () => {
 
 it("matches a string that straddles a read chunk", async () => {
   const chunk = 1024 * 1024;
-  // .rodata is the only data section, so its reads start at its file offset
-  // and the first chunk boundary falls five bytes into OCAMLRUNPARAM.
   const lead = Buffer.alloc(chunk - 6);
   const image = elfImage({
     sections: [
@@ -337,7 +450,6 @@ it("matches a string that straddles a read chunk", async () => {
       },
     ],
   });
-  // The ELF64 fixture places section data after its header and three section headers.
   const rodataStart = 64 + 3 * 64;
   const value = await report(image);
   expect(value.verdict.language).toBe("ocaml");
@@ -483,7 +595,6 @@ it("stops before a string that would take stated versions past their byte bound"
     "Retry with a larger max_version_bytes",
   );
 
-  // Raising the control searches the whole image and keeps every version.
   const { result: raised } = await inspect(bytes, {
     max_version_bytes: NATIVE_TOOLCHAIN_VERSION_BYTES.default_value * 4,
   });

@@ -1,3 +1,5 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 import { selectViewRows } from "../../domain/analysisView/selectViewRows.js";
 import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
@@ -25,6 +27,7 @@ import {
   adoptEvidenceDisplayMetadata,
   evidenceDisplayMetadataAgree,
   evidenceFileTarget,
+  indexEvidenceById,
   type Evidence,
 } from "../../domain/evidence.js";
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
@@ -48,7 +51,7 @@ import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   admitInvestigationAuthentication,
-  admitInvestigationRetention,
+  investigationRetentionRefusal,
   investigationMaximumRepresentationBytes,
   investigationValueBytes,
   type InvestigationRetentionPolicy,
@@ -56,14 +59,12 @@ import {
 
 type RecordResult = Result<"added" | "duplicate", AnalysisError>;
 
-/** Same authenticated semantic identity with new local display/request metadata. */
 export interface EvidenceMetadataReplacement {
   readonly kind: "metadata";
   readonly previous: Evidence;
   readonly current: Evidence;
 }
 
-/** Committed changes made by one atomic bundle import. */
 export interface EvidenceImportDelta {
   readonly recordsAdded: number;
   readonly unknownsAdded: number;
@@ -82,15 +83,30 @@ interface RetentionChanges {
   readonly recordBytes: ReadonlyMap<string, number>;
 }
 
-/** Bounded immutable facts owned by an investigation or a task-local workflow. */
+interface UnknownHeadPages {
+  sorted?: readonly ResidualUnknown[];
+  filtered?: {
+    readonly status: UnknownQuery["status"];
+    readonly severity: UnknownQuery["severity"];
+    readonly domain: UnknownQuery["domain"];
+    readonly rows: readonly ResidualUnknown[];
+  };
+}
+
+const compareUnknownIds = (
+  left: ResidualUnknown,
+  right: ResidualUnknown,
+): number => compareUnicodeCodePoints(left.unknown_id, right.unknown_id);
+
 export class EvidenceLedger {
   #records = new Map<string, Evidence>();
   #unknownRevisions = new Map<string, ResidualUnknown>();
   #unknownHeads = new Map<string, ResidualUnknown>();
-  #sortedUnknownHeads: readonly ResidualUnknown[] | undefined;
+  #unknownHeadPages: UnknownHeadPages | undefined;
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
   #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
+  #recordsByOperation: Map<string, Evidence[]> | undefined;
   readonly #retained: Budget;
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
@@ -100,7 +116,6 @@ export class EvidenceLedger {
     );
   }
 
-  /** Read committed counts without constructing or hashing a bundle. */
   statistics(): InvestigationStatistics {
     return {
       evidenceRecords: this.#records.size,
@@ -111,7 +126,6 @@ export class EvidenceLedger {
     };
   }
 
-  /** Record evidence idempotently; conflicting content is rejected. */
   record(input: Evidence): RecordResult {
     const authenticated = this.#readEvidence(
       input,
@@ -121,9 +135,6 @@ export class EvidenceLedger {
     const evidence = authenticated.value;
     const existing = this.#records.get(evidence.evidence_id);
     if (existing !== undefined) {
-      // Both records were authenticated and sealed at ingestion. Their exact
-      // semantic IDs establish identity even when local display paths differ;
-      // serializing both complete payloads again adds no integrity proof.
       return ok("duplicate");
     }
     const admitted = this.#admitChanges(
@@ -137,7 +148,6 @@ export class EvidenceLedger {
     return ok("added");
   }
 
-  /** Reconcile provenance supplied by an authenticated record, never inferred from a session. */
   recordWithMetadata(
     input: Evidence,
   ): Result<EvidenceRecordDelta, AnalysisError> {
@@ -173,7 +183,6 @@ export class EvidenceLedger {
     });
   }
 
-  /** Validate an entire bundle before atomically merging its records. */
   import(input: unknown): ImportResult {
     if (!isImmutableEvidenceBundle(input)) {
       const headroom = admitInvestigationAuthentication(
@@ -202,8 +211,6 @@ export class EvidenceLedger {
       );
     }
     const bundle = parsed.value;
-    // Incoming identities were authenticated above. Stage display replacements
-    // once; Unknown history additionally requires validating the merged graph.
     const recordChanges = new Map<string, Evidence>();
     let recordsAdded = 0;
     const replacements: EvidenceMetadataReplacement[] = [];
@@ -224,7 +231,6 @@ export class EvidenceLedger {
         });
       }
     }
-    // A record-only bundle cannot change the already-valid unknown graph.
     if (bundle.unknowns.length === 0) {
       if (recordChanges.size > 0) {
         const admitted = this.#admitChanges(
@@ -280,13 +286,10 @@ export class EvidenceLedger {
       [...unknownChanges.values()],
     );
     if (!admitted.ok) return admitted;
-    const pending = new Map(this.#records);
-    for (const evidence of recordChanges.values())
-      pending.set(evidence.evidence_id, evidence);
-    const pendingUnknowns = new Map(this.#unknownRevisions);
-    for (const [key, unknown] of unknownChanges)
-      pendingUnknowns.set(key, unknown);
-    const checked = this.#validateCandidate(pending, pendingUnknowns);
+    const checked =
+      this.#records.size === 0 && this.#unknownRevisions.size === 0
+        ? ok(bundle)
+        : this.#validateImportCandidate(recordChanges, unknownChanges);
     if (!checked.ok) {
       if (!(checked.error instanceof UnknownRegistryError)) return checked;
       return err(
@@ -296,7 +299,7 @@ export class EvidenceLedger {
       );
     }
     this.#commit(checked.value);
-    this.#commitAccounting(admitted.value);
+    this.#commitAccounting(admitted.value, checked.value);
     return ok({
       recordsAdded,
       unknownsAdded,
@@ -305,7 +308,6 @@ export class EvidenceLedger {
     });
   }
 
-  /** Export records in deterministic, semantically irrelevant ID order. */
   export(): EvidenceBundle {
     return structuredClone(
       createEvidenceBundle(
@@ -315,7 +317,6 @@ export class EvidenceLedger {
     );
   }
 
-  /** Borrow an authenticated immutable bundle without copying its records. */
   immutableBundle(): EvidenceBundle {
     this.#cachedImmutableBundle ??= createImmutableEvidenceBundle(
       [...this.#records.values()],
@@ -324,42 +325,52 @@ export class EvidenceLedger {
     return this.#cachedImmutableBundle;
   }
 
-  /** Borrow immutable source records without constructing or hashing a bundle. */
   recordsForAnalysis(): readonly Evidence[] {
     return [...this.#records.values()];
   }
 
-  /** Read the facts used by partial Evidence inspection in canonical ID order. */
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    // Ingestion already deeply seals each record; only the ordered container is new.
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    if (operation !== undefined) {
+      const records = this.#inspectionRecordsByOperation().get(operation) ?? [];
+      if (!Object.isFrozen(records))
+        Object.freeze(sortByStringKey(records, "evidence_id"));
+      return Object.freeze({
+        records,
+        unknownRevisions: this.#unknownRevisions.size,
+      });
+    }
     this.#cachedInspectionRecords ??= Object.freeze({
       records: Object.freeze(
-        [...this.#records.values()].sort((left, right) =>
-          compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-        ),
+        sortByStringKey([...this.#records.values()], "evidence_id"),
       ),
       unknownRevisions: this.#unknownRevisions.size,
     });
     return this.#cachedInspectionRecords;
   }
 
-  /** Check whether one immutable Evidence ID is present in this ledger. */
+  #inspectionRecordsByOperation(): Map<string, Evidence[]> {
+    if (this.#recordsByOperation === undefined) {
+      const groups = new Map<string, Evidence[]>();
+      for (const record of this.#records.values())
+        appendToMapList(groups, record.operation, record);
+      this.#recordsByOperation = groups;
+    }
+    return this.#recordsByOperation;
+  }
+
   has(evidenceId: string): boolean {
     return this.#records.has(evidenceId);
   }
 
-  /** Return a detached immutable Evidence value by semantic ID. */
   get(evidenceId: string): Evidence | undefined {
     const evidence = this.#records.get(evidenceId);
     return evidence === undefined ? undefined : structuredClone(evidence);
   }
 
-  /** Borrow authenticated immutable Evidence for read-only analysis without a full clone. */
   forAnalysis(evidenceId: string): Evidence | undefined {
     return this.#records.get(evidenceId);
   }
 
-  /** Create one approved unknown and atomically append its mutation evidence. */
   recordUnknown(
     input: RecordUnknownInput,
     mutationEvidence: Evidence,
@@ -403,7 +414,6 @@ export class EvidenceLedger {
     return this.#appendUnknown(unknown, parsedMutation);
   }
 
-  /** Atomically record derived Evidence and a linked residual unknown. */
   recordWithUnknown(
     evidenceInput: Evidence,
     input: RecordUnknownInput,
@@ -462,7 +472,6 @@ export class EvidenceLedger {
     return ok(structuredClone(unknown));
   }
 
-  /** Report authenticated completed Evidence without inferring membership from this attempt. */
   #exposeRefusedEvidence(
     error: AnalysisError,
     evidence: Evidence,
@@ -484,7 +493,6 @@ export class EvidenceLedger {
     );
   }
 
-  /** Apply one approved full-state update using optimistic revision matching. */
   updateUnknown(
     input: UpdateUnknownInput,
     mutationEvidence: Evidence,
@@ -528,41 +536,59 @@ export class EvidenceLedger {
     return this.#appendUnknown(unknown, authenticated.value);
   }
 
-  /** Query current heads in stable ID order. */
   listUnknowns(
     filters: Parameters<UnknownRegistryPort["listUnknowns"]>[0] = {},
   ): ResidualUnknown[] {
     return this.listUnknownsPage(filters).items;
   }
 
-  #getSortedUnknownHeads(): readonly ResidualUnknown[] {
-    if (this.#sortedUnknownHeads === undefined) {
-      this.#sortedUnknownHeads = [...this.#unknownHeads.values()].sort(
-        (left, right) =>
-          compareUnicodeCodePoints(left.unknown_id, right.unknown_id),
-      );
-    }
-    return this.#sortedUnknownHeads;
+  #orderedUnknownHeads(pages: UnknownHeadPages): readonly ResidualUnknown[] {
+    return (pages.sorted ??= [...this.#unknownHeads.values()].sort(
+      compareUnknownIds,
+    ));
   }
 
-  /** Select a stable page of current heads before detaching record payloads. */
+  #headsForQuery(query: UnknownQuery): readonly ResidualUnknown[] {
+    const pages = (this.#unknownHeadPages ??= {});
+    const { status, severity, domain } = query;
+    if (status === undefined && severity === undefined && domain === undefined)
+      return this.#orderedUnknownHeads(pages);
+
+    const cached = pages.filtered;
+    if (
+      cached !== undefined &&
+      status === cached.status &&
+      severity === cached.severity &&
+      domain === cached.domain
+    )
+      return cached.rows;
+
+    const ordered =
+      cached === undefined ? pages.sorted : this.#orderedUnknownHeads(pages);
+    const rows: ResidualUnknown[] = [];
+    for (const unknown of ordered ?? this.#unknownHeads.values()) {
+      if (
+        (status === undefined || unknown.status === status) &&
+        (severity === undefined || unknown.severity === severity) &&
+        (domain === undefined || unknown.domain === domain)
+      )
+        rows.push(unknown);
+    }
+    if (ordered === undefined) {
+      rows.sort(compareUnknownIds);
+      if (rows.length === this.#unknownHeads.size) pages.sorted = rows;
+    }
+    pages.filtered = { status, severity, domain, rows };
+    return rows;
+  }
+
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
     const offset = query.offset ?? 0;
-    const sorted = this.#getSortedUnknownHeads();
-    const unfiltered =
-      query.status === undefined &&
-      query.severity === undefined &&
-      query.domain === undefined;
+    const heads = this.#headsForQuery(query);
     const { rows, total } = selectViewRows(
-      sorted,
-      { offset, limit: query.limit ?? sorted.length },
-      unfiltered
-        ? undefined
-        : (unknown) =>
-            (query.status === undefined || unknown.status === query.status) &&
-            (query.severity === undefined ||
-              unknown.severity === query.severity) &&
-            (query.domain === undefined || unknown.domain === query.domain),
+      heads,
+      { offset, limit: query.limit ?? heads.length },
+      undefined,
       (unknown) => structuredClone(unknown),
     );
     const end = offset + rows.length;
@@ -574,7 +600,16 @@ export class EvidenceLedger {
     };
   }
 
-  /** Return current resolution validity; imported invalid states are rejected. */
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    const exact = this.#unknownHeads.get(prefix);
+    const heads = exact === undefined ? this.#headsForQuery({}) : [exact];
+    const ids: string[] = [];
+    for (const head of heads)
+      if (head.status !== "resolved" && head.unknown_id.startsWith(prefix))
+        ids.push(head.unknown_id);
+    return ids;
+  }
+
   verifyUnknownResolution(
     unknownId: string,
   ): ReturnType<UnknownRegistryPort["verifyUnknownResolution"]> {
@@ -588,14 +623,14 @@ export class EvidenceLedger {
     });
   }
 
-  /** Explicit reset/disposal releases records and accounting; the ceiling stays stable. */
   clear(): void {
     this.#records.clear();
     this.#unknownRevisions.clear();
     this.#cachedImmutableBundle = undefined;
     this.#cachedInspectionRecords = undefined;
+    this.#recordsByOperation = undefined;
     this.#unknownHeads.clear();
-    this.#sortedUnknownHeads = undefined;
+    this.#unknownHeadPages = undefined;
     this.#retained.restore(0);
     this.#recordBytes.clear();
   }
@@ -609,7 +644,6 @@ export class EvidenceLedger {
     return ok(structuredClone(unknown));
   }
 
-  /** Incoming records were authenticated and sealed at the ingestion boundary. */
   #appendIncremental(
     records: readonly Evidence[],
     unknown?: ResidualUnknown,
@@ -652,20 +686,23 @@ export class EvidenceLedger {
     if (unknown !== undefined && unknownKey !== undefined) {
       this.#unknownRevisions.set(unknownKey, unknown);
       this.#unknownHeads.set(unknown.unknown_id, unknown);
-      this.#sortedUnknownHeads = undefined;
+      this.#unknownHeadPages = undefined;
     }
     this.#commitAccounting(admitted.value);
     return ok(undefined);
   }
 
-  /** Return the sealed candidate facts that the commit will adopt. */
-  #validateCandidate(
-    records: ReadonlyMap<string, Evidence>,
-    unknowns: ReadonlyMap<string, ResidualUnknown>,
+  #validateImportCandidate(
+    recordChanges: ReadonlyMap<string, Evidence>,
+    unknownChanges: ReadonlyMap<string, ResidualUnknown>,
   ): Result<EvidenceBundle, AnalysisError> {
-    // Evidence records borrow their immutable authentication proof. The bundle
-    // owner still parses the merged Unknown history into a new sealed snapshot.
-    const revisions = [...unknowns.values()];
+    const pending = new Map(this.#records);
+    for (const evidence of recordChanges.values())
+      pending.set(evidence.evidence_id, evidence);
+    const pendingUnknowns = new Map(this.#unknownRevisions);
+    for (const [key, unknown] of unknownChanges)
+      pendingUnknowns.set(key, unknown);
+    const revisions = [...pendingUnknowns.values()];
     const headroom = admitInvestigationAuthentication(
       revisions,
       "import_evidence_bundle",
@@ -674,7 +711,7 @@ export class EvidenceLedger {
     if (!headroom.ok) return headroom;
     try {
       return ok(
-        createImmutableEvidenceBundle([...records.values()], revisions),
+        createImmutableEvidenceBundle([...pending.values()], revisions),
       );
     } catch (cause: unknown) {
       if (
@@ -694,9 +731,7 @@ export class EvidenceLedger {
   }
 
   #commit(bundle: EvidenceBundle): void {
-    const records = new Map(
-      bundle.records.map((evidence) => [evidence.evidence_id, evidence]),
-    );
+    const records = indexEvidenceById(bundle.records);
     const unknownRevisions = new Map(
       bundle.unknowns.map((unknown) => [unknownRevisionKey(unknown), unknown]),
     );
@@ -709,7 +744,7 @@ export class EvidenceLedger {
     this.#records = records;
     this.#unknownRevisions = unknownRevisions;
     this.#unknownHeads = unknownHeads;
-    this.#sortedUnknownHeads = undefined;
+    this.#unknownHeadPages = undefined;
   }
 
   #readEvidence(
@@ -728,66 +763,41 @@ export class EvidenceLedger {
     return readLedgerEvidence(input, message);
   }
 
-  /** Stage all byte-index changes; refused inputs never grow owner metadata. */
   #admitChanges(
     operation: string,
     records: ReadonlyMap<string, Evidence>,
     unknowns: readonly ResidualUnknown[] = [],
   ): Result<RetentionChanges, AnalysisError> {
-    let delta = 0;
-    const recordBytes = new Map<string, number>();
-    // Account for every replacement before additions so an atomic shrinking
-    // replacement can provide room regardless of incoming bundle order.
-    for (const id of records.keys()) {
-      const previousBytes = this.#recordBytes.get(id);
-      if (previousBytes !== undefined)
-        delta -= LEDGER_ENTRY_BYTES + previousBytes;
-    }
-    for (const record of records.values()) {
-      const remaining = this.#retained.remaining - delta;
-      const bytes = investigationValueBytes(
-        record,
-        remaining - LEDGER_ENTRY_BYTES,
-      );
-      delta += LEDGER_ENTRY_BYTES + bytes;
-      const admitted = admitInvestigationRetention(
-        operation,
-        this.#retained.used,
-        delta,
-        this.#retained.maximum,
-      );
-      if (!admitted.ok) return admitted;
-      recordBytes.set(record.evidence_id, bytes);
-    }
-    const newHeads = new Set<string>();
-    for (const unknown of unknowns) {
-      const key = unknownRevisionKey(unknown);
-      const indexBytes = LEDGER_ENTRY_BYTES + 64 + key.length * 2;
-      const headBytes =
-        this.#unknownHeads.has(unknown.unknown_id) ||
-        newHeads.has(unknown.unknown_id)
-          ? 0
-          : LEDGER_ENTRY_BYTES;
-      newHeads.add(unknown.unknown_id);
-      const remaining = this.#retained.remaining - delta;
-      delta +=
-        indexBytes +
-        headBytes +
-        investigationValueBytes(unknown, remaining - indexBytes - headBytes);
-      const admitted = admitInvestigationRetention(
-        operation,
-        this.#retained.used,
-        delta,
-        this.#retained.maximum,
-      );
-      if (!admitted.ok) return admitted;
-    }
-    return ok({ deltaBytes: delta, recordBytes });
+    const changes = measureRetentionChanges(records, unknowns, {
+      remainingBytes: this.#retained.remaining,
+      previousRecordBytes: (id) => this.#recordBytes.get(id),
+      hasUnknownHead: (id) => this.#unknownHeads.has(id),
+    });
+    if (changes.fits)
+      return ok({
+        deltaBytes: changes.deltaBytes,
+        recordBytes: changes.recordBytes,
+      });
+    return err(
+      investigationRetentionRefusal(operation, {
+        retainedBytes: this.#retained.used,
+        deltaBytes: changes.deltaBytes,
+        maximumBytes: this.#retained.maximum,
+        fitsEmptyInvestigation:
+          this.#retained.used > 0 &&
+          measureRetentionChanges(records, unknowns, {
+            remainingBytes: this.#retained.maximum,
+            previousRecordBytes: () => undefined,
+            hasUnknownHead: () => false,
+          }).fits,
+      }),
+    );
   }
 
-  #commitAccounting(changes: RetentionChanges): void {
-    this.#cachedImmutableBundle = undefined;
+  #commitAccounting(changes: RetentionChanges, bundle?: EvidenceBundle): void {
+    this.#cachedImmutableBundle = bundle;
     this.#cachedInspectionRecords = undefined;
+    this.#recordsByOperation = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);
     // #admitChanges admitted the delta against the same, unchanged allowance.
@@ -799,9 +809,63 @@ export class EvidenceLedger {
   }
 }
 
-// Map entries, their key/value references and the owner's committed size index.
-// Payloads are charged separately using the shared JSON storage estimator.
 const LEDGER_ENTRY_BYTES = 256;
+
+interface RetentionBaseline {
+  readonly remainingBytes: number;
+  readonly previousRecordBytes: (id: string) => number | undefined;
+  readonly hasUnknownHead: (id: string) => boolean;
+}
+
+type MeasuredRetentionChanges =
+  | (RetentionChanges & { readonly fits: true })
+  | { readonly fits: false; readonly deltaBytes: number };
+
+const measureRetentionChanges = (
+  records: ReadonlyMap<string, Evidence>,
+  unknowns: readonly ResidualUnknown[],
+  baseline: RetentionBaseline,
+): MeasuredRetentionChanges => {
+  let delta = 0;
+  const recordBytes = new Map<string, number>();
+  for (const id of records.keys()) {
+    const previousBytes = baseline.previousRecordBytes(id);
+    if (previousBytes !== undefined)
+      delta -= LEDGER_ENTRY_BYTES + previousBytes;
+  }
+  for (const record of records.values()) {
+    const bytes = investigationValueBytes(
+      record,
+      baseline.remainingBytes - delta - LEDGER_ENTRY_BYTES,
+    );
+    delta += LEDGER_ENTRY_BYTES + bytes;
+    if (delta > baseline.remainingBytes)
+      return { fits: false, deltaBytes: delta };
+    recordBytes.set(record.evidence_id, bytes);
+  }
+  const newHeads = new Set<string>();
+  for (const unknown of unknowns) {
+    const key = unknownRevisionKey(unknown);
+    const indexBytes = LEDGER_ENTRY_BYTES + 64 + key.length * 2;
+    const headBytes =
+      baseline.hasUnknownHead(unknown.unknown_id) ||
+      newHeads.has(unknown.unknown_id)
+        ? 0
+        : LEDGER_ENTRY_BYTES;
+    newHeads.add(unknown.unknown_id);
+    delta +=
+      indexBytes +
+      headBytes +
+      investigationValueBytes(
+        unknown,
+        baseline.remainingBytes - delta - indexBytes - headBytes,
+      );
+    if (delta > baseline.remainingBytes)
+      return { fits: false, deltaBytes: delta };
+  }
+  return { fits: true, deltaBytes: delta, recordBytes };
+};
+
 const mutationOperation = (unknown: ResidualUnknown): string =>
   unknown.revision === 1 ? "record_unknown" : "update_unknown";
 

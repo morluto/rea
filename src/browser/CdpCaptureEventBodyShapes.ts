@@ -58,7 +58,6 @@ export const requestBodyShape = (
   const json = isJsonContentType(headers);
   const bodyReported = Object.hasOwn(request, "postData");
   const body = cdpStringValue(request.postData);
-  // CDP may omit a long body from postData while reporting hasPostData.
   const parsed =
     json && body !== undefined
       ? inferJsonShape(
@@ -130,7 +129,6 @@ export const updateResponseBodyShape = (
   });
 };
 
-/** Replacing or excluding a network record retires exactly the shapes it retained. */
 export const releaseBodyShapes = (
   state: CdpCaptureEventsState,
   requestId: string,

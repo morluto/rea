@@ -1,12 +1,9 @@
-/**
- * Direct inventory operations admitted by the Ghidra adapter. All are reads
- * except the naming operations, which edit the ephemeral session database.
- */
 export const GHIDRA_INVENTORY_OPERATIONS = [
   "read_binary_inventory_summary",
   "inspect_native_load_image",
   "read_bytes",
   "search_bytes",
+  "search_instructions",
   "address_to_file_offset",
   "address_name",
   "list_documents",

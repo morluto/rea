@@ -2,7 +2,6 @@ import { expect } from "vitest";
 
 import { processTest } from "../../support/process/processFixture.js";
 
-// Exercise the compiled registry and supported dispatcher; test:focused builds them.
 processTest.for([[], ["--version"]] as const)(
   "refuses a direct run of the compiled command registry with %j",
   async (arguments_, { processes }) => {

@@ -32,7 +32,16 @@ MCP references belong to the current connection's ledger. If the ID is known,
 pass it directly; no discovery call or provider setup is needed. If it is missing,
 import the exported bundle or supply complete inline Evidence. Do not retry an
 unchanged reference or rerun a producer merely to move an existing record.
-Export before closing the session when the source must survive it. For CLI JSON
+Export before closing the session when the source must survive it.
+
+If a task needs the complete JSON of one retained record, read its
+`complete-evidence` link or `rea://evidence/<evidence_id>` once with
+`resources/read` when your MCP client supports it. For selected facts, use the
+producer’s views. If the client has no resource access, page with
+`inspect_analysis_view` and `view.kind: "evidence-json"`. A read refused for
+size includes the exact paging call in `error.data.next`.
+
+For CLI JSON
 workflows that advertise `--evidence-bundle`, the same reference JSON resolves
 against one explicitly selected authenticated bundle:
 
@@ -96,6 +105,15 @@ or absence:
   `{kind: "retained-evidence", evidence_id}` (an `inspect_artifact` result,
   its nested inventory or its summary) or
   `{kind: "evidence-file", path, evidence_id?}` instead of resending Evidence.
+- `cluster_artifacts` accepts labelled inline inventory/inspection Evidence
+  or `{label, evidence: {kind: "retained-evidence", evidence_id}}`. Summaries
+  resolve to their complete retained parent. Exact root bytes establish
+  families; byte-identified children establish shared content. Directory nodes
+  do not establish byte identity, but eligible children can. Incomplete,
+  contradicted or incompatible-scope inventories remain unplaced with reasons.
+  Singletons remain unresolved unless all inventories can establish absence.
+  Compact summaries retain the complete clustering and source closure; use
+  `detail: "complete"` or an `evidence-json` view for rows.
 - `compare_functions` compares explicit function Evidence, not fuzzy
   whole-binary matches. It rejects an `analyze_function` summary reply; pass
   the summary's `parent_evidence_id` as a `retained-evidence` reference or

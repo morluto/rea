@@ -28,7 +28,6 @@ const PROCESS_RESOURCES = ["run-1", "pid:10", "process-group:10"];
 const HANDLE_REASON =
   "a retained file's handle could not be closed after a retry";
 
-/** Processes whose release fails `failures` times before it succeeds. */
 const unreleasedProcesses = (failures: number) => {
   let attempts = 0;
   const lease = new AnalysisCleanupLease(async () => {
@@ -38,10 +37,6 @@ const unreleasedProcesses = (failures: number) => {
   return { reason: PROCESS_REASON, leases: [lease] };
 };
 
-/**
- * A store that retained one file whose handle close failed during the read;
- * the close fails `closeFailures` times in all before it succeeds.
- */
 const storeWithFailedClose = async (closeFailures: number) => {
   const root = await createTestTempDirectory("desktop-failure-");
   const path = join(root, "files/state.ini");

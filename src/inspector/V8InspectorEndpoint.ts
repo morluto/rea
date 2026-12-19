@@ -32,7 +32,6 @@ export interface V8InspectorDiscovery {
   readonly targets: readonly V8InspectorTarget[];
 }
 
-/** Discover Node/Electron Inspector targets from one loopback endpoint. */
 export const discoverV8Inspector = async (
   endpoint: string,
   operation: BrowserObservationOperation,
@@ -114,7 +113,6 @@ const validatedInspectorWebSocket = (
   return socket.href;
 };
 
-/** Authorized target plus its durable location. */
 export interface AuthorizedV8InspectorTarget extends Omit<
   V8InspectorTarget,
   "webSocketUrl"

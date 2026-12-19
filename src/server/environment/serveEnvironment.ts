@@ -35,6 +35,7 @@ import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { safeParseJson } from "../../domain/safeJson.js";
 import {
   AnalysisOutputError,
+  isAborted,
   type AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import type { StreamableHttpListenError } from "../http/streamableHttpListenError.js";
@@ -70,28 +71,22 @@ import {
 } from "../../domain/jsonSerialization.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** Where the environment card is served. */
 export const ENVIRONMENT_CARD_PATH = "/.well-known/agent-env.json";
-/** The JSON-RPC data plane the card advertises; it serves methods only when serving from a state. */
 export const ENVIRONMENT_RPC_PATH = "/agentenv";
 
 const METHOD_NOT_FOUND = -32601;
 const INVALID_REQUEST = -32600;
 const PARSE_ERROR = -32700;
-/** The SDK's code for a body over its bound, so `/agentenv` and `/mcp` refuse alike. */
 const PAYLOAD_TOO_LARGE = -32000;
 
-/** Every tool result of a replay server is target content, including errors the SDK builds itself. */
 class EnvironmentMcpServer extends RequestTrackingMcpServer {
   override connect(transport: Transport): Promise<void> {
     return super.connect(new TargetContentTransport(transport));
   }
 }
 
-/** At most this many messages in one data-plane batch; a larger batch is refused whole. */
 const MAX_RPC_BATCH_MESSAGES = 100;
 
-/** A JSON-RPC 2.0 request or notification: an id, when present, is a string, number or null; params are structured. */
 const isRpcMessage = (
   message: unknown,
 ): message is Readonly<Record<string, unknown>> =>
@@ -105,14 +100,11 @@ const isRpcMessage = (
   (!("params" in message) ||
     (typeof message.params === "object" && message.params !== null));
 
-/** Build the MCP server whose tools answer from retained records or the live state; every result is target content. */
 export const createEnvironmentMcpServer = (
   name: string,
   tools: readonly EnvironmentToolDefinition[],
   answer: EnvironmentToolAnswer,
 ): RequestTrackingMcpServer => {
-  // Tool names, descriptions and replies all come from the captured application, so the
-  // server carries REA's untrusted-content instructions plus a warning about its own catalog.
   const server = new EnvironmentMcpServer(
     { name, version: PRODUCT_IDENTITY.packageVersion },
     {
@@ -125,7 +117,6 @@ export const createEnvironmentMcpServer = (
       definition.name,
       {
         description: advertised.description,
-        // Calls are validated against the recorded schema; clients list the advertised one.
         inputSchema: transformAdvertisedInputJsonSchema(
           fromJsonSchema<ReplayArguments>(definition.inputSchema),
           () => advertised.inputSchema,
@@ -160,21 +151,17 @@ type RpcReply = {
   readonly id: string | number | null;
 } & RpcOutcome;
 
-/** At most this many UTF-8 bytes of replies in one `/agentenv` response: twice the largest document `data/add` loads, so a `data/get` of a loaded state fits but a batch cannot multiply it. */
 export const MAX_RPC_RESPONSE_BYTES = 2 * STATE_INTAKE_LIMIT_BYTES;
 
-/** The id a message's reply carries: its own string or number id, otherwise null. */
 const replyIdOf = (message: unknown): string | number | null =>
   isRecord(message) &&
   (typeof message.id === "string" || typeof message.id === "number")
     ? message.id
     : null;
 
-/** Every invalid message is answered; a valid one is unless it is a notification. */
 const expectsReply = (message: unknown): boolean =>
   !isRpcMessage(message) || "id" in message;
 
-/** Start one JSON-RPC message now, so its call is queued at arrival; resolves to its reply, or none for a notification. */
 const startRpc = (
   message: unknown,
   methods: RpcMethods | undefined,
@@ -188,7 +175,6 @@ const startRpc = (
       error: { code: INVALID_REQUEST, message: "invalid request" },
     });
   const method = String(message.method);
-  // A notification still runs its method; it only gets no reply.
   const outcome =
     methods === undefined
       ? Promise.resolve(undefined)
@@ -224,7 +210,6 @@ const overBudget = (replyBytes: number): RpcError => ({
   data: { max_response_bytes: MAX_RPC_RESPONSE_BYTES, reply_bytes: replyBytes },
 });
 
-/** The largest budget error a message's reply can be replaced by. */
 const refusalBytes = (message: unknown): number =>
   Buffer.byteLength(
     JSON.stringify({
@@ -235,13 +220,6 @@ const refusalBytes = (message: unknown): number =>
     "utf8",
   );
 
-/**
- * Serialize a response's replies in order within its budget. Every reply still to come keeps room
- * for its budget error, and a batch keeps room for its brackets and commas, so a refusal always
- * fits and the body never passes the budget. Replies with a known size can be refused before
- * serialization. Otherwise, count any parts past the budget without keeping them. A refusal states
- * the exact reply size and replaces the reply only when it takes less space.
- */
 const replyEncoder = (
   messages: readonly unknown[],
   framed: boolean,
@@ -299,7 +277,6 @@ const jsonResponse = (text: string, status: number): Response =>
     headers: { "content-type": "application/json" },
   });
 
-/** Answer a batch: every message is queued at arrival, and replies are encoded in order as each completes. */
 const answerBatch = async (
   messages: readonly unknown[],
   methods: RpcMethods | undefined,
@@ -313,14 +290,10 @@ const answerBatch = async (
       INVALID_REQUEST,
       `batch exceeds ${String(MAX_RPC_BATCH_MESSAGES)} messages`,
     );
-  // Starting every message now keeps the batch consecutive in the arrival-order
-  // queue, so no other request's call lands between its messages.
   const pending = messages.map((message) => startRpc(message, methods, signal));
-  // The loop below reports the first failure; later ones are not left unhandled.
   for (const reply of pending) void reply.catch(() => undefined);
   const encode = replyEncoder(messages, true);
   const texts: string[] = [];
-  // Taking each settled reply off the queue releases it, and any state it holds, once encoded.
   for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
     const reply = await next;
     if (reply !== undefined) texts.push(encode(reply));
@@ -330,7 +303,6 @@ const answerBatch = async (
     : jsonResponse(`[${texts.join(",")}]`, 200);
 };
 
-/** Answer the data plane within the body and response bounds; without methods every request is not found. */
 const answerRpc = async (
   request: Request,
   methods: RpcMethods | undefined,
@@ -342,10 +314,8 @@ const answerRpc = async (
       PAYLOAD_TOO_LARGE,
       `Request body must not exceed ${String(DEFAULT_MAX_REQUEST_BODY_SIZE)} bytes`,
     );
-  // Values parsing would alter become markers: such an id is refused rather than echoed as another number, and a state document carrying one is refused.
   const parsed = safeParseJson(read.text, exactJsonReviver);
   if (!parsed.ok) return jsonRpcErrorResponse(400, PARSE_ERROR, "parse error");
-  // The request's signal cancels its calls when the client leaves.
   if (Array.isArray(parsed.value))
     return answerBatch(parsed.value, methods, request.signal);
   const reply = await startRpc(parsed.value, methods, request.signal);
@@ -357,7 +327,6 @@ const answerRpc = async (
       );
 };
 
-/** The plain routes an agent environment serves beside `/mcp`; data-plane methods only when given. */
 export const environmentRoutes = (
   card: EnvironmentCard,
   methods?: RpcMethods,
@@ -378,21 +347,15 @@ export interface ServeEnvironmentOptions {
   readonly source: EnvironmentSource;
   readonly host: string;
   readonly port: number;
-  /** Operator-declared Host/Origin names; a non-loopback bind refuses to serve without them. */
   readonly allowedHosts?: readonly HttpHostname[];
   readonly signal?: AbortSignal;
-  /** Served name; defaults to the manifest's environment name. */
   readonly environmentName?: string;
   readonly logger?: Logger;
-  /** Reports a listener failure after binding; the failure is logged either way. */
   readonly onerror?: (error: StreamableHttpListenError) => void;
-  /** The initial state read tools answer from; without it every tool replays its recordings. */
   readonly state?: EnvironmentState;
-  /** Downloads https state documents for `data/add`; defaults to a redirect-refusing fetch. */
   readonly fetchState?: StateFetcher;
 }
 
-/** A listening agent environment and the card it serves. */
 export interface ServedEnvironment extends StreamableHttpServer {
   readonly card: EnvironmentCard;
 }
@@ -402,16 +365,13 @@ interface EnvironmentShutdownOwner {
   close(): Promise<void>;
 }
 
-// A failed shutdown must retain the same staged HTTP and state-file owners.
 const retainedEnvironmentShutdowns = new Set<EnvironmentShutdownOwner>();
 
-/** Serve one manifest as an agent environment until closed. */
 export const serveEnvironment = async (
   options: ServeEnvironmentOptions,
 ): Promise<Result<ServedEnvironment, AnalysisResourceConstraintError>> => {
   const { source, host, port, logger } = options;
   const name = options.environmentName ?? source.manifest.name;
-  // One store per process: every MCP session and the data plane share it.
   const store =
     options.state === undefined
       ? undefined
@@ -421,12 +381,10 @@ export const serveEnvironment = async (
   const { tools, dataPlane } = catalog.value;
   const card = environmentCard(name, tools, dataPlane);
   const answer = environmentToolAnswer(source, store);
-  // Stopping ends the running download and skips queued data-plane calls, so shutdown never waits on them.
   const stopping = new AbortController();
   const stop = (): void => {
     stopping.abort(new Error("The agent environment is stopping"));
   };
-  // A state file whose close failed stays owned here: later file reads retry it, and close reports it if it is still open.
   const stateFiles = new ArtifactResourceScope();
   let responseStateChanged = (): void => undefined;
   const stateResponses = new ResponseBodyCleanup("state response body", () =>
@@ -471,7 +429,6 @@ export const serveEnvironment = async (
   let responseClosePending = false;
   let settledSuccessful = false;
   let closing: Promise<void> | undefined;
-  // Every shutdown failure reports this release until a close succeeds.
   let shutdownRelease: AnalysisCleanupRelease | undefined;
   const owner: EnvironmentShutdownOwner = {
     get cleanupResources() {
@@ -567,10 +524,8 @@ export const serveEnvironment = async (
       return attempt;
     },
   };
-  // A fetcher may hand back a response after an earlier stop completed. Keep
-  // that newly acquired body owned and make a later close observe its outcome.
   responseStateChanged = () => {
-    if (!stopping.signal.aborted) return;
+    if (!isAborted(stopping.signal)) return;
     if (stateResponses.cleanupResources.length > 0) {
       responseClosePending = true;
       retainedEnvironmentShutdowns.add(owner);

@@ -154,7 +154,6 @@ describe("storage value fingerprint encoding", () => {
     ["prefix\ud800suffix", "prefix\ud801suffix"],
     ["\ud800\ud801", "\ud801\ud800"],
     ["\udc00\ud800", "\ud800\udc00"],
-    // Bare UTF-16LE fallback would alias the UTF-8 bytes 00 d8 a0 00.
     ["\ud800\u00a0", "\u0000\u0620\u0000"],
   ])("distinguishes code-unit values %j and %j", (left, right) => {
     expect(secrets.fingerprint(left).value_sha256).not.toBe(

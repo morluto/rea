@@ -33,7 +33,6 @@ import {
   ZIP_MEMBER_COUNT_PARAMETER,
 } from "../config/artifactMemberCount.js";
 
-/** Bounds cover the live library buffer, completed scan work and retained JSON separately. */
 export const ANDROID_JNI_LIBRARY_LIMITS = Object.freeze({
   libraryBytes: 64 * 1024 * 1024,
   totalBytes: 256 * 1024 * 1024,
@@ -46,15 +45,12 @@ export interface AndroidJniLibraries {
   readonly inventory: AndroidJniReport["library_inventory"];
 }
 
-/** A library read failure, with the reader check an `integrity` failure names. */
 const jniReadFailure = (
   cause: unknown,
 ): NonNullable<AndroidJniLibraryObservation["failure"]> => {
   if (cause instanceof AnalysisError) throw cause;
   const message = errorMessage(cause);
   if (!(cause instanceof ArtifactReaderFailure)) return { kind: "io", message };
-  // The library report has only a message, so a reader-named ceiling's
-  // narrowing (such as recompressing a Zstandard member) travels in it.
   const narrowing = cause.fixedAllowance?.narrowing;
   if (cause.reason !== "integrity")
     return {
@@ -73,7 +69,6 @@ const jniReadFailure = (
   };
 };
 
-/** Read each exact ZIP occurrence once from the provider's immutable admitted APK. */
 export const readAndroidJniLibraries = async (input: {
   readonly snapshot: string;
   readonly apkSha256: string;
@@ -267,8 +262,6 @@ export const readAndroidJniLibraries = async (input: {
         inventory.selected_libraries = libraries.length;
         throwIfJadxInterrupted(input.signal);
       } catch (cause: unknown) {
-        // The entry allowance returns a partial inventory. A session member
-        // count is that same stop, so the report stays reachable.
         const readerLimit =
           cause instanceof ArtifactReaderFailure && cause.reason === "limit"
             ? cause.readerLimit
@@ -300,8 +293,6 @@ export const readAndroidJniLibraries = async (input: {
         );
       }
       if (inProgress !== undefined) {
-        // An interrupted member still has an observed carrier identity; retain
-        // its digest only if those bytes actually completed authentication.
         libraries.push(inProgress);
       }
       inventory.selected_libraries = libraries.length;
@@ -353,7 +344,6 @@ export const readAndroidJniLibraries = async (input: {
       return { libraries, inventory };
     })
     .catch((cause: unknown) => {
-      // A prior owned close can reject scope admission before this callback runs.
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw analysisClientFailureForOperation(
           cause,

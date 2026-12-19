@@ -7,11 +7,13 @@ import {
   realpath,
   unlink,
 } from "node:fs/promises";
+import { engineLibrary } from "../../fixtures/uniffiLibrary.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFile as put } from "../../support/workspace/writeFixtureFiles.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
 import {
@@ -35,6 +37,7 @@ import {
   machoImage,
 } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import { locateGodotPck } from "../../../src/artifacts/GodotPckLocation.js";
+import { bufferByteSource } from "../../../src/domain/byteSource.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
@@ -57,11 +60,6 @@ const inspect = async (path: string, extra: Record<string, number> = {}) => {
   } finally {
     await service.close();
   }
-};
-const put = async (root: string, path: string, bytes: Buffer | string) => {
-  const destination = join(root, path);
-  await mkdir(join(destination, ".."), { recursive: true });
-  await writeFile(destination, bytes);
 };
 
 it.each(["NE", "LE", "LX", "PE\0\0"])(
@@ -98,10 +96,8 @@ it.each(["oversized-header", "prefix-only-section"] as const)(
     expect(readManagedPeLayout(original).cli).not.toBeNull();
     let image = Buffer.from(original);
     if (mode === "oversized-header") {
-      // The directory declares 72 bytes; desktop needs only cb >= 72.
       image.writeUInt32LE(73, 0x200);
     } else {
-      // Metadata remains in .text; a second section backs only the CLI prefix.
       image = Buffer.concat([original, original.subarray(0x200, 0x210)]);
       const coff = image.readUInt32LE(0x3c) + 4;
       const optional = coff + 20;
@@ -319,16 +315,11 @@ it.each([4, 19, 20])(
     trailer.write("GDPC", 8);
     const bytes = Buffer.concat([carrier, pack, trailer]);
     await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    try {
-      expect(await locateGodotPck(handle, bytes.length)).toEqual({
-        start: carrier.length,
-        end: carrier.length + packBytes,
-        embedded: true,
-      });
-    } finally {
-      await handle.close();
-    }
+    expect(await locateGodotPck(bufferByteSource(bytes, 4))).toEqual({
+      start: carrier.length,
+      end: carrier.length + packBytes,
+      embedded: true,
+    });
     const { report } = await inspect(root);
     const file = report.files.find((row) => row.path === "game.exe");
     expect(file).toBeDefined();
@@ -367,6 +358,31 @@ it("does not promote filenames, arbitrary pak files or symlink targets into byte
   expect(
     report.files.find((file) => file.path === "foreign")?.read_status,
   ).toBe("not-selected");
+});
+
+it("probes extensionless executables in conventional bin directories", async () => {
+  const root = await createTestTempDirectory("rea-desktop-bin-probes-");
+  const elf = Buffer.alloc(64);
+  elf.set([0x7f, 0x45, 0x4c, 0x46]);
+  await put(root, "bin/tool", elf);
+  await put(root, "usr/bin/hello", elf);
+  await put(root, "share/hello", elf);
+
+  const { report } = await inspect(root);
+  const byPath = new Map(report.files.map((file) => [file.path, file]));
+  for (const path of ["bin/tool", "usr/bin/hello"]) {
+    expect(byPath.get(path)?.read_status).toBe("examined");
+    expect(byPath.get(path)?.facts).toContainEqual({
+      kind: "native-image-header",
+      offset: 0,
+      value: { format: "elf", signature: "7f454c46" },
+    });
+  }
+  expect(byPath.get("share/hello")?.read_status).toBe("not-selected");
+  expect(report.coverage.files_probed).toBe(2);
+  expect(report.candidates.map((candidate) => candidate.family)).toContain(
+    "native",
+  );
 });
 
 it("retains bounded coverage and stable pages without claiming absence after a traversal limit", async () => {
@@ -566,7 +582,6 @@ it("orders member probes for Unity predefined script assemblies before every man
     "inspect_managed_members",
     "inspect_managed_members",
   ]);
-  // UnityEngine.CoreModule is a runtime facade: counted, not probed one by one.
   expect(
     rows.filter(([operation]) => operation === "inspect_managed_artifact"),
   ).toHaveLength(6);
@@ -635,8 +650,11 @@ it("offers no member probes when no managed directory has a Unity reference witn
   expect(report.candidates.map((row) => row.family)).toEqual(["dotnet"]);
   expect(report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
+    "inspect_artifact",
     "inspect_managed_artifact",
+    "inspect_artifact",
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
 });
 
@@ -718,6 +736,7 @@ it("recognizes an admitted root that is itself the IL2CPP backup folder", async 
   expect(backup.report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_members",
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
   expect(
     backup.report.files.find(
@@ -731,6 +750,7 @@ it("recognizes an admitted root that is itself the IL2CPP backup folder", async 
   const ordinary = await inspect(join(parent, "Ordinary"));
   expect(ordinary.report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
 });
 
@@ -927,7 +947,6 @@ it.skipIf(process.platform === "win32").each(["path", "kind"] as const)(
 it("bounds omitted-entry retention before allocating rows or serializing identities", async () => {
   const root = await createTestTempDirectory("rea-desktop-omission-capacity-");
   let examined = 0;
-  // Simulate bounded parsed paths without creating hundreds of deep FIFO trees.
   const prefix = Array.from({ length: 15 }, () => "d".repeat(255)).join("/");
   const service = new DesktopApplicationService(
     new DesktopApplicationReader((path) => {
@@ -962,7 +981,6 @@ it("bounds omitted-entry retention before allocating rows or serializing identit
   );
 });
 
-/** Inspect simulated directory rows without creating their filesystem tree. */
 const inspectSimulatedRows = async (
   count: number,
   path: (index: number) => string,
@@ -1006,7 +1024,6 @@ const inspectSimulatedRows = async (
 };
 
 it("admits bundle-sized rows up to max_entries within the representation budget", async () => {
-  // Localized resources dominate large macOS bundles such as iWork apps.
   const { report } = await inspectSimulatedRows(
     20_000,
     (index) =>
@@ -1036,7 +1053,6 @@ it("charges escaped JSON expansion before retaining control-character paths", as
   expect(report.limitations).toContainEqual(
     expect.stringContaining("representation budget"),
   );
-  // Escaping makes each path six times longer in JSON than in memory.
   expect(Buffer.byteLength(JSON.stringify(report.files))).toBeLessThan(
     32 * 1024 * 1024,
   );
@@ -1055,7 +1071,6 @@ it.each([
     );
     expect(report.files.length).toBeLessThan(3000);
     expect(report.files).toHaveLength(yielded - 1);
-    // The fact value and each next probe repeat the escaped path.
     expect(report.files[0]?.facts).toHaveLength(1);
     expect(report.next_probes).toHaveLength(probes * report.files.length);
     expect(report.coverage.status).toBe("partial");
@@ -1072,7 +1087,6 @@ it("charges the next probes a header fact offers before retaining the fact", asy
   const root = await createTestTempDirectory("rea-desktop-fact-probes-");
   const bytes = buildManagedPeFixture();
   await put(root, "Managed.dll", bytes);
-  // Each managed fact offers a probe that repeats this escaped local path.
   const localPath = "\u0001".repeat(100_000);
   const inspectWithin = async (maximumRetainedBytes: number) => {
     const row = {
@@ -1109,6 +1123,7 @@ it("charges the next probes a header fact offers before retaining the fact", asy
   expect(admitted.facts.map((fact) => fact.kind)).toEqual([
     "native-image-header",
     "pe-cli-directory",
+    "pe-cli-resources",
   ]);
   expect(admitted.issues).toEqual([]);
 });
@@ -1566,7 +1581,6 @@ it("compares exact signature bytes without masking high bits in engine headers o
   badHeader[0] = badHeader[0]! | 0x80;
   await put(root, "bad-header.exe", Buffer.concat([elf, badHeader, trailer]));
   const { report } = await inspect(root);
-  // Only the native fallback remains: no engine header was recognised.
   expect(report.candidates.filter(({ family }) => family !== "native")).toEqual(
     [],
   );
@@ -1616,7 +1630,6 @@ it("yields between reference-name batches so accepted cancellation precedes insp
                     buffer.subarray(0, 4).equals(Buffer.from("BSJB"))
                   ) {
                     scheduled = true;
-                    // Let the first batch start, then cancel on the following turn.
                     setImmediate(() =>
                       setImmediate(() => {
                         completedWhenCancelled = completed;
@@ -1695,8 +1708,6 @@ it.each([
       metadata,
     );
     const { report } = await inspect(root);
-    // Native probes read a fixed prefix and, where present, the existing PCK
-    // trailer; the FAT architecture table and slice payload are not traversed.
     expect(report.coverage.bytes_read).toBeLessThanOrEqual(
       64 + 12 + metadata.length,
     );
@@ -1921,6 +1932,7 @@ it("rejects expanded managed facts before serializing an over-budget value", asy
   expect(file?.facts.map((fact) => fact.kind)).toEqual([
     "native-image-header",
     "pe-cli-directory",
+    "pe-cli-resources",
   ]);
   expect(file?.issues).toContain(
     "Directory facts reached the retained metadata budget",
@@ -2009,3 +2021,85 @@ it.each([4, 5, 6, 7])(
     );
   },
 );
+
+it("points resource, protobuf and UniFFI artifacts at the tools that read them", async () => {
+  const root = await createTestTempDirectory("rea-desktop-tool-probes-");
+  const assembly = buildManagedPeFixture({ references: ["System.Runtime"] });
+  await put(root, "App.dll", assembly);
+  await put(root, "App.runtimeconfig.json", "{}");
+  await put(root, "Google.Protobuf.dll", "protobuf runtime");
+  await put(root, "de/App.resources.dll", assembly);
+  await put(root, "fr/App.resources.dll", assembly);
+  await put(root, "engine.dll", engineLibrary());
+  const { report } = await inspect(root);
+  const name = (path: string) => path.split(/[\\/]/u).slice(-2).join("/");
+  expect(
+    report.next_probes
+      .filter(({ operation }) =>
+        [
+          "inspect_artifact",
+          "recover_protobuf_descriptors",
+          "inspect_uniffi_library",
+        ].includes(operation),
+      )
+      .map(({ operation, path, priority }) => [
+        operation,
+        name(path),
+        priority,
+      ]),
+  ).toEqual([
+    ["inspect_artifact", expect.stringMatching(/App\.dll$/u), "application"],
+    [
+      "recover_protobuf_descriptors",
+      expect.stringMatching(/App\.dll$/u),
+      "application",
+    ],
+    [
+      "inspect_uniffi_library",
+      expect.stringMatching(/engine\.dll$/u),
+      "application",
+    ],
+  ]);
+  expect(
+    report.next_probes.find(
+      ({ operation }) => operation === "inspect_uniffi_library",
+    )?.rationale,
+  ).toContain("namespace engine");
+  expect(
+    report.next_probes.filter(({ path }) => path.endsWith(".resources.dll")),
+  ).toEqual([]);
+  expect(report.deferred_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_artifact",
+      reason: "satellite-resources",
+      count: 2,
+    }),
+  );
+});
+
+it("leaves libraries without UniFFI exports, or with malformed export directories, unmarked", async () => {
+  const root = await createTestTempDirectory("rea-desktop-no-uniffi-");
+  const engine = engineLibrary();
+  await put(root, "plain.dll", buildNativePeFixture());
+  const decoy = Buffer.from(engine);
+  const at = decoy.indexOf("ffi_engine_uniffi_contract_version");
+  decoy.write("ffi_ffi_ffi_ffi_ffi_ffi_ffi_ffi_ff", at, "latin1");
+  for (
+    let index = decoy.indexOf("UNIFFI_META_");
+    index >= 0;
+    index = decoy.indexOf("UNIFFI_META_", index + 1)
+  )
+    decoy.write("ffi_ffi_ffi_", index, "latin1");
+  await put(root, "decoy.dll", decoy);
+  const broken = Buffer.from(engine);
+  const optional = broken.readUInt32LE(0x3c) + 24;
+  broken.writeUInt32LE(0x7fff0000, optional + 112);
+  await put(root, "broken.dll", broken);
+  const { report } = await inspect(root);
+  expect(
+    report.files.flatMap(({ facts }) =>
+      facts.filter(({ kind }) => kind === "uniffi-export-convention"),
+    ),
+  ).toEqual([]);
+  expect(report.files.flatMap(({ issues }) => issues)).toEqual([]);
+});

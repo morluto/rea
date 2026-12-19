@@ -90,10 +90,9 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         : CLI_COMMANDS.listObjdumpArchitectures;
   const command = cliCommand(cli, commandName)?.definition;
   if (command === undefined) throw new Error("CLI command was not registered");
-  // A command without positionals registers no argument schema.
   const argsSchema: unknown = Reflect.get(command, "args") ?? z.object({});
   const optionsSchema = Reflect.get(command, "options");
-  const execute = Reflect.get(command, "run");
+  const execute = command.run;
   if (
     !(argsSchema instanceof z.ZodObject) ||
     !(optionsSchema instanceof z.ZodObject) ||
@@ -107,14 +106,17 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         ? { path, operation: "file_headers" }
         : {};
   const invoke = async (options: Record<string, unknown>): Promise<unknown> =>
-    execute({
-      args: argsSchema.parse(args),
-      structuredOutput: false,
-      options: optionsSchema.parse({
-        ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
-        ...options,
-      }),
-    });
+    (
+      await execute({
+        args: argsSchema.parse(args),
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+        options: optionsSchema.parse({
+          ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
+          ...options,
+        }),
+      })
+    ).value;
   return {
     directory,
     invoke,
@@ -160,7 +162,6 @@ it.each(kinds)(
       expect(parent).toEqual(f.parent);
       expect(selected.normalized_result).toMatchObject({
         artifact: null,
-        // Stream records are reported by size, not repeated.
         summary: {
           records: ["unknown record", "5^done"],
           available_counts: { records: 3, stream_records: 1 },

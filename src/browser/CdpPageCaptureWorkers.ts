@@ -2,12 +2,20 @@ import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { CdpCaptureEvents } from "./CdpCaptureEvents.js";
 import { allowedSanitizedUrl } from "./CdpCaptureValues.js";
 import type { CaptureContext } from "./CdpPageCapture.js";
-import { optionalCdpCommand } from "./CdpOptionalCommand.js";
-import {
-  parseCdpWorkerTarget,
-  workerTargetOwnership,
-} from "./CdpWorkerTarget.js";
+import { observedWorkerTarget } from "./CdpWorkerTarget.js";
 import { exclusionReasonForUrl } from "./CdpCaptureEventHelpers.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+
+export const webPageFrameSections = [
+  "frames",
+  "dom",
+  "accessibility",
+  "scripts",
+  "script_sources",
+  "resources",
+  "metadata",
+  "source_maps",
+] as const;
 
 interface CaptureWorkersInput {
   readonly context: CaptureContext;
@@ -22,18 +30,17 @@ export const captureWorkers = async (
 ): Promise<WebPageInspection["workers"]> => {
   const { context, allowedOrigins, limitations, events } = input;
   const completeness = events.completeness;
-  // This final target snapshot cannot establish worker lifetimes or observed
-  // worker-session activity during the preceding page observation window.
   completeness.attachLimited("workers");
-  const result = await optionalCdpCommand(
-    { ...context, sessionId: undefined },
-    "Target.getTargets",
-    {},
+  const result = await observeCdpFrameTargetCoverage(
+    context,
+    context.target.id,
+    frameIds,
+    completeness,
     limitations,
+    webPageFrameSections,
   );
   const items: WebPageInspection["workers"] = [];
   if (!result.ok) {
-    // A malformed target list is unreadable, not empty.
     if (result.error._tag === "CdpMalformedReply")
       completeness.exclude("workers", "invalid_protocol_value", null);
     else completeness.unavailable("workers");
@@ -42,23 +49,11 @@ export const captureWorkers = async (
   const targets = result.value.targetInfos;
   let malformedEntries = 0;
   for (const entry of targets) {
-    const parsed = parseCdpWorkerTarget(entry);
-    if (!parsed.ok) {
-      malformedEntries += 1;
-      continue;
-    }
-    const target = parsed.value;
-    if (target.kind === "non_worker") continue;
-    const ownership = workerTargetOwnership(
-      target,
-      context.target.id,
-      frameIds,
-    );
-    if (ownership !== "selected") {
-      completeness.exclude(
-        "workers",
-        ownership === "unknown" ? "unattributed_target" : "out_of_target_scope",
-      );
+    const target = observedWorkerTarget(entry, context.target.id, frameIds);
+    if (target === undefined) continue;
+    if (typeof target === "string") {
+      if (target === "invalid_protocol_value") malformedEntries += 1;
+      else completeness.exclude("workers", target);
       continue;
     }
     const url = allowedSanitizedUrl(target.url, allowedOrigins);

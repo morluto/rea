@@ -110,7 +110,6 @@ it("keeps discovering after one source exceeds its worker limit", async () => {
     new ArtifactResourceScope(),
     acquire,
   );
-  // The gap stays reported even if source analysis later reads big.js.
   expect(result).toEqual({
     paths: new Set(["a".repeat(64) + ":preload.js"]),
     limitations: [

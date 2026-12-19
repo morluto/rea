@@ -15,9 +15,22 @@ absolute object path, such as `C:\build\Release\decode.obj`, the member is
 listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
 `source_path` keeps the recorded name. Members whose last components match
 share one logical path, so extracting them together is refused as a path
-collision; select one occurrence at a time. Symbol tables, including
-both Microsoft linker members, are counted separately. For GNU thin
-archives, the original path and recorded size appear as declaration metadata.
+collision; select one occurrence at a time. Symbol tables are counted
+separately, including both Microsoft linker members and the optional Arm64EC
+symbol index where LLVM reads it: after the linker members and any long-name
+table. An Arm64EC index anywhere else is read as an ordinary member named
+`/<ECSYMBOLS>/`, as `llvm-ar t` lists one placed after an ordinary member. That
+name has no safe path, so coverage is unknown and later members are still
+listed.
+
+For GNU thin archives, find occurrences with `format_metadata.external: true`.
+Their logical paths use `external/N`, where `N` counts headers from one,
+including symbol and name tables. For example, the first external member
+after a single name table has path `external/2`. Read `format_metadata.source_path`
+and `format_metadata.member_bytes` for the recorded path and size. The
+occurrence's `declared_size` and `source_location` are both `null` because the
+archive holds no payload for that member.
+
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
 archive.
@@ -28,9 +41,50 @@ Use the occurrence IDs from inventory to select individual files. Symbol and
 name tables remain archive metadata. A thin archive can be inventoried, and
 extraction refuses it because its members refer to files outside the archive.
 
+## Delivery
+
+`inspect_artifact` and `extract_artifact` are agent-budget operations. With
+`detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). Larger results include `delivery` information and
+a summary when the summary fits. The summary leaves out occurrence IDs and
+the list of written files. Check `delivery.retained` to see whether the
+complete Evidence was saved. When `delivery.next` is present, use it to page
+the saved result with `rea inspect-analysis-view`. To save the complete
+result in a bundle, pass `--detail summary --evidence_output PATH`. To
+return it all inline, pass `--detail complete`. Extraction writes the
+selected files before returning. If the CLI cannot save enough Evidence to
+recover an over-budget extraction result, it returns the complete record
+inline so the written files remain accounted for.
+
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+returns a summary above the budget; other sessions receive complete Evidence
+within the transport limit. If the summary is withheld, the
+`resource_constraint` error carries the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
+complete Evidence and returns its summary. `detail: "complete"` requests
+inline Evidence. Page retained inventory with `inspect_analysis_view` kind
+`inventory`, selecting exact paths or IDs, path globs, fields and size order;
+page the written-file list with kind `artifact-extraction`.
+
+## Incomplete members and reader limits
+
 A malformed or truncated member leaves earlier observations available with
 unknown coverage. Blank or malformed permissions remain unknown, including
 whether a member is executable.
+
+A short member header fails inspection even when earlier members were
+readable. When the partial inventory is inline, read those members in
+`details.partial_observation.normalized_result.occurrences`. A budgeted
+summary omits the members. Follow `details.partial_observation_delivery.next`
+when present, or repeat the CLI inspection with `--detail complete`.
+
+For example, if a complete member ends at byte offset 70 and only six bytes
+of the next header remain, `details` reports
+`failure_kind: "truncated"`, `field: "header"`, `offset: 70`,
+`available_bytes: 6` and `required_bytes: 60`. These byte counts describe
+that header alone. Obtain the complete archive before retrying. Raising
+`header_count` cannot supply the missing bytes.
 
 Reader admission uses `artifact_limits.ar`: `header_count` (100,000 by default,
 including symbol and name-table headers), `name_bytes` (4 KiB per extended name),

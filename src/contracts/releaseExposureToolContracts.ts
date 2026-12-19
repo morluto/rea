@@ -6,7 +6,6 @@ import type { ToolContract } from "./toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 
-/** Read-only report of what static analysis recovers from one shipped artifact. */
 export const RELEASE_EXPOSURE_TOOL_CONTRACTS = [
   {
     name: "audit_release_exposure",

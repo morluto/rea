@@ -43,15 +43,16 @@ import {
   type AnalysisCallerLifetime,
 } from "../domain/analysisErrorBase.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import { ok as javaProbeOk, err, ok } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import type { GhidraSeedReport } from "./GhidraAnalysisSeeds.js";
 import type { GhidraDisabledAnalyzerReport } from "./GhidraDisabledAnalyzers.js";
+import type { GhidraAnalyzerOptionReport } from "./GhidraAnalyzerOptions.js";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-// Fake-backed provider coverage; real Ghidra verification lives in
-// `npm run verify:ghidra` and its focused variants.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS } from "../domain/analysisResourceLimits.js";
@@ -100,12 +101,21 @@ import { GhidraProvider } from "./GhidraProvider.js";
 import type { GhidraExtensionResult } from "./extensions/GhidraExtensions.js";
 import { GhidraClient, type GhidraTargetSnapshot } from "./GhidraClient.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
+import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import {
   ghidraMissingProgramGuidance,
+  ghidraProjectOwnerGuidance,
+  ghidraRejectedSettingGuidance,
   ghidraStartupTimeoutGuidance,
 } from "./GhidraSessionErrorProjection.js";
 import { GhidraLaunchError, GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { strippedMachoWithMain } from "./GhidraMachoEntryHint.fixture.js";
+import { ghidraMachoMainEntryCandidate } from "./GhidraMachoEntryHint.js";
+import {
+  ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+  encryptedMacho,
+  encryptedUniversalMacho,
+} from "../domain/apple/machoEncryption.fixture.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -119,6 +129,7 @@ import {
 } from "./GhidraSessionValues.js";
 import type { Result } from "../domain/result.js";
 import { GhidraSessionError } from "./GhidraSessionError.js";
+import { GhidraRemoteError } from "./protocol.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { silentLogger } from "../logger.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -138,6 +149,10 @@ import {
 import { AnalysisSnapshotCache } from "../application/binary/AnalysisSnapshotCache.js";
 import { createEvidence } from "../domain/evidence.js";
 import { createEvidenceBundle } from "../domain/evidenceBundle.js";
+import {
+  snapshotBinding,
+  snapshotMatchesProfile,
+} from "../domain/analysisSnapshot.js";
 import {
   admittedRawLoad,
   rawLoadAtEntry,
@@ -479,6 +494,49 @@ it("carries the inspected release identity into the production launcher", async 
   await client.close();
 });
 
+it("launches the installation that resolved the profile without probing Java again", async () => {
+  const base = installationHost();
+  let probes = 0;
+  const launchers: GhidraHeadlessLauncher[] = [];
+  const ghidra = provider(
+    {
+      ...base,
+      probeJava: (command, environment, options) => {
+        probes++;
+        return base.probeJava(command, environment, options);
+      },
+    },
+    (options) => {
+      launchers.push(options.launcher as GhidraHeadlessLauncher);
+      return {
+        start: () => Promise.resolve(ok(sessionInfo())),
+        callTool: () => Promise.resolve(ok(null)),
+        close: () => Promise.resolve(ok(null)),
+      };
+    },
+  );
+  const target = executableTarget("elf", "x86_64");
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok || resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const { profile, createClient } = resolved.value;
+  if (createClient === undefined)
+    throw new Error("Expected an installation-bound client factory");
+  expect(probes).toBe(1);
+
+  const bound = createClient(target, profile);
+  expect((await bound.execute("health", {})).ok).toBe(true);
+  await bound.close();
+  expect(probes).toBe(1);
+  expect(launchers).toHaveLength(1);
+
+  const other = createClient(executableTarget("pe", "x86_64"), profile);
+  expect((await other.execute("health", {})).ok).toBe(true);
+  await other.close();
+  expect(probes).toBe(2);
+  await ghidra.closeOwnedResources();
+});
+
 describe("Ghidra provider", () => {
   it("commits DOS loader and real-mode language while retaining the CPU family", async () => {
     const ghidra = provider();
@@ -632,7 +690,6 @@ describe("Ghidra Xtensa ELF support", () => {
     const parsed = parseExecutableHeader(elf(1, 1, 94), "x64");
     if (!parsed.ok || parsed.value.architecture !== "xtensa")
       throw new Error("Expected valid Xtensa ELF target");
-    // Target resolution adds what `.xtensa.info` declares to the header facts.
     const target: BinaryTarget = {
       path: "/tmp/esp32s3.elf",
       sha256: "a".repeat(64),
@@ -830,7 +887,7 @@ describe("Ghidra Mach-O slice support", () => {
       ]),
     );
   });
-  it("refuses universal targets whose selected slice cannot be enforced", () => {
+  it("admits universal targets with an admitted slice and refuses unenforceable ones", () => {
     const ghidra = provider();
     const universal: BinaryTarget = {
       path: "/tmp/fixture",
@@ -843,24 +900,75 @@ describe("Ghidra Mach-O slice support", () => {
     };
 
     expect(ghidra.inspectTargetSupport(universal)).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-      reason: expect.stringContaining("universal Mach-O"),
-      diagnostics: {
-        architecture: "arm64",
-        available_architectures: ["x86_64", "arm64"],
-      },
+      status: "supported",
     });
     expect(
       ghidra.inspectTargetSupport(executableTarget("mach-o", "arm64")),
     ).toMatchObject({ status: "supported" });
-
-    expect(
-      ghidra.inspectTargetSupport({
-        ...universal,
-        availableArchitectures: ["arm64"] as const,
-      }),
-    ).toMatchObject({ status: "supported" });
+    for (const unenforceable of [
+      { ...universal, availableArchitectures: ["x86_64"] as const },
+      {
+        path: universal.path,
+        sha256: universal.sha256,
+        kind: "executable",
+        format: "mach-o",
+        architecture: "arm64",
+        availableArchitectures: ["x86_64", "arm64"],
+      } satisfies BinaryTarget,
+    ])
+      expect(ghidra.inspectTargetSupport(unenforceable)).toMatchObject({
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: expect.stringContaining("universal Mach-O"),
+        diagnostics: {
+          architecture: "arm64",
+          available_architectures: unenforceable.availableArchitectures,
+        },
+      });
+  });
+  it("opens a selected project's universal Program under its container digest", async () => {
+    const root = await createTestTempDirectory("rea-universal-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    const options: GhidraClientOptions[] = [];
+    const ghidra = provider(
+      installationHost(),
+      (clientOptions) => {
+        options.push(clientOptions);
+        return {
+          start: async () => ok(sessionInfo()),
+          callTool: async () => ok(null),
+          close: async () => ok(null),
+        };
+      },
+      { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+    );
+    onTestFinished(async () => {
+      await ghidra.closeOwnedResources();
+    });
+    const target: BinaryTarget = {
+      path: "/tmp/fixture",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "mach-o-universal",
+      architecture: "arm64",
+      availableArchitectures: ["x86_64", "arm64"],
+      universalSlice: { offset: 0, size: 32 },
+    };
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok) throw resolved.error;
+    if (resolved.value.profile === null)
+      throw new Error("Expected a bound Ghidra profile");
+    const client = ghidra.createClient(target, resolved.value.profile);
+    await client.execute("list_procedures", {});
+    await client.close();
+    expect(options).toMatchObject([
+      {
+        existingProject: true,
+        universalSlice: { offset: 0, size: 32 },
+        universalContainerImport: true,
+      },
+    ]);
   });
 });
 
@@ -948,14 +1056,10 @@ describe("Ghidra platform support", () => {
       if (!resolved.ok) throw resolved.error;
       return resolved.value.profile?.parameters.loader_relocation_semantics;
     };
-    // Windows P0 cannot mark blocks volatile, so its snapshots must not replay
-    // as volatile-protected pseudocode.
     expect(await semantics("win32")).toBe("read-only-relocation-limitations");
     expect(await semantics("linux")).toBe(
       "volatile-unapplied-relocation-destinations",
     );
-    // A caller's existing project is read-only too, so its saved results must
-    // not match a profile that predates the relocation limitation.
     expect(
       existingGhidraAnalysisProfile(
         peTarget("x86_64"),
@@ -1152,8 +1256,8 @@ describe("Ghidra Windows platform support", () => {
     ).toMatchObject({
       status: "unsupported",
       code: "target_format_unsupported",
+      reason: expect.stringContaining("#elf-targets-on-windows"),
     });
-    // ARM64 PE is admitted on Windows P0 (bounded; see docs/providers/windows-ghidra-p0.md).
     expect(
       ghidra.inspectTargetSupport(executableTarget("pe", "arm64")).status,
     ).toBe("supported");
@@ -1361,6 +1465,70 @@ describe("Ghidra Windows PE fixture admission", () => {
           });
         }
       }
+    }
+  });
+});
+
+describe("Ghidra companion dSYM profile binding", () => {
+  it("commits a sibling dSYM digest into the analysis profile so saved snapshots invalidate when it changes", async () => {
+    const root = await createTestTempDirectory("rea-ghidra-companion-");
+    const targetPath = join(root, "target");
+    const dwarf = join(
+      `${targetPath}.dSYM`,
+      "Contents",
+      "Resources",
+      "DWARF",
+      "target",
+    );
+    const target: BinaryTarget = {
+      path: targetPath,
+      sha256: createHash("sha256").update("target bytes").digest("hex"),
+      kind: "executable",
+      format: "mach-o",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+    };
+    const ghidra = provider();
+    try {
+      const baseline = await ghidra.resolveAnalysisProfile(target);
+      if (!baseline.ok) throw baseline.error;
+      const baselineProfile = baseline.value.profile;
+      if (baselineProfile === null)
+        throw new Error("Expected a bound Ghidra profile");
+      expect(baselineProfile.parameters).not.toHaveProperty(
+        "companion_dsym_sha256",
+      );
+
+      await mkdir(
+        join(`${targetPath}.dSYM`, "Contents", "Resources", "DWARF"),
+        { recursive: true },
+      );
+      await writeFile(dwarf, "companion v1");
+      const first = await ghidra.resolveAnalysisProfile(target);
+      if (!first.ok) throw first.error;
+      const firstProfile = first.value.profile;
+      if (firstProfile === null)
+        throw new Error("Expected a bound Ghidra profile");
+      expect(firstProfile.parameters.companion_dsym_sha256).toBe(
+        createHash("sha256").update("companion v1").digest("hex"),
+      );
+      expect(firstProfile.digest).not.toBe(baselineProfile.digest);
+      expect(
+        snapshotMatchesProfile(snapshotBinding(baselineProfile), firstProfile),
+      ).toBe(false);
+
+      await writeFile(dwarf, "companion v2");
+      const changed = await ghidra.resolveAnalysisProfile(target);
+      if (!changed.ok) throw changed.error;
+      const changedProfile = changed.value.profile;
+      if (changedProfile === null)
+        throw new Error("Expected a bound Ghidra profile");
+      expect(changedProfile.parameters.companion_dsym_sha256).toBe(
+        createHash("sha256").update("companion v2").digest("hex"),
+      );
+      expect(changedProfile.digest).not.toBe(firstProfile.digest);
+    } finally {
+      await ghidra.closeOwnedResources();
     }
   });
 });
@@ -1756,7 +1924,6 @@ describe("Ghidra client projection", () => {
     expect(result.value.limitations).not.toContainEqual(
       expect.stringContaining("The bridge is verified against"),
     );
-    // An x86-64 target keeps the x86-64 record and drops the AArch64 one.
     expect(result.value.limitations).toEqual(
       expect.arrayContaining([
         ...ghidraKnownProviderDefectLimitations("12.2", {
@@ -1908,7 +2075,7 @@ describe("Ghidra result projection", () => {
   });
 });
 
-const remoteFailure = (remoteCode: string, message: string) =>
+const remoteFailure = (remoteCode: string, message: string, cause?: unknown) =>
   provider(installationHost(), () => ({
     start: () => Promise.resolve(ok(sessionInfo())),
     callTool: () =>
@@ -1918,7 +2085,7 @@ const remoteFailure = (remoteCode: string, message: string) =>
             "remote",
             message,
             { remote_code: remoteCode },
-            { remoteCode },
+            { remoteCode, ...(cause === undefined ? {} : { cause }) },
           ),
         ),
       ),
@@ -2118,9 +2285,11 @@ const missingMachoMain = async (options: {
           size: number,
         ) => Promise<T>,
       ) => {
-        snapshot.reads += 1;
-        if (options.snapshotFailure !== undefined)
-          return err(options.snapshotFailure);
+        if (read === ghidraMachoMainEntryCandidate) {
+          snapshot.reads += 1;
+          if (options.snapshotFailure !== undefined)
+            return err(options.snapshotFailure);
+        }
         return ok(
           await read(
             async (position, length) =>
@@ -2156,6 +2325,334 @@ const missingMachoMain = async (options: {
   }
 };
 
+const machoAddressExecution = async (
+  image: Buffer,
+  project?: {
+    readonly session: GhidraSessionInfo;
+    readonly environment: Readonly<Record<string, string>>;
+  },
+  target: BinaryTarget = executableTarget("mach-o", "arm64"),
+) => {
+  const ghidra = provider(
+    installationHost(),
+    () => ({
+      start: async () => ok(project?.session ?? sessionInfo()),
+      callTool: async () => ok("0x100000460"),
+      readTargetSnapshotRanges: async <T>(
+        read: (
+          range: (position: number, length: number) => Promise<Uint8Array>,
+          size: number,
+        ) => Promise<T>,
+      ) =>
+        ok(
+          await read(
+            async (position, length) =>
+              image.subarray(position, position + length),
+            image.byteLength,
+          ),
+        ),
+      close: async () => ok(null),
+    }),
+    project?.environment,
+  );
+  onTestFinished(async () => {
+    await ghidra.closeOwnedResources();
+  });
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok) throw resolved.error;
+  if (resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const client = ghidra.createClient(target, resolved.value.profile);
+  try {
+    const result = await client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    if (!result.ok) throw result.error;
+    return result.value;
+  } finally {
+    await client.close();
+  }
+};
+
+const machoAddressLimitations = async (
+  ...args: Parameters<typeof machoAddressExecution>
+) => (await machoAddressExecution(...args)).limitations;
+
+const selectedProject = async () => {
+  const root = await createTestTempDirectory("rea-encrypted-project-");
+  await mkdir(join(root, "selected.rep"));
+  await writeFile(join(root, "selected.gpr"), "marker");
+  return {
+    session: {
+      ...sessionInfo(),
+      read_only: true,
+      existing_project: true as const,
+      analysis_complete: null,
+      capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+        (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+      ),
+    },
+    environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+  };
+};
+
+const encryptedUniversalTarget: BinaryTarget = {
+  path: "/tmp/fixture",
+  sha256: "a".repeat(64),
+  kind: "executable",
+  format: "mach-o-universal",
+  architecture: "arm64",
+  availableArchitectures: ["arm64"],
+  universalSlice: {
+    offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+    size: 0x8000,
+  },
+};
+
+describe("Ghidra results on an encrypted Mach-O slice", () => {
+  it("states the ciphertext range on results from an encrypted slice", async () => {
+    const limitations = await machoAddressLimitations(encryptedMacho(1));
+    expect(
+      limitations.filter((line) =>
+        line.includes(
+          "are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000",
+        ),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("leaves a selected project's ciphertext addresses unknown", async () => {
+    const limitations = await machoAddressLimitations(
+      encryptedMacho(1),
+      await selectedProject(),
+    );
+    const notes = limitations.join("\n");
+    expect(notes).toContain("are ciphertext (cryptid 1);");
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "whether its program memory still holds this ciphertext, and at which addresses, is unknown",
+    );
+  });
+
+  it("leaves addresses unknown when Ghidra selects the slice from a universal file", async () => {
+    const limitations = await machoAddressLimitations(
+      encryptedUniversalMacho(1),
+      undefined,
+      encryptedUniversalTarget,
+    );
+    const notes = limitations.join("\n");
+    expect(notes).toContain(
+      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Ghidra loaded the universal container and selected this slice itself; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("adds no encryption limitation for an unencrypted slice", async () => {
+    const limitations = await machoAddressLimitations(encryptedMacho(0));
+    expect(limitations.join("\n")).not.toMatch(/ciphertext|Encryption status/u);
+  });
+});
+
+describe("Ghidra program addresses on a thin Mach-O", () => {
+  it("states that a fresh import keeps the image's declared addresses", async () => {
+    const execution = await machoAddressExecution(encryptedMacho(0));
+    expect(execution.imageDeclaredAddresses).toBe(true);
+  });
+
+  it("does not claim declared addresses for a selected project, which may be rebased", async () => {
+    const execution = await machoAddressExecution(
+      encryptedMacho(0),
+      await selectedProject(),
+    );
+    expect(execution.imageDeclaredAddresses).toBeUndefined();
+  });
+
+  it("does not claim declared addresses when Ghidra selects the slice from a universal file", async () => {
+    const execution = await machoAddressExecution(
+      encryptedUniversalMacho(0),
+      undefined,
+      encryptedUniversalTarget,
+    );
+    expect(execution.imageDeclaredAddresses).toBeUndefined();
+  });
+});
+/** A Mach-O session whose encryption reads follow `reads` in order, then succeed. */
+const encryptionReadSession = async (
+  reads: (() => Promise<GhidraSessionError | undefined>)[],
+) => {
+  const image = encryptedMacho(1);
+  const counts = { reads: 0, readyCalls: 0 };
+  const ghidra = provider(installationHost(), () => ({
+    start: async () => ok(sessionInfo()),
+    callTool: async () => ok("0x100000460"),
+    callToolIfReady: async () => {
+      counts.readyCalls += 1;
+      return ok([]);
+    },
+    readTargetSnapshotRanges: async <T>(
+      read: (
+        range: (position: number, length: number) => Promise<Uint8Array>,
+        size: number,
+      ) => Promise<T>,
+    ) => {
+      const failure = await reads[counts.reads++]?.();
+      if (failure !== undefined) return err(failure);
+      return ok(
+        await read(
+          async (position, length) =>
+            image.subarray(position, position + length),
+          image.byteLength,
+        ),
+      );
+    },
+    close: async () => ok(null),
+  }));
+  onTestFinished(async () => {
+    await ghidra.closeOwnedResources();
+  });
+  const target = executableTarget("mach-o", "arm64");
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok) throw resolved.error;
+  if (resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const client = ghidra.createClient(target, resolved.value.profile);
+  onTestFinished(async () => {
+    await client.close();
+  });
+  return { client, counts };
+};
+
+const ciphertextNotes = (limitations: readonly string[]) =>
+  limitations.filter((line) => line.includes("are ciphertext (cryptid 1)"));
+
+describe("Ghidra encryption reads that do not complete", () => {
+  it("reports a cancelled read with the caller's reason and reads again on the next request", async () => {
+    const reason = new Error("controlled caller cancellation");
+    const { client, counts } = await encryptionReadSession([
+      async () =>
+        new GhidraSessionError(
+          "cancelled",
+          "Ghidra target snapshot read or finalization did not complete",
+          {},
+          { cancellation: { reason } },
+        ),
+    ]);
+    const cancelled = await client.execute("health", {});
+    if (cancelled.ok) throw new Error("Expected the cancelled read to fail");
+    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancelled.error.cause).toBe(reason);
+    const retried = await client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    if (!retried.ok) throw retried.error;
+    expect(counts.reads).toBe(2);
+    expect(ciphertextNotes(retried.value.limitations)).toHaveLength(1);
+  });
+
+  it("keeps the cancellation beside a descriptor whose close failed", async () => {
+    const reason = new Error("controlled caller cancellation");
+    const cleanup = new ProviderCleanupError(
+      "ghidra",
+      ["controlled snapshot descriptor"],
+      { reason: "controlled close failure" },
+    );
+    const lease = new AnalysisCleanupLease(async () => {}, [
+      "controlled snapshot descriptor",
+    ]);
+    lease.bindCleanupError(cleanup);
+    onTestFinished(() => lease.release());
+    const { client, counts } = await encryptionReadSession([
+      async () =>
+        new GhidraSessionError(
+          "cancelled",
+          "Ghidra target snapshot read or finalization did not complete",
+          {},
+          { cancellation: { reason } },
+        ).withCleanupFailure(cleanup),
+    ]);
+    const failed = await client.execute("health", {});
+    if (failed.ok) throw new Error("Expected the cancelled read to fail");
+    expect(failed.error.cleanupIncomplete).toBe(true);
+    expect(failed.error.cleanupResources).toEqual([
+      "controlled snapshot descriptor",
+    ]);
+    const primary = failed.error.cleanupPrimary;
+    expect(primary).toBeInstanceOf(AnalysisCancelledError);
+    expect(primary?.cause).toBe(reason);
+    await lease.release();
+    const retried = await client.execute("health", {});
+    expect(retried.ok).toBe(true);
+    expect(counts.reads).toBe(2);
+  });
+
+  it("keeps an unreadable slice's unknown status without reading it again", async () => {
+    const { client, counts } = await encryptionReadSession([
+      async () =>
+        new GhidraSessionError(
+          "protocol",
+          "Ghidra target snapshot read or finalization did not complete",
+        ),
+    ]);
+    for (let request = 0; request < 2; request += 1) {
+      const result = await client.execute("procedure_address", {
+        procedure: "0x100000460",
+      });
+      if (!result.ok) throw result.error;
+      expect(result.value.limitations).toContain(
+        "Encryption status of the analyzed Mach-O slice is unknown: its bytes could not be read (Ghidra target snapshot read or finalization did not complete). Results may be derived from ciphertext.",
+      );
+    }
+    expect(counts.reads).toBe(1);
+  });
+
+  it("shares one read between concurrent first requests", async () => {
+    const gate = createDeferred<undefined>();
+    const { client, counts } = await encryptionReadSession([
+      () => gate.promise,
+    ]);
+    const first = client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    const second = client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    gate.resolve(undefined);
+    const results = await Promise.all([first, second]);
+    for (const result of results) {
+      if (!result.ok) throw result.error;
+      expect(ciphertextNotes(result.value.limitations)).toHaveLength(1);
+    }
+    expect(counts.reads).toBe(1);
+  });
+
+  it("answers no ready-only inventory before the read completes", async () => {
+    const gate = createDeferred<undefined>();
+    const { client, counts } = await encryptionReadSession([
+      () => gate.promise,
+    ]);
+    const started = client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    await waitFor(() => {
+      expect(counts.reads).toBe(1);
+    });
+    expect(await client.executeIfReady?.("list_procedures", {})).toBe(
+      undefined,
+    );
+    expect(counts.readyCalls).toBe(0);
+    gate.resolve(undefined);
+    const completed = await started;
+    if (!completed.ok) throw completed.error;
+    const ready = await client.executeIfReady?.("list_procedures", {});
+    if (ready === undefined || !ready.ok)
+      throw new Error("Expected a ready-only inventory after the read");
+    expect(ciphertextNotes(ready.value.limitations)).toHaveLength(1);
+  });
+});
+
 describe("Ghidra missing main on a Mach-O with LC_MAIN", () => {
   it.each(["main", "_main", "MAIN", " main "])(
     "names the LC_MAIN entry address for %j on a thin Mach-O",
@@ -2179,7 +2676,6 @@ describe("Ghidra missing main on a Mach-O with LC_MAIN", () => {
       expect(projected.remediation.action).toContain(
         'by setting procedure to "0x100000460"',
       );
-      // Recovery names contract fields and operations; each adapter renders its spelling.
       expect(projected.remediation.action).not.toMatch(
         /\bCLI\b|\brea \b|MCP|--/u,
       );
@@ -2358,7 +2854,6 @@ describe("Ghidra file-offset outcome projection", () => {
     "reports %s as a conforming address without an exact offset",
     async (remoteCode, outcome, message, recovery) => {
       const client = await createElfClient(remoteFailure(remoteCode, message));
-      // A non-canonical spelling the bridge accepts survives verbatim.
       onTestFinished(async () => {
         await client.close();
       });
@@ -2502,6 +2997,250 @@ describe("Ghidra byte-search cursor projection", () => {
   });
 });
 
+describe("Ghidra instruction search", () => {
+  const instructionPage = (maxInstructions: number) => ({
+    matches: [],
+    searched: {
+      scope: "program",
+      ranges: [{ start: "0x1000", end: "0x10ff" }],
+      skipped: [],
+      instructions: 0,
+      first: null,
+      last: null,
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: maxInstructions,
+    },
+    truncated: false,
+    complete: true,
+    next_cursor: null,
+  });
+
+  const capturingClient = async (
+    environment: Readonly<Record<string, string>> = {},
+  ) => {
+    const calls: { operation: string; input: unknown }[] = [];
+    const client = await createElfClient(
+      provider(
+        installationHost(),
+        () => ({
+          start: () => Promise.resolve(ok(sessionInfo())),
+          callTool: (operation: string, input: unknown) => {
+            calls.push({ operation, input });
+            const budget = (input as { max_instructions: number })
+              .max_instructions;
+            return Promise.resolve(ok(instructionPage(budget)));
+          },
+          close: () => Promise.resolve(ok(null)),
+        }),
+        environment,
+      ),
+    );
+    onTestFinished(async () => {
+      await client.close();
+    });
+    return { client, calls };
+  };
+
+  it.each([
+    [{}, 1_000_000],
+    [{ REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS: "25" }, 25],
+  ] as const)(
+    "sends the effective instruction budget with the request (%o)",
+    async (environment, expected) => {
+      const { client, calls } = await capturingClient(environment);
+      const result = await client.execute("search_instructions", {
+        mnemonic: "cpuid",
+      });
+      if (!result.ok) throw result.error;
+      expect(calls).toEqual([
+        {
+          operation: "search_instructions",
+          input: {
+            mnemonic: "cpuid",
+            mode: "literal",
+            case_sensitive: false,
+            document: null,
+            limit: 100,
+            max_instructions: expected,
+          },
+        },
+      ]);
+      expect(result.value.result).toMatchObject({
+        budget: { max_instructions: expected },
+      });
+      expect(result.value.limitations.join("\n")).toContain(
+        "ghidra.instruction_search_max_instructions",
+      );
+    },
+  );
+
+  it("applies a runtime budget override to the next request", async () => {
+    const config = parseConfig({ GHIDRA_INSTALL_DIR: INSTALL });
+    if (!config.ok) throw config.error;
+    const budgets: unknown[] = [];
+    const ghidra = new GhidraProvider(
+      runtimeAnalysisConfig(config.value, () => ({
+        revision: 1,
+        overrides: { "ghidra.instruction_search_max_instructions": 7 },
+      })),
+      silentLogger,
+      {},
+      installationHost(),
+      () => ({
+        start: () => Promise.resolve(ok(sessionInfo())),
+        callTool: (_operation: string, input: unknown) => {
+          const budget = (input as { max_instructions: number })
+            .max_instructions;
+          budgets.push(budget);
+          return Promise.resolve(ok(instructionPage(budget)));
+        },
+        close: () => Promise.resolve(ok(null)),
+      }),
+    );
+    const client = await createElfClient(ghidra);
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("search_instructions", {
+      scalar: "42",
+    });
+    if (!result.ok) throw result.error;
+    expect(budgets).toEqual([7]);
+  });
+
+  it("refuses an empty query before starting the bridge request", async () => {
+    const { client, calls } = await capturingClient();
+    const result = await client.execute("search_instructions", {
+      procedure: "main",
+    });
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("reports a cursor binding mismatch without schema repair", async () => {
+    const message =
+      "Instruction search cursor does not match this search. It is bound to the target, analysis profile (including a selected Ghidra project), query, scope, and document, and does not identify which of those differs.";
+    const client = await createElfClient(
+      remoteFailure("instruction_search_cursor_mismatch", message),
+    );
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("search_instructions", {
+      scalar: "0x2a",
+      cursor: "other-context",
+    });
+    if (result.ok) throw new Error("Expected a cursor binding refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      retryable: false,
+      message,
+      details: {
+        operation: "search_instructions",
+        issues: [
+          {
+            path: ["cursor"],
+            observed: {
+              differing_component: "unknown",
+              bound_to: [
+                "target",
+                "analysis_profile",
+                "query",
+                "scope",
+                "document",
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(projected).not.toHaveProperty("recovery");
+  });
+
+  it.each(["mnemonic", "operand"] as const)(
+    "projects an invalid %s regex to that field path",
+    async (field) => {
+      const message =
+        "Invalid regex pattern [: Unclosed character class at index 0";
+      const client = await createElfClient(
+        remoteFailure(
+          "invalid_regex_pattern",
+          message,
+          new GhidraRemoteError(
+            "invalid_regex_pattern",
+            message,
+            undefined,
+            undefined,
+            field,
+          ),
+        ),
+      );
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const result = await client.execute("search_instructions", {
+        [field]: "[",
+        mode: "regex",
+      });
+      if (result.ok) throw new Error("Expected an invalid regex refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        retryable: false,
+        message,
+        details: {
+          operation: "search_instructions",
+          issues: [{ path: [field], reason: "invalid_format", message }],
+        },
+      });
+    },
+  );
+
+  it.each([undefined, "pattern"] as const)(
+    "keeps the pattern issue path for search_strings (field: %s)",
+    async (field) => {
+      const message =
+        "Invalid regex pattern [: Unclosed character class at index 0";
+      const client = await createElfClient(
+        remoteFailure(
+          "invalid_regex_pattern",
+          message,
+          field === undefined
+            ? undefined
+            : new GhidraRemoteError(
+                "invalid_regex_pattern",
+                message,
+                undefined,
+                undefined,
+                field,
+              ),
+        ),
+      );
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const result = await client.execute("search_strings", {
+        pattern: "[",
+        mode: "regex",
+      });
+      if (result.ok) throw new Error("Expected an invalid regex refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        message,
+        details: {
+          operation: "search_strings",
+          issues: [{ path: ["pattern"], reason: "invalid_format", message }],
+        },
+      });
+    },
+  );
+});
+
 describe("Ghidra decompiler failure projection", () => {
   it("reports a procedure decompiler failure without blaming the environment", async () => {
     const code = "decompile_failed";
@@ -2533,7 +3272,6 @@ describe("Ghidra decompiler failure projection", () => {
       "facet_availability.pseudocode",
     );
     expect(projected.remediation.action).not.toContain("rea doctor");
-    // A one-shot invocation has released the session it would reuse.
     const invocation = projectAnalysisError(result.error, "invocation");
     expect(invocation).toMatchObject({
       code: "execution_failure",
@@ -2676,7 +3414,6 @@ describe("Ghidra decompile deadline for a finished invocation", () => {
         "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS",
       );
       expect(invocationAction).toMatch(/\b(?:unset|remove|clear)\b/iu);
-      // At the effective ceiling, the recovery cannot offer a higher value.
       const offersIncrease =
         /\b(?:above|higher|greater|increase|raise)\b/iu.test(invocationAction);
       expect(offersIncrease).toBe(seconds < 2_147_483);
@@ -2731,7 +3468,6 @@ describe("Ghidra decompile deadline for a finished invocation", () => {
         existingProject ? "existing-project" : "fresh-import",
         true,
       );
-      // Cancellation closed the session, so no caller is told it remains.
       expect(invocation.message).toBe(continuing.message);
       expect(continuing.message).not.toContain(GHIDRA_SESSION_RETAINED);
       expect(continuing.message.includes("REA_GHIDRA_PROJECT_PATH")).toBe(
@@ -2812,8 +3548,6 @@ describe("Ghidra failures during cancellation cleanup", () => {
         cleanupFailed ? "cleanup_incomplete" : projectedCode,
       );
       expect(projected.message).toContain(message);
-      // A one-shot invocation never inherits a session it has released,
-      // including inside a composed cleanup failure's child diagnostics.
       const invocation = JSON.stringify(
         projectAnalysisError(result.error, "invocation"),
       );
@@ -3547,7 +4281,6 @@ it("shares one session snapshot across callers while isolating cancellation and 
   });
   expect(snapshotReads).toBe(1);
   await client.close();
-  // The completed producer needs no stop; active-close joining is covered below.
   expect(snapshotSignal?.aborted).toBe(false);
 });
 
@@ -4047,8 +4780,6 @@ it("preserves a draining NativeAOT physical failure before later caller cancella
   ]);
   lease.bindCleanupError(cleanup);
   onTestFinished(() => lease.release());
-  // The reader resumes first. Abort after its result settles the shared producer,
-  // while the caller is still awaiting consumption of that completed result.
   void fixture.snapshot.promise.then(() =>
     queueMicrotask(() => secondCaller.abort("late second caller")),
   );
@@ -4743,20 +5474,32 @@ describe("Ghidra PDB coverage", () => {
   );
 });
 
-const executableTarget = (
+function executableTarget(
+  format: "elf" | "mach-o",
+  architecture: Exclude<
+    Extract<BinaryTarget, { format: "pe" }>["architecture"],
+    "arm"
+  >,
+): BinaryTarget;
+function executableTarget(
+  format: "pe",
+  architecture: Extract<BinaryTarget, { format: "pe" }>["architecture"],
+): BinaryTarget;
+function executableTarget(
   format: "mach-o" | "elf" | "pe",
   architecture: Extract<BinaryTarget, { format: "pe" }>["architecture"],
-): BinaryTarget =>
-  format === "pe"
+): BinaryTarget {
+  return format === "pe"
     ? peTarget(architecture)
-    : {
+    : ({
         path: "/tmp/fixture",
         sha256: "a".repeat(64),
         kind: "executable",
         format,
         architecture,
         availableArchitectures: [architecture],
-      };
+      } as BinaryTarget);
+}
 
 const peTarget = (
   architecture: Extract<BinaryTarget, { format: "pe" }>["architecture"],
@@ -4938,7 +5681,6 @@ describe("compatible Ghidra builds", () => {
     const openDefects = ghidraKnownProviderDefectLimitations("12.3");
     expect(unverified).toBeTypeOf("string");
     expect(openDefects).toHaveLength(1);
-    // Health does not depend on flow recovery, so no switch defect applies.
     expect(health.ok && health.value.limitations).toEqual(
       expect.arrayContaining([unverified]),
     );
@@ -4996,17 +5738,22 @@ it("projects Ghidra startup failure and its incomplete cleanup together", async 
     });
 });
 
-/** Project one Ghidra deadline failure for the selected caller lifetime. */
 const ghidraTimedOut = async (
   phase: "start" | "request",
   message: string,
   environment: Readonly<Record<string, string>> = {},
-  callerLifetime: AnalysisCallerLifetime = "continuing",
+  {
+    callerLifetime = "continuing",
+    diagnostics = {},
+  }: {
+    readonly callerLifetime?: AnalysisCallerLifetime;
+    readonly diagnostics?: Readonly<Record<string, JsonValue>>;
+  } = {},
 ) => {
   const failure = new GhidraSessionError(
     "timeout",
     message,
-    { failure_kind: "timeout" },
+    { failure_kind: "timeout", ...diagnostics },
     { timeoutMs: 250 },
   );
   const ghidra = provider(
@@ -5033,6 +5780,48 @@ const ghidraTimedOut = async (
 };
 
 describe("Ghidra deadline guidance", () => {
+  it.each([
+    {
+      recorded: {
+        configured_jvm_max_heap: "2G",
+        configured_jvm_max_heap_source: "default",
+      },
+      heap: "Ghidra's JVM ran with -Xmx2G (REA's default; GHIDRA_HEADLESS_MAXMEM, then GHIDRA_MAXMEM, override it).",
+    },
+    {
+      recorded: {
+        configured_jvm_max_heap: "8G",
+        configured_jvm_max_heap_source: "GHIDRA_HEADLESS_MAXMEM",
+      },
+      heap: "Ghidra's JVM ran with -Xmx8G (from GHIDRA_HEADLESS_MAXMEM).",
+    },
+    {
+      recorded: {},
+      heap: "REA did not record the JVM heap for this Ghidra launch; GHIDRA_HEADLESS_MAXMEM, then GHIDRA_MAXMEM, select it.",
+    },
+  ])(
+    "reports the launch's recorded heap after a startup timeout ($recorded)",
+    async ({ recorded, heap }) => {
+      const elapsed = "Ghidra startup deadline elapsed";
+      for (const lifetime of ["invocation", "continuing"] as const) {
+        const projected = await ghidraTimedOut(
+          "start",
+          elapsed,
+          {},
+          { callerLifetime: lifetime, diagnostics: recorded },
+        );
+        expect(projected).toMatchObject({
+          code: "provider_timeout",
+          details: { diagnostics: recorded },
+        });
+        expect(projected.remediation.action).toContain(
+          `${heap} The timeout does not show whether heap pressure slowed Ghidra; if the host has free memory, a larger GHIDRA_HEADLESS_MAXMEM in the environment that starts REA is a control to review`,
+        );
+        expect(projected.message).not.toContain("heap");
+      }
+    },
+  );
+
   it("names the startup deadline setting and its value when startup times out", async () => {
     const projected = await ghidraTimedOut(
       "start",
@@ -5211,16 +6000,14 @@ describe("Ghidra startup deadline for a finished invocation", () => {
         environment.REA_GHIDRA_PROJECT_PATH = join(root, "large.gpr");
       }
       const elapsed = "Ghidra startup deadline elapsed";
-      const invocation = await ghidraTimedOut(
-        "start",
-        elapsed,
-        environment,
-        "invocation",
-      );
+      const invocation = await ghidraTimedOut("start", elapsed, environment, {
+        callerLifetime: "invocation",
+      });
       const continuing = await ghidraTimedOut("start", elapsed, environment);
       const guidance = ghidraStartupTimeoutGuidance(
         250,
         existingProject ? "existing-project" : "fresh-import",
+        undefined,
       );
       expect(invocation).toMatchObject({
         code: "provider_timeout",
@@ -5241,7 +6028,6 @@ describe("Ghidra startup deadline for a finished invocation", () => {
           },
         },
       });
-      // Existing-project mode runs no auto-analysis to disable.
       expect(
         invocation.remediation.action.includes("REA_GHIDRA_DISABLED_ANALYZERS"),
       ).toBe(!existingProject);
@@ -5285,7 +6071,11 @@ describe("Ghidra startup deadline for a finished invocation", () => {
     }));
     const result = await (await createElfClient(ghidra)).execute("health", {});
     if (result.ok) throw new Error("Expected the composed startup failure");
-    const guidance = ghidraStartupTimeoutGuidance(250, "fresh-import");
+    const guidance = ghidraStartupTimeoutGuidance(
+      250,
+      "fresh-import",
+      undefined,
+    );
     const child = (lifetime: AnalysisCallerLifetime) =>
       projectAnalysisError(result.error, lifetime).details?.diagnostics;
     expect(projectAnalysisError(result.error, "invocation")).toMatchObject({
@@ -5318,7 +6108,7 @@ it("identifies checkpoint recovery for a timed-out startup", async () => {
       "start",
       "Ghidra startup deadline elapsed",
       { REA_GHIDRA_CHECKPOINT_DIR: root },
-      lifetime,
+      { callerLifetime: lifetime },
     );
     expect(projected).toMatchObject({
       code: "provider_timeout",
@@ -5389,8 +6179,6 @@ describe("the cancel grace launch control", () => {
     expect(cancellationNote(unset)).toContain(
       "within 2000 ms, as a decompilation does (REA_GHIDRA_CANCEL_GRACE_MS, default)",
     );
-    // Capabilities belong to no session, so they name the control and its
-    // default rather than claim a value the launch environment may override.
     for (const { capabilityNotes } of [selected, unset])
       expect([...capabilityNotes]).toEqual([
         expect.stringContaining(
@@ -5463,7 +6251,6 @@ describe("the checkpoint save wait launch control", () => {
         settings: [{ setting: "REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS" }],
       },
     });
-    // Without a checkpoint nothing applies the wait.
     const ephemeral = await open({
       REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "600001",
     });
@@ -5479,6 +6266,7 @@ const startFailure = async (
   stdout: string,
   environment: Readonly<Record<string, string>> = {},
   stderr = "",
+  selectProject = true,
 ) => {
   const root = await createTestTempDirectory("rea-missing-program-");
   await mkdir(join(root, "selected.rep"));
@@ -5520,7 +6308,9 @@ const startFailure = async (
       close: async () => ok(null),
     }),
     {
-      REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr"),
+      ...(selectProject
+        ? { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") }
+        : {}),
       ...environment,
     },
   );
@@ -5637,6 +6427,128 @@ describe("Ghidra missing project program", () => {
     expect(projected.remediation.action).not.toMatch(
       /TMP and TEMP.*allowed tree/iu,
     );
+  });
+});
+
+describe("Ghidra pre-script setting refusal", () => {
+  const refusal = `ERROR REPORT SCRIPT ERROR:  (HeadlessAnalyzer) java.lang.IllegalArgumentException: REA setting rejected: ${JSON.stringify(
+    {
+      setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+      constraint:
+        "names No Such Analyzer, which is not an analyzer in this Ghidra installation",
+    },
+  )}`;
+
+  it("reports the refused setting as a configuration error", async () => {
+    const projected = await startFailure(
+      refusal,
+      { REA_GHIDRA_DISABLED_ANALYZERS: "No Such Analyzer" },
+      "",
+      false,
+    );
+    const guidance = ghidraRejectedSettingGuidance(
+      "REA_GHIDRA_DISABLED_ANALYZERS",
+      "names No Such Analyzer, which is not an analyzer in this Ghidra installation",
+    );
+    expect(projected).toMatchObject({
+      code: "configuration_invalid",
+      retryable: false,
+      remediation: { action: guidance.remediationAction },
+      details: {
+        settings: [
+          {
+            setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+            constraint: guidance.constraint,
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(projected.details)).toContain("REA setting rejected");
+  });
+
+  it("reports a refused analyzer option against REA_GHIDRA_ANALYZER_OPTIONS", async () => {
+    const constraint =
+      'names option "No Such Option" of Decompiler Switch Analysis, which Ghidra did not register for this program';
+    const projected = await startFailure(
+      `ERROR REPORT SCRIPT ERROR:  (HeadlessAnalyzer) java.lang.IllegalArgumentException: REA setting rejected: ${JSON.stringify(
+        { setting: "REA_GHIDRA_ANALYZER_OPTIONS", constraint },
+      )}`,
+      { REA_GHIDRA_ANALYZER_OPTIONS: ANALYZER_OPTIONS_SETTING },
+      "",
+      false,
+    );
+    expect(projected).toMatchObject({
+      code: "configuration_invalid",
+      details: {
+        settings: [
+          {
+            setting: "REA_GHIDRA_ANALYZER_OPTIONS",
+            constraint: ghidraRejectedSettingGuidance(
+              "REA_GHIDRA_ANALYZER_OPTIONS",
+              constraint,
+            ).constraint,
+          },
+        ],
+      },
+    });
+  });
+
+  it("keeps the generic start failure for a setting the session did not pass", async () => {
+    const projected = await startFailure(refusal, {}, "", false);
+    expect(projected.code).toBe("execution_failure");
+  });
+});
+
+describe("Ghidra project owned by another user", () => {
+  const notOwned = (owner: string) =>
+    `ERROR Abort due to error: ghidra.util.NotOwnerException: Project is owned by ${owner} (HeadlessAnalyzer)  `;
+
+  const expectNotOwned = (
+    projected: Awaited<ReturnType<typeof startFailure>>,
+    owner: string,
+  ) => {
+    const guidance = ghidraProjectOwnerGuidance(owner);
+    expect(projected).toMatchObject({
+      code: "configuration_invalid",
+      retryable: false,
+      details: {
+        settings: [
+          {
+            setting: "REA_GHIDRA_PROJECT_PATH",
+            constraint: guidance.constraint,
+          },
+        ],
+      },
+    });
+    expect(projected.remediation.action).toBe(guidance.remediationAction);
+    expect(projected.message).toContain(JSON.stringify(owner));
+  };
+
+  it("reports the recorded owner against REA_GHIDRA_PROJECT_PATH", async () => {
+    const projected = await startFailure(notOwned("windowsuser"));
+    expectNotOwned(projected, "windowsuser");
+    expect(JSON.stringify(projected.details)).toContain(
+      "NotOwnerException: Project is owned by windowsuser",
+    );
+  });
+
+  it("keeps the owner diagnosis when later output exceeds the excerpt", async () => {
+    expectNotOwned(
+      await startFailure(
+        `${notOwned("windowsuser")}\n${"later output\n".repeat(7000)}`,
+      ),
+      "windowsuser",
+    );
+  });
+
+  it("keeps the generic start failure when no existing project is selected", async () => {
+    const projected = await startFailure(
+      notOwned("windowsuser"),
+      {},
+      "",
+      false,
+    );
+    expect(projected.code).toBe("execution_failure");
   });
 });
 
@@ -6000,6 +6912,205 @@ describe("Ghidra disabled analyzer options", () => {
   });
 });
 
+const REPAIR_FLOW = {
+  analyzer: "Non-Returning Functions - Discovered",
+  option: "Repair Flow Damage",
+  value: false,
+} as const;
+const SWITCH_TIMEOUT = {
+  analyzer: "Decompiler Switch Analysis",
+  option: "Analysis Decompiler Timeout (sec)",
+  value: 30,
+} as const;
+const ANALYZER_OPTIONS_SETTING = JSON.stringify({
+  [REPAIR_FLOW.analyzer]: { [REPAIR_FLOW.option]: REPAIR_FLOW.value },
+  [SWITCH_TIMEOUT.analyzer]: { [SWITCH_TIMEOUT.option]: SWITCH_TIMEOUT.value },
+});
+
+const appliedOption = (
+  option: GhidraAnalyzerOption,
+  type: "BOOLEAN_TYPE" | "INT_TYPE",
+): GhidraAnalyzerOptionReport["options"][number] => ({
+  ...option,
+  status: "applied",
+  type,
+  effective: String(option.value),
+});
+
+const analyzerOptionReport = (
+  ...options: GhidraAnalyzerOptionReport["options"]
+): GhidraAnalyzerOptionReport => ({
+  format: "rea-ghidra-analyzer-options-v1",
+  options,
+});
+
+describe("Ghidra analyzer option overrides", () => {
+  const optionSession = async (
+    setting: string | undefined,
+    report: GhidraAnalyzerOptionReport | undefined,
+  ) => {
+    const counts = { starts: 0, calls: 0 };
+    const launches: GhidraHeadlessLauncher[] = [];
+    const ghidra = configuredProvider(
+      setting === undefined ? {} : { REA_GHIDRA_ANALYZER_OPTIONS: setting },
+      ({ launcher }) => {
+        if (!(launcher instanceof GhidraHeadlessLauncher))
+          throw new Error("Expected the Ghidra launcher");
+        launches.push(launcher);
+        return {
+          start: () => {
+            counts.starts++;
+            return Promise.resolve(
+              ok({
+                ...sessionInfo(),
+                ...(report === undefined ? {} : { analyzer_options: report }),
+              }),
+            );
+          },
+          callTool: () => {
+            counts.calls++;
+            return Promise.resolve(ok(null));
+          },
+          close: () => Promise.resolve(ok(null)),
+        };
+      },
+    );
+    const target = executableTarget("elf", "x86_64");
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok || resolved.value.profile === null)
+      throw new Error("expected a bound Ghidra profile");
+    const client = ghidra.createClient(target, resolved.value.profile);
+    onTestFinished(async () => {
+      await client.close();
+    });
+    return { counts, launches, profile: resolved.value.profile, client };
+  };
+
+  it("commits sorted options in the profile and hands them to the launcher", async () => {
+    const { launches, profile, client } = await optionSession(
+      ANALYZER_OPTIONS_SETTING,
+      analyzerOptionReport(
+        appliedOption(SWITCH_TIMEOUT, "INT_TYPE"),
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+      ),
+    );
+    expect(profile.parameters).toMatchObject({
+      analyzer_preset: "ghidra-default+analyzer-options",
+      analysis_options: { analyzer_options: [SWITCH_TIMEOUT, REPAIR_FLOW] },
+    });
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(launches.map(({ options }) => options.analyzerOptions)).toEqual([
+      [SWITCH_TIMEOUT, REPAIR_FLOW],
+    ]);
+    expect(health.value.limitations).not.toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("REA_GHIDRA_ANALYZER_OPTIONS"),
+      ]),
+    );
+  });
+
+  it("states options whose analyzer Ghidra did not register for the program", async () => {
+    const swift = {
+      analyzer: "Demangler Swift",
+      option: "Use Swift demangler",
+      value: true,
+    };
+    const { client } = await optionSession(
+      JSON.stringify({ [swift.analyzer]: { [swift.option]: swift.value } }),
+      analyzerOptionReport({ ...swift, status: "not_applicable" }),
+    );
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(health.value.limitations).toContain(
+      "Ghidra did not register Demangler Swift for this program, so REA_GHIDRA_ANALYZER_OPTIONS set nothing for Demangler Swift.Use Swift demangler; the analysis profile still commits every configured option.",
+    );
+  });
+
+  it.each([
+    ["no option report", undefined],
+    [
+      "a report with another value",
+      analyzerOptionReport(
+        appliedOption({ ...SWITCH_TIMEOUT, value: 60 }, "INT_TYPE"),
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+      ),
+    ],
+    [
+      "a report missing a committed option",
+      analyzerOptionReport(appliedOption(SWITCH_TIMEOUT, "INT_TYPE")),
+    ],
+    [
+      "a reordered report",
+      analyzerOptionReport(
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+        appliedOption(SWITCH_TIMEOUT, "INT_TYPE"),
+      ),
+    ],
+  ])("fails closed on %s before any analysis call", async (_label, report) => {
+    const { counts, client } = await optionSession(
+      ANALYZER_OPTIONS_SETTING,
+      report,
+    );
+    const failed = await client.execute("list_procedures", {});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error._tag).toBe("ProviderAdapterError");
+      expect(failed.error.diagnostics?.reason).toEqual(
+        expect.stringContaining("REA_GHIDRA_ANALYZER_OPTIONS"),
+      );
+    }
+    expect(counts).toEqual({ starts: 1, calls: 0 });
+  });
+
+  it("refuses a profile resolved without or with other analyzer options", async () => {
+    const target = executableTarget("elf", "x86_64");
+    const plain = await configuredProvider({}).resolveAnalysisProfile(target);
+    const configured = await configuredProvider({
+      REA_GHIDRA_ANALYZER_OPTIONS: ANALYZER_OPTIONS_SETTING,
+    }).resolveAnalysisProfile(target);
+    if (
+      !plain.ok ||
+      plain.value.profile === null ||
+      !configured.ok ||
+      configured.value.profile === null
+    )
+      throw new Error("expected profiles");
+    expect(configured.value.profile.digest).not.toBe(
+      plain.value.profile.digest,
+    );
+    for (const [profile, environment] of [
+      [
+        plain.value.profile,
+        { REA_GHIDRA_ANALYZER_OPTIONS: ANALYZER_OPTIONS_SETTING },
+      ],
+      [configured.value.profile, {}],
+      [
+        configured.value.profile,
+        {
+          REA_GHIDRA_ANALYZER_OPTIONS: JSON.stringify({
+            [REPAIR_FLOW.analyzer]: { [REPAIR_FLOW.option]: true },
+          }),
+        },
+      ],
+    ] as const) {
+      let starts = 0;
+      const client = configuredProvider(environment, () => ({
+        start: () => {
+          starts++;
+          return Promise.resolve(ok(sessionInfo()));
+        },
+        callTool: () => Promise.resolve(ok(null)),
+        close: () => Promise.resolve(ok(null)),
+      })).createClient(target, profile);
+      const failed = await client.execute("health", {});
+      expect(failed.ok).toBe(false);
+      if (!failed.ok) expect(failed.error._tag).toBe("ProviderAdapterError");
+      expect(starts).toBe(0);
+    }
+  });
+});
+
 describe("Ghidra raw-binary launch", () => {
   it("hands the committed label policy to the launcher", async () => {
     const launchers: GhidraHeadlessLauncher[] = [];
@@ -6221,6 +7332,15 @@ const uncommittedReports: readonly (readonly [
     "reported REA_GHIDRA_DISABLED_ANALYZERS outcomes that the profile did not commit",
   ],
   [
+    "analyzer options",
+    {
+      analyzer_options: analyzerOptionReport(
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+      ),
+    },
+    "reported REA_GHIDRA_ANALYZER_OPTIONS outcomes that the profile did not commit",
+  ],
+  [
     "extension results",
     {
       analysis_extensions: [
@@ -6389,7 +7509,6 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
     ];
     startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
     const results = await Promise.all(callers);
-    // Every waiter receives the handshake rejection.
     for (const result of results)
       expect(result).toMatchObject({
         ok: false,
@@ -6700,7 +7819,6 @@ const output = (text: string) => ({
   bytes: Buffer.byteLength(text),
   retained_bytes: Buffer.byteLength(text),
 });
-/** The memory area the supervisor's JVM runtime parses from a marker. */
 const runtimeExhaustionFacts = (
   stream: "stdout" | "stderr",
   marker: ProviderProcessOutputToken,
@@ -6905,8 +8023,6 @@ describe("Ghidra OOME error projection", () => {
             {
               stdout: output(issueOutput),
               stderr: output(""),
-              // The OOME remains visible in full process history above, but
-              // the current operation produced no such error.
               failure_output: failureOutput(),
             },
           ),
@@ -7317,7 +8433,6 @@ it("refuses a changed installation before creating a target-bound native client"
         current_installation: { provider_version: "12.3" },
       },
     });
-    // The actionable reason reaches the caller, not only details.
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain(
       "installation version differs from the selected analysis profile",
@@ -7841,8 +8956,6 @@ describe("Windows Ghidra readiness repair", () => {
       if (!closed.ok) throw closed.error;
     });
 
-    // Readiness-gated groups keep the native repair; the static mutation
-    // refusal keeps its separate guidance for a WSL2/Linux session.
     const status = z
       .object({
         analysis_provider_candidates: z.array(analysisProviderCandidate),
@@ -7863,7 +8976,6 @@ describe("Windows Ghidra readiness repair", () => {
     });
     expect(mutation).not.toMatchObject({ remediation: owner.remediation });
 
-    // An explicit selection returns the same owner repair as its recovery.
     const selected = await registry.select(peTarget("x86_64"), "ghidra");
     if (selected.ok) throw new Error("An unready provider must be refused");
     const projected = projectAnalysisError(selected.error);

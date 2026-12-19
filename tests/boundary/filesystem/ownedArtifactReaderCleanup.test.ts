@@ -23,14 +23,9 @@ const injected = vi.hoisted(() => ({
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      injected.opened?.(args[0], handle);
-      return handle;
-    },
-  };
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
+  return withObservedOpens(actual, injected);
 });
 
 const runner: NativeCommandRunner = {
@@ -208,8 +203,6 @@ it.each(scenarios)(
       cleanup: { reason: closeFailure.message, resources: [path] },
       cleanupLeases: [release.lease],
     });
-    // Native close invalidated the fd before rejecting. Retrying the same owner
-    // must remain failed without another syscall or a false successful release.
     expect(closeAttempts).toBe(1);
   },
 );

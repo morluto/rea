@@ -224,7 +224,6 @@ it.each([
       if (reason instanceof ProviderCleanupError) {
         expect((await commands.prepare()).ok).toBe(false);
         releaseOwnedCleanup(reason);
-        // Observe the settled cached failure before admitting a fresh allocation.
         const settled = await commands.prepare();
         expect(settled).toEqual({ ok: false, error: reason });
         expect(reason.cleanupIncomplete).toBe(false);

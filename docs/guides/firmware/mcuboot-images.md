@@ -44,6 +44,20 @@ Inventory exposes up to three byte-range occurrences:
 | `protected-tlv.bin` | Optional `0x6908` protected TLV block following `payload.bin` |
 | `tlv.bin`           | Optional `0x6907` unprotected TLV block                       |
 
+### A cut unprotected TLV header
+
+After the payload and any protected TLVs, a lone `07` byte counts as
+trailing data. Once REA sees both bytes of the unprotected magic
+(`07 69`), it expects the two-byte length that completes `image_tlv_info`.
+If either length byte is missing, inspection fails as `truncated`.
+
+The reported offset identifies the start of the TLV header. The byte
+counts are measured from the start of the file. For example, if the magic
+starts at offset 40 and the file ends immediately after it, 42 bytes are
+available and 44 are required to finish the header. Obtain the complete
+image before retrying. The length field determines how many more bytes
+the TLV area needs.
+
 ## Digest checks, encryption and raw-binary hand-off
 
 For unencrypted images, REA streams `[0 .. ih_hdr_size + ih_img_size)` plus any
@@ -54,8 +68,16 @@ inspection and extraction with `reason: "integrity"`. Under
 recorded in `limitations`, and inventory coverage becomes `unknown`.
 
 Signature TLVs (`rsa2048-pss`, `ecdsa224`, `ecdsa-sig`, `rsa3072-pss`,
-`ed25519`, `sig-pure`) pair with an immediately preceding `keyhash` (`0x01`)
-record when present and always report `status: "unverified"`.
+`ed25519`) pair with an immediately preceding `keyhash` (`0x01`) record when
+present and always report `status: "unverified"`. A `sig-pure` (`0x25`) record
+is a one-byte flag marking a signature computed over the image instead of its
+digest; it is listed in `tlv_records`, not in `signatures`.
+
+Each signature's `keyhash` field holds the paired record's public key digest
+in hex, or `null` without one. `imgtool` computes that digest with the image
+digest algorithm, so the record holds 32, 48 or 64 bytes: SHA-384 for an ECDSA
+P-384 key and SHA-512 under `--sha 512`. A `keyhash` record of any other length
+is malformed.
 
 When `ih_flags` sets `encrypted-aes128` or `encrypted-aes256`, or when either
 TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, or `enc-x25519`

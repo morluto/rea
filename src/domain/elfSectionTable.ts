@@ -9,10 +9,6 @@ import {
 } from "./elfSectionHeader.js";
 import { err, type Result } from "./result.js";
 
-/**
- * Visit every declared section header in reads of at most 64 KiB from the
- * caller's descriptor. The visitor returns a reason to stop with that failure.
- */
 export function* visitElfSectionHeaders(
   prefix: Buffer,
   fileSize: number,

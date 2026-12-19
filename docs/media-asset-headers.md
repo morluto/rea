@@ -13,13 +13,21 @@ Detection reads the bytes, so the file name does not matter:
 | ----------------------- | ---------------------------------------------------------- | -------------------------------------------- |
 | `ogg-opus`              | `OggS` page whose first packet starts with `OpusHead`      | RFC 7845 Opus in Ogg                         |
 | `riff-xma2`             | `RIFF`…`WAVE` with `fmt ` tag `0x166` (`WAVE_FORMAT_XMA2`) | RIFF WAVE plus XMA2WAVEFORMATEX              |
-| `bink2`                 | `KB2` plus a lowercase revision letter                     | Bink 2 leading header and frame-offset table |
+| `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
-Each signature needs only the bytes that carry it: the RIFF claim stops at the
-fmt tag (22 bytes), Bink at the revision letter (4 bytes) and Vulkan at the
-size and version words (8 bytes). A file cut off after its signature is
-recognized, and inspection refuses it as truncated with the bytes it needs.
+The shortest recognized prefix ends at the RIFF format tag (22 bytes) or
+the Bink 2 magic (3 bytes). Vulkan recognition reads the size and version
+words (8 bytes). A file of exactly 7 bytes that matches the first 7 bytes of
+the VersionOne signature is recognized as a truncated Vulkan pipeline cache
+with 7 available bytes and 32 required bytes. Longer files need both
+signature words for recognition.
+Inspection reports a file cut off after its signature as truncated with its
+available and required byte counts. A Bink 2 file containing only `KB2`, for
+example, needs 44 bytes for its fixed header. For a selected `.xma` or `.xma2`
+file, inspection also reports a short RIFF/XMA2 header when the bytes end
+before the format tag and the observed fields match. A generic RIFF prefix
+does not establish an XMA2 codec.
 
 ## What each format reports
 
@@ -37,16 +45,20 @@ recognized, and inspection refuses it as truncated with the bytes it needs.
   reports the OpusTags vendor when the
   comment packet is complete and the vendor string fits the fixed 4096-byte
   root-fact bound. Regions are each examined page and, after a finished
-  comment packet, `audio.bin` for the remaining bytes. OpusTags packets that
-  continue across pages are followed until the lacing table ends the packet;
-  continued comment bytes are never folded into `audio.bin`. Pages of other
+  comment packet, `audio.bin` for the remaining bytes. OpusTags continuation
+  pages must carry the continued-packet flag and the next sequence number in
+  the Opus stream. A break preserves the pages already examined, reports
+  unknown coverage, and leaves later bytes unclassified. Pages of other
   logical streams between the Opus header pages are listed and named in a
   limitation; OpusTags is read only from the OpusHead stream's serial, as
   opusfile does. Header fields are read only inside their own packet,
   as the page's lacing table delimits it, never from a later packet on the
   same page. A vendor that is not UTF-8, an OpusHead page without the
   beginning-of-stream flag or carrying another packet, and a page that ends
-  OpusTags and starts another packet are reported as limitations.
+  OpusTags and starts another packet are reported as limitations. Each
+  examined page's RFC 3533 CRC32 is verified; a mismatch is named in a
+  limitation with unknown coverage while the page regions and header facts
+  stay listed. The opaque `audio.bin` tail is not CRC-checked.
 - **RIFF/XMA2**: the RIFF declared size, each chunk id/offset/length inside
   the form, and the `fmt ` tag 0x166 fields (channels, rate, block align,
   bits). The fmt chunk is the first chunk, which recognition requires; a
@@ -70,8 +82,11 @@ recognized, and inspection refuses it as truncated with the bytes it needs.
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
   both demuxers.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
-  `vendorID`, `deviceID` and `pipelineCacheUUID`. Regions are `header.bin`
-  and opaque `opaque.bin`.
+  `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
+  32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,
+  `extent_check` is `consistent` and inventory coverage is complete.
+  `opaque.bin` appears only when bytes follow the header, starting at
+  `opaque_offset` 32.
 
 ## Declared extents that disagree
 
@@ -87,6 +102,9 @@ disagreement is reported as a fact, not a refusal:
   end stays listed with a limitation; a partial trailing chunk header inside the form
   makes coverage unknown. Bytes after the RIFF end are trailing and are not
   inventoriable WAVE members.
+- A RIFF `fmt ` chunk whose `cbSize` extends past its own body has a
+  truncated extent and unknown coverage. Verified fields and in-bounds
+  chunks remain available.
 - A Bink frame-offset table that ends past the file is not listed. A region
   is never clipped.
 

@@ -137,8 +137,11 @@ rea inspect-artifact ./vbmeta.img --json \
 
 Block sizes must be multiples of 64. A descriptor's `num_bytes_following` must
 be a multiple of 8, and every range must fit its block before those bytes are
-read. A declared image that ends past the file returns `unsupported_target`
-with `details.failure_kind` `truncated`; a structural mismatch uses the same
+read. A declared image that ends past the file, or an `AVB0` header cut before
+its 256 bytes, returns `unsupported_target` with `details.failure_kind`
+`truncated`, the failing structure's `offset` and `field` (`header` at offset
+0, or `image` at offset 256), and `details.available_bytes` and
+`details.required_bytes`; a structural mismatch uses the same
 code with `details.failure_kind` `malformed`. These refusals do not produce an empty
 successful inventory. The limitation that names unknown descriptor tags lists
 at most eight; this is a presentation bound, and every descriptor stays in the
@@ -154,8 +157,30 @@ rather than `complete`, and the summary descriptor counts cover only the
 decoded prefix. The header and the stored-range children are still reported.
 `descriptor_failure` is null when every descriptor decodes. Coverage is
 `complete` only when every descriptor decodes and the major version is
-supported. An unsupported major version leaves coverage `unknown` even when
-every descriptor decodes.
+supported, any trailing bytes have been verified as NUL padding, and the
+auxiliary block is fully accounted for. An unsupported major version leaves
+coverage `unknown` even when every descriptor decodes.
+
+Inside the auxiliary block, the public key, public key metadata, and
+descriptor table are the only listed ranges. Verified NUL padding between or
+after them adds no limitation. A gap containing non-NUL data, or declared
+ranges that overlap each other, leave coverage `unknown`, with a limitation
+naming the unaccounted byte count, range count, and first file offset, or the
+overlapping range count and its first file offset. Parsed descriptors and
+stored children remain available.
+
+The reader checks trailing padding in chunks of at most 65,536 bytes, up to
+the selected `artifact_limits.android_vbmeta.auxiliary_block_bytes` allowance.
+Verified NUL padding adds no limitation. A non-NUL byte or an exhausted scan
+leaves coverage `unknown`, with the count and starting offset of the remaining
+unexplained bytes. Parsed descriptors and stored children remain available.
+Raise that existing allowance to inspect a longer tail. The image is not
+refused merely because its padding exceeds the allowance.
+
+[`avbtool` from Android 16 r4](https://android.googlesource.com/platform/external/avb/+/refs/tags/android-16.0.0_r4/avbtool.py)
+writes NUL bytes for `--padding_size`. Treating verified NUL padding as
+explained bytes, and other or unexamined bytes as unknown coverage, is REA's
+inventory policy; it does not establish signature validity.
 
 ## Verification scope
 

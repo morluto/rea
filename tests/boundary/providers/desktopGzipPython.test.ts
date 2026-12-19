@@ -24,7 +24,6 @@ const HEADLINE: DesktopTaskCheck = {
   value: "Summer Bake Sale",
 };
 
-/** Inkscape's saves of the poster, before and after the headline was changed, compressed as its `.svgz`. */
 const posters = () =>
   savedEnds("inkscape", "poster.svg", "poster.svgz", (bytes) =>
     gzipSync(bytes),
@@ -115,7 +114,6 @@ describe("gzip files in the exported module", () => {
     const files = [
       { name: "Budget.gnumeric", bytes: gnumeric },
       {
-        // gzip(1)'s header: a file name and modification time.
         name: "named.gnumeric",
         bytes: Buffer.concat([
           Buffer.from([0x1f, 0x8b, 8, 8, 1, 2, 3, 4, 0, 3]),
@@ -170,7 +168,6 @@ describe("gzip files in the exported module", () => {
   });
 
   it("reads a stream of many members a piece at a time, so the end of each copies no more than that piece", async () => {
-    // 80,000 empty members: no output, so neither limit stops the read.
     const empty = gzipSync(Buffer.alloc(0));
     const file = {
       name: "notes",

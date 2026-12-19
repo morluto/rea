@@ -291,7 +291,6 @@ test("lists all connectable targets on the selected endpoint across directories"
     expect(new Set(targets.map(({ target_id }) => target_id))).toEqual(
       new Set(fake.targetIds),
     );
-    // Node discovery turns backslashes into underscores on Windows.
     for (const [targetId, path] of [
       [fake.targetId, fixture.entry],
       [fake.targetIds[1], outside],
@@ -407,8 +406,6 @@ test("preserves attachment facts and refuses attached or unconnectable Inspector
   }
 });
 
-// Node reports the raw pathname: spaces and % stay literal, and quotes or
-// backslashes become underscores that cannot identify the original path.
 test.skipIf(process.platform === "win32")(
   "resolves discovery paths with spaces and percent signs but not quote spellings",
   async () => {

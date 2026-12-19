@@ -17,6 +17,8 @@ const registry = () => {
       dryRun: z.boolean().optional(),
       noDryRun: z.string().optional(),
       procedure: z.string().optional(),
+      fail_on: z.enum(["warning", "error"]).optional(),
+      evidence_output: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
     }),
     alias: { targetFormat: "f" },
@@ -114,6 +116,16 @@ it("uses canonical global flag metadata and retains command options and enum hin
   ]);
   expect(completeInstructions("--")).not.toContain("--incur-update-check");
   expect(completeInstructions("--")).not.toContain("--mcp");
+});
+
+it("completes canonical and legacy underscore-key options", () => {
+  const command = ["rea", "instructions"];
+  for (const flag of ["--fail-on", "--fail_on"]) {
+    expect(complete([...command, flag, "w"])).toEqual(["warning"]);
+    expect(complete([...command, `${flag}=w`])).toEqual([`${flag}=warning`]);
+  }
+  expect(complete([...command, "--fail"])).toEqual(["--fail-on"]);
+  expect(complete([...command, "--evidence"])).toEqual(["--evidence_output"]);
 });
 
 it("completes whole-word inline values with their option spelling", () => {
@@ -462,3 +474,25 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     );
   },
 );
+
+it("defaults an omitted cursor to the last word and rejects malformed indices", () => {
+  const words = ["rea", "mcp", "d"];
+  const invoke = (input: string[], cursor?: string) => {
+    const callback = createCliCompletions(registry(), {
+      COMPLETE: "bash",
+      ...(cursor === undefined ? {} : { _COMPLETE_INDEX: cursor }),
+    });
+    let text = "";
+    callback.complete(["--", ...input], {
+      stdout: (value) => {
+        text += value;
+      },
+    });
+    return text;
+  };
+  expect(complete(words)).toEqual(["doctor"]);
+  expect(invoke(words)).toBe(completionOutput("bash", words, 2));
+  expect(invoke([""], "")).toBe("");
+  for (const cursor of ["2e0", " 2 ", "0x2"])
+    expect(invoke(words, cursor)).toBe("");
+});

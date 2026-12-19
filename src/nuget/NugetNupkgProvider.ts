@@ -2,18 +2,14 @@ import { NUGET_NUPKG_PROVIDER_IDENTITY } from "./NugetNupkgProviderIdentity.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   translateArtifactFailure,
   withStableArtifactHandle,
-  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
@@ -25,38 +21,21 @@ import {
 } from "../domain/nuget/nupkg.js";
 import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
 const OPERATION = "inspect_nuget_nupkg";
-
-/**
- * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. The parser names a requirement only when the
- * package declares it, so a present one is the `required_value`.
- */
-const budgetRecovery = (
-  parameter: NugetNupkgBudget,
-  selected: number,
-  required?: number | bigint,
-) => ({
-  limit: {
-    ...nugetNupkgBudgetLimit(parameter, selected),
-    ...(typeof required === "number" ? { required_value: required } : {}),
-  },
-});
 
 const nupkgFailure = (
   cause: unknown,
   input: InspectNugetNupkgInput,
   identity?: { readonly sha256: string; readonly bytes: number },
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NUGET_NUPKG_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path: input.path,
@@ -78,12 +57,14 @@ const nupkgFailure = (
               path: input.path,
               retryable: false,
               ...(parameter === undefined
-                ? {}
-                : budgetRecovery(
-                    parameter,
-                    failure.failure.limit.maximum,
-                    failure.failure.limit.required,
-                  )),
+                ? { limit: undefined }
+                : {
+                    limit: nugetNupkgBudgetLimit(
+                      parameter,
+                      failure.failure.limit.maximum,
+                      failure.failure.limit.required,
+                    ),
+                  }),
             },
           );
         }
@@ -113,24 +94,11 @@ const nupkgFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            NUGET_NUPKG_FORMAT,
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: {
-              ...nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
-              ...selectedFileRequirement(failure),
-            },
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        NUGET_NUPKG_FORMAT,
+        () => nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
       unclassified: (failure) =>
         new ArtifactOperationError(
           OPERATION,
@@ -139,26 +107,18 @@ const nupkgFailure = (
           errorMessage(failure),
           { cause: failure },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NUGET_NUPKG_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     identity,
   );
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class NugetNupkgProvider {
   readonly identity = NUGET_NUPKG_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NUGET_NUPKG_PROVIDER_IDENTITY,
       OPERATION,
     );

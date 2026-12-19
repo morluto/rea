@@ -2,10 +2,8 @@ import {
   DEFAULT_BUN_READER_LIMITS,
   type BunReaderLimits,
 } from "../../domain/artifactReaderLimits.js";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { bufferByteSource } from "../../domain/byteSource.js";
 import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   CPU_ARM64,
   CPU_X86_64,
@@ -16,6 +14,7 @@ import { decodeBunModuleGraph } from "./BunModuleGraphMembers.js";
 import {
   locateBunGraphFixture,
   BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
+  BUN_FIXTURE_TRAILER,
   bunModuleGraphPayload,
   bunPrefixedPayload,
   machoBunSection,
@@ -24,63 +23,48 @@ import {
   elfBunSection,
   elfAppendedBunPayload,
   elfPrefix,
-  observeBunFixtureReads,
 } from "./BunStandalone.fixture.js";
 
-async function locate(bytes: Buffer) {
-  const path = join(await createTestTempDirectory("rea-bun-parser-"), "app");
-  await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  try {
-    const result = await locateBunGraphFixture(handle, bytes.length);
-    if (result.status === "present" && result.graph !== undefined) {
-      const graph = result.graph;
-      return {
-        ...result,
-        graph: {
-          ...graph,
-          data: {
-            length: graph.data.length,
-            read: async (offset: number, length: number) =>
-              Buffer.from(
-                bytes.subarray(
-                  graph.payloadOffset + offset,
-                  graph.payloadOffset + offset + length,
-                ),
-              ),
-          },
-        },
-      };
-    }
-    return result;
-  } finally {
-    await handle.close();
-  }
+const presentGraphFailure = (
+  reason: "malformed" | "truncated",
+  text: string,
+) => ({
+  status: "present",
+  failure: { reason, message: expect.stringContaining(text) },
+});
+
+const locate = (bytes: Buffer) =>
+  locateBunGraphFixture(bufferByteSource(bytes));
+
+async function probe(bytes: Buffer, limits?: BunReaderLimits) {
+  const input = bufferByteSource(bytes, 0);
+  let bytesRead = 0;
+  const result = await probeBunStandaloneGraph(
+    {
+      size: input.size,
+      async readRange(offset, length) {
+        const range = await input.readRange(offset, length);
+        bytesRead += range.length;
+        return range;
+      },
+    },
+    undefined,
+    limits,
+  );
+  return { result, bytesRead };
 }
 
-/** Probe while counting bytes read through the handle. */
-async function probe(bytes: Buffer, limits?: BunReaderLimits) {
-  const path = join(await createTestTempDirectory("rea-bun-parser-"), "app");
-  await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  let bytesRead = 0;
-  const counted = observeBunFixtureReads(handle, (count) => {
-    bytesRead += count;
+it("reports lost read coverage when the Bun carrier ends inside an admitted range", async () => {
+  await expect(
+    probeBunStandaloneGraph({
+      size: 128,
+      readRange: async () => Buffer.alloc(0),
+    }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
   });
-  try {
-    return {
-      result: await probeBunStandaloneGraph(
-        counted,
-        bytes.length,
-        undefined,
-        limits,
-      ),
-      bytesRead,
-    };
-  } finally {
-    await handle.close();
-  }
-}
+});
 
 it.each([
   ["Mach-O", machoBunSection],
@@ -120,9 +104,14 @@ it.each([
   },
 );
 
-it.each([0, 16])(
-  "decodes legacy Mach-O four-byte prefixes with %s padding bytes",
-  async (padding) => {
+it.each([
+  ["Mach-O", 0, machoBunSection, "mach-o-section"],
+  ["Mach-O", 16, machoBunSection, "mach-o-section"],
+  ["PE", 0, peBunSection, "pe-section"],
+  ["PE", 16, peBunSection, "pe-section"],
+] as const)(
+  "decodes legacy %s four-byte prefixes with %s padding bytes",
+  async (_label, padding, carrier, carrierName) => {
     const payload = bunModuleGraphPayload({
       revision: "bun-1.3.3",
       modules: [
@@ -131,16 +120,13 @@ it.each([0, 16])(
     });
     const prefix = Buffer.alloc(4);
     prefix.writeUInt32LE(payload.length);
-    const bytes = machoBunSection(
-      Buffer.concat([prefix, payload, Buffer.alloc(padding)]),
-    );
+    const section = Buffer.concat([prefix, payload, Buffer.alloc(padding)]);
+    const bytes = carrier(section);
     const result = await locate(bytes);
     if (result.status !== "present" || !result.graph)
       throw new Error("missing graph");
-    expect(result.graph.carrier).toBe("mach-o-section");
-    expect(result.graph.payloadOffset).toBe(
-      bytes.length - padding - payload.length,
-    );
+    expect(result.graph.carrier).toBe(carrierName);
+    expect(result.graph.payloadOffset).toBe(bytes.indexOf(section) + 4);
     expect(result.graph.payloadLength).toBe(payload.length);
     const module = (await decodeBunModuleGraph(result.graph)).modules[0]!;
     expect(module.nameText.text).toBe("/$bunfs/root/main.js");
@@ -155,9 +141,14 @@ it.each([0, 16])(
   },
 );
 
-it.each(["trailer", "byte_count"])(
-  "rejects legacy Mach-O prefixes with invalid %s",
-  async (field) => {
+it.each([
+  ["Mach-O", "trailer", machoBunSection],
+  ["Mach-O", "byte_count", machoBunSection],
+  ["PE", "trailer", peBunSection],
+  ["PE", "byte_count", peBunSection],
+] as const)(
+  "rejects legacy %s prefixes with invalid %s",
+  async (_label, field, carrier) => {
     const payload = bunModuleGraphPayload({
       revision: "bun-1.3.3",
       modules: [{ name: "/$bunfs/root/main.js" }],
@@ -171,7 +162,7 @@ it.each(["trailer", "byte_count"])(
     const prefix = Buffer.alloc(4);
     prefix.writeUInt32LE(payload.length);
     expect(
-      await locate(machoBunSection(Buffer.concat([prefix, payload]))),
+      await locate(carrier(Buffer.concat([prefix, payload]))),
     ).toMatchObject({ status: "present", failure: expect.anything() });
   },
 );
@@ -225,7 +216,34 @@ it("recognizes a truncated section as truncated", async () => {
   );
   expect(result).toMatchObject({
     status: "present",
-    failure: { reason: "truncated" },
+    failure: {
+      reason: "truncated",
+      message: expect.stringContaining(
+        "Bun standalone module graph is truncated:",
+      ),
+    },
+  });
+});
+
+it.each([BUN_FIXTURE_TRAILER.length, 32, BUN_FIXTURE_GRAPH_SUFFIX_BYTES - 1])(
+  "reports a trailer-bearing %i-byte file as truncated before its fixed suffix",
+  async (length) => {
+    const bytes = Buffer.concat([
+      Buffer.alloc(length - BUN_FIXTURE_TRAILER.length, 0x61),
+      BUN_FIXTURE_TRAILER,
+    ]);
+    expect((await probe(bytes)).result).toMatchObject(
+      presentGraphFailure(
+        "truncated",
+        "Bun standalone module graph is truncated:",
+      ),
+    );
+  },
+);
+
+it("leaves a short file without the Bun trailer sentinel absent", async () => {
+  expect((await probe(Buffer.alloc(47, 0x61))).result).toEqual({
+    status: "absent",
   });
 });
 
@@ -287,13 +305,9 @@ it.each([
       },
     });
     breakExtent(bytes, payload);
-    expect((await probe(bytes, limits)).result).toMatchObject({
-      status: "present",
-      failure: {
-        reason: "truncated",
-        message: expect.stringContaining("truncated"),
-      },
-    });
+    expect((await probe(bytes, limits)).result).toMatchObject(
+      presentGraphFailure("truncated", "truncated"),
+    );
   },
 );
 
@@ -312,13 +326,9 @@ it("reports an impossible Bun suffix byte count as a format error", async () => 
     BigInt(payload.length + 1),
     payload.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
   );
-  expect((await probe(section(), limits)).result).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "malformed",
-      message: expect.stringContaining("byte_count"),
-    },
-  });
+  expect((await probe(section(), limits)).result).toMatchObject(
+    presentGraphFailure("malformed", "byte_count"),
+  );
 });
 
 it("refuses multiple embedded graphs instead of selecting one", async () => {
@@ -344,13 +354,9 @@ it.each([
     );
     const bytes = machoBunSection(section);
     change(bytes);
-    expect(await locate(bytes)).toMatchObject({
-      status: "present",
-      failure: {
-        reason: "malformed",
-        message: expect.stringContaining(reason),
-      },
-    });
+    expect(await locate(bytes)).toMatchObject(
+      presentGraphFailure("malformed", reason),
+    );
   },
 );
 
@@ -378,16 +384,10 @@ it.each(["thin", "universal"] as const)(
     const size = BigInt(payload.length) + 1n;
     malformed.writeBigUInt64LE(size, segment + 32);
     malformed.writeBigUInt64LE(size, segment + 48);
-    // The universal fixture pads after the slice. The excess byte is outside
-    // the slice even when the outer file has bytes at that offset.
     const { result } = await probe(wrap(malformed));
-    expect(result).toMatchObject({
-      status: "present",
-      failure: {
-        reason: "malformed",
-        message: expect.stringContaining("segment range is outside the file"),
-      },
-    });
+    expect(result).toMatchObject(
+      presentGraphFailure("malformed", "segment range is outside the file"),
+    );
   },
 );
 
@@ -419,13 +419,9 @@ it.each(["cpu-type", "cpu-subtype"] as const)(
       0,
       wrong.slices[0]!.offset + wrong.slices[0]!.size,
     );
-    expect((await probe(unpadded)).result).toMatchObject({
-      status: "present",
-      failure: {
-        reason: "malformed",
-        message: expect.stringContaining("CPU type/subtype disagrees"),
-      },
-    });
+    expect((await probe(unpadded)).result).toMatchObject(
+      presentGraphFailure("malformed", "CPU type/subtype disagrees"),
+    );
     const unnamed = Buffer.from(conflicting.bytes);
     unnamed.write("__note", 32 + 72);
     expect(
@@ -512,8 +508,6 @@ it("keeps refused FAT bytes outside the appended graph fallback", async () => {
     },
   });
 
-  // The footer is outside, but its reported data begins one byte in the
-  // refused slice. Both the footer and the full graph span must be eligible.
   const overlapping = Buffer.from(outside);
   const offsets = overlapping.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
   overlapping.writeBigUInt64LE(
@@ -568,13 +562,9 @@ it.each([
     const section = bunPrefixedPayload(
       bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
     );
-    expect(await locate(carrier(section))).toMatchObject({
-      status: "present",
-      failure: {
-        reason: "truncated",
-        message: expect.stringContaining("past the end of the file"),
-      },
-    });
+    expect(await locate(carrier(section))).toMatchObject(
+      presentGraphFailure("truncated", "past the end of the file"),
+    );
   },
 );
 
@@ -587,15 +577,9 @@ it("requires PE raw section padding to fit before reading a Bun graph", async ()
     status: "present",
     claim: { carrier: "pe-section" },
   });
-  // Only file-alignment padding is missing. The complete virtual section and
-  // the rest of the PE declarations are byte-identical to the valid control.
-  expect((await probe(valid.subarray(0, -1))).result).toMatchObject({
-    status: "present",
-    failure: {
-      reason: "truncated",
-      message: expect.stringContaining("past the end of the file"),
-    },
-  });
+  expect((await probe(valid.subarray(0, -1))).result).toMatchObject(
+    presentGraphFailure("truncated", "past the end of the file"),
+  );
 });
 
 it("reads a shared long ELF section name once without materializing its string table", async () => {

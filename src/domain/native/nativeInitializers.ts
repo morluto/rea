@@ -15,44 +15,30 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_NATIVE_INITIALIZERS_FILE_BYTES = 536870912;
-/** `max_file_bytes` of `inspect_native_initializers`. */
 export const NATIVE_INITIALIZERS_FILE_BYTES = {
   minimum: 64,
   maximum: MAX_INSPECT_NATIVE_INITIALIZERS_FILE_BYTES,
   default_value: 67108864,
   unit: "bytes",
 } as const satisfies ParameterBudget;
-/** The `max_file_bytes` control that refused an image. */
 export const nativeInitializersFileLimit = (effectiveValue: number) =>
   parameterBudgetLimit(
     "max_file_bytes",
     NATIVE_INITIALIZERS_FILE_BYTES,
     effectiveValue,
   );
-/** Slots collected before the inventory is reported incomplete. */
 export const MAX_NATIVE_INITIALIZER_ENTRIES = 65536;
-/** Default page size for returned entries. */
 const DEFAULT_NATIVE_INITIALIZER_PAGE = 64;
-/** Upper bound on one returned page. */
 export const MAX_NATIVE_INITIALIZER_PAGE = 4096;
-/** Bytes admitted for one symbol or section name. */
 export const MAX_NATIVE_INITIALIZER_NAME_BYTES = 1024;
-/** Distinct image observations listed before later ones are only counted. */
 export const MAX_NATIVE_INITIALIZER_NOTES = 24;
-/**
- * Upper bound on reported limitations: the standing ones, the note budget, a
- * line per tallied reason, an omission count, a withheld-name count and the
- * universal slice selection line.
- */
 const MAX_NATIVE_INITIALIZER_LIMITATIONS = 40;
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const safeNonNegative = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/** Declaration order used for ELF entries. Mach-O kinds follow. */
 export const NATIVE_INITIALIZER_KINDS = [
   "preinit_array",
   "init",
@@ -67,7 +53,6 @@ export const NATIVE_INITIALIZER_KINDS = [
 ] as const;
 export type NativeInitializerKind = (typeof NATIVE_INITIALIZER_KINDS)[number];
 
-/** How a slot value was obtained. `unresolved` is not a stored zero. */
 export const NATIVE_INITIALIZER_RESOLUTIONS = [
   "raw",
   "relative_addend",
@@ -82,7 +67,6 @@ export const NATIVE_INITIALIZER_RESOLUTIONS = [
 export type NativeInitializerResolution =
   (typeof NATIVE_INITIALIZER_RESOLUTIONS)[number];
 
-/** One local ELF or Mach-O image, optionally one selected universal slice. */
 export const inspectNativeInitializersInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF or Mach-O image",
@@ -134,12 +118,6 @@ const entrySchema = z.strictObject({
 export type NativeInitializerEntry = z.infer<typeof entrySchema>;
 
 const coverageSchema = z.strictObject({
-  /**
-   * `partial` when declared slots or names were examined but not reported
-   * (budgets, unreadable arrays, withheld names); `unknown` when whether the
-   * listed facts are complete cannot be determined (relocation, fixup, symbol
-   * or mapping coverage, an unterminated dynamic table).
-   */
   status: coverageStatusSchema,
   examined_entries: z.number().int().min(0).max(MAX_NATIVE_INITIALIZER_ENTRIES),
   total_entries: z
@@ -163,10 +141,6 @@ const sliceSchema = z.strictObject({
 });
 export type NativeInitializerSlice = z.infer<typeof sliceSchema>;
 
-/**
- * Facts this inspection does not establish. A missing tag is not proof that
- * no constructor runs, and file order is not the dynamic linker's order.
- */
 export const NATIVE_INITIALIZER_LIMITATIONS = [
   "This inspection does not execute the image and does not prove that a listed address runs before main or at exit.",
   "A missing dynamic tag or section is observed absence of that declaration, not proof that no constructor exists in code.",
@@ -187,7 +161,6 @@ const artifactSchema = z.strictObject({
     .max(MAX_INSPECT_NATIVE_INITIALIZERS_FILE_BYTES),
 });
 
-/** Ordered initializer and finalizer slots for one ELF or Mach-O image. */
 export const nativeInitializersSchema = z.strictObject({
   artifact: artifactSchema,
   format: z.enum(["elf", "mach-o"]),
@@ -210,5 +183,4 @@ export const nativeInitializersSchema = z.strictObject({
 });
 export type NativeInitializers = z.infer<typeof nativeInitializersSchema>;
 
-/** Parser result before the provider attaches the stable artifact identity. */
 export type NativeInitializerInspection = Omit<NativeInitializers, "artifact">;

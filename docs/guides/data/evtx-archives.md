@@ -12,8 +12,8 @@ names the format; the dedicated reader reports malformed or incomplete structure
 
 Records are reported in file order. For each record the inventory keeps the
 chunk it was found in, its byte offset inside that 64 KiB chunk, the
-`EventRecordID` its header states as a lossless decimal string, the `SystemTime`
-with all seven fractional digits, and the
+`EventRecordID` its header states as a lossless decimal string, the record-header
+timestamp (`header_timestamp`) with all seven fractional digits, and the
 byte extent the record declares. Each chunk reports its position in the file
 as `chunk_number`, the event numbers and timestamps of its first and last
 record, and whether its header checksum matched. When a damaged record ends
@@ -22,21 +22,53 @@ the chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather
 than the last record that was listed.
 
 The channel, provider, event ID, level, `EventData` values and user identifiers
-live inside the embedded event XML, which this version does not decode: they
-are absent rather than inferred from the record number. Typed payload values,
-event templates, substitution arrays and per-record checksums are likewise not
+live inside the embedded event XML, which every listed record's document is
+read for. Each event reports `channel`, `provider_name`, `provider_guid`,
+`xml_event_id`, `version`, `level`, `task`, `opcode`, `keywords`,
+`event_timestamp` (`TimeCreated/@SystemTime`), `computer`, `xml_record_id`,
+`activity_id`, `related_activity_id`, `process_id`, `thread_id`, `user_id`
+(`Security/@UserID`) and its `EventData` values in document order. Nothing is
+inferred from the record number: a field the document omits is `null`, and
+`xml_event_id` / `xml_record_id` / `process_id` and the other numeric fields
+keep the document's text, because providers have emitted non-decimal text
+there. The `EventRecordID` the XML states is reported separately from the
+record header's `event_record_id`; they can disagree.
+
+A record whose XML is empty, not decodable text, ill-formed, carries a
+DOCTYPE, or has no `Event`/`System` element keeps its header facts and reports
+the reason in `xml_problem`; its XML-derived fields stay `null`. One such
+record does not end the walk or discard its neighbours. `summary.events_without_xml`
+counts them, and `source_coverage.event_xml` is `decoded` only when every
+listed record's document was read. Typed payload values, event templates,
+substitution arrays, `UserData` contents and per-record checksums are not
 resolved.
+
+An ordinary Windows record's payload is a BinXML token stream, not serialized
+XML, so its document is reported as `xml_problem: "binary-xml"` — unsupported
+here, distinct from `not-utf8`, which names a payload that is neither text nor
+a token stream. A record's XML that would project more than 8,192
+document-tree nodes (nodes, not records) is reported as `xml_problem:
+"node-limit"` with `xml_node_limit: { maximum, required }`, carrying the ceiling
+and the count that reached it; `source_coverage.xml_projection_limit` says
+whether the ceiling refused any listed record. Handling the ceiling is the
+record's own `Data` shape, not `max_records`, which pages records rather than
+bounding one record's nodes.
 
 ## Page through the records
 
-Every record in the file is walked and counted, but one call lists at most
+The walk inventories records across the whole file, but one call lists at most
 `max_records` of them (default and maximum 20,000), starting at the zero-based
-file-order ordinal `offset` (default 0). The ceiling bounds the retained
-Evidence, which grows by roughly 240 bytes of JSON per listed record. Chunk
-facts and diagnostics always cover the whole file.
+file-order ordinal `offset` (default 0). The size of the retained Evidence
+depends on the XML fields in the listed records. Chunk facts and diagnostics
+always cover the whole file.
 
 `page` reports `offset`, `limit` (the effective `max_records`), `returned`,
-`total` records in the file and `next_offset` (null when no records remain).
+`total` records inventoried and `next_offset` (null when no records remain).
+`summary.events` counts the records the walk inventoried across all pages,
+matching `page.total` on every page. The XML reader examines only the listed
+records, so `summary.events_without_xml` counts failures among `page.returned`
+records. Reports saved before XML support omit this count and
+`source_coverage.xml_projection_limit`.
 When records remain, a `record-limit-reached` diagnostic names the
 `offset=` value for the next call. The file tail starts at the larger of 0 and
 `page.total` minus `max_records`. For a 33,227-record log:
@@ -50,21 +82,44 @@ reuses its oldest chunks, so newer records can sit in earlier slots. In that
 case, use the record identifiers in `chunks[]` to find the newest chunk; the
 ordinal of its first record is the sum of `events` over the chunks before it.
 
+Check `page.returned` before interpreting XML coverage. An `--offset` at or
+beyond `page.total` succeeds with an empty page and `next_offset: null`.
+That page reports `source_coverage.event_xml: "decoded"` and zero
+`events_without_xml` even if every earlier record failed to decode. To check
+the whole log, start at offset 0 and sum `summary.events_without_xml` across
+the pages reached by following `page.next_offset`.
+
 Each page is separate Evidence, because `offset` and `max_records` are part
 of the request.
 
 ## Sources and coverage
 
-`source_coverage` states what the inventory examined. `event_xml` and
-`typed_payload_values` are always `not-decoded`; `templates` is always
-`not-resolved`. `record_checksums` is always `not-verified` and `network` is
-always `not-contacted`. `status` describes parse loss, not the selected page: it
-is `complete-within-scope` only when every chunk was read without a structural
-diagnostic. A diagnostic limit, a truncated record, an undecodable chunk or a
-chunk whose first record identifier disagrees with the identifier in that
-record makes it `partial`, and each cause appears in `diagnostics`. Records
-left out by `offset` or `max_records` were examined and do not make it
-`partial`.
+`source_coverage` states what the inventory examined. `event_xml` is `decoded`
+when every listed record's embedded document was read and `partial` when at
+least one reported an `xml_problem`; `typed_payload_values` is `decoded` when a
+listed record carried at least one readable `<Data>` value and `not-decoded`
+otherwise, and `templates` is always `not-resolved`. `xml_projection_limit` is
+`not-reached` unless the node ceiling refused a listed record, in which case it
+is `refused-every-undecoded-record` when the ceiling is the only reason a listed
+document was not read and `refused-some-records` when some were refused for
+another reason too. `record_checksums` is
+always `not-verified` and `network` is always `not-contacted`. `status`
+describes parse loss, not the selected page: it is `complete-within-scope` only
+when every chunk was read without a structural diagnostic. A diagnostic limit,
+a truncated record, an undecodable chunk or a chunk whose first record
+identifier disagrees with the identifier in that record makes it `partial`, and
+each cause appears in `diagnostics`. Records left out by `offset` or
+`max_records` were examined and do not make it `partial`.
+
+File and chunk header checksums are checked when enabled. A stored file-header
+checksum that does not match its first 120 bytes, a dirty flag (the log was not
+cleanly closed, so its chunk count and tail records may be stale), first and last
+chunk numbers that do not span the declared chunk count, and, on a clean walk
+that observed records, a next record identifier that is not one past the
+highest observed record identifier are each diagnostics and make coverage
+`partial`; the readable records are still listed. A full flag is named in
+`limitations` instead: if the log wrapped, earlier records may have been
+overwritten and file order may not be oldest first.
 
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first
@@ -91,11 +146,11 @@ make coverage partial. An incomplete final chunk is also reported and skipped.
 
 ## Structure and bounds
 
-The file must start with the `ElfFile` signature and the 128-byte block header
-must be at least as large as itself; anything else is reported as
-`not-an-evtx-file` or `invalid-header` rather than being scanned as records. A
-chunk that does not start with `ElfChnk` is skipped with `invalid-chunk`, and
-its neighbours are still read.
+A file without the `ElfFile` signature is reported as `not-an-evtx-file`. If
+the signature is present and the file ends before the 128-byte header, the
+diagnostic is `truncated-header`. A complete header with an invalid block size
+is reported as `invalid-header`. A chunk that does not start with `ElfChnk` is
+skipped with `invalid-chunk`, and its neighbours are still read.
 
 `max_file_bytes` (64 MiB) bounds the read. A file over that limit is refused
 with a resource error before parsing starts, so it yields no inventory at all.
@@ -103,12 +158,51 @@ with a resource error before parsing starts, so it yields no inventory at all.
 [Page through the records](#page-through-the-records). Diagnostic growth is bounded separately, because one malformed
 chunk can contain many bad records.
 
+## Default delivery and the agent result budget
+
+With `detail` omitted, the CLI and MCP return the full inventory inline when
+it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. An over-budget summary includes
+the artifact identity, file version, page counts and source coverage. The CLI
+normally keeps the complete parent in the Evidence cache. Its `delivery`
+reports the byte count, budget and recovery options. MCP can return an
+over-budget summary when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other sessions get the complete inventory
+subject to the MCP transport limit. The linked budget reference explains
+paging and rerun options when the summary is withheld or the CLI saves no
+copy.
+
+`detail: "complete"` requests the full inventory inline even when it exceeds
+the agent result budget. The MCP transport limit still applies.
+`detail: "summary"` requests the summary explicitly and retains the complete
+Evidence. On the CLI, pass `--evidence_output` to save the complete bundle:
+
+```sh
+rea inspect-evtx-archive /absolute/path/to/Application.evtx --json
+rea inspect-evtx-archive /absolute/path/to/Application.evtx --detail summary \
+  --evidence_output /absolute/path/to/page-0.json --json
+```
+
 ## Retain the complete inventory with a summary
 
-Use `--detail summary --evidence_output /absolute/new-evidence.bundle.json`
-for counts, the record `page`, artifact identity and source coverage in the
-reply. The bundle
-retains the complete parent Evidence, including the inventoried records and
-diagnostics. The summary names that parent and its digest. Complete summary
-projection does not imply complete source coverage; format limits, omissions
-and unsupported content remain explicit in `source_coverage`.
+Keep the same log available until you have saved every page. Start at
+offset 0 and write a **new bundle for each page**. For the 33,227-record
+log above, run this command to save the first page.
+
+```sh
+rea inspect-evtx-archive ./Application.evtx --offset 0 --max-records 20000 \
+  --detail summary --evidence_output "$PWD/page-0.json" --json
+```
+
+Read `summary.normalized_result.summary.page.next_offset` from the CLI reply.
+Here it is `20000`. Repeat with `--offset 20000` and
+`--evidence_output "$PWD/page-20000.json"`. Continue until `next_offset` is
+`null`. Reusing an existing output path is refused.
+
+The reply includes counts, artifact identity, source coverage and the ID and
+digest of the complete parent Evidence for that call. The bundle retains the
+parent with its diagnostics. Both parents report a `page.total` of 33,227.
+Their `events` arrays contain 20,000 and 13,227 records respectively.
+Check `source_coverage` separately for parse gaps. Even
+`complete-within-scope` does not mean a single bundle holds every record.

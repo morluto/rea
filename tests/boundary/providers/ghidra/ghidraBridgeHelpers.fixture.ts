@@ -86,7 +86,6 @@ const probeToolchain = async (
   }
 };
 
-/** Locate a JDK 21+ compiler and runtime, returning undefined when absent. */
 export const discoverJdk21Toolchain = async (): Promise<
   JdkToolchain | undefined
 > => {
@@ -101,7 +100,6 @@ export const discoverJdk21Toolchain = async (): Promise<
   return undefined;
 };
 
-/** Encode a UTF-16 JS string (including lone surrogates) as comma-separated hex code units. */
 export const encodeUtf16Hex = (value: string): string => {
   const units: string[] = [];
   for (let index = 0; index < value.length; index += 1) {
@@ -951,8 +949,8 @@ const JAVA_PROBE_DRIVER = String.raw`
                 case "literal" -> literalMatcher(expr);
                 case "candidate-ascii" -> literalCandidateMatcher(expr, null);
                 case "candidate-null" -> literalCandidateMatcher(null, null);
-                case "regex-cs" -> regexMatcher(expr, true);
-                case "regex-ci" -> regexMatcher(expr, false);
+                case "regex-cs" -> regexMatcher("pattern", expr, true);
+                case "regex-ci" -> regexMatcher("pattern", expr, false);
                 default -> throw new IllegalArgumentException("Unknown matcher factory: " + factory);
             };
             int[] calls = new int[1];
@@ -1000,10 +998,10 @@ const JAVA_PROBE_DRIVER = String.raw`
         List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
-            out -> writeNameEntries(out, names),
+            out -> writeInventoryEntries(out, names, "symbol"),
             out -> writeProcedureEntries(out, List.of(proc1, proc2), Map.of()),
             out -> writeMatchedProcedures(out, matched),
-            out -> writeStringEntries(out, strings),
+            out -> writeInventoryEntries(out, strings, "string"),
         };
         for (int i = 0; i < streams.length; i++) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -1029,12 +1027,26 @@ const JAVA_PROBE_DRIVER = String.raw`
         System.out.print(Base64.getEncoder().encodeToString(bytes.toByteArray()));
     }
 
+    private static void runInstructionScalarMatch() throws IOException {
+        for (String line : readStdinLines()) {
+            String[] fields = line.split("\\|", -1);
+            BigInteger query = new BigInteger(fields[0]);
+            BigInteger mask = fields[1].isEmpty() ? null : new BigInteger(fields[1]);
+            long signedValue = Long.parseLong(fields[2]);
+            long unsignedValue = Long.parseUnsignedLong(fields[3]);
+            System.out.println(
+                instructionScalarMatches(query, mask, signedValue, unsignedValue) ? "1" : "0"
+            );
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
             case "fold-char" -> runFoldChar();
             case "literal-batch" -> runLiteralBatch();
             case "literal-direct" -> runLiteralDirect();
             case "spelling-match" -> runSpellingMatch();
+            case "instruction-scalar-match" -> runInstructionScalarMatch();
             case "write-response" -> runWriteResponse();
             case "stream-inventory" -> runStreamInventory();
             case "export-metadata-budget" -> new ReaGhidraBridgeHelperProbe().runExportMetadataBudget(
@@ -1071,7 +1083,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
   );
   const streamingInventoryWriters = extractBridgeSlice(
     bridgeSource,
-    "    private static void writeNameEntries(",
+    "    private static void writeInventoryEntries(",
     "    private static JsonObject memoryRegion(",
   );
   const valueMatcherInterface = extractBridgeSlice(
@@ -1089,6 +1101,11 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     "    private record ProcedureNameMatch(",
     "    private record FunctionAnalysisObservation(",
   );
+  const instructionScalarMethods = extractBridgeSlice(
+    bridgeSource,
+    "    private static boolean instructionScalarMatches(",
+    "    private JsonObject searchInstructions(",
+  );
   const requestFailureClass = extractRequestFailureSlice(bridgeSource);
   return [
     JAVA_HEADER,
@@ -1100,6 +1117,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     procedureMethods,
     matchMethods,
     literalMethods,
+    instructionScalarMethods,
     streamingInventoryWriters,
     responseMethods,
     extractBridgeSlice(
@@ -1110,7 +1128,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     extractBridgeSlice(
       bridgeSource,
       "    private final class FunctionBoundaryLimitations {",
-      "    /**\n     * Ghidra's Non-Returning Functions",
+      "    private boolean discoveredNoReturn(",
     ),
     extractBridgeSlice(
       bridgeSource,
@@ -1122,7 +1140,6 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
   ].join("\n");
 };
 
-/** Compile the pure-JDK harness embedding production methods from ReaGhidraBridge.java. */
 export const compileBridgeProbe = async (
   jdk: JdkToolchain,
   workspaceRoot: string,
@@ -1154,7 +1171,6 @@ export const compileBridgeProbe = async (
   return { classesDir, jdk };
 };
 
-/** Execute one mode of the compiled bridge probe with optional stdin lines. */
 export const runBridgeProbe = (
   probe: CompiledBridgeProbe,
   mode: string,

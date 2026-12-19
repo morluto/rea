@@ -31,7 +31,6 @@ const managedApplicationGraphOutputSchema = requireOutputSchema(
   "project_managed_application_graph",
 );
 
-/** Provider-neutral managed-code workflow contracts. */
 export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
   {
     name: "compare_managed_members",

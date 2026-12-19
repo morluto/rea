@@ -7,25 +7,13 @@ import {
 } from "./ClientConfigurationFiles.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * Inputs that decide whether Junie loads its default user MCP location. They
- * are resolved with the client's row; only the user configuration file is
- * read when a registration is inspected or written.
- */
 export interface JunieLocationSettings {
-  /** `$JUNIE_HOME/config.json`, which can set `mcp-default-locations`. */
   readonly userConfigPath: string;
   readonly mcpDefaultLocations?: string;
   readonly configLocation?: string;
   readonly configDefaultLocations?: string;
 }
 
-/**
- * Why Junie would not load its default user MCP file, if it would not. An
- * extra configuration location REA cannot inspect leaves that unknown, which
- * also blocks. A command-line `--mcp-default-locations=false` is invisible
- * to REA.
- */
 export const readJunieLocationBlock = async (
   settings: JunieLocationSettings,
   resources?: ArtifactResourceScope,
@@ -47,8 +35,6 @@ export const readJunieLocationBlock = async (
       detail: `Cannot inspect Junie's user configuration to determine its MCP locations. ${read.error.detail}`,
     });
   if (read.value === undefined) return ok(undefined);
-  // Junie reads config.json as strict JSON: comments, trailing commas or an
-  // empty file leave its MCP location choice unknown rather than default.
   let parsed: unknown;
   try {
     parsed = JSON.parse(read.value);

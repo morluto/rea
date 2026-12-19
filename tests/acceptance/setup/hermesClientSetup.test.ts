@@ -105,13 +105,7 @@ for (const [version, keyStyle] of [
       expect(parse(configured, { version })).toMatchObject({
         mcp_servers: { rea: { env: environment, enabled: true } },
       });
-      // Hermes's C loader applies YAML 1.1 even with the explicit directive.
-      // Independently model that schema; real Hermes loader verification is
-      // recorded in the PR rather than requiring Python dependencies in CI.
       if (keyStyle === "plain") {
-        // The real C loader rejects these YAML 1.2 string keys as duplicate
-        // boolean keys. Preserve that fallback rather than changing how
-        // Hermes interprets unrelated user settings.
         for (const text of [original, configured])
           expect(() =>
             parse(text.slice(directive.length), { version: "1.1" }),
@@ -570,8 +564,6 @@ for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
       await writeFile(join(native, "active_profile"), "coder");
       for (const exists of [false, true]) {
         if (exists) await mkdir(root);
-        // Model C: the override root owns its selection, so a symlinked
-        // default home no longer redirects the plan to the native profile.
         const selected = root;
         const plan = await cli.run({
           arguments: hermesSetupArgs("--dry-run"),
@@ -746,16 +738,12 @@ cliTest.skipIf(process.platform === "win32")(
   async ({ cli }) => {
     const account = userInfo();
     const accountHome = await realpath(account.homedir);
-    // Keep the unexpanded tilde path inside the fixture even after its ".." segments.
     const home = join(sharedHome, relative("/", accountHome));
     await mkdir(home, { recursive: true });
     const temporary = await createTestTempDirectory(
       "rea-hermes-named-profile-",
     );
     const suffix = relative(accountHome, temporary);
-    // Exercise the real named-account lookup without requiring a writable
-    // account home. Resolve parent traversal from its physical directory while
-    // keeping the named home's expanded spelling, including parent segments.
     const profile = `${account.homedir.replace(/\/+$/u, "")}/${suffix}`;
     const override = `~${account.username}//${suffix}`;
     const literalProfile = join(home, override);

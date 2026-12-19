@@ -50,10 +50,8 @@ import {
   removedNpxReaScript,
 } from "./InstalledReaPackage.js";
 
-/** Package runners recognized for invocation guidance and legacy registrations. */
 type PackageRunner = "npx" | "bunx";
 
-/** Read one variable; Windows variable names are case-insensitive. */
 const environmentValue = (
   environment: Readonly<NodeJS.ProcessEnv>,
   name: string,
@@ -67,14 +65,12 @@ const environmentValue = (
   return key === undefined ? undefined : environment[key];
 };
 
-/** Identify the package runner that launched this process, if any. */
 export const invokingPackageRunner = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): PackageRunner | undefined => {
   if (environmentValue(environment, "npm_command", platform) !== "exec")
     return undefined;
-  // `bunx` and `bun x` also report npm_command=exec, with a bun user agent.
   return environmentValue(
     environment,
     "npm_config_user_agent",
@@ -84,7 +80,6 @@ export const invokingPackageRunner = (
     : "npx";
 };
 
-/** Copy an environment without the variable that marks a package-runner launch. */
 export const withoutPackageRunnerIdentity = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -97,7 +92,6 @@ export const withoutPackageRunnerIdentity = (
     ),
   );
 
-/** A supported managed shim owns both the script and interpreter. */
 export const managedClientLauncher = (
   entrypoint: string | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -122,7 +116,6 @@ export const managedClientLauncher = (
   );
   if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
     return undefined;
-  // A fallback that walks through the sibling fails when the sibling disappears.
   const fallbackRuntime = registrationRuntimePath(
     process.execPath,
     "node",
@@ -135,7 +128,6 @@ export const managedClientLauncher = (
     : { shim: launcher.shim, fallbackRuntime };
 };
 
-/** Restrictions on the automatically selected launcher shared by setup and mcp add. */
 export const defaultClientRegistrationBlocker = (
   command: readonly string[],
   platform: NodeJS.Platform,
@@ -152,7 +144,6 @@ export const defaultClientRegistrationBlocker = (
   return undefined;
 };
 
-/** Bind the selected REA entrypoint to the runtime already executing setup. */
 export const currentClientRegistrationCommand = (
   selection: {
     readonly platform?: NodeJS.Platform;
@@ -160,7 +151,6 @@ export const currentClientRegistrationCommand = (
     readonly environment?: Readonly<NodeJS.ProcessEnv>;
   } = {},
 ): readonly string[] => {
-  // The registration names this process's runtime, so it defaults to this host.
   const platform = selection.platform ?? HOST_PLATFORM.platform;
   const environment = selection.environment ?? process.env;
   const entrypointPath = Object.hasOwn(selection, "entrypointPath")
@@ -185,7 +175,6 @@ export const currentClientRegistrationCommand = (
     : [runtime, script, "mcp"];
 };
 
-/** Command spelling may be path-qualified; Windows and POSIX separators both appear in fixtures. */
 const commandFileName = (path: string): string =>
   (path.split(/[/\\]/u).at(-1) ?? path).toLowerCase();
 
@@ -200,10 +189,6 @@ const unwrapCmdCommand = (command: readonly string[]): readonly string[] => {
   return [];
 };
 
-/**
- * npm's cmd-shim is a short generated batch file. Larger files are not that
- * format; refuse them before allocating their contents for ownership.
- */
 const NPM_CMD_SHIM_BYTES = 64 * 1024;
 
 const readBoundedRegularFile = (
@@ -225,10 +210,6 @@ const readBoundedRegularFile = (
   }
 };
 
-/**
- * Exact non-empty preamble lines emitted by npm's `cmd-shim` for a Node CLI
- * entrypoint (`#!/usr/bin/env node` with no extra shebang arguments).
- */
 const NPM_CMD_SHIM_PREAMBLE_LINES: readonly RegExp[] = [
   /^@echo off$/iu,
   /^goto start$/iu,
@@ -247,16 +228,9 @@ const NPM_CMD_SHIM_PREAMBLE_LINES: readonly RegExp[] = [
 const NPM_CMD_SHIM_LAUNCH =
   /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?(set PATHEXT=%PATHEXT:;\.JS;=;% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
 
-/**
- * Recover the script an npm Windows `rea.cmd` shim launches. Ownership matches
- * only the generated npm `cmd-shim` wrapper verbatim so customized, commented,
- * or variable-overridden batch files stay unknown.
- */
 const windowsReaCmdScript = (cmdPath: string): string | undefined => {
   if (commandFileName(cmdPath) !== `${PRODUCT_IDENTITY.cliBinary}.cmd`)
     return undefined;
-  // cmd-shim expands this directory in an unquoted SET before launching Node.
-  // Operators and expansion characters can change that preamble's meaning.
   if (/[\r\n"&|<>^%!]/u.test(cmdPath)) return undefined;
   const text = readBoundedRegularFile(cmdPath, NPM_CMD_SHIM_BYTES);
   if (text === undefined) return undefined;
@@ -264,7 +238,6 @@ const windowsReaCmdScript = (cmdPath: string): string | undefined => {
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  // cmd-shim 9 moves PATHEXT from the ELSE block to the final launch line.
   const legacy = lines.length === NPM_CMD_SHIM_PREAMBLE_LINES.length + 3;
   if (!legacy && lines.length !== NPM_CMD_SHIM_PREAMBLE_LINES.length + 2)
     return undefined;
@@ -280,8 +253,6 @@ const windowsReaCmdScript = (cmdPath: string): string | undefined => {
   const relative = match[2]!.replace(/^[\\/]/u, "");
   const rawParts = relative.split(/[/\\]/u);
   if (rawParts.slice(1).includes("..")) return undefined;
-  // Host path rules: Windows keeps UNC `//server/share` roots; fixtures on
-  // POSIX keep their own separators.
   const joined =
     HOST_PLATFORM.platform === "win32"
       ? win32.join(win32.dirname(cmdPath), relative.replace(/\//gu, "\\"))
@@ -297,11 +268,6 @@ const windowsReaCmdScript = (cmdPath: string): string | undefined => {
   return joined;
 };
 
-/**
- * First PATH hit for a bare CLI name that is a regular file. A working-
- * directory-dependent PATH entry reached before a hit keeps the result
- * unknown: the client's cwd is not known here.
- */
 const resolveBareCliOnPath = (
   name: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -330,11 +296,6 @@ const resolveBareCliOnPath = (
   return undefined;
 };
 
-/**
- * True when the file selected by executable lookup belongs to this package.
- * Walk from the realpath of that file (or its spelled path when realpath fails);
- * do not reinterpret a native launcher as a Node script argument.
- */
 const launcherBelongsToProduct = (launcher: string): boolean => {
   let resolved = launcher;
   try {
@@ -362,14 +323,12 @@ const launcherBelongsToProduct = (launcher: string): boolean => {
   return false;
 };
 
-/** The script a PATH hit launches: npm `rea.cmd` unwrap, else the file itself. */
 const bareCliLaunchTarget = (resolved: string): string | undefined => {
   if (commandFileName(resolved) === `${PRODUCT_IDENTITY.cliBinary}.cmd`)
     return windowsReaCmdScript(resolved);
   return resolved;
 };
 
-/** Preserve the package argument from a supported package-runner command. */
 const clientRegistrationPackageReference = (
   command: readonly string[],
 ): string | undefined => {
@@ -390,19 +349,14 @@ const clientRegistrationPackageReference = (
   return undefined;
 };
 
-/** Check that one parsed command points to REA's MCP entry point. */
 export type ClientRegistrationCommandIdentity = "owned" | "foreign" | "unknown";
 
-/** Compare entrypoint paths without turning failed resolution into a foreign identity. */
 const entrypointIdentity = (
   candidate: string,
   current: string,
 ): ClientRegistrationCommandIdentity => {
   if (!isAbsolute(candidate) || !isAbsolute(current)) return "unknown";
   if (candidate === current) return "owned";
-  // Bun's realpath can normalize parent segments differently from its launcher.
-  // Without matching traversal semantics it cannot prove ownership of an alias.
-  // The comparison resolves paths on this host's filesystem.
   if (
     HOST_PLATFORM.platform !== "win32" &&
     javaScriptRuntime(process.versions).id === "bun" &&
@@ -418,17 +372,11 @@ const entrypointIdentity = (
   }
 };
 
-/** Ownership of an absolute REA entry and which installation it selects. */
 type EntrypointOwnership = Pick<
   ClientRegistrationCommandFacts,
   "identity" | "installation"
 >;
 
-/**
- * Another installed REA package still owns the registration, so setup can
- * refresh it; it does not select this installation. Unresolved package
- * evidence leaves ownership unknown.
- */
 const entrypointOwnership = (
   identity: ClientRegistrationCommandIdentity,
   candidate: string,
@@ -441,12 +389,6 @@ const entrypointOwnership = (
   return evidence === "unknown" ? { identity: "unknown" } : { identity };
 };
 
-/**
- * A launcher under another runtime never selects this installation, but its
- * script may still be this installation's or another installed REA package's.
- * That runtime may follow Node's lexical `..` or native traversal, so both
- * spellings must select the current script.
- */
 const otherRuntimeScriptOwnership = (
   script: string,
   currentCommandPath: string,
@@ -460,11 +402,6 @@ const otherRuntimeScriptOwnership = (
   return entrypointOwnership("foreign", script);
 };
 
-/**
- * A shim that starts another runtime cannot select this installation, but its
- * target may still be this installation's script or another installed REA
- * package. Undefined proves nothing.
- */
 const aubeShimOwnership = (
   shim: AubeShimInspection | undefined,
   currentCommandPath: string | undefined,
@@ -487,7 +424,6 @@ const aubeShimOwnership = (
   return ownership.identity === "foreign" ? undefined : ownership;
 };
 
-/** A direct launcher may be a native executable or a Node shebang script. */
 const directEntrypointIdentity = (
   candidate: string,
   current: string,
@@ -495,15 +431,12 @@ const directEntrypointIdentity = (
   const nativeIdentity = entrypointIdentity(candidate, current);
   const scriptPath = normalizeEntrypointPath(candidate, "node");
   if (scriptPath === candidate) return nativeIdentity;
-  // A shebang can pass the original spelling to Node, which selects its script
-  // lexically. Without executing the launcher, divergent interpretations are unknown.
   return scriptPath !== undefined &&
     entrypointIdentity(scriptPath, current) === nativeIdentity
     ? nativeIdentity
     : "unknown";
 };
 
-/** Preserve a manager-owned executable alias only when it selects the same file. */
 const sameFileExecutableAlias = (
   selected: string,
   name: string,
@@ -544,7 +477,6 @@ const sameFileExecutableAlias = (
   return fallback;
 };
 
-/** Follow directory and file links in POSIX order before realpath erases the hops. */
 const launcherPathWalksThrough = (
   path: string,
   matches: (hop: string) => boolean,
@@ -586,8 +518,6 @@ const launcherPathWalksThrough = (
   try {
     return walk(path, "/") === matched;
   } catch {
-    // Missing evidence cannot prove that a path goes through the matched hop.
-    // Ownership and launch readiness are checked independently.
     return false;
   }
 };
@@ -610,7 +540,6 @@ const transientLauncherRoots = (
       // Its spelling is still useful when the runtime directory is already gone.
     }
   }
-  // fnm's session directory is itself a link to the installed version.
   return roots.flatMap((root) => {
     if (root === undefined || !posix.isAbsolute(root)) return [];
     const directory = absoluteCallerPath(root, { platform: "linux" }).replace(
@@ -621,7 +550,6 @@ const transientLauncherRoots = (
   });
 };
 
-/** A fnm session path can outlive its shell environment but still be transient. */
 const transientLauncherPath = (
   path: string,
   roots: readonly string[],
@@ -652,14 +580,11 @@ export const transientClientLauncherPaths = (
   return paths.filter((path) => usesTransientLauncherPath(path, roots));
 };
 
-/** Prefer an executable PATH alias that proves the same selected REA file. */
 const registrationEntrypointPath = (
   entrypoint: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string | undefined =>
-  // A Windows command shim is a different program; file identity cannot prove
-  // its script target. Keep that platform's existing Node/script registration.
   platform === "win32"
     ? entrypoint
     : sameFileExecutableAlias(
@@ -669,7 +594,6 @@ const registrationEntrypointPath = (
         directEntrypointIdentity,
       );
 
-/** Prefer a same-file runtime alias that can survive its manager's version switch. */
 export const registrationRuntimePath = (
   executable: string,
   runtime: JavaScriptRuntime["id"],
@@ -687,7 +611,6 @@ export const registrationRuntimePath = (
         excludedPath,
       );
 
-/** Preserve aliases only when the execution form and selected file agree. */
 export const equivalentClientRegistrationCommands = (
   previous: readonly string[],
   requested: readonly string[],
@@ -716,24 +639,15 @@ export const equivalentClientRegistrationCommands = (
 
 export interface ClientRegistrationCommandFacts {
   readonly identity: ClientRegistrationCommandIdentity;
-  /** Execution form is separate from ownership of the selected REA file. */
   readonly launch:
     | "runtime_script"
     | "managed_shim"
     | "direct"
     | "package_runner"
     | "unknown";
-  /** Selected absolute launcher/script path; excludes package and unresolved PATH commands. */
   readonly entrypoint: string | undefined;
-  /**
-   * Whether an owned absolute launcher selects this installation (runtime and
-   * REA entry) or another installed REA package or runtime. Absent when no
-   * owned absolute launcher was resolved.
-   */
   readonly installation?: "current" | "other";
-  /** The owned launcher is REA's script in an npx cache entry npm has removed. */
   readonly removedNpxCache?: true;
-  /** The fallback must reach the current interpreter without the shim's sibling. */
   readonly independentFallback?: boolean;
   readonly package:
     | {
@@ -743,18 +657,11 @@ export interface ClientRegistrationCommandFacts {
     | undefined;
 }
 
-/** Optional lookup context for bare PATH commands. */
 export interface ClientRegistrationCommandLookup {
-  /** Effective environment for PATH resolution; defaults to `process.env`. */
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
-  /**
-   * True when the registration's PATH is an expression the client expands
-   * (for example Qwen `${PATH}`), so this process cannot name the launcher.
-   */
   readonly unresolvedPath?: boolean;
 }
 
-/** Parse package identity once, retaining exact source spelling and version facts. */
 export const inspectClientRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
@@ -785,7 +692,6 @@ export const inspectClientRegistrationCommand = (
   return inspectDirectRegistrationCommand(command, currentCommandPath, lookup);
 };
 
-/** Ownership-only consumers share the same parsed command facts. */
 export const classifyClientRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
@@ -794,7 +700,6 @@ export const classifyClientRegistrationCommand = (
   inspectClientRegistrationCommand(command, currentCommandPath, lookup)
     .identity;
 
-/** A saved wrapper around an Aube shim, with its fallback runtime. */
 const inspectManagedShimCommand = (
   managed: NonNullable<ReturnType<typeof registeredAubeShim>>,
   currentCommandPath: string | undefined,
@@ -820,6 +725,15 @@ const inspectManagedShimCommand = (
   };
 };
 
+const unresolvedRegistrationCommand = (
+  launch: "runtime_script" | "direct",
+): ClientRegistrationCommandFacts => ({
+  identity: "unknown",
+  launch,
+  entrypoint: undefined,
+  package: undefined,
+});
+
 const inspectDirectRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
@@ -834,14 +748,7 @@ const inspectDirectRegistrationCommand = (
     const interpreter = command[0] ?? "";
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
-      return {
-        identity: "unknown",
-        launch: "runtime_script",
-        entrypoint: undefined,
-        package: undefined,
-      };
-    // Setup wrote this launcher from npx, and npm has removed that cache entry.
-    // Its runtime may be gone too, so neither path can be compared.
+      return unresolvedRegistrationCommand("runtime_script");
     if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
       return {
         identity: "owned",
@@ -857,12 +764,7 @@ const inspectDirectRegistrationCommand = (
     );
     if (interpreterIdentity !== "owned") {
       if (!currentPathAvailable)
-        return {
-          identity: "unknown",
-          launch: "runtime_script",
-          entrypoint: undefined,
-          package: undefined,
-        };
+        return unresolvedRegistrationCommand("runtime_script");
       if (interpreterIdentity === "foreign")
         return {
           ...otherRuntimeScriptOwnership(entrypoint, currentCommandPath),
@@ -870,7 +772,6 @@ const inspectDirectRegistrationCommand = (
           entrypoint: undefined,
           package: undefined,
         };
-      // A vanished node/bun path still owns a verified installed rea-agents script.
       const runtimeName = commandFileName(interpreter);
       if (
         (runtimeName === "node" ||
@@ -886,15 +787,8 @@ const inspectDirectRegistrationCommand = (
           entrypoint: undefined,
           package: undefined,
         };
-      return {
-        identity: "unknown",
-        launch: "runtime_script",
-        entrypoint: undefined,
-        package: undefined,
-      };
+      return unresolvedRegistrationCommand("runtime_script");
     }
-    // The proven current runtime owns script selection: Node normalizes argv,
-    // while Bun follows native traversal through symlink/.. on POSIX.
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
     return {
       launch: "runtime_script",
@@ -912,53 +806,24 @@ const inspectDirectRegistrationCommand = (
     const executable = command[0] ?? "";
     if (executable === PRODUCT_IDENTITY.cliBinary) {
       if (lookup.unresolvedPath === true)
-        return {
-          identity: "unknown",
-          launch: "direct",
-          entrypoint: undefined,
-          package: undefined,
-        };
+        return unresolvedRegistrationCommand("direct");
       const resolved = resolveBareCliOnPath(
         executable,
         lookup.environment ?? process.env,
       );
       if (resolved === undefined || resolved === "unknown")
-        return {
-          identity: "unknown",
-          launch: "direct",
-          entrypoint: undefined,
-          package: undefined,
-        };
+        return unresolvedRegistrationCommand("direct");
       const target = bareCliLaunchTarget(resolved);
-      if (target === undefined)
-        return {
-          identity: "unknown",
-          launch: "direct",
-          entrypoint: undefined,
-          package: undefined,
-        };
-      if (currentPathAvailable) {
-        const pathIdentity = directEntrypointIdentity(
-          target,
-          currentCommandPath,
-        );
-        if (pathIdentity === "owned" || launcherBelongsToProduct(target))
-          return {
-            launch: "direct",
-            identity: "owned",
-            entrypoint: target,
-            package: undefined,
-          };
-        return {
-          launch: "direct",
-          identity: pathIdentity,
-          entrypoint: target,
-          package: undefined,
-        };
-      }
+      if (target === undefined) return unresolvedRegistrationCommand("direct");
+      const pathIdentity = currentPathAvailable
+        ? directEntrypointIdentity(target, currentCommandPath)
+        : "unknown";
       return {
         launch: "direct",
-        identity: launcherBelongsToProduct(target) ? "owned" : "unknown",
+        identity:
+          pathIdentity === "owned" || launcherBelongsToProduct(target)
+            ? "owned"
+            : pathIdentity,
         entrypoint: target,
         package: undefined,
       };
@@ -980,12 +845,7 @@ const inspectDirectRegistrationCommand = (
       if (commandFileName(executable) === `${PRODUCT_IDENTITY.cliBinary}.cmd`) {
         const cmdScript = windowsReaCmdScript(executable);
         if (cmdScript === undefined)
-          return {
-            identity: "unknown",
-            launch: "direct",
-            entrypoint: undefined,
-            package: undefined,
-          };
+          return unresolvedRegistrationCommand("direct");
         return {
           launch: "direct",
           ...(currentPathAvailable
@@ -1011,12 +871,7 @@ const inspectDirectRegistrationCommand = (
       };
     }
     if (/[./\\]/u.test(executable))
-      return {
-        identity: "unknown",
-        launch: "direct",
-        entrypoint: undefined,
-        package: undefined,
-      };
+      return unresolvedRegistrationCommand("direct");
   }
   return {
     identity: "foreign",

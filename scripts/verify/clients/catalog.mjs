@@ -3,8 +3,6 @@ import { contractsForToolFamilies } from "../../../dist/contracts/toolFamilies.j
 
 const scopedFamilies = ["electron", "javascript-runtime"];
 
-/** Only setup receives the family selection. The native client must load it
- * from its registration and forward exactly that catalog to the model. */
 export function clientCatalogFixture(
   mode,
   readContracts = contractsForToolFamilies,

@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { join, posix } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -514,8 +515,7 @@ describe("doctor", () => {
     ).toEqual({
       node: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
       host: "REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy.",
-      hopper:
-        "Automated Hopper setup is unavailable on this host: Upgrade to macOS 12 or newer. Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.",
+      hopper: "Upgrade to macOS 12 or newer.",
     });
   });
 
@@ -584,7 +584,6 @@ describe("doctor", () => {
             ? {}
             : { configuredHopperPath }),
           macosVersion: () => Promise.resolve(undefined),
-          // Even an executable launcher cannot run: the provider refuses win32.
           executable: () => Promise.resolve(true),
         }),
       );
@@ -597,6 +596,24 @@ describe("doctor", () => {
       });
     },
   );
+  it.each([
+    ["win32", "arm64"],
+    ["freebsd", "x64"],
+    ["android", "arm64"],
+  ] as const)(
+    "avoids unavailable native tools on %s %s",
+    async (platform, architecture) => {
+      const result = await runDoctor(
+        undefined,
+        host({ platform, architecture }),
+      );
+      const hopper = result.checks.find(({ name }) => name === "hopper");
+      expect(hopper?.classification).toBe("unsupported_host");
+      expect(hopper?.remediation).toContain("Windows x64");
+      expect(hopper?.remediation).not.toMatch(/GHIDRA_INSTALL_DIR|IDA/);
+    },
+  );
+
   it("detects a manual configured Hopper before Homebrew", async () => {
     let brewProbes = 0;
     const result = await runDoctor(
@@ -991,6 +1008,174 @@ it("keeps a caller-selected short timeout healthy and reports its advisory as in
   );
 });
 
+describe("Apple Events attribution advisory", () => {
+  const hopper = "/Applications/Hopper Disassembler.app/Contents/MacOS/hopper";
+  const registration = (client: string) =>
+    ({
+      client,
+      config_path: `/fixture/home/${client}.json`,
+      command_identity: "owned",
+      command: ["/current/rea", "mcp"],
+      state: "aligned",
+      remediation: null,
+    }) satisfies ClientRegistrationStatus;
+  const appleEventsChecks = (checks: readonly { readonly name: string }[]) =>
+    checks.filter(({ name }) => name.startsWith("registration_apple_events:"));
+
+  it("advises against Hopper from a TCC-disclaiming client on macOS without affecting health", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        configuredHopperPath: hopper,
+        clientRegistrations: () =>
+          Promise.resolve([registration("claude_desktop")]),
+      }),
+      { clients: ["claude_desktop"] },
+    );
+
+    expect(result.healthy).toBe(true);
+    expect(result.scope_checks).toContainEqual(
+      expect.objectContaining({
+        name: "registration:claude_desktop",
+        ok: true,
+      }),
+    );
+    expect(result.informational_checks).toContainEqual(
+      expect.objectContaining({
+        name: "registration_apple_events:claude_desktop",
+        ok: true,
+        classification: "healthy",
+        detail: expect.stringContaining(
+          "npx rea-agents@latest setup --client claude_code",
+        ),
+      }),
+    );
+  });
+
+  it.each<{
+    readonly case: string;
+    readonly overrides: Partial<DoctorHost>;
+    readonly client: string;
+  }>([
+    {
+      case: "on Linux",
+      overrides: { platform: "linux", configuredHopperPath: hopper },
+      client: "claude_desktop",
+    },
+    {
+      case: "without a configured or detected Hopper launcher",
+      overrides: {
+        executable: () => Promise.resolve(false),
+      },
+      client: "claude_desktop",
+    },
+    {
+      case: "for a client that keeps TCC responsibility",
+      overrides: { configuredHopperPath: hopper },
+      client: "claude_code",
+    },
+  ])("adds no advisory $case", async ({ overrides, client }) => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        clientRegistrations: () => Promise.resolve([registration(client)]),
+        ...overrides,
+      }),
+    );
+
+    expect(appleEventsChecks(result.checks)).toEqual([]);
+  });
+
+  it("advises when only the registration records a Hopper launcher", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        executable: () => Promise.resolve(false),
+        clientRegistrations: () =>
+          Promise.resolve([
+            {
+              ...registration("claude_desktop"),
+              records_hopper_launcher: true,
+            },
+          ]),
+      }),
+      { clients: ["claude_desktop"] },
+    );
+
+    expect(result.hopperPath).toBeUndefined();
+    expect(result.healthy).toBe(true);
+    expect(appleEventsChecks(result.checks)).toHaveLength(1);
+  });
+
+  it("advises for a launcher saved in REA's user configuration that is not runnable", async () => {
+    const providerHost = host({
+      configuredHopperPath: "/saved/missing",
+      executable: () => Promise.resolve(false),
+    });
+    const result = await runDoctor(
+      undefined,
+      host({
+        executable: () => Promise.resolve(false),
+        clientRegistrations: () =>
+          Promise.resolve([registration("claude_desktop")]),
+        forProviderDiagnostics: () =>
+          Promise.resolve({
+            host: providerHost,
+            configuration: {
+              environment: { HOPPER_LAUNCHER_PATH: "/saved/missing" },
+            },
+          }),
+      }),
+    );
+
+    expect(result.hopperPath).toBeUndefined();
+    expect(appleEventsChecks(result.checks)).toHaveLength(1);
+  });
+
+  it("adds no advisory for a disabled registration", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        configuredHopperPath: hopper,
+        clientRegistrations: () =>
+          Promise.resolve<ClientRegistrationStatus[]>([
+            {
+              ...registration("claude_desktop"),
+              state: "stale",
+              remediation: "Enable the registration before using it.",
+              manual_conflict: "shared_disabled_activation",
+              records_hopper_launcher: true,
+            },
+          ]),
+      }),
+    );
+
+    expect(appleEventsChecks(result.checks)).toEqual([]);
+  });
+
+  it("adds no advisory when the client has no REA registration", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        configuredHopperPath: hopper,
+        clientRegistrations: () =>
+          Promise.resolve([
+            {
+              client: "claude_desktop",
+              config_path: "/fixture/home/claude_desktop.json",
+              command_identity: "unknown",
+              command: [],
+              state: "missing",
+              remediation: "Run rea setup.",
+            },
+          ]),
+      }),
+    );
+
+    expect(appleEventsChecks(result.checks)).toEqual([]);
+  });
+});
+
 describe("Grok Bot readiness", () => {
   it("does not treat a Grok Bot data directory as an aligned registration", async () => {
     const registrations: readonly ClientRegistrationStatus[] = [
@@ -1081,6 +1266,36 @@ describe("doctor scoped readiness", () => {
       expect.objectContaining({ name: "host", ok: false }),
     );
   });
+
+  it.each(["arm64", "arm"] as const)(
+    "uses one %s distribution observation for host support and Hopper recovery",
+    async (architecture) => {
+      const distribution = vi.fn(ubuntu2404Distribution).mockResolvedValueOnce({
+        id: "ubuntu",
+        versionId: "24.04",
+        architecture,
+        packageFamily: "deb",
+        hopperSetupSupported: false,
+      });
+      const report = await runDoctor(
+        undefined,
+        host({
+          platform: "linux",
+          architecture,
+          linuxDistribution: distribution,
+          executable: async () => false,
+        }),
+      );
+      expect(distribution).toHaveBeenCalledTimes(1);
+      expect(report.checks.find(({ name }) => name === "host")?.ok).toBe(true);
+      const advice = report.checks.find(
+        ({ name }) => name === "hopper",
+      )?.remediation;
+      expect(advice).toContain(`on ${architecture}`);
+      expect(advice).not.toMatch(/Ghidra|IDA/);
+      expect(advice).not.toContain("Run rea setup to install Hopper");
+    },
+  );
 
   it("accepts a Debian-family host that has no tested Hopper package", async () => {
     const result = await runDoctor(
@@ -1269,7 +1484,12 @@ describe("doctor Linux and Hopper discovery", () => {
     );
     expect(
       result.checks.find(({ name }) => name === "hopper")?.remediation,
-    ).toBe("Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.");
+    ).toBe(
+      toolSetupRemediation(
+        "hopper",
+        "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+      ),
+    );
   });
   it("explains how to recover from an unsupported configured launcher", async () => {
     const path = "/custom/Hopper";
@@ -1379,8 +1599,129 @@ describe("doctor installed Hopper discovery", () => {
   });
 });
 
+describe("doctor macOS Hopper Python readiness", () => {
+  const hopper = "/Applications/Hopper Disassembler.app/Contents/MacOS/hopper";
+  const missingPython = {
+    name: "hopper-python",
+    ok: false,
+    classification: "config_drift" as const,
+    detail: "PythonPath names a missing file: /missing/Python",
+  };
+
+  it("makes Hopper unavailable when its Python check fails on macOS", async () => {
+    const launchers: string[] = [];
+    const result = await runDoctor(
+      undefined,
+      host({
+        macHopperPythonCheck: (launcher) => {
+          launchers.push(launcher);
+          return Promise.resolve(missingPython);
+        },
+      }),
+      { providers: ["hopper"] },
+    );
+
+    expect(launchers).toEqual([hopper]);
+    expect(result.healthy).toBe(false);
+    expect(result.scope_checks).toContainEqual(
+      expect.objectContaining(missingPython),
+    );
+  });
+
+  it("keeps Hopper ready when its Python check passes on macOS", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        macHopperPythonCheck: () =>
+          Promise.resolve({
+            name: "hopper-python",
+            ok: true,
+            classification: "healthy",
+          }),
+      }),
+      { providers: ["hopper"] },
+    );
+
+    expect(result.healthy).toBe(true);
+    expect(result.scope_checks).toContainEqual(
+      expect.objectContaining({ name: "hopper-python", ok: true }),
+    );
+  });
+
+  it.each(["HOME", "DEVELOPER_DIR"])(
+    "keeps the macOS Python check unknown when the client leaves %s unresolved",
+    async (setting) => {
+      let calls = 0;
+      const provider = host({
+        configuredHopperPath: hopper,
+        macHopperPythonCheck: () => {
+          calls++;
+          return Promise.resolve({
+            name: "hopper-python",
+            ok: true,
+            classification: "unknown",
+          });
+        },
+      });
+      const result = await runDoctor(
+        undefined,
+        {
+          ...provider,
+          async forProviderDiagnostics() {
+            return {
+              host: provider,
+              configuration: {
+                environment: { HOPPER_LAUNCHER_PATH: hopper },
+                unresolved: new Set([setting]),
+              },
+            };
+          },
+        },
+        { providers: ["hopper"] },
+      );
+
+      expect(calls).toBe(0);
+      expect(result.healthy).toBe(false);
+      expect(result.scope_checks).toContainEqual(
+        expect.objectContaining({
+          name: "hopper-python",
+          ok: false,
+          classification: "unknown",
+          detail: expect.stringContaining(setting),
+        }),
+      );
+    },
+  );
+
+  it.each<{ readonly case: string; readonly overrides: Partial<DoctorHost> }>([
+    { case: "on Linux", overrides: { platform: "linux" } },
+    {
+      case: "without a Hopper launcher",
+      overrides: {
+        executable: () => Promise.resolve(false),
+      },
+    },
+  ])("does not run the macOS Python check $case", async ({ overrides }) => {
+    let calls = 0;
+    const result = await runDoctor(
+      undefined,
+      host({
+        macHopperPythonCheck: () => {
+          calls++;
+          return Promise.resolve(missingPython);
+        },
+        ...overrides,
+      }),
+    );
+
+    expect(calls).toBe(0);
+    expect(result.checks.some(({ name }) => name === "hopper-python")).toBe(
+      false,
+    );
+  });
+});
+
 describe("doctor Hopper discovery matches runtime selection", () => {
-  // Model launchers with runtime's POSIX joins; filesystem work stays native.
   const launchers = (home: string) => ({
     macSystem: MAC_HOPPER_SYSTEM_LAUNCHER,
     renamed: posix.join(
@@ -1402,7 +1743,6 @@ describe("doctor Hopper discovery matches runtime selection", () => {
   ])(
     "on %s with %j executable, selects %s",
     async (platform, executable, expected) => {
-      // Runtime enumerates renamed bundles from disk; doctor reads its host scan.
       const home = await createTestTempDirectory("rea-doctor-hopper-");
       await mkdir(join(home, "Applications/Hopper 5.app"), { recursive: true });
       const paths = launchers(home);
@@ -1436,8 +1776,6 @@ describe("doctor Hopper discovery matches runtime selection", () => {
       expect(result.hopperPath).toBe(
         expected === undefined ? undefined : paths[expected],
       );
-      // Hopper has no automatic launcher on other platforms; runtime's fixed
-      // fallback there is never probed.
       if (platform === "win32") expect(probed).toEqual([]);
       else
         expect(result.hopperPath).toBe(

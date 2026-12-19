@@ -12,9 +12,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
-import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
+import * as analysisView from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createCli } from "../../../src/cli.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
@@ -28,6 +28,7 @@ import {
   retainedEvidenceDigest,
 } from "../../../src/cli/cliEvidenceRetention.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
+import * as budgetFailure from "../../../src/domain/agentBudgetFailure.js";
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
@@ -66,14 +67,12 @@ type Output = {
   };
 };
 
-/** A fresh home and cache, and a 1 MiB target whose entropy is over budget. */
 const workspace = async (extra: Record<string, string> = {}) => {
   const home = await createTestTempDirectory("rea-retain-home-");
   const cache = await createTestTempDirectory("rea-retain-cache-");
   const root = await createTestTempDirectory("rea-retain-target-");
   const target = join(root, "bytes");
   await writeFile(target, randomBytes(1024 * 1024));
-  // The shipped defaults: no test seed for the budget or the cache size.
   const environment: Record<string, string> = {
     HOME: home,
     XDG_CACHE_HOME: cache,
@@ -110,6 +109,9 @@ const workspace = async (extra: Record<string, string> = {}) => {
   return { run, runOn, serve, directory, target };
 };
 
+const directoryLinkType =
+  HOST_PLATFORM.platform === "win32" ? "junction" : "dir";
+
 const files = (directory: string) =>
   readdir(directory).catch((cause: unknown) => {
     if ((cause as { code?: string }).code === "ENOENT") return [];
@@ -118,11 +120,15 @@ const files = (directory: string) =>
 
 it("keeps an over-budget CLI result in the private cache, pages it, and reuses it", async () => {
   const { run, runOn, serve, directory, target } = await workspace();
+  const summarize = vi.spyOn(analysisView, "summarizeOverBudgetEvidence");
+  onTestFinished(() => {
+    summarize.mockRestore();
+  });
   const first = await run();
+  expect(summarize).toHaveBeenCalledOnce();
   expect(parseEvidence(first.summary).operation).toBe("inspect_analysis_view");
   const id = first.delivery.evidence_id;
   const sha256 = first.evidence_bundle!.record_sha256;
-  // Paths name the cache directory as the filesystem resolves it.
   const path = first.evidence_bundle!.path;
   expect(dirname(path)).toBe(await realpath(directory));
   expect(basename(path)).toMatch(/^[0-9a-f]{64}\.json$/u);
@@ -142,8 +148,7 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
     expect((await lstat(path)).mode & 0o777).toBe(0o600);
   }
 
-  // The retained file pages through the existing file source.
-  const page = await inspectAnalysisView({
+  const page = await analysisView.inspectAnalysisView({
     ...first.delivery.next!.arguments,
     view: { kind: "evidence-json", offset: 0, limit: 1_048_576 },
   });
@@ -153,7 +158,6 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   };
   const complete = await run("--detail", "complete");
   expect(JSON.parse(text)).toEqual(complete);
-  // The public receipt still identifies the parent's exact JSON.
   expect(sha256).toBe(
     createHash("sha256").update(JSON.stringify(complete)).digest("hex"),
   );
@@ -161,7 +165,6 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
     first.delivery.complete_bytes,
   );
 
-  // A repeat run reuses the same file, never rewrites it, and renews its age.
   const old = new Date(Date.now() - 60_000);
   await utimes(path, old, old);
   const before = await stat(path);
@@ -172,7 +175,6 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
   expect(await files(directory)).toEqual([basename(path)]);
 
-  // Paging it through the CLI uses it too, and renews its age again.
   await utimes(path, old, old);
   const viewed = (await serve([
     "inspect-analysis-view",
@@ -182,13 +184,118 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   expect(viewed.evidence_id).toEqual(expect.any(String));
   expect((await stat(path)).mtimeMs).toBeGreaterThan(old.getTime() + 1_000);
 
-  // Another spelling of the same target records another caller path, so it
-  // keeps its own record rather than recovering the first run's.
   const spelled = await runOn(relative(process.cwd(), target));
   expect(spelled.evidence_bundle!.record_sha256).not.toBe(sha256);
   expect((await files(directory)).sort()).toEqual(
     [basename(path), basename(spelled.evidence_bundle!.path)].sort(),
   );
+});
+
+it("does not renew or issue a receipt for a retained bundle with a mismatched digest", async () => {
+  const { run, serve } = await workspace();
+  const first = await run();
+  const path = first.evidence_bundle!.path;
+  const original = await readFile(path);
+  const old = new Date(Math.floor(Date.now() / 1_000) * 1_000 - 60_000);
+
+  await writeFile(path, Buffer.concat([original, Buffer.from("\n")]));
+  await utimes(path, old, old);
+  const viewed = (await serve([
+    "inspect-analysis-view",
+    JSON.stringify(first.delivery.next!.arguments),
+    "--json",
+  ])) as { readonly evidence_id: string };
+  expect(viewed.evidence_id).toEqual(expect.any(String));
+  expect((await stat(path)).mtimeMs).toBe(old.getTime());
+
+  const corrupt = Buffer.alloc(original.length, 0);
+  await writeFile(path, corrupt);
+  await utimes(path, old, old);
+  const repeat = await run();
+  expect(repeat.delivery).toMatchObject({
+    retained: "not-retained",
+    retention_failure:
+      "The retained Evidence bundle no longer matches its SHA-256 digest.",
+    rerun: expect.any(Object),
+  });
+  expect(repeat.evidence_bundle).toBeUndefined();
+  expect((await stat(path)).mtimeMs).toBe(old.getTime());
+  expect((await readFile(path)).equals(corrupt)).toBe(true);
+});
+
+it.each([
+  "inspect-artifact",
+  "inspect-desktop-application",
+  "analyze",
+  "analyze-javascript-application",
+])(
+  "%s leaves a directory input unchanged when the cache is inside it",
+  async (command) => {
+    const root = await createTestTempDirectory("rea-retain-project-");
+    await writeFile(
+      join(root, "app.js"),
+      'import { title } from "./page.js"; console.log(title);',
+    );
+    await writeFile(
+      join(root, "page.js"),
+      'export const title = "Preferences";',
+    );
+    if (command === "inspect-desktop-application") {
+      for (let i = 0; i < 16; i++)
+        await writeFile(join(root, `note-${String(i)}.txt`), "note");
+    }
+    const before = await readdir(root);
+    const { serve } = await workspace({
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CACHE_HOME: join(root, ".cache"),
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    });
+    const run = () => serve([command, root, "--json"]) as Promise<Output>;
+    const first = await run();
+    expect(await readdir(root)).toEqual(before);
+    expect(first.delivery).toMatchObject({
+      retained: "not-retained",
+      retention_failure: expect.stringContaining("input"),
+      rerun: { complete: ["--detail", "complete"] },
+    });
+    expect(first.evidence_bundle).toBeUndefined();
+    expect((await run()).delivery.evidence_id).toBe(first.delivery.evidence_id);
+  },
+);
+
+it("leaves permissions and expired reports alone under a linked cache parent", async () => {
+  const root = await createTestTempDirectory("rea-retain-link-");
+  const project = join(root, "project");
+  const cache = join(root, "cache");
+  const existing = cliRetainedEvidenceDirectory(
+    { HOME: project, XDG_CACHE_HOME: project },
+    process.platform,
+  );
+  await mkdir(existing, { recursive: true });
+  if (HOST_PLATFORM.platform !== "win32") await chmod(existing, 0o755);
+  const originalMode = (await stat(existing)).mode;
+  const report = join(existing, `${"a".repeat(64)}.json`);
+  const expired = new Date(
+    Date.now() - CLI_RETAINED_EVIDENCE_MAX_AGE_MS - 60_000,
+  );
+  await writeFile(report, "previous report");
+  await utimes(report, expired, expired);
+  await symlink(project, cache, directoryLinkType);
+  const { serve } = await workspace({
+    HOME: cache,
+    XDG_CACHE_HOME: cache,
+    REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+  });
+  const result = (await serve([
+    "inspect-artifact",
+    project,
+    "--json",
+  ])) as Output;
+  expect((await stat(existing)).mode).toBe(originalMode);
+  expect(await files(existing)).toEqual([basename(report)]);
+  expect(await readFile(report, "utf8")).toBe("previous report");
+  expect(result.delivery.retained).toBe("not-retained");
 });
 
 it("retains nothing with --no-retain or a zero setting", async () => {
@@ -208,7 +315,6 @@ it("retains nothing with --no-retain or a zero setting", async () => {
 
 it("falls back to the rerun arguments when the cache cannot be used", async () => {
   const blocked = await workspace();
-  // Something that is not a directory where the cache directory belongs.
   await mkdir(dirname(blocked.directory), { recursive: true });
   await writeFile(blocked.directory, "not a directory");
   const output = await blocked.run();
@@ -217,12 +323,30 @@ it("falls back to the rerun arguments when the cache cannot be used", async () =
   expect(output.delivery.rerun).toBeDefined();
   expect(output.delivery.retention_failure).toEqual(expect.any(String));
   expect(output.evidence_bundle).toBeUndefined();
+});
 
-  // A record larger than the cache is not kept either.
+it("skips both digests when complete Evidence exceeds the cache cap", async () => {
+  const retention = await import("../../../src/cli/cliEvidenceRetention.js");
+  const recordDigest = vi.spyOn(retention, "retainedEvidenceDigest");
+  const bundleDigest = vi.spyOn(retention, "retainedEvidenceBundleDigest");
+  onTestFinished(() => {
+    recordDigest.mockRestore();
+    bundleDigest.mockRestore();
+  });
   const small = await workspace({ REA_CLI_RETAINED_EVIDENCE_BYTES: "1024" });
   const capped = await small.run();
-  expect(capped.delivery.retention_failure).toContain("larger than");
+  expect(capped.delivery).toMatchObject({
+    retained: "not-retained",
+    retention_failure: `The complete Evidence (${String(capped.delivery.complete_bytes)} bytes) is larger than the retained-Evidence cache (1024 bytes).`,
+  });
   expect(await files(small.directory)).toEqual([]);
+  expect(recordDigest).not.toHaveBeenCalled();
+  expect(bundleDigest).not.toHaveBeenCalled();
+
+  const admitted = await workspace();
+  expect((await admitted.run()).delivery.retained).toBe("cache-file");
+  expect(recordDigest).toHaveBeenCalledOnce();
+  expect(bundleDigest).toHaveBeenCalledOnce();
 });
 
 it("removes records past their age, then the least recently used over the cap", async () => {
@@ -242,7 +366,6 @@ it("removes records past their age, then the least recently used over the cap", 
   const expired = await record("a", 10, CLI_RETAINED_EVIDENCE_MAX_AGE_MS + 1);
   const oldest = await record("b", 400, 3_000);
   const newer = await record("c", 400, 2_000);
-  // Not a retained record: never removed.
   await writeFile(join(directory, "notes.txt"), "keep");
   const retain = (digit: string, capBytes: number) =>
     retainCliEvidence({
@@ -257,7 +380,6 @@ it("removes records past their age, then the least recently used over the cap", 
     });
   const named = (digit: string) => `${digit.repeat(64)}.json`;
 
-  // Within the cap, only the record past its age is removed.
   expect(await retain("d", 10_000)).toMatchObject({
     ok: true,
     value: { reused: false },
@@ -265,14 +387,12 @@ it("removes records past their age, then the least recently used over the cap", 
   expect((await files(directory)).sort()).toEqual(
     [oldest, newer, named("d"), "notes.txt"].sort(),
   );
-  // Over the cap, the least recently used go first, never the one just kept.
   expect(await retain("e", 1_000)).toMatchObject({ ok: true });
   expect((await files(directory)).sort()).toEqual(
     [named("d"), named("e"), "notes.txt"].sort(),
   );
   expect(expired).toBe(named("a"));
 
-  // A bundle that outgrows the cache with the sources it cites is removed.
   const oversized = await retainCliEvidence({
     cacheKey: "f".repeat(64),
     completeBytes: 100,
@@ -287,8 +407,6 @@ it("removes records past their age, then the least recently used over the cap", 
   if (!oversized.ok) expect(oversized.error.fileRemains).toBeUndefined();
   expect(await files(directory)).not.toContain(named("f"));
 
-  // When removing an oversized bundle fails, retainCliEvidence reports
-  // `fileRemains: true` so the caller keeps the published file's receipt.
   if (process.platform !== "win32" && process.getuid?.() !== 0) {
     const stuckDir = join(
       await createTestTempDirectory("rea-retain-stuck-"),
@@ -327,7 +445,6 @@ it("keys a retained record by its complete content, not its Evidence ID", async 
     block_size: 256,
   });
   if (!inspected.ok) throw inspected.error;
-  // The caller's spelling is recorded but is not part of the Evidence ID.
   const spelled = withEvidenceCallerInputPath(inspected.value, "./bytes");
   expect(spelled.evidence_id).toBe(inspected.value.evidence_id);
   expect(retainedEvidenceDigest(spelled)).not.toBe(
@@ -365,11 +482,10 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
   expect(JSON.stringify(output)).not.toContain(marked);
   expect(await files(join(root, marked))).toEqual([]);
 
-  // A symlinked cache root whose resolved target holds a marked value is also refused.
   const secretRoot = join(root, marked);
   const linkRoot = join(root, "cache-link");
   await mkdir(secretRoot, { recursive: true, mode: 0o700 });
-  await symlink(secretRoot, linkRoot);
+  await symlink(secretRoot, linkRoot, directoryLinkType);
   const linked = (await withCliEvidencePublication(
     () =>
       publishCliAnalysisEvidence(inspected, {
@@ -402,7 +518,6 @@ it("withdraws the publication receipt of a bundle the cache discards", async () 
     block_size: 256,
   });
   if (!inspected.ok) throw inspected.error;
-  // The record fits the cache; its bundle, with the bundle's own fields, does not.
   const capBytes = Buffer.byteLength(JSON.stringify(inspected.value)) + 16;
   const { output, receipt } = await withCliEvidencePublication(
     async () => ({
@@ -422,7 +537,6 @@ it("withdraws the publication receipt of a bundle the cache discards", async () 
   expect(await files(directory)).toEqual([]);
 });
 
-// Windows resolves .. lexically; POSIX resolves it after the link.
 it.skipIf(HOST_PLATFORM.platform === "win32")(
   "keeps the filesystem meaning of a cache path with .. after a symbolic link",
   async () => {
@@ -431,7 +545,6 @@ it.skipIf(HOST_PLATFORM.platform === "win32")(
     );
     await mkdir(join(root, "real", "deep"), { recursive: true });
     await symlink(join(root, "real", "deep"), join(root, "link"));
-    // The kernel resolves link/.. to real; lexical joining would give root.
     const directory = join(root, "link") + "/../evidence";
     const kept = await retainCliEvidence({
       cacheKey: "e".repeat(64),
@@ -554,8 +667,7 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
     evidence_id: delivery.evidence_id,
   });
 
-  // Reading the retained file yields the exact complete partial observation.
-  const page = await inspectAnalysisView({
+  const page = await analysisView.inspectAnalysisView({
     ...delivery.next!.arguments,
     view: { kind: "evidence-json", offset: 0, limit: 1_048_576 },
   });
@@ -578,7 +690,6 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
     ),
   ).toEqual(rawComplete);
 
-  // --detail complete delivers the same failure facts with inline partial Evidence.
   const completeReply = await defaultRun.run("--detail", "complete");
   const completeFailure = completeReply.json as FailureOutput;
   expect(failure.code).toBe(completeFailure.code);
@@ -586,7 +697,6 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   expect(failure.remediation).toEqual(completeFailure.remediation);
   expect(completeFailure.details[PARTIAL_OBSERVATION_DELIVERY]).toBeUndefined();
 
-  // --no-retain and REA_CLI_RETAINED_EVIDENCE_BYTES=0 opt out without writing.
   const optedOut = await setup();
   const noRetain = await optedOut.run("--no-retain");
   const noRetainFailure = noRetain.json as FailureOutput;
@@ -611,7 +721,20 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   expect(zeroFailure.details.diagnostics?.evidence_bundle).toBeUndefined();
   expect(await files(zeroCap.directory)).toEqual([]);
 
-  // Retention write failures fall back to rerun arguments without changing failure facts.
+  const before = await readdir(appRoot);
+  const nested = await setup({
+    HOME: appRoot,
+    USERPROFILE: appRoot,
+    XDG_CACHE_HOME: join(appRoot, ".cache"),
+  });
+  const nestedFailure = (await nested.run()).json as FailureOutput;
+  expect(nestedFailure.code).toBe("provider_timeout");
+  expect(nestedFailure.details[PARTIAL_OBSERVATION_DELIVERY]).toMatchObject({
+    retained: "not-retained",
+    retention_failure: expect.stringContaining("input"),
+  });
+  expect(await readdir(appRoot)).toEqual(before);
+
   const blocked = await setup();
   await mkdir(dirname(blocked.directory), { recursive: true });
   await writeFile(blocked.directory, "not a directory");
@@ -638,6 +761,40 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   ).toContain("larger than");
   expect(cappedFailure.details.diagnostics?.evidence_bundle).toBeUndefined();
   expect(await files(smallCap.directory)).toEqual([]);
+});
+
+it("builds over-budget failure Evidence only when retention is enabled", async () => {
+  const buildEvidence = vi.spyOn(budgetFailure, "failureEvidence");
+  onTestFinished(() => {
+    buildEvidence.mockRestore();
+  });
+  const failure = {
+    code: "provider_timeout",
+    message: "Analysis timed out.",
+    category: "timeout",
+    retryable: true,
+    remediation: { action: "Increase the timeout." },
+    details: { diagnostics: { report: "x".repeat(256 * 1024) } },
+  };
+  const publish = () =>
+    publishCliAnalysisEvidence(err(failure), {
+      operation: "inspect_byte_entropy",
+      signal: new AbortController().signal,
+      detail: undefined,
+      evidenceOutput: undefined,
+    });
+
+  expect(await withCliEvidencePublication(publish)).toEqual(failure);
+  expect(buildEvidence).not.toHaveBeenCalled();
+
+  const directory = await createTestTempDirectory(
+    "rea-retain-failure-control-",
+  );
+  await withCliEvidencePublication(publish, {
+    retention: { directory, capBytes: 1024 * 1024 },
+  });
+  expect(buildEvidence).toHaveBeenCalledOnce();
+  expect(await files(directory)).toHaveLength(1);
 });
 
 it("preserves failure facts, source closure, sensitive-path redaction, receipt withdrawal, and cancellation no-publication", async () => {
@@ -673,7 +830,6 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
     },
   };
 
-  // Retains complete partial observation plus result.sourceEvidence, keeps failure facts and existing diagnostics, and reuses on repeat.
   const directory = join(root, "cache");
   const publish = (
     input: {
@@ -750,7 +906,6 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   expect(after.ino).toBe(before.ino);
   expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
 
-  // Cancelled failures keep the no-publication contract: never write, create, or renew cache files.
   const cancelledDir = join(root, "cancelled-cache");
   const cancelledByCode = await publish({
     error: { ...failure, code: "cancelled" },
@@ -781,7 +936,6 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   ).toBeUndefined();
   expect((await stat(firstReceipt.path)).mtimeMs).toBe(beforeAborted);
 
-  // Sensitive cache path is refused and never leaks into the failure output.
   const marked = "s3cr3t-fail-token";
   const sensitiveDir = join(root, marked, "evidence");
   const sensitiveReply = await publish({
@@ -798,7 +952,6 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   expect(JSON.stringify(sensitiveReply.output)).not.toContain(marked);
   expect(await files(join(root, marked))).toEqual([]);
 
-  // Oversized bundle discarded after write withdraws the publication receipt.
   const tightDir = join(root, "tight-cache");
   const capBytes = Buffer.byteLength(JSON.stringify(inspected.value)) + 16;
   const discarded = await publish({ retentionDir: tightDir, capBytes });
@@ -925,8 +1078,6 @@ it.each([false, true])(
     expect((await stat(reordered.path)).ino).toBe(before.ino);
     expect((await readFile(reordered.path)).equals(publishedBytes)).toBe(true);
 
-    // The same record may fit the parent budget but exceed a later cache cap
-    // once its retained source records are counted.
     const smallerCap = expanded.bytes - 1;
     expect(smallerCap).toBeGreaterThan(
       Buffer.byteLength(JSON.stringify(complete)),
@@ -999,14 +1150,11 @@ it("delivers an unretained over-budget extraction complete, since a rerun cannot
       "--json",
       ...flags,
     ]);
-  // The extraction created its output root, so rerunning it fails; its
-  // complete record is the only recovery.
   const unretained = parseEvidence(await extract("unretained", "--no-retain"));
   expect(unretained.operation).toBe("extract_artifact");
   expect(
     (unretained.normalized_result as { artifacts: unknown[] }).artifacts,
   ).toHaveLength(400);
-  // With the cache on, the summary stays and pages the retained record.
   const retained = (await extract("retained")) as Output;
   expect(parseEvidence(retained.summary).operation).toBe(
     "inspect_analysis_view",

@@ -6,7 +6,7 @@ import { constants } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { isOwnershipPsExecution } from "./lib/ownership-ps-trace.mjs";
 import {
@@ -20,6 +20,7 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { withFixtureMcpClient } from "./lib/verifier-mcp-owner.mjs";
 import {
   completeEvidenceCliArguments,
   completeEvidenceClient,
@@ -70,17 +71,20 @@ const root = await VerifierFixture.open({ prefix: "rea-evm-verifier-" });
 const client = completeEvidenceClient(
   new Client({ name: "evm-interface-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
+let transport;
 const failures = [];
 /** @type {Awaited<ReturnType<typeof completeVerifierRun>> | undefined} */
 let verifier;
 let cases = 0;
 try {
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await client.connect(transport);
   const tools = await client.listTools();
   assert.ok(tools.tools.some(({ name }) => name === "inspect_evm_interface"));
@@ -179,8 +183,6 @@ try {
     if (mode === "mcp") assert.deepEqual(value.normalized_result, report);
     return report;
   };
-  // Ownership inventory runs ps from fixed system locations, so a caller PATH
-  // without ps neither hides nor replaces it and inspection still completes.
   const ownershipProbe = join(root.path, "ownership-prerequisite.hex");
   await writeFile(ownershipProbe, "0x00");
   const pathWithoutPs = await inspect("cli", ownershipProbe, "hex", undefined, {
@@ -336,7 +338,6 @@ try {
     const path = join(root.path, name);
     await writeFile(path, data);
     for (const mode of ["cli", "mcp"]) {
-      // An undecodable hex carrier is the target's bytes, not the request.
       const failure = await inspect(mode, path, "hex", "unsupported_target");
       assert.equal(failure.details.failure_kind, "malformed");
       assert.equal(failure.details.format, "evm-bytecode");
@@ -359,20 +360,14 @@ try {
       process.execPath,
       "--disable-wasm-trap-handler",
     ];
-    const limitedClient = completeEvidenceClient(
-      new Client({
-        name: "limited-evm-verifier",
-        version: "1",
-      }),
-    );
-    const limitedTransport = new StdioClientTransport({
+    const limitedClientOptions = {
+      fixture: root,
       command: limiter,
       args: [...prefix, entrypoint, "mcp"],
       env: environment,
-      stderr: "pipe",
-    });
-    try {
-      await limitedClient.connect(limitedTransport);
+      name: "limited-evm-verifier",
+    };
+    await withFixtureMcpClient(limitedClientOptions, async (limitedClient) => {
       const scope = { command: limiter, prefix, client: limitedClient };
       for (const mode of ["cli", "mcp"]) {
         const report = await inspect(
@@ -385,13 +380,7 @@ try {
         assert.ok(report.limitations.some((item) => item.includes(expected)));
         cases++;
       }
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => limitedClient.close(),
-        () => limitedTransport.close(),
-      ]);
-    }
+    });
   }
   const brokenLimiter = join(root.path, "broken-limiter");
   await writeFile(brokenLimiter, "#!/rea-verifier-missing-interpreter\n", {
@@ -408,8 +397,6 @@ try {
     '#!/bin/sh\nprintf "launcher exit 76\\n" >&2\nexit 76\n',
     { mode: 0o700 },
   );
-  // Fixture-only launcher: run the actual Node/WASM worker with a one-byte
-  // file allowance, keeping the usual address-space, CPU and core budgets.
   await writeFile(
     fileLimiter,
     '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\n[ "$#" -gt 0 ] || exit 64\nshift\nexec /usr/bin/prlimit --as=3221225472: --cpu=30: --fsize=1: --core=0: -- "$@"\n',
@@ -426,68 +413,61 @@ try {
       ...environment,
       REA_EVM_PRLIMIT_COMMAND: limiter,
     };
-    const selectedClient = completeEvidenceClient(
-      new Client({
-        name: "unavailable-evm-limiter-verifier",
-        version: "1",
-      }),
-    );
-    const selectedTransport = new StdioClientTransport({
+    const selectedClientOptions = {
+      fixture: root,
       command: process.execPath,
       args: [entrypoint, "mcp"],
       env: selectedEnvironment,
-      stderr: "pipe",
-    });
-    try {
-      await selectedClient.connect(selectedTransport);
-      const scope = {
-        command: process.execPath,
-        prefix: [],
-        client: selectedClient,
-        environment: selectedEnvironment,
-      };
-      for (const mode of ["cli", "mcp"]) {
-        const error = await inspect(
-          mode,
-          join(root.path, "zero-selector"),
-          "hex",
-          category,
-          scope,
-        );
-        if (category === "resource_constraint") {
-          assert.equal(error.code, "resource_constraint");
-          assert.equal(error.details.resource, resource);
-          assert.equal(
-            error.details.reported_limits.effective_soft_limits,
-            null,
+      name: "unavailable-evm-limiter-verifier",
+    };
+    await withFixtureMcpClient(
+      selectedClientOptions,
+      async (selectedClient) => {
+        const scope = {
+          command: process.execPath,
+          prefix: [],
+          client: selectedClient,
+          environment: selectedEnvironment,
+        };
+        for (const mode of ["cli", "mcp"]) {
+          const error = await inspect(
+            mode,
+            join(root.path, "zero-selector"),
+            "hex",
+            category,
+            scope,
           );
-          assert.equal(
-            typeof error.details.reported_limits.configured_soft_limits
-              .cpu_seconds,
-            "number",
-          );
-          assert.ok(
-            JSON.stringify(error).includes(
-              resource === "cpu" ? "SIGXCPU" : "EFBIG",
-            ),
-          );
-        } else if (category === "execution_failure") {
-          assert.equal(error.code, "execution_failure");
-          assert.ok(JSON.stringify(error).includes("launcher exit 76"));
-          assert.ok(JSON.stringify(error).includes("file_size_failure_marker"));
-        } else {
-          assert.equal(error.code, "capability_unavailable");
-          assert.ok(JSON.stringify(error).includes(limiter));
+          if (category === "resource_constraint") {
+            assert.equal(error.code, "resource_constraint");
+            assert.equal(error.details.resource, resource);
+            assert.equal(
+              error.details.reported_limits.effective_soft_limits,
+              null,
+            );
+            assert.equal(
+              typeof error.details.reported_limits.configured_soft_limits
+                .cpu_seconds,
+              "number",
+            );
+            assert.ok(
+              JSON.stringify(error).includes(
+                resource === "cpu" ? "SIGXCPU" : "EFBIG",
+              ),
+            );
+          } else if (category === "execution_failure") {
+            assert.equal(error.code, "execution_failure");
+            assert.ok(JSON.stringify(error).includes("launcher exit 76"));
+            assert.ok(
+              JSON.stringify(error).includes("file_size_failure_marker"),
+            );
+          } else {
+            assert.equal(error.code, "capability_unavailable");
+            assert.ok(JSON.stringify(error).includes(limiter));
+          }
+          cases++;
         }
-        cases++;
-      }
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => selectedClient.close(),
-        () => selectedTransport.close(),
-      ]);
-    }
+      },
+    );
   }
   for (const [name, encoding] of [
     ["plain.hex", "hex"],
@@ -562,7 +542,7 @@ try {
 } finally {
   root.releaseAfter(() => commands.close());
   root.releaseAfter(() => client.close());
-  root.releaseAfter(() => transport.close());
+  root.releaseAfter(() => transport?.close());
   root.releaseAfter(async () => {
     verifier = await completeVerifierRun(run);
     assertVerifierCleanupComplete(verifier.process_lineage);
@@ -598,7 +578,6 @@ if (failures.length !== 0)
       failures,
       "Offline EVM interface verification failed; cleanup failures retained.",
     ),
-    // The caller can retry the retained root from the final failure.
     root.released ? {} : { cleanupLeases: [root] },
   );
 
@@ -616,7 +595,6 @@ function permitsStdioSocketObservation(line, localDescriptors) {
     localDescriptors.add(name[1]);
     return true;
   }
-  // A failed descriptor query performs no request and identifies no socket.
   if (line.startsWith("getsockname(") && / = -1 ENOTSOCK/.test(line))
     return true;
   const metadata =
@@ -624,7 +602,5 @@ function permitsStdioSocketObservation(line, localDescriptors) {
       line,
     );
   const descriptor = metadata?.[1] ?? metadata?.[2] ?? metadata?.[3];
-  // Allow descriptor queries/buffer configuration only after observing a local
-  // stdio socket. Other socket creation, connection and data operations fail.
   return descriptor !== undefined && localDescriptors.has(descriptor);
 }

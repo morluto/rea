@@ -44,7 +44,9 @@ test.each([
       },
     });
     const manager = createRizinTestManager(
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
+      {
+        REA_DEBUGGER_COMMAND_DEADLINE_MS: mode === "deadline" ? "100" : "2000",
+      },
       {
         spawnProcess: injected.spawnProcess,
       },

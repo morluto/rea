@@ -2,6 +2,7 @@ import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysi
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { compareEnvironment } from "../../src/application/environment/environmentCompare.js";
 import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import {
   loadEnvironmentSource,
@@ -18,22 +19,21 @@ import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
   environmentStateCaptureFixture,
+  timedCaptureEvidence,
+  type TimedCaptureRow,
 } from "./analysisView.js";
 
-/** Every opt-in rule, so the fixture yields `uid` and `plugin_id` parameters. */
 export const ALL_TEMPLATE_RULES = [
   "after-uid-literal",
   "opaque-token",
   "sibling-variance",
 ] as const;
 
-/** Manifest Evidence and the capture Evidence it was projected from. */
 export interface EnvironmentServeFixture {
   readonly manifest: Evidence;
   readonly capture: Evidence;
 }
 
-/** Project the Grafana-shaped capture through the real view service. */
 export const environmentServeFixture = (
   templateRules: readonly (typeof ALL_TEMPLATE_RULES)[number][] = ALL_TEMPLATE_RULES,
 ): EnvironmentServeFixture => {
@@ -51,7 +51,6 @@ export const environmentServeFixture = (
   return { manifest: manifest.value, capture };
 };
 
-/** The fixture pair authenticated and cross-checked as the serve command loads it. */
 export const environmentServeSource = (
   fixture: EnvironmentServeFixture = environmentServeFixture(),
 ): EnvironmentSource => {
@@ -60,21 +59,24 @@ export const environmentServeSource = (
   return source.value;
 };
 
-/** The fixture source and the state its server prepares at startup, as serving and export prepare it. */
-export const environmentServeServed = (
+export const environmentServeServed = async (
   fixture: EnvironmentServeFixture = environmentServeFixture(),
-): { readonly source: EnvironmentSource; readonly served: PreparedState } => {
+): Promise<{
+  readonly source: EnvironmentSource;
+  readonly served: PreparedState;
+}> => {
   const source = environmentServeSource(fixture);
-  return { source, served: prepareServedState(source, fixture.capture) };
+  return {
+    source,
+    served: await prepareServedState(source, fixture.capture),
+  };
 };
 
-/** Paths of the two Evidence files the serve command reads. */
 export interface EnvironmentServeFiles {
   readonly manifestPath: string;
   readonly capturePath: string;
 }
 
-/** Keep the CLI's input paths, optional arguments, and JSON output in order. */
 export const environmentExportArguments = (
   { manifestPath, capturePath }: EnvironmentServeFiles,
   directory: string,
@@ -89,7 +91,6 @@ export const environmentExportArguments = (
   "--json",
 ];
 
-/** Write the fixture pair into a caller-owned temporary directory. */
 export const writeEnvironmentServeFiles = async (
   root: string,
   fixture: EnvironmentServeFixture = environmentServeFixture(),
@@ -103,7 +104,6 @@ export const writeEnvironmentServeFiles = async (
   return { manifestPath, capturePath };
 };
 
-/** A source whose only exchange carries the given body and content type. */
 export const environmentServeSourceWithBody = (
   bodyText: string | null,
   contentType: string | null,
@@ -125,12 +125,10 @@ export const environmentServeSourceWithBody = (
   return { ...source, exchanges: new Map([[ordinal, exchange]]) };
 };
 
-/** Manifest, capture and environment-state Evidence projected from one capture with the same rules. */
 export interface EnvironmentStateServeFixture extends EnvironmentServeFixture {
   readonly state: Evidence;
 }
 
-/** Project a capture's manifest and state through the real view service; defaults to the timed Grafana-shaped capture. */
 export const environmentStateServeFixture = (
   capture: Evidence = analysisViewCaptureEvidence(
     environmentStateCaptureFixture(),
@@ -154,7 +152,6 @@ export const environmentStateServeFixture = (
   };
 };
 
-/** The served source and the state Evidence loaded for it, as derivation checks it. */
 export const environmentStateServeInputs = (
   fixture: EnvironmentStateServeFixture = environmentStateServeFixture(),
 ): { readonly source: EnvironmentSource; readonly state: EnvironmentState } => {
@@ -162,4 +159,20 @@ export const environmentStateServeInputs = (
   const state = loadEnvironmentState(fixture.state, source);
   if (!state.ok) throw state.error;
   return { source, state: state.value };
+};
+
+export const compareRows = async (
+  recorded: readonly TimedCaptureRow[],
+  probe: readonly TimedCaptureRow[],
+) => {
+  const capture = timedCaptureEvidence(recorded);
+  const fixture = environmentStateServeFixture(capture);
+  const report = await compareEnvironment({
+    source: environmentServeSource(fixture),
+    captureValue: capture,
+    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
+    operation: "environment-compare",
+  });
+  if (!report.ok) throw report.error;
+  return report.value.probes[0]!;
 };

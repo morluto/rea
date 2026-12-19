@@ -30,8 +30,6 @@ const TARGET: BinaryTarget = {
   availableArchitectures: ["x86_64"],
 };
 
-// Exercise the real provider descriptors, profile, input/output projection and
-// session cache; only the installed Ghidra process is replaced at its seam.
 const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
   const config = parseConfig({ GHIDRA_INSTALL_DIR: "/opt/ghidra" });
   if (!config.ok) throw config.error;
@@ -91,12 +89,9 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
               cancelStarted();
             });
           }
-          // Active cancellation discards Ghidra's ephemeral annotations; the
-          // next request reimports the original artifact under the same profile.
           name = "original";
           return err(new GhidraSessionError("cancelled", "Cancelled"));
         }
-        // The bridge rolls a refused prototype or type definition back.
         if (operation === "define_native_data_types")
           return err(
             new GhidraSessionError(
@@ -198,11 +193,6 @@ const open = async (session: ReturnType<typeof fixture>["session"]) => {
   expect((await session.openResolvedTarget(preview.value)).ok).toBe(true);
 };
 
-/**
- * Windows must admit the native source with a live operation before it may
- * replay an imported query. Use a different query so the imported entry is
- * still the one under test.
- */
 const admitWindowsNativeSource = async (
   replay: ReturnType<typeof fixture>,
   operation: AnalysisOperation,
@@ -505,14 +495,12 @@ describe("Ghidra snapshot cache", () => {
         expect(
           (await session.execute("procedure_pseudo_code", parameters)).ok,
         ).toBe(true);
-      // The second read replayed the immutable snapshot.
       expect(reads()).toBe(1);
       expect(session.exportAnalysisSnapshot().ok).toBe(true);
       expect(await session.execute(operation, edit)).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisInputError", issues: [{ path: [field] }] },
       });
-      // A failed reply cannot prove the write rolled back, so reads stay live.
       expect(session.exportAnalysisSnapshot().ok).toBe(false);
       for (let index = 0; index < 2; index += 1)
         expect(

@@ -48,10 +48,6 @@ const reportedCpioCompressions = [
   "absent",
 ] as const;
 
-/**
- * XAR header, installer documents, and bounded Scripts/Payload inventory for a
- * macOS flat installer package. Signature certificates are named, not verified.
- */
 export const macosPkgMetadataSchema = z.strictObject({
   kind: z.literal("macos-pkg"),
   xar: z.strictObject({
@@ -79,6 +75,13 @@ export const macosPkgMetadataSchema = z.strictObject({
     ),
     verification: z.literal("not_verified"),
   }),
+  stapled_ticket: z
+    .strictObject({
+      offset,
+      length: uint32,
+    })
+    .nullable()
+    .exactOptional(),
   archive_kind: z.enum(["product", "component", "unknown"]),
   distribution: z
     .strictObject({

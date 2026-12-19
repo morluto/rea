@@ -177,8 +177,6 @@ const fixtureTracer = (
       if (outcome === "cancelled")
         await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
       else {
-        // The simulated launcher reported incomplete cleanup without returning
-        // its process owner. That absence cannot establish completion.
         await expect(access(root)).resolves.toBeUndefined();
         onTestFinished(async () => {
           await rm(root, { recursive: true, force: true });
@@ -455,8 +453,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
     const targetUncertain = phase.startsWith("target-");
     const groupFailure = phase.startsWith("group-");
     const captureFailure = phase === "group-capture-failure";
-    // This handle is never spawned. The production supervisor owns only the
-    // synthetic launcher's injected cleanup receipt, not an OS process.
     const child = new ChildProcess();
     const cleanup = vi.fn(async () =>
       releaseGroup
@@ -552,7 +548,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
         outcome: completed.outcome,
         exit_status: completed.exit_status,
         exit_description: completed.exit_description,
-        // Producer termination does not establish independent host cleanup.
         terminated: !targetUncertain,
         elapsed_ms: completed.elapsed_ms,
         stdout: captureFailure ? null : stdout,
@@ -588,8 +583,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
       releaseGroup = true;
       await tracer.close();
       supervisor.dispose();
-      // No target was launched; only the synthetic unknown-target fixture
-      // needs test-owned removal after proving production retains ownership.
       if (runtime !== undefined)
         await rm(runtime, { recursive: true, force: true });
     }
@@ -656,7 +649,6 @@ describe("LLDB cleanup without a validated completed trace", () => {
         );
         expect((await tracer.close()).ok).toBe(false);
       } finally {
-        // The launcher never created a target; remove only its synthetic files.
         if (runtime !== undefined)
           await rm(runtime, { recursive: true, force: true });
       }
@@ -986,10 +978,6 @@ describe("LLDB process exit while output is still open", () => {
   );
 });
 
-/**
- * A fake LLDB that publishes its bridge result and exits 0, as `lldb --batch`
- * does after rea_trace, while an inherited child keeps its output open.
- */
 const publishedResultLldb = async (result: string) => {
   const fixtureRoot = await createTestTempDirectory("rea-lldb-published-");
   const fakeLldb = join(fixtureRoot, "fake-lldb");
@@ -1023,7 +1011,6 @@ const publishedResults = {
 const provesTargetGone = (published: keyof typeof publishedResults) =>
   published === "no target created" || published === "target exit observed";
 
-/** Interrupt once, after the LLDB leader exited while inherited output is open. */
 const interruptAfterLeaderExit = (interrupt: () => void) => {
   let interrupted = false;
   const originalWait = ProviderProcessSupervisor.prototype.waitForOutputClose;
@@ -1108,7 +1095,6 @@ describe("LLDB target proof published before interruption", () => {
               expect((await tracer.close()).ok).toBe(true);
               return;
             }
-            // Without an explicit producer proof, a missing PID stays ambiguous.
             expect(result.error.cleanupIncomplete).toBe(true);
             expect(result.error.cleanupResources).toContain(
               "native-target:unknown",
@@ -1181,7 +1167,6 @@ describe("LLDB target proof read by cleanup retry", () => {
           );
           expect(retainedRoot).toBeDefined();
 
-          // The first pass could not read the result while LLDB was unstopped.
           const close = await tracer.close();
           expect(stops).toBe(2);
           if (published === "no target created") {
@@ -1479,8 +1464,6 @@ describe("LLDB work budget elapsing during process cleanup", () => {
           `const command = process.argv.at(-1);`,
           `if (!command?.startsWith("rea_trace ")) process.exit(91);`,
           `const config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));`,
-          // This process stands in for the target; it has exited by the
-          // time the tracer proves target termination.
           `fs.writeFileSync(config.pid_path, String(process.pid));`,
           `fs.writeFileSync(config.observation_path, ${JSON.stringify(observation)});`,
           `fs.writeFileSync(config.stdout_capture_path, "");`,
@@ -1491,7 +1474,6 @@ describe("LLDB work budget elapsing during process cleanup", () => {
         ].join("\n"),
         { mode: 0o700 },
       );
-      // The work budget is live until process cleanup starts, then elapsed.
       let stopping = false;
       const deadlineSpy = vi
         .spyOn(ProviderStartupDeadline.prototype, "interruption", "get")
@@ -1894,7 +1876,6 @@ it("retains journal descriptor cleanup after a cancelled run instead of removing
   });
 });
 
-/** Write the complete producer facts used by readback ownership controls. */
 const writeReadbackFixture = async (
   config: z.infer<typeof configSchema>,
   stdout: string,

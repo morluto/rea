@@ -10,16 +10,13 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/** Per-call admission limits of the static pickle walker. */
 export const MODEL_PICKLE_BUDGETS = {
-  /** Opcodes across every pickle stream of one file; each may allocate one value. */
   max_pickle_opcodes: {
     minimum: 1,
     maximum: 16_000_000,
     default_value: 4_000_000,
     unit: "count",
   },
-  /** Distinct memo keys across every pickle stream of one file. */
   max_pickle_memo_entries: {
     minimum: 1,
     maximum: 16_000_000,
@@ -31,7 +28,6 @@ export type ModelPickleBudget = keyof typeof MODEL_PICKLE_BUDGETS;
 export const modelPickleBudgetLimit =
   parameterBudgetLimitFor<ModelPickleBudget>(MODEL_PICKLE_BUDGETS);
 
-/** Omission stays visible in Evidence; the reader applies the default. */
 const optionalBudget = (budget: ParameterBudget) =>
   z.number().int().min(budget.minimum).max(budget.maximum).optional();
 
@@ -83,7 +79,6 @@ export const modelArtifactViewRequestSchema = z.discriminatedUnion(
   ],
 );
 
-/** Selection changes delivery; full observations remain retained. */
 export const inspectModelArtifactInputSchema = z
   .strictObject({
     path: absoluteLocalPathStringSchema,

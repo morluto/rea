@@ -7,20 +7,16 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_KERNEL_BUILD_CONFIG_FILE_BYTES = 536870912;
-/** Hard ceiling on CONFIG_* options examined from one embedded config. */
 export const MAX_INSPECT_KERNEL_BUILD_CONFIG_ENTRIES = 65536;
-/** Hard ceiling on the inflated IKCFG gzip member. */
 export const MAX_INSPECT_KERNEL_BUILD_CONFIG_CONFIG_BYTES = 33554432;
-/** Hard ceiling on an inflated bzImage payload searched for the banner and config. */
 export const MAX_INSPECT_KERNEL_BUILD_CONFIG_PAYLOAD_BYTES = 536870912;
-/** Hard ceiling on one page of CONFIG_* entries. */
 export const MAX_INSPECT_KERNEL_BUILD_CONFIG_PAGE = 4096;
 
 export const KERNEL_BUILD_CONFIG_CODECS = [
@@ -41,7 +37,6 @@ export const KERNEL_BUILD_CONFIG_VALUE_KINDS = [
   "not_set",
 ] as const;
 
-/** Reasons a framed `IKCFG_ST` ... `IKCFG_ED` blob is reported as malformed. */
 export const KERNEL_BUILD_CONFIG_MALFORMED_REASONS = [
   "config_gzip_invalid",
   "config_text_invalid",
@@ -59,25 +54,18 @@ export const KERNEL_BUILD_CONFIG_REASONS = [
 ] as const;
 
 const range = z.strictObject({
-  /** `file` is a range in the selected image. `inflated_payload` is a range in the inflated bzImage payload. */
   space: z.enum(["file", "inflated_payload"]),
   offset: uint,
   bytes: uint,
 });
 
-/**
- * Kconfig writes `int` and `hex` lexemes as stored. Hex may omit its prefix,
- * so a digit-only value does not establish a base without the symbol type.
- */
 export const KERNEL_BUILD_CONFIG_NUMBER =
   /^(?:-(?:0|[1-9][0-9]*)|(?:0[xX])?[0-9A-Fa-f]+)$/u;
-/** Length of the `IKCFG_ST` and `IKCFG_ED` markers. */
 export const KERNEL_BUILD_CONFIG_MARKER_BYTES = 8;
 
 const entrySchema = z.strictObject({
   name: z.string().regex(/^CONFIG_[A-Za-z0-9_]+$/u),
   kind: z.enum(KERNEL_BUILD_CONFIG_VALUE_KINDS),
-  /** Null only for `not_set`. Strings are the decoded quoted text. */
   value: z.string().nullable(),
   trust: z.literal("target-derived-untrusted"),
 });
@@ -103,13 +91,11 @@ const payloadSchema = z.strictObject({
     "malformed",
     "unavailable",
   ]),
-  /** File offset of a bzImage payload, or 0 for a whole-file codec. Null when the file itself was searched. */
   offset: uint.nullable(),
   bytes: uint.nullable(),
   inflated_bytes: uint.nullable(),
 });
 
-/** The per-call read and decode budgets of `inspect_kernel_build_config`. */
 export const KERNEL_BUILD_CONFIG_BUDGETS = {
   max_file_bytes: {
     minimum: 64,
@@ -138,7 +124,6 @@ export const KERNEL_BUILD_CONFIG_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type KernelBuildConfigBudget = keyof typeof KERNEL_BUILD_CONFIG_BUDGETS;
 
-/** The per-call budget that stopped a kernel build config inspection. */
 export const kernelBuildConfigBudgetLimit = (
   parameter: KernelBuildConfigBudget,
   effectiveValue: number,
@@ -149,7 +134,6 @@ export const kernelBuildConfigBudgetLimit = (
     effectiveValue,
   );
 
-/** One bounded read of a kernel image's version banner and embedded `.config`. */
 export const inspectKernelBuildConfigInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a vmlinux ELF, raw arm64 Image, x86 bzImage/zImage, or configs.ko module",
@@ -193,20 +177,8 @@ export const inspectKernelBuildConfigInputSchema = z.strictObject({
     ),
 });
 
-/**
- * Version banner and embedded build config. A config is present only when
- * `IKCFG_ST` is immediately followed by a gzip member whose inflated text is
- * a config and whose next bytes are `IKCFG_ED`. A framed blob whose member does
- * not decode, fails its trailer check, or whose text fails the grammar is
- * `malformed`.
- * Malformed, truncated, or unsupported input is never an absent config.
- */
 export const kernelBuildConfigSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf", "file"]),
   payload: payloadSchema,
   next_probe: z
@@ -233,9 +205,7 @@ export const kernelBuildConfigSchema = z.strictObject({
     end_marker: range.nullable(),
     gzip: range.nullable(),
     sha256: digestSchema.nullable(),
-    /** CONFIG_* options in the accepted config, before the name filter and page. */
     option_count: uint,
-    /** Options selected by the name filter, before the page. */
     matched_count: uint,
     offset: uint,
     limit: uint,
@@ -246,13 +216,6 @@ export const kernelBuildConfigSchema = z.strictObject({
     entries: z.array(entrySchema),
   }),
   coverage: z.strictObject({
-    /**
-     * `partial` when the config is known to extend past what was examined (a
-     * gzip member cut by the searched bytes, or the candidate budget stopping
-     * the search); `unknown` when whether a config exists or what it holds
-     * cannot be determined (an unreadable payload that was not searched, or a
-     * malformed config); `unsupported` for a payload codec REA does not inflate.
-     */
     status: z.enum([...coverageStatusSchema.options, "unsupported"]),
     examined_bytes: uint,
     examined_entries: uint,

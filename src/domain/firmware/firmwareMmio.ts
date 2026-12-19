@@ -7,15 +7,14 @@ import {
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
-/** Architectures whose MMIO pointers come from PC-relative literal-pool loads. */
 export const FIRMWARE_LITERAL_POOL_ARCHITECTURES = [
   "arm-thumb",
   "arm-a32",
   "xtensa",
 ] as const;
 
-/** Architectures whose MMIO addresses are synthesized from split high/low immediates. */
 export const FIRMWARE_SPLIT_IMMEDIATE_ARCHITECTURES = [
   "riscv32",
   "riscv64",
@@ -57,23 +56,13 @@ export const stripSvdLeadingZeros = (digits: string): string => {
 
 export const MAX_MMIO_FILE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MMIO_FILE_BYTES = 32 * 1024 * 1024;
-/**
- * Scan and representation defaults cover a whole MCU application image in
- * one call; max_representation_bytes bounds the report the scan builds, and
- * retained summary delivery bounds what reaches the agent.
- */
 const MAX_MMIO_SCAN_BYTES = 16 * 1024 * 1024;
 export const MAX_MMIO_REPRESENTATION_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_MMIO_REPRESENTATION_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MMIO_WINDOW_INSTRUCTIONS = 16;
 const MAX_MMIO_WINDOW_INSTRUCTIONS = 64;
 const MAX_SVD_XML_CHARS = 16 * 1024 * 1024;
-export const DEFAULT_SVD_XML_NODES = 200_000;
-export const MAX_SVD_XML_NODES = 1_000_000;
-export const DEFAULT_SVD_EXPANDED_CHARS = 1 * 1024 * 1024;
-const MAX_SVD_EXPANDED_CHARS = 8 * 1024 * 1024;
 
-/** Per-call resource budgets for `inspect_firmware_mmio`. */
 export const FIRMWARE_MMIO_BUDGETS = {
   max_scan_bytes: {
     minimum: 4,
@@ -99,18 +88,7 @@ export const FIRMWARE_MMIO_BUDGETS = {
     default_value: DEFAULT_MMIO_FILE_BYTES,
     unit: "bytes",
   },
-  max_svd_xml_nodes: {
-    minimum: 1,
-    maximum: MAX_SVD_XML_NODES,
-    default_value: DEFAULT_SVD_XML_NODES,
-    unit: "count",
-  },
-  max_svd_expanded_chars: {
-    minimum: 64,
-    maximum: MAX_SVD_EXPANDED_CHARS,
-    default_value: DEFAULT_SVD_EXPANDED_CHARS,
-    unit: "count",
-  },
+  ...SVD_PARAMETER_BUDGETS,
 } as const satisfies Record<string, ParameterBudget>;
 
 export type FirmwareMmioBudgetParameter = keyof typeof FIRMWARE_MMIO_BUDGETS;
@@ -189,7 +167,6 @@ export type InspectFirmwareMmioInput = z.output<
   typeof inspectFirmwareMmioInputSchema
 >;
 
-/** Region kinds that identify memory-mapped peripheral space. */
 const MMIO_REGION_KINDS = [
   "svd_peripheral",
   "cortex_m_ppb_scs",
@@ -239,7 +216,6 @@ const UNPROFILED_BASIS: Readonly<
   other: "unclassified",
 };
 
-/** How a region was established: a CMSIS-SVD match, else what the region kind rests on. */
 export const mmioAttributionBasis = (
   regionKind: FirmwareMmioRegionKind,
   svdMatched: boolean,
@@ -363,7 +339,6 @@ export const firmwareMmioReportSchema = z.strictObject({
 });
 export type FirmwareMmioReport = z.infer<typeof firmwareMmioReportSchema>;
 
-/** Verify that stored access-kind counts match `accesses`. */
 export const mmioAccessCountsMatch = (report: FirmwareMmioReport): boolean => {
   // not-an-allowance: recount of load accesses
   let loads = 0;

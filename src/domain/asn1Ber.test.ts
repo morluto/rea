@@ -24,7 +24,6 @@ it("keeps the identifier octet and number for a low tag", () => {
 });
 
 it("decodes a private high-tag-number four-character code", () => {
-  // [PRIVATE 'MANB'] { SEQUENCE {} }: 0x4d414e42 in base-128 groups.
   const node = read([0xff, 0x84, 0xea, 0x85, 0x9c, 0x42, 0x02, 0x30, 0x00]);
   expect(node).toMatchObject({
     tag: 0xff,
@@ -57,13 +56,8 @@ it("reports identifier and header lengths without reading content", () => {
 
 it("rejects malformed and unbounded high tag numbers", () => {
   const malformed = [
-    // Tag number 1 must use the low-tag form.
     [0x1f, 0x01, 0x00],
-    // A leading zero continuation octet.
     [0x1f, 0x80, 0x20, 0x00],
-    // Continuation never ends inside the value.
-    [0x1f, 0x81],
-    // More continuation octets than the allowance.
     [0x1f, ...Array<number>(ASN1_MAX_TAG_NUMBER_OCTETS).fill(0x81), 0x01, 0x00],
   ];
   for (const bytes of malformed) {
@@ -76,20 +70,79 @@ it("rejects malformed and unbounded high tag numbers", () => {
   }
 });
 
-it("marks failures where the input ends early as truncated", () => {
-  const failure = (bytes: number[]): Asn1BerFailure => {
-    try {
-      new Asn1BerReader(Buffer.from(bytes), 64, 8).read();
-    } catch (cause: unknown) {
-      if (cause instanceof Asn1BerFailure) return cause;
-      throw cause;
-    }
-    throw new Error("expected an Asn1BerFailure");
-  };
-  expect(failure([0x30]).truncated).toBe(true);
-  expect(failure([0x04, 0x82, 0x01]).truncated).toBe(true);
-  expect(failure([0x30, 0x03, 0x04, 0x05, 0x00]).truncated).toBe(true);
-  expect(failure([0x30, 0x80, 0x05, 0x00]).truncated).toBe(true);
-  expect(failure([0x04, 0x80, 0x00, 0x00]).truncated).toBe(false);
-  expect(failure([0x04, 0x85, 1, 2, 3, 4, 5]).truncated).toBe(false);
+it.each([
+  { bytes: [0x30], offset: 0, field: "header", available: 1, required: 2 },
+  { bytes: [0x1f], offset: 0, field: "header", available: 1, required: 3 },
+  {
+    bytes: [0x1f, 0x81],
+    offset: 0,
+    field: "header",
+    available: 2,
+    required: 4,
+  },
+  {
+    bytes: [0x1f, 0x20],
+    offset: 0,
+    field: "header",
+    available: 2,
+    required: 3,
+  },
+  {
+    bytes: [0x04, 0x82, 0x01],
+    offset: 0,
+    field: "header",
+    available: 3,
+    required: 4,
+  },
+  {
+    bytes: [0x30, 0x03, 0x04, 0x05, 0x00],
+    offset: 2,
+    field: "value",
+    available: 3,
+    required: 7,
+  },
+  {
+    bytes: [0x30, 0x80, 0x05, 0x00],
+    offset: 0,
+    field: "value",
+    available: 4,
+    required: 6,
+  },
+  {
+    bytes: [0x30, 0x80, 0x05, 0x00, 0x00],
+    offset: 0,
+    field: "value",
+    available: 5,
+    required: 6,
+  },
+])(
+  "reports the extent of an incomplete $field in $bytes",
+  ({ bytes, offset, field, available, required }) => {
+    expect(() => read(bytes)).toThrow(
+      expect.objectContaining({
+        failure: {
+          kind: "truncated",
+          format: "asn1-ber",
+          detail: expect.any(String),
+          offset,
+          field,
+          extent: { availableBytes: available, requiredBytes: required },
+        },
+      }),
+    );
+  },
+);
+
+it("keeps complete end markers and malformed encodings distinct", () => {
+  expect(read([0x30, 0x80, 0x05, 0x00, 0x00, 0x00]).end).toBe(6);
+  for (const bytes of [
+    [0x04, 0x80, 0x00, 0x00],
+    [0x04, 0x85, 1, 2, 3, 4, 5],
+    [0x30, 0x80, 0x05, 0x00, 0x00, 0x01],
+  ])
+    expect(() => read(bytes)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({ kind: "malformed" }),
+      }),
+    );
 });

@@ -12,6 +12,7 @@ import { runSetup } from "./Setup.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { discoverSetupState } from "./SetupPlan.js";
+import type { DoctorReport } from "./Doctor.js";
 import type { SetupConfirmation } from "./SetupTypes.js";
 import type { MsixPackageView } from "./MsixPackageStorage.js";
 import {
@@ -19,9 +20,11 @@ import {
   supportedClients,
   type SetupClient,
 } from "./SupportedClients.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  setupClientAt,
+  supportedClientRegistrationProfile,
+} from "../../tests/fixtures/clientRegistrationProfile.js";
 
-// Host joins keep containment checks meaningful on POSIX test hosts too.
 const PROFILE = String.raw`C:\Users\a`;
 const ROAMING = join(PROFILE, "AppData", "Roaming");
 const LOCAL = join(PROFILE, "AppData", "Local");
@@ -36,7 +39,6 @@ const PRIVATE_CONFIG = join(
 );
 const APPDATA_CONFIG = join(ROAMING, "Claude", "claude_desktop_config.json");
 
-/** Claude Desktop as setup resolves it from its MSIX package storage. */
 const msixClaudeDesktop = (
   processView: MsixPackageView["processView"],
 ): SetupClient => ({
@@ -178,11 +180,10 @@ describe("setup workflow", () => {
   it("writes the same Kiro agent configuration that setup shows for approval", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    const client: SetupClient = {
-      name: "kiro",
-      registrationProfile: supportedClientRegistrationProfile("kiro"),
-      configPath: "/fixture/home/.kiro/settings/mcp.json",
-    };
+    const client: SetupClient = setupClientAt(
+      "kiro",
+      "/fixture/home/.kiro/settings/mcp.json",
+    );
     const agentPath = "/fixture/home/.kiro/agents/review.json";
     host.clients = [client];
     host.clientInspections.set("kiro", {
@@ -357,6 +358,58 @@ describe("optional Hopper installation failures", () => {
 });
 
 describe("configured Linux Hopper selection", () => {
+  it.each([
+    {
+      label: "offers repair for a discovered broken launcher",
+      configured: false,
+      linkerOk: false,
+      repair: true,
+    },
+    {
+      label: "keeps an explicitly configured broken launcher",
+      configured: true,
+      linkerOk: false,
+      repair: false,
+    },
+    {
+      label: "keeps a healthy discovered launcher",
+      configured: false,
+      linkerOk: true,
+      repair: false,
+    },
+  ])("$label", async ({ configured, linkerOk, repair }) => {
+    const host = new FakeSetupHost("linux");
+    host.distribution = createSupportedUbuntu();
+    host.hopper = "/opt/hopper/bin/Hopper";
+    host.hopperLauncherConfigured = configured;
+    const initial = await host.initialSetupState();
+    expect(initial.providerConfigured).toBe(true);
+    const doctor: DoctorReport = {
+      ...(await host.doctor()),
+      healthy: linkerOk,
+      environment_healthy: linkerOk,
+      checks: [
+        {
+          name: "hopper-shared-libraries",
+          ok: linkerOk,
+          classification: linkerOk ? "healthy" : "missing_dependency",
+          detail: linkerOk
+            ? "shared libraries available"
+            : "libQt5Core.so.5 => not found",
+        },
+      ],
+    };
+    const discovery = await discoverSetupState({
+      host,
+      providerConfigured: initial.providerConfigured,
+      forceHopperInstall: false,
+      proposeHopper: true,
+      hopperLauncherConfigured: configured,
+      initialDoctor: doctor,
+    });
+    expect(discovery.installHopper).toBe(repair);
+  });
+
   it("keeps an explicitly configured launcher even when demo checks fail", async () => {
     const host = new FakeSetupHost("linux");
     host.distribution = createSupportedUbuntu();
@@ -396,13 +449,7 @@ describe("configured Linux Hopper selection", () => {
 it("offers shared skill intent when the detected personal copy is current", async () => {
   const host = new FakeSetupHost();
   host.hopper = "/Applications/Hopper";
-  host.clients = [
-    {
-      name: "claude_code",
-      registrationProfile: supportedClientRegistrationProfile("claude_code"),
-      configPath: "/claude.json",
-    },
-  ];
+  host.clients = [setupClientAt("claude_code", "/claude.json")];
   host.skillNeedsInstall = (clients) => Promise.resolve(clients.length === 0);
   const result = await runSetup(
     { ...options(false), structured: false },
@@ -487,13 +534,7 @@ describe("setup workflow action selection", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     host.productRegistrations = [
       {
         client: "codex",
@@ -519,13 +560,7 @@ describe("setup workflow action selection", () => {
     const host = new FakeSetupHost("win32");
     host.scopedDoctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "C:\\config\\codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "C:\\config\\codex.toml")];
 
     const result = await runSetup(
       { ...options(true), clientIds: ["codex"], installSkill: false },
@@ -578,13 +613,11 @@ describe("setup configuration failure recovery", () => {
     host.clients = [
       {
         name: "internal_client_key",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/agent.json",
       },
     ];
     host.clientResults.set("internal_client_key", { status: "failed", reason });
-    // Exercise registration recovery without selecting a synthetic skill client.
     const result = await runSetup(
       {
         ...options(true),
@@ -657,7 +690,6 @@ describe("MSIX Claude Desktop setup", () => {
   });
 
   it("names the files to edit by hand when the process view is unknown", () => {
-    // The package reads its private copy, so a manual setup edit belongs there.
     const client = msixClaudeDesktop("unknown");
     expect(registrationWriteBlocker(client, "setup")).toContain(
       `Add REA's entry to ${PRIVATE_CONFIG} by hand`,
@@ -706,7 +738,7 @@ describe("MSIX Claude Desktop setup", () => {
     expect(host.configurations).toBe(1);
   });
 
-  it("blocks redirected AppData writes when migrated Claude storage is unresolved", async () => {
+  it("reads moved Claude Desktop data and still blocks writes from a process the package started", async () => {
     const home = await createTestTempDirectory("setup-claude-migrated-");
     const local = join(home, "Local");
     const roaming = join(home, "Roaming");
@@ -721,9 +753,8 @@ describe("MSIX Claude Desktop setup", () => {
     const privateClaude = join(privateRoaming, "Claude");
     await mkdir(privateClaude, { recursive: true });
     await writeFile(join(privateClaude, "claude_desktop_config.json"), "{}");
-    await mkdir(join(local, "Claude-Data", family.toLowerCase()), {
-      recursive: true,
-    });
+    const dataDirectory = join(local, "Claude-Data", family.toLowerCase());
+    await mkdir(dataDirectory, { recursive: true });
     await symlink(privateRoaming, roaming, "junction");
 
     const host = new FakeSetupHost("win32");
@@ -733,10 +764,12 @@ describe("MSIX Claude Desktop setup", () => {
       APPDATA: roaming,
       LOCALAPPDATA: local,
     });
-    expect(
-      host.clients.find(({ name }) => name === "claude_desktop")
-        ?.configPathError,
-    ).toContain("migrated Claude Desktop storage");
+    const claude = host.clients.find(({ name }) => name === "claude_desktop");
+    expect(claude?.configPathError).toBeUndefined();
+    expect(claude?.configPath).toBe(
+      join(dataDirectory, "claude_desktop_config.json"),
+    );
+    expect(claude?.msixPackage?.processView).toBe("redirected");
 
     const blocked = await runSetup(
       { ...options(true), clientIds: ["vscode"] },
@@ -745,6 +778,16 @@ describe("MSIX Claude Desktop setup", () => {
     expect(blocked.status).toBe("needs_human");
     expect(blocked.remediation).toContain(
       `Changes to ${join(roaming, "Code", "User", "mcp.json")} would not reach the files other apps read.`,
+    );
+    expect(host.configurations).toBe(0);
+
+    const claudeBlocked = await runSetup(
+      { ...options(true), clientIds: ["claude_desktop"] },
+      host,
+    );
+    expect(claudeBlocked.status).toBe("needs_human");
+    expect(claudeBlocked.remediation).toContain(
+      "Rerun setup from a terminal that this app did not start.",
     );
     expect(host.configurations).toBe(0);
   });
@@ -822,8 +865,6 @@ describe("setup tool family scope", () => {
       host,
     );
 
-    // The advertised family scope is a registration setting, not provider
-    // discovery; it must not suppress the Hopper installation offer.
     expect(result.plannedActions.map(({ kind }) => kind)).toContain(
       "install_hopper",
     );

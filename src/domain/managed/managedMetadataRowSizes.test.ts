@@ -33,7 +33,6 @@ const memberLists = [
   },
 ] as const;
 
-/** Write uncompressed metadata with independently specified field widths. */
 const writeMemberList = (
   members: (typeof memberLists)[number],
   pointerRows: number,
@@ -43,7 +42,7 @@ const writeMemberList = (
 ) => {
   const tableStart = 80;
   const headerBytes = 24 + 4 * 4;
-  const ownerOffset = tableStart + headerBytes + 10; // One Module row.
+  const ownerOffset = tableStart + headerBytes + 10;
   const pointerOffset = ownerOffset + members.listOffset + listWidth;
   const targetOffset = pointerOffset + pointerRows * pointerWidth;
   const tablesEnd = targetOffset + targetRows * 6;
@@ -82,7 +81,6 @@ const writeMemberList = (
   for (const [index, count] of [1, 1, pointerRows, targetRows].entries())
     bytes.writeUInt32LE(count, tableStart + 24 + index * 4);
 
-  // The list and pointer rows both reference row 1.
   bytes[ownerOffset + members.listOffset] = 1;
   for (
     let offset = pointerOffset;

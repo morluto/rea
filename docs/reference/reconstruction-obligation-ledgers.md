@@ -15,7 +15,13 @@ verifier whose authority is comparable to the original observation. The
 verifier must enumerate the obligation ID and its result must be present in the
 input Evidence bundle. Contradictions, duplicate definitions or owners,
 residual unknowns, missing dependencies, and unavailable authority keep closure
-open or failed.
+open or failed. A listed residual-unknown ID blocks that obligation even after
+the unknown record is resolved: evaluation records the ID and does not read the
+unknown's status. A reviewed obligation drops the ID when its definition no
+longer lists it and the ledger is rebuilt. A generated semantic-graph
+obligation copies those IDs from the graph on every rebuild, so they remain
+until the graph no longer lists them. The schema includes `characterized`; the
+evaluator does not assign that status.
 
 Original process authority requires observed `controlled-replay` Evidence with
 a supported process-capture provider and a valid capture payload. A matching
@@ -354,6 +360,11 @@ the following `normalized_result` shape, defined by
 `reconstructionObligationProofSchema`. REA evaluates retained results; this
 operation label does not expose a proof executor or run the manifest command.
 
+This example uses one proof record for all four fixtures and the verifier in
+the cancellation manifest above. When sharing a record this way, use its
+Evidence ID in each fixture's `evidence_ids` and the verifier's
+`result_evidence_id`.
+
 ```json
 {
   "bindings": [
@@ -363,15 +374,30 @@ operation label does not expose a proof executor or run the manifest command.
       "owner_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
       "fixtures": [
         {
-          "fixture_id": "fixture.cancel.positive",
+          "fixture_id": "rpc.cancel.positive",
           "case_kind": "positive",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.negative",
+          "case_kind": "negative",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.malformed",
+          "case_kind": "malformed",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.cancellation",
+          "case_kind": "cancellation",
           "passed": true
         }
       ],
       "verifiers": [
         {
-          "verifier_id": "verifier.cancel",
-          "claim_id": "claim.cancel",
+          "verifier_id": "rpc.cancel.conformance",
+          "claim_id": "protocol.rpc.cancel.v1",
           "passed": true
         }
       ]

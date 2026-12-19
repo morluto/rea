@@ -25,7 +25,6 @@ import {
 import { OwnedDirectoryHandle } from "../filesystem/OwnedDirectoryHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Installed processor code and data, distinct from REA's analysis-extension ABI. */
 export const ghidraPspExtensionSchema = z.strictObject({
   id: z.literal("ghidra-allegrex"),
   root: z.string().refine(isAbsolute),
@@ -34,7 +33,6 @@ export const ghidraPspExtensionSchema = z.strictObject({
 });
 export type GhidraPspExtension = z.infer<typeof ghidraPspExtensionSchema>;
 
-// Resource bounds for scanning a caller-installed extension, not target limits.
 const MAX_ENTRIES = 1024;
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 16;
@@ -47,7 +45,6 @@ const REQUIRED = [
   "data/languages/allegrex.cspec",
 ];
 
-/** Read-only fingerprint of all installed files; no home scanning or installation. */
 export const inspectGhidraPspExtension = async (
   root: string,
   ghidraVersion: string,
@@ -73,7 +70,7 @@ const fingerprint = async (
   if (!isAbsolute(root) || (await realpath(root)) !== root)
     throw new GhidraAdmissionError("canonical_path");
   const files: string[] = [];
-  let entries = 1; // The root itself consumes one inventory entry.
+  let entries = 1;
   const visit = async (relative: string, depth: number): Promise<void> => {
     assertArtifactReadActive(signal);
     if (depth > MAX_DEPTH)
@@ -134,8 +131,6 @@ const fingerprint = async (
         const buffer = Buffer.alloc(Math.min(65536, before.size + 1));
         let offset = 0;
         const chunks: Buffer[] = [];
-        // Serial reads keep final close behind every native read. One extra byte
-        // detects growth without a stream's read-ahead or unbounded allocation.
         while (offset <= before.size) {
           assertArtifactReadActive(signal);
           const { bytesRead } = await handle.read(
@@ -167,8 +162,6 @@ const fingerprint = async (
       },
     );
   }
-  // Ghidra's extension.properties version is the compatible Ghidra version,
-  // not the extension release (e.g. v21.4); content identity supplies the latter.
   const parsedProperties = parseGhidraJavaProperties(
     properties.toString("latin1"),
   );
@@ -194,7 +187,6 @@ const fingerprint = async (
   };
 };
 
-/** Resolve prerequisites before opening or admitting cached PSP analysis. */
 export const resolveGhidraPspExtension = async (
   installation: GhidraInstallationInspection,
   resources: ArtifactResourceScope,
@@ -230,11 +222,6 @@ export const resolveGhidraPspExtension = async (
   }
 };
 
-/**
- * How a failed extension inspection is reported. The shared classifier keeps
- * typed failures, a cancelled read and the read's live cleanup; anything else
- * means no compatible caller-installed extension was established.
- */
 const GHIDRA_PSP_INSPECTION_DIALECT: ProviderFailureDialect = {
   providerId: "ghidra",
   operation: "resolve_analysis_profile",
@@ -260,7 +247,6 @@ const GHIDRA_PSP_INSPECTION_DIALECT: ProviderFailureDialect = {
   },
 };
 
-/** Close before descending, retaining the exact directory owner on uncertainty. */
 const readChildren = async (
   path: string,
   remainingEntries: number,

@@ -114,7 +114,6 @@ it("admits no more concurrent single-function runs than its slots", async () => 
     const firstExit = exits.get(first.pid);
     expect(firstExit).toBeDefined();
     if (firstExit === undefined) throw new Error("Missing first process exit");
-    // The second run starts only after the first one's process finished.
     expect(second.at).toBeGreaterThanOrEqual(firstExit);
   } finally {
     expect(await client.close()).toEqual({ ok: true, value: null });
@@ -142,7 +141,6 @@ it("answers a queued request from the export once it finishes first", async () =
       return pending;
     });
   let queued: ReturnType<typeof client.execute> | undefined;
-  // This run holds the only slot until its caller leaves.
   const holding = client.execute(
     "procedure_pseudo_code",
     { procedure: "main" },
@@ -196,7 +194,6 @@ it("keeps the slot of a run whose stop is unproven until close proves it", async
         () => client.execute("procedure_pseudo_code", { procedure: "main" }),
       ),
     ).toMatchObject({ ok: false, error: { cleanupIncomplete: true } });
-    // The timed-out tree may still run, so the next run must not start.
     const admission = phaseArrival();
     const acquire = KunaRunSlots.prototype.acquire;
     let granted = false;
@@ -231,7 +228,6 @@ it("keeps the slot of a run whose stop is unproven until close proves it", async
     unproven.release();
     expect(await client.close()).toEqual({ ok: true, value: null });
 
-    // The proven stop returns the slot to the provider.
     await setFakeKunaBehavior(kuna, { functions: FUNCTIONS, project: "hang" });
     const next = open();
     try {
@@ -260,7 +256,6 @@ it("answers a repeated request from the completed run while the export builds", 
     const first = await run(client, "procedure_pseudo_code", {
       procedure: "main",
     });
-    // A repeat by name or by address reuses the text; no run re-analyzes.
     for (const procedure of ["main", "0x1000"])
       expect(
         await run(client, "procedure_pseudo_code", { procedure }),
@@ -305,7 +300,6 @@ it("keeps answering repeats from the completed run after the export fails", asyn
 });
 
 it("reports sibling unavailability when fallback observes settled export failure without prior assembly call", async () => {
-  // Held decompile launches continue once the export build settles.
   const exportSettled = phaseGate();
   const originalBuild = KunaProjectCache.prototype.build;
   const exportBuild = vi
@@ -373,8 +367,6 @@ it("does not keep a failed run, so a repeat runs again", async () => {
 });
 
 it("drops the least recently used text beyond the session's 16 MiB budget", async () => {
-  // Two 6 MiB texts fit the budget and a third does not. Reading main again
-  // makes parse the least recently used, so keeping broken drops parse.
   const { kuna, open } = await session("rea-kuna-single-kept-budget-", {
     project: "hang",
     decompilePadding: 6 * 1024 * 1024,

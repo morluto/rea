@@ -60,11 +60,9 @@ const expandedDirectory = (
   )
     return absoluteCallerPath(
       appendCallerPath(home, expanded.slice(2), platform),
+      { platform },
     );
   if (expanded.startsWith("~")) {
-    // Named POSIX homes come from the account database, not HOME/USERPROFILE.
-    // Only the current account has a portable Node API; unresolved names must
-    // not become writable relative paths in the caller's working directory.
     if (platform !== "win32") {
       const separator = expanded.indexOf("/");
       const username = expanded.slice(1, separator < 0 ? undefined : separator);
@@ -89,12 +87,8 @@ const expandedDirectory = (
       "Cannot resolve this named Hermes home. Set an absolute HERMES_HOME before configuring Hermes.",
     );
   }
-  // Hermes expands environment/user syntax and then opens the resulting Path;
-  // preserve POSIX symlink/.. traversal when making a relative override absolute.
   return absoluteCallerPath(expanded);
 };
-// Resolve existing directory aliases even when setup will create the final home.
-// An unreadable path or dangling alias cannot prove root identity.
 const physicalPath = (path: string): string => {
   let ancestor = absoluteCallerPath(path);
   const missing: string[] = [];
@@ -111,8 +105,6 @@ const physicalPath = (path: string): string => {
           basename(ancestor) === ".."
         )
           throw cause;
-        // ENOENT may mean a dangling symlink rather than an absent entry. Do
-        // not reclassify such an alias as a literal child of its lexical parent.
         if (lstatSync(ancestor, { throwIfNoEntry: false })?.isSymbolicLink())
           throw cause;
         missing.unshift(basename(ancestor));
@@ -167,7 +159,6 @@ const liveProfile = (path: string): boolean => {
   });
 };
 
-/** Resolve the Hermes home from the configured override root, retaining the configured path spelling. */
 export const resolveHermesClientHome = (
   home: string,
   platform: NodeJS.Platform,
@@ -175,18 +166,10 @@ export const resolveHermesClientHome = (
 ): string => {
   const native = defaultDirectory(home, platform, env);
   const root = expandedDirectory(home, platform, env) ?? native;
-  // An explicit named profile bypasses the root's sticky selection in Hermes CLI.
   if (basename(dirname(root)) === "profiles") return root;
-  // The override root owns its sticky selection: read active_profile and
-  // resolve the named profile beneath that same root, even when the override
-  // sits inside the native home (issue #3939, model C). The native home's
-  // selection never determines an override's destinations. Validate the root
-  // first so an unreadable path or dangling alias stays unresolved instead
-  // of silently planning into the root.
   physicalPath(root);
   let name: string;
   try {
-    // Python uses utf-8-sig and ignores unreadable / invalid-UTF8 active_profile files.
     name = decodeStrictUtf8(
       readFileSync(appendCallerPath(root, "active_profile")),
       "strip-signature",

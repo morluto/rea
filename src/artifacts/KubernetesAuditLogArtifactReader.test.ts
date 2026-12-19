@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { expect, it } from "vitest";
 
 import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
@@ -10,7 +7,8 @@ import {
   KUBERNETES_AUDIT_INLINE_VERB_LIMIT,
 } from "../domain/linux/kubernetesAuditLog.js";
 import { KUBERNETES_AUDIT_JSON_DEPTH } from "../domain/linux/kubernetesAuditRecord.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 interface EventOverrides {
   readonly auditID?: string;
@@ -61,26 +59,16 @@ const auditEvent = (overrides: EventOverrides = {}): string =>
       overrides.requestReceivedTimestamp ?? "2026-11-20T10:00:00.000000Z",
   });
 
-const writeLog = async (name: string, text: string): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-kubernetes-audit-");
-  const path = join(directory, name);
-  await writeFile(path, text);
-  return path;
-};
+const writeLog = (name: string, text: string): Promise<string> =>
+  createTestTempFile("rea-kubernetes-audit-", name, text);
 
 const metadataOf = async (text: string) => {
   const reader = new KubernetesAuditLogArtifactReader(
     await writeLog("audit.log", text),
   );
-  // The log declares no members, so the traversal only builds the inventory
-  // and reports what it could not establish through the coverage callback.
-  const limitations: string[] = [];
   try {
-    for await (const _entry of reader.entries(undefined, {
-      onCoverage: (coverage) => limitations.push(...coverage.limitations),
-    })) {
-      // No members.
-    }
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    const limitations = coverage.flatMap((traversal) => traversal.limitations);
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "kubernetes-audit-log")
       throw new Error("Expected kubernetes-audit-log metadata");
@@ -225,14 +213,19 @@ it("counts a repeated stage for one auditID without dropping the line", async ()
 });
 
 it("retains the first late terminal stage and accounts for every discarded repeat", async () => {
+  const longTimestamp = "2026-11-20T10:00:00." + "0".repeat(40_000) + "Z";
+  const terminal = {
+    stage: "ResponseComplete",
+    requestReceivedTimestamp: longTimestamp,
+  };
   const metadata = await metadataOf(
     [
       auditEvent(),
       auditEvent(),
       auditEvent(),
-      auditEvent(),
-      auditEvent({ stage: "ResponseComplete", responseCode: 403 }),
-      auditEvent({ stage: "ResponseComplete", responseCode: 500 }),
+      auditEvent({ requestReceivedTimestamp: longTimestamp }),
+      auditEvent({ ...terminal, responseCode: 403 }),
+      auditEvent({ ...terminal, responseCode: 500 }),
     ].join("\n"),
   );
   const [event] = metadata.events;
@@ -245,6 +238,10 @@ it("retains the first late terminal stage and accounts for every discarded repea
     [5, 403],
   ]);
   expect(event?.omitted_stage_lines).toBe(2);
+  expect(event?.stages.at(-1)?.request_received_timestamp_raw).toBe(
+    longTimestamp,
+  );
+  expect(event?.request_fields_omitted).toBe(false);
   expect(metadata.sample_duplicate_stage_line_count).toBe(4);
   expect(metadata.sample_missing_terminal_stage_count).toBe(0);
 });
@@ -380,6 +377,7 @@ it.each(["audit.k8s.io/v0", null])(
         verb: "list",
         responseStatus: { code: 200 },
         requestReceivedTimestamp: "2026-11-20T10:00:00Z",
+        stageTimestamp: "2026-11-20T10:00:01Z",
       })}\n`,
     );
     const [event] = metadata.events;
@@ -393,6 +391,9 @@ it.each(["audit.k8s.io/v0", null])(
     expect(event?.response_code).toBeNull();
     expect(event?.stages[0]).toMatchObject({
       request_received_timestamp: null,
+      request_received_timestamp_raw: null,
+      stage_timestamp_raw: null,
+      source_range: { offset: 0 },
       response_code: null,
     });
     expect(metadata.verb_counts).toEqual([]);
@@ -507,20 +508,115 @@ it("preserves explicitly empty groups and source IP arrays", async () => {
   expect(metadata.events[0]).toMatchObject({ user_groups: [], source_ips: [] });
 });
 
-it("parses the event's own requestReceivedTimestamp", async () => {
-  const metadata = await metadataOf(
-    `${auditEvent({ requestReceivedTimestamp: "2026-11-20T10:00:00.000000Z" })}\n`,
-  );
-  expect(metadata.events[0]?.stages[0]?.request_received_timestamp).toBe(
-    Date.parse("2026-11-20T10:00:00.000Z"),
-  );
+it("locates the original bytes and preserves distinct timestamp text for the same millisecond", async () => {
+  const first =
+    "\uFEFF " +
+    JSON.stringify({
+      auditID: "同一请求",
+      stage: "RequestReceived",
+      requestReceivedTimestamp: "2026-11-20T18:00:00.123456+08:00",
+      requestObject: { stageTimestamp: "nested" },
+    }) +
+    "\r";
+  const last = JSON.stringify({
+    auditID: "同一请求",
+    stage: "ResponseComplete",
+    requestReceivedTimestamp: "2026-11-20T10:00:00.123999Z",
+    stageTimestamp: "2026-11-20T10:00:01.000007Z",
+  });
+  const text = [first, "", "bad", last].join("\n");
+  const metadata = await metadataOf(text);
+  const instant = Date.parse("2026-11-20T10:00:00.123Z");
+  const stages = metadata.events[0]?.stages;
+  expect(stages).toMatchObject([
+    {
+      line: 1,
+      request_received_timestamp: instant,
+      request_received_timestamp_raw: "2026-11-20T18:00:00.123456+08:00",
+      stage_timestamp_raw: null,
+    },
+    {
+      line: 4,
+      request_received_timestamp: instant,
+      request_received_timestamp_raw: "2026-11-20T10:00:00.123999Z",
+      stage_timestamp_raw: "2026-11-20T10:00:01.000007Z",
+    },
+  ]);
+  const bytes = Buffer.from(text);
+  expect(
+    stages?.map(
+      ({ source_range: range }) =>
+        range &&
+        bytes
+          .subarray(range.offset, range.offset + range.length)
+          .toString("utf8"),
+    ),
+  ).toEqual([first, last]);
 });
 
-it("keeps unstructured timestamps unknown", async () => {
+it("retains unparseable timestamp text without deriving an instant", async () => {
   const metadata = await metadataOf(
     auditEvent({ requestReceivedTimestamp: "1" }),
   );
-  expect(metadata.events[0]?.stages[0]?.request_received_timestamp).toBeNull();
+  expect(metadata.events[0]?.stages[0]).toMatchObject({
+    request_received_timestamp: null,
+    request_received_timestamp_raw: "1",
+  });
+});
+
+it("keeps the parsed instant and source range when the raw timestamp exceeds the sample budget", async () => {
+  const text = auditEvent({
+    requestReceivedTimestamp: "2026-11-20T10:00:00." + "0".repeat(65_536) + "Z",
+  });
+  const metadata = await metadataOf(text);
+  expect(metadata.events[0]).toMatchObject({
+    request_fields_omitted: false,
+    stages: [
+      {
+        request_received_timestamp: Date.parse("2026-11-20T10:00:00Z"),
+        request_received_timestamp_raw: null,
+        timestamp_text_omitted: true,
+        source_range: { offset: 0, length: Buffer.byteLength(text) },
+      },
+    ],
+  });
+});
+
+it("reports a dropped timestamp only on the retained stage that lost it", async () => {
+  const long = "x".repeat(140_000);
+  const repeated = JSON.stringify({
+    auditID: "a",
+    stage: "Panic",
+    stageTimestamp: long,
+  });
+  const first = JSON.stringify({ auditID: "a", stage: "Panic" });
+  const metadata = await metadataOf(
+    [
+      first,
+      first,
+      first,
+      repeated,
+      repeated,
+      '{"auditID":"a","stage":"ResponseComplete"}',
+      JSON.stringify({ auditID: "b", stage: "Panic", stageTimestamp: long }),
+      JSON.stringify({
+        auditID: "c",
+        stage: "Panic",
+        apiVersion: "unknown",
+        stageTimestamp: long,
+      }),
+    ].join("\n"),
+  );
+  expect(
+    metadata.events.filter((event) => event.request_fields_omitted),
+  ).toEqual([]);
+  expect(
+    metadata.events.flatMap((event) =>
+      event.stages
+        .filter((stage) => stage.timestamp_text_omitted)
+        .map((stage) => stage.line),
+    ),
+  ).toEqual([7]);
 });
 
 it("samples a bounded window of events while totals cover the whole file", async () => {

@@ -1,4 +1,5 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
+import { reduceProcedureAliases } from "../domain/procedureAliases.js";
 import { z } from "zod";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
@@ -27,25 +28,15 @@ import {
   missingKunaXrefNameMessage,
 } from "./KunaSelectorGuidance.js";
 
-/**
- * Lookups over one inventory as the target's layout classifies it. Every
- * entry stays addressable for names and references; procedure operations
- * refuse the entries the layout places in data.
- */
 export interface KunaInventoryIndex {
   readonly inventory: readonly KunaInventoryFunction[];
   readonly layout: KunaInventoryLayout;
-  /** The data placement of each entry the layout places in data. */
   readonly data: ReadonlyMap<KunaInventoryFunction, KunaDataPlacement>;
   readonly unplaced: ReadonlySet<KunaInventoryFunction>;
   readonly byAddress: ReadonlyMap<string, KunaInventoryFunction>;
   readonly byName: ReadonlyMap<string, readonly KunaInventoryFunction[]>;
 }
 
-/**
- * One inventory entry a procedure request selected, with its placement and
- * the classification caveats every answer about it carries.
- */
 export interface KunaResolvedEntry {
   readonly entry: KunaInventoryFunction;
   readonly placement: KunaSelectedPlacement;
@@ -54,44 +45,15 @@ export interface KunaResolvedEntry {
 
 const procedureSelectorSchema = z.string().min(1);
 
-const indexInventoryEntryNames = (
+const indexInventoryAlias = (
   byName: Map<string, KunaInventoryFunction[]>,
+  alias: string,
   entry: KunaInventoryFunction,
-): void => {
-  appendToMapList(byName, entry.name, entry);
-  const { aliases } = entry;
-  if (aliases.length === 0) return;
-  if (aliases.length === 1) {
-    const alias = aliases[0]!;
-    if (alias !== entry.name) appendToMapList(byName, alias, entry);
-    return;
-  }
-  if (aliases.length <= 8) {
-    for (let i = 0; i < aliases.length; i += 1) {
-      const alias = aliases[i]!;
-      if (alias === entry.name) continue;
-      let duplicate = false;
-      for (let j = 0; j < i; j += 1) {
-        if (aliases[j] === alias) {
-          duplicate = true;
-          break;
-        }
-      }
-      if (!duplicate) appendToMapList(byName, alias, entry);
-    }
-    return;
-  }
-  const seen = new Set<string>([entry.name]);
-  for (let i = 0; i < aliases.length; i += 1) {
-    const alias = aliases[i]!;
-    if (!seen.has(alias)) {
-      seen.add(alias);
-      appendToMapList(byName, alias, entry);
-    }
-  }
+): Map<string, KunaInventoryFunction[]> => {
+  appendToMapList(byName, alias, entry);
+  return byName;
 };
 
-/** Build address and name lookups over one classified inventory. */
 export const buildKunaInventoryIndex = (
   inventory: readonly KunaInventoryFunction[],
   layout: KunaInventoryLayout,
@@ -101,7 +63,14 @@ export const buildKunaInventoryIndex = (
   const byName = new Map<string, KunaInventoryFunction[]>();
   for (const entry of inventory) {
     byAddress.set(entry.address, entry);
-    indexInventoryEntryNames(byName, entry);
+    appendToMapList(byName, entry.name, entry);
+    reduceProcedureAliases(
+      entry.name,
+      entry.aliases,
+      byName,
+      entry,
+      indexInventoryAlias,
+    );
   }
   return {
     inventory,
@@ -113,7 +82,6 @@ export const buildKunaInventoryIndex = (
   };
 };
 
-/** Whether the layout places the inventory entry at an address in data. */
 export const isKunaDataAddress = (
   index: KunaInventoryIndex,
   address: string,
@@ -122,12 +90,6 @@ export const isKunaDataAddress = (
   return entry !== undefined && index.data.has(entry);
 };
 
-/**
- * Resolve an exact inventory name, alias or entry address. A procedure
- * selector excludes entries the layout places in data and returns the
- * caveats its placement leaves open; an address selector accepts every
- * entry and claims no procedure.
- */
 export const resolveKunaInventoryEntry = (
   operation: string,
   raw: unknown,
@@ -207,7 +169,6 @@ export const resolveKunaInventoryEntry = (
     return dataRefusal(named[0]);
   const missing = named.length === 0;
   const ambiguous = matches.length > 1;
-  // Read only when every named entry was refused, so each has a data placement.
   const dataEntries = () =>
     named.map((entry) => ({ entry, placement: index.data.get(entry)! }));
   const procedureLookupFailure =
@@ -222,7 +183,6 @@ export const resolveKunaInventoryEntry = (
           selector,
           matches.map(({ address }) => address),
         );
-  // An ambiguous name is a typed selector refusal; its recovery is derived.
   const remediationAction = ambiguous
     ? undefined
     : field === "address"

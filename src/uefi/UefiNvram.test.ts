@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { expect, it, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectOk } from "../../tests/support/expectResultValue.js";
 import { guidBytes } from "../../tests/fixtures/uefiImage.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import {
@@ -15,22 +16,8 @@ import { scanAmiNvramStores } from "./UefiNvram.js";
 import { UefiAnalysisProvider } from "./UefiAnalysisProvider.js";
 import { Budget } from "../domain/budget.js";
 
-const expectOk = <
-  T extends
-    | { readonly ok: true; readonly value: { readonly result: unknown } }
-    | { readonly ok: false; readonly error: unknown },
->(
-  executed: T,
-): Extract<T, { readonly ok: true }> => {
-  if (!executed.ok) {
-    throw new Error(JSON.stringify(executed.error, null, 2));
-  }
-  return executed as Extract<T, { readonly ok: true }>;
-};
-
 const NVAR_MAGIC = Buffer.from("NVAR", "ascii");
 
-/** Minimal EDK2 authenticated store from issue #13229 (FV header + BootOrder). */
 const buildSyntheticEdk2Vars = (): Buffer => {
   const buf = Buffer.alloc(0x1000, 0xff);
   buf.fill(0x00, 0, 0x48);
@@ -581,14 +568,12 @@ it("preserves an enclosing non-authenticated EDK2 store when variable data embed
 
 it("does not let a damaged oversized header hide a valid later EDK2 store", () => {
   const image = Buffer.alloc(0x200, 0xff);
-  // Damaged oversized header at offset 0 whose body hits a bad StartId.
   guidBytes("aaf32c78-947b-439a-a180-2e144ec37792").copy(image, 0);
   image.writeUInt32LE(0x200, 16);
   image.writeUInt8(0x5a, 20);
   image.writeUInt8(0xfe, 21);
   image.writeUInt16LE(0x1234, 28);
 
-  // Valid non-authenticated store at offset 0x80.
   guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(image, 0x80);
   image.writeUInt32LE(0x180, 0x80 + 16);
   image.writeUInt8(0x5a, 0x80 + 20);
@@ -688,7 +673,6 @@ const inspectNvram = async (image: Buffer): Promise<UefiNvramInspectResult> => {
 };
 
 it("does not claim EDK2 absence when a store signature has an unusable header", async () => {
-  // A signature whose header lacks the formatted marker is not a store header.
   const image = Buffer.alloc(0x200, 0xff);
   guidBytes("aaf32c78-947b-439a-a180-2e144ec37792").copy(image, 0x40);
   image.writeUInt32LE(0x100, 0x40 + 16);
@@ -712,7 +696,6 @@ it("does not claim EDK2 absence when a store signature has an unusable header", 
 });
 
 it("does not claim EDK2 absence when the shared record budget stops the search", async () => {
-  // Malformed NVAR candidates can exhaust the shared ceiling before EDK2 runs.
   const malformed = Buffer.concat([NVAR_MAGIC, Buffer.alloc(6)]);
   const burned = Buffer.alloc(
     UEFI_FIRMWARE_LIMITS.scanRecords * malformed.length,
@@ -760,7 +743,6 @@ const writeWorkingBlock = (
   offset: number,
   firstWriteFlags: number,
 ): void => {
-  // FtwInitWorkSpaceHeader: 0xff fill, then Signature and WriteQueueSize.
   image.fill(0xff, offset, offset + 32);
   guidBytes("9e58292b-7c68-497d-a0ce-6500fd9f1b95").copy(image, offset);
   image.writeUInt32LE(0x12345678, offset + 16);
@@ -787,14 +769,12 @@ it("adds no FTW caveat for an erased write queue or a bare signature constant", 
   writeWorkingBlock(erased, 0x1000, 0xff);
   expect(scanEdk2VariableStores(erased, 8).limitations).toEqual([]);
 
-  // The GUID constant inside a driver is followed by unrelated bytes.
   const driver = Buffer.concat([store, Buffer.alloc(0x1000, 0x00)]);
   guidBytes("9e58292b-7c68-497d-a0ce-6500fd9f1b95").copy(driver, 0x1000);
   expect(scanEdk2VariableStores(driver, 8).limitations).toEqual([]);
 });
 
 it("charges EDK2 records against the inspection's shared ceiling", () => {
-  // The provider passes one budget to both scanners; an exhausted one stops EDK2.
   const records = new Budget(1);
   records.tryCharge(1);
   const scan = scanEdk2VariableStores(
@@ -810,7 +790,6 @@ it("charges EDK2 records against the inspection's shared ceiling", () => {
 });
 
 it("walks a formatted EDK2 store that is not healthy and reports EDK2's verdict", () => {
-  // EDK2 treats it as invalid; UEFITool still walks it. Both facts are kept.
   const image = buildSyntheticEdk2Vars();
   image.writeUInt8(0xff, 0x48 + 21);
   const scan = scanEdk2VariableStores(image, 8);

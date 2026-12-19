@@ -19,7 +19,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-endpoint-payload-");
     const endpoint = `https://example.invalid/${"part/ğ".repeat(160_000)}`;
     const digestLookalike = `value-sha256:${createHash("sha256").update(JSON.stringify(endpoint)).digest("hex")}`;
-    // UTF-8 replacement would conflate these distinct JavaScript strings.
     const surrogate = "\ud800".repeat(100);
     const replacement = "\ufffd".repeat(100);
     const values = [
@@ -33,8 +32,6 @@ cliTest(
     const requests = values
       .map((value) => `fetch(${JSON.stringify(value)});`)
       .join("\n");
-    // The primitive lattice is bounded; exact endpoint lookup identities stay
-    // available for feature/semantic tracing and version comparison.
     const source = `${requests}\nexport const oversized = ${JSON.stringify(endpoint)};`;
     const sourcePath = join(root, "main.js");
     await writeFile(sourcePath, source);

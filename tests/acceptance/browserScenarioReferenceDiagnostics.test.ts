@@ -37,7 +37,6 @@ cliTest.for([
     if (surface === "CLI") {
       const path = join(home, "scenario.json");
       await writeFile(path, JSON.stringify(input));
-      // A real file argument avoids the host argv limit for this valid JSON.
       const result = await cli.run({
         arguments: ["capture-browser-scenario", path, "--json"],
         environment: { HOME: home, REA_LOG_LEVEL: "silent" },
@@ -61,7 +60,6 @@ cliTest.for([
         PATH: process.env.PATH ?? "",
         HOME: home,
         REA_LOG_LEVEL: "silent",
-        // This workload explicitly selects admission above the 1024 default.
         REA_MCP_MAX_INPUT_ELEMENTS: "1000000",
       },
       stderr: "pipe",

@@ -33,7 +33,6 @@ import {
 } from "./FlutterPayloadScan.js";
 import { readElfFixedHeader } from "../domain/elfFixedHeader.js";
 
-/** Keep the event loop and cancellation live across a large DT_GNU_HASH walk. */
 const finishGnuHashCount = async (
   walk: ElfGnuHashCountWalk,
   signal: AbortSignal | undefined,
@@ -47,14 +46,12 @@ const finishGnuHashCount = async (
 
 export interface ElfSymbol {
   readonly name: string;
-  /** File offset mapped from the virtual address through PT_LOAD. */
   readonly offset: number;
   readonly size: number;
 }
 
 export interface ElfParseFailure {
   readonly reason: string;
-  /** Requested name for an ordinary missing definition; other failures are structural. */
   readonly missingSymbol?: string;
 }
 
@@ -62,7 +59,6 @@ const SHT_DYNSYM = 11;
 const SHF_ALLOC = 2;
 const PT_LOAD = 1;
 const PT_DYNAMIC = 2;
-/** Position-independent executable images carry PT_DYNAMIC. */
 const ET_DYN = 3;
 const DT_NULL = 0;
 const DT_HASH = 4;
@@ -72,14 +68,8 @@ const DT_STRSZ = 10;
 const DT_SYMENT = 11;
 const DT_GNU_HASH = 0x6ffffef5;
 
-/** ELF32 needs 52 bytes, ELF64 needs 64; retain at most this prefix. */
 export const ELF_HEADER_MAX_BYTES = 64;
 
-/**
- * Decode the supported ELF header and validate its table extents against
- * the complete image size. The buffer may contain only the header prefix;
- * this does not validate table contents or symbol availability.
- */
 export const readElfHeader = (
   bytes: Buffer,
   totalBytes: number = bytes.length,
@@ -172,7 +162,6 @@ export interface ElfSymbolInventory {
   readonly failures: readonly ElfParseFailure[];
 }
 
-/** Decode the ELF tables once and resolve only the requested exported definitions. */
 export const readElfSymbols = async (
   bytes: Buffer,
   symbolNames: readonly string[],
@@ -244,10 +233,6 @@ export const readElfSymbols = async (
     stringOffset: number;
     stringSize: number;
   }[] = [];
-  /**
-   * The loader reads an allocated section through PT_LOAD, so its section
-   * offset must be the single file interpretation of its address range.
-   */
   const sectionMappingFailure = (
     section: { readonly flags: bigint; readonly address: bigint },
     offset: number,
@@ -354,20 +339,14 @@ export const readElfSymbols = async (
         true,
       );
       if (!parsedEntry.ok) return failure(parsedEntry.error.message);
-      // This reader historically admits tag identities as unsigned, safe numbers.
       const tagBits = BigInt.asUintN(is64 ? 64 : 32, parsedEntry.value.tag);
       if (tagBits > BigInt(Number.MAX_SAFE_INTEGER))
         return failure("Dynamic entry is not representable");
       const tag = Number(tagBits);
-      // ELF defines d_un as ignored for DT_NULL; validate the complete entry
-      // above, but do not interpret a value that has no meaning.
       if (tag === DT_NULL) {
         terminated = true;
         break;
       }
-      // Interpret d_un only for the symbol-table description consumed here.
-      // In particular, DT_SYMBOLIC, DT_TEXTREL and DT_BIND_NOW have ignored
-      // payloads under the ELF ABI; their arbitrary bits are not numeric bounds.
       if (
         ![
           DT_SYMTAB,
@@ -418,7 +397,6 @@ export const readElfSymbols = async (
             readElfGnuHashSymbolCount(hashWords(gnu!), is64 ? 8 : 4),
             signal,
           );
-    // These walks pass no budget, so a failure here is always malformed.
     if (!counted.ok)
       return failure(
         counted.error.kind === "malformed"
@@ -532,7 +510,6 @@ export const readElfSymbols = async (
   };
 };
 
-/** Read one Dart snapshot section header from its file offset. */
 export const readSnapshotHeader = (
   bytes: Buffer,
   offset: number,
@@ -568,10 +545,6 @@ export const readSnapshotHeader = (
   const headerLength = readSnapshotField(offset + magicSize);
   const kind = readSnapshotField(offset + magicSize + 8);
   const hash = readDartSnapshotHash(bytes, offset);
-  // Dart's stored length excludes the four magic bytes and includes the
-  // 20-byte fixed header and the version hash. Aligned data may follow it
-  // inside the exported symbol, but the serialized snapshot must fit.
-  // The export profile interprets the kind. Its enum values vary by producer.
   const complete =
     headerLength !== null &&
     headerLength >= SNAPSHOT_HASH_OFFSET + SNAPSHOT_HASH_LENGTH - magicSize &&

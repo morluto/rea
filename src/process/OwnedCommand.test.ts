@@ -4,7 +4,11 @@ import { expect, it, vi } from "vitest";
 
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { OwnedCommandFailure, runOwnedCommand } from "./OwnedCommand.js";
+import {
+  OwnedCommandFailure,
+  OwnedCommandStdoutBytes,
+  runOwnedCommand,
+} from "./OwnedCommand.js";
 import type { ProcessCleanupResult } from "./ProcessOwnership.js";
 
 class CommandChild extends EventEmitter {
@@ -12,19 +16,21 @@ class CommandChild extends EventEmitter {
   readonly stderr = new PassThrough();
   readonly kill = vi.fn(() => false);
   exitCode: number | null = null;
-  readonly signalCode = null;
+  signalCode: NodeJS.Signals | null = null;
 
   constructor(readonly stdin: Writable | null) {
     super();
   }
 
-  complete(): void {
-    if (this.exitCode !== null) return;
-    this.exitCode = 0;
+  complete(signal: NodeJS.Signals | null = null, afterExit?: () => void): void {
+    if (this.exitCode !== null || this.signalCode !== null) return;
+    this.exitCode = signal === null ? 0 : null;
+    this.signalCode = signal;
     this.stdout.end();
     this.stderr.end();
-    this.emit("exit", 0, null);
-    this.emit("close", 0, null);
+    this.emit("exit", this.exitCode, signal);
+    afterExit?.();
+    this.emit("close", this.exitCode, signal);
   }
 }
 
@@ -48,6 +54,50 @@ const spawn = {
   arguments: [],
   runId: "authored-command-input",
 };
+
+it.each([false, true])(
+  "reports the terminating signal alongside command diagnostics (cancel before close: %s)",
+  async (cancelBeforeClose) => {
+    const fixture = ownedInput(null);
+    const controller = new AbortController();
+    const cancellation = { request: "cancel after exit" };
+    const failure: unknown = await runOwnedCommand(
+      spawn,
+      { timeoutMs: null, diagnosticBytes: 1024, acceptNonZeroExit: true },
+      {
+        signal: controller.signal,
+        launcher: async () => {
+          setImmediate(() => {
+            fixture.child.stderr.write("compiler diagnostic");
+            fixture.child.complete("SIGABRT", () => {
+              if (cancelBeforeClose) controller.abort(cancellation);
+            });
+          });
+          return {
+            process: fixture.child,
+            ownership: fixture.ownership,
+            cleanup: fixture.cleanup,
+          };
+        },
+      },
+    ).catch((cause: unknown) => cause);
+
+    if (!(failure instanceof OwnedCommandFailure)) throw failure;
+    expect(failure).toMatchObject({
+      reason: "process",
+      snapshot: {
+        exitCode: null,
+        signal: "SIGABRT",
+        stderr: { text: "compiler diagnostic" },
+      },
+    });
+    expect(failure.message).toBe("Command terminated by SIGABRT.");
+    expect(failure.cancellation?.reason).toBe(
+      cancelBeforeClose ? cancellation : undefined,
+    );
+    expect(fixture.cleanup).toHaveBeenCalledOnce();
+  },
+);
 
 it("captures synchronous EOF output after supervision and interprets it before cleanup", async () => {
   const stages: string[] = [];
@@ -470,7 +520,6 @@ it.each([
 ] as const)(
   "reports %s during %s final cleanup and retains only unresolved owners",
   async (interruption, cleanupOutcome) => {
-    // Virtualize the deadline clock. Keep the acknowledgement and test timers real.
     vi.useFakeTimers({ toFake: ["performance"] });
     const timeoutMs = 10_000;
     const controller = new AbortController();
@@ -558,3 +607,55 @@ it.each([
     }
   },
 );
+
+it("retains binary stdout after the producer reuses its write buffer", async () => {
+  const output = new OwnedCommandStdoutBytes();
+  const chunk = Buffer.from([0, 255]);
+  await new Promise<void>((resolve, reject) => {
+    output.write(chunk, (error) => (error ? reject(error) : resolve()));
+  });
+  chunk.fill(42);
+  output.end(chunk);
+  expect(output.bytes.equals(Buffer.from([0, 255, 42, 42]))).toBe(true);
+});
+
+it("packs fragmented stdout without exposing spare capacity", () => {
+  const output = new OwnedCommandStdoutBytes();
+  const byte = Buffer.alloc(1);
+  for (let value = 0; value < 7; value++) {
+    byte[0] = value;
+    output.write(byte);
+    output.write(Buffer.alloc(0));
+  }
+  const concat = vi.spyOn(Buffer, "concat");
+  let snapshot: Buffer;
+  try {
+    snapshot = output.bytes;
+    expect(concat.mock.calls[0]![0].length).toBeLessThan(7);
+  } finally {
+    concat.mockRestore();
+  }
+  const expected = Buffer.from([0, 1, 2, 3, 4, 5, 6]);
+  expect(snapshot.equals(expected)).toBe(true);
+  const tail = Buffer.from([255, 0, 42]);
+  output.end(tail);
+  expect(snapshot.equals(expected)).toBe(true);
+  snapshot.fill(0);
+  expect(output.bytes.equals(Buffer.concat([expected, tail]))).toBe(true);
+});
+
+it("retains no buffers for empty writes before binary output", () => {
+  const output = new OwnedCommandStdoutBytes();
+  const empty = Buffer.alloc(0);
+  for (let index = 0; index < 32; index++) output.write(empty);
+  const concat = vi.spyOn(Buffer, "concat");
+  try {
+    expect(output.bytes.length).toBe(0);
+    expect(concat.mock.calls[0]![0]).toHaveLength(0);
+  } finally {
+    concat.mockRestore();
+  }
+  const payload = Buffer.from([0, 255, 42]);
+  output.end(payload);
+  expect(output.bytes.equals(payload)).toBe(true);
+});

@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-/** Point package verification at the selected fixture home and clear profile overrides. */
 export const packageVerifierHomeEnvironment = (home) => ({
   HOME: home,
   USERPROFILE: home,

@@ -11,7 +11,6 @@ import type { CheckpointScope } from "./DesktopCheckpointRecorder.js";
 
 const unique = (paths: readonly string[]) => [...new Set(paths)];
 
-/** A discovered state path whose physical file cannot be established. */
 const unresolvedStateDirectory = (cause: unknown): boolean => {
   const code = (cause as NodeJS.ErrnoException).code;
   return (
@@ -23,11 +22,6 @@ const unresolvedStateDirectory = (cause: unknown): boolean => {
   );
 };
 
-/**
- * Canonicalize a discovered state directory when the filesystem can. An
- * unreadable path or dangling symlink stays the discovered absolute path so
- * the capture can publish that unknown instead of aborting.
- */
 const canonicalStateDirectory = async (path: string): Promise<string> => {
   try {
     return await canonicalCallerPath(path);
@@ -37,7 +31,6 @@ const canonicalStateDirectory = async (path: string): Promise<string> => {
   }
 };
 
-/** Whether the walked path is a directory. A missing path is not one, matching the sidecar decision. */
 const pathKind = async (path: string): Promise<"file" | "directory"> =>
   (await lstat(path).then(
     (stats) => stats.isDirectory(),
@@ -49,30 +42,18 @@ const pathKind = async (path: string): Promise<"file" | "directory"> =>
     ? "directory"
     : "file";
 
-/** A path the caller selected, absolute as named, and the physical path walked for it. */
 export interface SelectedPath {
   readonly path: string;
   readonly physical: string;
-  /** The walked path's kind, so a later export does not infer a directory from changes. */
   readonly kind: "file" | "directory";
 }
 
-/** The checkpoint scope, the selected paths in it, and absolute arguments too broad to be part of it. */
 export interface CaptureScope {
   readonly scope: CheckpointScope;
-  /** `--state-path` values, then absolute arguments, in the scope. */
   readonly selectedPaths: readonly SelectedPath[];
-  /** `/` or a directory containing the home directory, named by `--argument`. */
   readonly broadArguments: readonly string[];
 }
 
-/**
- * Paths in their physical spelling, so walks and exclusions agree; a selected
- * path keeps the spelling it was named by too, which a link would lose. An
- * absolute argument becomes a content root unless it is `/` or contains the
- * home directory, which would retain and walk whole trees. A selected path
- * that is not a directory brings its SQLite sidecars as content roots too.
- */
 const SCOPE_PATH_CONCURRENCY = 16;
 
 const mapBounded = async <T, U>(
@@ -122,7 +103,7 @@ export const captureScope = async (
   const argumentPaths = await named(
     request.arguments.filter((value) => isAbsolute(value)),
   );
-  const broadArguments = unique(
+  const broadArguments = new Set(
     argumentPaths
       .map(({ physical }) => physical)
       .filter((path) => isWithinAny(home, [path])),
@@ -133,7 +114,7 @@ export const captureScope = async (
         [
           ...(await named(request.statePaths)),
           ...argumentPaths.filter(
-            ({ physical }) => !broadArguments.includes(physical),
+            ({ physical }) => !broadArguments.has(physical),
           ),
         ].map((entry) => [entry.path, entry]),
       ).values(),
@@ -144,8 +125,6 @@ export const captureScope = async (
     }),
   );
   const selected = unique(selectedPaths.map(({ physical }) => physical));
-  // A database selected on its own is unreadable without its logs. A directory
-  // is not a database, so a neighbor named like a log stays a normal file.
   const contentRoots = unique([
     ...stateDirectories,
     ...selected,
@@ -167,16 +146,10 @@ export const captureScope = async (
       maxEntries: request.maxEntries,
     },
     selectedPaths,
-    broadArguments,
+    broadArguments: [...broadArguments],
   };
 };
 
-/**
- * Window names that mark a window as the application's: the entry's
- * `StartupWMClass`, its full id and last id part, the executable's name and a
- * flatpak's application id. A flatpak's window pids are sandbox pids, so its
- * windows are matched by name only.
- */
 export const applicationWindowMatching = (
   inventory: DesktopApplicationInventory,
 ): WindowMatching => {

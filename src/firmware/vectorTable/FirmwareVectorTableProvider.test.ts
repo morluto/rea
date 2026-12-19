@@ -16,24 +16,12 @@ import { inspectFirmwareVectorTableInputSchema } from "../../domain/firmware/fir
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { FirmwareVectorTableProvider } from "./FirmwareVectorTableProvider.js";
-import {
-  analysisRefusalRemediation,
-  type AdjustableBudget,
-} from "../../domain/analysisRefusal.js";
-
-/** The delivered recovery is the shared refusal formatter applied to the reported limit. */
-const formattedRecovery = (projected: { readonly details?: unknown }): string =>
-  analysisRefusalRemediation({
-    kind: "adjustable_budget",
-    operation: "inspect_firmware_vector_table",
-    budget: (projected.details as { readonly limit: AdjustableBudget }).limit,
-  });
+import { expectAdjustableBudgetRefusal } from "../../../tests/support/expectAdjustableBudgetRefusal.js";
 
 describe("FirmwareVectorTableProvider", () => {
   it("streams whole-file SHA-256 and reads only the bounded vector-table slice at non-zero offsets", async () => {
     const dir = await createTestTempDirectory("rea-fw-vt-slice-");
     const fwPath = join(dir, "large.bin");
-    // 256 KiB image with a relocated VTOR table at 0x20080 (128-byte aligned, non-64KiB-chunk boundary)
     const image = Buffer.alloc(256 * 1024, 0xff);
     const offset = 0x20080;
     image.writeUInt32LE(0x20020000, offset);
@@ -91,7 +79,6 @@ describe("FirmwareVectorTableProvider", () => {
     });
     expect(res.value.vector_table_address).toBe("0x8020080");
     expect(res.value.reset_code_address).toBe("0x8020100");
-    // Streamed in <= 64 KiB chunks and read only 16 * 4 + 4 = 68 bytes at offset 0x20080
     expect(maxBufferBytes).toBeLessThanOrEqual(65536);
     expect(positionalLengths).toEqual([68]);
   });
@@ -106,7 +93,6 @@ describe("FirmwareVectorTableProvider", () => {
 
     const provider = new FirmwareVectorTableProvider();
 
-    // 1. max_file_bytes budget refusal
     const tooSmall = await provider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
         path: fwPath,
@@ -115,16 +101,13 @@ describe("FirmwareVectorTableProvider", () => {
         max_file_bytes: 32,
       }),
     );
-    if (
-      tooSmall.ok ||
-      !(tooSmall.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected file-size refusal");
-    expect(tooSmall.error.remediationAction).toBeUndefined();
-    const projectedTooSmall = projectAnalysisError(tooSmall.error);
-    expect(projectedTooSmall.remediation.action).toBe(
-      formattedRecovery(projectedTooSmall),
-    );
+    const { error: sizeError, projected: projectedTooSmall } =
+      expectAdjustableBudgetRefusal(
+        tooSmall,
+        "inspect_firmware_vector_table",
+        "file-size",
+      );
+    expect(sizeError.remediationAction).toBeUndefined();
     expect(projectedTooSmall.details).toMatchObject({
       limit: {
         control_kind: "parameter",
@@ -143,7 +126,6 @@ describe("FirmwareVectorTableProvider", () => {
       },
     });
 
-    // 2. max_svd_xml_nodes parameter budget refusal
     const tooManyNodes = await provider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
         path: fwPath,
@@ -154,16 +136,13 @@ describe("FirmwareVectorTableProvider", () => {
         max_svd_xml_nodes: 3,
       }),
     );
-    if (
-      tooManyNodes.ok ||
-      !(tooManyNodes.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_xml_nodes refusal");
-    expect(tooManyNodes.error.remediationAction).toBeUndefined();
-    const projectedNodes = projectAnalysisError(tooManyNodes.error);
-    expect(projectedNodes.remediation.action).toBe(
-      formattedRecovery(projectedNodes),
-    );
+    const { error: nodeError, projected: projectedNodes } =
+      expectAdjustableBudgetRefusal(
+        tooManyNodes,
+        "inspect_firmware_vector_table",
+        "max_svd_xml_nodes",
+      );
+    expect(nodeError.remediationAction).toBeUndefined();
     expect(projectedNodes.details).toMatchObject({
       limit: {
         control_kind: "parameter",
@@ -180,7 +159,6 @@ describe("FirmwareVectorTableProvider", () => {
       },
     });
 
-    // 3. max_svd_expanded_chars parameter budget refusal (valid and rejected SVD declarations)
     const longName = "U".repeat(128);
     for (const svdXml of [
       `<device><peripherals><peripheral><name>${longName}</name><interrupt><name>IRQ0</name><value>0</value></interrupt></peripheral></peripherals></device>`,
@@ -195,16 +173,13 @@ describe("FirmwareVectorTableProvider", () => {
           max_svd_expanded_chars: 64,
         }),
       );
-      if (
-        expandedRefusal.ok ||
-        !(expandedRefusal.error instanceof AnalysisResourceConstraintError)
-      )
-        throw new Error("Expected max_svd_expanded_chars refusal");
-      expect(expandedRefusal.error.remediationAction).toBeUndefined();
-      const projectedExpanded = projectAnalysisError(expandedRefusal.error);
-      expect(projectedExpanded.remediation.action).toBe(
-        formattedRecovery(projectedExpanded),
-      );
+      const { error: expansionError, projected: projectedExpanded } =
+        expectAdjustableBudgetRefusal(
+          expandedRefusal,
+          "inspect_firmware_vector_table",
+          "max_svd_expanded_chars",
+        );
+      expect(expansionError.remediationAction).toBeUndefined();
       expect(projectedExpanded.details).toMatchObject({
         limit: {
           control_kind: "parameter",
@@ -222,7 +197,6 @@ describe("FirmwareVectorTableProvider", () => {
       });
     }
 
-    // 4. Caller cancellation preserves abort reason
     const abortReason = { reason: "caller-aborted-vector-read" };
     const cancelled = await provider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
@@ -236,7 +210,6 @@ describe("FirmwareVectorTableProvider", () => {
     expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
     expect(cancelled.error.cause).toBe(abortReason);
 
-    // 5. Short positional read at non-zero offset classifies as changed-target integrity failure
     const shortReadProvider = new FirmwareVectorTableProvider({
       fileSystem: shortReadAfterStreamFileSystem(),
     });
@@ -298,7 +271,6 @@ describe("FirmwareVectorTableProvider", () => {
 
     const provider = new FirmwareVectorTableProvider();
 
-    // 1. Rejected svd_xml (<wrong/> or DOCTYPE) blames svd_xml, not fwPath
     for (const badSvd of [
       "<wrong/>",
       '<!DOCTYPE device SYSTEM "x.dtd"><device/>',
@@ -324,7 +296,6 @@ describe("FirmwareVectorTableProvider", () => {
       });
     }
 
-    // 2. Out-of-file vector_table_offset blames vector_table_offset with valid bounds
     const offsetRes = await provider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
         path: fwPath,
@@ -351,7 +322,6 @@ describe("FirmwareVectorTableProvider", () => {
       related_parameters: ["vector_table_offset"],
     });
 
-    // 3. base_address + vector_table_offset overflowing 32-bit address space blames caller inputs
     const overflowRes = await provider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
         path: fwPath,
@@ -367,7 +337,6 @@ describe("FirmwareVectorTableProvider", () => {
       related_parameters: ["base_address", "vector_table_offset"],
     });
 
-    // 4. Too-short image at default offset 0 remains a malformed target failure
     const shortRes = await provider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
         path: shortPath,
@@ -378,7 +347,6 @@ describe("FirmwareVectorTableProvider", () => {
     if (shortRes.ok) throw new Error("Expected short target failure");
     expect(shortRes.error).toBeInstanceOf(AnalysisTargetFailureError);
 
-    // 5. AVR out-of-range offset on an 8-byte file advertises 2-byte alignment and maximum 6
     const avr8Path = join(dir, "avr8.bin");
     await writeFile(avr8Path, Buffer.alloc(8, 0));
     const avrOffRes = await provider.inspect(
@@ -399,10 +367,9 @@ describe("FirmwareVectorTableProvider", () => {
       issues: [{ path: ["vector_table_offset"], maximum: 6 }],
     });
 
-    // 6. ARM A/R slice retains 0x1024 bytes so FIQ (+0x1c) LDR pc, [pc, #0xffc] reads literal at 0x1020
     const armFarPath = join(dir, "arm_far.bin");
     const armFar = Buffer.alloc(0x1024, 0xff);
-    armFar.writeUInt32LE(0xe59f_fffc, 0x1c); // FIQ: ldr pc, [pc, #0xffc] -> 0x1c + 8 + 0xffc = 0x1020
+    armFar.writeUInt32LE(0xe59f_fffc, 0x1c);
     armFar.writeUInt32LE(0x0000_8000, 0x1020);
     await writeFile(armFarPath, armFar);
     const armFarRes = await provider.inspect(

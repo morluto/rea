@@ -51,7 +51,6 @@ describe("HopperRequestQueue deadlines", () => {
       },
     });
     expect(sent).toEqual([1]);
-    // The deadline elapsed before the abort, so the caller timed out.
     expect(queue.activity()).toMatchObject({
       callerState: "timed_out",
       queuedRequests: 1,
@@ -98,18 +97,15 @@ describe("HopperRequestQueue deadlines", () => {
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("HopperCancelledError");
     expect(result.error.cause).toBe(reason);
-    // Hopper received the request and still runs it: the outcome is unknown.
     expect(result.error.ownPresentation()).toMatchObject({
       code: "cancelled",
       details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     });
-    // The projected outcome every CLI and MCP caller reads says so too.
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toMatch(
       /after Hopper received it.*may still apply/u,
     );
     expect(projected.message).not.toMatch(/Start it again/u);
-    // Only a caller that keeps the session is sent to watch the request.
     expect(projected.remediation.action).toMatch(
       /binary_session\.analysis_activity.*read the current state/u,
     );
@@ -146,7 +142,6 @@ describe("HopperRequestQueue deadlines", () => {
     const result = await pending;
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error.cause).toBe(reason);
-    // The slot was reserved but nothing was sent, so nothing reached Hopper.
     expect(result.error.ownPresentation()?.details).toEqual({
       operation: "hopper",
       cleanup: "complete",
@@ -206,7 +201,6 @@ describe("HopperRequestQueue deadline admission and races", () => {
       if (result.ok) throw new Error("Expected cancellation");
       expect(result.error._tag).toBe("HopperCancelledError");
       expect(result.error.cause).toBe(reason);
-      // Never sent, so nothing reached Hopper and cleanup is complete.
       expect(result.error.ownPresentation()?.details).toEqual({
         operation: "hopper",
         cleanup: "complete",
@@ -267,8 +261,6 @@ describe("HopperRequestQueue deadline admission and races", () => {
       {
         progress: {
           report: () => {
-            // An unattributed bridge rejection during the "started" report
-            // cannot belong to a request that never reached Hopper.
             failedBeforeSend.push(
               queue.failActive(new HopperProtocolError("unattributed")),
             );
@@ -332,4 +324,60 @@ it("honors elapsed deadlines on reply and dequeue before their timers run", asyn
   await expect(next).resolves.toEqual(ok("next"));
   expect(queue.activity()).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("cancels callers despite stopped abort propagation while keeping the wire serialized", async () => {
+  const sent: number[] = [];
+  const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+  const controller = new AbortController();
+  const { signal } = controller;
+  signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const active = queue.run(1, "analyze_function", {}, { signal });
+  const queued = queue.run(2, "set_comment", {}, { signal });
+  const next = queue.run(3, "echo", {}, {});
+
+  controller.abort();
+  expect(queue.activity()).toMatchObject({
+    callerState: "cancelled",
+    queuedRequests: 1,
+  });
+  expect(sent).toEqual([1]);
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  await expect(active).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "HopperCancelledError", requestSent: true },
+  });
+  await expect(queued).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "HopperCancelledError", requestSent: false },
+  });
+  expect(queue.accept(1, ok("late"))).toBe(true);
+  expect(sent).toEqual([1, 3]);
+  queue.accept(3, ok("done"));
+  await expect(next).resolves.toEqual(ok("done"));
+});
+
+it("drains synchronous failures without reentering the sender", async () => {
+  let depth = 0;
+  let peak = 0;
+  const sent: number[] = [];
+  const queue = new HopperRequestQueue(({ id }, failed) => {
+    sent.push(id);
+    depth += 1;
+    peak = Math.max(peak, depth);
+    if (id !== 1) failed();
+    depth -= 1;
+  });
+  const pending = [1, 2, 3].map((id) => queue.run(id, "ping", {}, {}));
+  expect(sent).toEqual([1]);
+  queue.accept(1, { ok: true, value: null });
+  const results = await Promise.all(pending);
+  expect(results.map((result) => result.ok)).toEqual([true, false, false]);
+  expect(sent).toEqual([1, 2, 3]);
+  expect(peak).toBe(1);
+  expect(queue.activity()).toBe(null);
 });

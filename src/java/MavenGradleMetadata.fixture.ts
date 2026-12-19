@@ -1,4 +1,3 @@
-/** Tiny well-formed Maven POM with parent, properties, BOM import, and ranges. */
 export const mavenPomFixture = `<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -54,7 +53,6 @@ export const mavenPomFixture = `<?xml version="1.0" encoding="UTF-8"?>
 </project>
 `;
 
-/** Maven property keys keep their prefixes even when XML namespace URIs agree. */
 export const qualifiedMavenPropertiesFixture = `<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:a="urn:revisions" xmlns:b="urn:revisions">
   <modelVersion>4.0.0</modelVersion>
   <groupId>example</groupId>
@@ -75,7 +73,6 @@ export const qualifiedMavenPropertiesFixture = `<project xmlns="http://maven.apa
 </project>
 `;
 
-/** Maven trims ASCII padding but keeps non-ASCII property value characters. */
 export const mavenPropertyValuesFixture = `<project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>example</groupId>
@@ -98,7 +95,6 @@ export const mavenPropertyValuesFixture = `<project xmlns="http://maven.apache.o
 </project>
 `;
 
-/** Tiny Gradle Module Metadata 1.1 document with library and platform variants. */
 export const gradleModuleFixture = `{
   "formatVersion": "1.1",
   "component": {
@@ -162,3 +158,138 @@ export const gradleModuleFixture = `{
   ]
 }
 `;
+
+export const gradleArtifactSelectorFixtures = {
+  module: `{
+  "formatVersion": "1.1",
+  "component": { "group": "com.example", "module": "demo", "version": "1.0" },
+  "createdBy": { "gradle": { "version": "9.8.1" } },
+  "variants": [
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "io.netty",
+          "module": "netty-transport-native-epoll",
+          "version": { "requires": "4.1.101.Final" },
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "netty-transport-native-epoll",
+              "type": "jar",
+              "extension": "jar",
+              "classifier": "linux-x86_64"
+            }
+          }
+        },
+        {
+          "group": "io.netty",
+          "module": "netty-transport-native-epoll",
+          "version": { "requires": "4.1.101.Final" },
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "netty-transport-native-epoll",
+              "type": "jar",
+              "extension": "jar",
+              "classifier": "linux-aarch_64"
+            }
+          }
+        },
+        {
+          "group": "org.example",
+          "module": "ext-only",
+          "version": { "requires": "1.0" },
+          "excludes": [{ "group": "*", "module": "*" }],
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "ext-only",
+              "type": "aar",
+              "extension": "aar"
+            }
+          }
+        },
+        {
+          "group": "org.example",
+          "module": "plain",
+          "version": { "requires": "1.0" }
+        },
+        {
+          "group": "com.example",
+          "module": "natives",
+          "version": { "requires": "2.0" },
+          "excludes": [{ "group": "*", "module": "*" }],
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "natives",
+              "type": "zip",
+              "extension": "zip",
+              "classifier": "natives-linux"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+`,
+  pom: `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>demo</artifactId>
+  <version>1.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.example</groupId>
+      <artifactId>plain</artifactId>
+      <version>1.0</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.netty</groupId>
+      <artifactId>netty-transport-native-epoll</artifactId>
+      <version>4.1.101.Final</version>
+      <classifier>linux-x86_64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.netty</groupId>
+      <artifactId>netty-transport-native-epoll</artifactId>
+      <version>4.1.101.Final</version>
+      <classifier>linux-aarch_64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.example</groupId>
+      <artifactId>ext-only</artifactId>
+      <version>1.0</version>
+      <type>aar</type>
+      <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>natives</artifactId>
+      <version>2.0</version>
+      <type>zip</type>
+      <classifier>natives-linux</classifier>
+      <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+  </dependencies>
+</project>
+`,
+} as const;

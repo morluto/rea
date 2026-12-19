@@ -18,6 +18,17 @@ import { ArtifactResourceRetryFailure } from "../../../src/resources/ArtifactRes
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
 import { failedInspectionDescriptor } from "../../fixtures/processInspectionCleanup.js";
 
+export const javaPreparationLauncher =
+  (
+    startJava: () => never = () => {
+      throw new Error("Java must not start");
+    },
+  ) =>
+  async (input: OwnedProviderProcessSpawnOptions): Promise<never> => {
+    await prepareProcessOwnershipInspection(input.signal);
+    return startJava();
+  };
+
 export const expectJavaProbePreparationCleanup = async (
   batch: boolean,
   probe: (options: {
@@ -44,15 +55,10 @@ export const expectJavaProbePreparationCleanup = async (
   const prepare = vi
     .spyOn(systemProcessOwnershipHost, "prepare")
     .mockRejectedValue(cause);
-  // macOS prepares before launcher admission; other hosts prepare inside it.
-  // Keep that real admission step while recording that Java never starts.
   const startJava = vi.fn(() => {
     throw new Error("Java must not start");
   });
-  const launcher = async (input: OwnedProviderProcessSpawnOptions) => {
-    await prepareProcessOwnershipInspection(input.signal);
-    return startJava();
-  };
+  const launcher = javaPreparationLauncher(startJava);
   try {
     const failure = await probe({ resourceOwner: resources.owner, launcher });
     const primary = primaryAnalysisError(failure);

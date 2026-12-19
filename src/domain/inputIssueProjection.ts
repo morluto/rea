@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import {
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
 } from "./analysisErrorCore.js";
 import {
@@ -13,7 +14,6 @@ import { jsonValueByteLength } from "./jsonValueByteLength.js";
 const isRootArgument = (path: readonly unknown[]): boolean =>
   path.length === 0 || (path.length === 1 && path[0] === "input");
 
-/** Build the standard application input error while retaining schema causes and extra semantic issues. */
 export const analysisInputErrorFromIssues = (
   operation: string,
   issues: readonly z.core.$ZodIssue[],
@@ -38,17 +38,19 @@ export const analysisInputErrorFromIssues = (
     ],
   );
 
-/** Report one semantic refusal after the caller input has passed schema validation. */
+type InvalidValueOptions<Options = AnalysisInputErrorOptions> =
+  Options extends unknown ? Omit<Options, "userMessage"> : never;
+
 export const invalidAnalysisInputValue = (
   operation: string,
   path: readonly (string | number)[],
   message: string,
+  options: InvalidValueOptions = {},
 ): AnalysisInputError =>
-  new AnalysisInputError(operation, { userMessage: message }, [
+  new AnalysisInputError(operation, { ...options, userMessage: message }, [
     { path, reason: "invalid_value", message },
   ]);
 
-/** Remove only the internal operation/input envelope from caller correction paths. */
 export const analysisOperationInputErrorFromIssues = (
   operation: string,
   issues: readonly z.core.$ZodIssue[],
@@ -65,7 +67,6 @@ export const analysisOperationInputErrorFromIssues = (
     ),
   );
 
-/** Project Zod failures to secret-safe caller correction metadata. */
 export const projectInputIssues = (
   issues: readonly z.core.$ZodIssue[],
   input: unknown,
@@ -77,20 +78,11 @@ const projectionBudgetExceeded = Symbol(
   "input issue projection budget exceeded",
 );
 
-/** Field diagnostics that fit a byte allowance, plus what was dropped. */
 export interface BoundedInputIssues {
   readonly issues: readonly AnalysisInputIssue[];
-  /** Validator issues whose field diagnostics did not fit the allowance. */
   readonly omittedIssueCount: number;
 }
 
-/**
- * Project as many validator issues as fit, in one forward pass, and count the
- * rest. A single pass keeps the returned group maximal: it stops exactly at the
- * allowance instead of at a coarse fraction of the list, and a compound issue
- * such as `unrecognized_keys` still charges every field diagnostic it expands
- * into because the recursion goes through `projectIssue` per nested issue.
- */
 export const projectInputIssuesBounded = (
   issues: readonly z.core.$ZodIssue[],
   input: unknown,
@@ -107,12 +99,8 @@ export const projectInputIssuesBounded = (
     }
   } catch (error) {
     if (error !== projectionBudgetExceeded) throw error;
-    // The issue that crossed the allowance and every later one contribute at
-    // least one omitted field diagnostic each.
     const omittedIssueCount = issues.length - index;
     if (output.length > 0) return { issues: output, omittedIssueCount };
-    // Report the first omitted location without copying a path that alone
-    // exceeds the allowance. Keep exact components of the nearest parent.
     const first = issues[0];
     if (first === undefined) return { issues: output, omittedIssueCount };
     const issue = {
@@ -148,7 +136,6 @@ export const projectInputIssuesBounded = (
   return { issues: output, omittedIssueCount: 0 };
 };
 
-/** Retain each projected issue's source through bounded SDK normalization. */
 export const projectInputIssueGroupsWithinBudget = (
   issues: readonly z.core.$ZodIssue[],
   input: unknown,
@@ -194,8 +181,6 @@ const chargeProjection = (
   operation?: string,
   input?: unknown,
 ): void => {
-  // Six bytes per UTF-16 code unit covers JSON escaping. The fixed allowance
-  // covers the projected object, property names, scalar values and delimiters.
   const charge = (amount: number) => chargeProjectionBytes(budget, amount);
   charge(256);
   let pathCost = 0;
@@ -240,8 +225,6 @@ const nestedIssue = (
   budget: { remaining: number } | undefined,
 ): z.core.$ZodIssue => {
   if (budget !== undefined) {
-    // The combined path is allocated before the child is projected. Charge
-    // its references first so a long nested path cannot bypass the allowance.
     chargeProjectionBytes(
       budget,
       32 + 8 * (parent.path.length + child.path.length),
@@ -489,11 +472,6 @@ const narrowUnionBranches = (
   return currentErrors;
 };
 
-/**
- * Drop alternatives that require every omitted argument another alternative
- * requires, and more. The input selected the alternative that admits more
- * omissions, such as one that defaults an omitted discriminator.
- */
 const narrowByOmittedArguments = (
   branches: readonly (readonly z.core.$ZodIssue[])[],
   targetValue: object,
@@ -565,6 +543,13 @@ const projectUnionIssue = (
   const targetValue = valueAtPath(input, path);
   let activeErrors: readonly (readonly z.core.$ZodIssue[])[] = issue.errors;
   if (isRecord(targetValue)) {
+    const conflict = conflictingAlternativeArguments(
+      issue.errors,
+      targetValue,
+      path,
+      budget,
+    );
+    if (conflict !== undefined) return conflict;
     const candidateKeys = candidateDiscriminatorKeys(targetValue, budget);
     let narrowed = narrowUnionBranches(
       issue.errors,
@@ -623,10 +608,51 @@ const projectUnionIssue = (
   );
 };
 
-/**
- * Alternatives that each fail only because a different set of arguments is
- * missing require one of those sets, not all of them.
- */
+const conflictingAlternativeArguments = (
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+  targetValue: Readonly<Record<string, unknown>>,
+  path: readonly (string | number)[],
+  budget?: { remaining: number },
+): readonly AnalysisInputIssue[] | undefined => {
+  if (branches.length < 2) return undefined;
+  const refused: Set<string>[] = [];
+  for (const branch of branches) {
+    const keys = new Set<string>();
+    for (const issue of branch) {
+      chargeProjectionBytes(budget, 16);
+      if (issue.code !== "unrecognized_keys" || issue.path.length !== 0)
+        return undefined;
+      for (const key of issue.keys) {
+        chargeProjectionBytes(budget, 4);
+        keys.add(key);
+      }
+    }
+    refused.push(keys);
+  }
+  const alternatives: string[][] = refused.map(() => []);
+  for (const key in targetValue) {
+    if (!Object.hasOwn(targetValue, key)) continue;
+    let admitted = false;
+    for (const [index, keys] of refused.entries()) {
+      if (keys.has(key)) continue;
+      chargeProjectionBytes(budget, 6 * key.length + 32);
+      alternatives[index]!.push(key);
+      admitted = true;
+    }
+    if (!admitted) return undefined;
+  }
+  if (alternatives.some((keys) => keys.length === 0)) return undefined;
+  chargeProjectionBytes(budget, 32 + 8 * (path.length + 1));
+  return [
+    {
+      path,
+      reason: "invalid_value",
+      expected: alternatives,
+      message: `Provide only one of these argument sets: ${alternatives.map((keys) => keys.join(" and ")).join(", or ")}.`,
+    },
+  ];
+};
+
 const alternativeRequiredArguments = (
   branches: readonly (readonly AnalysisInputIssue[])[],
   path: readonly (string | number)[],
@@ -674,7 +700,6 @@ const projectIssue = (
     typeof part === "string" || typeof part === "number" ? [part] : [],
   );
   const viewGuidance = knownViewMistakeGuidance(operation, input, path);
-  // Branch issue paths are relative to the union; branches often agree.
   if (issue.code === "invalid_union") {
     return projectUnionIssue(issue, path, {
       input,
@@ -810,10 +835,6 @@ const isSafeExpected = (
 const safeExpected = (value: unknown) =>
   isSafeExpected(value) ? value : "schema-defined value";
 
-/**
- * `minimum` and `maximum` are inclusive, as in JSON Schema. An exclusive bound
- * keeps the schema's own message instead of naming a value it rejects.
- */
 const boundedIssue = (
   path: readonly (string | number)[],
   key: "minimum" | "maximum",

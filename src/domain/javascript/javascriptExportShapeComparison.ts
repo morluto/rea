@@ -3,13 +3,11 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { joinCoverageStatus } from "../coverage.js";
-import { known, unknownBecause, type Known } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import {
   javaScriptExportShapeComparisonResultSchema,
   type JavaScriptExportShapeComparisonChange,
   type JavaScriptExportShapeComparisonResult,
-  type ProjectedExportReturnShapes,
 } from "./javascriptExportShapeComparisonSchemas.js";
 import {
   retainJavaScriptExportShapes,
@@ -26,13 +24,11 @@ import {
   type JavaScriptExportShapePairing,
 } from "./javascriptExportShapeVariants.js";
 
-/** Pure comparison input after application-layer Evidence authentication. */
 export interface JavaScriptExportShapeComparisonProjectionInput {
   readonly left: JavaScriptExportShapeSideInput;
   readonly right: JavaScriptExportShapeSideInput;
 }
 
-/** Compare exact selected export return shapes without executing JavaScript. */
 export const compareJavaScriptExportShapes = (
   input: JavaScriptExportShapeComparisonProjectionInput,
 ): JavaScriptExportShapeComparisonResult => {
@@ -59,7 +55,6 @@ export const compareJavaScriptExportShapes = (
     }),
   );
   const summary = summarize(changes);
-  const omittedChanges = 0;
   const propertyInventories = buildJavaScriptExportShapeInventories({
     pairing,
     leftShapes: leftRetained.shapes,
@@ -73,7 +68,6 @@ export const compareJavaScriptExportShapes = (
     rightRetained,
     pairing,
     summary,
-    omittedChanges,
   });
   const limitations = comparisonLimitations(left, right, coverage.status);
   const semantic = {
@@ -126,43 +120,19 @@ interface CoverageInput {
   readonly rightRetained: RetainedJavaScriptExportShapes;
   readonly pairing: JavaScriptExportShapePairing;
   readonly summary: JavaScriptExportShapeComparisonResult["summary"];
-  readonly omittedChanges: number;
 }
 
-type ReturnShapeCoverage = ProjectedExportReturnShapes["return_shape_coverage"];
-
-/**
- * The side's source return-shape coverage. A side without a projection did
- * not recover return shapes, so its source omissions are unknown, not zero.
- */
-const sourceCoverage = (
-  selection: SelectedJavaScriptExport,
-): Known<ReturnShapeCoverage> =>
-  selection.projection === null
-    ? unknownBecause(`the export selection is ${selection.selection.status}`)
-    : known(selection.projection.return_shape_coverage);
-
-const sourceOmissions = (selection: SelectedJavaScriptExport) => {
-  const coverage = sourceCoverage(selection);
-  return coverage.known
-    ? coverage.value
-    : {
-        omitted_return_sites: null,
-        omitted_fields: null,
-        omitted_property_coverage: null,
-      };
-};
+const sourceCoverage = (selection: SelectedJavaScriptExport) =>
+  selection.projection?.return_shape_coverage;
 
 const comparisonCoverage = (context: CoverageInput) => {
-  const leftSource = sourceOmissions(context.left);
-  const rightSource = sourceOmissions(context.right);
+  const leftSource = sourceCoverage(context.left);
+  const rightSource = sourceCoverage(context.right);
   const omittedCandidates =
     context.left.selection.omitted_candidates +
     context.right.selection.omitted_candidates;
   const truncated = comparisonTruncated(context, omittedCandidates);
   const partial = comparisonPartial(context);
-  // A source graph that cannot tell its coverage makes the comparison
-  // unknown, even beside a known gap.
   const graphs = joinCoverageStatus([
     applicationCoverageKnowledge(context.input.left.graph.coverage.status),
     applicationCoverageKnowledge(context.input.right.graph.coverage.status),
@@ -183,16 +153,16 @@ const comparisonCoverage = (context: CoverageInput) => {
     unpaired_right_variants: context.pairing.unpairedRight.length,
     omitted_left_variants: context.leftRetained.omitted,
     omitted_right_variants: context.rightRetained.omitted,
-    // omitted_return_sites is itself null when the projection could not
-    // count them.
-    left_source_omitted_variants: leftSource.omitted_return_sites,
-    right_source_omitted_variants: rightSource.omitted_return_sites,
-    left_omitted_fields: leftSource.omitted_fields,
-    right_omitted_fields: rightSource.omitted_fields,
-    left_omitted_property_coverage: leftSource.omitted_property_coverage,
-    right_omitted_property_coverage: rightSource.omitted_property_coverage,
+    left_source_omitted_variants: leftSource?.omitted_return_sites ?? null,
+    right_source_omitted_variants: rightSource?.omitted_return_sites ?? null,
+    left_omitted_fields: leftSource?.omitted_fields ?? null,
+    right_omitted_fields: rightSource?.omitted_fields ?? null,
+    left_omitted_property_coverage:
+      leftSource?.omitted_property_coverage ?? null,
+    right_omitted_property_coverage:
+      rightSource?.omitted_property_coverage ?? null,
     omitted_candidates: omittedCandidates,
-    omitted_changes: context.omittedChanges,
+    omitted_changes: 0,
   };
 };
 
@@ -203,21 +173,19 @@ const comparisonTruncated = (
   context.leftRetained.omitted > 0 ||
   context.rightRetained.omitted > 0 ||
   omittedCandidates > 0 ||
-  context.omittedChanges > 0 ||
   sourceProjectionTruncated(context.left) ||
   sourceProjectionTruncated(context.right);
 
 const sourceProjectionTruncated = (
   selection: SelectedJavaScriptExport,
 ): boolean => {
-  const source = sourceCoverage(selection);
-  if (!source.known) return false;
-  const coverage = source.value;
+  const coverage = sourceCoverage(selection);
   return (
-    coverage.status === "truncated" ||
-    coverage.omitted_fields > 0 ||
-    coverage.omitted_property_coverage > 0 ||
-    coverage.projection_complete === false
+    coverage !== undefined &&
+    (coverage.status === "truncated" ||
+      coverage.omitted_fields > 0 ||
+      coverage.omitted_property_coverage > 0 ||
+      coverage.projection_complete === false)
   );
 };
 
@@ -237,29 +205,37 @@ const selectionPartial = (selection: SelectedJavaScriptExport): boolean => {
   return (
     selection.selection.status !== "selected" ||
     !selection.observationComplete ||
-    !source.known ||
-    source.value.status !== "complete" ||
-    !source.value.projection_complete
+    source === undefined ||
+    source.status !== "complete" ||
+    !source.projection_complete
   );
 };
 
-/** Name each side whose source omission counts are null, and why. */
 const unknownSourceLimitations = (
   left: SelectedJavaScriptExport,
   right: SelectedJavaScriptExport,
 ): string[] =>
   (
     [
-      ["left", sourceCoverage(left)],
-      ["right", sourceCoverage(right)],
+      ["left", left],
+      ["right", right],
     ] as const
-  ).flatMap(([side, source]) =>
-    source.known
+  ).flatMap(([side, selection]) =>
+    sourceCoverage(selection) !== undefined
       ? []
       : [
-          `The ${side} export has no return-shape projection because ${source.reason}, so its source omission counts are null (unknown), not zero.`,
+          `The ${side} export has no return-shape projection because the export selection is ${selection.selection.status}, so its source omission counts are null (unknown), not zero.`,
         ],
   );
+
+const SOURCE_COVERAGE_LIMITATION = {
+  truncated:
+    "Comparison output or source return-shape recovery reached an explicit limit.",
+  partial:
+    "At least one selector, graph, return shape, or property boundary is incomplete.",
+  unknown:
+    "At least one source graph's coverage is unknown or unavailable, so the comparison's coverage is unknown.",
+};
 
 const comparisonLimitations = (
   left: SelectedJavaScriptExport,
@@ -274,21 +250,9 @@ const comparisonLimitations = (
     ...left.limitations,
     ...right.limitations,
     ...unknownSourceLimitations(left, right),
-    ...(status === "truncated"
-      ? [
-          "Comparison output or source return-shape recovery reached an explicit limit.",
-        ]
-      : []),
-    ...(status === "partial"
-      ? [
-          "At least one selector, graph, return shape, or property boundary is incomplete.",
-        ]
-      : []),
-    ...(status === "unknown"
-      ? [
-          "At least one source graph's coverage is unknown or unavailable, so the comparison's coverage is unknown.",
-        ]
-      : []),
+    ...(status === "complete-within-inputs"
+      ? []
+      : [SOURCE_COVERAGE_LIMITATION[status]]),
   ]);
 
 const summarize = (

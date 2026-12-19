@@ -28,7 +28,6 @@ if (
     "Usage: node scripts/verify-published-package.mjs <version> [--recovery]",
   );
 
-// npm and the package's children write beneath the root, as under the former mkdtemp.
 const fixture = await VerifierFixture.open({
   prefix: "rea-published-canary-",
   private: false,
@@ -39,7 +38,6 @@ const serverEnvironment = {
   npm_config_cache: join(canaryRoot, "npm-cache"),
 };
 const commands = await createPackageVerifierCommands({
-  // The package command owner releases the fixture after its commands close.
   workspace: { path: canaryRoot, close: () => fixture.release() },
 });
 let surface;
@@ -120,8 +118,6 @@ async function verifyPublishedUpdate({
       maxBuffer: 16 * 1024 * 1024,
     })
   ).stdout.trim();
-  // Older releases may predate the update command. Exercise the new published
-  // updater's production workflow against that real previous installation.
   const harness = join(canaryRoot, "update.mjs");
   await writeFile(
     harness,

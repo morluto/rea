@@ -1,3 +1,4 @@
+import { completeSteps as complete } from "../../../tests/support/completeSteps.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -22,12 +23,6 @@ import {
   isValidatedImmutableJavaScriptSemanticGraph,
   sealTransferredJavaScriptSemanticGraphSteps,
 } from "./javascriptSemanticGraph.js";
-
-const complete = <Value>(steps: Iterator<void, Value>): Value => {
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};
 
 const example = () =>
   javascriptApplicationAnalysisResultSchema.parse(

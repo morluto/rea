@@ -32,7 +32,13 @@ import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
 
-interface BinarySessionStatusInput {
+export interface BinarySessionStatusOptions {
+  readonly detail?: BinarySessionDetail;
+  readonly signal?: AbortSignal;
+  readonly refreshCandidates?: boolean;
+}
+
+interface BinarySessionStatusInput extends BinarySessionStatusOptions {
   readonly investigation: InvestigationStatistics;
   readonly target: BinaryTarget | undefined;
   readonly bundleResourceRoot?: ResolvedAppBundleResourceRoot;
@@ -49,15 +55,8 @@ interface BinarySessionStatusInput {
   readonly providerOperationHealth?: ProviderOperationHealth | null;
   readonly cleanupPending?: boolean;
   readonly cleanupRetry?: AnalysisCleanupRetry;
-  readonly detail?: BinarySessionDetail;
-  readonly signal?: AbortSignal;
-  readonly refreshCandidates?: boolean;
 }
 
-/**
- * One route capability as the session currently reports it: target
- * applicability and observed runtime unavailability override the declaration.
- */
 export const currentRouteCapability = (
   descriptor: CapabilityDescriptor,
   target: BinaryTarget | undefined,
@@ -82,7 +81,6 @@ export const currentRouteCapability = (
     : runtimeUnavailable(descriptor, unavailable);
 };
 
-/** Project internal provider routing state into the caller-visible session status. */
 export const binarySessionStatus = async ({
   investigation,
   target,
@@ -218,7 +216,6 @@ export const binarySessionStatus = async ({
       };
 };
 
-/** A runtime observation replaces the declared state and its repair instruction. */
 const runtimeUnavailable = (
   descriptor: CapabilityDescriptor,
   observation: { readonly reason: string; readonly remediation?: string },
@@ -234,8 +231,6 @@ const runtimeUnavailable = (
       runtimeUnavailable: true,
     };
   }
-  // The declared repair instruction is superseded by the observed refusal, which
-  // now carries the recovery its own owner published.
   const { remediation: _superseded, ...declared } = descriptor;
   return {
     ...declared,
@@ -244,7 +239,6 @@ const runtimeUnavailable = (
   };
 };
 
-/** Capability surfaces a registration may narrow without hiding provider facts. */
 const advertisedCapabilitySurfaces = z.object({
   capabilities: z.array(providerCapabilitySet),
   analysis_provider_candidates: z.array(
@@ -252,11 +246,6 @@ const advertisedCapabilitySurfaces = z.object({
   ),
 });
 
-/**
- * Restrict a session status report to operations whose tools the caller
- * advertises. Availability must already be computed from the complete status:
- * composed tools still depend on direct operations this projection hides.
- */
 export const restrictAdvertisedCapabilities = (
   status: unknown,
   isOperationAdvertised: (operation: string) => boolean,
@@ -333,7 +322,6 @@ const requestActivityStatus = (
   };
 };
 
-/** Keep a provider-owned status, code, and reason; diagnostics stay in complete detail. */
 const providerStateSummary = <
   State extends {
     readonly status: string;
@@ -356,7 +344,6 @@ const providerSummary = ({
   readonly version: string | null;
 }) => ({ id, name, version });
 
-/** Carry every rejection fact at complete detail; clones keep the caller's copy immutable. */
 const selectionRejection = ({
   providerId,
   origin,
@@ -373,7 +360,6 @@ const selectionRejection = ({
   diagnostics: structuredClone(diagnostics),
 });
 
-/** Rejection codes and reasons stay at summary detail; repair and diagnostics do not. */
 const rejectionSummary = ({
   providerId,
   origin,
@@ -431,7 +417,6 @@ type CapabilityAvailabilityCode = Exclude<
   CapabilityDescriptor["availabilityCode"],
   undefined
 >;
-// Wire capability projection also covers target-free operations outside binary routing.
 type CapabilityProjection = Omit<
   CapabilityDescriptor,
   "operation" | "available" | "reason"
@@ -445,8 +430,6 @@ type CapabilityProjection = Omit<
   );
 type ProviderCapabilityGroup = ProviderCapabilitySet["groups"][number];
 
-/** Group inline capability facts without merging distinct providers or states. */
-/** Project provider descriptors once for binary and target-free status consumers. */
 export const providerCapabilitySets = (
   descriptors: readonly CapabilityProjection[],
 ): ProviderCapabilitySet[] => {

@@ -53,7 +53,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
     );
     expect(listed.rawResult).toBeNull();
 
-    // A search reports only the omissions its own query matched.
     const searched = await run(client, "search_procedures", {
       pattern: "^(global|main)",
       mode: "regex",
@@ -69,6 +68,12 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
       pattern: "table",
     });
     expect(executableSearch.result).toEqual([]);
+    expect(searched.limitations).toContainEqual(
+      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+    );
+    expect(executableSearch.limitations).not.toContainEqual(
+      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+    );
     expect(executableSearch.limitations).toContain(
       "Kuna's inventory also lists 1 entry in Mach-O data regions (__TEXT,__const: 1): the header, or sections whose attributes declare no instructions. REA leaves it out of the procedure inventory. For entries in sections mapped by executable segments, the absence of instruction flags leaves code status uncertain. address_name and xrefs still accept its address.",
     );
@@ -81,8 +86,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
       ),
     ).toEqual([]);
 
-    // Procedure operations refuse a data symbol by name or by address,
-    // without running Kuna on its bytes.
     for (const procedure of ["global_count", "0x100008000"])
       expect(
         await client.execute("procedure_pseudo_code", { procedure }),
@@ -105,7 +108,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
           "_mh_execute_header (0x100000000) lies in the Mach-O header and load commands, so it is data that Kuna lists, not a procedure. address_name and xrefs accept its address.",
       },
     });
-    // An exact data address is not handed to the graph as a procedure.
     expect(
       await client.execute("procedure_address", { procedure: "0x100008010" }),
     ).toMatchObject({
@@ -118,8 +120,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
       ok: false,
       error: { userMessage: expect.stringContaining("__TEXT,__const") },
     });
-    // In the executable __TEXT segment, a section that declares no
-    // instructions does not by itself prove the bytes are not code.
     const executableData = await client.execute("procedure_address", {
       procedure: "table",
     });
@@ -139,7 +139,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
     ).toContain(
       "Kuna lists table in its function inventory, but 0x1000004a0 lies in __TEXT,__const, a Mach-O section whose attributes declare no instructions, so REA treats the name as a data label. Its segment is executable, so that declaration alone does not prove the bytes are not code.",
     );
-    // Non-executable data keeps the categorical wording and no Ghidra route.
     const plainData = await client.execute("procedure_address", {
       procedure: "global_count",
     });
@@ -153,7 +152,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
       ),
     ).toEqual([]);
 
-    // The name stays available for the address it names.
     const named = await run(client, "address_name", { address: "0x100008008" });
     expect(named.result).toBe("message");
     expect(named.limitations).toContain(
@@ -163,7 +161,6 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
       (await run(client, "address_name", { address: "0x100000440" })).result,
     ).toBe("helper");
 
-    // Import slots keep their documented ambiguity; real code still resolves.
     expect(
       await client.execute("procedure_address", { procedure: "puts" }),
     ).toMatchObject({
@@ -353,7 +350,6 @@ it("classifies the published export's inventory with the section table it read",
 
 it("keeps every entry with an explicit limitation when the section table is unreadable", async () => {
   const image = machoInventoryImage();
-  // Declare one more load command than the table holds.
   image.writeUInt32LE(image.readUInt32LE(16) + 1, 16);
   const { open } = await machoSession("rea-kuna-macho-unreadable-", image);
   const client = open();
@@ -370,7 +366,6 @@ it("keeps every entry with an explicit limitation when the section table is unre
     expect(unreadable).toBeDefined();
     const named = await run(client, "address_name", { address: "0x100008000" });
     expect(named.result).toBe("global_count");
-    // Direct answers keep the same caveat, including the dossier's own list.
     const dossier = await run(client, "analyze_function", {
       procedure: "main",
     });

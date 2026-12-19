@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
   inspectSignalDecodersInputSchema,
   signalDecodersSchema,
@@ -16,12 +17,7 @@ import {
   selectedRecording,
 } from "../RecordingInspection.js";
 
-/** One shared validation and Evidence owner for CLI and MCP. */
-export class SignalRecordingService {
-  constructor(readonly provider: SignalRecordingPort) {}
-  close(): Promise<void> {
-    return this.provider.close();
-  }
+export class SignalRecordingService extends ArtifactProviderService<SignalRecordingPort> {
   decode(
     raw: unknown,
     options?: ExecutionOptions,

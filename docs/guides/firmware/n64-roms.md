@@ -4,7 +4,7 @@
 offline. Dumps circulate in three byte orders. Big-endian `.z64` starts with
 `80 37 12 40`. 16-bit byte-swapped `.v64` starts with `37 80 40 12`. 32-bit
 little-endian `.n64` starts with `40 12 37 80`. The file name does not matter.
-Recognition reads that first word and a plausible header: the image length is
+For files of at least 64 bytes, REA also checks that the image length is
 a whole number of the order's swap unit (any length for `.z64`, even for
 `.v64`, a multiple of 4 for `.n64`, as in mupen64plus-core), and the boot
 address is 4-byte aligned and lies in KSEG0 or KSEG1 (`0x80000000` through
@@ -96,11 +96,17 @@ coverage is `unknown` and a limitation names the cause:
 - Reserved header bytes at `0x18..0x1F` or `0x34..0x3A` are not zero.
 - The declared CRC pair differs from the computed pair for the named CIC.
 
-A file shorter than the 64-byte header is truncated. An odd `.v64` length or an
-`.n64` length that is not a multiple of 4 is malformed, because its byte order
-cannot be normalized; a `.z64` image of any length needs no swap. A boot
-address outside KSEG0/KSEG1, or one that is not 4-byte aligned, is malformed.
-A prefix shorter than the header does not claim the format.
+A file shorter than four bytes cannot identify the byte order. Once the
+first word matches, a file shorter than 64 bytes is recognized as `n64-rom`
+and refused as a truncated header before alignment checks. For example,
+a five-byte file starting with `37 80 40 12` reports `field: "header"`,
+`available_bytes: 5` and `required_bytes: 64`. Obtain the complete dump
+before checking its swap alignment.
+
+With a complete header, an odd `.v64` length or an `.n64` length that is
+not a multiple of 4 is malformed because its byte order cannot be normalized.
+A `.z64` image needs no swap. A boot address outside KSEG0/KSEG1, or one
+that is not 4-byte aligned, is malformed.
 
 Retail cartridge masks stop at 64 MiB (512 Mbit, 67,108,864 bytes). A larger
 file is refused before its bytes are swapped. The refusal is the fixed
@@ -118,7 +124,7 @@ the file size, at least 256 MiB.
 ## CLI
 
 ```sh
-rea inspect-artifact ./game.z64 --detail summary --json
+rea inspect-artifact ./game.z64 --detail summary --evidence_output n64-evidence.json --json
 rea extract-artifact ./game.z64 --json
 ```
 

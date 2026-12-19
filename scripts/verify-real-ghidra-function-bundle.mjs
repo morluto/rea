@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 
-// Exercise the public one-shot CLI on a caller-owned saved project. The report
-// is intentionally synthetic; it is not a claim about Ghidra's analysis history.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
   VerifierFixture,
@@ -21,7 +20,6 @@ const workspace = await VerifierFixture.open({
   prefix: "rea-function-bundle-",
   private: false,
 });
-// Ghidra and the CLI run as owned commands that may use the root until they close.
 workspace.releaseAfter(() => commands.close());
 const targetHash = await withVerifierFixture(workspace, async () => {
   const root = workspace.path;
@@ -70,16 +68,25 @@ public class SetHistory extends GhidraScript {
 `,
   );
   await run(process.env.REA_CC ?? "cc", ["-O0", "-g", source, "-o", target]);
-  await run(join(installation, "support", "analyzeHeadless"), [
-    projectDir,
-    "SourceControl",
-    "-import",
-    target,
-    "-scriptPath",
-    scriptDir,
-    "-postScript",
-    "SetHistory.java",
-  ]);
+  await run(
+    join(installation, "support", "analyzeHeadless"),
+    [
+      projectDir,
+      "SourceControl",
+      "-import",
+      target,
+      "-scriptPath",
+      scriptDir,
+      "-postScript",
+      "SetHistory.java",
+    ],
+    {
+      env: {
+        ...process.env,
+        ...(await ghidraFixtureHome(join(root, "ghidra-home"))),
+      },
+    },
+  );
   const before = await tree(projectDir);
   const targetHash = hash(await readFile(target));
   const env = {

@@ -64,7 +64,6 @@ const sourceFailure = (
   detail: `Gemini settings in ${path} are malformed: ${errorMessage(cause)}`,
 });
 
-// Gemini normalizes trust-file keys before replacement and rule precedence.
 const normalizedPath = (path: string, platform: NodeJS.Platform): string => {
   const absolute = resolve(path).replaceAll("\\", "/");
   return platform === "win32" || platform === "darwin"
@@ -72,7 +71,6 @@ const normalizedPath = (path: string, platform: NodeJS.Platform): string => {
     : absolute;
 };
 
-// Applicability additionally resolves symlinks, without changing rule identity.
 const physicalPath = async (path: string, platform: NodeJS.Platform) =>
   normalizedPath(await realpath(path).catch(() => path), platform);
 
@@ -97,7 +95,6 @@ const workspaceTrusted = async (
   if (text.value === undefined) return ok(false);
   let rules: ReadonlyMap<string, z.output<typeof trustRulesSchema>[string]>;
   try {
-    // Gemini strips comments, but rejects trailing commas, BOMs and invalid trust levels.
     const parsed = trustRulesSchema.parse(
       JSON.parse(stripComments(text.value)),
     );
@@ -135,10 +132,6 @@ const workspaceTrusted = async (
   return ok(trusted);
 };
 
-/**
- * Check Gemini scopes using the caller's user-file observation (undefined means absent).
- * Other settings sources are read here; transaction owners supply fresh user facts.
- */
 export const readClientPolicyBlock = async (
   client: SetupClient,
   userDocument: ClientConfigurationDocument | undefined,
@@ -221,7 +214,6 @@ export const readClientPolicyBlock = async (
       ".gemini",
       "settings.json",
     );
-    // Only ENOENT proves absence; preserve other metadata failures as unreadable.
     const present = await stat(path).then(
       () => ok(true),
       (cause: unknown) =>
@@ -273,7 +265,6 @@ export const readClientPolicyBlock = async (
     return ok(
       `${policy} Settings sources: ${sources.map(({ path }) => path).join(", ")}.`,
     );
-  // mcpServers uses shallow merge: the entire same-name definition is replaced.
   const override = higher.findLast(({ document }) =>
     Object.hasOwn(document.servers, PRODUCT_IDENTITY.mcpServerKey),
   );

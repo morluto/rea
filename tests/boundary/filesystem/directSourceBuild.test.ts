@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { isTurboPlatformSupported } from "../../../scripts/run-turbo.mjs";
+import { linkFixtureNodeModules } from "../../fixtures/nodeModulesLinks.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   processTest,
@@ -36,6 +37,8 @@ const packageJsonSchema = z.object({
   name: z.string(),
   version: z.string(),
   packageManager: z.string(),
+  dependencies: z.record(z.string(), z.string()),
+  devDependencies: z.record(z.string(), z.string()),
   scripts: z.record(z.string(), z.string()),
 });
 const turboConfigSchema = z.object({
@@ -160,7 +163,6 @@ describe("non-Turborepo direct source build", () => {
     expect(buildDirect).toContain("scripts/run-exclusive.mjs artifacts");
     expect(buildDirect).toContain("npm run build:direct:run");
 
-    // Walk turbo.json's dependsOn graph for artifacts:skills in topological order.
     const chain: string[] = [];
     const visit = (task: string) => {
       for (const dependency of turboConfig.tasks[task]?.dependsOn ?? [])
@@ -180,7 +182,6 @@ describe("non-Turborepo direct source build", () => {
     async ({ processes }) => {
       const directRoot = await createDirectBuildFixture({ poisonTurbo: true });
 
-      // Stale installed dependency lockfile must fail before compiling.
       const rootLock = z
         .object({
           packages: z.object({
@@ -225,7 +226,6 @@ describe("non-Turborepo direct source build", () => {
       );
       await writeFile(lockPath, originalLock);
 
-      // Stale generated package metadata must fail before compiling.
       const metadataPath = join(directRoot, "src/generatedPackageMetadata.ts");
       const originalMetadata = await readFile(metadataPath, "utf8");
       await writeFile(
@@ -242,7 +242,6 @@ describe("non-Turborepo direct source build", () => {
       );
       await writeFile(metadataPath, originalMetadata);
 
-      // Direct build succeeds even with turbo poisoned, and passes skill verification.
       const directResult = await runNpm(processes, directRoot, [
         "run",
         "build:direct",
@@ -359,7 +358,7 @@ await writeFile("dist/contracts/catalog/catalogIdentity.js", "export const DEFAU
 await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENTITY = ${JSON.stringify({ packageSpecifier: `${packageJson.name}@latest`, registrationPackageSpecifier: `${packageJson.name}@${packageJson.version}` })};\n`)});
 `,
   );
-  await createNodeModulesLinks(root, poisonTurbo);
+  await linkFixtureNodeModules(repository, root, poisonTurbo);
   await writeFile(
     join(root, "node_modules/.package-lock.json"),
     await readFile(join(repository, "node_modules/.package-lock.json")),
@@ -372,7 +371,7 @@ await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENT
       join(turboDir, "package.json"),
       JSON.stringify({
         name: "turbo",
-        version: "0.0.0",
+        version: pinnedTurboPackage.version,
         optionalDependencies: {},
       }),
     );
@@ -382,36 +381,6 @@ await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENT
     );
   }
   return root;
-};
-
-const createNodeModulesLinks = async (
-  root: string,
-  skipTurbo: boolean,
-): Promise<void> => {
-  const source = join(repository, "node_modules");
-  const destination = join(root, "node_modules");
-  await mkdir(destination);
-  for (const entry of await readdir(source, { withFileTypes: true })) {
-    if (entry.name === ".package-lock.json") continue;
-    if (skipTurbo && entry.name === "turbo") continue;
-    const sourcePath = join(source, entry.name);
-    const destinationPath = join(destination, entry.name);
-    if (entry.name.startsWith("@") && entry.isDirectory()) {
-      await mkdir(destinationPath);
-      for (const packageName of await readdir(sourcePath))
-        await symlink(
-          join(sourcePath, packageName),
-          join(destinationPath, packageName),
-          process.platform === "win32" ? "junction" : undefined,
-        );
-    } else {
-      await symlink(
-        sourcePath,
-        destinationPath,
-        process.platform === "win32" ? "junction" : undefined,
-      );
-    }
-  }
 };
 
 const treeDigests = async (

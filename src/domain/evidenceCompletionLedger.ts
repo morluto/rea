@@ -4,14 +4,13 @@ import { digestCanonicalValue } from "./canonicalDigest.js";
 import { IDENTIFIER_PATTERN } from "./stringPatterns.js";
 import { prefixedDigestSchema } from "./digests.js";
 import {
-  compareAsciiStrings,
+  compareUtf16Strings,
   isSortedUniqueAscii,
 } from "./canonicalOrdering.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const claimIdSchema = z.string().regex(IDENTIFIER_PATTERN);
 
-/** Terminal outcome recorded for one verifier claim. */
 export const evidenceCompletionStatusSchema = z.enum([
   "pass",
   "fail",
@@ -20,7 +19,6 @@ export const evidenceCompletionStatusSchema = z.enum([
   "unknown",
 ]);
 
-/** Strict evidence-linked result for one verifier claim. */
 export const evidenceCompletionRecordSchema = z.strictObject({
   claim_id: claimIdSchema,
   status: evidenceCompletionStatusSchema,
@@ -46,7 +44,6 @@ const completionLedgerObjectSchema = z.strictObject({
 export type EvidenceCompletionStatus = z.infer<
   typeof evidenceCompletionStatusSchema
 >;
-/** Readonly verifier result accepted by the canonical ledger builder. */
 export interface EvidenceCompletionRecordInput {
   readonly claim_id: string;
   readonly status: EvidenceCompletionStatus;
@@ -114,7 +111,6 @@ const ledgerIssues = (
     });
 };
 
-/** Strict path-free Evidence completion ledger. */
 export const evidenceCompletionLedgerSchema =
   completionLedgerObjectSchema.superRefine(ledgerIssues);
 
@@ -122,7 +118,6 @@ export type EvidenceCompletionLedger = z.infer<
   typeof evidenceCompletionLedgerSchema
 >;
 
-/** Build a canonical path-independent ledger from verifier claim outcomes. */
 export const createEvidenceCompletionLedger = (
   input: readonly EvidenceCompletionRecordInput[],
 ): EvidenceCompletionLedger => {
@@ -130,9 +125,9 @@ export const createEvidenceCompletionLedger = (
     .map((record) => evidenceCompletionRecordSchema.parse(record))
     .map((record) => ({
       ...record,
-      evidence_ids: [...record.evidence_ids].sort(compareAsciiStrings),
+      evidence_ids: [...record.evidence_ids].sort(compareUtf16Strings),
     }))
-    .sort((left, right) => compareAsciiStrings(left.claim_id, right.claim_id));
+    .sort((left, right) => compareUtf16Strings(left.claim_id, right.claim_id));
   if (!isSortedUniqueAscii(records.map((record) => record.claim_id)))
     throw new TypeError("Completion claim IDs must be unique");
   for (const record of records)

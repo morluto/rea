@@ -1,8 +1,11 @@
 import { readUint16At } from "../binaryContainer.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
-import { hex32, type AvrVectorSlot } from "./firmwareVectorTable.js";
+import {
+  hex32,
+  svdInterruptNameFacts,
+  type AvrVectorSlot,
+} from "./firmwareVectorTable.js";
 
-/** Maximum byte address of the 22-bit word-addressed AVR program space (8 MiB). */
 export const AVR_PROGRAM_SPACE_END_BYTES = 0x80_0000;
 
 const hex16 = (value: number): string =>
@@ -16,19 +19,6 @@ const isAvrReti = (hw: number): boolean => hw === 0x9518;
 const isErasedHalfword = (hw: number): boolean =>
   hw === 0x0000 || hw === 0xffff;
 
-/**
- * Determine whether an AVR vector table uses 2-byte or 4-byte slots from
- * observed instructions within the bounded window, or return `null` when the
- * bytes are compatible with both layouts:
- * - Any 4-byte `JMP` (`1001 010k kkkk 110k`) at a 4-byte-aligned slot (before
- *   any non-erased odd halfword) establishes 4-byte slots, including after
- *   `RJMP; NOP` at `RESET` and zeroed intermediate IRQs.
- * - Any non-erased odd halfword (`offset = 2, 6, 10, ...` not belonging to a
- *   preceding 4-byte `JMP`) establishes 2-byte slots.
- * - Only 2-byte slice (`< 4` bytes) without a `JMP` prefix decodes the single
- *   2-byte `RESET` slot; larger slices containing only `RJMP`/`RETI`/zero/erased
- *   at even 4-byte offsets and `0x0000`/`0xffff` at odd halfwords return `null`.
- */
 export const detectAvrSlotLayout = (
   tableBytes: Buffer,
   maxEntries = 256,
@@ -47,10 +37,14 @@ export const detectAvrSlotLayout = (
     if (isAvrJmpPrefix(evenHw)) {
       return { slotBytes: 4, inspectedBytes: furthestByte };
     }
+    if (!isAvrRjmp(evenHw) && !isAvrReti(evenHw) && !isErasedHalfword(evenHw)) {
+      break;
+    }
     if (off + 4 <= scanLimit) {
       const oddHw = readUint16At(tableBytes, off + 2, true);
       furthestByte = Math.max(furthestByte, off + 4);
       if (!isErasedHalfword(oddHw)) {
+        if (off !== 0 || !(isAvrRjmp(oddHw) || isAvrReti(oddHw))) break;
         return { slotBytes: 2, inspectedBytes: furthestByte };
       }
     }
@@ -58,15 +52,24 @@ export const detectAvrSlotLayout = (
   return { slotBytes: null, inspectedBytes: furthestByte };
 };
 
+type AvrNameFacts = Pick<
+  AvrVectorSlot,
+  "name" | "name_basis" | "peripheral_name" | "ambiguous_profile_names"
+>;
+
+const avrResetNameFacts = (): AvrNameFacts => ({
+  name: "RESET",
+  name_basis: "architecture_manual",
+  peripheral_name: null,
+  ambiguous_profile_names: [],
+});
+
 const decodeOneAvrRjmpSlot = (options: {
   readonly slotIndex: number;
   readonly fileOffset: number;
   readonly slotAddress: number;
   readonly irqNumber: number | null;
-  readonly name: string | null;
-  readonly nameBasis: AvrVectorSlot["name_basis"];
-  readonly peripheralName: string | null;
-  readonly ambiguousNames: string[];
+  readonly nameFacts: AvrNameFacts;
   readonly rawWords: string[];
   readonly hw0: number;
   readonly anomalies: string[];
@@ -78,10 +81,7 @@ const decodeOneAvrRjmpSlot = (options: {
     fileOffset,
     slotAddress,
     irqNumber,
-    name,
-    nameBasis,
-    peripheralName,
-    ambiguousNames,
+    nameFacts,
     rawWords,
     hw0,
     anomalies,
@@ -96,17 +96,14 @@ const decodeOneAvrRjmpSlot = (options: {
         ? `uses negative RJMP displacement (${String(wordDisp)} words) wrapping below 0x0`
         : `uses RJMP displacement (${String(wordDisp)} words) exceeding the 8 MiB AVR program address space (${hex32(AVR_PROGRAM_SPACE_END_BYTES)})`;
     anomalies.push(
-      `Slot ${String(slotIndex)} (${name ?? `IRQ ${String(irqNumber)}`}) ${boundReason}; flash wrap modulus is unknown, so target_code_address is left null.`,
+      `Slot ${String(slotIndex)} (${nameFacts.name ?? `IRQ ${String(irqNumber)}`}) ${boundReason}; flash wrap modulus is unknown, so target_code_address is left null.`,
     );
     return {
       slot_index: slotIndex,
       file_offset: fileOffset,
       slot_address: hex32(slotAddress),
       irq_number: irqNumber,
-      name,
-      name_basis: nameBasis,
-      peripheral_name: peripheralName,
-      ambiguous_profile_names: ambiguousNames,
+      ...nameFacts,
       encoding: "rjmp",
       raw_words: rawWords,
       decoded_mnemonic: `rjmp .${wordDisp >= 0 ? `+${String(wordDisp * 2)}` : String(wordDisp * 2)}`,
@@ -121,10 +118,7 @@ const decodeOneAvrRjmpSlot = (options: {
     file_offset: fileOffset,
     slot_address: hex32(slotAddress),
     irq_number: irqNumber,
-    name,
-    name_basis: nameBasis,
-    peripheral_name: peripheralName,
-    ambiguous_profile_names: ambiguousNames,
+    ...nameFacts,
     encoding: "rjmp",
     raw_words: rawWords,
     decoded_mnemonic: `rjmp ${targetHex}`,
@@ -134,8 +128,6 @@ const decodeOneAvrRjmpSlot = (options: {
 
 export interface DecodedAvrVectorSlots {
   readonly slotBytes: 2 | 4 | null;
-  readonly addressableEntries: number;
-  readonly widthAmbiguous: boolean;
   readonly slots: AvrVectorSlot[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
@@ -149,7 +141,7 @@ export interface DecodedAvrVectorSlots {
 export const decodeAvrVectorSlots = (options: {
   readonly tableBytes: Buffer;
   readonly vectorTableOffset: number;
-  readonly baseAddress: number;
+  readonly tableAddress: number;
   readonly maxEntries: number;
   readonly explicitSlotBytes?: 2 | 4;
   readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
@@ -158,13 +150,12 @@ export const decodeAvrVectorSlots = (options: {
   const {
     tableBytes,
     vectorTableOffset,
-    baseAddress,
+    tableAddress,
     maxEntries,
     explicitSlotBytes,
     svdMap,
     anomalies,
   } = options;
-  const tableAddress = baseAddress + vectorTableOffset;
   const detection =
     explicitSlotBytes !== undefined
       ? { slotBytes: explicitSlotBytes, inspectedBytes: 0 }
@@ -176,13 +167,7 @@ export const decodeAvrVectorSlots = (options: {
   const activeIrqs: number[] = [];
 
   if (slotBytes === null) {
-    // Width is ambiguous between 2-byte and 4-byte AVR slots: decode RESET (slot 0)
-    // only so subsequent IRQ indices and SVD names are never misassigned.
-    if (
-      tableBytes.length >= 2 &&
-      maxEntries >= 1 &&
-      tableAddress < AVR_PROGRAM_SPACE_END_BYTES
-    ) {
+    if (tableBytes.length >= 2 && maxEntries >= 1) {
       const hw0 = readUint16At(tableBytes, 0, true);
       const rawWords = [hex16(hw0)];
       const erased = isErasedHalfword(hw0);
@@ -193,10 +178,7 @@ export const decodeAvrVectorSlots = (options: {
             fileOffset: vectorTableOffset,
             slotAddress: tableAddress,
             irqNumber: null,
-            name: "RESET",
-            nameBasis: "architecture_manual",
-            peripheralName: null,
-            ambiguousNames: [],
+            nameFacts: avrResetNameFacts(),
             rawWords,
             hw0,
             anomalies,
@@ -211,10 +193,7 @@ export const decodeAvrVectorSlots = (options: {
           file_offset: vectorTableOffset,
           slot_address: hex32(tableAddress),
           irq_number: null,
-          name: "RESET",
-          name_basis: "architecture_manual",
-          peripheral_name: null,
-          ambiguous_profile_names: [],
+          ...avrResetNameFacts(),
           encoding: erased ? "zero_or_erased" : reti ? "reti" : "unrecognized",
           raw_words: rawWords,
           decoded_mnemonic: reti ? "reti" : null,
@@ -222,14 +201,9 @@ export const decodeAvrVectorSlots = (options: {
         });
       }
     }
-    anomalies.push(
-      "AVR vector slot width (2 vs 4 bytes) is ambiguous because observed bytes contain neither a 32-bit JMP nor a non-erased odd halfword; pass avr_slot_bytes (2 or 4) to decode interrupt vectors past RESET.",
-    );
     const decodedSlotBytes = slots.length * 2;
     return {
       slotBytes: null,
-      addressableEntries: slots.length,
-      widthAmbiguous: true,
       slots,
       activeTargets,
       activeIrqs,
@@ -238,14 +212,9 @@ export const decodeAvrVectorSlots = (options: {
     };
   }
 
-  const addressableEntries =
-    tableAddress >= AVR_PROGRAM_SPACE_END_BYTES
-      ? 0
-      : Math.floor((AVR_PROGRAM_SPACE_END_BYTES - tableAddress) / slotBytes);
   const entryCount = Math.min(
     maxEntries,
     Math.floor(tableBytes.length / slotBytes),
-    addressableEntries,
   );
 
   for (let i = 0; i < entryCount; i += 1) {
@@ -258,23 +227,10 @@ export const decodeAvrVectorSlots = (options: {
       hw1 === undefined ? [hex16(hw0)] : [hex16(hw0), hex16(hw1)];
 
     const irqNumber = i === 0 ? null : i - 1;
-    let name: string | null = i === 0 ? "RESET" : null;
-    let nameBasis: AvrVectorSlot["name_basis"] =
-      i === 0 ? "architecture_manual" : "observed_slot";
-    let peripheralName: string | null = null;
-    let ambiguousNames: string[] = [];
-    if (irqNumber !== null) {
-      const svd = svdMap.get(irqNumber);
-      if (svd !== undefined) {
-        if (svd.primaryName !== null) {
-          name = svd.primaryName;
-          nameBasis = "explicit_profile";
-          peripheralName = svd.primaryPeripheral;
-        } else {
-          ambiguousNames = [...svd.ambiguousNames];
-        }
-      }
-    }
+    const nameFacts =
+      irqNumber === null
+        ? avrResetNameFacts()
+        : svdInterruptNameFacts(svdMap.get(irqNumber));
 
     const isErased =
       isErasedHalfword(hw0) && (hw1 === undefined || isErasedHalfword(hw1));
@@ -284,10 +240,7 @@ export const decodeAvrVectorSlots = (options: {
         file_offset: vectorTableOffset + rel,
         slot_address: hex32(slotAddress),
         irq_number: irqNumber,
-        name,
-        name_basis: nameBasis,
-        peripheral_name: peripheralName,
-        ambiguous_profile_names: ambiguousNames,
+        ...nameFacts,
         encoding: "zero_or_erased",
         raw_words: rawWords,
         decoded_mnemonic: null,
@@ -307,10 +260,7 @@ export const decodeAvrVectorSlots = (options: {
         file_offset: vectorTableOffset + rel,
         slot_address: hex32(slotAddress),
         irq_number: irqNumber,
-        name,
-        name_basis: nameBasis,
-        peripheral_name: peripheralName,
-        ambiguous_profile_names: ambiguousNames,
+        ...nameFacts,
         encoding: "jmp",
         raw_words: rawWords,
         decoded_mnemonic: `jmp ${targetHex}`,
@@ -326,10 +276,7 @@ export const decodeAvrVectorSlots = (options: {
           fileOffset: vectorTableOffset + rel,
           slotAddress,
           irqNumber,
-          name,
-          nameBasis,
-          peripheralName,
-          ambiguousNames,
+          nameFacts,
           rawWords,
           hw0,
           anomalies,
@@ -346,10 +293,7 @@ export const decodeAvrVectorSlots = (options: {
         file_offset: vectorTableOffset + rel,
         slot_address: hex32(slotAddress),
         irq_number: irqNumber,
-        name,
-        name_basis: nameBasis,
-        peripheral_name: peripheralName,
-        ambiguous_profile_names: ambiguousNames,
+        ...nameFacts,
         encoding: "reti",
         raw_words: rawWords,
         decoded_mnemonic: "reti",
@@ -363,10 +307,7 @@ export const decodeAvrVectorSlots = (options: {
       file_offset: vectorTableOffset + rel,
       slot_address: hex32(slotAddress),
       irq_number: irqNumber,
-      name,
-      name_basis: nameBasis,
-      peripheral_name: peripheralName,
-      ambiguous_profile_names: ambiguousNames,
+      ...nameFacts,
       encoding: "unrecognized",
       raw_words: rawWords,
       decoded_mnemonic: null,
@@ -377,8 +318,6 @@ export const decodeAvrVectorSlots = (options: {
   const decodedSlotBytes = entryCount * slotBytes;
   return {
     slotBytes,
-    addressableEntries,
-    widthAmbiguous: false,
     slots,
     activeTargets,
     activeIrqs,

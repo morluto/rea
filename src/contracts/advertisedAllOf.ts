@@ -2,30 +2,16 @@ import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../kernel/isRecord.js";
 
-// Hoisting `allOf` members for the portable advertised dialect, which has no
-// `allOf`. Every merge is exact or widening; see `advertisedDialectProjection`.
-
 type Schema = Record<string, unknown>;
 
-const isStringList = (value: unknown): value is readonly string[] =>
+export const isStringList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
-// A full-match pattern over one negated class, such as `^[^\x00]*$`.
 const NEGATED_CLASS_PATTERN = /^\^\[\^((?:\\.|[^\]\\])+)\]([*+])\$$/u;
 
-/**
- * A literal `-` at either end of a class body could form a range once two
- * bodies are joined: `[^a-]` and `[^z]` would become `[^a-z]`. Declining
- * such a join, even of an escaped `\-`, only leaves the rule to guidance.
- */
 const hasEdgeHyphen = (body: string): boolean =>
   body.startsWith("-") || body.endsWith("-");
 
-/**
- * One pattern matching exactly the strings both match, or undefined. Two
- * negated classes conjoin into one class; the portable dialect has no
- * look-around to conjoin other patterns.
- */
 const conjoinedPattern = (left: string, right: string): string | undefined => {
   const first = NEGATED_CLASS_PATTERN.exec(left);
   const second = NEGATED_CLASS_PATTERN.exec(right);
@@ -40,7 +26,6 @@ const conjoinedPattern = (left: string, right: string): string | undefined => {
   return `^[^${first[1]}${second[1]}]${repeat}$`;
 };
 
-/** Conjoined bounds keep the tighter value, which is exact. */
 const TIGHTER_BOUND: Readonly<
   Record<string, (a: number, b: number) => number>
 > = {
@@ -54,12 +39,6 @@ const TIGHTER_BOUND: Readonly<
   maxItems: Math.min,
 };
 
-/**
- * Hoist `allOf` members into their parent. Required names unite, bounds keep
- * the tighter value and negated-class patterns conjoin, all exactly. Any other
- * keyword the parent already sets differently is dropped, which only widens
- * the advertisement; a dropped pattern is named in `dropped`.
- */
 export const mergeAllOf = (
   schema: Schema,
   dropped: (pattern: string) => void,
@@ -79,19 +58,13 @@ export const mergeAllOf = (
       } else conjoinKeyword(merged, key, value, dropped);
     }
   }
-  // A closed object's properties and patterns are scoped to its own schema
-  // object. Hoisting its closure beside another member's properties can
-  // reject names accepted by the original conjunction.
   delete merged.additionalProperties;
-  // A tuple tail applies past its own object's positions. Beside a different
-  // number of positions it would constrain elements the original did not.
   for (const [key, owner] of tails)
     if (tuplePositions(owner)?.length !== tuplePositions(merged)?.length)
       delete merged[key];
   return merged;
 };
 
-/** Conjoin a keyword both the parent and an `allOf` member set. */
 const conjoinKeyword = (
   merged: Schema,
   key: string,
@@ -120,10 +93,8 @@ const conjoinKeyword = (
   }
 };
 
-/** Keywords that constrain only the elements past a tuple's positions. */
 const TUPLE_TAIL_KEYS = ["items", "additionalItems"] as const;
 
-/** Positional element schemas (2020-12 `prefixItems` or draft-07 `items`). */
 const tuplePositions = (schema: Schema): readonly unknown[] | undefined =>
   Array.isArray(schema.prefixItems)
     ? schema.prefixItems
@@ -131,7 +102,6 @@ const tuplePositions = (schema: Schema): readonly unknown[] | undefined =>
       ? schema.items
       : undefined;
 
-/** Whether `key` constrains only the elements past `schema`'s positions. */
 const isTupleTail = (schema: Schema, key: string): boolean =>
   (key === "additionalItems" && Array.isArray(schema.items)) ||
   (key === "items" &&

@@ -66,7 +66,6 @@ it("keeps independent server budgets for successful results and oversized errors
   largeEnvironment.REA_MCP_MAX_RESPONSE_BYTES = String(smallBudget);
   vi.stubEnv("REA_MCP_MAX_RESPONSE_BYTES", "invalid-ambient-after-selection");
 
-  // Error text alone exceeds the small budget and fits the large one.
   const diagnostic = "observed failure ".repeat(
     Math.ceil((smallBudget + 65536) / 17),
   );

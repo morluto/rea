@@ -9,26 +9,9 @@ import { runOnSessionTarget } from "./contractCommandRunners.js";
 import { CALLER_SELECTED_ROOT_FORMATS } from "../domain/targetFormats.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
-import { registerArtifactComparisonCommand } from "./artifactComparisonCommand.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 
-export const registerArtifactCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-  environment: Readonly<NodeJS.ProcessEnv>,
-): void => {
-  registerInventoryCommands(cli, logger, runProviderAnalysis);
-  registerArtifactComparisonCommand(cli, logger, environment);
-  registerAppleBundleCommands(cli, logger, runProviderAnalysis);
-};
-
-/**
- * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
- * image, neither of which its bytes establish, is selected with
- * `open_binary`'s format and flash fields.
- */
 const artifactTarget = {
   description: "Application or package path",
   open: {
@@ -61,8 +44,7 @@ const artifactFields = {
   },
 } as const;
 
-/** Inventory and extraction run on the artifact the CLI opens. */
-const registerInventoryCommands = (
+export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -113,12 +95,7 @@ const registerInventoryCommands = (
   );
 };
 
-/**
- * Apple bundle resource commands. Each operation runs on the bundle or
- * Mach-O an MCP session holds open, so the CLI opens it as the session
- * target and passes the rest of the contract input.
- */
-const registerAppleBundleCommands = (
+export const registerAppleBundleCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -143,7 +120,8 @@ const registerAppleBundleCommands = (
       fields: {
         path: {
           name: "archive",
-          description: "Relative archive path when the target is a bundle",
+          description:
+            "Relative archive path (required for bundles; omit for a standalone archive)",
         },
         root: { description: "Named $top archive root" },
         offset: { description: "First original object-table index" },

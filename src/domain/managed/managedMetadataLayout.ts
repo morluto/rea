@@ -1,7 +1,9 @@
+import { rangeFits } from "./managedByteRange.js";
 import { isUtf8 } from "node:buffer";
 
 import { BinaryReader } from "../binaryContainer.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
+import type { ManagedCliHeader, ManagedPeLayout } from "./managedPeReader.js";
 
 import {
   attachManagedDecodeBudget,
@@ -99,9 +101,7 @@ export interface ManagedMetadataLayout {
   readonly streamNames: readonly string[];
   readonly strings: MetadataHeap;
   readonly guid: MetadataHeap;
-  /** Empty blob heaps may omit the stream; index zero remains the empty blob. */
   readonly blob: MetadataHeap | null;
-  /** Optional: assemblies without `ldstr` literals may omit #US. */
   readonly userStrings: MetadataHeap | null;
   readonly tables: ReadonlyMap<number, MetadataTableLayout>;
   readonly rowCounts: readonly number[];
@@ -140,7 +140,6 @@ export const MANAGED_CODED_INDEXES = {
 
 const SUPPORTED_TABLE_MASK = (1n << BigInt(METADATA_TABLE_NAMES.length)) - 1n;
 
-/** Check a range within `bytes`, which start at artifact file offset `base`. */
 const requireRange = (
   bytes: Buffer,
   base: number,
@@ -148,13 +147,7 @@ const requireRange = (
   length: number,
   scope: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > bytes.length - length
-  )
+  if (!rangeFits(bytes, offset, length))
     throw managedFailure(
       "invalid-metadata-root",
       scope,
@@ -165,7 +158,6 @@ const requireRange = (
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
 
-/** Read within the metadata root; report failures at artifact file offsets. */
 const readStreamName = (
   bytes: Buffer,
   rootOffset: number,
@@ -330,8 +322,6 @@ const resolveHeap = (
   if (second === undefined)
     return { kind: "available", stream: first, issue: null };
 
-  // An exact alias preserves source identity. Distinct byte ranges do not
-  // establish which heap supplies an identity or value for a given index.
   const sameRange = declarations.every(
     ({ offset, size }) => offset === first.offset && size === first.size,
   );
@@ -463,8 +453,6 @@ const buildMetadataTables = ({
   }
   const tables = new Map<number, MetadataTableLayout>();
   const context = buildRowSizeContext(rowCounts, heaps);
-  // CLR readers honor an optional extra-data word after the row counts.
-  // Its value is opaque; it is not a length or part of the first table row.
   if (((tableBytes[6] ?? 0) & 0x40) !== 0) {
     if (tableCursor > tableBytes.length - 4)
       throw managedFailure(
@@ -526,9 +514,6 @@ export const readManagedMetadataLayout = (
   const { streams, streamNames, heapDeclarations, version } = parsed;
   const minimalDelta = streams.get("#JTD");
 
-  // Runtime v9.0.0 MetadataReader recognizes #JTD before sizing references.
-  // Minimal deltas also use baseline coordinates and cumulative heap handles;
-  // widening local rows alone cannot establish standalone member identities.
   if (minimalDelta !== undefined)
     throw new ManagedReaderFailure(
       {
@@ -578,7 +563,6 @@ export const readManagedMetadataLayout = (
   return layout;
 };
 
-/** Resolve a one-based metadata row to its exact file offset. */
 export const metadataRowOffset = (
   layout: ManagedMetadataLayout,
   table: number,
@@ -593,3 +577,16 @@ export const metadataRowOffset = (
     );
   return descriptor.offset + (row - 1) * descriptor.rowSize;
 };
+
+export const readManagedCliMetadataLayout = (
+  bytes: Buffer,
+  pe: ManagedPeLayout,
+  metadata: ManagedCliHeader["metadata"],
+  maxRepresentationBytes?: number,
+): ManagedMetadataLayout =>
+  readManagedMetadataLayout(
+    bytes,
+    pe.rvaToOffset(metadata.rva, metadata.size, "cli.metadata"),
+    metadata.size,
+    maxRepresentationBytes,
+  );

@@ -9,7 +9,6 @@ import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import type { CliInstance } from "./types.js";
 
-/** Share source recovery with MCP while keeping CLI spelling at this boundary. */
 export const registerJavaScriptRecoveryCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -29,8 +28,6 @@ export const registerJavaScriptRecoveryCommands = (
       description:
         "Recover readable JavaScript modules with source provenance and verified files",
       positionals: ["path", "output_directory"],
-      // The command has always refused relative paths before the engine
-      // check; it keeps the contract's absolute-path fields unchanged.
       fields: { additional_paths: { name: "additionalPath" } },
     },
     (input, { operation, signal }) =>

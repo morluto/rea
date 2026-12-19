@@ -161,6 +161,36 @@ describe("DOS MZ load-module validation", () => {
     expect(dosHeader(bytes)).toEqual({ ok: false, error });
   });
 
+  it("places wrapped header segments where the DOS loader does", () => {
+    const bytes = dosMz();
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0xfff0, 22);
+    bytes.writeUInt16LE(1, 6);
+    bytes.writeUInt16LE(0x0102, 28);
+    bytes.writeUInt16LE(0xfff0, 30);
+    expect(dosHeader(bytes)).toMatchObject({
+      ok: true,
+      value: {
+        entrySegment: 0xfff0,
+        entryOffset: 0x0100,
+        relocations: [
+          { segment: 0xfff0, offset: 0x0102, moduleOffset: 2, fileOffset: 34 },
+        ],
+      },
+    });
+    bytes.writeUInt16LE(0x00ff, 20);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ entry point lies outside its initialized load module",
+    });
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0x00ff, 28);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ relocation 0 points outside its load module",
+    });
+  });
+
   it("rejects a truncated relocation table even when the file size is known", () => {
     const bytes = dosMz();
     bytes.writeUInt16LE(1, 6);
@@ -400,7 +430,6 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
     { segment: 0, offset: 16, moduleOffset: 16, fileOffset: 80 },
     { segment: 0, offset: 17, moduleOffset: 17, fileOffset: 81 },
   ]);
-  // Parsed facts are snapshots, independent of later source-buffer edits.
   bytes.writeUInt16LE(63, 32);
   expect(parsed.value.relocations[1]).toEqual({
     segment: 0,
@@ -416,7 +445,7 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
 
 const extendedRelocationImage = (): Buffer => {
   const bytes = dosMz(8192);
-  bytes.writeUInt16LE(257, 8); // 4112-byte header.
+  bytes.writeUInt16LE(257, 8);
   bytes.writeUInt16LE(2, 6);
   bytes.writeUInt16LE(4096, 24);
   return bytes;
@@ -579,9 +608,6 @@ it("adds distant Windows signatures while retaining prior DOS observations", () 
 });
 
 it("declares a PE image when its signature sits at e_lfanew inside a DOS relocation table", () => {
-  // corkami dllnullep.dll and nullEP.exe: e_crlc 0xff01 from e_lfarlc 0
-  // claims e_lfanew, and the page fields are invalid. The loader reads
-  // e_lfanew alone.
   const bytes = pe(0x14c);
   bytes.writeUInt16LE(4200, 2);
   bytes.writeUInt16LE(16, 4);

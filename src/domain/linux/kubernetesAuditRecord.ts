@@ -3,18 +3,8 @@ import { jsonParser, type Token } from "stream-json/core/parser.js";
 import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "../artifactReaderLimits.js";
 import { isHostLimitFailure } from "../parseFailure.js";
 
-/**
- * Containers kept for the summary are at most three deep (the record, `user`,
- * and `groups`). Anything deeper belongs to an ignored body. The tokenizer
- * stops there so a nested body cannot grow a value tree or the parser stack.
- */
 export const KUBERNETES_AUDIT_JSON_DEPTH = 64;
-/** Longer than every owned key. A longer key cannot match and is not stored. */
 const MAX_OWNED_KEY_CHARS = 64;
-/**
- * Digits retained from a status-code significand. A longer exact integer is
- * outside the safe integer range, so the extra digits are not stored.
- */
 const MAX_NUMBER_CHARS = 24;
 
 const ROOT_STRINGS = new Set([
@@ -25,6 +15,7 @@ const ROOT_STRINGS = new Set([
   "verb",
   "userAgent",
   "requestReceivedTimestamp",
+  "stageTimestamp",
 ]);
 const OBJECT_REF_STRINGS = new Set(["resource", "namespace", "name"]);
 
@@ -32,7 +23,6 @@ type AuditJsonTokenizer = (
   value: string | typeof none,
 ) => Many<Token> | typeof none;
 
-/** Retained list text. A longer list is not stored; the field stays null. */
 const LIST_TEXT_BUDGET = 128 * 1024;
 
 type StringList = {
@@ -54,32 +44,20 @@ type Frame =
 export type KubernetesAuditLineParse =
   | {
       readonly kind: "event";
-      /** Retained strings and list entries own their storage independently of the source line. */
-      readonly value: Record<string, unknown>;
-      /** True when the tokenizer stopped before the record's closing brace. */
+      readonly borrowedFields: Record<string, unknown>;
       readonly depthLimited: boolean;
-      /** A kept string or list was dropped because it exceeded the text budget. */
       readonly budgetOmitted: boolean;
-      /** The verb text was dropped by that budget. */
+      readonly timestampOmitted: boolean;
       readonly verbOmitted: boolean;
     }
   | { readonly kind: "syntax" }
   | { readonly kind: "nesting" };
-
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 export const isTokenizerDepth = (cause: unknown): boolean =>
   cause instanceof Error &&
   cause.name === "RangeError" &&
   cause.message.includes("maxDepth");
 
-/**
- * Read one audit line without building object bodies the inventory does not
- * keep. `requestObject`, `responseObject`, annotations and any other container
- * are skipped. A body deeper than {@link KUBERNETES_AUDIT_JSON_DEPTH} stops
- * the scan; identity already read is kept and fields after that body are absent.
- */
 export const parseKubernetesAuditLine = (
   line: string,
   step = 4096,
@@ -110,7 +88,6 @@ export const parseKubernetesAuditLine = (
   let numberInexact = false;
   let numberDigits = "";
   let stringOverflow = false;
-  /** Final fields whose last value was dropped for the text budget. */
   const budgetOmittedFields = new Set<string>();
   const REQUEST_OMISSION_KEYS = new Set([
     "root:requestURI",
@@ -123,8 +100,15 @@ export const parseKubernetesAuditLine = (
     "object:namespace",
     "object:name",
   ]);
-  const budgetOmitted = (): boolean =>
-    [...budgetOmittedFields].some((key) => REQUEST_OMISSION_KEYS.has(key));
+  const omissions = () => ({
+    budgetOmitted: [...budgetOmittedFields].some((key) =>
+      REQUEST_OMISSION_KEYS.has(key),
+    ),
+    timestampOmitted:
+      budgetOmittedFields.has("root:requestReceivedTimestamp") ||
+      budgetOmittedFields.has("root:stageTimestamp"),
+    verbOmitted: budgetOmittedFields.has("root:verb"),
+  });
   const listKeyOf = (
     frame: Frame | undefined,
   ): StringList["key"] | undefined => {
@@ -185,22 +169,21 @@ export const parseKubernetesAuditLine = (
         return;
       }
       frame.bytes += cost;
-      frame.values.push(detachedText(entry));
+      frame.values.push(entry);
       return;
     }
-    const kept = detachedText(entry);
     if (frame?.kind === "root" && pendingKey !== undefined)
-      value[pendingKey] = kept;
+      value[pendingKey] = entry;
     else if (frame?.kind === "user" && pendingKey === "username") {
       sawUser = true;
-      user.username = kept;
+      user.username = entry;
     } else if (
       frame?.kind === "objectRef" &&
       pendingKey !== undefined &&
       OBJECT_REF_STRINGS.has(pendingKey)
     ) {
       sawObject = true;
-      objectRef[pendingKey] = kept;
+      objectRef[pendingKey] = entry;
     }
   };
 
@@ -318,8 +301,6 @@ export const parseKubernetesAuditLine = (
       return null;
     if (numberDigits.length === 0) return 0;
     const shift = numberExpSign * numberExp - numberScale + numberDroppedZeros;
-    // A larger positive shift cannot be a safe integer. A larger negative
-    // shift leaves a fraction.
     if (shift > 20 || shift < -numberDigits.length) return null;
     const magnitude = BigInt(numberDigits);
     const divisor = 10n ** BigInt(Math.abs(shift));
@@ -434,8 +415,6 @@ export const parseKubernetesAuditLine = (
             }
             numberExpDigits += 1;
             numberExp = numberExp * 10 + (char.charCodeAt(0) - 48);
-            // The fractional scale cannot exceed the line, so a larger
-            // exponent cannot cancel down to a safe integer.
             if (numberExp > MAX_KUBERNETES_AUDIT_LINE_BYTES) {
               numberInexact = true;
               break;
@@ -525,10 +504,9 @@ export const parseKubernetesAuditLine = (
     typeof value.auditID === "string" && typeof value.stage === "string"
       ? {
           kind: "event",
-          value: publish(),
+          borrowedFields: publish(),
           depthLimited: true,
-          budgetOmitted: budgetOmitted(),
-          verbOmitted: budgetOmittedFields.has("root:verb"),
+          ...omissions(),
         }
       : { kind: "nesting" };
   try {
@@ -541,8 +519,6 @@ export const parseKubernetesAuditLine = (
         } catch (cause: unknown) {
           if (isHostLimitFailure(cause)) throw cause;
           if (!isTokenizerDepth(cause) || step === 1) throw cause;
-          // Replay the successful prefix in slices and only the overflowed
-          // slice one code unit at a time.
           return parseKubernetesAuditLine(line, 1, offset);
         }
         offset = end;
@@ -566,9 +542,8 @@ export const parseKubernetesAuditLine = (
   }
   return {
     kind: "event",
-    value: publish(),
+    borrowedFields: publish(),
     depthLimited: false,
-    budgetOmitted: budgetOmitted(),
-    verbOmitted: budgetOmittedFields.has("root:verb"),
+    ...omissions(),
   };
 };

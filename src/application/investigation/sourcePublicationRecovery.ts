@@ -23,7 +23,6 @@ import {
 } from "../JsonAuthenticationHeadroom.js";
 import { admitInvestigationAuthentication } from "./InvestigationRetention.js";
 
-/** Preserve a completed result only after authenticating it and checking its actual owner. */
 export const preserveCompletedSourceEvidence = (
   error: AnalysisError,
   evidence: Evidence,
@@ -83,7 +82,6 @@ export const preserveCompletedSourceEvidence = (
   );
 };
 
-/** Materialize a provider result only after source recording failed and admission succeeds. */
 export const recoverProviderSourceFailure = (input: {
   readonly error: AnalysisError;
   readonly operation: string;
@@ -111,8 +109,6 @@ export const recoverProviderSourceFailure = (input: {
   } = input;
   const { sourceEvidence, ...primaryExecution } = execution;
   const metadata = sessionExecutionEvidenceMetadata(execution);
-  // The schema owns the envelope shape. Measure its generated fields and then
-  // account for source IDs incrementally, before allocating the ID array.
   const shell: Record<string, JsonValue> = Object.fromEntries(
     Object.keys(evidenceSchema.shape).map((key) => [key, null]),
   );
@@ -206,7 +202,6 @@ export const recoverProviderSourceFailure = (input: {
   );
 };
 
-/** Read only an ordinary data property; source payloads may have failed validation. */
 const recoverySourceId = (source: unknown): string | null => {
   if (typeof source !== "object" || source === null) return null;
   const property = Object.getOwnPropertyDescriptor(source, "evidence_id");

@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { advertiseToolInput } from "../../src/contracts/advertisedTool.js";
+import { COMPACT_INPUT_SCHEMA_PRESENTATION } from "../../src/contracts/mcpSchemaPresentation.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../../src/contracts/reverseEngineeringToolContracts.js";
+import { advertisedInputJsonSchema } from "../../src/contracts/toolSchemaMetadata.js";
 import { rizinCommandLimitations } from "../../src/rizin/RizinCommand.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -14,7 +17,6 @@ const outcomes = [
     command: "axffj",
     stdout: "",
     stderr: "ERROR: Command 'axffj' does not exist.\n",
-    // The refusal line on stderr is classified; process facts stay as observed.
     completion: "rejected",
   },
   { command: "q", stdout: "", stderr: "", completion: "complete" },
@@ -22,7 +24,6 @@ const outcomes = [
     command: "echo diagnostic",
     stdout: "ERROR: Command 'axffj' does not exist.\n",
     stderr: "WARNING: fixture warning\n",
-    // Refusal text on stdout is command output, not a Rizin diagnostic.
     completion: "complete",
   },
 ] as const;
@@ -35,7 +36,6 @@ cliTest.skipIf(process.platform === "win32").for(outcomes)(
     const artifact = join(root, "artifact.bin");
     const content = "caller-selected inert artifact";
     await writeFile(artifact, content);
-    // Real Node subprocesses simulate producer output; they are not Rizin.
     await writeFile(
       provider,
       `#!${process.execPath}\n` +
@@ -68,7 +68,6 @@ cliTest.skipIf(process.platform === "win32").for(outcomes)(
       path: artifact,
       command: outcome.command,
     });
-    // Even unqualified commands must disclose the provider validity gap.
     expect(limitations).not.toHaveLength(0);
     for (const raw of [response.json, mcp.structuredContent]) {
       const evidence = contract.outputSchema.parse(raw);
@@ -89,6 +88,12 @@ cliTest.skipIf(process.platform === "win32").for(outcomes)(
         expect.arrayContaining([...limitations]),
       );
     }
-    expect(definition?.description).toBe(contract.description);
+    expect(definition?.description).toBe(
+      advertiseToolInput(
+        contract.description,
+        advertisedInputJsonSchema(contract),
+        COMPACT_INPUT_SCHEMA_PRESENTATION,
+      ).description,
+    );
   },
 );

@@ -71,11 +71,29 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX2 bytes inside the declared extent that belong to no declared region,
+  and declared regions that overlap the header, level index or each other,
+  are named in a limitation and make coverage `unknown`. The reader
+  accounts for zero-filled padding before the SGD and before uncompressed
+  levels with known format alignment. For `VK_FORMAT_UNDEFINED` levels,
+  such as UASTC, the texel block size comes from `bytesPlane0` when the DFD
+  declares a complete Khronos basic descriptor of a supported version.
+  Declared regions that fit within the file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 
-A header that breaks its format's structure refuses with a malformed-input
-error that names the format and offset. Examples are a DDS_PIXELFORMAT
+A short KTX header stops inspection before `extent_check` is available.
+Even a file of 6 to 11 bytes identifies KTX or KTX2 if every byte matches
+the start of the corresponding 12-byte identifier. The sixth byte
+distinguishes the versions. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated` and
+`details.offset` set to 0. Compare `details.available_bytes` with
+`details.required_bytes` (64 for KTX, 80 for KTX2) before retrieving a
+complete copy.
+
+A structurally invalid header returns `unsupported_target` with
+`details.failure_kind` set to `malformed` and the format and offset in
+`details`. Examples are a DDS_PIXELFORMAT
 whose size is not 32, a GLB whose first chunk is not JSON or whose chunk
 length is not 4-byte aligned, a KTX endianness marker that is neither byte
 order, and a level count above 32. The GLB JSON chunk is parsed for counts
@@ -85,7 +103,7 @@ only up to 16 MiB. A larger or invalid JSON chunk stays a region, and
 ## CLI
 
 ```sh
-rea inspect-artifact Duck.glb --detail summary --json
+rea inspect-artifact Duck.glb --detail summary --evidence_output duck-evidence.json --json
 rea extract-artifact texture.ktx2 --json
 ```
 

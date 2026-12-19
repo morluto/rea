@@ -156,7 +156,6 @@ const applicabilitySpecifications = [
     reason: "Latest verifier status is unknown",
   },
 ] as const;
-/** Authenticated synthetic Evidence; no declared verifier command executes. */
 export const reconstructionProofApplicabilityCases = () =>
   applicabilitySpecifications.map((specification) => {
     const input = readyReviewedLedgerRequest();

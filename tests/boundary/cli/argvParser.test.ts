@@ -140,7 +140,42 @@ describe("parseCliArgv", () => {
     expect(bound(["--limit=4", "--limit=8"], decimal).options).toEqual({
       limit: 8,
     });
+
+    const widths = {
+      options: z.object({
+        bits: cliDecimalField(z.literal([4, 8, 16, 32, 64]).optional()),
+      }),
+    };
+    expect(failure(["--bits=17", "--bits=16"], widths)).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path: "bits", code: "invalid_union" }],
+    });
+    expect(bound(["--bits=8", "--bits=16"], widths).options).toEqual({
+      bits: 16,
+    });
   });
+
+  it.each(["0x10", "1e3", "-1", "4.0", "abc"])(
+    "names the decimal rule when a decimal option is given %j",
+    (value) => {
+      const decimal = {
+        options: z.object({
+          limit: cliDecimalField(z.number().int().nonnegative().optional()),
+        }),
+      };
+      expect(failure([`--limit=${value}`], decimal)).toMatchObject({
+        kind: "validation",
+        message: "Expected a decimal integer",
+        fieldErrors: [
+          {
+            code: "invalid_union",
+            path: "limit",
+            message: "Expected a decimal integer",
+          },
+        ],
+      });
+    },
+  );
 
   it.each([
     [["file", "--blockSize", "512"], "--blockSize", "--block-size"],
@@ -157,6 +192,53 @@ describe("parseCliArgv", () => {
       });
     },
   );
+
+  it("binds canonical and legacy flags to the same option", () => {
+    const selected = {
+      options: z.object({
+        rule_paths: z.array(z.string()),
+        all_matches: z.boolean(),
+        evidence_output: z.string(),
+      }),
+    };
+    expect(
+      bound(
+        [
+          "--rule-paths",
+          "first",
+          "--rule_paths=second",
+          "--all_matches",
+          "--no-all-matches",
+          "--evidence_output",
+          "bundle.json",
+        ],
+        selected,
+      ).options,
+    ).toEqual({
+      rule_paths: ["first", "second"],
+      all_matches: false,
+      evidence_output: "bundle.json",
+    });
+  });
+
+  it("suggests the declared flag when a caller swaps separators", () => {
+    expect(failure(["file", "--block_size=256"])).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--block-size",
+    });
+  });
+
+  it.each([
+    [["--evidence-output", "bundle.json"]],
+    [["--evidenceOutput", "bundle.json"]],
+    [["--evidenceOutput=bundle.json"]],
+  ])("suggests the documented Evidence output flag for %j", (argv) => {
+    const options = z.object({ evidence_output: z.string() });
+    expect(failure(argv, { options })).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--evidence_output",
+    });
+  });
 
   it("stacks short aliases when all but the last are booleans", () => {
     expect(bound(["file", "-ym", "a"]).options).toMatchObject({
@@ -183,7 +265,6 @@ describe("parseCliArgv", () => {
   });
 
   it("reports schema failures as field errors", () => {
-    // Positionals are validated first, so the missing path is reported alone.
     expect(failure(["--block-size", "abc", "--mode", "c"])).toMatchObject({
       kind: "validation",
       message: "Invalid input: expected string, received undefined",
@@ -198,7 +279,6 @@ describe("parseCliArgv", () => {
         },
       ],
     });
-    // Captured from incur 0.6.1's Parser.parse with the same schema and argv.
     expect(
       failure(["file", "--block-size", "abc", "--mode", "c"]),
     ).toMatchObject({
@@ -238,5 +318,14 @@ describe("parseCliArgv", () => {
       verbosity: 3,
       yes: true,
     });
+    expect(bound(["--verbosity=2", "-v"], counted).options).toEqual({
+      verbosity: 3,
+    });
+    expect(bound(["--verbosity=2", "-vv"], counted).options).toEqual({
+      verbosity: 4,
+    });
+    expect(
+      bound(["--verbosity", "--verbosity=5", "-v"], counted).options,
+    ).toEqual({ verbosity: 6 });
   });
 });

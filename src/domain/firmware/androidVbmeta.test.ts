@@ -58,7 +58,6 @@ const failed = (
   return result.error;
 };
 
-/** A decoded image whose descriptor walk stopped on a malformed descriptor. */
 const stopped = (bytes: Buffer) => {
   const image = parsed(bytes);
   const failure = image.metadata.descriptor_failure;
@@ -473,13 +472,17 @@ it("admits a descriptor table past the default count when the caller raises it",
 });
 
 it("reports a declared extent the file cannot hold before any admission budget", () => {
-  // A raised budget cannot repair these inputs, so they never report a limit.
   const header = androidVbmetaHeader({
     authenticationDataBlockSize: DEFAULTS.authentication_block_bytes + 64,
   });
   expect(failed(header).failure).toMatchObject({
     kind: "truncated",
     field: "image",
+    offset: 256,
+    extent: {
+      availableBytes: 0,
+      requiredBytes: DEFAULTS.authentication_block_bytes + 64,
+    },
   });
   expect(
     failed(
@@ -488,7 +491,6 @@ it("reports a declared extent the file cannot hold before any admission budget",
       }),
     ).failure,
   ).toMatchObject({ kind: "malformed", field: "descriptors" });
-  // The same over-budget descriptor table, fully present, is a limit.
   const auxiliary = DEFAULTS.descriptor_bytes + 64;
   const fits = Buffer.concat([
     androidVbmetaHeader({
@@ -501,6 +503,45 @@ it("reports a declared extent the file cannot hold before any admission budget",
     failed(fits, fits.length, { ...DEFAULTS, auxiliary_block_bytes: auxiliary })
       .failure,
   ).toMatchObject({ kind: "limit", field: "descriptor bytes" });
+});
+
+it("reports the 256-byte header extent when AVB0 bytes end short", () => {
+  for (const available of [4, 100, 255]) {
+    expect(
+      failed(androidVbmetaHeader().subarray(0, available)).failure,
+    ).toMatchObject({
+      kind: "truncated",
+      format: "android-vbmeta",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: available, requiredBytes: 256 },
+    });
+  }
+});
+
+it("reports the image body extent past the header when the file ends short", () => {
+  const bytes = buildAndroidVbmeta({ hash: Buffer.alloc(64) });
+  expect(failed(bytes.subarray(0, 288)).failure).toMatchObject({
+    kind: "truncated",
+    format: "android-vbmeta",
+    offset: 256,
+    field: "image",
+    extent: { availableBytes: 32, requiredBytes: 64 },
+  });
+});
+
+it("refuses block sizes whose declared sum exceeds a safe integer", () => {
+  const maximum = ((BigInt(Number.MAX_SAFE_INTEGER) - 256n) / 64n) * 64n - 64n;
+  const bytes = androidVbmetaHeader({
+    authenticationDataBlockSize: Number(maximum),
+    auxiliaryDataBlockSize: Number(maximum),
+  });
+  expect(failed(bytes).failure).toMatchObject({
+    kind: "malformed",
+    format: "android-vbmeta",
+    field: "authentication block",
+    offset: 12,
+  });
 });
 
 it("refuses a raised-limit kernel cmdline too long to hex-encode as a capacity failure", () => {

@@ -28,10 +28,6 @@ import {
 const TOOL = "analyze_javascript_application";
 const TERMINAL_PROGRESS = `${TOOL}: Application graph and Electron boundaries reconstructed`;
 
-/**
- * The client rejects as soon as it aborts, so waits after an abort cannot race
- * the call; the test's wait deadline bounds them.
- */
 const SERVER_SIDE: Promise<never> = new Promise<never>(() => undefined);
 
 const analysisCall = (root: string) => ({
@@ -61,14 +57,7 @@ const completionSchema = z.object({
   msg: z.string(),
 });
 
-/**
- * Production server, SDK client and a real JavaScript worker, plus three
- * observation points: the worker roots REA allocates, the cancelled results the
- * server delivers (the SDK drops the reply of a cancelled request), and the
- * server's completion log.
- */
 const fixture = async () => {
-  // The project shares one thread between files, so every spy dies with the test.
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
@@ -118,14 +107,12 @@ const fixture = async () => {
     roots,
     deliveries,
     statuses,
-    /** The first cancelled result the server built for the call. */
     delivered: () =>
       awaitAcknowledgement(
         delivery.promise,
         SERVER_SIDE,
         "cancelled delivery",
       ).then(() => delivery.promise),
-    /** The status of the server's first completion log for the call. */
     completion: () =>
       awaitAcknowledgement(
         completed.promise,
@@ -150,7 +137,6 @@ const partialStatisticsSchema = z.object({
   }),
 });
 
-/** Read the retained partial Evidence a cancelled result references. */
 const partialStatistics = (test: Fixture, result: CallToolResult) => {
   const { error } = parseMcpToolError(result);
   const reference = z
@@ -171,7 +157,6 @@ const partialStatistics = (test: Fixture, result: CallToolResult) => {
   };
 };
 
-/** A client call whose rejection is data, so a gate failure cannot orphan it. */
 const startCall = (
   client: Client,
   root: string,
@@ -197,8 +182,6 @@ const retainedEvidenceIds = z
 
 const expectRetainedAndServing = async (test: Fixture, evidenceId: string) => {
   await expect(test.client.ping()).resolves.toEqual({});
-  // Summary detail: a complete bundle of the cancelled multi-file graph can
-  // exceed the response budget, and identity is what this check needs.
   const bundle = await test.client.callTool({
     name: "get_evidence_bundle",
     arguments: { detail: "summary" },
@@ -213,10 +196,6 @@ const expectRetainedAndServing = async (test: Fixture, evidenceId: string) => {
   expect(parseEvidence(reply.structuredContent).operation).toBe(TOOL);
 };
 
-/**
- * Failure-path teardown: stop and join the call before its spy goes, even when
- * a wait failed. Aborting an already settled call changes nothing.
- */
 const teardown = async (
   controller: AbortController,
   observed: ReturnType<typeof observeToolCall>,
@@ -228,7 +207,6 @@ const teardown = async (
   observed.restore();
 };
 
-/** Cancel at the held boundary, wait until the server handled it, then release. */
 const cancelHeld = async (held: {
   readonly test: Fixture;
   readonly controller: AbortController;
@@ -241,8 +219,6 @@ const cancelHeld = async (held: {
   await observed.reached(call, boundary);
   controller.abort(reason);
   await observed.cancelled(SERVER_SIDE, `${boundary} cancellation delivery`);
-  // In-memory messages are ordered: the ping reply follows the server's
-  // handling of the cancellation, so its signal is aborted before the release.
   await test.client.ping();
   expect(await call).toMatchObject({
     code: "REQUEST_TIMEOUT",
@@ -251,11 +227,6 @@ const cancelHeld = async (held: {
   observed.release();
 };
 
-/**
- * Cancel a one-file analysis held at `held` and check what every such
- * cancellation shares: a typed cancelled result with retained partial
- * Evidence, an error completion log, and no reply frame.
- */
 const cancelOneFileAt = async (
   held: HeldToolCallMessage,
   reason: Error,
@@ -310,8 +281,6 @@ it("cancels one large source at its first worker boundary through the SDK and se
       retryable: true,
       details: { operation: TOOL, cleanup: "complete" },
     });
-    // Holding the parent's progress notification leaves the worker free to
-    // finish a static checkpoint, which cancellation can retain.
     const parsed = statistics.parsed_javascript_files;
     expect([0, 1]).toContain(parsed);
     expect(statistics).toMatchObject({ relevant_files: 1, parse_failures: 0 });
@@ -326,7 +295,6 @@ it("cancels one large source at its first worker boundary through the SDK and se
         ],
       },
     });
-    // The SDK drops a cancelled request's reply once its handler returns.
     await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     expect(observed.progress.at(-1)).toBe(
@@ -355,14 +323,11 @@ it("cancels between files of a multi-file application, keeping the parsed files"
       ),
     ),
   );
-  // The reporter drops all but the first parse update per 100 ms, so cancel
-  // where each file reaches its worker instead of at a progress message.
   const reached = phaseGate();
   let started = 0;
   const analyze = JavaScriptAnalysisWorker.prototype.analyze;
   vi.spyOn(JavaScriptAnalysisWorker.prototype, "analyze").mockImplementation(
     async function (this: JavaScriptAnalysisWorker, ...args) {
-      // Only sources analyzed for the result count, not preload discovery.
       const counted = args[5] === undefined || args[5] === "analysis";
       if (counted && ++started === cancelledFile) await reached.hold();
       return analyze.apply(this, args);
@@ -387,7 +352,6 @@ it("cancels between files of a multi-file application, keeping the parsed files"
     const { error, evidenceId, statistics } = partialStatistics(test, result);
     expect(error.code).toBe("cancelled");
     expect(statistics.relevant_files).toBe(files);
-    // Sources run in order: the held call never ran, the rest never started.
     expect(started).toBe(cancelledFile);
     expect(statistics.parsed_javascript_files).toBe(cancelledFile - 1);
     await observed.settled(SERVER_SIDE, "cancelled call settlement");
@@ -423,7 +387,6 @@ it.each([
     expect(progress.at(-1)).toMatch(new RegExp(`^${phase}:`));
     expect(progress).not.toContain(TERMINAL_PROGRESS);
     await expectRetainedAndServing(test, evidenceId);
-    // A healthy worker stays parked on the session until it closes.
     await test.close();
     await removed(test.roots);
   },
@@ -438,7 +401,6 @@ it("publishes a completed success whose reply was already being written when can
   const call = startCall(test.client, root, controller.signal);
   try {
     await observed.reached(call, "success reply");
-    // The handler is done: it logged success and its Evidence is retained.
     expect(test.statuses).toEqual(["ok"]);
     const retained = test.session.exportEvidenceBundle().records;
     expect(retained.map((record) => record.operation)).toEqual([TOOL]);

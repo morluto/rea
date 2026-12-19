@@ -13,6 +13,7 @@ import type { JebMcpConnection } from "./JebMcpConnection.js";
 import {
   AnalysisInputError,
   AnalysisProtocolError,
+  AnalysisResourceConstraintError,
   AnalysisCancelledError,
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
@@ -307,7 +308,7 @@ describe("JebProvider observations and failures", () => {
     );
   });
 
-  it("derives partial coverage only from a full engine page", async () => {
+  it("reports complete coverage only for a short page from index 0", async () => {
     const provider = providerWith(
       scriptedConnection({
         get_client_information: {
@@ -340,6 +341,17 @@ describe("JebProvider observations and failures", () => {
     expect(
       jebResultSchemas.list_jeb_units.parse(last.value.result).coverage,
     ).toBe("complete");
+    const later = await provider.execute({
+      operation: "list_jeb_units",
+      input: { count: 4, index: 1 },
+    });
+    if (!later.ok) throw later.error;
+    expect(
+      jebResultSchemas.list_jeb_units.parse(later.value.result).coverage,
+    ).toBe("partial");
+    expect(later.value.limitations).toContain(
+      "This page starts at index 1; units before it are not included.",
+    );
   });
 });
 
@@ -748,8 +760,6 @@ it.each([
   },
 );
 
-// The published JEB 5.47 catalog leaves codes open and describes recovery as
-// upstream advice, not permission for REA to invoke another engine operation.
 describe("JEB refusal input and response preservation", () => {
   const requests = [
     {
@@ -933,4 +943,79 @@ describe("JEB refusal recovery and presentation", () => {
     expect(result.error.diagnostics?.upstream_response).toEqual(payload);
     await provider.close();
   });
+
+  it.each([
+    {
+      name: "heap exhaustion",
+      message: "java.lang.OutOfMemoryError: Java heap space",
+      resource: "memory" as const,
+      area: "heap",
+    },
+    {
+      name: "native-thread exhaustion",
+      message: "java.lang.OutOfMemoryError: unable to create native thread",
+      resource: "capacity" as const,
+      area: "native-thread",
+    },
+    {
+      name: "GC-overhead exhaustion",
+      message: "java.lang.OutOfMemoryError: GC overhead limit exceeded",
+      resource: "memory" as const,
+      area: "gc-overhead",
+    },
+    {
+      name: "metaspace exhaustion",
+      message: "java.lang.OutOfMemoryError: Metaspace",
+      resource: "memory" as const,
+      area: "metaspace",
+    },
+    {
+      name: "array-size refusal",
+      message:
+        "java.lang.OutOfMemoryError: Requested array size exceeds VM limit",
+      resource: "memory" as const,
+      area: "array-size",
+    },
+    {
+      name: "unnamed-area exhaustion",
+      message: "java.lang.OutOfMemoryError",
+      resource: "memory" as const,
+      area: null,
+    },
+  ])(
+    "marks JEB JVM $name refusals as measuredExhaustion",
+    async ({ message, resource, area }) => {
+      const provider = providerWith(
+        scriptedConnection({
+          get_client_information: { success: false, message },
+        }),
+      );
+      try {
+        const result = await provider.execute({
+          operation: "inspect_jeb_client",
+          input: {},
+        });
+        if (result.ok) throw new Error("Expected JVM exhaustion refusal");
+        expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+        if (!(result.error instanceof AnalysisResourceConstraintError))
+          throw new Error("Expected AnalysisResourceConstraintError");
+        expect(result.error.resource).toBe(resource);
+        expect(result.error.recovery).toMatchObject({
+          measuredExhaustion: true,
+        });
+        expect(result.error.diagnostics).toMatchObject({
+          jvm_exhaustion_area: area,
+        });
+        const projected = projectAnalysisError(result.error);
+        expect(projected).toMatchObject({
+          code: "resource_constraint",
+          details: { resource },
+        });
+        expect(projected.details).not.toHaveProperty("limit");
+        expect(projected.details).not.toHaveProperty("refusal");
+      } finally {
+        await provider.close();
+      }
+    },
+  );
 });

@@ -7,7 +7,6 @@ import {
   ArtifactResourceScope,
 } from "../resources/index.js";
 
-/** Redacts an exact ASCII credential even when it crosses input chunks. */
 class RedactedFile {
   readonly #token: Buffer;
   #tail = Buffer.alloc(0);
@@ -121,7 +120,6 @@ type FileStatus = {
   reason?: string;
 };
 
-/** Caller-owned, opt-in diagnostics; no runtime files or credentials are retained. */
 export class GhidraDiagnosticExport {
   readonly path: string;
   readonly #token: string;
@@ -180,9 +178,7 @@ export class GhidraDiagnosticExport {
               release: () => rm(path, { recursive: true, force: true }),
             },
           });
-      } catch {
-        /* The scope retains the ordered file and directory cleanup. */
-      }
+      } catch {}
       throw cause;
     }
   }
@@ -231,9 +227,6 @@ export class GhidraDiagnosticExport {
           this.#token,
           this.resources,
         );
-        // Each await yields the event loop between 64 KiB chunks.
-        // ponytail: writes stay synchronous (one chunk each); a queued async
-        // writer only if a slow destination is observed.
         const chunk = Buffer.allocUnsafe(64 * 1024);
         let count: number;
         while (
@@ -248,9 +241,7 @@ export class GhidraDiagnosticExport {
       } catch (cause) {
         try {
           await output?.close(false);
-        } catch {
-          /* preserve original error */
-        }
+        } catch {}
         const missing =
           (cause as NodeJS.ErrnoException).code === "ENOENT" &&
           input === undefined;

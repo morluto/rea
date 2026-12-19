@@ -82,7 +82,6 @@ describe("optional Ghidra extension refusals", () => {
     );
     expect(host.ok).toBe(false);
     if (!host.ok)
-      // A host restriction is not an execution failure to retry or repair.
       expect(projectAnalysisError(host.error)).toMatchObject({
         code: "capability_unavailable",
         retryable: false,
@@ -215,8 +214,6 @@ describe("optional Ghidra extension boundary", () => {
       await promisify(execFile)("mkfifo", [path]);
       let writerRequired = false;
       let rescueTimer: ReturnType<typeof setTimeout> | undefined;
-      // Release a broken blocking-open implementation so regression failures
-      // do not strand a libuv filesystem worker. Success needs no FIFO peer.
       const rescue = new Promise<void>((resolve) => {
         rescueTimer = setTimeout(() => {
           writerRequired = true;

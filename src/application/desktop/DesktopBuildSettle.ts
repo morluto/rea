@@ -5,31 +5,22 @@ import {
   type SettleTiming,
 } from "../../domain/desktop/appSettle.js";
 
-/** The time a settle keeps; tests substitute a virtual clock. */
 export interface SettleClock {
   now(): number;
   delay(ms: number, signal: AbortSignal): Promise<void>;
-  /** A signal that aborts once `ms` have passed. */
   timeout(ms: number): AbortSignal;
 }
 
 const monotonicClock: SettleClock = {
   now: () => performance.now(),
   delay: (ms, signal) => delay(ms, undefined, { signal }),
-  // A timeout takes whole milliseconds.
   timeout: (ms) => AbortSignal.timeout(Math.max(1, Math.floor(ms))),
 };
 
-/** How a build computer reads an app until its files settle, on real time unless a clock is given. */
 export interface BuildSettle extends SettleTiming {
   readonly clock?: SettleClock;
 }
 
-/**
- * The last completed data/get answer of a settled read, whether the app's
- * files had held for the window by then, and whether the bound cut a read
- * still in flight.
- */
 export interface SettledRead {
   readonly parts: readonly unknown[];
   readonly settled: boolean;
@@ -38,12 +29,6 @@ export interface SettledRead {
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/**
- * Read an app's data/get every interval until each file's bytes have held
- * for the window, counted from the read that returned them, or until the
- * bound, as the exported verifier does; `waiting` hears why it reads again.
- * No read starts at or past the bound, and one in flight there is cut.
- */
 export const settledAppData = async (
   read: (signal: AbortSignal) => Promise<readonly unknown[]>,
   timing: BuildSettle,
@@ -53,16 +38,12 @@ export const settledAppData = async (
   const clock = timing.clock ?? monotonicClock;
   const start = clock.now();
   const elapsed = () => clock.now() - start;
-  // The first read is the one a grade needs, so only its own timeout bounds it.
   let parts = await read(signal);
   let files = appFileDigests(parts);
-  // Offsets from the first read's start: when the last completed read began,
-  // and when a read first returned the bytes it holds.
   let began = 0;
   let since = elapsed();
   const unsettled = () => began - since < timing.windowMs;
   while (unsettled()) {
-    // Reads come an interval apart, and the one that can settle the files as soon as the window allows.
     const next = Math.max(
       Math.min(began + timing.intervalMs, since + timing.windowMs),
       elapsed(),

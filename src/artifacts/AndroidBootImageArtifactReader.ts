@@ -39,16 +39,11 @@ type BootEntry = PositionalArtifactEntry & {
 const COMPRESSION_LIMITATION =
   "Compression was identified from the leading magic only and the stored bytes were not decompressed.";
 
-/** Read an Android boot or vendor_boot image without unpacking or verifying it. */
 export class AndroidBootImageArtifactReader extends PositionalArtifactReader<AndroidBootImageMetadata> {
   override readonly format = "android-boot-image" as const;
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "Android boot image", admitted);
-  }
-
-  formatMetadata(): AndroidBootImageMetadata | undefined {
-    return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 
   protected override async prepareEntries(
@@ -97,7 +92,6 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
         throw formatFailure(`duplicate component path ${plan.path}`);
       entries.set(entry.adapterKey, entry);
     }
-    // Unexposed layout bytes leave coverage unknown, as unparsed metadata does.
     const unknownCoverage =
       tableResult.degraded ||
       footerResult.degraded ||
@@ -150,6 +144,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     const table = parseVendorRamdiskTable(bytes, {
       entryCount: header.vendorRamdiskTableEntryCount,
       entrySize: header.vendorRamdiskTableEntrySize,
+      tableOffset: range.offset,
       sectionOffset: section.offset,
       sectionSize: section.size,
     });
@@ -248,7 +243,6 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
   }
 }
 
-/** A structural violation found while planning entries, with the format's own facts. */
 const formatFailure = (detail: string): unknown =>
   artifactParseFailure(malformedInput(ANDROID_BOOT_FORMAT, detail), undefined);
 

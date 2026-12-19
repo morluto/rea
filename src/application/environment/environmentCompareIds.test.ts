@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   IdMap,
@@ -49,6 +49,38 @@ describe("IdMap", () => {
     map.learn(2, 2);
     expect(map.env(2)).toBeUndefined();
     expect(map.size).toBe(0);
+  });
+
+  it("reserves a target by its string key only in the collection that accepted it", () => {
+    const map = new IdMap();
+    map.learn(1, 1, "/books");
+    map.learn(2, "1", "/books");
+    expect(map.env(2, "/books")).toBeUndefined();
+    map.learn(2, "1", "/authors");
+    map.learn(5, 1, "/authors");
+    expect(map.env(5, "/authors")).toBeUndefined();
+    expect(map.hasLive(5)).toBe(false);
+    map.learn(1, 3, "/books");
+    map.learn(4, 3, "/books");
+    expect(map.env(1, "/books")).toBe(1);
+    expect(map.env(2, "/authors")).toBe("1");
+    expect(map.env(4, "/books")).toBe(3);
+    expect(map.conflicts).toBe(3);
+  });
+
+  it("learns distinct IDs without calling Map.values for each pair", () => {
+    const map = new IdMap();
+    const values = vi.spyOn(Map.prototype, "values");
+    let scans: number;
+    try {
+      for (let i = 0; i < 256; i++) map.learn(i, i + 1000, "/books");
+      scans = values.mock.calls.length;
+    } finally {
+      values.mockRestore();
+    }
+    expect(scans).toBe(0);
+    expect(map.env(255, "/books")).toBe(1255);
+    expect(map.size).toBe(256);
   });
 
   it("keeps an equal id in its collection and rejects a second live id for one environment id there", () => {
@@ -257,4 +289,21 @@ describe("ordinary objects whose fields overlap", () => {
     );
     expect(map.size).toBe(0);
   });
+});
+
+it("tracks accepted live IDs across many scopes without admitting rejected pairs", () => {
+  const map = new IdMap();
+  for (let id = 0; id < 4096; id += 1) map.learn(id, id, "scope" + id);
+  map.learn("blocked", 4095, "scope4095");
+  expect(map.hasLive("blocked")).toBe(false);
+  expect(map.conflicts).toBe(1);
+  expect(map.size).toBe(0);
+  expect(
+    Array.from({ length: 4096 }, (_, id) => map.hasLive(String(id))).every(
+      Boolean,
+    ),
+  ).toBe(true);
+  expect(map.hasLive("missing")).toBe(false);
+  map.learn("blocked", 4095, "other");
+  expect(map.hasLive("blocked")).toBe(true);
 });

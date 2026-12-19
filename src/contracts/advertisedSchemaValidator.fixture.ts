@@ -10,3 +10,6 @@ export const validatorFor = (
   target === "draft-2020-12"
     ? new Ajv2020({ strict: false, ...options })
     : new Ajv({ strict: false, ...options });
+
+export const schemaBytes = (value: unknown): number =>
+  Buffer.byteLength(JSON.stringify(value), "utf8");

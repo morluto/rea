@@ -8,10 +8,8 @@ import type {
 } from "../../domain/process/processCapture.js";
 
 const require = createRequire(import.meta.url);
-// SAFETY: both pinned xterm packages publish CommonJS at runtime and matching declarations.
 const HeadlessPackage =
   require("@xterm/headless") as typeof import("@xterm/headless");
-// SAFETY: the addon package is pinned with the compatible headless xterm release.
 const SerializePackage =
   require("@xterm/addon-serialize") as typeof import("@xterm/addon-serialize");
 
@@ -29,14 +27,6 @@ interface TerminalRendererOptions {
   readonly recordEvent?: RecordProcessCaptureEvent;
 }
 
-/**
- * Owns one headless terminal and serializes writes into deterministic frames.
- * Reconstructs bounded terminal states while raw PTY chunks remain authoritative.
- *
- * Rendered frames answer what an operator saw after control-sequence handling;
- * raw frames preserve byte/chunk differences that can render identically.
- * Comparisons retain both because neither representation subsumes the other.
- */
 export class TerminalRenderer {
   readonly #terminal: InstanceType<typeof HeadlessPackage.Terminal>;
   readonly #serializeAddon = new SerializePackage.SerializeAddon();
@@ -60,7 +50,6 @@ export class TerminalRenderer {
     this.#terminal.loadAddon(this.#serializeAddon);
   }
 
-  /** Queue one PTY chunk and capture state only after xterm has parsed it. */
   write(data: string | (() => string), atMs: number): void {
     this.#queue(
       () =>
@@ -77,7 +66,6 @@ export class TerminalRenderer {
     );
   }
 
-  /** Queue a terminal resize after every preceding write. */
   resize(columns: number, rows: number, atMs: number): void {
     this.#queue(() => {
       this.#terminal.resize(columns, rows);
@@ -85,7 +73,6 @@ export class TerminalRenderer {
     });
   }
 
-  /** Await all queued parsing and return immutable rendered observations. */
   async frames(): Promise<readonly RenderedTerminalFrame[]> {
     do {
       const operations = this.#operations;
@@ -97,12 +84,10 @@ export class TerminalRenderer {
     return structuredClone(this.#frames);
   }
 
-  /** Whether a rendered observation exceeded its independent capture budget. */
   truncated(): boolean {
     return this.#truncated;
   }
 
-  /** Budget accounting after awaiting queued writes with frames(). */
   retention(): TerminalRetention {
     return {
       budget_bytes: this.options.maxBytes,
@@ -122,18 +107,13 @@ export class TerminalRenderer {
     };
   }
 
-  /** Release addon and terminal resources after all writes settle. */
   async dispose(): Promise<void> {
-    // frames() owns observation failures; cleanup reports only disposal failures.
     await this.#pending.catch(() => undefined);
     this.#operations = [];
-    // xterm owns and disposes every addon loaded through loadAddon().
     this.#terminal.dispose();
   }
 
   #queue(operation: () => void | Promise<void>): void {
-    // Raw chunks are already retained by the capture byte owner. Keep their
-    // references and resize order; render once after sampled identities settle.
     this.#operations.push(operation);
   }
 
@@ -171,8 +151,6 @@ export class TerminalRenderer {
       }
       remainingBytes -= lineBytes;
       bytes += lineBytes;
-      // Trailing blank cells carry no information beyond `columns`; dropping
-      // them keeps sparse screens from costing a full row per blank line.
       lines.push(normalizedLine);
     }
     const normalizedState = this.options.normalize(

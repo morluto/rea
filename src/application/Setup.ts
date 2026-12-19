@@ -1,3 +1,4 @@
+import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -50,12 +51,12 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 
-/** Completed setup facts retained if a later step is cancelled. */
 interface SetupProgress {
   plannedActions: readonly SetupAction[];
   appliedActions: string[];
   clients: Record<string, ClientConfigurationResult>;
   clientStates: readonly SetupClientState[];
+  analysisTools?: SetupAnalysisTools;
   desktopFailure?: string | undefined;
   hopperOutcome?: SetupHopperInstallResult | undefined;
   skill?: SkillInstallResult | undefined;
@@ -92,7 +93,6 @@ const setupProgressFacts = (progress: SetupProgress) => {
   });
 };
 
-/** Discover, approve, and apply setup actions idempotently. */
 export const runSetup = async (
   options: SetupOptions,
   host: SetupHost = systemSetupHost(),
@@ -160,7 +160,6 @@ export const runSetup = async (
           pending.skill.remediation,
       };
   }
-  // Cancellation observed only during the final doctor or cleanup is not success.
   if (options.signal?.aborted === true) {
     const cancelled = cancelledBy("setup", options.signal, {
       diagnostics: { setup_result: jsonValueSchema.parse(result) },
@@ -169,7 +168,17 @@ export const runSetup = async (
       throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
     throw cancelled;
   }
-  if (cleanup === undefined) return result;
+  if (cleanup === undefined)
+    return result.status === "ready"
+      ? {
+          ...result,
+          nextStep: setupNextStep(
+            result.clients,
+            result.doctor,
+            progress.analysisTools,
+          ),
+        }
+      : result;
   const cleanupReason = setupCleanupReason(cleanup);
   const cleanupReport: AnalysisCleanupObservation = {
     reason: cleanupReason,
@@ -228,9 +237,6 @@ const runSetupWorkflow = async (
       options.proposeHopper ?? (confirm !== undefined && !options.structured),
     initialDoctor: initialState.doctor,
   });
-  // Catalog loading and family scope are registration settings, not detected
-  // provider facts; merge them after discovery so they cannot suppress the
-  // Hopper installation offer on an otherwise unconfigured machine.
   if (options.toolFamilies !== undefined)
     providerEnvironment = {
       ...providerEnvironment,
@@ -243,8 +249,6 @@ const runSetupWorkflow = async (
     };
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
-  // Only an explicit request selects an installation this host cannot run;
-  // refuse it before planning so no installer for another host is shown.
   const hopperRefusal = hopperInstallRefusal(discovery);
   if (hopperRefusal !== undefined) return fail(hopperRefusal);
   const clientSelectionAllowed =
@@ -277,8 +281,6 @@ const runSetupWorkflow = async (
   let installSkill = skillSelected && skillNeedsInstall;
   let planDiscovery = discovery;
   if (interactiveSelection) {
-    // The skill choice is intent; its final destination is determined after
-    // selecting clients. An empty client selection names the shared CLI copy.
     const selectionSkillClientIds: readonly string[] = [];
     const offerSkillAction = options.installSkill !== false;
     const selectionActions = await planSetupActions({
@@ -293,7 +295,7 @@ const runSetupWorkflow = async (
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
       clientStates,
-      selectedClientIds: discovery.defaultClientIds,
+      selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
     });
     assertSetupActive(options.signal);
@@ -329,9 +331,6 @@ const runSetupWorkflow = async (
         options.installHopper ||
         (proposedInstallAction && selectedActionIds.has("install_hopper")),
     };
-    // The offered skill action can carry a client-specific ID (for example
-    // `install_skill:claude_code`); without a selected client it means the
-    // shared CLI skill.
     const skillActionSelected = selectionActions.plannedActions.some(
       ({ id, kind }) => kind === "install_skill" && selectedActionIds.has(id),
     );
@@ -439,7 +438,6 @@ const runSetupWorkflow = async (
         : {}),
     };
 
-  // Approval may pause while a skill manager changes a selected directory.
   if (planSelection.skillSelected) {
     const admission = await host.validateSkillDirectories(
       selectedSkillClientIds,
@@ -473,8 +471,6 @@ const runSetupWorkflow = async (
         progress.hopperOutcome = result;
       },
     });
-    // Hopper is optional: a failed install still applies the client
-    // registrations and skill approved with it (#5113).
     if ("failure" in install) hopperFailure = install.failure;
     else
       ({
@@ -528,7 +524,24 @@ const runSetupWorkflow = async (
       return withHopperFailure(await failSkill(skill.error));
     }
   }
-  const doctor = summarizeDoctor(await host.doctor(readinessScope));
+  const report = await host.doctor(readinessScope);
+  const doctor = summarizeDoctor(report);
+  const missingGhidra = report.providerInspections?.some(
+    ({ id, configured, checks }) =>
+      id === "ghidra" &&
+      configured === false &&
+      checks.some(
+        ({ classification }) => classification === "missing_analysis_engine",
+      ),
+  );
+  if (
+    missingGhidra &&
+    report.checks.some(({ name, ok }) => name === "host" && ok)
+  )
+    progress.analysisTools = {
+      platform: host.platform,
+      offerHopper: planDiscovery.hopperInstall.supported !== false,
+    };
   const remediation = combineRemediation(
     desktopFailure,
     hopperFailure?.remediation ??
@@ -537,7 +550,6 @@ const runSetupWorkflow = async (
         host.platform,
         appliedActions.includes("installed_hopper"),
         doctor.healthy,
-        // Offer installation only where the explicit gate accepts it.
         hopperPath === undefined &&
           planDiscovery.hopperInstall.supported !== false,
       ),

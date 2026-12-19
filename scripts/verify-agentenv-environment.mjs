@@ -10,20 +10,14 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const AGENTENV_VERSION = "0.9.1431";
 const AGENTENV_PIN = `agentenv-framework ${AGENTENV_VERSION}`;
-// Only an infra image whose pull fails is built, from public ECR, whose anonymous pull quota
-// hosted runners share; a rate refusal earns one retry, anything else fails at once.
 const PUBLIC_ECR_QUOTA =
   /public\.ecr\.aws[\s\S]{0,400}?(?:429 Too Many Requests|toomanyrequests)/u;
-// The anonymous data-transfer cap is counted per source IP, so a pause on the same runner
-// cannot lift it; the receipt names it instead of retrying.
 const PUBLIC_ECR_DATA_LIMIT = /toomanyrequests: Data limit exceeded/u;
 const QUOTA_RETRY_PAUSE_MS = 90_000;
-// Both bundle attempts share this budget inside the 30-minute job; a retry needs real time left.
 const RUN_BUDGET_MS = 22 * 60_000;
 const FIRST_ATTEMPT_MS = 15 * 60_000;
 const MIN_RETRY_MS = 5 * 60_000;
 
-// Both tools are caller-supplied absolute paths, as every real-* lane names its upstream.
 for (const key of ["REA_AGENT_ENV_COMMAND", "REA_DOCKER_COMMAND"])
   if (!isAbsolute(process.env[key] ?? ""))
     throw new Error(
@@ -31,8 +25,6 @@ for (const key of ["REA_AGENT_ENV_COMMAND", "REA_DOCKER_COMMAND"])
     );
 const agentEnv = process.env.REA_AGENT_ENV_COMMAND;
 const docker = process.env.REA_DOCKER_COMMAND;
-// The framework's local image store keeps its registry:2 helper running across runs; a run that
-// first stores a build there creates it, so it is reported separately rather than counted as a leak.
 const IMAGE_STORE_HELPER = /^agentenv-registry(?:-\d+)?$/u;
 await Promise.all([access(agentEnv), access(docker)]);
 const entrypoint =
@@ -51,7 +43,6 @@ const receipt = {};
 let knownContainers;
 let commands;
 try {
-  // The package command owner releases the fixture after its commands close.
   commands = await createPackageVerifierCommands({
     workspace: { path: runtime.path, close: () => runtime.release() },
   });
@@ -72,20 +63,17 @@ try {
     containers: containersBefore.length,
     images: (await imageIds()).length,
   };
-  // Source-owned capture: the Grafana-shaped HAR builder the view tests use.
   const { environmentManifestHar } = await import(
     new URL("../tests/fixtures/historicalHar.ts", import.meta.url).href
   );
   const harPath = join(runtime.path, "capture.har");
   await writeFile(harPath, JSON.stringify(environmentManifestHar()));
-  // The lane proves this checkout, not the registry package: pack it and install the tarball in the image.
   const { stdout: packed } = await commands.execNpm(
     ["pack", "--ignore-scripts", "--json", "--pack-destination", runtime.path],
     { cwd: checkout, env: environment, maxBuffer: 16 * 1024 * 1024 },
   );
   const tarball = join(runtime.path, packedFilename(JSON.parse(packed)));
   await access(tarball);
-  // The one-step build users run: it inspects the HAR, projects the manifest and writes the bundle.
   const bundle = join(runtime.path, "grafana-example");
   const built = await cli(
     "environment-build",
@@ -108,12 +96,9 @@ try {
     "prefix-variance",
   ]);
   cases++;
-  // The bundle serves the state its server derives from the capture, which leaves the
-  // manifest's write tools unserved; the build reports the count the bundle serves.
   assert.equal(built.state.served, true);
   const servedCount = built.tool_count;
   assert.ok(servedCount > 0 && servedCount < toolCount);
-  // Every read tool and every served write tool is in the served catalog.
   assert.equal(
     built.coverage.reads.state +
       built.coverage.reads.recorded +
@@ -146,9 +131,6 @@ try {
   assert.ok(dockerfile.includes("COPY rea-agents.tgz /tmp/"));
   assert.ok(dockerfile.includes("/tmp/rea-agents.tgz"));
   cases++;
-  // The agentenv runner builds the image, deploys it on the local sandbox and runs the verifier.
-  // One deadline for both attempts, well under the 30-minute job, so a hung or retried run ends
-  // with this receipt rather than the runner's kill.
   const started = Date.now();
   const deadline = started + RUN_BUDGET_MS;
   let attempts = 0;
@@ -177,8 +159,6 @@ try {
       outcome = cause?.snapshot;
       throw cause;
     } finally {
-      // Recorded before the outcome is judged, so a failed receipt still says how the last
-      // run ended, how many runs there were and whether the registry quota refused it.
       receipt.agent_env_run = runRecord(
         outcome,
         Date.now() - started,
@@ -213,8 +193,6 @@ try {
 } catch (cause) {
   failures.push(cause);
 } finally {
-  // The container inventory runs whether the bundle passed, failed or timed out, so a failed
-  // receipt still says what the run left behind.
   if (knownContainers !== undefined)
     try {
       const containersAfter = await containers();
@@ -290,8 +268,6 @@ async function cli(...args) {
   return JSON.parse(stdout);
 }
 
-// The receipt's view of one `agent-env run`, passed or failed; `outcome` is absent when the
-// command failed before producing a snapshot.
 function runRecord(outcome, elapsedMs, attempts) {
   const quota = publicEcrQuota(outcome?.stderr.text ?? "");
   return {
@@ -307,20 +283,17 @@ function runRecord(outcome, elapsedMs, attempts) {
   };
 }
 
-// Which public ECR refusal ended a run: the per-IP data cap or a request-rate refusal.
 function publicEcrQuota(stderr) {
   if (!PUBLIC_ECR_QUOTA.test(stderr)) return undefined;
   return PUBLIC_ECR_DATA_LIMIT.test(stderr) ? "data_limit" : "rate";
 }
 
-// npm 11 prints `npm pack --json` as a one-element array; npm 12 keys the same record by package name.
 function packedFilename(report) {
   const record = Array.isArray(report) ? report[0] : Object.values(report)[0];
   assert.equal(typeof record?.filename, "string");
   return record.filename;
 }
 
-// Containers are not verifier descendants, so leaks are checked by id against the pre-run set.
 async function containers() {
   const { stdout } = await commands.exec(
     docker,

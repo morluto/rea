@@ -22,23 +22,19 @@ const FILE_MAX_BYTES = 1024 * 1024;
 const released = (release: readonly string[]): string =>
   release[0] ?? "its release file";
 
-/** A candidate key file, or a key a sources entry holds, that verified a release, and the bytes of it to retain. */
 export interface VerifiedKey {
   readonly path: string;
   readonly bytes: Buffer;
   readonly sha256: string;
   readonly format: "armored" | "binary";
-  /** The verifying primary key's fingerprint. */
   readonly fingerprint: string;
 }
 
-/** A key a deb822 sources entry holds in its Signed-By field, named by the entry's sources file. */
 export interface HeldKey {
   readonly path: string;
   readonly bytes: Buffer;
 }
 
-/** Runs gpgv on one candidate keyring at a time, written into a private folder it owns. */
 class GpgvKeyCheck {
   #root: PrivateRuntimeRoot | undefined;
   #keyrings = 0;
@@ -49,7 +45,6 @@ class GpgvKeyCheck {
     private readonly signal: AbortSignal | undefined,
   ) {}
 
-  /** The private folder, once a keyring was written into it. */
   get root(): PrivateRuntimeRoot | undefined {
     return this.#root;
   }
@@ -62,7 +57,6 @@ class GpgvKeyCheck {
     return read;
   }
 
-  /** The first candidate key that verifies the release, or why none did. */
   async firstVerifying(
     candidates: readonly string[],
     release: readonly string[],
@@ -80,7 +74,6 @@ class GpgvKeyCheck {
     };
   }
 
-  /** The key a sources entry holds when it verifies the release, or why not. */
   async heldVerifying(
     key: HeldKey,
     release: readonly string[],
@@ -92,7 +85,6 @@ class GpgvKeyCheck {
     );
   }
 
-  /** The key with the bytes to retain when it verifies the release, why it cannot count, or undefined when it does not verify. */
   async #verifying(
     key: { readonly path: string; readonly bytes: Buffer },
     release: readonly string[],
@@ -117,7 +109,6 @@ class GpgvKeyCheck {
     };
   }
 
-  /** The good signature gpgv reports with the key, whatever its exit status; `missing` without gpgv. */
   async #verify(
     key: Buffer,
     release: readonly string[],
@@ -148,7 +139,6 @@ class GpgvKeyCheck {
   }
 }
 
-/** Use a gpgv key check, then remove its private folder; a failed removal keeps the folder's owner in the thrown cleanup failure. */
 export const withGpgvKeyCheck = async <Value>(
   runQuery: QueryRunner,
   signal: AbortSignal | undefined,

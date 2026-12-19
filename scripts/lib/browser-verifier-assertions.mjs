@@ -17,7 +17,6 @@ function sourceMapSummary(sourceMaps) {
   };
 }
 
-/** Assert passive real-browser inventory, event, privacy, and metadata claims. */
 export function assertObservation(result, origin) {
   assertObservationInventory(result, origin);
   assertObservationEvents(result);
@@ -126,7 +125,6 @@ function assertObservationMetadata(result, origin) {
     throw new Error("Real Chrome safe response metadata was missing");
 }
 
-/** Assert the fixture's empty form destinations retain the current document URL. */
 export function assertFormDestinations(
   result,
   documentUrl = result.target.url,
@@ -143,7 +141,6 @@ export function assertFormDestinations(
     );
 }
 
-/** Assert real-browser static bundle and source-map findings. */
 export function assertBundleAnalysis(result) {
   if (
     result.capture.scripts_analyzed < 1 ||
@@ -207,7 +204,6 @@ export function assertBundleAnalysis(result) {
     );
 }
 
-/** Assert explicitly selected console text and JSON/WebSocket shape capture. */
 export function assertSensitiveShapes(result) {
   const request = result.network.requests.find(
     (item) =>

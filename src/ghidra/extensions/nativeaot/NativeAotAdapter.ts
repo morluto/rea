@@ -1,7 +1,6 @@
 import type { GhidraExtensionAdapter } from "../GhidraExtensions.js";
 import { validateNativeAotReport } from "./NativeAotReport.js";
 
-/** NativeAOT-specific prerequisites and report interpretation behind the extension boundary. */
 export const nativeAotAdapter: GhidraExtensionAdapter = {
   id: "nativeaot",
   entryClass: "rea.extensions.nativeaot.NativeAotExtension",

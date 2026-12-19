@@ -44,7 +44,6 @@ it.each([
       },
     });
 
-    // Reading the raw fields preserves them even when general admission refuses the image.
     view.setUint16(18, 0xfffe, littleEndian);
     view.setUint32(20, 0x89abcdef, littleEndian);
     view.setUint16(headerSizeAt, 0, littleEndian);
@@ -107,7 +106,6 @@ it("checks declared header size against the whole file, not the prefix", () => {
 it("classifies EM_PPC64 only for a caller that commits ELF64", () => {
   expect(elfArchitecture(21, 64)).toBe("powerpc");
   expect(elfArchitecture(21, 32)).toBeUndefined();
-  // Readers that pass only the machine keep their reports as they were.
   expect(elfArchitecture(21)).toBeUndefined();
   expect(elfArchitecture(20)).toBe("powerpc");
 });

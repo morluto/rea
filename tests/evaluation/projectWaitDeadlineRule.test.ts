@@ -14,7 +14,6 @@ tester.run("project-wait-deadline", rule, {
     `${vitest} await expect.poll(() => ready, { message: "ready" }).toBe(true);`,
     `${vitest} await expect.poll(() => ready, { ["interval"]: 10 }).toBe(true);`,
     `import { waitFor } from "../support/testWait.js"; await waitFor(() => ready, { interval: 10 });`,
-    // Same names that are not Vitest's: a fixture method, or a shadowed local.
     `${vitest} await fixture.vi.waitFor(() => ready, { timeout: 5_000 });`,
     `import { expect } from "vitest"; const vi = { waitFor: (f: Function) => f() }; await vi.waitFor(() => ready);`,
     `import { vi } from "./local.js"; await vi.waitFor(() => ready);`,

@@ -1,14 +1,12 @@
 import { z } from "zod";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Exact facts of the UTF-8 encoding and UTF-16 storage of retained text. */
 export const webTextFacts = (text: string) => ({
   sha256: sha256Hex(text),
   utf8Bytes: Buffer.byteLength(text),
   utf16Units: text.length,
 });
 
-/** Metadata shared by complete and summarized retained web text artifacts. */
 export const webTextArtifactMetadataSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   bytes: z.int().min(0),
@@ -16,7 +14,6 @@ export const webTextArtifactMetadataSchema = z.object({
   charset: z.literal("utf-8"),
 });
 
-/** Self-verifying text artifact used by web-source analysis boundaries. */
 export const webTextArtifactSchema = webTextArtifactMetadataSchema
   .extend({ text: z.string() })
   .superRefine((artifact, context) => {
@@ -36,7 +33,6 @@ export const webTextArtifactSchema = webTextArtifactMetadataSchema
   });
 export type WebTextArtifact = z.infer<typeof webTextArtifactSchema>;
 
-/** Build an immutable content-addressed UTF-8 text artifact. */
 export const createWebTextArtifact = (
   text: string,
   mediaType: string,

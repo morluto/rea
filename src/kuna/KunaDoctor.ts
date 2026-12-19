@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, lstat, stat } from "node:fs/promises";
 import { dirname, posix, win32 } from "node:path";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type {
   DoctorProviderCheck,
@@ -30,7 +31,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { absoluteCallerSelection } from "../filesystem/callerPath.js";
 import { kunaCacheLocationSettings } from "./KunaConfiguration.js";
 
-/** Settings setup writes into a client registration. */
 export const KUNA_REGISTRATION_SETTINGS = [
   "REA_KUNA_COMMAND",
   "REA_KUNA_CACHE_DIR",
@@ -42,15 +42,12 @@ export const KUNA_REGISTRATION_SETTINGS = [
   "SLEIGHHOME",
 ] as const;
 
-// These affect readiness when they select a cache root. Setup leaves them
-// inherited by the child process.
 const CACHE_FALLBACK_SETTINGS = [
   "HOME",
   "USERPROFILE",
   "XDG_CACHE_HOME",
 ] as const;
 
-/** Client settings consulted by this readiness probe. */
 export const KUNA_DOCTOR_SETTINGS = [
   ...KUNA_REGISTRATION_SETTINGS,
   ...CACHE_FALLBACK_SETTINGS,
@@ -64,13 +61,6 @@ export const kunaSettingAffectsProbe = (
   !CACHE_FALLBACK_SETTINGS.some((setting) => setting === name) ||
   kunaCacheLocationSettings(environment, platform).includes(name);
 
-/**
- * Project Kuna readiness into the doctor contract without writing anything.
- * Readiness is the admission runtime uses (settings and a runnable command),
- * reported as the `installation` check. The `version` probe and the `cache`
- * inspection are health checks reported beside it; they do not decide
- * availability.
- */
 export const inspectKunaProvider = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -126,7 +116,6 @@ export const inspectKunaProvider = async (
   };
 };
 
-/** Health check: run `kuna --version` and fingerprint the executable. */
 const versionCheck = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -194,7 +183,6 @@ const versionCheck = async (
   };
 };
 
-/** The admission refusal runtime reports, as doctor's readiness check. */
 const admissionFailure = (
   refusal: KunaAdmissionRefusal,
   configured: boolean,
@@ -213,7 +201,6 @@ const admissionFailure = (
   details: refusal.diagnostics,
 });
 
-/** An installation check whose inspection left cleanup unconfirmed. */
 const cleanupIncompleteCheck = (
   check: Omit<Extract<DoctorProviderCheck, { readonly ok: false }>, "details">,
   diagnostics: Readonly<Record<string, JsonValue>> | undefined,
@@ -229,18 +216,11 @@ const cleanupIncompleteCheck = (
   },
 });
 
-/**
- * A probe that threw. The installation dialect owns what an inspection
- * failure means; doctor reports a failure with unconfirmed cleanup and
- * rethrows the rest.
- */
 const probeCleanupFailure = (
   cause: unknown,
   kunaResources: KunaResourceScope,
   kunaInstallationDialect: (typeof import("./KunaCommand.js"))["kunaInstallationDialect"],
 ): DoctorProviderCheck => {
-  // A selected spec tree that cannot be read within kuna.function_timeout_ms
-  // is a failed Kuna check, not a failed doctor run.
   if (cause instanceof AnalysisTimeoutError) {
     const check = {
       name: "version",
@@ -284,7 +264,6 @@ const probeCleanupFailure = (
   );
 };
 
-/** A failed version probe of an admitted command. */
 const probeFailure = (
   failure: KunaReadinessFailure,
 ): Extract<DoctorProviderCheck, { readonly ok: false }> => ({
@@ -301,14 +280,12 @@ const probeFailure = (
   details: failure.diagnostics,
 });
 
-/** Health check: the cache root may not exist yet; doctor reports it without creating it. */
 const cacheCheck = async (
   cacheRoot: string,
   cacheMaxBytes: number,
   platform: NodeJS.Platform,
 ): Promise<DoctorProviderCheck> => {
   const details = { cache_root: cacheRoot, cache_max_bytes: cacheMaxBytes };
-  // A trailing separator makes lstat follow a dangling link and report ENOENT.
   const inspected = cacheRootWithoutTrailingSeparator(cacheRoot, platform);
   try {
     if (!(await stat(inspected)).isDirectory())
@@ -324,7 +301,7 @@ const cacheCheck = async (
       };
     await access(inspected, constants.W_OK | constants.X_OK);
   } catch (cause: unknown) {
-    if (isMissing(cause)) {
+    if (systemCodeFromError(cause) === "ENOENT") {
       const creatable = await nearestDirectoryWritable(inspected);
       return creatable.ok
         ? {
@@ -389,7 +366,10 @@ const nearestDirectoryWritable = async (
       return { ok: true };
     } catch (cause: unknown) {
       const parent = dirname(candidate);
-      const absent = isMissing(cause) ? await entryAbsent(candidate) : false;
+      const absent =
+        systemCodeFromError(cause) === "ENOENT"
+          ? await entryAbsent(candidate)
+          : false;
       if (absent !== true || parent === candidate)
         return {
           ok: false,
@@ -403,26 +383,18 @@ const nearestDirectoryWritable = async (
   }
 };
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
-/** True when nothing occupies `path`; otherwise why its name is unusable. */
 const entryAbsent = async (path: string): Promise<true | string> => {
   try {
     return (await lstat(path)).isSymbolicLink()
       ? `${path} is a symbolic link whose target does not exist.`
       : `${path} exists but cannot be resolved.`;
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return systemCodeFromError(cause) === "ENOENT"
       ? true
       : `${path} cannot be inspected: ${errorMessage(cause)}`;
   }
 };
 
-/**
- * Drop a terminal separator without turning a filesystem root into its parent.
- * On Darwin and Linux, `\` is a filename character, so only `/` is removed.
- */
 const cacheRootWithoutTrailingSeparator = (
   cacheRoot: string,
   platform: NodeJS.Platform,

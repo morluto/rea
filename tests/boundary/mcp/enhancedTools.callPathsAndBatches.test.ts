@@ -88,7 +88,6 @@ describe("enhanced MCP relationship limitations", () => {
         limitations: [limitation],
       },
     });
-    // The node does not repeat what its coverage already states.
     const root = (
       graph.structuredContent as {
         normalized_result: { graph: Record<string, object[]> };
@@ -480,7 +479,6 @@ it("enforces the batch input budget before provider calls", async () => {
       },
     },
     {
-      // Admit the array plus its object member before schema validation.
       REA_MCP_MAX_INPUT_ELEMENTS: String(MAX_ENHANCED_RECORDS + 2),
     },
   );
@@ -496,8 +494,6 @@ it("enforces the batch input budget before provider calls", async () => {
   expect(
     enhancedInputSchemas.batch_decompile.safeParse(overLimit).success,
   ).toBe(false);
-  // A batch at the limit passes the served schema; the handler refuses
-  // the oversized one whether or not the served schema states the bound.
   const validate = new Ajv2020({
     strict: false,
     validateFormats: false,
@@ -596,7 +592,7 @@ describe("enhanced MCP batches", () => {
     });
   });
 
-  it("returns ordered typed batch failures and zero counts for empty input", async () => {
+  it("returns ordered typed batch failures and rejects empty input", async () => {
     const client = await connect({
       execute: async (name, arguments_) =>
         name === "procedure_address"
@@ -640,9 +636,8 @@ describe("enhanced MCP batches", () => {
             retryable: false,
             retry_class: "never",
             remediation: {
-              action: expect.stringMatching(
-                /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
-              ),
+              action:
+                "Review the reported details and any captured provider output. Correct the cause before retrying.",
             },
           },
         },
@@ -651,12 +646,12 @@ describe("enhanced MCP batches", () => {
       succeeded: 1,
       failed: 1,
     });
-    expect(empty.isError).not.toBe(true);
-    expect(jsonResult(empty)).toEqual({
-      items: [],
-      total: 0,
-      succeeded: 0,
-      failed: 0,
+    expect(empty.isError).toBe(true);
+    expect(jsonResult(empty)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+      },
     });
   });
 });
@@ -725,7 +720,6 @@ describe("enhanced MCP batch answers without pseudocode", () => {
     const evidence = contract.outputSchema.parse(result.structuredContent);
     expect(evidence.normalized_result).toMatchObject({
       items: [
-        // Successful text keeps its own observation's caveats (#8350).
         {
           address: "0x1",
           status: "ok",
@@ -738,7 +732,6 @@ describe("enhanced MCP batch answers without pseudocode", () => {
           reason: "no_pseudocode",
           limitations: answers["0x2"]?.limitations,
         },
-        // An unclassified absence has no invented reason or retry policy.
         {
           address: "0x3",
           status: "unavailable",
@@ -778,8 +771,6 @@ describe("enhanced MCP batch answers without pseudocode", () => {
     const { items } = batchDecompileResultSchema.parse(
       evidence.normalized_result,
     );
-    // A caveat-free null and a typed provider failure carry no item caveats;
-    // the batch Evidence aggregates every observation's.
     for (const index of [2, 5])
       expect(items[index]).not.toHaveProperty("limitations");
     expect(evidence.limitations).toEqual(

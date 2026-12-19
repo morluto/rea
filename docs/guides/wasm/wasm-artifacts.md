@@ -21,10 +21,18 @@ the caller's requested interpretation; ordinary .hop database routing is unchang
 ## Configure WABT
 
 Set `REA_WABT_BIN_DIRECTORY` to an absolute directory containing executable
-`wasm-validate`, `wasm-objdump` and `wasm2wat` (with `.exe` on Windows). This
-setting can be saved with `rea config --set REA_WABT_BIN_DIRECTORY=/path/to/bin`
-so a plugin install, which has no `rea setup` registration to carry the
-variable, does not need a client-wide environment variable. Missing
+`wasm-validate`, `wasm-objdump` and `wasm2wat` (with `.exe` on Windows).
+To save the directory for subsequent CLI calls and MCP server launches, run:
+
+```bash
+rea config --set REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin
+```
+
+A variable set in the CLI or MCP launch environment takes precedence.
+`rea config --get REA_WABT_BIN_DIRECTORY --json` and `rea doctor --json`
+report the effective path and its source. Restart an already running MCP server
+after changing the setting. This also configures plugin installs without a
+client-wide environment variable. Missing
 executables, unsupported banners and inaccessible tools produce actionable
 unavailable diagnostics. Capability discovery reports configured availability;
 execution validates tool files and version banners. Host process-ownership and
@@ -51,8 +59,8 @@ REA never installs tools or relaxes version admission to recover.
 
 ```bash
 REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin rea inspect-wasm-artifact \
-  /artifacts/module.wasm --glue_paths /artifacts/glue.js \
-  --candidate_paths /artifacts/other/module.wasm --format json
+  /artifacts/module.wasm --glue-paths /artifacts/glue.js \
+  --candidate-paths /artifacts/other/module.wasm --format json
 ```
 
 Equivalent MCP input:
@@ -202,6 +210,30 @@ Both CLI and MCP use the same typed port and application service. MCP publishes
 SDK-compatible schemas and records Evidence for `get_evidence_bundle` readback.
 See [WABT provenance](https://github.com/morluto/rea/blob/main/third_party/wabt/README.md) and
 [testing lanes](../../testing-lanes.md#offline-wasm-artifacts) for real-tool verification.
+
+## Delivery budget
+
+The one-shot CLI command `rea inspect-wasm-artifact` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`, call
+`inspect_wasm_artifact` with `detail` omitted. Complete Evidence is returned
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Above the budget, the server can return a retained summary. It keeps the
+artifact identity and byte count, validation, debug-name metadata, custom-section
+warnings, section/import/export/candidate/glue counts, WAT metadata, tool
+profile, runtime and network facts, and limitation count. Follow `delivery.next`
+in the automatic summary to page the complete retained record. If the summary
+is withheld, MCP returns `resource_constraint` with the paging call at
+`details.reported_limits.agent_budget.next`. Other MCP sessions return complete
+Evidence subject to the transport limit.
+
+Explicit `detail: "summary"` requests the summary directly and retains
+the complete Evidence in the session. Pass its
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` kind `wasm`
+for import/export rows or UTF-16 WAT pages. `detail: "complete"` requests
+complete Evidence inline even above the budget, subject to the transport limit.
 
 ## Compare core-module interfaces
 

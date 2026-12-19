@@ -1,6 +1,6 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
+  NDS_BANNER_MAX_BYTES,
   NDS_DIRECTORY_DEPTH_LIMIT,
   NDS_HEADER_BYTES,
   NDS_MAX_FAT_BYTES,
@@ -17,20 +17,14 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
-  positionalRegionEntry,
+  budgetedPositionalEntries,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Nintendo DS cartridge ROM: the ARM9 and ARM7 binaries, overlay files and
- * the NitroROM filesystem listed as stored byte ranges. Nothing is decrypted,
- * decompressed or executed.
- */
 export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> {
   override readonly format = "nds" as const;
 
@@ -41,10 +35,6 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
     private readonly layoutLimits?: NdsLayoutLimits,
   ) {
     super(path, "Nintendo DS ROM", admitted);
-  }
-
-  formatMetadata(): NdsMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(
@@ -83,6 +73,16 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
           metadata.arm7_overlay_table,
           NDS_MAX_OVERLAY_TABLE_BYTES,
         ),
+        banner:
+          metadata.banner_offset > 0 && metadata.banner_offset < fileSize
+            ? await read(
+                metadata.banner_offset,
+                Math.min(
+                  NDS_BANNER_MAX_BYTES,
+                  fileSize - metadata.banner_offset,
+                ),
+              )
+            : undefined,
       };
       this.assertOpen(signal);
       layout = parseNdsLayout(
@@ -125,31 +125,11 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
       }
       throw cause;
     }
-    // Distinct FAT IDs may share one carrier range; every listed member is
-    // hashed and extractable separately, so admit aggregate readable bytes
-    // before building entries or reading member content.
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let declaredBytes = 0n;
-    for (const region of layout.regions) declaredBytes += BigInt(region.length);
-    if (declaredBytes > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
-    const entries = layout.regions.map((region) =>
-      positionalRegionEntry(region, "nds", region.metadata),
+    return budgetedPositionalEntries(
+      layout,
+      this.format,
+      fileSize,
+      this.expandedBytes,
     );
-    return {
-      entries,
-      coverage: {
-        status: layout.complete ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
-      formatMetadata: layout.metadata,
-    };
   }
 }

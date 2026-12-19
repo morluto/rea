@@ -10,7 +10,7 @@ permissions:
 jobs:
   check:
     name: Website checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - name: Check out the repository
@@ -22,7 +22,7 @@ jobs:
           cache: pip
           cache-dependency-path: website/requirements.txt
       - name: Set up Node.js for skill discovery and Worker checks
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -39,3 +39,12 @@ jobs:
           python3 -m pip install -r website/requirements.txt
       - name: Check shared HTML, links, assets and contributor workflows
         run: python3 scripts/website.py check
+      - name: Verify website navigation, search, and theme in Chromium
+        run: |
+          if browser="$(command -v google-chrome)"; then
+            export REA_BROWSER_EXECUTABLE="$browser"
+          else
+            unset REA_BROWSER_EXECUTABLE
+            ./node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+          fi
+          dbus-run-session -- node --test website/showcase-tabs.test.mjs website/guide-search.test.mjs website/theme-toggle.test.mjs website/contributors-search.test.mjs website/section-copy.test.mjs website/page-toc.test.mjs website/fragment-links.test.mjs website/dino-demo.test.mjs

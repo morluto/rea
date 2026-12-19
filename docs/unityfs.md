@@ -48,11 +48,14 @@ encryption/padding flag is interpreted by producer revision, and ambiguous
 revisions retain unknown layout coverage. Unread block counts and data offsets
 are null, never invented zeroes.
 
-These are malformed-input errors: a declared size that exceeds the input file
-or excludes its header, directory or data blocks; node paths outside the block
-stream; and counts that cannot fit their table. Directory and data ranges use
-the declared bundle extent, so appended carrier bytes neither replace an
-end-positioned directory nor become members.
+These are malformed-input errors: a declared size that excludes the bundle's
+header, directory or data blocks; node paths outside the block stream; and
+counts that cannot fit their table. A header cut off by the end of the file,
+or a declared size that exceeds the file, is reported as `truncated`; a short
+header also reports `details.available_bytes` and `details.required_bytes`.
+Directory and data ranges use the declared bundle extent, so appended carrier
+bytes neither replace an end-positioned directory nor become members. Coverage
+is then unknown, and a limitation gives their length and starting offset.
 
 ## Resource bounds
 
@@ -86,9 +89,14 @@ rea inspect-artifact assets/hotfix.bundle --detail summary \
 rea extract-artifact assets/hotfix.bundle --json
 ```
 
-Detection is byte-based on the `UnityFS\0` signature, so `.bundle`, `.ab`,
-`assets_*` YooAsset bundles and extensionless files all classify as `unityfs`
-containers.
+REA checks the `UnityFS\0` signature regardless of filename, including
+`.bundle`, `.ab`, `assets_*` YooAsset bundles and extensionless files.
+If the file ends immediately after `UnityFS`, REA can still identify the
+container. `inspect-artifact --json` reports `unsupported_target` with
+`details.format` set to `unityfs` and `details.failure_kind` set to
+`truncated`. The 8 bytes in `details.required_bytes` cover only the
+signature including its NUL terminator. Retrieve the complete bundle
+before retrying.
 
 ## Verification scope
 

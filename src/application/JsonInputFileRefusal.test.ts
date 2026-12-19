@@ -68,7 +68,6 @@ describe("JsonInputFile resource constraint classification", () => {
           const actual = getHeapStatistics();
           return {
             ...actual,
-            // Force streaming mode on the first check and exhaust string-assembly headroom next.
             total_available_size: calls <= 2 ? 0 : actual.total_available_size,
           };
         },
@@ -107,7 +106,6 @@ describe("JsonInputFile resource constraint classification", () => {
           const actual = getHeapStatistics();
           return {
             ...actual,
-            // Route through the streaming pipeline on nativeParseFits, then keep headroom available.
             total_available_size: calls === 1 ? 0 : actual.total_available_size,
           };
         },

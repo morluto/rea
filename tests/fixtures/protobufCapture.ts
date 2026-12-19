@@ -1,13 +1,7 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorSetSchema } from "@bufbuild/protobuf/wkt";
+import { expect } from "vitest";
 
-/**
- * protoc 31.1 --include_imports golden, with two distinct imported filenames:
- * dep.proto: syntax="proto3"; package plain; message Item { uint32 number=1; }
- * \uFEFFdep.proto: syntax="proto3"; package marked; message Item { string text=1; }
- * root.proto imports both and defines capture.Root with plain.Item plain=1
- * and marked.Item marked=2. U+FEFF is filename data, not a document BOM.
- */
 export const protobufBomDescriptor = (): Buffer =>
   Buffer.from(
     "0a3a0a096465702e70726f746f1205706c61696e221e0a044974656d12160a066e756d6265721801200128" +
@@ -32,7 +26,6 @@ export const protobufCaptureBody = () =>
     protobufFrame(Buffer.from("grpc-status: 0\r\n"), 128),
   ]);
 
-/** Original fixture schema; independent expected field values come from the literal wire bytes. */
 export const protobufCaptureDescriptor = () =>
   toBinary(
     FileDescriptorSetSchema,
@@ -134,5 +127,18 @@ export const protobufHarRecordMcpArguments = (
       descriptor_set_path: descriptorSetPath,
       message_type: messageType,
     },
+  },
+});
+
+export const expectedProtobufDescriptorRefusal = (diagnostic: string) => ({
+  code: "invalid_request",
+  details: {
+    issues: [
+      {
+        path: ["protobuf", "schema", "descriptor_set_path"],
+        reason: "invalid_format",
+        message: expect.stringContaining(diagnostic),
+      },
+    ],
   },
 });

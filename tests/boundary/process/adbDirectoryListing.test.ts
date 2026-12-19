@@ -15,9 +15,6 @@ import {
 const execFileAsync = promisify(execFile);
 const itPosix = it.skipIf(process.platform === "win32");
 
-// AOSP Toybox stat's documented %A/%U/%G/%s/%y conversions are fixed-format
-// metadata fields. This shim models those fields from host lstat data; it does
-// not claim to exercise an Android device's Toybox binary.
 const statShim = String.raw`const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.STAT_CALLS, args.slice(2).length + '\n');
@@ -41,7 +38,6 @@ process.stdout.write(fs.readlinkSync(process.argv[3]));
 const shellQuote = (value: string): string =>
   "'" + value.replaceAll("'", "'\\''") + "'";
 
-/** A Node.js tool on PATH whose script keeps the tool's own `argv` indices. */
 const makeTool = async (directory: string, name: string, contents: string) => {
   const path = join(directory, name);
   await writeFile(`${path}.cjs`, contents);
@@ -241,8 +237,6 @@ itPosix(
     await mkdir(deviceDirectory);
     const invalidNames = [Buffer.from([0xff]), Buffer.from([0xfe])];
 
-    // macOS rejects raw invalid-UTF-8 path bytes with EILSEQ, so fake adb
-    // returns the exact producer bytes while U+FFFD remains a valid record.
     const metadata = Buffer.from(
       "-rw-r--r--|1000|1000|1|2026-10-12 00:00:00\0",
     );

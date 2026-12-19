@@ -1,3 +1,4 @@
+import { disableFixtureCoreDumpPython } from "../../fixtures/resourceFailureFixture.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
@@ -7,7 +8,6 @@ import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvid
 import { PacketCaptureService } from "../../../src/application/captures/PacketCaptureService.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real kernel-limit verification with a synthetic producer; real TShark has its own verifier.
 it.skipIf(process.platform !== "linux")(
   "enforces both address-space limits before any producer allocation",
   async () => {
@@ -122,6 +122,8 @@ it.skipIf(process.platform !== "linux")(
       command,
       `#!/usr/bin/python3
 import signal, sys
+
+${disableFixtureCoreDumpPython}
 if '--version' in sys.argv:
     print('TShark (Wireshark) 4.6.9 (resource fixture)')
 else:
@@ -129,6 +131,7 @@ else:
     print('before file limit', file=sys.stderr, flush=True)
     with open('overflow', 'wb', buffering=0) as output:
         output.write(b'x' * 4096)
+        disable_fixture_core_dump()
         output.write(b'x')
 `,
       { mode: 0o700 },

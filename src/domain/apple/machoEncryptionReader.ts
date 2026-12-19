@@ -1,3 +1,5 @@
+import { decodeMachoFixedName } from "./appleMachoNames.js";
+import { hexLiteral } from "../hexLiteral.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { machoWordReader } from "./machoLoadCommands.js";
 import type {
@@ -8,6 +10,7 @@ import type {
 } from "./machoEncryption.js";
 import {
   validateFatSliceIdentity,
+  type FatSliceDeclaration,
   type FatSliceRangeFailure,
 } from "./machoContainer.js";
 import {
@@ -31,33 +34,25 @@ import {
   type ReadAt,
 } from "./machoLoadCommandReader.js";
 
-// loader.h: encryption_info_command is five 32-bit words; the 64-bit form adds `pad`.
 const ENCRYPTION_COMMAND_SIZE = { 32: 20, 64: 24 } as const;
-// A second encryption command already makes a slice malformed; later ones
-// are counted, not retained.
 const RETAINED_ENCRYPTION_COMMANDS = 2;
 
-/** Segment and section records left for range mapping across every slice. */
 interface MappingBudget {
   readonly maximum: number;
   remaining: number;
+  readonly slice: number | undefined;
 }
 
-/**
- * Read each slice's `LC_ENCRYPTION_INFO(_64)` status from structural metadata.
- * The shared container recognizer owns the reads needed for JVM disambiguation.
- * One slice's defect never hides another slice's status. Range mapping in all
- * slices shares `maximumMappingRecords` segment and section records; a slice
- * past it keeps its status with an unknown mapping.
- */
 export const readMachoEncryption = async (
   readAt: ReadAt,
   size: number,
   maximumMappingRecords: number,
+  mappedSlice?: number,
 ): Promise<MachoEncryptionFacts> => {
   const budget: MappingBudget = {
     maximum: maximumMappingRecords,
     remaining: maximumMappingRecords,
+    slice: mappedSlice,
   };
   const container = await readMachoContainer(readAt, size);
   if (container.kind === "not-mach-o") return { status: "not-mach-o" };
@@ -68,9 +63,6 @@ export const readMachoEncryption = async (
       status: "parsed",
       slices: [await readSlice(readAt, { offset: 0, size, fat: null }, budget)],
     };
-  // Apple's hidden ARM64 slice is part of the file's coverage, so an
-  // undecodable hidden row (a short read) leaves the slice set itself
-  // unknown before any declared slice is read.
   const { hidden } = container;
   if (hidden !== null && hidden.status !== "declared")
     return { status: "failed", failure: hidden.failure };
@@ -108,11 +100,8 @@ export const readMachoEncryption = async (
   return { status: "parsed", slices };
 };
 
-type FatDeclaration = Parameters<typeof validateFatSliceIdentity>[0];
-
-/** A FAT row whose own range cannot be read: unsupported layouts stay unknown. */
 const unread = (
-  declaration: FatDeclaration,
+  declaration: FatSliceDeclaration,
   failure: FatSliceRangeFailure,
 ): MachoSliceEncryption => {
   const status = failure.kind === "unsupported" ? "unknown" : "malformed";
@@ -135,7 +124,7 @@ const readSlice = async (
   slice: {
     readonly offset: number;
     readonly size: number;
-    readonly fat: FatDeclaration | null;
+    readonly fat: FatSliceDeclaration | null;
   },
   budget: MappingBudget,
 ): Promise<MachoSliceEncryption> => {
@@ -147,20 +136,15 @@ const readSlice = async (
     container_file_offset: slice.offset,
     size: slice.size,
   };
-  // Only encryption and segment commands are retained; the rest are framed
-  // and dropped so a large table of small commands stays one buffer.
   const commands: MachoEncryptionCommand[] = [];
   let encryptionCommands = 0;
   const encryption: {
     first: ValidEncryptionCommand | null;
     failure: string | null;
   } = { first: null, failure: null };
-  // Null once this slice's segments need more records than the shared
-  // mapping budget has left; none are retained past that point.
-  let segments: MachoLoadCommand[] | null = [];
+  const mapped = budget.slice === undefined || budget.slice === slice.offset;
+  let segments: MachoLoadCommand[] | null = mapped ? [] : null;
   let segmentRecords = 0;
-  // Commands seen before a failure stay as partial facts; an incomplete walk
-  // can never prove the command is absent.
   const incomplete = ({ failure }: MachoReadFailed): MachoSliceEncryption => ({
     ...base,
     status: failure.kind === "unsupported" ? "unknown" : "malformed",
@@ -243,10 +227,10 @@ const readSlice = async (
     segments,
     slice.offset,
     slice.size,
-    budget.maximum,
+    mapped
+      ? `mapping needs more than the ${budget.maximum} segment and section records shared by all slices`
+      : "range mapping was not requested for this slice",
   );
-  // Framing caps transient decoding; only a completed mapping retains its
-  // reservation. Failed mappings discard those records before the next slice.
   if (range.mapping.status === "mapped") budget.remaining -= segmentRecords;
   return {
     ...base,
@@ -319,7 +303,6 @@ const classifyCommand = (
       status: "malformed",
       reason: `load command ${command.index} ${command.kind} has cmdsize ${command.cmdsize}, expected ${expectedSize}`,
     };
-  // Both fields are 32-bit, so their sum is a safe integer.
   if (cryptoff + cryptsize > sliceSize)
     return {
       status: "malformed",
@@ -341,7 +324,7 @@ const encryptedRange = (
   segmentCommands: readonly MachoLoadCommand[] | null,
   containerOffset: number,
   sliceSize: number,
-  maximumMappingRecords: number,
+  unmappedReason: string,
 ): MachoEncryptedRange => {
   const start = command.cryptoff;
   const end = command.cryptoff + command.cryptsize;
@@ -353,10 +336,7 @@ const encryptedRange = (
     container_end: containerOffset + end,
     mapping:
       segmentCommands === null
-        ? {
-            status: "unknown",
-            reason: `mapping needs more than the ${maximumMappingRecords} segment and section records shared by all slices`,
-          }
+        ? { status: "unknown", reason: unmappedReason }
         : mapRange(start, end, header, segmentCommands, sliceSize),
   };
 };
@@ -398,12 +378,10 @@ const mapRange = (
   >["fragments"] = [];
   let cursor = start;
   for (const segment of fileBacked) {
-    // Overlapping segments never report the same byte twice.
     const from = Math.max(cursor, segment.fileOffset);
     const to = Math.min(end, segment.fileOffset + segment.fileSize);
     if (from >= to) continue;
     if (from > cursor) fragments.push(unmapped(cursor, from));
-    // An unmapped file-only segment (vmsize and initprot both zero) has no VM address.
     const { mapped } = segment;
     fragments.push({
       slice_start: from,
@@ -433,10 +411,6 @@ const unmapped = (from: number, to: number) => ({
   vm_end: null,
 });
 
-/**
- * Mapping records a segment command can produce: at most two fragments, and
- * each section record that fits in its `cmdsize`, decoded and reported once.
- */
 const mappingRecords = ({ command, body }: MachoLoadCommand): number => {
   const wide = command === LC.SEGMENT_64;
   return (
@@ -451,7 +425,6 @@ const mappingRecords = ({ command, body }: MachoLoadCommand): number => {
   );
 };
 
-/** Decode one segment command, or say why its file mapping is unknown. */
 const decodeSegment = (
   { command, body, index }: MachoLoadCommand,
   rangeStart: number,
@@ -463,7 +436,7 @@ const decodeSegment = (
   if (!parsed.ok)
     return `load command ${index} is too short for a segment command`;
   const segment = parsed.value;
-  const name = fixedName(segment.nameBytes);
+  const name = decodeMachoFixedName(segment.nameBytes);
   const admitted = admitMachoSegmentCommand(
     segment,
     body.byteLength,
@@ -486,7 +459,6 @@ const decodeSegment = (
   const fileSize = Number(segment.fileSize);
   const sectionSize = machoSectionHeaderSize(wide);
   const sections: string[] = [];
-  // Validate every section payload even when none of its bytes can overlap the range.
   const start = Math.max(rangeStart, fileOffset);
   const end = Math.min(rangeEnd, fileOffset + fileSize);
   for (let section = 0; section < segment.sectionCount; section += 1) {
@@ -501,14 +473,14 @@ const decodeSegment = (
     const payload = admitMachoSectionPayload(header.value, sliceSize);
     if (!payload.ok) {
       const { offset, size, nameBytes } = header.value;
-      return `load command ${index} segment ${name} section ${fixedName(nameBytes)} file range ends at ${BigInt(offset) + size}, beyond the ${sliceSize}-byte slice`;
+      return `load command ${index} segment ${name} section ${decodeMachoFixedName(nameBytes)} file range ends at ${BigInt(offset) + size}, beyond the ${sliceSize}-byte slice`;
     }
     const { flags, offset, size, nameBytes } = header.value;
     if (
       !isMachoZeroFillSection(flags) &&
       Math.max(start, offset) < Math.min(end, offset + Number(size))
     )
-      sections.push(fixedName(nameBytes));
+      sections.push(decodeMachoFixedName(nameBytes));
   }
   return {
     name,
@@ -520,14 +492,4 @@ const decodeSegment = (
   };
 };
 
-/** A 16-byte NUL-padded loader.h name, decoded byte for byte. */
-const fixedName = (bytes: Uint8Array): string => {
-  const end = bytes.indexOf(0);
-  // Node's latin1 maps every byte to one code point; WHATWG "latin1" is
-  // windows-1252 and would rewrite 0x80-0x9f.
-  return Buffer.from(end < 0 ? bytes : bytes.subarray(0, end)).toString(
-    "latin1",
-  );
-};
-
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;

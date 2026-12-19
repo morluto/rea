@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { expect, it } from "vitest";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -13,7 +14,6 @@ const client = {
   apktool_version: "3.0.3",
 };
 
-/** A decode whose default table holds `count` strings beside a long manifest. */
 const decode = (
   count: number,
   locales: readonly string[] | undefined,
@@ -58,9 +58,7 @@ const decode = (
 
 const connect = async (count: number, valueBytes = 0) => {
   const provider: RequestAnalysisPort<ApktoolRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       const result =
@@ -77,7 +75,6 @@ const connect = async (count: number, valueBytes = 0) => {
   };
   const { client: mcp } = await createApplicationMcpHarness({
     serverOptions: { apktoolAnalysis: provider },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call, reply } = await listedEvidenceCaller(mcp);
@@ -201,6 +198,21 @@ it("ends a strings page at the view bytes and continues after it", async () => {
     byte_limited: true,
     coverage: { total: 10, next_offset: 2 },
   });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: page.evidence_links[0],
+  };
+  for (const offset of [2, 4, 6, 8]) {
+    const next = await call("inspect_analysis_view", {
+      source,
+      view: { kind: "android-resources", facet: "strings", offset },
+    });
+    expect(next.normalized_result).toMatchObject({
+      items: [{ name: `name_${offset}` }, { name: `name_${offset + 1}` }],
+      byte_limited: offset < 8,
+      coverage: { total: 10, next_offset: offset < 8 ? offset + 2 : null },
+    });
+  }
 });
 
 it("refuses a strings view of a decode that read no strings", async () => {

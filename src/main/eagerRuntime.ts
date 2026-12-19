@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -21,11 +22,6 @@ import { ownStdioStartupInput } from "./StdioStartupInput.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 
-/**
- * Start the long-lived MCP adapter and install idempotent shutdown handlers.
- * The adapter owns its BinarySession for the process lifetime; EOF and process
- * signals close bridge resources without assuming ownership of the Hopper app.
- */
 export const runEager = async (
   dependencies: RuntimeDependencies,
   selectedConfig?: AppConfig,
@@ -45,8 +41,6 @@ export const runEager = async (
   const logger = createLogger("mcp", config.value.logLevel);
   const serverLogger = logger.child({ layer: "server" });
   const analysisSettings = new AnalysisSettings(environment);
-  // One MCP session serves many calls, so shared provider limitations are
-  // stated once and referenced.
   const session = createBinarySession(
     config.value,
     logger,
@@ -62,8 +56,6 @@ export const runEager = async (
   });
   let inputFailure: AnalysisError | undefined;
   const shutdown = createShutdown({
-    // A shutdown request seals session admission immediately, then waits for
-    // startup to return every late handle before any resource is released.
     handle: {
       prepareShutdown: async () => {
         await startupSettled;
@@ -104,8 +96,10 @@ export const runEager = async (
   const cancelStartup = (): void => {
     startup.abort(outerStartup?.reason ?? OwnerCancellation.ownerClosed);
   };
+  let subscription: Disposable | undefined;
   if (outerStartup?.aborted === true) cancelStartup();
-  else outerStartup?.addEventListener("abort", cancelStartup, { once: true });
+  else if (outerStartup)
+    subscription = addAbortListener(outerStartup, cancelStartup);
   dependencies.captureShutdown?.(async () => {
     startup.abort(OwnerCancellation.ownerClosed);
     await shutdown.shutdown();
@@ -142,6 +136,14 @@ export const runEager = async (
           analysisSettings,
           environment,
           signal: startup.signal,
+          ...(dependencies.transport !== "http" &&
+          dependencies.captureShutdown === undefined
+            ? {
+                onTransportClose: () => {
+                  shutdown.request();
+                },
+              }
+            : {}),
           delivery: createToolResultDelivery(
             config.value.mcpMaxResponseBytes,
             environment,
@@ -165,7 +167,7 @@ export const runEager = async (
     startupRejected = true;
     startupCause = cause;
   } finally {
-    outerStartup?.removeEventListener("abort", cancelStartup);
+    subscription?.[Symbol.dispose]();
     settleStartup();
     startupInput?.close();
   }

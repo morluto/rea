@@ -2,7 +2,6 @@ import { getHeapStatistics } from "node:v8";
 import { MAX_JSON_DEPTH } from "../domain/jsonValue.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 
-/** Transport and host facts stay distinct from the agent-editable policy registry. */
 export const analysisSettingsConstraints = (delivery: ToolResultDelivery) => [
   {
     control: "REA_MCP_MAX_RESPONSE_BYTES",

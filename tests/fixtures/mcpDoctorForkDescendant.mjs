@@ -1,10 +1,6 @@
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 
-// Start an inherited-stdio descendant, publish both PIDs, then exit so the
-// doctor sees a dead launcher while the descendant keeps its output open. A
-// detached descendant leads its own session, outside the launcher's group. It
-// exits by itself after 30 seconds so a failed cleanup cannot leak it forever.
 const descendant = spawn(
   process.execPath,
   [

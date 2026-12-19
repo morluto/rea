@@ -1,5 +1,3 @@
-/** Synthetic PE32+ images with an authored x64 exception directory. */
-
 export const PE_UNWIND_FIXTURE = {
   imageBase: 0x140000000n,
   textRva: 0x1000,
@@ -20,17 +18,13 @@ export interface PeUnwindFixtureEntry {
 
 export interface PeUnwindFixtureOptions {
   readonly entries: readonly PeUnwindFixtureEntry[];
-  /** UNWIND_INFO (or RUNTIME_FUNCTION) blobs placed at their RVA in .rdata. */
   readonly blobs?: readonly { readonly rva: number; readonly bytes: Buffer }[];
   readonly machine?: number;
-  /** Declared exception-directory size; defaults to the entries' bytes. */
   readonly directorySize?: number;
   readonly directoryRva?: number;
-  /** Cut the file to this many bytes after building it. */
   readonly truncateTo?: number;
 }
 
-/** x64 UNWIND_INFO header (version 1), codes, and an optional chained RUNTIME_FUNCTION. */
 export const unwindInfo = (
   flags: number,
   codeCount: number,
@@ -49,7 +43,6 @@ export const unwindInfo = (
   return bytes;
 };
 
-/** A RUNTIME_FUNCTION record, for indirect (low-bit) unwind references. */
 export const runtimeFunction = (entry: PeUnwindFixtureEntry): Buffer => {
   const bytes = Buffer.alloc(12);
   bytes.writeUInt32LE(entry.begin, 0);
