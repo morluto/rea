@@ -512,6 +512,22 @@ it("publishes a partial timing manifest when run inventory is throttled", async 
   expect(calls).toHaveLength(1);
 });
 
+it("keeps multiline workflow errors in one summary item", async () => {
+  const error = "first\r\nsecond\rthird\nlast";
+  const fixture = await createFixture([{ error }, { workflow_runs: [] }]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.errors).toMatchObject([
+    { scope: "workflow:CI", message: expect.stringContaining(error) },
+  ]);
+  const summary = await readFile(join(fixture.directory, "summary.md"), "utf8");
+  expect(
+    summary
+      .split("\n")
+      .find((line) => line.startsWith("- Error (workflow:CI):")),
+  ).toContain("first second third last");
+});
+
 function completedJobs(
   runId: number,
   attempt: number,

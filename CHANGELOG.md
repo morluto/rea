@@ -278,6 +278,8 @@
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
+- Keep each workflow error on one line in the batched timing summary and preserve the full diagnostic in JSON. [#21686](https://github.com/morluto/rea/pull/21686). Thanks @2SinceJuly.
+
 - Keep pull request CI health classifiable when the workflow run search exceeds GitHub’s 1,000-run limit.
 
 - Reuse verified scheduled qualification receipts from later artifact pages. [#21150](https://github.com/morluto/rea/pull/21150). Thanks @XiaoBinGan.
