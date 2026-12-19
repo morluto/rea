@@ -42,6 +42,7 @@ cliTest(
         bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
       },
       parts: [
+        { at: 0x9000, bytes: Buffer.alloc(4096) },
         { at: 0xd000, bytes: otaData(otaRecord({ seq: 2 })) },
         { at: 0x2_0000, bytes: app },
         { at: 0x3_0000, bytes: app },
@@ -51,7 +52,11 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    const { graph, root } = rootMetadata(inspected);
+    const { graph, root, inspection } = rootMetadata(inspected);
+    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
+      "inspect_esp_nvs",
+      "inspect_artifact",
+    ]);
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -91,9 +96,10 @@ cliTest(
     });
     await writeFile(
       source,
-      espFlashDump({ bootloader: { at: 0x1000, bytes: esp32 } }).subarray(
-        0x1000,
-      ),
+      espFlashDump({
+        bootloader: { at: 0x1000, bytes: esp32 },
+        parts: [{ at: 0x9000, bytes: Buffer.alloc(4096) }],
+      }).subarray(0x1000),
     );
     const unpaired = await cli.run({
       arguments: [
@@ -142,7 +148,11 @@ cliTest(
         "--json",
       ],
     });
-    expect(rootMetadata(inspected).root).toMatchObject({
+    const reopened = rootMetadata(inspected);
+    expect(reopened.inspection.next_probes).toMatchObject([
+      { operation: "inspect_esp_nvs" },
+    ]);
+    expect(reopened.root).toMatchObject({
       flash_offset: { value: 0x1000, source: "caller" },
       chip: { target: "esp32" },
       bootloader: { flash_address: 0x1000 },

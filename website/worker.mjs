@@ -34,12 +34,12 @@ function prefersMarkdown(accept) {
       let parametersMatch = true;
       for (const parameter of parameters) {
         const separator = parameter.indexOf("=");
-        const name = (
-          separator < 0 ? parameter : parameter.slice(0, separator)
-        ).trim();
-        if (separator < 0 && name !== "q") continue;
-        const value =
-          separator < 0 ? "" : parameter.slice(separator + 1).trim();
+        if (separator < 0) {
+          if (parameter.trim() && quality === undefined) return null;
+          continue;
+        }
+        const name = parameter.slice(0, separator).trim();
+        const value = parameter.slice(separator + 1).trim();
         if (name === "q" && quality === undefined) {
           if (!/^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(value))
             return null;
@@ -49,7 +49,7 @@ function prefersMarkdown(accept) {
             value.startsWith('"') && value.endsWith('"')
               ? value.slice(1, -1).replace(/\\(.)/gu, "$1")
               : value;
-        } else if (quality === undefined && separator >= 0) {
+        } else if (quality === undefined) {
           parametersMatch = false;
         }
       }

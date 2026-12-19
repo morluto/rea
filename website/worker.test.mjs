@@ -315,6 +315,10 @@ await test("quoted Accept parameters do not split media ranges", async () => {
 
 await test("Accept media parameters must match the selected representation", async () => {
   for (const [accept, markdown] of [
+    ["text/markdown;charset;q=0.9, text/html;q=0.5", false],
+    ["text/html;level;q=0.9, text/markdown;q=0.5", true],
+    ["text/markdown;;q=0.9, text/html;q=0.5", true],
+    ["text/markdown;q=0.9;extension, text/html;q=0.5", true],
     ["text/html;level=1;q=0.9, text/markdown;q=0.5", true],
     ["text/markdown;level=1;q=0.9, text/html;q=0.5", false],
     ["text/*;level=1;q=0.9, text/html;q=0.1", false],

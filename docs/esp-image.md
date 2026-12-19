@@ -126,6 +126,22 @@ names, kept as stored and not interpreted; releases that reserve it leave it
 is kept, a field it cuts off is `null`, and `observed_length` gives the
 descriptor bytes the file holds. The segment's truncation is reported as usual.
 
+## Checking a build ELF
+
+If you have the ELF from the build, inspect that file separately. On MCP,
+call `inspect_artifact` with the ELF's absolute `path`. This keeps the app
+open. On the CLI, run `rea inspect-artifact ./build/app.elf --json`.
+
+Compare the ELF result's `subject.identity.sha256` with the app descriptor's
+`app_elf_sha256`. This field covers the entire ELF. The appended SHA-256
+covers the image through its checksum. A missing, partial or all-zero
+digest leaves the build unknown. If the digests differ, ask for the
+original build ELF before using its symbols.
+
+A match confirms only the declaration. A repacked image can keep it even
+when segment bytes change. Check each segment's load address and bytes
+against the ELF before applying names.
+
 ## Segments
 
 Each header-declared segment is one entry named `segment-<index>.bin`, for

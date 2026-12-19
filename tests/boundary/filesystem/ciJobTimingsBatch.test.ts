@@ -512,6 +512,22 @@ it("publishes a partial timing manifest when run inventory is throttled", async 
   expect(calls).toHaveLength(1);
 });
 
+it("keeps multiline workflow errors in one summary item", async () => {
+  const error = "first\r\nsecond\rthird\nlast";
+  const fixture = await createFixture([{ error }, { workflow_runs: [] }]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.errors).toMatchObject([
+    { scope: "workflow:CI", message: expect.stringContaining(error) },
+  ]);
+  const summary = await readFile(join(fixture.directory, "summary.md"), "utf8");
+  expect(
+    summary
+      .split("\n")
+      .find((line) => line.startsWith("- Error (workflow:CI):")),
+  ).toContain("first second third last");
+});
+
 function completedJobs(
   runId: number,
   attempt: number,
@@ -761,3 +777,37 @@ it.each([
     ]);
   },
 );
+
+it("admits scheduled CI evidence before newer PRs exhaust the deadline", async () => {
+  const start = Date.now();
+  const run = (id: number, event: string) => ({
+    id,
+    event,
+    status: "completed",
+    run_attempt: 1,
+    created_at: new Date(start - id * 1000).toISOString(),
+  });
+  const fixture = await createFixture([
+    { workflow_runs: [1, 2, 3, 4, 5].map((id) => run(id, "pull_request")) },
+    { workflow_runs: [] },
+    ["schedule", { workflow_runs: [run(7, "schedule"), run(6, "schedule")] }],
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  let clock = start;
+  const started: string[] = [];
+  await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    now: () => clock,
+    collect: async ({ runId }: { runId: string }) => {
+      started.push(runId);
+      await Promise.resolve();
+      clock = start + 240001;
+      return { report: { jobs: [] }, rawPath: "raw", reportPath: "report" };
+    },
+  });
+  expect(started).toEqual(["1", "2", "3", "6"]);
+});

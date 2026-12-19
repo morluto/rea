@@ -823,6 +823,37 @@ it("retains incomplete coverage for a partial config end marker", async () => {
   expect(report.coverage.status).toBe("partial");
 });
 
+it("reports an IKCFG gzip magic cut to its first byte as incomplete", async () => {
+  const bytes = Buffer.concat([
+    Buffer.from("IKCFG_ST", "latin1"),
+    Buffer.from([0x1f]),
+  ]);
+  const report = await parse(bytes);
+  expect(report.config).toMatchObject({
+    status: "incomplete",
+    reason: "config_gzip_truncated",
+    entries: [],
+  });
+  expect(report.coverage.status).toBe("partial");
+});
+
+it.each([
+  ["no bytes", []],
+  ["a different first byte", [0x2f]],
+  ["a different second byte", [0x1f, 0x00]],
+] as const)(
+  "keeps an IKCFG opening marker followed by %s absent",
+  async (_, suffix) => {
+    const bytes = Buffer.concat([
+      Buffer.from("IKCFG_ST", "latin1"),
+      Buffer.from(suffix),
+    ]);
+    const report = await parse(bytes);
+    expect(report.config).toMatchObject({ status: "absent", reason: null });
+    expect(report.coverage.status).toBe("complete");
+  },
+);
+
 it("ignores marker bytes inside a gzip member", async () => {
   const bytes = Buffer.concat([
     kernelBuildConfigFixture().subarray(0, 64),
