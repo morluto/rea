@@ -213,7 +213,11 @@ class HtmlReferences(PageMetadata):
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
             tag == "input" and (attributes.get("type") or "").lower() == "image"
         )
-        for attribute, applies in (("src", uses_src), ("poster", tag == "video")):
+        for attribute, applies in (
+            ("src", uses_src),
+            ("poster", tag == "video"),
+            ("data", tag == "object"),
+        ):
             if applies and attribute in attributes and not (attributes[attribute] or "").strip(" \t\n\r\f"):
                 self.empty_asset_attributes.append((tag, attribute))
                 del attributes[attribute]

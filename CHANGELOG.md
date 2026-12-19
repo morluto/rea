@@ -40,11 +40,15 @@
 
 - Translate website tables with omitted cell, row, and section end tags. [#21421](https://github.com/morluto/rea/pull/21421). Thanks @XiaoBinGan.
 
+- Translate website selection choices when option and group end tags are omitted. [#21438](https://github.com/morluto/rea/pull/21438). Thanks @XiaoBinGan.
+
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
 
 - Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
+
+- Preserve website titles and page metadata that appear after an early head closure, up to the start of the body. [#21428](https://github.com/morluto/rea/pull/21428). Thanks @XiaoBinGan.
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
 
@@ -55,6 +59,8 @@
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Keep the website theme switch usable when label translations fail to load.
+
+- Dismiss the website's language suggestion when another tab saves a choice and restore focus when needed. [#21433](https://github.com/morluto/rea/pull/21433). Thanks @2SinceJuly.
 
 - Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
@@ -70,6 +76,8 @@
 
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
+- Preserve HTML validators and ranges when a requested Markdown sidecar is unavailable. [#21430](https://github.com/morluto/rea/pull/21430). Thanks @2SinceJuly.
+
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.
 
 - Verify and localize responsive image preload candidates. [#21376](https://github.com/morluto/rea/pull/21376). Thanks @2SinceJuly.
@@ -83,6 +91,8 @@
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
 - Report incomplete final Intel HEX and S-record lines as truncated when they end before the declared byte count.
+
+- Identify auditd logs with a cut first record header and keep complete events when only the final header is cut. [#21429](https://github.com/morluto/rea/pull/21429). Thanks @XiaoBinGan.
 
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
 
@@ -117,6 +127,8 @@
 - Preserve browser shortcuts on in-page links and Back to top. [#21366](https://github.com/morluto/rea/pull/21366). Thanks @2SinceJuly.
 
 - Keep home navigation open and focus in place when using browser shortcuts. [#21408](https://github.com/morluto/rea/pull/21408). Thanks @XiaoBinGan.
+
+- Close the home navigation overlay when keyboard focus leaves it. [#21432](https://github.com/morluto/rea/pull/21432). Thanks @2SinceJuly.
 
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 

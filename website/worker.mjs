@@ -141,11 +141,11 @@ export default {
         ? new Request(markdown, request)
         : new Request(markdown, { method: "HEAD" }),
     );
-    const sidecarType = mediaType(candidate);
-    if (
-      (candidate.ok && sidecarType === "text/html") ||
-      (!candidate.ok && ![304, 412, 416].includes(candidate.status))
-    ) {
+    const metadata =
+      useMarkdown && [304, 412, 416].includes(candidate.status)
+        ? await env.ASSETS.fetch(new Request(markdown, { method: "HEAD" }))
+        : candidate;
+    if (!metadata.ok || mediaType(metadata) === "text/html") {
       await candidate.body?.cancel();
       return htmlFallback(original, request, probeChanged, env);
     }

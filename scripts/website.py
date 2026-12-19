@@ -308,7 +308,8 @@ class ElementContext:
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
-    HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "script", "style", "template"}
+    AFTER_HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noframes", "script", "style", "template"}
+    HEAD_CONTENT = AFTER_HEAD_CONTENT | {"noscript"}
     TEXT_WITH_ENTITIES = HTML_TEXT_WITH_ENTITIES
     CDATA_CONTENT_ELEMENTS = (*HTML_RAW_TEXT, *TEXT_WITH_ENTITIES)
 
@@ -341,11 +342,13 @@ class HeadTitleParser(HTMLParser):
         namespace = self._elements.start(tag, attrs, self_closing=False)
         if tag == "template" and namespace != "html":
             return
-        if tag == "head" or tag in self.HEAD_CONTENT:
-            if not self.body_started and self.head_end_position is None:
+        if not self.body_started:
+            before_head_end = self.head_end_position is None
+            head_content = self.HEAD_CONTENT if before_head_end else self.AFTER_HEAD_CONTENT
+            if tag in head_content or (tag == "head" and before_head_end):
                 self.in_head = True
-        elif tag != "html" and not self.body_started:
-            self._start_body()
+            elif tag not in ("html", "head"):
+                self._start_body()
         if tag == "template":
             self._templates.append(ElementContext())
             return

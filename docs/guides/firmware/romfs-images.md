@@ -50,9 +50,13 @@ coverage `unknown`.
   declared range extends past `full_size` or `file_size` remain listed with a
   truncation limitation and are refused on `open()`. Extracted regular files
   (such as uClinux `bflt` or ELF binaries) are classified by content.
-- **Symbolic links** (type `3`): target bytes up to 4,096 bytes are read into
-  `link_target` (`text` when strict UTF-8, plus raw `hex`) and are never
-  followed.
+- **Symbolic links** (type `3`): REA records a complete target of up to
+  4,096 bytes in `link_target` (raw `hex`, plus `text` for valid UTF-8).
+  If the target is longer or extends past the available image, the link
+  stays listed without `link_target`. Check the entry's limitations for
+  the reason. Even a 4,097-byte target yields no prefix. Inventory coverage becomes
+  `unknown`, and the walk continues. Extraction writes regular files
+  without creating or following symbolic links.
 - **Hard links** (type `0`, excluding `.` and `..`): listed as `metadata`
   entries with their target header offset in `spec_info` and a limitation,
   without dereferencing. `hardlink_target` names the logical path of the listed
