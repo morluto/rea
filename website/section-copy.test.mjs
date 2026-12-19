@@ -91,4 +91,23 @@ await test("copy one guide section and recover from a denied clipboard write", a
   await field.press("Escape");
   assert.equal(await field.count(), 0);
   assert.ok(await button.evaluate((el) => document.activeElement === el));
+
+  await t.test(
+    "a late denial cannot replace a newer successful copy",
+    async () => {
+      await page.evaluate(() => {
+        const first = Promise.withResolvers();
+        window.denyFirstWrite = () => first.reject(new Error("Denied"));
+        let writes = 0;
+        navigator.clipboard.writeText = () =>
+          ++writes === 1 ? first.promise : Promise.resolve();
+      });
+      await button.press("Enter");
+      await button.press("Enter");
+      await page.evaluate(() => window.denyFirstWrite());
+      assert.equal(await field.count(), 0);
+      assert.equal(await button.textContent(), "Copied");
+      assert.ok(await button.evaluate((el) => document.activeElement === el));
+    },
+  );
 });
