@@ -1151,7 +1151,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
     for node in document.nodes:
-        if node.tag not in ("image", "feimage", "use"):
+        if node.tag not in ("a", "image", "feimage", "use"):
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:

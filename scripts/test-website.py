@@ -3214,6 +3214,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual((folder / "../../../shared icons.svg").read_text(), sprite)
                 self.assertIn("Anfang" if code == "de" else "Start", (folder / "local.svg").read_text())
 
+    def test_localized_figure_links_reach_shared_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg><a href="../data%20set.csv?v=1#row">Download</a>'
+                      '<a xlink:href="../data.csv">Legacy</a><a href="#key">Key</a>'
+                      '<g xml:base="https://example.org/"><a href="data.csv">Remote</a></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../data", "../../../data"))
+
     def test_localized_svg_images_still_resolve_to_shared_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
