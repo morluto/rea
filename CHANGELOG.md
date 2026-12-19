@@ -24,6 +24,8 @@
 
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
 
+- Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
