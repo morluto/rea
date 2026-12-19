@@ -1226,6 +1226,7 @@
 * **website:** skip Accept ranges with valueless media parameters ([#21688](https://github.com/morluto/rea/issues/21688)) ([679ee89](https://github.com/morluto/rea/commit/679ee89bae5ab69bd50e54cdbf50ef42f50d7a52))
 * **website:** skip empty guide search labels after removing hidden variants ([#21590](https://github.com/morluto/rea/issues/21590)) ([b3b57bb](https://github.com/morluto/rea/commit/b3b57bbf91a1970135b3db8af8c9aacd9e655fd1))
 * **website:** skip hidden breadcrumb variants in structured search data ([#21079](https://github.com/morluto/rea/issues/21079)) ([6f2500a](https://github.com/morluto/rea/commit/6f2500a644509649f58cda76bcfa8a2bd5079c80))
+* **website:** skip main regions inside hidden ancestors during guide export ([#21759](https://github.com/morluto/rea/issues/21759)) ([d722447](https://github.com/morluto/rea/commit/d722447605afb2cd26eaabdc7221dbf7b5bb2699))
 * **website:** skip Markdown links inside HTML text elements ([#21561](https://github.com/morluto/rea/issues/21561)) ([0ce025f](https://github.com/morluto/rea/commit/0ce025f5f29f61142eb71dd69b8207e217860e99))
 * **website:** split language alternate relations on HTML ASCII whitespace ([#21745](https://github.com/morluto/rea/issues/21745)) ([f4b29ae](https://github.com/morluto/rea/commit/f4b29ae754fa2dc096c1e4155e9a9528ef9b89b9))
 * **website:** split link relations only on HTML ASCII whitespace ([#21673](https://github.com/morluto/rea/issues/21673)) ([9db76b4](https://github.com/morluto/rea/commit/9db76b440fc5cf7c036beb5c9a9f104ff3ed9d87))
