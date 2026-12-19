@@ -13,7 +13,6 @@ from website import (
     head_meta_keys, indexable_pages, page_url, write_download_member,
 )
 from website_agents import prepare_discovery, prepare_markdown
-from website_references import first_attributes
 
 
 SITEMAP_PATH = "sitemap.xml"
@@ -172,14 +171,13 @@ class SharingHeadParser(HeadTitleParser):
         self.meta_tags = []
         self.feed(source)
 
-    def handle_starttag(self, tag, attrs):
-        attrs = first_attributes(attrs)
+    def handle_element_start(self, tag, attrs):
         if (
             tag == "html" and self.lang is None and self.head_end_position is None
             and not self.body_started and not self.template_depth
         ):
             self.lang = dict(attrs).get("lang") or ""
-        super().handle_starttag(tag, attrs)
+        super().handle_element_start(tag, attrs)
 
     def handle_head_tag(self, tag, attrs):
         if tag == "meta":

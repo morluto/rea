@@ -204,6 +204,23 @@ class OmittedHeadStartChecks(unittest.TestCase):
 
 
 class DuplicateSharingAttributeChecks(unittest.TestCase):
+    def test_indexing_metadata_uses_the_first_duplicate_attribute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            for ending in (">", " />"):
+                with self.subTest(ending=ending):
+                    page.write_text(
+                        '<html><head><title>Guide</title>'
+                        '<meta name="description" name="robots" content="noindex"'
+                        + ending + '</head><body><main>Guide</main></body></html>',
+                        encoding="utf-8",
+                    )
+                    indexed, = WEBSITE.indexable_pages(site)
+                    self.assertEqual(indexed[0], page)
+                    self.assertEqual(indexed[2].descriptions, ["noindex"])
+                    self.assertFalse(indexed[2].noindex)
+
     def test_sharing_metadata_uses_the_first_duplicate_attribute(self):
         source = (
             '<!doctype html><html lang="en" lang="fr"><head><title>Guide</title>'
