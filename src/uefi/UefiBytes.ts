@@ -92,3 +92,30 @@ export function isWindowUniform(
   }
   return true;
 }
+
+export function nonErasedRangesOutside(
+  buffer: Buffer,
+  covered: readonly (readonly [start: number, length: number])[],
+): readonly { readonly start: number; readonly end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  let mappedThrough = 0;
+  const note = (start: number, end: number): void => {
+    if (
+      end > start &&
+      !isWindowUniform(buffer, start, end, 0xff) &&
+      !isWindowUniform(buffer, start, end, 0x00)
+    )
+      ranges.push({ start, end });
+  };
+  for (const [start, length] of [...covered].sort(
+    (left, right) => left[0] - right[0],
+  )) {
+    note(mappedThrough, Math.min(start, buffer.length));
+    mappedThrough = Math.max(
+      mappedThrough,
+      Math.min(start + length, buffer.length),
+    );
+  }
+  note(mappedThrough, buffer.length);
+  return ranges;
+}

@@ -5,6 +5,7 @@ import { ANALYSIS_VIEW_PROVIDER } from "../domain/investigationProviders.js";
 import { inspectEvidenceBundleCommand } from "../application/EvidenceBundleCommands.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../contracts/analysisViewToolContracts.js";
 import {
+  evidenceProcedureFilterGuidance,
   getEvidenceBundleInputSchema,
   importEvidenceBundleInputSchema,
 } from "../contracts/sessionToolSchemas.js";
@@ -58,7 +59,7 @@ export const registerAnalysisViewCommands = (
       "Inspect a local Evidence bundle completely, as optionally paged discovery metadata, as a page of selected complete records, or as direct-link and retained-closure membership and direct referrers.",
     args: z.object({
       inputJson: jsonInputArgument(
-        "JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing)",
+        `JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing). ${evidenceProcedureFilterGuidance}`,
         inspectEvidenceBundleCliInputSchema,
       ),
     }),

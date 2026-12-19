@@ -1,5 +1,6 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactComparisonView } from "./artifactComparisonView.js";
+import { projectBundleComparisonView } from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -7,6 +8,7 @@ import { projectNativeProcedureReferencesView } from "./nativeProcedureReference
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
 import { projectWebPageView } from "./webPageView.js";
 import { projectWebExecutionView } from "./webExecutionView.js";
+import { projectJvmSourceView } from "./jvmSourceView.js";
 import { projectApktoolResourcesView } from "./apktoolResourcesView.js";
 import { projectAndroidReferencesView } from "./androidReferencesView.js";
 import { projectArtifactExtractionView } from "./artifactExtractionView.js";
@@ -274,6 +276,7 @@ const retainedViewProjectors: {
   inspect_gpu_code_objects: projectGpuCodeObjectsView,
   match_native_functions: projectNativeFunctionMatchingView,
   compare_artifacts: projectArtifactComparisonView,
+  compare_bundles: projectBundleComparisonView,
   cluster_artifacts: projectArtifactFamilyClusteringView,
   compare_source_to_bundle: projectSourceToBundleView,
   inspect_api_contract: projectApiContractView,
@@ -287,6 +290,7 @@ const retainedViewProjectors: {
   inspect_web_page: projectWebPageView,
   observe_web_execution: projectWebExecutionView,
   decode_android_resources: projectApktoolResourcesView,
+  decompile_jvm_artifact: projectJvmSourceView,
   trace_android_references: projectAndroidReferencesView,
   extract_artifact: projectArtifactExtractionView,
   trace_web_source_location: projectWebSourceLocationView,

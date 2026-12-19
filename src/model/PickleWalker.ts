@@ -12,7 +12,8 @@ import { byteToHex } from "../kernel/byteToHex.js";
 import { MODEL_FORMAT, ModelReportBudget } from "./ModelFormat.js";
 
 export type PickleNode =
-  | { readonly kind: "none" | "float" | "buffer" }
+  | { readonly kind: "none" | "buffer" }
+  | { readonly kind: "float"; readonly value: number }
   | { readonly kind: "bool"; readonly value: boolean }
   | { readonly kind: "int"; readonly value: bigint | null }
   | {
@@ -157,14 +158,16 @@ const EXACT_LONG_BYTES = 64;
 const EXACT_DECIMAL_DIGITS =
   Math.ceil(EXACT_LONG_BYTES * 8 * Math.log10(2)) + 1;
 const NONE: PickleNode = { kind: "none" };
-const FLOAT: PickleNode = { kind: "float" };
 
-const isDecimalFloat = (text: string): boolean => {
+const decimalFloat = (text: string): number | undefined => {
   const lower = text.toLowerCase();
   const unsigned =
     lower.startsWith("+") || lower.startsWith("-") ? lower.slice(1) : lower;
-  if (unsigned === "inf" || unsigned === "infinity" || unsigned === "nan")
-    return true;
+  if (unsigned === "nan") return Number.NaN;
+  if (unsigned === "inf" || unsigned === "infinity")
+    return lower.startsWith("-")
+      ? Number.NEGATIVE_INFINITY
+      : Number.POSITIVE_INFINITY;
   let index = 0;
   let digits = 0;
   let dot = false;
@@ -178,19 +181,19 @@ const isDecimalFloat = (text: string): boolean => {
       index++;
     } else break;
   }
-  if (digits === 0) return false;
-  if (index === unsigned.length) return true;
-  if (unsigned[index] !== "e" && unsigned[index] !== "E") return false;
+  if (digits === 0) return undefined;
+  if (index === unsigned.length) return Number(lower);
+  if (unsigned[index] !== "e") return undefined;
   index++;
   if (unsigned[index] === "+" || unsigned[index] === "-") index++;
   let exponentDigits = 0;
   while (index < unsigned.length) {
     const char = unsigned[index]!;
-    if (char < "0" || char > "9") return false;
+    if (char < "0" || char > "9") return undefined;
     exponentDigits++;
     index++;
   }
-  return exponentDigits > 0;
+  return exponentDigits > 0 ? Number(lower) : undefined;
 };
 
 const NEED_MORE = Symbol("need-more-pickle-bytes");
@@ -208,7 +211,7 @@ export class PickleWalker {
   #stack: PickleNode[] = [];
   readonly #marks: number[] = [];
   readonly #memo = new Map<number, PickleNode>();
-  readonly #entryKeys = new WeakMap<object, Map<string, number>>();
+  readonly #entryKeys = new WeakMap<object, Map<string | PickleNode, number>>();
   readonly #orderedPairs = new WeakMap<PickleNode, OrderedDictState>();
   readonly #pairOwners = new WeakMap<PickleNode, Set<OrderedDictState>>();
   #buffer: Buffer = Buffer.alloc(0);
@@ -713,14 +716,16 @@ export class PickleWalker {
       case 0x32:
         return () => this.#push(this.#top());
       case 0x46: {
-        const text = this.#line().toString("latin1").trim();
-        if (!isDecimalFloat(text))
+        const value = decimalFloat(this.#line().toString("latin1").trim());
+        if (value === undefined)
           throw this.malformed("Pickle FLOAT argument is not a decimal float");
-        return push(FLOAT);
+        return push({ kind: "float", value });
       }
       case 0x47:
-        this.#bytes(8);
-        return push(FLOAT);
+        return push({
+          kind: "float",
+          value: new BinaryReader(this.#bytes(8), false, MODEL_FORMAT).f64(0),
+        });
       case 0x49: {
         const text = this.#line().toString("latin1");
         if (text === "00") return push({ kind: "bool", value: false });
@@ -1036,7 +1041,7 @@ const PYTHON_STRING_ESCAPES: Readonly<Record<string, string>> = {
 
 const entryIdentities = new WeakMap<PickleNode, string>();
 
-const entryIdentity = (key: PickleNode): string | undefined => {
+const entryIdentity = (key: PickleNode): string | PickleNode | undefined => {
   switch (key.kind) {
     case "str": {
       let identity = entryIdentities.get(key);
@@ -1050,6 +1055,10 @@ const entryIdentity = (key: PickleNode): string | undefined => {
       return key.value === null ? undefined : `i${key.value.toString()}`;
     case "bool":
       return key.value ? "i1" : "i0";
+    case "float":
+      if (Number.isInteger(key.value))
+        return `i${BigInt(key.value).toString()}`;
+      return Number.isNaN(key.value) ? key : `f${key.value.toString()}`;
     case "none":
       return "n";
     default:

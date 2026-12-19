@@ -31,6 +31,8 @@ import {
   type EngineCloseReport,
 } from "../domain/engineCloseReport.js";
 
+type ClientOperation = "create_analysis_client" | "close_binary";
+
 interface ClientLease {
   readonly client: AnalysisClient;
   readonly lease: AnalysisCleanupLease;
@@ -151,8 +153,8 @@ export class AnalysisClientCreation {
   async #createOwned(
     signal: AbortSignal,
   ): Promise<Result<AnalysisClient, AnalysisError>> {
-    if (isAborted(signal))
-      return err(cancelledBy("create_analysis_client", signal));
+    const operation = "create_analysis_client";
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
     let primary: AnalysisError | undefined;
     try {
       this.#client = await this.create(signal, this.#inspectionOwner);
@@ -160,17 +162,11 @@ export class AnalysisClientCreation {
       primary =
         cause instanceof AnalysisError
           ? cause
-          : new ProviderAdapterError(
-              this.providerId,
-              "create_analysis_client",
-              { cause },
-            );
+          : new ProviderAdapterError(this.providerId, operation, { cause });
     }
-    const inspections = await this.#cleanupInspectionResources(() =>
-      this.#inspectionResources.retryCleanup(),
-    );
+    const inspections = await this.#cleanupInspectionResources(operation);
     if (isAborted(signal) && primary === undefined)
-      primary = cancelledBy("create_analysis_client", signal);
+      primary = cancelledBy(operation, signal);
     if (!inspections.ok)
       primary =
         primary === undefined
@@ -178,17 +174,17 @@ export class AnalysisClientCreation {
           : analysisErrorWithCleanupDependencies(
               primary,
               inspections.error,
-              "create_analysis_client",
+              operation,
             );
     if (primary !== undefined) {
-      const closed = await this.#releaseClient(this.#closeOptions);
+      const closed = await this.#releaseClient(operation);
       return err(
         closed.ok
           ? primary
           : analysisErrorWithCleanupDependencies(
               primary,
               closed.error,
-              "create_analysis_client",
+              operation,
             ),
       );
     }
@@ -198,10 +194,11 @@ export class AnalysisClientCreation {
   }
 
   async #cleanupInspectionResources(
-    cleanup: () => Promise<void>,
+    operation: ClientOperation,
   ): Promise<Result<null, AnalysisError>> {
     try {
-      await cleanup();
+      if (operation === "close_binary") await this.#inspectionResources.close();
+      else await this.#inspectionResources.retryCleanup();
       return ok(null);
     } catch (cause: unknown) {
       const observation = ArtifactReaderFailure.cleanupObservation(
@@ -212,7 +209,7 @@ export class AnalysisClientCreation {
         this.providerId,
         observation.resources,
         { reason: observation.reason },
-        { cause, operation: "create_analysis_client" },
+        { cause, operation },
       );
       bindArtifactFileCleanup(cause, failure);
       return err(failure);
@@ -228,30 +225,35 @@ export class AnalysisClientCreation {
     this.#closing ??= Promise.resolve()
       .then(async () => {
         await this.#attempt?.promise;
-        const inspections = await this.#cleanupInspectionResources(() =>
-          this.#inspectionResources.close(),
-        );
-        const inspectionFailure = inspections.ok
-          ? undefined
-          : inspections.error;
-        const closed = await this.#releaseClient(this.#closeOptions);
-        if (!closed.ok && inspectionFailure !== undefined)
-          return err(
-            retainCloseOutcome(
-              analysisErrorWithCleanupDependencies(
-                closed.error,
-                inspectionFailure,
-                "create_analysis_client",
-              ),
-              closed,
-            ),
-          );
-        if (!closed.ok) return closed;
-        if (inspectionFailure !== undefined)
-          return err(retainCloseOutcome(inspectionFailure, closed));
-        return this.#failure?.cleanupIncomplete
-          ? err(retainCloseOutcome(this.#failure, closed))
-          : closed;
+        const operation = "close_binary";
+        const inspections = await this.#cleanupInspectionResources(operation);
+        const closed = await this.#releaseClient(operation);
+        let failure = closed.ok ? undefined : closed.error;
+        if (!inspections.ok)
+          failure =
+            failure === undefined
+              ? inspections.error
+              : analysisErrorWithCleanupDependencies(
+                  failure,
+                  inspections.error,
+                  operation,
+                );
+        if (this.#failure?.cleanupIncomplete)
+          failure =
+            failure === undefined
+              ? analysisClientFailureForOperation(
+                  this.#failure,
+                  this.providerId,
+                  operation,
+                )
+              : analysisErrorWithCleanupDependencies(
+                  failure,
+                  this.#failure,
+                  operation,
+                );
+        return failure === undefined
+          ? closed
+          : err(retainCloseOutcome(failure, closed));
       })
       .finally(() => {
         this.#closing = undefined;
@@ -260,11 +262,10 @@ export class AnalysisClientCreation {
   }
 
   async #releaseClient(
-    options: Parameters<AnalysisClient["close"]>[0],
+    operation: ClientOperation,
   ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     if (this.#client === undefined) return ok(null);
     const client = this.#client;
-    if (options !== undefined) this.#closeOptions = options;
     if (this.#clientLease?.client !== client) this.#clientLease = undefined;
     if (this.#clientLease === undefined) {
       const created: ClientLease = {
@@ -295,15 +296,14 @@ export class AnalysisClientCreation {
           ? cause.cleanupResources
           : ["provider-client"],
         {
-          reason:
-            "Client creation retains its exact client until close confirms release",
+          reason: "Close must confirm release of the retained provider client",
           ...(cause instanceof AnalysisError
             ? { client_close_failure: projectAnalysisError(cause) }
             : {}),
         },
         {
           cause,
-          operation: "create_analysis_client",
+          operation,
           ...(cause instanceof ProviderAdapterError &&
           cause.remediationAction !== undefined
             ? { remediationAction: cause.remediationAction }

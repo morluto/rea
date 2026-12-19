@@ -5,6 +5,8 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { createToolResultDelivery } from "./toolResult.js";
+import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
+import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -96,6 +98,30 @@ const frameBytes = (result: unknown): number => {
   if (!measured.ok) throw new Error("unbounded measurement failed");
   return measured.bytes;
 };
+
+it("only appends a retained example when the entire MCP frame fits", () => {
+  const ledger = new EvidenceLedger();
+  const summary = summarizeRetainedAnalysis(analysisViewJavaScriptEvidence(), {
+    recordEvidence: (value) => ledger.record(value),
+    evidenceById: (id) => ledger.get(id),
+  });
+  if (!summary.ok) throw summary.error;
+  const recorded = ledger.record(summary.value);
+  const render = (bytes: number) =>
+    new ToolResultDelivery(bytes + 1024).toEvidenceToolResult(
+      summary.value,
+      toolContract("analyze_javascript_application"),
+      recorded,
+    );
+  const full = render(65536);
+  expect(full.content).toHaveLength(2);
+  const bytes = frameBytes(full);
+  expect(render(bytes)).toEqual(full);
+  const plain = { ...full, content: full.content.slice(0, 1) };
+  expect(render(bytes - 1)).toEqual(plain);
+  expect(render(frameBytes(plain))).toEqual(plain);
+  expect(render(frameBytes(plain) - 1).isError).toBe(true);
+});
 
 it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
@@ -327,6 +353,24 @@ it("links the complete record only when one read can fit the frame, and refuses 
       }),
     }),
   );
+});
+
+it("charges plain and escaped fragments at the exact retained read limits", () => {
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: contract.name,
+      parameters: {},
+      result: { text: "é😀".repeat(8192) + '"\\\n' },
+    },
+  );
+  const encoded = JSON.stringify(JSON.stringify(evidence));
+  const bytes = 1024 + Buffer.byteLength(encoded) - 2;
+  const units = 1024 + encoded.length - 2;
+  expect(retainedEvidenceReadFits(evidence, bytes, units)).toBe(true);
+  expect(retainedEvidenceReadFits(evidence, bytes - 1, units)).toBe(false);
+  expect(retainedEvidenceReadFits(evidence, bytes, units - 1)).toBe(false);
 });
 
 it("names the bound a refused retained read crossed: REA's string limit before the byte budget", async () => {
