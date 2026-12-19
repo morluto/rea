@@ -346,13 +346,14 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             (site / "assets/present.png").touch()
             (site / "assets/diagram.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" '
-                'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:meta="urn:example:metadata">'
                 '<defs><linearGradient id="local"/></defs>'
-                '<image href="present.png"/>'
+                '<image href="present.png" meta:href="not-a-reference.svg"/>'
                 '<image href="missing.png"/>'
                 '<use href="#local"/>'
                 '<use xlink:href="missing-symbol.svg#icon"/>'
                 '<a href="missing-page.html">Missing page</a>'
+                '<a href="../index.html#missing">Missing fragment</a>'
                 '<a href="https://example.org/remote.svg">Remote</a>'
                 '<image href="data:image/png;base64,AAAA"/>'
                 '</svg>',
@@ -361,7 +362,7 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             (site / "index.html").write_text(
                 '<html lang="en"><head><title>Guide</title>'
                 '<meta name="robots" content="noindex"></head>'
-                '<body><h1>Guide</h1></body></html>',
+                '<body><h1>Guide</h1><a href="#missing">Missing fragment</a></body></html>',
                 encoding="utf-8",
             )
             _, references, _, errors = VERIFY.check_site(site)
@@ -371,9 +372,11 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
                 "assets/diagram.svg: missing local target: missing.png",
                 "assets/diagram.svg: missing local target: missing-symbol.svg#icon",
                 "assets/diagram.svg: missing local target: missing-page.html",
+                "assets/diagram.svg: missing HTML fragment: ../index.html#missing",
             ],
         )
-        self.assertEqual(references, 5)
+        self.assertIn("index.html: missing HTML fragment: #missing", errors)
+        self.assertEqual(references, 7)
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):

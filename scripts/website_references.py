@@ -192,8 +192,7 @@ def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
     for element in root.iter():
         for name, value in element.attrib.items():
-            local = name.rsplit("}", 1)[-1].lower()
-            if local in ("href", "src") and value:
+            if name in ("href", "{http://www.w3.org/1999/xlink}href", "src") and value:
                 yield value
 
 
