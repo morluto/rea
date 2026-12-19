@@ -12,9 +12,17 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Report a cut ar member header as truncated and keep readable members in the partial inventory.
+
+- Report truncated NRO segments and assets with the required and available byte counts.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
+
+- Pause showcase rotation while the page is hidden and resume from the same progress.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
@@ -28,7 +36,11 @@
 
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
+- Report incomplete final Intel HEX and S-record lines as truncated when they end before the declared byte count.
+
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
+
+- Keep relative meta refresh URLs reachable on localized website pages.
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
@@ -38,13 +50,15 @@
 
 - Skip native MCP registration runs for changes confined to the Vitest project inventory.
 
-- Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
+- Keep firmware vector reads within the architecture’s address space and report coverage for the bytes actually read.
 
 - Keep macOS-gated tests in CI selection when their platform lists use read-only array aliases. [#21140](https://github.com/morluto/rea/pull/21140). Thanks @XiaoBinGan.
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
+- Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
+
 
 ### Features
 

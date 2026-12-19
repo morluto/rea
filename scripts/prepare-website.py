@@ -1,6 +1,5 @@
 """Prepare downloads, the sitemap and the sharing image for the static website."""
 
-from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
 import json
@@ -117,17 +116,17 @@ def site_identity(description):
 TEMPLATE_START = re.compile(r"<template(?=[\s/>])", re.IGNORECASE)
 
 
-class SelfClosingTemplateScanner(HTMLParser):
-    CDATA_CONTENT_ELEMENTS = HeadTitleParser.CDATA_CONTENT_ELEMENTS
-
+class SelfClosingTemplateScanner(HeadTitleParser):
     def __init__(self):
-        super().__init__(convert_charrefs=False)
+        super().__init__()
         self.positions = []
 
     def handle_startendtag(self, tag, attrs):
-        if tag == "template":
+        context = self._templates[-1] if self._templates else self._elements
+        if tag == "template" and context.namespace_for(tag, attrs) == "html":
             line, column = self.getpos()
             self.positions.append((line, column + self.get_starttag_text().rindex("/")))
+        super().handle_startendtag(tag, attrs)
 
 
 def expand_self_closing_templates(source):

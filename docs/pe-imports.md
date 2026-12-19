@@ -25,13 +25,21 @@ preserve that exact selection:
 
 With `detail` omitted, complete Evidence is returned when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget).
-A larger import table, such as a stock `kernel32.dll` or `shell32.dll`, returns
-the retained summary instead: artifact identity, format, machine, bits,
+For larger inventories, a summary can include artifact identity, format, machine, bits,
 architecture, `imphash`, `coverage` with its DLL and function counts, issue and
 limitation counts, and `dlls`, one row per DLL in table order with its `name`,
 `function_count` and `delay_load` flag. `dlls` keeps at most 16,384 serialized
-bytes of rows; `dlls.omitted` counts the rest. `detail: "complete"` always
-returns everything. The CLI accepts
+bytes of rows. `dlls.omitted` counts the rows left out of that preview.
+
+A missing summary is different from a shortened DLL list. If the summary
+does not fit, the CLI can return just delivery facts and a bundle reference.
+Use `delivery.next` to page the saved inventory. In a retaining MCP session
+with `inspect_analysis_view`, a summary that cannot fit with the delivery
+facts or cannot be retained produces `resource_constraint`. Follow
+`details.reported_limits.agent_budget.next` to read the complete record.
+
+Explicit `detail: "complete"` bypasses the agent budget. The MCP transport
+limit still applies. The CLI accepts
 `--detail summary --evidence_output /absolute/path/imports.json` to save the
 complete Evidence and print the summary. `inspect_analysis_view` kind
 `evidence-json` pages the complete record without reopening the image.

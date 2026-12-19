@@ -111,29 +111,39 @@ def srcset_references(tag, value):
         yield reference
 
 
-def refresh_references(tag, attrs):
-    """Yield the URL carried by an HTML meta refresh directive."""
-    if tag != "meta":
-        return
-    attributes = dict(attrs)
-    if (attributes.get("http-equiv") or "").strip().lower() != "refresh":
-        return
-    content = attributes.get("content") or ""
+def refresh_target(tag, attrs):
+    if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
+        return None
+    content = attrs.get("content") or ""
     delay, separator, target = content.partition(";")
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
     if not separator or not re.fullmatch(delay_pattern, delay):
-        return
+        return None
     match = re.match(r"\s*url\s*=\s*", target, re.IGNORECASE)
     if match is None:
-        return
-    value = target[match.end():].lstrip(" \t\n\f\r")
-    if value[:1] in ("'", '"'):
-        end = value.find(value[0], 1)
+        return None
+    start = match.end()
+    while start < len(target) and target[start] in " \t\n\f\r":
+        start += 1
+    if start >= len(target):
+        return None
+    end = len(target)
+    if target[start] in ("'", '"'):
+        end = target.find(target[start], start + 1)
         if end == -1:
-            return
-        value = value[1:end]
-    if value:
-        yield value
+            return None
+        start += 1
+    if start == end:
+        return None
+    offset = len(content) - len(target)
+    return offset + start, offset + end, target[start:end]
+
+
+def refresh_references(tag, attrs):
+    """Yield the URL carried by an HTML meta refresh directive."""
+    target = refresh_target(tag, dict(attrs))
+    if target is not None:
+        yield target[2]
 
 
 class _ReferenceParser(HeadTitleParser):

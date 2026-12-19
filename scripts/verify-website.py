@@ -512,7 +512,10 @@ def check_site(site):
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{label}: invalid SVG XML: {error}")
             continue
-        check_local_references(path, label, svg_references(document.getroot()), document_links=True)
+        root_element = document.getroot()
+        check_local_references(path, label, svg_references(root_element), document_links=True)
+        for style in root_element.iter("{http://www.w3.org/2000/svg}style"):
+            check_local_references(path, label, css_references("".join(style.itertext())))
     indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors

@@ -21,6 +21,7 @@ import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
+  truncatedArtifact,
   normalizeArtifactPath,
   withoutCurrentDirectoryPrefix,
   type ArtifactEntry,
@@ -127,6 +128,20 @@ export class ArArtifactReader extends PositionalArtifactReader<
       this.assertOpen(signal);
       if (headers === this.limits.header_count) {
         limit("header_count", headers + 1);
+        break;
+      }
+      if (fileSize - offset < AR_HEADER_BYTES) {
+        terminalFailure = truncatedArtifact(
+          this.format,
+          `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
+          {
+            offset,
+            field: "header",
+            availableBytes: fileSize - offset,
+            requiredBytes: AR_HEADER_BYTES,
+          },
+        );
+        limitations.push(terminalFailure.message);
         break;
       }
       let bytes = readFromWindow(offset, AR_HEADER_BYTES);

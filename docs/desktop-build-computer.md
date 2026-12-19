@@ -37,10 +37,15 @@ recorded instead. It records `REA_AGENT_ENV_COMMAND`, `REA_DOCKER_COMMAND` and
 `REA_BUILD_COMPUTER_REA_ARCHIVE` as absolute paths in that client's REA
 registration, keeping a value the registration already has other than an
 archive setup packed for an earlier REA version, and refreshes the skill.
-`--install-agentenv` runs `uv tool install agentenv-framework==0.9.1485`
-when `uv` is on `PATH`, and otherwise prints the command. Setup never
-installs Docker or Node.js and never runs `sudo`. Restart the client
-afterwards.
+
+`--install-agentenv` also selects desktop build setup, even if you omit
+`--desktop-build`. Review the runtime archive and client settings in the
+plan before approving it. If the required agentenv version is already
+installed, setup skips installation. Otherwise it runs
+`uv tool install agentenv-framework==0.9.1485` when `uv` is on `PATH`, or
+prints the command. To manage agentenv yourself, use `--desktop-build` alone.
+Setup never installs Docker or Node.js and never runs `sudo`. Restart the
+client afterwards.
 
 Doctor is read-only and checks, in order: a Linux amd64 or arm64 host,
 Node.js, procps `ps`, the Docker CLI, a Docker daemon reachable without
