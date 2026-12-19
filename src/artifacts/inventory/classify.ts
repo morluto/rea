@@ -76,7 +76,10 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
-import { gptHeaderTruncation, hasDiskImageSignature } from "../../domain/apple/diskImageFormat.js";
+import {
+  gptHeaderTruncation,
+  hasDiskImageSignature,
+} from "../../domain/apple/diskImageFormat.js";
 import {
   DFUSE_SUFFIX_BYTES,
   hasDfuSePrefix,
