@@ -2643,6 +2643,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(keys, {("page:index.html", "Guide"), ("runtime", "Next"), ("runtime", "Previous")})
             self.assertEqual(parse.call_count, 1)
 
+    def test_form_targets_follow_localized_pages_and_link_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            (page.parent / "results").mkdir()
+            source = ('<form action="results/?q=a#hit"><button formaction="export">Save</button>'
+                      '<input type="submit" formaction="https://example.org/send"></form>'
+                      '<div action="ignored"></div><form action=""></form>')
+            page.write_text(source)
+            output = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"},
+                                                       available={"results/index.html"})
+            self.assertIn('action="results/?q=a#hit"', output)
+            self.assertIn('formaction="../export"', output)
+            self.assertIn('action=""', output)
+            self.assertIn("https://example.org/send", AUDIT.external_links(root))
+            errors = VERIFY.check_site(page.parent)[3]
+            self.assertIn("index.html: missing local target: export", errors)
+            self.assertIn("index.html: missing local target: results/?q=a#hit", errors)
+            self.assertFalse(any("ignored" in error for error in errors))
+
     def test_video_posters_share_asset_resolution_and_translation_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
