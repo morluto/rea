@@ -404,6 +404,8 @@
 
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
+- Reduce peak memory and CPU time when checking a release archive against its manifest and npm integrity value.
+
 - Reuse authored page text and prose spans when preparing every website language edition.
 
 - Deduplicate website translation source references without rescanning earlier locations. [#21531](https://github.com/morluto/rea/pull/21531). Thanks @ShuaixinHuang.

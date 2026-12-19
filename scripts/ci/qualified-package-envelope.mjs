@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -130,16 +129,28 @@ function assertEqual(actual, expected, label) {
     throw new Error(`Verified package ${label} mismatch`);
 }
 
+async function hashPackageFile(path, algorithm, encoding) {
+  const hash = createHash(algorithm);
+  const buffer = Buffer.alloc(512 * 1024);
+  const file = await open(path, "r");
+  try {
+    for (;;) {
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) return hash.digest(encoding);
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    await file.close();
+  }
+}
+
 export async function sha256File(path) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
+  return hashPackageFile(path, "sha256", "hex");
 }
 
 export async function verifyPublishedPackageIntegrity(tarball, integrity) {
-  const hash = createHash("sha512");
-  for await (const chunk of createReadStream(tarball)) hash.update(chunk);
-  if (integrity !== `sha512-${hash.digest("base64")}`)
+  const digest = await hashPackageFile(tarball, "sha512", "base64");
+  if (integrity !== `sha512-${digest}`)
     throw new Error(
       "Published npm integrity differs from the original qualified package",
     );
