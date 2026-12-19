@@ -29,7 +29,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
-import { hasGodotPckHeader } from "./godotPckFormat.js";
+import { startsGodotPck } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
@@ -221,7 +221,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     recognizeTarPrefix(prefix, fileSize) === undefined
       ? undefined
       : { state: "recognized", format: "tar" },
-  when("godot-pck", hasGodotPckHeader),
+  ({ prefix, fileSize }) =>
+    startsGodotPck(prefix, fileSize)
+      ? { state: "recognized", format: "godot-pck" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasUnityFsHeader(prefix) ||
     (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))

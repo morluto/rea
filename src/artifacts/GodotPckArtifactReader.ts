@@ -279,7 +279,7 @@ const readGodotPckHeader = async (
     end,
     signal,
   );
-  const observed = observeGodotPckHeader(prefix);
+  const observed = observeGodotPckHeader(prefix, end - start);
   if (observed === undefined)
     throw formatFailure("no standalone header or executable trailer");
   if (observed.state === "truncated")
