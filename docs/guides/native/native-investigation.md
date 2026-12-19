@@ -552,8 +552,15 @@ tail call observed in one direction does not prove that the reverse inventory is
 complete. An empty Hopper inventory cannot establish that no such call exists.
 No whole-binary reverse scan is performed.
 
-For large native traces, `trace_feature` accepts `detail: "summary"`. It retains
-the complete trace and returns counts and its parent Evidence ID. Use
+`trace_feature` is an [agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, a retaining MCP session that offers `inspect_analysis_view`
+returns complete Evidence inline when it fits the agent result budget, otherwise
+the retained summary. If MCP withholds that summary, follow
+`details.reported_limits.agent_budget.next` to page the complete record.
+Sessions without retention deliver complete Evidence within the transport
+limit, as does explicit `detail: "complete"`. For large native traces, select
+`detail: "summary"`. It retains the complete trace and returns counts and its
+parent Evidence ID. Use
 `inspect_analysis_view` with that ID and `view: {kind: "native-feature-trace",
 collection: "references", offset: 0, limit: 64}` to page the original rows;
 `matches` and `unknowns` are separate collections. Matches accept an exact
