@@ -251,7 +251,7 @@ export function planChanges(request, repository) {
       )
         continue;
       if (
-        ["compile:termux", "build:termux", "build:termux:run"].includes(script)
+        /^(?:pre|post)?(?:compile:termux|build:termux(?::run)?)$/u.test(script)
       ) {
         selected.workflows = true;
         reasons.push(
