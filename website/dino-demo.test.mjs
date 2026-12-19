@@ -109,3 +109,73 @@ await test("the dinosaur demo plays while labels are loading", async (t) => {
     gate.resolve();
   }
 });
+
+await test("modified keys stay available while the dinosaur canvas has focus", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const results = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-dino-demo] canvas");
+    const start = document.querySelector("[data-dino-start]");
+    const status = document.querySelector("[data-dino-status]");
+    const modified = [];
+    for (const code of ["Space", "ArrowUp"]) {
+      for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+        const before = status.textContent;
+        const event = new KeyboardEvent("keydown", {
+          code,
+          bubbles: true,
+          cancelable: true,
+          [modifier]: true,
+        });
+        const allowed = canvas.dispatchEvent(event);
+        modified.push({
+          code,
+          modifier,
+          allowed,
+          defaultPrevented: event.defaultPrevented,
+          label: start.textContent,
+          statusUnchanged: status.textContent === before,
+        });
+        document.querySelector("[data-dino-reset]").click();
+      }
+    }
+    const plain = new KeyboardEvent("keydown", {
+      code: "ArrowUp",
+      bubbles: true,
+      cancelable: true,
+    });
+    const allowed = canvas.dispatchEvent(plain);
+    return {
+      modified,
+      plain: {
+        allowed,
+        defaultPrevented: plain.defaultPrevented,
+        label: start.textContent,
+      },
+    };
+  });
+  for (const result of results.modified) {
+    const keys = `${result.modifier}+${result.code}`;
+    assert.equal(
+      result.allowed,
+      true,
+      `${keys} remains available to the browser`,
+    );
+    assert.equal(result.defaultPrevented, false, `${keys} is not canceled`);
+    assert.equal(result.label, "Play", `${keys} does not start the game`);
+    assert.equal(result.statusUnchanged, true, `${keys} keeps the status`);
+  }
+  assert.equal(
+    results.plain.allowed,
+    false,
+    "plain ArrowUp stays a game control",
+  );
+  assert.equal(results.plain.defaultPrevented, true);
+  assert.equal(results.plain.label, "Pause");
+});

@@ -293,7 +293,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             path = Path(directory) / "report.json"
             with (
                 patch.object(AUDIT, "urlopen", side_effect=missing) as probe,
-                patch.object(AUDIT, "external_links", return_value=links),
+                patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery(links, [])),
                 patch.object(sys, "argv", ["audit", "--report", str(path)]),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -328,7 +328,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 patch.object(AUDIT, "github_api", return_value={"name": "project"}) as probe,
                 patch.object(AUDIT, "urlopen", opener.open),
             ):
-                reports = {report["url"]: report for report in AUDIT.audit_links(AUDIT.external_links(root))}
+                reports = {report["url"]: report for report in AUDIT.audit_links(AUDIT.external_links(root).links)}
 
         probe.assert_called_once_with("repos/example/project")
         self.assertEqual(set(reports), {*invalid, valid})
@@ -363,7 +363,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 f'<img src="{relative}"><img src="{target}"><a href="/local">'
             )
             (root / "website/doc.md").write_text(f"[icon]({target})")
-            links = AUDIT.external_links(root)
+            links = AUDIT.external_links(root).links
             self.assertEqual(set(links), {target})
             with patch.object(AUDIT, "urlopen") as request:
                 response = request.return_value.__enter__.return_value
@@ -404,7 +404,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 
                 [ref]: HTTPS://example.invalid/release(v1)
             '''))
-            self.assertCountEqual(AUDIT.external_links(root), [
+            self.assertCountEqual(AUDIT.external_links(root).links, [
                 "HTTPS://example.invalid/release(v1)", "https:/missing-authority",
                 "https://[::1/guide", "https://example.invalid/docs(1)",
                 "HTTPS://example.invalid/figure(1).png",
@@ -728,6 +728,33 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual(alias.find("meta", attrs={"name": "Twitter:Card"})["content"], "summary")
             self.assertEqual([tag["content"] for tag in alias.select('meta[property="og:image" i]')], ["card.png"])
             self.assertEqual([tag["content"] for tag in alias.select('meta[name="twitter:card" i]')], ["summary"])
+
+    def test_hreflang_matching_ignores_language_tag_case_but_preserves_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "zh-CN").mkdir()
+            pages = {}
+            for language, route, codes in (
+                ("en", "", ("EN", "zh-cn", "X-Default")),
+                ("zh-CN", "zh-CN", ("en", "zh-CN", "x-default")),
+            ):
+                page = VERIFY.HtmlReferences()
+                page.feed(
+                    f'<html lang="{language}"><head>'
+                    f'<link rel="alternate" hreflang="{codes[0]}" href="https://rea.tools/">'
+                    f'<link rel="alternate" hreflang="{codes[1]}" href="https://rea.tools/zh-CN/">'
+                    f'<link rel="alternate" hreflang="{codes[2]}" href="https://rea.tools/">'
+                    '</head></html>'
+                )
+                pages[site / route / "index.html"] = page
+            _, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertEqual([error for error in errors if "hreflang" in error], [])
+            duplicate = VERIFY.HtmlReferences()
+            duplicate.feed(
+                '<link rel="alternate" hreflang="zh-CN" href="https://rea.tools/zh-CN/">'
+                '<link rel="alternate" hreflang="zh-cn" href="https://rea.tools/other/">'
+            )
+            self.assertIn("hreflang:zh-cn", duplicate.duplicate_ids)
 
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
@@ -1623,6 +1650,12 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (root / "website/guide.md").write_text(
                 f"[File]({repo}/blob/main/docs/read%20me.md)\n"
                 f"[Directory]({repo}/tree/main/docs)\n"
+                f"[Root]({repo}/tree/main)\n"
+                f"[Qualified root]({repo}/tree/refs/heads/main/)\n"
+                f"[Other ref]({repo}/blob/main-next)\n"
+                f"[Redirected root]({repo}/blob/main)\n"
+                f"[Redirected root with slash]({repo}/blob/main/)\n"
+                f"[Missing qualified file]({repo}/blob/refs/heads/main/)\n"
                 f"[Directory as blob]({repo}/blob/main/docs)\n"
                 f"[Literal slash after file]({repo}/blob/main/docs/read%20me.md/)\n"
                 f"[Encoded slash after file]({repo}/blob/main/docs/read%20me.md%2F)\n"
@@ -1630,6 +1663,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository file: {repo}/blob/refs/heads/main/",
                 f"website/guide.md: missing repository file: {repo}/blob/main/docs",
                 f"website/guide.md: missing repository file: {repo}/blob/main/docs/read%20me.md/",
                 f"website/guide.md: missing repository file: {repo}/blob/main/docs/read%20me.md%2F",
@@ -1929,6 +1963,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 with self.subTest(separator=separator):
                     result = rewrite_edition_tags(root, page, source, {"code": "fr"})
                     self.assertEqual(result, prefix + 'href="../path/?a=1&amp;b=2">Go</a>')
+
+    def test_citation_urls_follow_their_sources_across_editions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from website_references import html_references
+
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            for tag in ("blockquote", "q", "ins", "del"):
+                source = f'<{tag} cite="../evidence.pdf#page=3">Text</{tag}>'
+                self.assertEqual(html_references(source), ["../evidence.pdf#page=3"])
+                output = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"})
+                self.assertIn('cite="../../evidence.pdf#page=3"', output)
+            self.assertEqual(html_references('<span cite="example">Text</span>'), [])
 
     def test_localized_link_skips_attribute_examples_in_quoted_text(self):
         from website_i18n import apply_edits, attribute_edit
@@ -2275,22 +2323,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
         start, end = "<!-- website:languages:start -->", "<!-- website:languages:end -->"
         example = f'<script>const sample = "{start}keep{end}";</script>'
         picker = '<details class="language-picker"></details>'
-        source = f"<head>{example}{start}old{end}</head><body>{picker}</body>"
-        with patch.object(website_i18n, "language_markup", return_value=(picker, "alternate")):
+        old = '<link rel="alternate" href="/old/">'
+        alternate = '<link rel="alternate" href="/new/">'
+        source = f"<head>{example}{start}{old}{end}</head><body>{picker}</body>"
+        with patch.object(website_i18n, "language_markup", return_value=(picker, alternate)):
             result = website_i18n.replace_language_markup(source, Path("."), "index.html", "en", {"en"})
             self.assertIn(example, result)
-            self.assertIn(start + "\nalternate\n" + end, result)
-            self.assertEqual(result.count("alternate"), 1)
+            self.assertIn(start + "\n" + alternate + "\n" + end, result)
+            self.assertEqual(result.count(alternate), 1)
             recovered = start.replace("-->", "--!>")
             declaration = "<!website:languages:start>"
             for opener, prefix in ((recovered, ""), (start, declaration)):
                 with self.subTest(opener=opener, prefix=prefix):
-                    input_html = source.replace(start + "old", prefix + opener + "old")
+                    input_html = source.replace(start + old, prefix + opener + old)
                     result = website_i18n.replace_language_markup(input_html, Path("."), "index.html", "en", {"en"})
-                    self.assertIn(prefix + opener + "\nalternate\n" + end, result)
+                    self.assertIn(prefix + opener + "\n" + alternate + "\n" + end, result)
                     self.assertIn(example, result)
             with self.assertRaisesRegex(ValueError, "index.html"):
-                website_i18n.replace_language_markup(source.replace("old" + end, ""), Path("."), "index.html", "en", {"en"})
+                website_i18n.replace_language_markup(source.replace(old + end, ""), Path("."), "index.html", "en", {"en"})
 
     def test_language_offer_labels_decorate_only_complete_editions(self):
         site = ROOT / "website/public"
@@ -2680,8 +2730,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             )
             self.assertIn('poster="../assets/localized/fr/figures/start.svg?v=2#frame"', output)
             self.assertIn('src="../clip.mp4"', output)
-            self.assertIn("https://example.org/cover.png", AUDIT.external_links(root))
+            self.assertIn("https://example.org/cover.png", AUDIT.external_links(root).links)
             self.assertIn("index.html: missing local target: assets/figures/start.svg?v=2#frame", VERIFY.check_site(site)[3])
+
+    def test_refresh_figure_labels_are_required_before_publishing_an_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<meta http-equiv="refresh" content="0; url=assets/figures/flow.svg#start">'
+                            '<meta http-equiv="refresh" content="0; url=https://example.org/other.svg">')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("flow.svg", "other.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:flow.svg", "Start"), keys)
+            self.assertNotIn(("figure:other.svg", "Start"), keys)
 
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2966,6 +3029,66 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
 
+    def test_omitted_head_and_body_end_tags_keep_pages_translatable(self):
+        body = '<main><p>Read <em>this</em></p></main>'
+        messages = {
+            ("page:guide", "Read {ph0}this{ph1}"): "Lire {ph0}ceci{ph1}",
+            ("page:guide", "Guide"): "Guide",
+        }
+        translated = '<main><p>Lire <em>ceci</em></p></main>'
+        for source, expected in (
+            (
+                '<html lang="en"><head><title>Guide</title><body>' + body + '</body></html>',
+                '<html lang="en"><head><title>Guide</title><body>' + translated + '</body></html>',
+            ),
+            (
+                '<html lang="en"><head><title>Guide</title></head><body>' + body + '</html>',
+                '<html lang="en"><head><title>Guide</title></head><body>' + translated + '</html>',
+            ),
+            (
+                '<html lang="en"><head><title>Guide</title></head><body>' + body,
+                '<html lang="en"><head><title>Guide</title></head><body>' + translated,
+            ),
+            (
+                '<html lang="en"><head><title>Guide</title></html>',
+                '<html lang="en"><head><title>Guide</title></html>',
+            ),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    [text for _, text, *_ in prose_units(source, "guide")],
+                    ["Read {ph0}this{ph1}", "Guide"] if body in source else ["Guide"],
+                )
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages), expected,
+                )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<html><head><title>Guide</title><body><em>One")
+
+    def test_omitted_head_closes_when_body_content_starts(self):
+        prefix = "<html><head><title>Guide</title> \n"
+        messages = {
+            ("page:guide", "Guide"): "Guide",
+            ("page:guide", "Read this"): "Lire ceci",
+            ("page:guide", "Next"): "Ensuite",
+        }
+        for first, translated, boundary, units in (
+            ("Read this", "Lire ceci", "Read this", ["Read this", "Next", "Guide"]),
+            ("&nbsp;Read this", "&nbsp;Lire ceci", "&nbsp;", ["Read this", "Next", "Guide"]),
+            ("<svg><title>Art</title></svg>", "<svg><title>Art</title></svg>", "<svg>", ["Next", "Guide"]),
+            ("<math><mi>x</mi></math>", "<math><mi>x</mi></math>", "<math>", ["Next", "Guide"]),
+        ):
+            with self.subTest(first=first):
+                source = prefix + first + "<p>Next</p></html>"
+                document = Document(source)
+                head = next(node for node in document.nodes if node.tag == "head")
+                self.assertEqual(head.end_start, len(prefix) + first.index(boundary))
+                self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], units)
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    prefix + translated + "<p>Ensuite</p></html>",
+                )
+
     def test_omitted_list_item_end_tags_keep_each_item_translatable(self):
         source = (
             "<main><ul><li>First<li>Second</ul>"
@@ -3078,6 +3201,30 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "<main><table><caption>Lire <code>keep</code> puis <em>this</em></caption>"
             "<tr><td>Cellule</td></tr></table>"
             "<table><caption>Légende</caption><tr><td>Suivant</td></tr></table></main>",
+        )
+
+    def test_visible_choice_and_track_labels_translate_without_changing_values(self):
+        source = (
+            '<select><optgroup label="Languages"><option label="French" value="fr">FR</option>'
+            '<option translate="no" label="Original" value="original"></option></optgroup></select>'
+            '<video><track label="Captions" srclang="en" src="captions.vtt"></video>'
+            '<div label="Metadata"></div>'
+        )
+        messages = {
+            ("page:guide", "Languages"): "Langues",
+            ("page:guide", "French"): "Français",
+            ("page:guide", "Captions"): "Sous-titres",
+        }
+        self.assertEqual(
+            {(context, text) for context, text, *_ in website_i18n.attribute_units(source, "guide")},
+            set(messages),
+        )
+        self.assertEqual(
+            website_i18n.render_attributes(source, "guide", messages),
+            '<select><optgroup label="Langues"><option label="Français" value="fr">FR</option>'
+            '<option translate="no" label="Original" value="original"></option></optgroup></select>'
+            '<video><track label="Sous-titres" srclang="en" src="captions.vtt"></video>'
+            '<div label="Metadata"></div>',
         )
 
     def test_omitted_option_end_tags_keep_choices_translatable(self):
@@ -3342,9 +3489,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         self.assertEqual(parser.direction, language["dir"])
                     if parser.translation_fallback:
                         self.assertTrue(parser.noindex)
-                        self.assertNotIn(code, parser.alternates)
+                        self.assertNotIn(code.lower(), parser.alternates)
                     else:
-                        self.assertEqual(parser.alternates[code], WEBSITE.page_url(site, path))
+                        self.assertEqual(parser.alternates[code.lower()], WEBSITE.page_url(site, path))
                     self.assertEqual(parser.alternates, english.alternates)
                     self.assertTrue(set(parser.copy_targets) <= parser.ids)
         for fixture in WEBSITE.NOTES_FIXTURES:

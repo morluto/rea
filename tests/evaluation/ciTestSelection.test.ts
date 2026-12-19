@@ -100,6 +100,24 @@ it("selects tests that mock a changed module with vi.doMock", () => {
   ]);
 });
 
+it("traces relative Vitest imports through helpers and type arguments", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const actual = "tests/evaluation/Actual.test.ts";
+  const mocked = "tests/evaluation/Mocked.test.ts";
+  const result = plan([changed], {
+    [changed]: "",
+    [direct]: 'import "./Value.js";',
+    [actual]: 'import "../fixtures/readValue.js";',
+    "tests/fixtures/readValue.ts":
+      'await vi.importActual<Value>("../../src/domain/Value.js");',
+    [mocked]: 'await vi.importMock("../../src/domain/Value.js");',
+    "tests/evaluation/Unrelated.test.ts":
+      '// vi.importActual("../../src/domain/Value.js");',
+  });
+  expect(selectedFiles(result)).toEqual([direct, actual, mocked]);
+});
+
 it("selects the policy tests for changes to the pull request title workflow", () => {
   const workflow = ".github/workflows/pr-title.yml";
   const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";
@@ -713,6 +731,27 @@ it("traces shared script modules to their tests and falls back for other consume
     plan(["scripts/build.mjs"], sources),
     "Input is not traced to tests: scripts/build.mjs",
   );
+});
+
+it("selects static URL template consumers alongside quoted fixture URLs", () => {
+  const fixture = "tests/fixtures/card.json";
+  const direct = "tests/boundary/mcp/card.test.ts";
+  const indirect = "tests/boundary/mcp/loader.test.ts";
+  const result = plan([fixture], {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/card.json", import.meta.url);',
+    [indirect]: 'import "../../fixtures/loader.js";',
+    "tests/boundary/mcp/example.test.ts":
+      'const example = "new URL(`../../fixtures/card.json`, base)";',
+    "tests/boundary/mcp/comment.test.ts":
+      "// new URL(`../../fixtures/card.json`, base)",
+    "tests/boundary/mcp/dynamic.test.ts":
+      "new URL(`../../fixtures/${name}`, base)",
+    "tests/fixtures/loader.ts": "new URL(`./card.json`, import.meta.url);",
+    "tests/boundary/mcp/unrelated.test.ts":
+      "new URL(`../../fixtures/card.json` + suffix, import.meta.url);",
+  });
+  expect(selectedFiles(result)).toEqual([direct, indirect]);
 });
 
 it("requires the complete fixture path on direct and transitive consumer edges", () => {

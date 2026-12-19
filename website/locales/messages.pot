@@ -15367,43 +15367,43 @@ msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:239
-#: website/public/assets/dino-demo.js:244
+#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:241
+#: website/public/assets/dino-demo.js:246
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:219
+#: website/public/assets/dino-demo.js:221
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:222
+#: website/public/assets/dino-demo.js:224
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:233
+#: website/public/assets/dino-demo.js:235
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:234
+#: website/public/assets/dino-demo.js:236
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:280
+#: website/public/assets/dino-demo.js:282
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-game check "
 "when rounded to three decimals."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:283
+#: website/public/assets/dino-demo.js:285
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed rule and "
@@ -15452,7 +15452,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:71 website/public/assets/main.js:230
+#: website/public/assets/main.js:71 website/public/assets/main.js:234
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15472,33 +15472,33 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:221
+#: website/public/assets/main.js:222
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:242
+#: website/public/assets/main.js:247
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
 
-#: website/public/assets/page.js:75
+#: website/public/assets/page.js:76
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:86
+#: website/public/assets/page.js:88
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:87 website/public/assets/page.js:90
+#: website/public/assets/page.js:89 website/public/assets/page.js:92
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:107 website/public/assets/page.js:112
+#: website/public/assets/page.js:109 website/public/assets/page.js:114
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""

@@ -134,6 +134,7 @@ async function initializeWebsite() {
 
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    event.currentTarget.getAttribute("target")?.toLowerCase() !== "_blank" &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -224,15 +225,19 @@ function initializeSectionCopy(t) {
     heading.after(button);
 
     let reset;
+    let revision = 0;
     button.addEventListener("click", async () => {
+      const current = ++revision;
       try {
         await navigator.clipboard.writeText(markdown);
+        if (current !== revision) return;
         button.textContent = t("Copied");
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
           button.textContent = label;
         }, 2000);
       } catch {
+        if (current !== revision) return;
         window.clearTimeout(reset);
         button.textContent = label;
         const field = document.createElement("textarea");

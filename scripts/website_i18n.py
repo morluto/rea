@@ -16,7 +16,7 @@ from urllib.parse import quote, unquote, urlunsplit
 
 import polib
 
-from website import ElementContext, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
 from website_references import local_reference, reference_attributes, refresh_target, srcset_attribute, srcset_candidates, srcset_references
 
 
@@ -187,9 +187,16 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
+        head = HeadTitleParser()
+        head.feed(source)
+        head.close()
+        self.implicit_head_start_position = head.implicit_head_start_position
         self.feed(source)
         self.close()
-        while len(self.stack) > 1 and self.stack[-1].namespace == "html" and self.stack[-1].tag == "p":
+        while (
+            len(self.stack) > 1 and self.stack[-1].namespace == "html"
+            and self.stack[-1].tag in ("p", "head", "body", "html")
+        ):
             self._close_implicit(self.stack[-1], len(source))
         if len(self.stack) != 1:
             raise ValueError(f"Unclosed HTML element: {self.stack[-1].tag}")
@@ -282,9 +289,25 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
+    def _start_implicit_head(self, position):
+        """Represent an omitted HTML head start tag in the source-position tree."""
+        parent = self.dom_stack[-1]
+        head = Node("head", [], position, position, self.getpos()[0], parent=parent)
+        head.end_start = head.end = position
+        parent.children.append(head)
+        self.nodes.append(head)
+        self.stack.append(head)
+        self.dom_stack.append(head)
+        self.elements.start("head", [], False)
+        self.element_nodes.append(head)
+
     def _start_tag(self, tag, attrs, *, self_closing):
         start = self.position()
+        if tag not in HeadTitleParser.HEAD_CONTENT and (head := self._open_head()):
+            self._close_implicit(head, start)
         namespace = self.elements.namespace_for(tag, attrs)
+        if self.getpos() == self.implicit_head_start_position:
+            self._start_implicit_head(start)
         if namespace == "html" and tag == "li":
             self._close_implied_list_item(start)
         if namespace == "html" and tag in ("dt", "dd"):
@@ -350,6 +373,14 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
+        if tag in ("body", "html") and (head := self._open_head()):
+            self._close_implicit(head, self.position())
+        if tag == "html":
+            while (
+                len(self.stack) > 1 and self.stack[-1].namespace == "html"
+                and self.stack[-1].tag in ("p", "body")
+            ):
+                self._close_implicit(self.stack[-1], self.position())
         if tag in ("optgroup", "datalist", "select"):
             self._close_implied_item(self.position(), ("option",), OPTION_SCOPE_BOUNDARIES)
         if tag in ("datalist", "select"):
@@ -387,8 +418,25 @@ class Document(HTMLParser):
         node.parent.children.append(node)
         self.nodes.append(node)
 
+    def _open_head(self):
+        node = self.stack[-1]
+        return node if node.tag == "head" and node.namespace == "html" else None
+
+    def _record_text(self, start, end):
+        if head := self._open_head():
+            raw = self.source[start:end]
+            content = raw.lstrip(" \t\r\n\f")
+            if unescape(content).strip(" \t\r\n\f"):
+                body_start = end - len(content)
+                if start < body_start:
+                    head.children.append((start, body_start))
+                self._close_implicit(head, body_start)
+                start = body_start
+        self.dom_stack[-1].children.append((start, end))
+
     def handle_data(self, data):
-        self.dom_stack[-1].children.append((self.position(), self.position() + len(data)))
+        start = self.position()
+        self._record_text(start, start + len(data))
 
     def handle_entityref(self, name):
         self.record_reference(len(name) + 1)
@@ -401,7 +449,7 @@ class Document(HTMLParser):
         end = start + length
         if self.source.startswith(";", end):
             end += 1
-        self.dom_stack[-1].children.append((start, end))
+        self._record_text(start, end)
 
 
 def translation_disabled(node):
@@ -519,6 +567,8 @@ def document_attribute_units(document, path):
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
+        if node.namespace == "html" and node.tag in ("option", "optgroup", "track"):
+            names.add("label")
         if node.tag == "meta":
             name, property_key = head_meta_keys(node.attrs)
             if name in {"description", "twitter:image:alt"} or property_key == "og:image:alt":
@@ -980,6 +1030,9 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        refresh = refresh_target(node.tag, node.attrs)
+        if refresh is not None:
+            references.append(refresh[2])
         for value in references:
             reference = local_reference(value)
             if reference is not None:

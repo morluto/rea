@@ -91,4 +91,44 @@ await test("copy one guide section and recover from a denied clipboard write", a
   await field.press("Escape");
   assert.equal(await field.count(), 0);
   assert.ok(await button.evaluate((el) => document.activeElement === el));
+
+  await t.test(
+    "a late denial cannot replace a newer successful copy",
+    async () => {
+      await page.evaluate(() => {
+        const first = Promise.withResolvers();
+        window.denyFirstWrite = () => first.reject(new Error("Denied"));
+        let writes = 0;
+        navigator.clipboard.writeText = () =>
+          ++writes === 1 ? first.promise : Promise.resolve();
+      });
+      await button.press("Enter");
+      await button.press("Enter");
+      await page.evaluate(() => window.denyFirstWrite());
+      assert.equal(await field.count(), 0);
+      assert.equal(await button.textContent(), "Copied");
+      assert.ok(await button.evaluate((el) => document.activeElement === el));
+    },
+  );
+
+  await t.test(
+    "a late success cannot replace the retry's manual copy prompt",
+    async () => {
+      await page.evaluate(() => {
+        const first = Promise.withResolvers();
+        window.finishFirstWrite = first.resolve;
+        let writes = 0;
+        navigator.clipboard.writeText = () =>
+          ++writes === 1 ? first.promise : Promise.reject(new Error("Denied"));
+      });
+      await button.press("Enter");
+      await button.press("Enter");
+      await field.waitFor({ timeout: 5000 });
+      await page.evaluate(() => window.finishFirstWrite());
+      assert.equal(await button.textContent(), "Copy section as Markdown");
+      assert.equal(await field.inputValue(), text);
+      assert.ok(await field.evaluate((el) => document.activeElement === el));
+      await field.press("Escape");
+    },
+  );
 });

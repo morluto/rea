@@ -13,10 +13,11 @@ wrote version 24, 2020.3.49f1 version 27, 2022.3.30f1
 wrote version 29, 2022.3.62f3 wrote 31 and 6000.4.2f1 wrote 39; other Unity
 releases that write these numbers have not been checked. Metadata version 108
 starts with Unity 6000.6.0b1 in [Cpp2IL's version mapping](https://github.com/SamboyCoding/Cpp2IL/blob/01c17484266c56bec55d8cca7880b69e897354c8/LibCpp2IL/Metadata/Il2CppMetadata.cs#L197).
-For that version, REA fails with `unsupported-version`. When the assumed header
-and section extents validate, the failure includes partial header facts and a
-bounded metadata string sample. It does not decode type, method, literal or binary layouts,
-and the assumed layout has not been verified against a real producer file. Other
+For version 108, a short header and an unsupported layout produce different
+[failures](#failures). When the assumed header and section extents validate,
+the `unsupported-version` failure includes partial header facts and a bounded
+metadata string sample. REA does not decode type, method, literal or binary
+layouts, and the assumed layout has not been verified against a real producer file. Other
 versions are rejected as unsupported. Version 24 decoding covers the 264-byte header layout
 used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from
 the version number and are refused when their header or records differ. The path
@@ -572,10 +573,13 @@ target. The file is atomically published with exclusive creation; an existing de
 
 A file whose magic is not `0xFAB11BAF` fails as an unsupported target with
 `unrecognized-magic`. The file may be encrypted or may not be IL2CPP metadata.
-A version other than 24, 27, 29, 31 or 39 fails as an unsupported target with
-`unsupported-version`. Version 108 fails the same way; when its assumed header
-and sections validate, the failure carries the partial header and bounded string
-observation described above. Other unsupported versions are plain rejections.
+For version 108, check the file size before interpreting the failure. If the
+magic and version are present but the file ends before the assumed 500-byte
+header is complete, REA reports `truncated-header`. Retrieve the complete
+file and retry. At 500 bytes or more, REA reports `unsupported-version` and
+includes partial observations only when the assumed header and sections
+validate. Other unsupported versions return `unsupported-version` without
+partial observations.
 
 Damaged metadata is refused as a malformed target: an `unsupported_target`
 refusal whose `details.path` is the metadata file, `details.format` is

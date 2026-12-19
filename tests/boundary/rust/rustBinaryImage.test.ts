@@ -513,6 +513,23 @@ it("keeps the container's truncated failure and its facts unchanged", async () =
   });
 });
 
+it("reports a dependency zlib stream cut inside its trailer as truncated", async () => {
+  const bytes = createRustImage({
+    format: "elf",
+    payload: rustDependencyPayload().subarray(0, -1),
+  });
+  const cause = await thrown(() => inspectImage(bytes));
+  expect(cause).toBeInstanceOf(ParseFailureError);
+  expect(cause).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "rust-auditable",
+      offset: 1024,
+      field: "section",
+    },
+  });
+});
+
 it("does not read SHT_NOBITS dependency sections as stored bytes", async () => {
   const bytes = createRustImage({ format: "elf" });
   bytes.writeUInt32LE(8, 384 + 4);

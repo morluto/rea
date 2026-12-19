@@ -23,6 +23,22 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id=""></div><code id="command">rea setup</code>'
+                '<button data-copy>Copy</button><button data-copy="">Copy</button>'
+                '<button data-copy="command">Copy</button><button>Other</button>'
+                '<template><button data-copy="">Inert</button></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "copy target" in error],
+            ["index.html: empty copy target"] * 2,
+        )
+
     def test_template_descendants_do_not_supply_live_structure_or_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -373,6 +389,25 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
 
 
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
+    def test_html_style_attributes_check_local_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title><meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><div style="background:url(present.png)" style="background:url(duplicate.png)"></div>'
+                '<div style="background:image-set(&quot;missing.png&quot; 2x); /* url(comment.png) */"></div>'
+                '<template><img style="background:url(inert.png)"></template>'
+                '<p style="mask:url(missing.svg#mask)">Guide</p></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual([error for error in errors if error.startswith("index.html:")], [
+            "index.html: missing local target: missing.png",
+            "index.html: missing local target: missing.svg#mask",
+        ])
+        self.assertEqual(references, 3)
+
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -444,6 +479,18 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         self.assertTrue(any("index.html is missing" in error for error in errors))
 
 
+    def test_css_namespace_identifiers_are_not_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "app.css").write_text(
+                '@import url(base.css); @namespace svg url(namespaces/svg);'
+                'svg|a { background: url(icon.png) }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("app.css:")], [
+                "app.css: missing local target: base.css",
+                "app.css: missing local target: icon.png",
+            ])
+
 class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
     def test_svg_inline_styles_check_local_urls_in_declarations(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -504,6 +551,21 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 7)
+
+    def test_svg_use_requires_a_local_symbol_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<use href="#cafe%C3%A9"/><use xlink:href="#gone"/><use href="#missing"/>'
+                '<use href="#ok" xlink:href="#ignored"/><a href="#gone"/>'
+                '<use href="#icon\u00a0"/><use href="#icon%C2%A0"/>'
+                '<symbol id="cafeé"/><path id="ok"/><path id="icon\u00a0"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+                "sprite.svg: missing SVG fragment: #gone",
+                "sprite.svg: missing SVG fragment: #missing",
+            ])
 
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -578,6 +640,75 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
+    def test_unresolvable_asset_keeps_other_page_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "index.html").write_text('<img src="bad.png"><img src="missing.png">')
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "bad.png":
+                    raise OSError("path too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_site(site)[3]
+            self.assertIn("index.html: cannot resolve local target: bad.png (path too long)", errors)
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_unresolvable_hreflang_is_reported_once_and_keeps_other_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            target = "https://rea.tools/loop/"
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<link rel="alternate" hreflang="fr" href="' + target + '">'
+                '</head><body><h1>Guide</h1><img src="missing.png"></body></html>'
+            )
+            resolve = Path.resolve
+            failures = []
+
+            def resolve_path(path):
+                if path == site / "loop":
+                    failures.append(path)
+                    raise RuntimeError("symlink loop")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                _, _, count, errors = VERIFY.check_site(site)
+            self.assertEqual(failures, [site / "loop"])
+            self.assertEqual(count, 1)
+            self.assertEqual(
+                errors.count(f"index.html: cannot resolve local target: {target} (symlink loop)"),
+                1,
+            )
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_unresolvable_repository_link_keeps_other_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text("[loop](loop.md) [missing](missing.md)")
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "loop.md":
+                    raise OSError("name too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_repository_links(root)
+            self.assertEqual(errors, [
+                "website/guide.md: cannot resolve local target: loop.md (name too long)",
+                "website/guide.md: missing repository target: missing.md",
+            ])
+
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -881,6 +1012,70 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
                 )
             ]
         self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
+
+
+class WebsiteLanguageTagChecks(unittest.TestCase):
+    def test_language_tags_compare_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (("index.html", "EN"), ("zh-CN/index.html", "zh-cn")):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Guide</title>'
+                    '<meta name="robots" content="noindex"></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "needs lang=" in error
+            ]
+        self.assertEqual(errors, [])
+
+    def test_duplicate_search_titles_group_case_variants_of_a_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (
+                ("index.html", "en"),
+                ("sections/index.html", "EN"),
+                ("fr/index.html", "fr"),
+            ):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Shared title</title></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            duplicates = [
+                error for error in VERIFY.check_site(site)[3]
+                if "duplicate search title" in error
+            ]
+        self.assertEqual(duplicates, ["sections/index.html: duplicate search title 'Shared title'"])
+
+    def test_mismatched_language_tags_still_report_the_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            page = site / "fr/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<html lang="de"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "needs lang=" in error
+            ]
+        self.assertEqual(errors, ["fr/index.html: needs lang=fr and exactly one h1"])
 
 
 class WebsiteHeadBoundaryChecks(unittest.TestCase):

@@ -537,3 +537,41 @@ await test("aegis demo keeps working without translations and applies them when 
     releaseLabels();
   }
 });
+
+await test("finishing a keyboard calculation moves focus from disabled equals to reset", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  const key = (name) => page.locator(`[data-percent-key="${name}"]`);
+  await key("percent").press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "220",
+  );
+  assert.equal(await key("equals").isDisabled(), true);
+  assert.equal(
+    await key("reset").evaluate((button) => button === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "10",
+  );
+  await key("percent").press("Enter");
+  await key("equals").evaluate((button) => button.click());
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "220",
+  );
+  assert.equal(
+    await key("percent").evaluate(
+      (button) => button === document.activeElement,
+    ),
+    true,
+  );
+});

@@ -11,6 +11,7 @@ import {
   abortIfNeeded,
   assertArtifactSelectedSource,
   artifactFormatFailure,
+  truncatedArtifact,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -81,6 +82,7 @@ import {
   hasDfuSePrefix,
 } from "../../domain/firmware/dfuse.js";
 import {
+  dosMzFixedHeaderTruncation,
   observeMzWindowsHeader,
   type MzWindowsHeaderRecordEvidence,
 } from "../../domain/dosMz.js";
@@ -475,6 +477,16 @@ const classifyRootFormat = async (
   }
   if (nesContainerFormat(evidence.prefix) !== undefined)
     return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  const mzTruncation = dosMzFixedHeaderTruncation(
+    evidence.prefix,
+    archiveBytes,
+  );
+  if (mzTruncation !== undefined)
+    throw truncatedArtifact(
+      "dos-mz",
+      `DOS MZ fixed header requires ${String(mzTruncation.requiredBytes)} bytes, but the file is ${String(mzTruncation.availableBytes)} bytes.`,
+      mzTruncation,
+    );
   const classificationPath = artifactNameForClassification(
     selectedPath ?? path,
     path,

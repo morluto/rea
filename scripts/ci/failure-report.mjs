@@ -489,7 +489,7 @@ export function createGitHubApi({
       };
       for (const conclusion of ["failure", "timed_out"])
         await readPage(conclusion);
-      if (defaultBranch && runs.some((run) => run.event === "pull_request")) {
+      if (defaultBranch && overflow.size > 0) {
         for (const conclusion of overflow)
           await readPage(conclusion, defaultBranch);
       }

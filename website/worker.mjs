@@ -100,6 +100,33 @@ const htmlFallback = async (original, request, probeChanged, env) => {
   return env.ASSETS.fetch(request);
 };
 
+async function fetchSidecar(env, request) {
+  try {
+    return await env.ASSETS.fetch(request);
+  } catch (error) {
+    console.warn("Markdown asset lookup failed", error);
+    return null;
+  }
+}
+
+async function lookupMarkdown(env, markdown, request, useMarkdown) {
+  const candidate = await fetchSidecar(
+    env,
+    useMarkdown
+      ? new Request(markdown, request)
+      : new Request(markdown, { method: "HEAD" }),
+  );
+  const metadata =
+    useMarkdown && [304, 412, 416].includes(candidate?.status)
+      ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
+      : candidate;
+  if (!metadata?.ok || mediaType(metadata) === "text/html") {
+    await candidate?.body?.cancel();
+    return null;
+  }
+  return candidate;
+}
+
 export default {
   async fetch(request, env) {
     if (!["GET", "HEAD"].includes(request.method))
@@ -136,19 +163,8 @@ export default {
     markdown.pathname = url.pathname.endsWith("/")
       ? `${url.pathname}index.md`
       : url.pathname.slice(0, -5) + ".md";
-    const candidate = await env.ASSETS.fetch(
-      useMarkdown
-        ? new Request(markdown, request)
-        : new Request(markdown, { method: "HEAD" }),
-    );
-    const metadata =
-      useMarkdown && [304, 412, 416].includes(candidate.status)
-        ? await env.ASSETS.fetch(new Request(markdown, { method: "HEAD" }))
-        : candidate;
-    if (!metadata.ok || mediaType(metadata) === "text/html") {
-      await candidate.body?.cancel();
-      return htmlFallback(original, request, probeChanged, env);
-    }
+    const candidate = await lookupMarkdown(env, markdown, request, useMarkdown);
+    if (!candidate) return htmlFallback(original, request, probeChanged, env);
     const response = new Response(
       useMarkdown ? candidate.body : original.body,
       useMarkdown ? candidate : original,

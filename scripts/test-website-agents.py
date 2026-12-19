@@ -1,6 +1,7 @@
 """Check the public build artifacts and Markdown content contract."""
 
 import hashlib
+from html import escape
 import json
 from pathlib import Path
 import tempfile
@@ -216,6 +217,21 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["sections"], [["Get started", "intro"]])
             self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
 
+    def test_hidden_main_does_not_replace_the_active_guide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main hidden><h1>Inactive</h1></main>'
+                            '<main><h1>Current</h1><p>Live guide</p></main></body></html>')
+            prepare_markdown(site)
+            markdown = page.with_suffix(".md").read_text()
+            self.assertIn("Live guide", markdown)
+            self.assertNotIn("Inactive", markdown)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "Current")
+            self.assertIn("Inactive", page.read_text())
+
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -325,13 +341,14 @@ class AgentPublishingChecks(unittest.TestCase):
         parser = MarkdownIt("commonmark")
         url = "https://rea.tools/guides/demo/trace.png"
         labels = ("array[0] and ](other.png) or [", r"existing \](other.png)", "trailing \\")
+        labels += ("Use &copy; or &#65; with <file> and *literal*",)
         for label in labels:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
                 page = site / "guides/demo/index.html"
                 page.parent.mkdir(parents=True)
                 page.write_text('<html><head></head><body><main><section class="article-section" id="fig">'
-                                f'<h2>Figure</h2><img src="trace.png" alt="{label}">'
+                                f'<h2>Figure</h2><img src="trace.png" alt="{escape(label)}">'
                                 '</section></main></body></html>')
                 prepare_markdown(site)
                 payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
@@ -362,6 +379,30 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([link.get_text() for link in rendered.find_all("a")], list(labels))
                 self.assertIn('`[literal]`', content)
 
+    def test_resource_titles_with_trailing_backslashes_keep_links_and_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from website_references import parse_markdown
+
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="paths">'
+                            '<h2>Paths</h2><a href="/docs/" title="&amp;copy; C:\\">Docs</a>'
+                            '<img src="/chart.png" title="&amp;#65; D:\\" alt="Chart"></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["paths"]):
+                resources = [
+                    (child.type, child.attrGet("href" if child.type == "link_open" else "src"), child.attrGet("title"))
+                    for token in parse_markdown(content)
+                    for child in token.children or []
+                    if child.type in ("link_open", "image")
+                ]
+                self.assertEqual(resources, [
+                    ("link_open", "https://rea.tools/docs/", "&copy; C:\\"),
+                    ("image", "https://rea.tools/chart.png", "&#65; D:\\"),
+                ])
+
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
 
@@ -381,6 +422,23 @@ class AgentPublishingChecks(unittest.TestCase):
                     "https://rea.tools/guides/demo/api?q=1&copy;=2&#65;",
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
+
+    def test_literal_link_syntax_does_not_create_exported_links(self):
+        from website_references import markdown_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Example</h2><p>Type [label](path) or ![alt](image.png).</p>'
+                            '<a href="real">Real</a></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                self.assertEqual(list(markdown_references(content)), ["https://rea.tools/guides/demo/real"])
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertIn("Type [label](path) or ![alt](image.png).", rendered.get_text())
 
     def test_markdown_prose_keeps_literal_tags_and_entity_examples(self):
         from website_references import parse_markdown

@@ -29,6 +29,7 @@ if (search && input && status && empty) {
   });
   input.addEventListener("input", filterContributors);
   input.addEventListener("search", filterContributors);
+  window.addEventListener("pageshow", filterContributors);
   filterContributors();
   search.hidden = false;
   import("./i18n.js").then(

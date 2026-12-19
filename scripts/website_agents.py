@@ -31,7 +31,7 @@ def escape_markdown_label(text):
 
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
-        if text and "a" in parent_tags:
+        if text and ("a" in parent_tags or "[" in text or "]" in text):
             text = escape_markdown_label(text)
         text = super().escape(text, parent_tags)
         text = escape_entity_prefixes(text)
@@ -180,7 +180,7 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        main = soup.find("main")
+        main = soup.find("main", hidden=False)
         if main is None:
             continue
         for node in main.find_all(excluded):
@@ -195,12 +195,15 @@ def prepare_markdown(site):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
             elif node.name == "img" and node.has_attr("alt"):
-                node["alt"] = escape_markdown_label(node["alt"])
+                label = escape_entity_prefixes(escape_markdown_label(node["alt"]))
+                node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
                     destination = escape_entity_prefixes(destination)
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
+            if node.name in {"a", "img"} and node.get("title"):
+                node["title"] = escape_entity_prefixes(node["title"].replace("\\", "\\\\"))
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()

@@ -309,16 +309,44 @@ const untracedInput = (path) =>
 
 const SPECIFIER =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
-const STATIC_IMPORT_TEMPLATE =
-  /\bimport\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
-const mockedSpecifiers = function* (source) {
-  if (!source.includes("mock") && !source.includes("doMock")) return;
+const staticTemplateSpecifiers = function* (source) {
+  if (!source.includes("`.")) return;
+  const { tokens } = tokenize(source);
+  for (const [index, token] of tokens.entries()) {
+    if (
+      token.kind !== "string" ||
+      token.opensSubstitution ||
+      source[token.start] !== "`"
+    )
+      continue;
+    if (tokens[index - 1]?.text !== "(") continue;
+    const callee = tokens[index - 2]?.text;
+    if (
+      callee !== "import" &&
+      !(callee === "URL" && tokens[index - 3]?.text === "new")
+    )
+      continue;
+    const next = tokens[index + 1]?.text;
+    if (next !== "," && next !== ")") continue;
+    const end = source.indexOf("`", token.start + 1);
+    if (end < 0) continue;
+    const path = source.slice(token.start + 1, end);
+    if (
+      !path.includes("\\") &&
+      (path.startsWith("./") || path.startsWith("../"))
+    )
+      yield path;
+  }
+};
+const vitestImports = ["mock", "doMock", "importActual", "importMock"];
+const vitestSpecifiers = function* (source) {
+  if (!vitestImports.some((method) => source.includes(method))) return;
   const { tokens } = tokenize(source);
   for (let index = 0; index < tokens.length; index += 1) {
     if (tokens[index].kind !== "id" || tokens[index].text !== "vi") continue;
     if (tokens[index + 1]?.text !== ".") continue;
     const method = tokens[index + 2]?.text;
-    if (method !== "mock" && method !== "doMock") continue;
+    if (!vitestImports.includes(method)) continue;
     const open = callOpenAfterTypeArguments(tokens, index + 3);
     if (open === undefined) continue;
     const argument = tokens[open + 1];
@@ -332,11 +360,8 @@ const mockedSpecifiers = function* (source) {
 const importsOf = (path, source) =>
   [
     ...Array.from(source.matchAll(SPECIFIER), ([, specifier]) => specifier),
-    ...Array.from(
-      source.matchAll(STATIC_IMPORT_TEMPLATE),
-      ([, specifier]) => specifier,
-    ).filter((specifier) => !specifier.includes("${")),
-    ...mockedSpecifiers(source),
+    ...staticTemplateSpecifiers(source),
+    ...vitestSpecifiers(source),
   ].flatMap((specifier) => {
     const target = posix.normalize(posix.join(posix.dirname(path), specifier));
     return [target, target.replace(/\.(m?)js$/u, ".$1ts")];

@@ -16,6 +16,7 @@ import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { expect, it, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { classifyArtifactBytesAtPath } from "../../fixtures/artifactClassification.js";
 import { inesFixture, nes2Fixture } from "../../fixtures/ines.js";
 import {
   inventoryArtifact,
@@ -43,6 +44,30 @@ const fileReadPrototype = async (
     await handle.close();
   }
 };
+
+it("recognizes an iNES header cut after the magic and reports it truncated", async () => {
+  const bytes = inesFixture().subarray(0, 8);
+  expect(classifyArtifactBytesAtPath("cut.nes", bytes)).toEqual({
+    kind: "container",
+    format: "ines",
+  });
+  const root = await createTestTempDirectory("rea-ines-cut-header-");
+  const path = join(root, "cut.nes");
+  await writeFile(path, bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "ines" },
+  });
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "ines",
+      field: "header",
+      offset: 0,
+    },
+  });
+});
 
 it("reuses scanned iNES region bytes for reconstruction without another full read", async () => {
   const root = await createTestTempDirectory("rea-ines-read-budget-");

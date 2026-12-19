@@ -366,6 +366,12 @@ or a pickle `PROTO` opcode for protocol 2–5, when the bytes are not a
 safetensors length followed by `{`. A protocol 0 or 1 stream is walked inside a
 PyTorch ZIP but is not detected as a standalone file.
 
+If the file contains only the `PROTO` marker (`0x80`), the protocol number
+is missing. `inspect-model-artifact --json` reports `unsupported_target` with
+`details.failure_kind` set to `truncated` and `details.offset` set to `0`.
+Retrieve the complete file before checking which protocol it uses. A lone
+`0x7f`, for example, does not identify a pickle and is reported as `malformed`.
+
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
 - `pytorch-zip`: the archive's single `<name>/data.pkl` record names the

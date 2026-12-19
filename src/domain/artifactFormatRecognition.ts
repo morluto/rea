@@ -195,7 +195,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) => {
     if (nesContainerFormat(prefix) === undefined) return undefined;
     const layout = parseInesLayout(prefix, fileSize);
-    return layout.ok
+    return layout.ok ||
+      (layout.error.kind === "truncated" && layout.error.field === "header")
       ? { state: "recognized", format: "ines" }
       : { state: "refused", format: "ines", reason: layout.error.detail };
   },

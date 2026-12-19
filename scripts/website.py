@@ -321,6 +321,7 @@ class HeadTitleParser(HTMLParser):
         self._elements = ElementContext()
         self.in_title = False
         self.titles = []
+        self.implicit_head_start_position = None
         self.head_end_position = None
         self.body_end_position = None
         self.html_end_position = None
@@ -346,6 +347,8 @@ class HeadTitleParser(HTMLParser):
             before_head_end = self.head_end_position is None
             head_content = self.HEAD_CONTENT if before_head_end else self.AFTER_HEAD_CONTENT
             if tag in head_content or (tag == "head" and before_head_end):
+                if before_head_end and not self.in_head and tag != "head":
+                    self.implicit_head_start_position = self.getpos()
                 self.in_head = True
             elif tag not in ("html", "head"):
                 self._start_body()
