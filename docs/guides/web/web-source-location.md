@@ -158,7 +158,11 @@ Summary returns the first metadata page (up to 64 matches and 1 MiB), with expli
 alternative remains in the parent, including duplicate reported names, distinct
 indexed-section/source indexes and generated-only segments. Page exhaustion describes
 the retained lookup alternatives; execution and deployment authenticity remain unknown.
-For another page, call `inspect_analysis_view` with the same retained parent:
+For each subsequent page, pass `coverage.next_offset` as `view.offset` to
+`inspect_analysis_view` with the same retained parent. Stop when it is `null`.
+The byte allowance can shorten a page, so advancing by the requested limit
+can skip matches. For example, if the first page reports `next_offset: 1`,
+continue with:
 
 ```json
 {
@@ -169,7 +173,7 @@ For another page, call `inspect_analysis_view` with the same retained parent:
   "view": {
     "kind": "source-location",
     "collection": "matches",
-    "offset": 64,
+    "offset": 1,
     "limit": 64
   }
 }
