@@ -3765,6 +3765,32 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn(("figure:flow.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
 
+    def test_embedded_stylesheet_assets_follow_the_edition(self):
+        from website_references import html_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<style>@import "../assets/base.css";'
+                      '@media screen { p { background: url(../assets/figures/map.svg#key) } }'
+                      'a { filter: url(#local); cursor: url(https://example.org/c), auto }</style>'
+                      '<template><style>b { background: url(../assets/figures/inert.svg) }</style></template>')
+            page.write_text(source)
+            result = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/map.svg"},
+            )
+            self.assertEqual(html_references(result, include_css=True), [
+                "../../assets/base.css", "../../assets/localized/fr/figures/map.svg#key",
+                "#local", "https://example.org/c",
+            ])
+            self.assertIn("url(../assets/figures/inert.svg)", result)
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Key")
+                        for name in ("map.svg", "inert.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:map.svg", "Key"), keys)
+            self.assertNotIn(("figure:inert.svg", "Key"), keys)
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
