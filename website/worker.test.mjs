@@ -469,6 +469,30 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
   }
 });
 
+await test("temporary sidecar failures keep HTML cache entries scoped to Accept", async () => {
+  for (const vary of ["Origin", "Origin, accept", "*"]) {
+    const env = assets({ markdownStatus: 503 });
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) => {
+      const response = await fetch(request);
+      if (!request.url.endsWith(".md")) response.headers.set("Vary", vary);
+      return response;
+    };
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", {
+        headers: { Accept: "text/html" },
+      }),
+      env,
+    );
+    assert.equal(
+      response.headers.get("Vary"),
+      vary === "Origin" ? "Origin, Accept" : vary,
+    );
+    assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
+    assert.equal(await response.text(), "<h1>Guide</h1>");
+  }
+});
+
 await test("a failed Markdown lookup preserves the page and its validators", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   const failure = new Error("sidecar unavailable");
@@ -495,6 +519,7 @@ await test("a failed Markdown lookup preserves the page and its validators", asy
     ]);
     warn.mock.resetCalls();
     assert.equal(response.status, status);
+    assert.equal(response.headers.get("Vary"), "Accept");
     assert.equal(response.headers.get("ETag"), '"html"');
     assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
     assert.equal(
@@ -526,6 +551,7 @@ await test("a failed Markdown metadata probe releases the conditional response",
     env,
   );
   assert.equal(canceled, true);
+  assert.equal(response.headers.get("Vary"), "Accept");
   assert.equal(await response.text(), "<h1>Guide</h1>");
 });
 
