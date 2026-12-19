@@ -234,6 +234,8 @@
 
 - Check quoted CSS `image()` sources for missing website assets and external links. [#21690](https://github.com/morluto/rea/pull/21690). Thanks @XiaoBinGan.
 
+- Report missing or invalid HTML popover targets during local website verification. [#21739](https://github.com/morluto/rea/pull/21739). Thanks @2SinceJuly.
+
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
 
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.

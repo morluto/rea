@@ -237,6 +237,8 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
+        self.popover_targets = []
+        self.popover_ids = set()
         self.form_ids = set()
         self.datalist_ids = set()
         self.non_labelable_ids = set()
@@ -255,8 +257,9 @@ class HtmlReferences(PageMetadata):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
+        input_type = (attributes.get("type") or "").lower()
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
-            tag == "input" and (attributes.get("type") or "").lower() == "image"
+            tag == "input" and input_type == "image"
         )
         candidate_attribute = srcset_attribute(tag, attributes)
         for attribute, applies in (
@@ -278,7 +281,7 @@ class HtmlReferences(PageMetadata):
             elif namespace != "html" or (
                 "-" not in tag
                 and tag not in ("button", "meter", "output", "progress", "select", "textarea")
-                and (tag != "input" or (attributes.get("type") or "").lower() == "hidden")
+                and (tag != "input" or input_type == "hidden")
             ):
                 self.non_labelable_ids.add(identifier)
             self.ids.add(identifier)
@@ -295,6 +298,12 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and "popover" in attributes:
+                self.popover_ids.add(identifier)
+            if "popovertarget" in attributes and (
+                tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
+            ):
+                self.popover_targets.append(attributes["popovertarget"] or "")
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -636,6 +645,13 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        for target in page.popover_targets:
+            if not target:
+                errors.append(f"{label}: empty popovertarget")
+            elif target not in page.ids:
+                errors.append(f"{label}: missing popovertarget target: {target}")
+            elif target not in page.popover_ids:
+                errors.append(f"{label}: popovertarget requires a popover element: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")
