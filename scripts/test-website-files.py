@@ -185,6 +185,23 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-flowto target: missing-next",
         ])
 
+    def test_copy_targets_cannot_use_attribute_values_or_template_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button data-copy="command">Copy</button><input id="command" value="rea setup">'
+                '<button data-copy="example">Copy</button><template id="example">rea setup</template>'
+                '<img id="picture" alt="rea setup"><button data-copy="picture">Copy</button>'
+                '<button data-copy="valid">Copy</button><code id="valid"><span>rea setup</span></code>'
+                '<template><button data-copy="command">Inert</button></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "copy target" in error], [
+            "index.html: copy target command cannot supply textContent: <input>",
+            "index.html: copy target example cannot supply textContent: <template>",
+            "index.html: copy target picture cannot supply textContent: <img>",
+        ])
+
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
