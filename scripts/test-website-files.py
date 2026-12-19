@@ -183,6 +183,9 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             site = Path(directory)
             (site / "index.html").write_text(
                 '<html lang="en"><head><title>Guide</title>'
+                '<link rel="PRELOAD" as="IMAGE" imagesrcset="present.png 1x, missing-preload.png 2x">'
+                '<link rel="preload" as="font" imagesrcset="ignored.png">'
+                '<link rel="icon" as="image" imagesrcset="ignored.png">'
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1>'
                 '<img src="present.png" srcset="present,comma.png 1x, missing.png 2x">'
@@ -199,11 +202,12 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             _, references, _, errors = VERIFY.check_site(site)
             errors = [error for error in errors if error.startswith("index.html:")]
         self.assertEqual(errors, [
+            "index.html: missing local target: missing-preload.png",
             "index.html: missing local target: missing.png",
             "index.html: missing local target: missing-wide.png",
             "index.html: missing local target: last.png",
         ])
-        self.assertEqual(references, 7)
+        self.assertEqual(references, 9)
 
     def test_markdown_srcset_candidates_are_repository_targets(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -211,11 +215,13 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             (root / "website").mkdir()
             (root / "website/present.png").touch()
             (root / "website/guide.md").write_text(
+                '<link rel="preload" as="image" imagesrcset="present.png 1x, preload.png 2x">\n'
                 '<img srcset="present.png future(1, phantom.png), missing.png 2x">\n',
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
         self.assertEqual(errors, [
+            "website/guide.md: missing repository target: preload.png",
             "website/guide.md: missing repository target: missing.png",
         ])
 
@@ -223,6 +229,7 @@ class WebsiteSrcsetChecks(unittest.TestCase):
         root = Path("project")
         page = root / "website/public/guides/demo/index.html"
         source = (
+            '<link rel="preload" as="image" imagesrcset="../../assets/figures/flow.svg 2x">'
             '<img src="../../assets/diagram.svg" '
             'srcset="../../assets/diagram.svg?v=2#start 1x, ../../assets/figures/flow.svg 2x, '
             'https://example.org/remote.png 3x, data:image/png;base64,AAAA 4x">'
@@ -233,6 +240,7 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             root, page, source, {"code": "fr", "dir": "ltr"},
             figures={"assets/figures/flow.svg"},
         )
+        self.assertIn('imagesrcset="../../../assets/localized/fr/figures/flow.svg 2x"', output)
         self.assertIn(
             'srcset="../../../assets/diagram.svg?v=2#start 1x, '
             '../../../assets/localized/fr/figures/flow.svg 2x, '
@@ -251,17 +259,18 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             page = root / "website/public/guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text(
+                '<link rel="preload" as="image" imagesrcset="../../assets/figures/preload.svg 1x">'
                 '<picture><source srcset="../../assets/figures/wide.svg 960w">'
                 '<img srcset="../../assets/figures/default.svg 1x"></picture>'
                 '<template><img srcset="../../assets/figures/inert.svg 1x"></template>',
                 encoding="utf-8",
             )
-            names = ("wide.svg", "default.svg", "inert.svg")
+            names = ("preload.svg", "wide.svg", "default.svg", "inert.svg")
             template = [SimpleNamespace(msgctxt=f"figure:{name}", msgid="Caption") for name in names]
             required = I18N.required_messages(root, page, template, runtime_labels=[])
             self.assertEqual(
                 {key for key in required if key[0].startswith("figure:")},
-                {("figure:wide.svg", "Caption"), ("figure:default.svg", "Caption")},
+                {("figure:preload.svg", "Caption"), ("figure:wide.svg", "Caption"), ("figure:default.svg", "Caption")},
             )
 
 
@@ -603,6 +612,23 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
 
 
 class WebsiteNamedAnchorChecks(unittest.TestCase):
+    def test_encoded_fragments_match_literal_or_once_decoded_anchors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            anchors = '<h2 id="a%20b">A</h2><a name="n%20p">N</a><div id="d e">D</div>'
+            links = '<a href="#a%20b">A</a><a href="#n%20p">N</a><a href="#d%20e">D</a><a href="#d%2520e">Bad</a>'
+            for name in ("index.html", "guide.md"):
+                (site / name).write_text(anchors + links, encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+            repository_errors = VERIFY.check_repository_links(root)
+        self.assertEqual(
+            [error for error in errors if "missing HTML fragment" in error],
+            ["index.html: missing HTML fragment: #d%2520e"],
+        )
+        self.assertEqual(repository_errors, ["website/guide.md: missing Markdown fragment: #d%2520e"])
+
     def test_named_anchors_inside_templates_are_inert(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

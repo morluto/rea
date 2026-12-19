@@ -13,7 +13,8 @@ import { isGitHubId } from "./workflow-run.mjs";
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
 const MAX_PULL_REQUEST_PAGES = 3;
-const MAX_WORKFLOW_RUN_PAGES = 10;
+const MAX_WORKFLOW_RUN_WINDOW_PAGES = 10;
+const MAX_WORKFLOW_RUN_PAGES = 20;
 const MAX_PULL_REQUEST_DETAILS = 40;
 const MAX_CONCURRENT_PULL_REQUEST_DETAILS = 4;
 const MAX_API_REQUESTS =
@@ -787,7 +788,7 @@ async function listPages(
     try {
       const rows = await readRows(page);
       pages += 1;
-      items.push(...parseRows(rows));
+      items.push(...parseRows(rows, page));
       if (rows.length < PAGE_SIZE || reachedTotal(items.length))
         return { items, pages, complete: true, error: null };
     } catch (cause) {
@@ -835,14 +836,75 @@ async function listOpenPullRequests({ requestGet, identity }) {
 }
 
 async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  const cutoffIso = new Date(cutoff).toISOString();
-  let created = encodeURIComponent(`>=${cutoffIso}`);
+  let requests = 0;
+  const requestPage = (endpoint) => {
+    if (requests >= MAX_WORKFLOW_RUN_PAGES)
+      throw new Error("lookup_request_budget_exhausted");
+    requests += 1;
+    return requestGet(endpoint);
+  };
+  const scan = async (start, end) => {
+    const first = await listWorkflowRunWindow({
+      requestPage,
+      identity,
+      start,
+      end,
+    });
+    if (first.split === undefined) return first;
+
+    const { through, count } = first.split;
+    const midpoint = Math.floor((start + through) / 2);
+    const recent = await scan(midpoint + 1, through);
+    const earlier = await scan(start, midpoint);
+    const rows = [...recent.items, ...earlier.items];
+    const known = new Map(
+      rows.map((row) => [positiveInteger(row.run.id), row]),
+    );
+    const complete =
+      recent.complete &&
+      earlier.complete &&
+      known.size === rows.length &&
+      known.size === count &&
+      !known.has(null) &&
+      first.items.every(
+        ({ run }) =>
+          known.get(positiveInteger(run.id))?.run.created_at === run.created_at,
+      );
+    return {
+      items: complete
+        ? rows
+        : [
+            ...rows,
+            ...first.items.filter(
+              ({ run }) => !known.has(positiveInteger(run.id)),
+            ),
+          ],
+      pages: first.pages + recent.pages + earlier.pages,
+      complete,
+      error: complete
+        ? null
+        : (recent.error ??
+          earlier.error ??
+          "workflow_run_inventory_incomplete"),
+    };
+  };
+  return scan(cutoff, undefined);
+}
+
+async function listWorkflowRunWindow({ requestPage, identity, start, end }) {
+  const cutoffIso = new Date(start).toISOString();
+  let created = encodeURIComponent(
+    end === undefined
+      ? `>=${cutoffIso}`
+      : `${cutoffIso}..${new Date(end).toISOString()}`,
+  );
   let expected;
   let countError;
+  let split;
   const inventory = await listPages(
-    MAX_WORKFLOW_RUN_PAGES,
+    MAX_WORKFLOW_RUN_WINDOW_PAGES,
     async (page) => {
-      const response = await requestGet(
+      const response = await requestPage(
         `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=${created}&per_page=${PAGE_SIZE}&page=${page}`,
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
@@ -861,27 +923,62 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
             countError ??= "workflow_run_inventory_incomplete";
         }
       }
-      const runs = response.workflow_runs;
-      if (page === 1 && expected !== undefined && runs.length === PAGE_SIZE) {
+      if (end !== undefined && count === undefined)
+        countError ??= "workflow_run_page_malformed";
+      return response.workflow_runs;
+    },
+    (rows, page) => {
+      let runs = rows;
+      if (end === undefined) {
+        if (!rows.every(isRecord))
+          throw new Error("workflow_run_page_malformed");
+      } else {
+        runs = rows.filter((run) => {
+          const time = parseGitHubTimestamp(run?.created_at);
+          return (
+            isRecord(run) &&
+            Number.isFinite(time) &&
+            time >= start &&
+            time <= end
+          );
+        });
+        if (runs.length !== rows.length)
+          countError ??= "workflow_run_page_malformed";
+      }
+      if (
+        page === 1 &&
+        countError === undefined &&
+        expected !== undefined &&
+        runs.length === PAGE_SIZE
+      ) {
         const newestCreatedAt = Math.max(
-          ...runs.map((run) => parseGitHubTimestamp(run?.created_at)),
+          ...runs.map((run) => parseGitHubTimestamp(run.created_at)),
         );
-        if (Number.isFinite(newestCreatedAt) && newestCreatedAt >= cutoff)
+        const through = end ?? newestCreatedAt;
+        if (
+          expected > MAX_WORKFLOW_RUN_WINDOW_PAGES * PAGE_SIZE &&
+          Number.isFinite(through) &&
+          through > start
+        )
+          split = { through, count: expected };
+        else if (
+          end === undefined &&
+          Number.isFinite(newestCreatedAt) &&
+          newestCreatedAt >= start
+        )
           created = encodeURIComponent(
             `${cutoffIso}..${new Date(newestCreatedAt).toISOString()}`,
           );
       }
-      return runs;
-    },
-    (rows) => {
-      if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
-      return rows.map((run) => ({
+      return runs.map((run) => ({
         run,
         associations: parseRunPullAssociations(run.pull_requests),
       }));
     },
-    (size) => countError === undefined && size === expected,
+    (size) =>
+      split !== undefined || (countError === undefined && size === expected),
   );
+  if (split !== undefined) return { ...inventory, complete: false, split };
   if (countError !== undefined)
     return {
       ...inventory,

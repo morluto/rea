@@ -84,6 +84,21 @@ Lowercase hex, LF and CRLF line endings, and trailing spaces or tabs are
 accepted. A CR not followed by LF is an invalid character. Failures apply to
 the whole file and return no partial regions.
 
+### Missing termination or a cut record
+
+After a valid first record, check whether the file ends between records or
+inside one. For example, an Intel HEX file containing only the data record
+`:0100000001FE` returns one region with `termination: "absent"` and unknown
+coverage. Appending a second line changes the result:
+
+- `:00000001FF` completes the image even without a final newline.
+- `:00000001F` at end of file is missing a checksum digit. Inspection fails
+  with `details.failure_kind: "truncated"`.
+- The same short line followed by LF or CRLF fails as `malformed`.
+
+Both failures identify line 2 and return no regions. Obtain the complete
+export before retrying. Adding a newline cannot restore a missing digit.
+
 ## Limits
 
 The file must be at most 128 MiB. Every data byte needs two hex digits, so the

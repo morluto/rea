@@ -22,7 +22,7 @@ import { recognizeUf2 } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
-import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
+import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
@@ -363,7 +363,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
-  whenClaimed("game-boy-rom", gameBoyRomRecognition),
+  when("game-boy-rom", hasGameBoyRomSignature),
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
   ({ prefix, fileSize }) =>

@@ -191,6 +191,29 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing notes.html",
         ])
 
+    def test_meta_refresh_targets_without_url_prefix_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.html").touch()
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content="0; present.html">'
+                '<meta http-equiv="refresh" content="0; missing.html">'
+                '<meta http-equiv="refresh" content="0; url-missing.html">'
+                '<meta http-equiv="refresh" content="5; \'missing-quoted.html\'">'
+                '<meta http-equiv="refresh" content="5">'
+                '<template><meta http-equiv="refresh" content="0; inert.html"></template>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html: missing local target:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing.html",
+            "index.html: missing local target: url-missing.html",
+            "index.html: missing local target: missing-quoted.html",
+        ])
+
     def test_meta_refresh_in_markdown_is_a_repository_reference(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -76,10 +76,10 @@ def markdown_ids(source):
     return parser.ids.union(named_anchors, next_suffix)
 
 
-def browser_fragment_id(fragment):
-    """Return an element ID browser navigation can target, excluding top and text directives."""
-    identifier = unquote(fragment.partition(":~:")[0])
-    return identifier if identifier and identifier.lower() != "top" else None
+def browser_fragment_ids(fragment):
+    literal = fragment.partition(":~:")[0]
+    decoded = unquote(literal)
+    return {literal, decoded} if literal and decoded.lower() != "top" else set()
 
 
 def read_utf8(path, label, errors):
@@ -166,11 +166,11 @@ def check_repository_links(root):
             elif repository_kind == "tree" and not target.is_dir():
                 errors.append(f"{label}: missing repository directory: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
-                identifier = browser_fragment_id(url.fragment)
-                if identifier is None:
+                identifiers = browser_fragment_ids(url.fragment)
+                if not identifiers:
                     continue
                 ids = ids_for(target)
-                if ids is not None and identifier not in ids:
+                if ids is not None and identifiers.isdisjoint(ids):
                     errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
@@ -225,7 +225,7 @@ class HtmlReferences(PageMetadata):
             reference = attributes.get(attribute)
             if reference is not None:
                 self.references.append(reference)
-        self.references.extend(srcset_references(tag, attributes.get("srcset")))
+        self.references.extend(srcset_references(tag, attributes))
         self.references.extend(refresh_references(tag, attrs))
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
@@ -464,11 +464,11 @@ def check_site(site):
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
             elif document_links and target in pages:
-                identifier = browser_fragment_id(url.fragment)
+                identifiers = browser_fragment_ids(url.fragment)
                 if (
-                    identifier is not None
-                    and identifier not in pages[target].ids
-                    and identifier not in pages[target].named_anchors
+                    identifiers
+                    and identifiers.isdisjoint(pages[target].ids)
+                    and identifiers.isdisjoint(pages[target].named_anchors)
                 ):
                     errors.append(f"{label}: missing HTML fragment: {reference}")
 

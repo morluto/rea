@@ -17,7 +17,7 @@ from urllib.parse import quote, unquote, urlunsplit
 import polib
 
 from website import ElementContext, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
-from website_references import local_reference, reference_attributes, refresh_target, srcset_candidates, srcset_references
+from website_references import local_reference, reference_attributes, refresh_target, srcset_attribute, srcset_candidates, srcset_references
 
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
@@ -828,10 +828,11 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
                 )
             replacements.append(attribute_edit(node, attribute, value))
-        srcset = node.attrs.get("srcset")
+        srcset_key = srcset_attribute(node.tag, node.attrs)
+        srcset = node.attrs.get(srcset_key)
         if srcset:
             edits = []
-            for reference, start, end in srcset_candidates(node.tag, srcset):
+            for reference, start, end in srcset_candidates(srcset):
                 value = relative_reference(
                     reference, source_path, output_path, site,
                     available, code, figures, resolved_site=resolved_site,
@@ -839,7 +840,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 if value != reference:
                     edits.append((start, end, value))
             if edits:
-                replacements.append(attribute_edit(node, "srcset", apply_edits(srcset, edits)))
+                replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
     return apply_edits(source, replacements)
 
 
@@ -909,7 +910,7 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
         if node.in_template:
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
-        references.extend(srcset_references(node.tag, node.attrs.get("srcset")))
+        references.extend(srcset_references(node.tag, node.attrs))
         for value in references:
             reference = local_reference(value)
             if reference is not None:

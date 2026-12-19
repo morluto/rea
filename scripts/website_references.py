@@ -8,7 +8,7 @@ from markdown_it import MarkdownIt
 from tinycss2 import parse_stylesheet
 import yaml
 
-from website import HeadTitleParser
+from website import HeadTitleParser, link_relations
 
 
 class ReferenceMarkdown(MarkdownIt):
@@ -78,9 +78,17 @@ def reference_attributes(tag):
     return attributes
 
 
-def srcset_candidates(tag, value):
+def srcset_attribute(tag, attributes):
+    if tag in ("img", "source"):
+        return "srcset"
+    if tag == "link" and "preload" in link_relations(attributes) and (attributes.get("as") or "").lower() == "image":
+        return "imagesrcset"
+    return None
+
+
+def srcset_candidates(value):
     """Yield each image candidate with its authored span, excluding descriptors."""
-    if tag not in ("img", "source") or not value:
+    if not value:
         return
     space = " \t\n\f\r"
     position = 0
@@ -108,8 +116,8 @@ def srcset_candidates(tag, value):
             yield reference, start, start + len(reference)
 
 
-def srcset_references(tag, value):
-    for reference, _, _ in srcset_candidates(tag, value):
+def srcset_references(tag, attributes):
+    for reference, _, _ in srcset_candidates(attributes.get(srcset_attribute(tag, attributes))):
         yield reference
 
 
@@ -121,12 +129,8 @@ def refresh_target(tag, attrs):
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
     if not separator or not re.fullmatch(delay_pattern, delay):
         return None
-    match = re.match(r"\s*url\s*=\s*", target, re.IGNORECASE)
-    if match is None:
-        return None
+    match = re.match(r"[ \t\n\f\r]*(?:url[ \t\n\f\r]*=[ \t\n\f\r]*)?", target, re.IGNORECASE)
     start = match.end()
-    while start < len(target) and target[start] in " \t\n\f\r":
-        start += 1
     if start >= len(target):
         return None
     end = len(target)
@@ -159,10 +163,7 @@ class _ReferenceParser(HeadTitleParser):
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value
             )
-            self.references.extend(
-                reference for key, value in attrs if key == "srcset"
-                for reference in srcset_references(tag, value)
-            )
+            self.references.extend(srcset_references(tag, dict(attrs)))
             self.references.extend(refresh_references(tag, attrs))
 
 
