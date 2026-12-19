@@ -18,7 +18,7 @@
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
 
-- Point Ghidra doctor at the installation instead of a new JDK when the installation's Java bounds cannot be read. Thanks @Plastic-time.
+- Point Ghidra doctor at the installation instead of a new JDK when the installation's Java bounds cannot be read. [#21765](https://github.com/morluto/rea/pull/21765). Thanks @Plastic-time.
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
