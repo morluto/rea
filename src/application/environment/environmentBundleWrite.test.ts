@@ -205,6 +205,20 @@ it("keeps tarball ownership when the admitted inode grows during output", async 
     expect(result.error.cleanup).toBeUndefined();
     expect(result.error.partialObservation).toBeUndefined();
     expect(result.error.message).not.toContain("invalidated");
+    await expect(readdir(directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const retry = await exportEnvironmentBundle({
+      ...inputs,
+      source: environmentServeSource(),
+      directory,
+      packageTarball: tarball,
+    });
+    expect(retry).toMatchObject({ ok: true, value: { status: "exported" } });
+    expect(
+      (await readFile(join(directory, "envs/grafana-example/rea-agents.tgz")))
+        .length,
+    ).toBe(3 * 1024 * 1024);
   } finally {
     writer.mockRestore();
   }
@@ -486,7 +500,9 @@ it.each([
         );
         expect(result.error.remediationAction).toContain("free disk space");
       } else expect(result.error.remediationAction).toBeUndefined();
-      expect(await readdir(directory)).not.toEqual([]);
+      await expect(readdir(directory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       writer.mockRestore();
     }
@@ -537,6 +553,9 @@ it
         ok: false,
         error: { operation: "environment-export" },
       });
+      if (result.ok) throw new Error("expected a publication refusal");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanup?.resources).toContain(directory);
       expect(await readdir(foreign)).toEqual([]);
       if (transition !== "symlink-parent")
         expect(await readFile(join(directory, "foreign.txt"), "utf8")).toBe(
