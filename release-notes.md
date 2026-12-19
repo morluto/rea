@@ -1786,6 +1786,7 @@
 * **json:** size single-part scalars without starting a stream ([#20745](https://github.com/morluto/rea/issues/20745)) ([6386501](https://github.com/morluto/rea/commit/6386501a65cd9a820f138343312b6c68b8598555))
 * **json:** skip sorting keys already in canonical order ([#20174](https://github.com/morluto/rea/issues/20174)) ([2c1f16a](https://github.com/morluto/rea/commit/2c1f16afc74fb4e29eb3899ba3127c3409aa0dc6))
 * **json:** skip the exact-number reviver when every JSON number is exact ([#20827](https://github.com/morluto/rea/issues/20827)) ([5727d06](https://github.com/morluto/rea/commit/5727d06c22b7b0ac7b1cadabb943f872e24842a3))
+* **jvm:** index constant pool entries by their byte offsets ([#21719](https://github.com/morluto/rea/issues/21719)) ([a2291f1](https://github.com/morluto/rea/commit/a2291f1bbecb4ed4af573b664290ae48be486198))
 * **jvm:** load only the selected source summary for CLI delivery ([#22040](https://github.com/morluto/rea/issues/22040)) ([f0e1c59](https://github.com/morluto/rea/commit/f0e1c59996064d0c7923525197196508ae262f89))
 * **jvm:** reuse verified class identity during inventory ([#20816](https://github.com/morluto/rea/issues/20816)) ([275253a](https://github.com/morluto/rea/commit/275253ac5ce66ff93240fe05085c701e2ff7f27a))
 * **jvm:** select member overloads by exact name and descriptor ([#20858](https://github.com/morluto/rea/issues/20858)) ([ee526bd](https://github.com/morluto/rea/commit/ee526bd8d91949656dd6f9434c6cce0533a015ed))
