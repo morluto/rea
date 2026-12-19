@@ -1130,6 +1130,7 @@
 * **website:** report example ZIP and source I/O failures alongside stale files ([#21034](https://github.com/morluto/rea/issues/21034)) ([0e9a0a2](https://github.com/morluto/rea/commit/0e9a0a2472333e8365e284eb59dd2c468d5c900c))
 * **website:** report GitHub blob links that point to directories ([#21458](https://github.com/morluto/rea/issues/21458)) ([4658940](https://github.com/morluto/rea/commit/46589407c626a66383ab9724982593d2432e6c8d))
 * **website:** report GitHub links that target a submodule ([#21583](https://github.com/morluto/rea/issues/21583)) ([3c0cbaf](https://github.com/morluto/rea/commit/3c0cbaf38451d4413411420058c39a11dcc0705e))
+* **website:** report GitHub tree links pointing to files ([#21658](https://github.com/morluto/rea/issues/21658)) ([600b120](https://github.com/morluto/rea/commit/600b120e99ddc3cddd390fcdfc352b12f707b775))
 * **website:** report invalid UTF-8 filenames in the example ZIP ([#21569](https://github.com/morluto/rea/issues/21569)) ([056d2ef](https://github.com/morluto/rea/commit/056d2efe6c3db0f111ca698215aa5bfa442223ed))
 * **website:** report missing accessible name and description targets ([#21540](https://github.com/morluto/rea/issues/21540)) ([2f7dd02](https://github.com/morluto/rea/commit/2f7dd0272e6f13a892eaf338ada9364f41abbf5c))
 * **website:** report missing download sources without aborting website verification ([#20942](https://github.com/morluto/rea/issues/20942)) ([94640e8](https://github.com/morluto/rea/commit/94640e8438ad1365d2f4b511e6ff4fc00ee8423c))
