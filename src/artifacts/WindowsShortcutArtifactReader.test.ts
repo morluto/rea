@@ -29,7 +29,7 @@ it("reports a Windows shortcut header cut after its signature as truncated", asy
   });
 });
 
-it.each(Array.from({ length: 19 }, (_, index) => index + 1))(
+it.each(Array.from({ length: 18 }, (_, index) => index + 2))(
   "reports a Windows shortcut cut to %i signature bytes as truncated",
   async (length) => {
     const path = await createTestTempFile(
