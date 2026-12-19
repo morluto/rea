@@ -75,7 +75,7 @@ function initializeSectionEnhancements(t) {
       if (heading === null) return null;
       return { section, heading, text: headingLabel(heading) };
     })
-    .filter(Boolean);
+    .filter((heading) => heading !== null && heading.text !== "");
 
   const announce = createToast();
   const labelUpdates = [];

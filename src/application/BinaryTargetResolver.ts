@@ -84,8 +84,8 @@ import {
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
 import {
-  gptHeaderTruncation,
   hasDiskImageSignature,
+  rawDiskImageHeaderTruncation,
 } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
@@ -919,11 +919,11 @@ const detectArtifactFormat = async (
     return "riff-xma2";
   if (lower.endsWith(".pkg") && hasXarMagic(magic)) return "pkg";
   if (lower.endsWith(".dmg")) {
-    const truncation = gptHeaderTruncation(magic, initial.size);
+    const truncation = rawDiskImageHeaderTruncation(magic, initial.size);
     if (truncation !== undefined)
       throw new BinaryTargetError(
         path,
-        `truncated GPT header: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
+        `truncated ${truncation.label}: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
         { constraint: "file_format_rejected" },
       );
     if (await hasDiskImageSignature(initial.size, readCachedRange))

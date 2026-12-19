@@ -151,7 +151,8 @@ function initializeHomeNavigation() {
       if (!isPlainClick(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
-      heading.setAttribute("tabindex", "-1");
+      if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
+        heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
         heading.focus({ preventScroll: true }),
       );
