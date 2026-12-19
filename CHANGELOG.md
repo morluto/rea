@@ -1247,6 +1247,8 @@
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
 
+- Keep verified CI timing history available when GitHub repeats an artifact across adjacent inventory pages. [#21729](https://github.com/morluto/rea/pull/21729). Thanks @ShuaixinHuang.
+
 - Run affected workflow-policy tests in one shard for pull request title workflow changes.
 
 - Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
