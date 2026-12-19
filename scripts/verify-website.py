@@ -237,6 +237,7 @@ class HtmlReferences(PageMetadata):
         self.form_targets = []
         self.empty_asset_attributes = []
         self.style_references = []
+        self.sprite_references = []
 
     def handle_element_start(self, tag, attrs):
         inside_template = self.template_depth > 0
@@ -264,6 +265,10 @@ class HtmlReferences(PageMetadata):
             if applies and attribute in attributes and not (attributes[attribute] or "").strip(" \t\n\r\f"):
                 self.empty_asset_attributes.append((tag, attribute))
                 del attributes[attribute]
+        if tag == "use" and self._elements.elements and self._elements.elements[-1][1] == "svg":
+            selected = attributes.get("href", attributes.get("xlink:href"))
+            if selected and "#" in selected:
+                self.sprite_references.append(selected)
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
@@ -612,6 +617,16 @@ def check_site(site):
             if is_use_target and target is not None and url.fragment and (url.path or not url.query):
                 sprite_links.append((label, reference, target, unquote(url.fragment)))
         check_local_references(path, label, svg_css_references(root_element))
+    for path, page in pages.items():
+        for reference in page.sprite_references:
+            try:
+                url = split_reference(reference)
+            except ValueError:
+                continue  # Already reported by the page reference check.
+            if url.path and url.fragment:
+                label = path.relative_to(site).as_posix()
+                target = local_target(path, label, reference, url)
+                sprite_links.append((label, reference, target, unquote(url.fragment)))
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
