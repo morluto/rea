@@ -2110,6 +2110,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertIn('cite="../../evidence.pdf#page=3"', output)
             self.assertEqual(html_references('<span cite="example">Text</span>'), [])
 
+    def test_language_tagged_assets_are_rebased_but_picker_links_stay_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<details class="language-picker"><nav><a data-language="en" href="../">English</a>'
+                      '</nav></details><a data-language="python" href="../files/demo.py">Example</a>'
+                      '<img data-language="fr" src="../assets/fr.png" srcset="../assets/fr2.png 2x">')
+            result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"})
+            self.assertIn('data-language="en" href="../"', result)
+            self.assertIn('href="../../files/demo.py"', result)
+            self.assertIn('src="../../assets/fr.png"', result)
+            self.assertIn('srcset="../../assets/fr2.png 2x"', result)
+
     def test_localized_link_skips_attribute_examples_in_quoted_text(self):
         from website_i18n import apply_edits, attribute_edit
 
