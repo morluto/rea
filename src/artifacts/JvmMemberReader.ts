@@ -5,7 +5,7 @@ import {
 } from "../domain/java/jvmClassFile.js";
 import {
   jvmMemberInputSchema,
-  JvmInterfacePage,
+  JvmClassNamePage,
   JvmMemberPage,
   JvmReferencePage,
 } from "../domain/java/jvmMembers.js";
@@ -52,8 +52,8 @@ export const readJvmMemberPage = (
     const page =
       table === "references"
         ? new JvmReferencePage({ table, ...selection }, target.jvmClass)
-        : table === "interfaces"
-          ? new JvmInterfacePage({ table, ...selection }, target.jvmClass)
+        : table === "interfaces" || table === "class_constants"
+          ? new JvmClassNamePage({ table, ...selection }, target.jvmClass)
           : new JvmMemberPage({ table, ...selection }, target.jvmClass);
     if (parseJvmClassMetadata(snapshot.bytes, page) === null)
       throw new ArtifactReaderFailure(

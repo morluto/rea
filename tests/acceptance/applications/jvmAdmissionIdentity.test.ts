@@ -212,7 +212,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
         return jvmMemberResultSchema.parse(evidence.normalized_result);
       };
       const compare = async (
-        table: "methods" | "references",
+        table: "methods" | "references" | "class_constants",
         filters: Record<string, string | boolean>,
         ...flags: string[]
       ) => {
@@ -272,6 +272,22 @@ cliTest.skipIf(realFixtureRoot === undefined)(
           .subarray(body.byte_offset, body.byte_offset + body.byte_length)
           .equals(expected),
       ).toBe(true);
+
+      const className = "java/lang/System";
+      const symbols = await compare(
+        "class_constants",
+        { name: className },
+        "--name",
+        className,
+      );
+      if (symbols.table !== "class_constants")
+        throw new Error("Missing class constants");
+      const symbol = symbols.items[0]!;
+      expect(symbol.name).toBe(className);
+      expect(bytes[symbol.byte_offset]).toBe(7);
+      expect(bytes.readUInt16BE(symbol.byte_offset + 1)).toBe(
+        symbol.name_index,
+      );
 
       const owner = "java/io/PrintStream";
       const calls = await compare("references", { owner }, "--owner", owner);

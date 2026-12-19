@@ -56,6 +56,12 @@ export const javaClassFileWithInterfaces = (): Buffer =>
       Buffer.from([7, 0, 7]),
       utf8("java/lang/AutoCloseable"),
       Buffer.from([7, 0, 9]),
+      utf8("[Lsample/Reader;"),
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      Buffer.from([7, 0, 11]),
+      Buffer.from([7, 0, 11]),
+      utf8("sample/Literal"),
+      Buffer.from([8, 0, 16]),
     ],
     [0x0421, 1, 3, 2, 10, 6, 0, 0, 0],
   );

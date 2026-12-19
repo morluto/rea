@@ -194,6 +194,67 @@ cliTest(
 );
 
 cliTest(
+  "preserves class constants, array names and repeated slots without treating strings as classes",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-constants-");
+    const path = join(root, "Hello.class");
+    const bytes = javaClassFileWithInterfaces();
+    await writeFile(path, bytes);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const inspect = async (selection: Record<string, unknown>) => {
+      const response = await callOk(call, "inspect_jvm_members", {
+        table: "class_constants",
+        ...selection,
+      });
+      const evidence = parseEvidence(response.structuredContent);
+      const page = jvmMemberResultSchema.parse(evidence.normalized_result);
+      if (page.table !== "class_constants")
+        throw new Error("Missing class constants");
+      return page;
+    };
+    const all = await inspect({});
+    expect(all.items.map((row) => [row.class_index, row.name])).toEqual([
+      [1, "Hello"],
+      [3, "java/lang/Object"],
+      [6, "sample/Reader"],
+      [8, "sample/Unused"],
+      [10, "java/lang/AutoCloseable"],
+      [14, "[Lsample/Reader;"],
+      [15, "[Lsample/Reader;"],
+    ]);
+    for (const [index, row] of all.items.entries()) {
+      expect(row.index).toBe(index);
+      expect(row.byte_length).toBe(3);
+      expect(bytes[row.byte_offset]).toBe(7);
+      expect(bytes.readUInt16BE(row.byte_offset + 1)).toBe(row.name_index);
+    }
+    const name = "[Lsample/Reader;";
+    const first = await inspect({ name, limit: 1 });
+    expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+    expect(first.filter_coverage).toEqual({ table_total: 7, unresolved: 0 });
+    const last = await inspect({ name, offset: first.coverage.next_offset });
+    expect([...first.items, ...last.items]).toEqual(all.items.slice(-2));
+    const selected = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "class_constants",
+        "--name",
+        name,
+        "--offset",
+        "1",
+        "--json",
+      ],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    expect(parseEvidence(selected.json).normalized_result).toEqual(last);
+    expect((await inspect({ name: "sample/Literal" })).items).toEqual([]);
+  },
+);
+
+cliTest(
   "preserves undecodable JVM names and independent declarations",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jvm-member-text-");

@@ -339,6 +339,7 @@ read declarations and symbolic references without loading the class or installin
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
 rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
+rea inspect-jvm-members /absolute/path/Example.class --table class_constants --name '[Ljava/lang/String;' --json
 rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
 rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
 ```
@@ -346,6 +347,10 @@ rea inspect-jvm-members /absolute/path/Example.class --table methods --name read
 Select `interfaces` to see which interfaces a class implements directly
 or an interface extends directly. Omit `--name` to list them in declaration
 order. REA does not load dependencies to find inherited types.
+
+Use `class_constants` to find every pool entry for a class, interface
+or array type. Use its stored name, such as `java/lang/String` or
+`[Ljava/lang/String;`. A match alone cannot establish a dependency.
 
 For fields, methods or references, use `--name` alone to find all overloads
 or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
