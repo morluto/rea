@@ -76,6 +76,25 @@ it("counts a field updated by assigning its own sum or difference", () => {
     ).toBe(1);
 });
 
+it("counts self-assigned named allowances without a separate comparison", () => {
+  expect(budgetArithmeticCount("this.remaining = this.remaining - size;")).toBe(
+    1,
+  );
+});
+
+it("counts each self-assigned update in a Budget class", () => {
+  const source = [
+    "class ByteBudget {",
+    "  charge(size: number): void {",
+    "    this.#bytes = this.#bytes + size;",
+    "    this.#bytes = this.#bytes - size;",
+    "    if (this.#bytes > 1024) throw failure();",
+    "  }",
+    "}",
+  ].join("\n");
+  expect(budgetArithmeticCount(source)).toBe(2);
+});
+
 it("does not count assigning one field from arithmetic on another", () => {
   const reader = [
     "class Reader {",

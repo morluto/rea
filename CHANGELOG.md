@@ -246,6 +246,8 @@
 
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 
+- Count self-assigned addition and subtraction in the budget arithmetic guard. [#21605](https://github.com/morluto/rea/pull/21605). Thanks @XiaoBinGan.
+
 - Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
 
 - Reject retired format failure reasons when compared in either operand order, including through indexed and call receivers. [#21538](https://github.com/morluto/rea/pull/21538). Thanks @XiaoBinGan.
