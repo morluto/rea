@@ -2034,6 +2034,7 @@
 * **artifacts:** explain zero-count MQL resource offsets ([#21298](https://github.com/morluto/rea/issues/21298)) ([121d16d](https://github.com/morluto/rea/commit/121d16d1ce2c21f4309064487aa1afad4470f743))
 * **artifacts:** give Lua prototype member paths with zero-padded indexes ([#20441](https://github.com/morluto/rea/issues/20441)) ([78a3ae4](https://github.com/morluto/rea/commit/78a3ae42d43e336d5d686318154ebbbf753638d8))
 * **artifacts:** list Lua constant-tag and size refusals as refusals ([#20454](https://github.com/morluto/rea/issues/20454)) ([5fd5fa8](https://github.com/morluto/rea/commit/5fd5fa8b561a6e939680ed8c443c06acc788e454))
+* **artifacts:** locate earlier ar entries after a short header failure ([#21401](https://github.com/morluto/rea/issues/21401)) ([bce52ca](https://github.com/morluto/rea/commit/bce52ca6eff7881133e775dcf055441941b32921))
 * **artifacts:** locate recorded GNU thin archive paths and sizes ([#21267](https://github.com/morluto/rea/issues/21267)) ([8ae3bdf](https://github.com/morluto/rea/commit/8ae3bdf5ebf688db952c5ae1edd0aef7ee225265))
 * **artifacts:** state budgeted delivery for AR archives ([#21196](https://github.com/morluto/rea/issues/21196)) ([bd9c8b2](https://github.com/morluto/rea/commit/bd9c8b2f63fb6e227416f7521815a9d2692417e9))
 * **artifacts:** state the wheel max_verified_bytes ceiling as 4 GiB minus 1 byte ([#20344](https://github.com/morluto/rea/issues/20344)) ([444a742](https://github.com/morluto/rea/commit/444a7422aacb5691dbd8b521dec618374f6755f1))
