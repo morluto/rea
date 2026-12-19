@@ -854,6 +854,26 @@ it("requires the complete fixture path on direct and transitive consumer edges",
   }
 });
 
+it("traces a fixture required by a CommonJS helper alongside direct consumers", () => {
+  const fixture = "tests/fixtures/value.json";
+  const direct = "tests/boundary/mcp/direct.test.ts";
+  const indirect = "tests/boundary/mcp/loader.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/value.json", import.meta.url);',
+    [indirect]: 'import loader from "../../fixtures/loader.cjs";',
+    "tests/fixtures/loader.cjs": 'module.exports = require("./value.json");',
+    "tests/boundary/mcp/example.test.ts": 'import "../../fixtures/sample.cjs";',
+    "tests/fixtures/sample.cjs": [
+      '// require("./value.json")',
+      'other.require("./value.json");',
+      'other?.require("./value.json");',
+      'require("./value.json" + suffix);',
+    ].join("\n"),
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([direct, indirect]);
+});
+
 it("traces JavaScript fixture modules transitively through JS and TS helpers", () => {
   const sources = {
     "tests/fixtures/fakeHopperReplies.mjs":
