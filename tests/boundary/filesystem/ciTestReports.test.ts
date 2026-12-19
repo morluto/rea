@@ -1374,7 +1374,8 @@ it("renders selection reasons with line breaks on one summary line", async () =>
     CI_TEST_SELECTION: JSON.stringify({
       version: 3,
       mode: "full",
-      reason: "Input is not traced to tests: src/notes\n## Injected heading.txt",
+      reason:
+        "Input is not traced to tests: src/notes\n## Injected heading.txt",
     }),
   });
   expect(summary.split("\n")).not.toContain("## Injected heading.txt.");
