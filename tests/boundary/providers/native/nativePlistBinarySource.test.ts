@@ -13,7 +13,7 @@ import { ProviderAdapterError } from "../../../../src/domain/providerAdapterErro
 import { buildBinary, type PlistValue } from "plist";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
 import { MAX_NATIVE_PLIST_BYTES } from "../../../../src/native/parsers/plist.js";
-import { MAX_JSON_DEPTH } from "../../../../src/domain/jsonValue.js";
+import { MAX_NATIVE_PLIST_NESTING_DEPTH } from "../../../../src/domain/apple/plistValue.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { analysisRefusalRemediation } from "../../../../src/domain/analysisRefusal.js";
 import {
@@ -114,11 +114,14 @@ it.each([
   },
   {
     budget: "nesting",
-    value: nested(MAX_JSON_DEPTH - 1),
-    limits: { boundary: "plist-nesting-depth", maximum: MAX_JSON_DEPTH - 3 },
+    value: nested(MAX_NATIVE_PLIST_NESTING_DEPTH + 1),
+    limits: {
+      boundary: "plist-nesting-depth",
+      maximum: MAX_NATIVE_PLIST_NESTING_DEPTH,
+    },
     refusal: {
       allowance: "The native plist nesting allowance",
-      limit: MAX_JSON_DEPTH - 3,
+      limit: MAX_NATIVE_PLIST_NESTING_DEPTH,
       unit: "levels",
     },
   },

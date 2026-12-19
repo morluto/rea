@@ -244,6 +244,18 @@ describe("parseEntitlements", () => {
       video_supported: null,
     });
   });
+
+  it("keeps a remapped scalar root unknown for CarPlay entitlements", () => {
+    const parsed = parseEntitlements(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<plist version="1.0"><integer>9007199254740992</integer></plist>',
+    );
+    expect(parsed.value).toEqual({
+      $plist_type: "integer",
+      decimal: "9007199254740992",
+    });
+    expect(parsed.carplay.status).toBe("unknown");
+  });
 });
 
 describe("xmlSyntaxRefusal", () => {

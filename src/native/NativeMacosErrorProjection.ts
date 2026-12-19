@@ -1,3 +1,4 @@
+import { interpretInfoPlist } from "../domain/apple/infoPlistInterpretation.js";
 import {
   readerIntegrityFailure,
   bindArtifactFileCleanup,
@@ -57,6 +58,10 @@ import {
   projectedScalarLimitations,
 } from "../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
+import {
+  createPlistWrappedScalars,
+  markPlistWrappedScalar,
+} from "../domain/apple/plistSourceKind.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
 import { plistDuplicateKeyLimitations } from "../domain/apple/plistDuplicateKeys.js";
 import { machoKnownCodeSignSelector } from "../domain/apple/machoArchitectureSelection.js";
@@ -550,6 +555,11 @@ export const nativePlistObservation = (input: {
     carplay: parsed.carplay,
     source_path: path,
     source_sha256: sourceSha256,
+    interpretation: interpretInfoPlist(
+      path,
+      parsed.value as JsonValue,
+      parsed.wrappedScalars,
+    ),
     ...(resourceRoot === undefined
       ? {}
       : {
@@ -590,13 +600,17 @@ export const parseEntitlements = (
   const decoded = parseXmlPropertyList(
     output.slice(start, end + "</plist>".length),
   );
-  const wrappedScalars = new WeakSet<object>();
-  const projected = projectPlistValue(decoded.value, (scalar) =>
-    wrappedScalars.add(scalar),
+  const wrappedScalars = createPlistWrappedScalars();
+  const projected = projectPlistValue(decoded.value, (scalar) => {
+    markPlistWrappedScalar(wrappedScalars, scalar);
+  });
+  const numbers = createPlistNumberProjection(
+    decoded.numberLiterals,
+    undefined,
+    wrappedScalars,
   );
-  const carplay = projectCarPlayEntitlements(projected.value, wrappedScalars);
-  const numbers = createPlistNumberProjection(decoded.numberLiterals);
   const value = numbers.project(projected.value);
+  const carplay = projectCarPlayEntitlements(value, wrappedScalars);
   return {
     value,
     carplay,

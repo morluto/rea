@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { asRecord } from "../../kernel/isRecord.js";
+import {
+  plistDictionary,
+  type PlistWrappedScalars,
+} from "./plistSourceKind.js";
 
 /**
  * CarPlay declarations in an Apple app, from Apple's CarPlay Developer Guide:
@@ -160,9 +163,9 @@ const CARPLAY_ENTITLEMENTS: readonly CarPlayEntitlementSpec[] = [
 
 export const projectCarPlayInfoPlist = (
   value: unknown,
-  wrappedScalars?: WeakSet<object>,
+  wrappedScalars?: PlistWrappedScalars,
 ): CarPlayInfoPlist => {
-  const root = dictionaryOf(value, wrappedScalars);
+  const root = plistDictionary(value, wrappedScalars);
   const noManifest: CarPlayInfoPlist = {
     declared: false,
     scenes: [],
@@ -174,7 +177,7 @@ export const projectCarPlayInfoPlist = (
   };
   if (root === undefined || !Object.hasOwn(root, "UIApplicationSceneManifest"))
     return noManifest;
-  const manifest = dictionaryOf(
+  const manifest = plistDictionary(
     root.UIApplicationSceneManifest,
     wrappedScalars,
   );
@@ -201,7 +204,7 @@ export const projectCarPlayInfoPlist = (
     "CPInstrumentClusterNavigationSceneOptions",
     wrappedScalars,
   );
-  const configurations = dictionaryOf(
+  const configurations = plistDictionary(
     manifest.UISceneConfigurations,
     wrappedScalars,
   );
@@ -220,7 +223,7 @@ export const projectCarPlayInfoPlist = (
       const declared = configurations[role];
       for (const entry of Array.isArray(declared) ? declared : [declared]) {
         if (scenes.length >= MAX_RETAINED_SCENE_RECORDS) break;
-        const configuration = dictionaryOf(entry, wrappedScalars);
+        const configuration = plistDictionary(entry, wrappedScalars);
         scenes.push({
           role,
           configuration_name:
@@ -264,9 +267,9 @@ export const projectCarPlayInfoPlist = (
 
 export const projectCarPlayEntitlements = (
   value: unknown,
-  wrappedScalars?: WeakSet<object>,
+  wrappedScalars?: PlistWrappedScalars,
 ): CarPlayEntitlements => {
-  const record = dictionaryOf(value, wrappedScalars);
+  const record = plistDictionary(value, wrappedScalars);
   if (record === undefined)
     return {
       status: "unknown",
@@ -311,20 +314,12 @@ const declaredBoolean = (
 const manifestOptions = (
   record: Readonly<Record<string, unknown>>,
   key: string,
-  wrappedScalars: WeakSet<object> | undefined,
+  wrappedScalars: PlistWrappedScalars | undefined,
 ): boolean | null => {
   if (!Object.hasOwn(record, key)) return false;
-  return dictionaryOf(record[key], wrappedScalars) === undefined ? null : true;
-};
-
-const dictionaryOf = (
-  value: unknown,
-  wrappedScalars: WeakSet<object> | undefined,
-): Record<string, unknown> | undefined => {
-  const record = asRecord(value);
-  return record === undefined || wrappedScalars?.has(record)
-    ? undefined
-    : record;
+  return plistDictionary(record[key], wrappedScalars) === undefined
+    ? null
+    : true;
 };
 
 const stringField = (
