@@ -77,6 +77,7 @@ jobs:
       EXPECTED_ARCH: ${{ matrix.node }}
       JDK_ARCH: ${{ matrix.java }}
       JDK_VARIABLE: ${{ matrix.jdk }}
+      TURBO_TOKEN: ""
       TURBO_CACHE: local:rw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
