@@ -851,11 +851,9 @@ const parseLuaJitBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
   let source: string | null = null;
   if (!stripped) {
     const sourceLength = cursor.uleb128("source.size");
-    if (sourceLength > 0) {
-      const start = cursor.at;
-      const sourceBytes = cursor.bytesOf(sourceLength, "source");
-      source = decodeBoundedText(limitations, "source", start, sourceBytes);
-    }
+    const start = cursor.at;
+    const sourceBytes = cursor.bytesOf(sourceLength, "source");
+    source = decodeBoundedText(limitations, "source", start, sourceBytes);
   }
   const headerBytes = cursor.at;
   const regions: LuaBytecodeRegion[] = [];
