@@ -770,6 +770,22 @@ it("keeps the full plan when fixture consumers exist only in examples", () => {
   }
 });
 
+it("keeps the full plan for quoted examples and dynamic fixture arguments", () => {
+  const fixture = "tests/fixtures/card.json";
+  const test = "tests/boundary/mcp/example.test.ts";
+  const examples = [
+    '// readFileSync("tests/fixtures/card.json");',
+    "const example = 'readFileSync(\"tests/fixtures/card.json\");';",
+    'new URL("../../fixtures/card.json" + suffix, import.meta.url);',
+    'vi.doMock("../../fixtures/card.json" + suffix);',
+  ];
+  for (const source of examples)
+    expectFullPlan(
+      plan([fixture], { [fixture]: "{}", [test]: source }),
+      "Input is not traced to tests: tests/fixtures/card.json",
+    );
+});
+
 it("requires the complete fixture path on direct and transitive consumer edges", () => {
   const fixture = "tests/fixtures/card.json";
   const helper = "tests/fixtures/loadCard.ts";
