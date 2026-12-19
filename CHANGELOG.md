@@ -4,6 +4,8 @@
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
+- Report Mega Drive SMD dumps cut inside the first block as truncated.
+
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
