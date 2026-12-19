@@ -360,7 +360,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "swf" }
       : undefined,
   when("ntfs-mft", hasMftFileRecordHeader),
-  when("systemd-journal", hasSystemdJournalHeader),
+  ({ prefix, fileSize }) =>
+    hasSystemdJournalHeader(prefix, fileSize)
+      ? { state: "recognized", format: "systemd-journal" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasAuditdLogRecord(prefix) ||
     (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
