@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from website import (
     HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
-    head_meta_keys, indexable_pages, page_url, write_download_member,
+    head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
 )
 from website_agents import prepare_discovery, prepare_markdown
 
@@ -266,7 +266,9 @@ def prepare_redirects(site):
 def prepare_assets(site):
     """Finish the shared publish artifact before it replaces the current preview."""
     from rcssmin import cssmin
-    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH):
+    images = {social_image_path(route) for route in SOCIAL_FIGURES}
+    images.update(("favicon.ico", "assets/rea-social-card.png"))
+    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *sorted(images)):
         target = site / name
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Generated output would overwrite {name}")
