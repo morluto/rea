@@ -104,6 +104,7 @@ async function runPlanScript(
     full = false,
     skipFull = false,
     commentMerge = "",
+    summaryPath = "",
   } = {},
 ) {
   const output = join(directory, "scope-output");
@@ -124,44 +125,40 @@ async function runPlanScript(
         CI_FULL: String(full),
         CI_SKIP_FULL: String(skipFull),
         GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summaryPath,
       },
     },
   );
   return z.record(z.string(), z.unknown()).parse(JSON.parse(result.stdout));
 }
 
-it("keeps line breaks in changed paths out of the selected-lanes summary", async () => {
+it("keeps line breaks in changed paths out of the selected-lanes summary", async ({
+  skip,
+}) => {
+  skip(
+    process.platform === "win32",
+    "the fixture uses a newline in a filename",
+  );
   const { directory, base } = await fixture();
-  const path = "src/provider\n## Injected heading.ts";
-  const head = await change(directory, [path], "Changed fixture content\n");
-  const output = join(directory, "scope-output");
-  const summary = join(directory, "step-summary.md");
-  await writeFile(output, "");
-  await writeFile(summary, "");
-  await execFileAsync(
-    process.execPath,
-    [fileURLToPath(new URL("../../../scripts/ci/plan.mjs", import.meta.url))],
-    {
-      cwd: directory,
-      env: {
-        ...workflowFixtureEnvironment(),
-        BASE_SHA: base,
-        HEAD_SHA: head,
-        GITHUB_SHA: head,
-        GITHUB_EVENT_NAME: "pull_request",
-        CI_FULL: "false",
-        GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: summary,
-      },
-    },
+  const path = "src/provider\nfixture.ts";
+  const head = await change(directory, [path]);
+  const summaryPath = join(directory, "step-summary.md");
+  const result = await runPlanScript(directory, base, head, { summaryPath });
+  const plan = z
+    .object({
+      reasons: z.array(z.string()),
+      testSelection: z.object({ mode: z.literal("full"), reason: z.string() }),
+    })
+    .parse(result);
+
+  expect(plan.reasons).toContain("Unowned runtime source: " + path);
+  expect(plan.testSelection.reason).toBe(
+    "Input is not traced to tests: " + path,
   );
-  const text = await readFile(summary, "utf8");
-  expect(text.split("\n")).not.toContain("## Injected heading.ts");
-  expect(text).toContain(
-    "Unowned runtime source: src/provider ## Injected heading.ts",
-  );
-  expect(text).toContain(
-    "Portable tests (full): Input is not traced to tests: src/provider ## Injected heading.ts",
+  const lines = (await readFile(summaryPath, "utf8")).split("\n");
+  expect(lines).toContain("Unowned runtime source: src/provider fixture.ts");
+  expect(lines).toContain(
+    "Portable tests (full): Input is not traced to tests: src/provider fixture.ts",
   );
 });
 

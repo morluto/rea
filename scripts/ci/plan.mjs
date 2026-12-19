@@ -3,6 +3,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
 import { linuxX64TestShards } from "./test-selection.mjs";
 
 const plan = planChanges(
@@ -19,7 +20,6 @@ const plan = planChanges(
   },
   gitRepository(),
 );
-const inline = (text) => text.replace(/\r?\n|\r/gu, " ");
 const {
   tier,
   matrix,
@@ -100,6 +100,6 @@ if (process.env.GITHUB_OUTPUT)
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.map(inline).join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${inline(testSelection.reason)}\n`,
+    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.map(summaryTextLine).join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${summaryTextLine(testSelection.reason)}\n`,
   );
 console.log(JSON.stringify({ ...plan, testSelection: activeSelection }));
