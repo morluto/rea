@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report an HFS+ or HFSX volume header cut before its version as truncated.
+
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
 
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
