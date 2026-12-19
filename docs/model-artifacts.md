@@ -261,6 +261,12 @@ order; GGUF rows use directory order. An index identifies a declaration within
 its collection and header digest, not tensor contents or a cross-version match.
 GGUF supports zero extents and scalar shapes, with at most four dimensions;
 known quantized types still require complete blocks in the first dimension.
+Unindexed GGUF bytes before, between, or after declared tensor extents,
+other than the exact alignment padding before the next extent or the end of
+the file, are named in a limitation with their count and starting offset, and
+`coverage.tensor_ranges` is `partial`. Bytes at or after an unknown-length
+tensor are not named as unindexed, because that tensor may account for them;
+a proven gap before it still is.
 
 MCP defaults to a compact summary with counts, selected short headline metadata,
 chat-template presence (default or named template content) and derived totals.

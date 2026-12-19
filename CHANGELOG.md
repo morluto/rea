@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report unindexed GGUF bytes before and between declared tensors, not only after the last tensor, and mark tensor-range coverage partial for them.
+
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
