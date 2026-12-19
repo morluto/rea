@@ -68,13 +68,16 @@ rea extract-artifact ./SLUS_000.01 --json
 
 ## Opening the text image
 
-Before using the declared entry point, check that `text.bin` exists and
-contains the instruction at `initial_pc`. Subtract `text.address` from
-`initial_pc` to get the offset in the extracted file. Compare it with the
-member's `source_location.length`, which can be shorter than the header's
-`text.size`. For example, a load address of `0x80010000` and an entry point
-of `0x80010080` give offset 128. A capture with only 128 text bytes ends
-just before that instruction. Obtain the complete executable in this case.
+Before using the declared entry point, find `text.bin` and subtract
+`text.address` from `initial_pc` to get the byte offset. Check that the
+offset is zero or greater and `initial_pc` is divisible by four. The offset
+plus four must be at most the member's `source_location.length`, which
+counts the captured bytes. The header's `text.size` gives the declared length.
+
+For example, a load address of `0x80010000` and an entry point of
+`0x80010080` give offset 128. The capture needs at least 132 bytes to
+include that instruction. Obtain the complete executable if the capture
+ends before all four bytes.
 
 In a loader that accepts raw little-endian MIPS R3000A images, map `text.bin`
 at `text.address` and start at `initial_pc` if the instruction is present.
