@@ -82,11 +82,14 @@ export const readBinaryNinjaCode = async (
       return rows;
     };
     if (rendered.length === 0) {
-      const previous = lines.at(-1);
-      if (!previous || page.nextOffset !== null || page.count >= PAGE_SIZE)
+      const anchor = lines.findLastIndex((line) => line !== "");
+      const distance = lines.length - anchor;
+      const count = distance + page.count;
+      if (anchor < 0 || page.nextOffset !== null || count > PAGE_SIZE)
         throw mismatch;
-      const overlap = await window(page.offset - 1, page.count + 1);
-      if (overlap.length !== 1 || overlap[0] !== previous) throw mismatch;
+      const overlap = await window(page.offset - distance, count);
+      if (overlap.length !== 1 || overlap[0] !== lines[anchor]) throw mismatch;
+      lines.length = anchor + 1;
       return;
     }
 

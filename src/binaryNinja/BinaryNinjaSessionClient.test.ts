@@ -921,6 +921,32 @@ describe("Binary Ninja operations", () => {
     },
   );
 
+  it("anchors a trailing run of blank lines across the final two code pages", async () => {
+    const { client, producer } = await fixture();
+    producer.trimCodeEdges = true;
+    const body = [
+      "int32_t main() {",
+      ...Array.from({ length: 996 }, (_, i) => `    value += ${String(i)};`),
+      "}",
+    ];
+    producer.functions[0] = {
+      ...producer.functions[0]!,
+      pseudocode: ["", ...body, "", "", ""],
+    };
+    try {
+      const code = await value(client, "procedure_pseudo_code", {
+        procedure: "main",
+      });
+      expect(code.result).toBe(body.join("\n"));
+      expect(producer.calls).toContainEqual({
+        name: "bn_function_decompile",
+        args: expect.objectContaining({ offset: 998, limit: 4 }),
+      });
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  });
+
   it("rejects an empty final page when an overlapping read reveals a missing brace", async () => {
     const { client, producer } = await fixture();
     producer.pageSize = 4;
