@@ -209,7 +209,14 @@ function initializeDinoDemo(demo) {
     }
   });
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (
+      event.button !== 0 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
     canvas.focus();
     jump();
   });

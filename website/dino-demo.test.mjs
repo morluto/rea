@@ -233,3 +233,68 @@ await test("non-primary pointer buttons leave the dinosaur demo alone", async (t
     "the primary button still starts the game",
   );
 });
+
+await test("modified primary clicks leave the dinosaur demo alone", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const results = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-dino-demo] canvas");
+    const start = document.querySelector("[data-dino-start]");
+    const status = document.querySelector("[data-dino-status]");
+    const before = status.textContent;
+    const pressed = (modifier, value) => {
+      canvas.blur();
+      canvas.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          button: 0,
+          bubbles: true,
+          cancelable: true,
+          [modifier]: value,
+        }),
+      );
+    };
+    const modified = ["altKey", "ctrlKey", "metaKey", "shiftKey"].map(
+      (modifier) => {
+        pressed(modifier, true);
+        const result = {
+          modifier,
+          label: start.textContent,
+          statusUnchanged: status.textContent === before,
+          focused: document.activeElement === canvas,
+        };
+        document.querySelector("[data-dino-reset]").click();
+        return result;
+      },
+    );
+    pressed("shiftKey", false);
+    return { modified, primaryLabel: start.textContent };
+  });
+  for (const result of results.modified) {
+    assert.equal(
+      result.label,
+      "Play",
+      `${result.modifier} does not start the game`,
+    );
+    assert.equal(
+      result.statusUnchanged,
+      true,
+      `${result.modifier} keeps the status`,
+    );
+    assert.equal(
+      result.focused,
+      false,
+      `${result.modifier} does not focus the canvas`,
+    );
+  }
+  assert.equal(
+    results.primaryLabel,
+    "Pause",
+    "the unmodified primary button still starts the game",
+  );
+});
