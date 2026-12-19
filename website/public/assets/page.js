@@ -67,6 +67,7 @@ function initializeSectionEnhancements(t) {
   const announce = createToast();
   const labelUpdates = [];
   const relabel = () => labelUpdates.forEach((update) => update());
+  let copyRevision = 0;
   let syncCurrent = () => {};
   headings.forEach(({ section, heading, text }) => {
     const button = createElement("button", "anchor-btn", { type: "button" });
@@ -83,10 +84,16 @@ function initializeSectionEnhancements(t) {
       const url = `${base}${window.location.search}#${section.id}`;
       window.history.replaceState(null, "", `#${section.id}`);
       syncCurrent(section.id);
+      const revision = ++copyRevision;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(
-          () => announce(t("Link copied")),
-          () => announce(t("Link added to address bar")),
+          () => {
+            if (revision === copyRevision) announce(t("Link copied"));
+          },
+          () => {
+            if (revision === copyRevision)
+              announce(t("Link added to address bar"));
+          },
         );
       } else {
         announce(t("Link added to address bar"));
