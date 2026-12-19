@@ -239,6 +239,28 @@ Node Inspector verification does not establish Electron GUI or other engine
 behavior. Browser and Inspector share CDP transport/value and file-location
 helpers; their producer workflows remain distinct.
 
+## JVM source export
+
+Run `npm run verify:jvm` on Linux or macOS with a trusted
+[Vineflower launcher](guides/artifacts/jvm-analysis.md) and a full JDK
+17 or newer. Set `REA_VINEFLOWER_COMMAND` to the absolute executable or
+put `vineflower` on `PATH`. Set `JAVA_HOME` or make `javac` and `jar`
+available on `PATH`. The verifier requires a verified process lineage,
+which is unavailable on Windows.
+
+The compiled CLI and stdio MCP analyze a Java 17 class, a JAR containing
+a nested class and a lambda, and a prefix selection with two explicit
+dependencies. It checks which overload gains an inferred `@Override` with
+the matching interface, compares omitted and unrelated dependencies, and
+refuses a missing dependency at its exact classpath index. It also compares
+source hashes, schemas, session
+availability, retained and exported Evidence, durability after shutdown
+and unchanged inputs. Case-distinct classes must both survive or publication
+must fail cleanly. The verifier never executes fixture code.
+
+`npm run test:focused -- tests/acceptance/jvmCli.test.ts` checks missing
+tools and occupied destinations without installing Vineflower.
+
 ## Android APK analysis
 
 The real Android lane also runs on Windows x64 with its matching bundled native
