@@ -434,12 +434,16 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="intro">'
                             '<h2>Intro</h2><p>Type &lt;file&gt; and &amp;copy;.</p>'
+                            '<p>&gt; 10 ms means slow.</p><blockquote><p>Actual quote</p></blockquote>'
                             '<p><code>&lt;file&gt; &amp;copy;</code></p></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for source in (page.with_suffix(".md").read_text(), json.loads(payload.string)["intro"]):
                 children = [child for token in parse_markdown(source) for child in token.children or []]
                 self.assertIn("Type <file> and &copy;.", [c.content for c in children if c.type == "text"])
+                self.assertIn("> 10 ms means slow.", [c.content for c in children if c.type == "text"])
+                rendered = BeautifulSoup(MarkdownIt().render(source), "html.parser")
+                self.assertEqual([node.get_text(strip=True) for node in rendered.select("blockquote")], ["Actual quote"])
                 self.assertIn("<file> &copy;", [c.content for c in children if c.type == "code_inline"])
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
