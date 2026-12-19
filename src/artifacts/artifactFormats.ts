@@ -46,7 +46,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
-import { HermesBytecodeArtifactReader } from "./HermesBytecodeArtifactReader.js";
+import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
   GameBoyRomArtifactReader,
@@ -130,6 +130,7 @@ export interface FormatDescriptor {
   readonly extractable: boolean;
   readonly requiresDarwin: boolean;
   readonly absentInventory: AbsentInventory;
+  readonly readerScope?: "root";
   readonly readerLimitation?: string;
   readonly createReader?:
     | ((path: string, options: ArtifactReaderConstruction) => ArtifactReader)
@@ -258,6 +259,8 @@ const plain = {
   requiresDarwin: false,
   absentInventory: "root",
 } as const satisfies Omit<FormatDescriptor, "id" | "createReader">;
+
+const headerOnly = { ...plain, readerScope: "root" } as const;
 
 function container<Id extends ArtifactFormatId>(
   id: Id,
@@ -714,7 +717,11 @@ const NON_ZIP_FORMATS = {
   plist: described("plist", plain),
   evtx: described("evtx", plain),
   sqlite: described("sqlite", plain),
-  "windows-shortcut": described("windows-shortcut", plain),
+  "windows-shortcut": described("windows-shortcut", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
+  }),
   "python-pyc": described("python-pyc", plain),
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),
@@ -722,10 +729,10 @@ const NON_ZIP_FORMATS = {
   deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),
   "hermes-bytecode": described("hermes-bytecode", {
-    ...plain,
+    ...headerOnly,
     role: "resource",
     createReader: (path, options) =>
-      new HermesBytecodeArtifactReader(path, sourceOf(options)),
+      new HeaderOnlyArtifactReader(path, "hermes-bytecode", sourceOf(options)),
   }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {

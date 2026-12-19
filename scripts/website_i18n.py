@@ -22,7 +22,7 @@ from website_references import local_reference, reference_attributes, refresh_ta
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
-PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
+PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "caption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
 PROTECTED = {"code", "kbd", "pre", "script", "style", "svg", "math"}
 P_CLOSING_STARTS = frozenset((
     "address article aside blockquote details dialog div dl fieldset figcaption figure "

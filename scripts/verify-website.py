@@ -19,6 +19,7 @@ from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown
 from website_i18n import is_language_code
 from website_references import (
     css_references,
+    first_attributes,
     markdown_references,
     parse_markdown,
     reference_attributes,
@@ -199,6 +200,7 @@ class HtmlReferences(PageMetadata):
         self.empty_asset_attributes = []
 
     def handle_starttag(self, tag, attrs):
+        attrs = first_attributes(attrs)
         inside_template = self.template_depth > 0
         super().handle_starttag(tag, attrs)
         if inside_template:

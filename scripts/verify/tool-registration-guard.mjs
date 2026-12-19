@@ -1,5 +1,6 @@
 import {
-  callOpenAfterTypeArguments,
+  afterTypeArguments,
+  opensCallArguments,
   isMemberAccess,
   tokenize,
 } from "./source-tokens.mjs";
@@ -25,6 +26,41 @@ export const TOOL_REGISTRATION_OWNERS = new Map([
   ],
 ]);
 
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} close
+ */
+const matchingOpenParen = (tokens, close) => {
+  let depth = 0;
+  for (let at = close; at >= 0; at -= 1) {
+    const token = tokens[at];
+    if (token?.kind !== "punct") continue;
+    if (token.text === ")") depth += 1;
+    else if (token.text === "(") {
+      depth -= 1;
+      if (depth === 0) return at;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} afterName
+ */
+const opensRegistrationCall = (tokens, afterName) => {
+  let at = afterTypeArguments(tokens, afterName);
+  for (;;) {
+    const token = tokens[at];
+    if (token?.kind !== "punct") return false;
+    if (token.text === "(") return true;
+    if (token.text !== ")") return false;
+    const open = matchingOpenParen(tokens, at);
+    if (open === undefined || opensCallArguments(tokens, open)) return false;
+    at = afterTypeArguments(tokens, at + 1);
+  }
+};
+
 /** @param {string} content */
 export const toolRegistrationCount = (content) => {
   if (!content.includes("registerTool")) return 0;
@@ -34,7 +70,7 @@ export const toolRegistrationCount = (content) => {
     if (!isMemberAccess(tokens[at])) continue;
     const name = tokens[at + 1];
     if (name?.kind !== "id" || name.text !== "registerTool") continue;
-    if (callOpenAfterTypeArguments(tokens, at + 2) !== undefined) count += 1;
+    if (opensRegistrationCall(tokens, at + 2)) count += 1;
   }
   return count;
 };

@@ -998,6 +998,47 @@ class WebsiteValuelessReferenceChecks(unittest.TestCase):
                 self.assertIn('<a href="">Current page</a>', output)
 
 
+class WebsiteDuplicateAttributeChecks(unittest.TestCase):
+    def test_duplicate_reference_attributes_use_the_first_authored_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "present.html").write_text(
+                '<html lang="en"><head><title>Present</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Present</h1></body></html>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1>'
+                '<img src="missing.png" src="present.png">'
+                '<a href="missing.html" href="present.html">Missing</a>'
+                '<img src="present.png" src="also-missing.png">'
+                '<img srcset="missing-first.png 1x" srcset="present.png 1x">'
+                '<video poster="missing-poster.png" poster="present.png"></video>'
+                '<object data="missing-object.svg" data="present.png"></object>'
+                '<img src="" src="present.png">'
+                '<object data data="present.png"></object>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: empty src on <img>",
+            "index.html: empty data on <object>",
+            "index.html: missing local target: missing.png",
+            "index.html: missing local target: missing.html",
+            "index.html: missing local target: missing-first.png",
+            "index.html: missing local target: missing-poster.png",
+            "index.html: missing local target: missing-object.svg",
+        ])
+
+
 class WebsiteTranslationNamespaceChecks(unittest.TestCase):
     def test_html_breakout_from_foreign_content_keeps_live_text_translatable(self):
         for namespace, content in (

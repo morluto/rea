@@ -20,3 +20,18 @@ it("reports a Hermes header cut after its magic as truncated", async () => {
     },
   });
 });
+
+it("keeps a complete Hermes prefix at root coverage", async () => {
+  const header = Buffer.concat([
+    Buffer.from(HERMES_BYTECODE_MAGIC),
+    Buffer.alloc(4),
+  ]);
+  const path = await createTestTempFile(
+    "rea-hermes-full-",
+    "complete.hbc",
+    header,
+  );
+  const result = await inventoryArtifact(path);
+  expect(result.coverage).toEqual({ scope: "root", status: "complete" });
+  expect(result.occurrences).toHaveLength(1);
+});
