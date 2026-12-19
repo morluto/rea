@@ -644,6 +644,9 @@ def check_site(site):
         label = path.relative_to(site).as_posix()
         try:
             document = ET.parse(path)
+            if document.getroot().tag != "{http://www.w3.org/2000/svg}svg":
+                errors.append(f"{label}: expected an svg root in the SVG namespace")
+                continue
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{label}: invalid SVG XML: {error}")
             continue
