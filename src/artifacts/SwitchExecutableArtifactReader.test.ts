@@ -13,6 +13,7 @@ import {
   MODULE_ID,
 } from "../domain/switchExecutable.fixture.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
@@ -402,3 +403,24 @@ it("keeps shorter and different magic prefixes unrecognized", () => {
   ] as const)
     expect(classifyArtifactBytesAtPath(name, bytes).format).toBe("file");
 });
+
+it.each([
+  ["nso", 1],
+  ["nso", 2],
+  ["nso", 3],
+  ["nro", 0x11],
+  ["nro", 0x12],
+  ["nro", 0x13],
+] as const)(
+  "keeps a %s magic prefix of %i bytes from a longer file unrecognized",
+  (format, length) => {
+    const image = format === "nso" ? buildNso() : buildNro();
+    expect(
+      recognizeArtifactFormat({
+        prefix: image.subarray(0, length),
+        fileSize: 0x100,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe(format);
+  },
+);

@@ -83,18 +83,20 @@ const ascii = (bytes: Buffer, offset: number, magic: string): boolean =>
 
 const magicOrCutBeforeLastByte = (
   bytes: Buffer,
+  fileSize: number,
   offset: number,
   magic: string,
 ): boolean =>
   ascii(bytes, offset, magic) ||
-  (bytes.length === offset + magic.length - 1 &&
+  (fileSize === offset + magic.length - 1 &&
+    bytes.length === fileSize &&
     ascii(bytes, offset, magic.slice(0, -1)));
 
-export const hasNsoMagic = (prefix: Buffer): boolean =>
-  magicOrCutBeforeLastByte(prefix, 0, "NSO0");
+export const hasNsoMagic = (prefix: Buffer, fileSize: number): boolean =>
+  magicOrCutBeforeLastByte(prefix, fileSize, 0, "NSO0");
 
-export const hasNroMagic = (prefix: Buffer): boolean =>
-  magicOrCutBeforeLastByte(prefix, NRO_MAGIC_OFFSET, "NRO0");
+export const hasNroMagic = (prefix: Buffer, fileSize: number): boolean =>
+  magicOrCutBeforeLastByte(prefix, fileSize, NRO_MAGIC_OFFSET, "NRO0");
 
 const readSwitchHeader = (
   bytes: Buffer,
@@ -102,7 +104,11 @@ const readSwitchHeader = (
   format: "nso" | "nro",
 ): Result<BinaryReader, ParseFailureError> => {
   const label = format.toUpperCase();
-  if (!(format === "nso" ? hasNsoMagic(bytes) : hasNroMagic(bytes)))
+  if (
+    !(format === "nso"
+      ? hasNsoMagic(bytes, fileSize)
+      : hasNroMagic(bytes, fileSize))
+  )
     return fail({
       kind: "malformed",
       format,

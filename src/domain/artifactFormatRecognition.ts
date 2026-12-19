@@ -275,8 +275,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
-  when("nso", hasNsoMagic),
-  when("nro", hasNroMagic),
+  ({ prefix, fileSize }) =>
+    hasNsoMagic(prefix, fileSize)
+      ? { state: "recognized", format: "nso" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasNroMagic(prefix, fileSize)
+      ? { state: "recognized", format: "nro" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
     (fileSize < ANDROID_BOOT_MAGIC.length &&
