@@ -4,9 +4,15 @@
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
+- Report Mega Drive SMD dumps cut inside the first block as truncated.
+
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
+- Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
+
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
+
+- Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
@@ -135,6 +141,8 @@
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
+
+- Reuse authored page text and prose spans when preparing every website language edition.
 
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
 

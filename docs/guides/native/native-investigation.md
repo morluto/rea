@@ -1168,8 +1168,14 @@ complete observation.
   accepts recognized NSKeyedArchiver or ibtool document structures and native
   NIBArchive records; an ordinary plist renamed `.nib` remains undecoded with
   partial `archive_decode` coverage. An explicitly empty ibtool object document
-  remains a recognized empty document. The decoder limits aggregate input
-  archives to 32 MiB.
+  remains a recognized empty document.
+- When `archive_decode` is partial, check the limitation for each named
+  archive. A NIBArchive table offset inside the 50-byte header is invalid.
+  An offset beyond the available bytes indicates truncation. For example,
+  a key table starting at byte 55 cannot be read from a 50-byte archive.
+  Check the original bundle for a complete copy before treating missing
+  objects as absent. Other archives in the bundle can still be decoded.
+- The decoder limits aggregate input archives to 32 MiB.
   Before decoding, it also bounds the serialized structure: expanded binary
   plist references, NIB table records, XML elements and text, plus their
   projected representations must fit the 256 MiB aggregate decode budget.

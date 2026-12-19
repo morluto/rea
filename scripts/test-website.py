@@ -2251,7 +2251,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertNotIn("data-offer", links["bg"])
         self.assertNotIn("data-offer", links["de"])
 
-    def test_edition_rendering_reuses_the_build_inventory(self):
+    def test_edition_rendering_reuses_the_build_inventory_and_authored_prose(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             site = root / "website/public"
@@ -2260,18 +2260,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 '<html lang="en"><head></head><body><details class="language-picker"></details>'
                 '<main><p>Guide</p></main></body></html>'
             )
-            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "fr")]
+            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "es", "fr")]
             output = root / "website/_site"
             with (
                 patch.object(website_i18n, "extract_catalogs", return_value=[]),
                 patch.object(website_i18n, "languages", return_value=inventory) as read,
                 patch.object(website_i18n, "checked_catalog", side_effect=[
-                    ({("page:index.html", "Guide"): "Anleitung"}, []), ({}, []),
+                    ({("page:index.html", "Guide"): "Anleitung"}, []),
+                    ({("page:index.html", "Guide"): "Guía"}, []),
+                    ({}, []),
                 ]),
+                patch.object(website_i18n, "document_prose_units", wraps=website_i18n.document_prose_units) as prose,
             ):
                 build_translations(root, output)
             self.assertEqual(read.call_count, 1)
+            self.assertEqual(prose.call_count, 1)
             self.assertIn("Anleitung", (output / "de/index.html").read_text())
+            self.assertIn("Guía", (output / "es/index.html").read_text())
             self.assertIn("translation-notice", (output / "fr/index.html").read_text())
             self.assertIn('data-language="fr"', (output / "index.html").read_text())
 
@@ -2343,9 +2348,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     @contextlib.contextmanager
     def translated_project(self):
-        with website_project("public", "templates", "locales") as root:
+        with website_project("templates") as root:
+            site = root / "website/public"
+            original = ROOT / "website/public"
+            shutil.copytree(original / "assets", site / "assets")
+            for route in ("index.html", "faq/index.html", "examples/dino-lab/index.html"):
+                destination = site / route
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(original / route, destination)
             inventory = [item for item in languages(ROOT) if item["code"] in {"en", "zh-CN", "ar"}]
-            (root / "website/locales/languages.json").write_text(json.dumps(inventory))
+            locales = root / "website/locales"
+            locales.mkdir()
+            (locales / "languages.json").write_text(json.dumps(inventory))
+            for item in inventory[1:]:
+                code = item["code"]
+                (locales / code).mkdir()
+                shutil.copyfile(ROOT / "website/locales" / code / "messages.po", locales / code / "messages.po")
             for item in inventory:
                 destination = root / item["readme"]
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -2780,6 +2798,42 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     f"<main><{tag}/>Bonjour</{tag}></main>",
                 )
 
+    def test_omitted_paragraph_end_tags_keep_each_paragraph_translatable(self):
+        translations = {
+            "Read {ph0}this{ph1}": "Lire {ph0}ceci{ph1}",
+            "Next": "Suivant",
+            "First": "Premier",
+            "Second": "Deuxième",
+            "Last": "Dernier",
+            "Only": "Seul",
+        }
+        for source, units, expected in (
+            (
+                "<main><p>Read <em>this</em><p>Next</main>",
+                ["Read {ph0}this{ph1}", "Next"],
+                "<main><p>Lire <em>ceci</em><p>Suivant</main>",
+            ),
+            (
+                "<main><p>First<div>Second</div></main>",
+                ["First", "Second"],
+                "<main><p>Premier<div>Deuxième</div></main>",
+            ),
+            ("<main><p>Last</main>", ["Last"], "<main><p>Dernier</main>"),
+            ("<p>Only", ["Only"], "<p>Seul"),
+        ):
+            messages = {("page:guide", text): translations[text] for text in units}
+            with self.subTest(source=source):
+                self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], units)
+                self.assertEqual(website_i18n.render_prose(source, "guide", messages), expected)
+
+    def test_paragraph_omission_preserves_required_inline_end_tags(self):
+        self.assertEqual(
+            [text for _, text, *_ in prose_units("<main><p><em>One</em><div>Two</div></main>", "guide")],
+            ["{ph0}One{ph1}", "Two"],
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<main><p><em>One<div>Two</div></main>")
+
     def test_foreign_self_closing_tags_keep_their_own_scope(self):
         source = "<main><p>Hello</p><svg><path/><title/></svg></main>"
         self.assertEqual(
@@ -2968,23 +3022,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
     def test_all_readme_editions_preserve_code_targets_downloads_and_reciprocal_routes(self):
         site = ROOT / "website/_site"
         english_pages = reading_pages(ROOT / "website/public")
-        for language in languages(ROOT):
-            code = language["code"]
-            for original in english_pages:
-                relative = original.relative_to(ROOT / "website/public")
+        def evidence(document):
+            return sorted(document.source[node.start:node.end] for node in document.nodes if node.tag in {"pre", "code", "kbd"} or node.attrs.get("translate") == "no")
+
+        inventory = languages(ROOT)
+        for original in english_pages:
+            relative = original.relative_to(ROOT / "website/public")
+            original_evidence = evidence(Document(original.read_text()))
+            english = VERIFY.HtmlReferences()
+            english.feed((site / relative).read_text())
+            for language in inventory:
+                code = language["code"]
                 path = site / relative if code == "en" else site / code / relative
                 with self.subTest(language=code, page=str(relative)):
-                    source = original.read_text()
-                    translated = path.read_text()
-                    def evidence(html):
-                        doc = Document(html)
-                        return sorted(doc.source[node.start:node.end] for node in doc.nodes if node.tag in {"pre", "code", "kbd"} or node.attrs.get("translate") == "no")
-                    self.assertEqual(evidence(source), evidence(translated))
+                    translated = Document(path.read_text())
+                    self.assertEqual(original_evidence, evidence(translated))
                     parser = VERIFY.HtmlReferences()
-                    parser.feed(translated)
+                    parser.feed(translated.source)
                     self.assertEqual(parser.lang, "en" if parser.translation_fallback else code)
                     font_stylesheets = [
-                        node.attrs["href"] for node in Document(translated).nodes
+                        node.attrs["href"] for node in translated.nodes
                         if node.tag == "link" and node.attrs.get("rel") == "stylesheet"
                         and urlsplit(node.attrs.get("href", "")).netloc == "fonts.googleapis.com"
                     ]
@@ -2999,8 +3056,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         self.assertNotIn(code, parser.alternates)
                     else:
                         self.assertEqual(parser.alternates[code], WEBSITE.page_url(site, path))
-                    english = VERIFY.HtmlReferences()
-                    english.feed((site / relative).read_text())
                     self.assertEqual(parser.alternates, english.alternates)
                     self.assertTrue(set(parser.copy_targets) <= parser.ids)
         for fixture in WEBSITE.NOTES_FIXTURES:
@@ -3015,27 +3070,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
         site = ROOT / "website/_site"
         english_pages = reading_pages(ROOT / "website/public")
         self.assertTrue(english_pages)
-        for language in languages(ROOT):
-            code = language["code"]
-            for original in english_pages:
-                relative = original.relative_to(ROOT / "website/public")
-                for path in {original, site / relative if code == "en" else site / code / relative}:
-                    with self.subTest(language=code, page=str(path.relative_to(ROOT))):
-                        doc = Document(path.read_text())
-                        colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
-                        self.assertEqual(len(colors), 1)
-                        self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
-                        self.assertNotIn("media", colors[0].attrs)
-                        scripts = [node for node in doc.nodes if node.tag == "script"]
-                        for node in scripts:
-                            if node.attrs.get("src"):
-                                self.assertTrue("defer" in node.attrs or "async" in node.attrs or node.attrs.get("type") == "module")
-                        stylesheet = next(node for node in doc.nodes if node.tag == "link" and node.attrs.get("rel") == "stylesheet")
-                        self.assertTrue(any(node.start < stylesheet.start and "src" not in node.attrs and "type" not in node.attrs for node in scripts))
-                        toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
-                        self.assertEqual(len(toggle), 1)
-                        self.assertEqual(toggle[0].tag, "button")
-                        self.assertNotIn("hidden", toggle[0].attrs)
+        editions = [site if language["code"] == "en" else site / language["code"] for language in languages(ROOT)]
+        for original in english_pages:
+            relative = original.relative_to(ROOT / "website/public")
+            for path in [original, *(edition / relative for edition in editions)]:
+                with self.subTest(page=str(path.relative_to(ROOT))):
+                    doc = Document(path.read_text())
+                    colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
+                    self.assertEqual(len(colors), 1)
+                    self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
+                    self.assertNotIn("media", colors[0].attrs)
+                    scripts = [node for node in doc.nodes if node.tag == "script"]
+                    for node in scripts:
+                        if node.attrs.get("src"):
+                            self.assertTrue("defer" in node.attrs or "async" in node.attrs or node.attrs.get("type") == "module")
+                    stylesheet = next(node for node in doc.nodes if node.tag == "link" and node.attrs.get("rel") == "stylesheet")
+                    self.assertTrue(any(node.start < stylesheet.start and "src" not in node.attrs and "type" not in node.attrs for node in scripts))
+                    toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
+                    self.assertEqual(len(toggle), 1)
+                    self.assertEqual(toggle[0].tag, "button")
+                    self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":
