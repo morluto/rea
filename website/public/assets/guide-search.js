@@ -95,9 +95,8 @@ function initializeGuideSearch() {
 
   input.addEventListener("input", update);
   search.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
-    if (event.isComposing) return;
     input.value = "";
     clearResults();
     input.focus();
