@@ -79,6 +79,10 @@ def reference_attributes(tag):
         return (*attributes, "poster")
     if tag == "object":
         return (*attributes, "data")
+    if tag == "form":
+        return (*attributes, "action")
+    if tag in ("button", "input"):
+        return (*attributes, "formaction")
     return attributes
 
 
