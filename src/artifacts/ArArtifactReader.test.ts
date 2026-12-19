@@ -758,3 +758,18 @@ it("inventories GNU long names containing a newline and reads their payloads", a
   ]);
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
+
+it("reports a member header cut short after the magic as truncated", async () => {
+  const result = await inspect(arFile(Buffer.from("cut.o/")));
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "ar",
+      offset: AR_MAGIC.length,
+      field: "header",
+      extent: { availableBytes: 6, requiredBytes: 60 },
+    },
+  });
+});
