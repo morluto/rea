@@ -936,6 +936,11 @@ with an incomplete revision. `rea inspect-plist <path> --json` returns
 the 8 bytes reported in `details.required_bytes`. Retrieve the complete
 plist before retrying.
 
+A file that ends inside the six-byte `bplist` magic is reported the same
+way, with the shorter available byte count. A leading `bplist` fragment read
+from a longer file stays unrecognized, because the observed bytes are not
+the whole file.
+
 Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle
 sessions resolve relative selections from the bundle root with the same path
