@@ -89,11 +89,14 @@ const recognizeHeader = (
     )
       return "esp8266";
   }
-  if (
-    fileSize < ESP_IMAGE_HEADER_BYTES ||
-    prefix.length < ESP_IMAGE_HEADER_BYTES
-  )
-    return undefined;
+  if (fileSize < ESP_IMAGE_HEADER_BYTES) {
+    if (Math.min(prefix.length, fileSize) < 4) return undefined;
+    return (prefix[2] ?? 0) > LAST_SPI_MODE ||
+      !SPI_SPEEDS.has((prefix[3] ?? 0) & 0x0f)
+      ? undefined
+      : "esp-image";
+  }
+  if (prefix.length < ESP_IMAGE_HEADER_BYTES) return undefined;
   return (prefix[2] ?? 0) > LAST_SPI_MODE ||
     !SPI_SPEEDS.has((prefix[3] ?? 0) & 0x0f) ||
     (prefix[23] ?? 0) > 1

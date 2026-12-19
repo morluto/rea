@@ -371,6 +371,21 @@ it("refuses a named ESP8266 image whose header does not admit one", async () => 
   ).rejects.toMatchObject({ reason: "unavailable" });
 });
 
+it("reports an ESP image cut inside its header as truncated", async () => {
+  await expect(
+    scanCanonicalArtifactInventory(await writeImage(APP.subarray(0, 23))),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "esp-image",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 23, requiredBytes: 24 },
+    },
+  });
+});
+
 it("reports a named ESP8266 image cut inside its header as truncated", async () => {
   const header = Buffer.alloc(7);
   header[0] = 0xe9;

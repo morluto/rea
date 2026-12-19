@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report an ESP image cut inside its 24-byte fixed header after the magic, segment count, flash mode and flash speed are observed as truncated.
+
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.

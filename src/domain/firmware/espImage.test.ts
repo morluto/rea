@@ -71,6 +71,12 @@ describe("ESP image recognition", () => {
     ["an ESP32-C3 app", APP, "esp-image"],
     ["an image cut after its first header", APP.subarray(0, 40), "esp-image"],
     ["a header alone", APP.subarray(0, 24), "esp-image"],
+    ["a header cut one byte before its end", APP.subarray(0, 23), "esp-image"],
+    [
+      "a header cut after its flash mode and speed",
+      APP.subarray(0, 4),
+      "esp-image",
+    ],
     ["an ESP8266 v1 image", esp8266Image(), "esp8266"],
     ["an ESP8266 image led by eboot", esp8266Image(0x4010_f000), "esp8266"],
     ["an ESP8266 v3 image led by IROM", esp8266Image(0x4020_1010), "esp8266"],
@@ -92,7 +98,7 @@ describe("ESP image recognition", () => {
     ["a flash speed outside the enum", changed(3, 0x23)],
     ["a hash_appended byte of 2", changed(23, 2)],
     ["an unaligned first segment length", changed(28, 0x21)],
-    ["fewer than 24 bytes", APP.subarray(0, 23)],
+    ["fewer than four header bytes", APP.subarray(0, 3)],
     [
       "an x86 jump stub",
       Buffer.from([0xe9, 0x0d, 0x01, 0xb4, 0x09, ...Buffer.alloc(59)]),
