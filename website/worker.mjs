@@ -137,6 +137,7 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
     ([304, 412, 416].includes(candidate?.status) || multipartRanges(candidate))
       ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
       : candidate;
+  if (metadata !== candidate) await discard(metadata);
   if (!metadata?.ok || mediaType(metadata) === "text/html") {
     await discard(candidate);
     return null;

@@ -23,6 +23,57 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_command_buttons_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-modal" commandfor="settings">Settings</button>'
+                '<dialog id="settings"></dialog>'
+                '<button command="--refresh" commandfor="panel">Refresh</button><div id="panel"></div>'
+                '<button command="show-modal" commandfor="missing">Open</button>'
+                '<button command="--update" commandfor="inert">Update</button>'
+                '<button command="close" commandfor>Close</button>'
+                '<template><dialog id="inert"></dialog><button commandfor="ignored"></button></template>'
+                '<div commandfor="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: missing commandfor target: missing",
+            "index.html: missing commandfor target: inert",
+            "index.html: empty commandfor",
+        ])
+
+    def test_popover_controls_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button popovertarget="missing">Open</button>'
+                '<input type="BUTTON" popovertarget="inert">'
+                '<input type="SUBMIT" popovertarget="missing-submit">'
+                '<input type="RESET" popovertarget="missing-reset">'
+                '<input type="IMAGE" popovertarget="missing-image">'
+                '<button popovertarget="ordinary">Ordinary</button><div id="ordinary"></div>'
+                '<button popovertarget>Empty</button>'
+                '<button popovertarget="">Empty value</button><div popover id=""></div>'
+                '<button popovertarget="menu">Menu</button><div popover id="menu"></div>'
+                '<input type="reset" popovertarget="menu">'
+                '<template><div popover id="inert"></div><button popovertarget="ignored"></button></template>'
+                '<input type="text" popovertarget="unused"><div popovertarget="unused"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "popovertarget" in error], [
+            "index.html: missing popovertarget target: missing",
+            "index.html: missing popovertarget target: inert",
+            "index.html: missing popovertarget target: missing-submit",
+            "index.html: missing popovertarget target: missing-reset",
+            "index.html: missing popovertarget target: missing-image",
+            "index.html: popovertarget requires a popover element: ordinary",
+            "index.html: empty popovertarget",
+            "index.html: empty popovertarget",
+        ])
+
     def test_explicit_labels_require_labelable_html_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -42,6 +93,24 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
         self.assertEqual([error for error in errors if "form association" in error], [
             f"index.html: form association label[for] requires a labelable element: {target}"
             for target in ("panel", "secret", "drawing", "first-invalid")
+        ])
+
+    def test_output_for_requires_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<output for="missing&#9;also-missing">Total</output>'
+                '<input id="quantity" value="2"><output id="result" for="quantity">2</output>'
+                '<output for="missing&#10;quantity">Mixed</output>'
+                '<input id="route&nbsp;hint"><output for="route&nbsp;hint">Hint</output>'
+                '<template><output for="inert">Inert</output></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            "index.html: missing form association output[for]: missing",
+            "index.html: missing form association output[for]: also-missing",
+            "index.html: missing form association output[for]: missing",
         ])
 
     def test_accessible_names_and_descriptions_require_live_element_ids(self):
@@ -202,13 +271,14 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1><svg>'
                 '<script>const docs = "https://rea.tools/api/missing/";</script>'
-                '<style>path{fill:url("https://rea.tools/assets/missing.svg")}</style>'
+                '<style>path{fill:url("https://rea.tools/assets/missing.svg");content:"https://rea.tools/css/text-only/"}</style>'
                 '</svg><p>https://rea.tools/visible-missing.html</p></body></html>',
                 encoding="utf-8",
             )
             errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.svg",
         ])
 
     def test_foreign_text_elements_do_not_hide_live_references(self):
@@ -470,7 +540,8 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
                 "[Dot](../docs/guide.md/.#guide) [Encoded](/docs/guide.md/%2e) "
                 "[Parent](/docs/guide.md/child/..) "
                 "[Blob](https://github.com/morluto/rea/blob/main/docs/guide.md/.) "
-                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.)",
+                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.) "
+                "[Encoded directory](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.)",
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
@@ -482,6 +553,7 @@ class WebsiteDirectoryReferenceChecks(unittest.TestCase):
             "website/index.md: missing repository directory: /docs/guide.md/child/..",
             "website/index.md: missing repository file: https://github.com/morluto/rea/blob/main/docs/guide.md/.",
             "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.",
         ])
 
 

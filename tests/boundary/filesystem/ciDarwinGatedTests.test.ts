@@ -40,6 +40,10 @@ const FIXTURES = {
   "darwinSpreadEmptyAlias.test.ts": `const extra = []; const noCases = [...extra]; it.for(process.platform === "linux" ? noCases : ["plist"])("%s", () => {});`,
   "portableEmptySpread.test.ts": `it.each(process.platform === "linux" ? [] : [...[]])("%s", () => {});`,
   "darwinNestedSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const cases = process.platform === "win32" ? [] : ["portable", ...extra]; it.each(cases)("%s", () => {});`,
+  "darwinImported.test.ts": `import { platform as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "darwinQuotedImport.test.ts": `import { "platform" as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "foreignPlatform.test.ts": `import { platform } from "./other"; it.runIf(platform === "darwin")("other", () => {});`,
+  "shadowedPlatform.test.ts": `import { platform } from "node:process"; function register(platform: string) { it.runIf(platform === "darwin")("other", () => {}); }`,
   "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
   "shadowedCases.test.ts": `const cases = process.platform === "darwin" ? ["plist"] : []; describe.runIf(process.platform === "win32")("local table", () => { const cases = ["portable"]; it.each(cases)("%s", () => {}); });`,
   "shadowedGate.test.ts": `const onDarwin = process.platform === "darwin"; describe("local condition", () => { const onDarwin = false; it.skipIf(!onDarwin)("skipped everywhere", () => {}); });`,
@@ -70,10 +74,12 @@ const GATED = [
   "darwinConditional.test.ts",
   "darwinConstant.test.ts",
   "darwinEmptyAlias.test.ts",
+  "darwinImported.test.ts",
   "darwinLocalCases.test.ts",
   "darwinNamed.test.ts",
   "darwinNestedSpread.test.ts",
   "darwinPopulatedAlias.test.ts",
+  "darwinQuotedImport.test.ts",
   "darwinReversed.test.ts",
   "darwinRun.test.ts",
   "darwinSharedArray.test.ts",
@@ -319,6 +325,24 @@ it("recognizes Windows gates written as exclusions of the other platforms", () =
   expect(
     isWindowsX64GatedTestSource(
       'const example = "win32";\nit.runIf(true)("portable", () => {});',
+    ),
+  ).toBe(false);
+});
+
+it("recognizes Windows x64 gates using named process imports", () => {
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform, arch as cpu } from "process"; it.runIf(platform === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { "platform" as host, "arch" as cpu } from "node:process"; it.runIf(host === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform } from "node:os"; it.runIf(platform === "win32")("other",()=>{});',
     ),
   ).toBe(false);
 });

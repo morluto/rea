@@ -243,7 +243,7 @@ export function planChanges(request, repository) {
       }
       if (
         /^(test(?::|$)|check(?::|$)|lint(?::|$)|format(?::|$)|knip(?::|$)|jscpd$)/.test(
-          script,
+          lifecycleTarget,
         )
       )
         continue;

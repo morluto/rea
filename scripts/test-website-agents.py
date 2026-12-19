@@ -270,11 +270,16 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main hidden><h1>Inactive</h1></main>'
-                            '<main><h1>Current</h1><p>Live guide</p></main></body></html>')
+                            '<div hidden><main><h1>Archived</h1></main></div>'
+                            '<main><h1>Current</h1><section class="article-section" id="live">'
+                            '<h2>Details</h2><p>Live guide</p></section></main></body></html>')
             prepare_markdown(site)
             markdown = page.with_suffix(".md").read_text()
             self.assertIn("Live guide", markdown)
             self.assertNotIn("Inactive", markdown)
+            self.assertNotIn("Archived", markdown)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            self.assertIn("Live guide", json.loads(payload.string)["live"])
             guide, = json.loads((site / "guide-search.json").read_text())
             self.assertEqual(guide["title"], "Current")
             self.assertIn("Inactive", page.read_text())
