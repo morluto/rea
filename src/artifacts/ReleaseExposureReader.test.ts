@@ -435,6 +435,34 @@ describe("ReleaseExposureReader review regressions", () => {
     },
   );
 
+  it.each(["n%2;", "100%", "n%zz", "%%41"])(
+    "keeps a raw percent sign in a percent-encoded inline map body: %s",
+    async (content) => {
+      const root = await createTestTempDirectory(
+        "rea-release-exposure-raw-percent-",
+      );
+      const map = JSON.stringify({
+        version: 3,
+        sources: ["app.js"],
+        sourcesContent: [content],
+        names: [],
+        mappings: "AAAA",
+      });
+      const path = join(root, "app.js");
+      await writeFile(
+        path,
+        `const value = 1;\n//# sourceMappingURL=data:application/json,${map}\n`,
+      );
+      const scanned = await inspect(path);
+      expect(scanned.source_maps).toMatchObject({
+        embedded: 1,
+        unparsed: 0,
+        skipped: 0,
+      });
+      expect(scanned.source_maps.embedded_paths).toEqual([path]);
+    },
+  );
+
   it("preserves unknown coverage for malformed inline maps and skipped JavaScript", async () => {
     const root = await createTestTempDirectory(
       "rea-release-exposure-inline-unknown-",

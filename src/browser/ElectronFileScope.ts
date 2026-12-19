@@ -2,7 +2,11 @@ import type { Stats } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -60,7 +64,7 @@ export class ElectronFileScope {
     } catch (cause: unknown) {
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw cause;
-      if (signal?.aborted === true) throw cancelledBy(operation, signal);
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
       throw cause;
     }
   }

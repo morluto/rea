@@ -438,6 +438,11 @@ export const documentationSections = [
         "/kubernetes-audit-logs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Linux auditd logs",
+        "/linux-auditd-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {

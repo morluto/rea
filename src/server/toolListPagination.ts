@@ -123,18 +123,26 @@ const verifiedPage = (
       ? encodeToolListCursor({ v: 1, offset: pageEnd, digest })
       : undefined,
   );
-  while (
-    !measureMcpResultWithinBudget(paged, budget.bytes).ok &&
-    pageEnd - offset > 1
-  ) {
+  const wholeCatalogAlreadyMeasured = offset === 0;
+  let fits =
+    (!wholeCatalogAlreadyMeasured || pageEnd !== tools.length) &&
+    measureMcpResultWithinBudget(paged, budget.bytes).ok;
+  while (!fits && pageEnd - offset > 1) {
     pageEnd -= 1;
     paged = pageToolsListMessage(
       message,
       tools.slice(offset, pageEnd),
       encodeToolListCursor({ v: 1, offset: pageEnd, digest }),
     );
+    fits = measureMcpResultWithinBudget(paged, budget.bytes).ok;
   }
-  if (!measureMcpResultWithinBudget(paged, budget.bytes).ok) {
+  if (!fits) {
+    if (wholeCatalogAlreadyMeasured || pageEnd === tools.length)
+      return toolsListPageBudgetError(
+        message,
+        budget,
+        advertisedToolName(tools[offset]),
+      );
     const finalPage = pageToolsListMessage(
       message,
       tools.slice(offset),
@@ -163,7 +171,10 @@ const pageFromOffset = (
     offset: 999_999,
     digest,
   });
-  let bytes = jsonByteLength(pageToolsListMessage(message, [], dummyCursor));
+  const estimatedEnvelope = jsonByteLength(
+    pageToolsListMessage(message, [], dummyCursor),
+  );
+  let bytes = estimatedEnvelope;
   let end = offset;
   while (end < tools.length) {
     const toolSize = jsonByteLength(tools[end] ?? null);
@@ -173,6 +184,15 @@ const pageFromOffset = (
     end += 1;
     if (bytes > budget.bytes) break;
   }
+  const nextCursor =
+    end < tools.length
+      ? encodeToolListCursor({ v: 1, offset: end, digest })
+      : undefined;
+  const envelope = jsonByteLength(
+    pageToolsListMessage(message, [], nextCursor),
+  );
+  if (bytes - estimatedEnvelope + envelope <= budget.bytes)
+    return pageToolsListMessage(message, tools.slice(offset, end), nextCursor);
   return verifiedPage(message, tools, offset, end, digest, budget);
 };
 

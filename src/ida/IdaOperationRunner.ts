@@ -21,6 +21,7 @@ import {
   AnalysisInputError,
   AnalysisProtocolError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   functionDossierSchema,
@@ -140,7 +141,7 @@ export class IdaOperationRunner {
     tool: string,
     args: Readonly<Record<string, JsonValue>>,
   ): Promise<JsonValue> {
-    if (this.options.signal?.aborted)
+    if (isAborted(this.options.signal))
       throw cancelledBy(tool, this.options.signal);
     const scoped =
       this.database === undefined ? args : { ...args, database: this.database };
@@ -155,7 +156,7 @@ export class IdaOperationRunner {
           }
         : await this.options.invoke(tool, scoped);
     this.raw.push(observation);
-    if (this.options.signal?.aborted)
+    if (isAborted(this.options.signal))
       throw cancelledBy(tool, this.options.signal);
     return observation.result;
   }

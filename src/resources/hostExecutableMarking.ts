@@ -6,14 +6,12 @@ const windowsLaunchableExtensions = new Set([".bat", ".cmd", ".com", ".exe"]);
 
 export const hostExecutableMarking = (
   path: string,
-  metadata: Pick<Stats | BigIntStats, "mode" | "isFile" | "isSymbolicLink">,
+  metadata: Pick<Stats | BigIntStats, "mode" | "isFile">,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): boolean =>
-  metadata.isSymbolicLink()
-    ? false
-    : platform === "win32"
-      ? metadata.isFile() &&
-        windowsLaunchableExtensions.has(extname(path).toLowerCase())
-      : typeof metadata.mode === "bigint"
-        ? (metadata.mode & 0o111n) !== 0n
-        : (metadata.mode & 0o111) !== 0;
+  metadata.isFile() &&
+  (platform === "win32"
+    ? windowsLaunchableExtensions.has(extname(path).toLowerCase())
+    : typeof metadata.mode === "bigint"
+      ? (metadata.mode & 0o111n) !== 0n
+      : (metadata.mode & 0o111) !== 0);

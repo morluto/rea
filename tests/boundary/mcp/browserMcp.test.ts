@@ -13,7 +13,6 @@ import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { rawHttpRequest } from "../../support/http/rawRequest.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -312,7 +311,6 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
   const browser = await startFakeCdpBrowser();
   retainBrowser(browser);
   const browserClose = vi.spyOn(browser, "close");
-  const endpoint = new URL("/json/version", browser.endpoint);
   const sdkFailure = new Error("controlled SDK close failure");
   const sessionFailure = new ProviderCleanupError(
     "fixture",
@@ -328,9 +326,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
     .spyOn(session, "close")
     .mockResolvedValueOnce(err(sessionFailure));
   try {
-    await expect(rawHttpRequest(endpoint)).resolves.toMatchObject({
-      status: 200,
-    });
+    expect(browser.isListening()).toBe(true);
     const failure: unknown = await resources
       .retryCleanup()
       .catch((cause: unknown) => cause);
@@ -339,9 +335,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
         errors: expect.arrayContaining([sdkFailure, sessionFailure]),
       }),
     });
-    await expect(rawHttpRequest(endpoint)).rejects.toMatchObject({
-      code: "ECONNREFUSED",
-    });
+    expect(browser.isListening()).toBe(false);
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(sessionClose).toHaveBeenCalledTimes(1);
     await resources.retryCleanup();

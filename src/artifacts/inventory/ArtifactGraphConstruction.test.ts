@@ -881,8 +881,26 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
     classification("container", "iso9660"),
   );
   expect(
-    classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 7)),
+    classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 6)),
   ).toEqual(classification("container", "iso9660"));
+  expect(
+    classifyArtifactBytesAtPath(
+      "media/disk.iso",
+      bytes.subarray(0, 32_768 + 5),
+    ),
+  ).toEqual(classification("resource", "file"));
+  const splitAt = 32_768 + 3;
+  const truncated = createArtifactClassificationProbe();
+  truncated.write(bytes.subarray(0, splitAt));
+  expect(truncated.finish(splitAt).iso9660Descriptor).toBeUndefined();
+
+  const split = createArtifactClassificationProbe();
+  split.write(bytes.subarray(0, splitAt));
+  split.write(bytes.subarray(splitAt));
+  expect(split.finish(bytes.length).iso9660Descriptor).toEqual(
+    bytes.subarray(32_768, 32_768 + 6),
+  );
+
   const damaged = Buffer.from(bytes);
   damaged.write("CD002", 32_769, "latin1");
   expect(classifyArtifactBytesAtPath("media/disk.iso", damaged)).toEqual(

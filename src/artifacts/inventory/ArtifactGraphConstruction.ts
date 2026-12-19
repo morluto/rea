@@ -561,9 +561,7 @@ export const classifyArtifactContent = (
         asarHeader.admission,
         asarHeader.extents?.headerBytes,
       );
-    if (asarHeader.state === "matched")
-      role = { kind: "container", format: "asar" };
-    else role = artifactRoleForFormat(path, contentFormat, byPath);
+    role = { kind: "container", format: "asar" };
   } else role = artifactRoleForFormat(path, contentFormat, byPath);
   return {
     ...role,
