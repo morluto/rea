@@ -164,5 +164,46 @@ class WebsiteXlinkReferenceChecks(unittest.TestCase):
         ])
 
 
+class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
+    def test_meta_refresh_targets_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.html").touch()
+            (site / "release notes.html").touch()
+            (site / "missing").touch()
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content="0; url=present.html">'
+                '<meta http-equiv="Refresh" content="0; URL=\'missing-quoted.html\'">'
+                '<meta http-equiv="refresh" content="0;url=missing.html">'
+                '<meta http-equiv="refresh" content="0; url=release notes.html">'
+                '<meta http-equiv="refresh" content="0; url=missing notes.html">'
+                '<meta http-equiv="refresh" content="5">'
+                '<template><meta http-equiv="refresh" content="0; url=inert.html"></template>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html: missing local target:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing-quoted.html",
+            "index.html: missing local target: missing.html",
+            "index.html: missing local target: missing notes.html",
+        ])
+
+    def test_meta_refresh_in_markdown_is_a_repository_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                '<meta http-equiv="refresh" content="0; url=missing.html">\n',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/guide.md: missing repository target: missing.html",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
