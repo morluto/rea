@@ -45,6 +45,11 @@ import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
 import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
+  fileBytesSchema,
+  inspectFileBytesInputSchema,
+  MAX_FILE_BYTES_WINDOW,
+} from "../../domain/native/fileBytes.js";
+import {
   inspectPeOverlayInputSchema,
   peOverlaySchema,
 } from "../../domain/native/peOverlay.js";
@@ -513,6 +518,32 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           min_length: 6,
           offset: 0,
           length: 4096,
+        },
+      },
+    ],
+  },
+  {
+    name: "read_file_bytes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("read_file_bytes", evidenceEffects),
+    kind: "native-provider",
+    description: `Read one window of at most ${String(MAX_FILE_BYTES_WINDOW)} bytes at a raw file offset of any local file, offline, without a provider session, execution or external tools. Returns the file-wide SHA-256, the window as lowercase hex, a printable-ASCII rendering with "." for other bytes, and next_offset for paging (null at end of file). Optional expected_sha256 rejects a file that changed since an earlier result. A window past the end of the file is refused with the file size and the bytes available from offset. Offsets are file offsets, not load or virtual addresses. The entire file is read to hash it. Use inspect_file_strings for string discovery and read_bytes for analyzed-binary addresses.`,
+    inputSchema: inspectFileBytesInputSchema,
+    outputSchema: evidenceResultOf(fileBytesSchema),
+    examples: [
+      {
+        title: "Read the first bytes of an unrecognized file",
+        input: { path: "/artifacts/unknown.dat", length: 256 },
+      },
+      {
+        title: "Read the next window and pin the file digest",
+        input: {
+          path: "/artifacts/unknown.dat",
+          offset: 256,
+          length: 256,
+          expected_sha256:
+            "0000000000000000000000000000000000000000000000000000000000000000",
         },
       },
     ],
