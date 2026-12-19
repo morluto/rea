@@ -18,6 +18,8 @@
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
 
+- Point Ghidra doctor at the installation instead of a new JDK when the installation's Java bounds cannot be read. Thanks @Plastic-time.
+
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
 - Report a UnityFS file cut just before its signature terminator as truncated with the required byte count. [#21553](https://github.com/morluto/rea/pull/21553). Thanks @XiaoBinGan.
