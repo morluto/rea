@@ -31,7 +31,7 @@ Root `format_metadata` has kind `mcuboot` and records the 32-byte
 | `version`                                | `major`, `minor`, `revision`, `build_num` and `major.minor.revision+build_num` text         |
 | `security_counter`, `dependencies`       | Protected/unprotected `SEC_CNT` (`0x50`) and `DEPENDENCY` (`0x40`) records                  |
 | `digests`, `signatures`                  | Declared `SHA256`/`SHA384`/`SHA512` check verdicts and `unverified` signature TLV summaries |
-| `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x33`) TLVs declare payload encryption              |
+| `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x34`) TLVs declare payload encryption              |
 | `compressed`                             | Whether `ih_flags` sets an LZMA1, LZMA2 or ARM Thumb compression flag                       |
 | `tlv_records`, `omitted_tlv_records`     | First 128 TLV record headers (`area`, `index`, `type`, `type_name`, `offset`, `length`)     |
 | `trailing_bytes`, `trailing_erased_only` | Bytes following the last TLV block and whether all of them equal `0xff`                     |
@@ -80,8 +80,8 @@ P-384 key and SHA-512 under `--sha 512`. A `keyhash` record of any other length
 is malformed.
 
 When `ih_flags` sets `encrypted-aes128` or `encrypted-aes256`, or when either
-TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, or `enc-x25519`
-record:
+TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, `enc-x25519`, or
+`enc-x25519-sha512` record:
 
 - `encrypted` is `true`, and `encryption_tlvs` names the tag kinds without
   copying wrapped key bytes into metadata.
