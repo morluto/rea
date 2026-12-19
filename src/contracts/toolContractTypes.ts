@@ -53,6 +53,7 @@ export interface ToolContract<
   readonly kind: ToolKind;
   readonly availability?: ToolAvailabilityDeclaration;
   readonly cli?: true;
+  readonly retainedViewExample?: ToolExample["input"];
   readonly retainedSummary?: {
     readonly evidenceParameters: "omit-detail" | "preserve-detail";
   };
