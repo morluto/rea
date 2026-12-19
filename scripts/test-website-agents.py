@@ -557,6 +557,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertIn(sample, [p.get_text() for p in rendered.find_all("p")])
                 self.assertEqual(rendered.select_one("pre code").get_text(), sample + "\n")
 
+    def test_fence_examples_cannot_swallow_following_links(self):
+        from website_references import markdown_references
+
+        for marker, inline in (("```python", False), ("~~~text", False), ("```python", True)):
+            with self.subTest(marker=marker, inline=inline), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                link = '<a href="/next/">Next</a>'
+                prose = f'<p>{marker} {link} ``</p>' if inline else f'<p>{marker}</p><p>{link}</p>'
+                page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                                f'<h2>Guide</h2>{prose}</section></main></body></html>')
+                prepare_markdown(site)
+                payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+                for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                    self.assertEqual(list(markdown_references(content)), ["https://rea.tools/next/"])
+                    self.assertIn(marker, BeautifulSoup(MarkdownIt().render(content), "html.parser").get_text())
+
     def test_literal_hash_lines_do_not_create_markdown_headings(self):
         from website_references import parse_markdown, render_markdown
 
