@@ -10,6 +10,8 @@
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
 
+- Report Game Boy ROMs with a recognized logo and an incomplete header as truncated. [#21373](https://github.com/morluto/rea/pull/21373). Thanks @XiaoBinGan.
+
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
 - Report truncated NRO segments and assets with the required and available byte counts.
