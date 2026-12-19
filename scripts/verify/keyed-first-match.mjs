@@ -127,15 +127,21 @@ const arrowAfterType = (tokens, start, end, groups) => {
 const lookupPredicate = (tokens, open, groups) => {
   const close = groups.get(open);
   if (close === undefined) return undefined;
-  const start = open + 1;
+  const first = open + 1;
+  const start =
+    tokens[first]?.text === "<" ? afterTypeArguments(tokens, first) : first;
   const parenthesized = tokens[start]?.text === "(";
   const paramEnd = parenthesized ? groups.get(start) : undefined;
-  if (parenthesized && paramEnd === undefined) return undefined;
+  if ((parenthesized || start !== first) && paramEnd === undefined)
+    return undefined;
   const key = keyBinding(tokens, parenthesized ? start + 1 : start, groups);
   if (key === undefined) return undefined;
+  const trailingComma =
+    key.end + 1 === paramEnd && tokens[key.end]?.text === ",";
   if (
     paramEnd !== undefined &&
     key.end !== paramEnd &&
+    !trailingComma &&
     tokens[key.end]?.text !== ":"
   )
     return undefined;

@@ -53,6 +53,8 @@ it.each([
   "rows.find((row): boolean => row.name === wanted)",
   "rows.find((row): row is Row => row.name === wanted)",
   "rows.find((row): ReturnType<(value: Row) => boolean> => row.name === wanted)",
+  "rows.find((row,): boolean => row.name === wanted)",
+  "rows.filter(<T extends { name: string }>({ name }: T): boolean => name === wanted).at(0)",
   "rows.filter((row): boolean => row.name === wanted).at(0)",
   "rows.filter(({ name }): name is string => name === wanted)[0]",
 ])("counts the first-match lookup %j", (source) => {
