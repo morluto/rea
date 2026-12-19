@@ -47,7 +47,7 @@ cliTest(
     const response = await cli.run({
       arguments: ["inspect-jvm-decompiler", "--json"],
       environment: { REA_VINEFLOWER_COMMAND: command, REA_LOG_LEVEL: "silent" },
-      timeoutMs: 20_000,
+      freshProcess: true,
     });
     expect(response.exitCode).toBe(1);
     expect(response.json).toMatchObject({
@@ -98,7 +98,6 @@ cliTest(
         "--json",
       ],
       environment: { REA_VINEFLOWER_COMMAND: command, REA_LOG_LEVEL: "silent" },
-      timeoutMs: 20_000,
     });
     expect(missingBundle.exitCode).toBe(1);
     expect(missingBundle.json).toMatchObject({
@@ -111,7 +110,6 @@ cliTest(
     const decompilation = await cli.run({
       arguments: ["decompile-jvm-artifact", path, output, "--json"],
       environment: { REA_VINEFLOWER_COMMAND: command, REA_LOG_LEVEL: "silent" },
-      timeoutMs: 20_000,
     });
     expect(decompilation.exitCode).toBe(1);
     expect(decompilation.json).toMatchObject({
@@ -127,7 +125,6 @@ cliTest(
     expect(await readdir(root)).toEqual(["Fixture.class"]);
     expect((await readFile(path)).equals(bytes)).toBe(true);
   },
-  60_000,
 );
 
 cliTest(
@@ -145,7 +142,6 @@ cliTest(
     const response = await cli.run({
       arguments: ["decompile-jvm-artifact", path, output, "--json"],
       environment: { REA_VINEFLOWER_COMMAND: command, REA_LOG_LEVEL: "silent" },
-      timeoutMs: 20_000,
     });
     expect(response.exitCode).toBe(1);
     expect(response.json).toMatchObject({ code: "invalid_request" });
@@ -180,5 +176,4 @@ cliTest(
     expect(await readFile(preserved, "utf8")).toBe("caller-owned source\n");
     expect(await readdir(output)).toEqual(["keep.java"]);
   },
-  60_000,
 );
