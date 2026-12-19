@@ -345,13 +345,17 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             "https://github.com/example/project/raw",
             "https://raw.githubusercontent.com/example/project",
         ):
-            for suffix in ("/", "%2F", "%2f"):
+            for suffix in ("/", "%2F", "%2f", "/.", "/%2E", "%2F."):
                 with self.subTest(base=base, suffix=suffix), patch.object(
                     AUDIT, "github_api", return_value={"type": "file"}
                 ) as lookup:
                     report = AUDIT.probe_url(f"{base}/{sha}/README.md{suffix}?download=1")
                     self.assertEqual(report["status"], "broken")
                     lookup.assert_not_called()
+            with self.subTest(base=base), patch.object(AUDIT, "github_api", return_value={"type": "file"}) as lookup:
+                report = AUDIT.probe_url(f"{base}/{sha}/README.md%252F")
+                self.assertEqual(report["status"], "ok")
+                lookup.assert_called_once_with(f"repos/example/project/contents/README.md%252F?ref={sha}")
         with patch.object(AUDIT, "github_api", return_value=[]):
             report = AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}/docs/")
             self.assertEqual(report["status"], "ok")

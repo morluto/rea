@@ -291,6 +291,13 @@ def html_named_anchors(source):
     return anchors
 
 
+def url_path_requires_directory(path):
+    if not path:
+        return False
+    segment = unquote(path.rsplit("/", 1)[-1])
+    return segment.rsplit("/", 1)[-1] in ("", ".", "..")
+
+
 def split_reference(value):
     url = urlsplit(value.strip(URL_EDGE_SPACE))
     if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
