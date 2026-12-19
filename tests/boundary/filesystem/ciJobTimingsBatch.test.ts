@@ -774,7 +774,7 @@ it("admits scheduled CI evidence before newer PRs exhaust the deadline", async (
   const fixture = await createFixture([
     { workflow_runs: [1, 2, 3, 4, 5].map((id) => run(id, "pull_request")) },
     { workflow_runs: [] },
-    ["schedule", { workflow_runs: [run(6, "schedule")] }],
+    ["schedule", { workflow_runs: [run(7, "schedule"), run(6, "schedule")] }],
   ]);
   const { collectJobTimingsBatch } = await import(
     pathToFileURL(batchScript).href
@@ -793,6 +793,5 @@ it("admits scheduled CI evidence before newer PRs exhaust the deadline", async (
       return { report: { jobs: [] }, rawPath: "raw", reportPath: "report" };
     },
   });
-  expect(started).toHaveLength(4);
-  expect(started).toContain("6");
+  expect(started).toEqual(["1", "2", "3", "6"]);
 });
