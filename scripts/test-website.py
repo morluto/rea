@@ -3590,6 +3590,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(read_runtime(root, page), ["Pause"])
             self.assertEqual(required_messages(root, page, []), {("runtime", "Pause")})
 
+    def test_script_data_blocks_do_not_require_runtime_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            assets = site / "assets"
+            assets.mkdir(parents=True)
+            (assets / "unused.js").write_text('t("Unused");')
+            (assets / "live.js").write_text('t("Pause");')
+            (assets / "module.js").write_text('t("Resume");')
+            page = site / "index.html"
+            page.write_text(
+                '<script type="application/json" src="assets/unused.js"></script>'
+                '<script type="text/plain" src="assets/unused.js"></script>'
+                '<script type="TEXT/JAVASCRIPT" src="assets/live.js"></script>'
+                '<script type="module" src="assets/module.js"></script>'
+            )
+            self.assertEqual(required_messages(root, page, []), {("runtime", "Pause"), ("runtime", "Resume")})
+
     def test_runtime_discovery_reuses_the_readiness_document(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
