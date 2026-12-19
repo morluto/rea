@@ -640,9 +640,10 @@ def new_page(root, route, title, description):
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
     available_markdown_sidecar(site, path)
     for language in inventory[1:]:
-        edition = localized_path(path.relative_to(site), language["code"])
-        if (site / edition).exists():
-            raise ValueError(f"Publishing this page would overwrite {edition.as_posix()}")
+        edition = site / localized_path(path.relative_to(site), language["code"])
+        if edition.exists():
+            raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
+        available_markdown_sidecar(site, edition)
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
