@@ -131,3 +131,19 @@ await test("contributors match the query restored on history navigation", async 
   assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
   assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
 });
+
+await test("contributors can be filtered when the document language is unknown", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: body.replace('lang="en"', 'lang=""'),
+    }),
+  );
+  await page.goto(origin + "/");
+  const input = page.locator("#contributor-search");
+  assert.ok(await input.isVisible());
+  await input.fill("@bob");
+  assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
+  assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
+});
