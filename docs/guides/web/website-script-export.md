@@ -22,20 +22,21 @@ The capture must be a regular file. A symlink to a regular file is accepted;
 directories, named pipes and device files are rejected before reading capture
 bytes or creating output.
 
-```sh
-rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json
-```
-
-Check `analysis_input` in the export result before starting analysis. If no
-scripts were exported, the output contains only `manifest.json` and
-`analysis_input` is null. Read the recorded reasons for unavailable sources
-before deciding whether to capture again.
-
-When `analysis_input` is present, use its `input_path`:
+The CLI returns an Evidence record. Read
+`normalized_result.analysis_input.input_path` from the JSON reply before
+starting analysis. For example, with `jq`:
 
 ```sh
-rea analyze-javascript-application /analysis/exported-scripts/files --json
+rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json > export.json &&
+  input=$(jq -er '.normalized_result.analysis_input.input_path // empty' export.json) &&
+  rea analyze-javascript-application "$input" --json
 ```
+
+If no scripts were exported, `normalized_result.analysis_input` is null
+and the output directory contains only `manifest.json`. The export can still
+succeed. In that case `jq -e` exits nonzero and the command chain skips
+analysis. Read the recorded reasons for unavailable sources before deciding
+whether to capture again.
 
 MCP uses `export_web_scripts` with `capture` or an absolute `capture_path`, and
 an absolute `output_directory`. Supply exactly one capture selector. Pass a
