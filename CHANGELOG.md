@@ -50,6 +50,8 @@
 
 - Keep the website theme switch usable when label translations fail to load.
 
+- Dismiss the website's language suggestion when another tab saves a choice and restore focus when needed. [#21433](https://github.com/morluto/rea/pull/21433). Thanks @2SinceJuly.
+
 - Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
 - Show reading-page controls immediately and update their labels when translations load.

@@ -12,7 +12,10 @@ export function t(message, values = {}) {
 const LANGUAGE_CHOICE = "rea-language";
 
 function dismissSuggestion() {
-  document.querySelector(".language-suggestion")?.remove();
+  const notice = document.querySelector(".language-suggestion");
+  const focused = notice?.contains(document.activeElement);
+  notice?.remove();
+  return focused;
 }
 
 function rememberLanguage(code) {
@@ -142,9 +145,10 @@ function suggestLanguage() {
       if (
         event.storageArea === storage &&
         event.key === LANGUAGE_CHOICE &&
-        event.newValue !== null
+        event.newValue !== null &&
+        dismissSuggestion()
       )
-        dismissSuggestion();
+        picker.querySelector("summary")?.focus();
     });
     return;
   }
