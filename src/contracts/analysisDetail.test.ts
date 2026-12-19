@@ -295,3 +295,28 @@ it("describes observe_web_execution's withheld-summary recovery", () => {
     "when the session retains Evidence and offers inspect_analysis_view",
   );
 });
+
+it("describes inspect_managed_artifact's budgeted delivery and withheld-summary recovery", () => {
+  const description = toolContract("inspect_managed_artifact").description;
+  expect(description).toContain(
+    "Omitted detail returns all producer facts within the agent result budget",
+  );
+  expect(description).toContain(
+    "a retaining MCP session that offers inspect_analysis_view",
+  );
+  expect(description).toContain(
+    "returns the retained summary when it fits and can be retained",
+  );
+  expect(description).toContain(
+    "resource_constraint with details.reported_limits.agent_budget.next",
+  );
+  expect(description).toContain(
+    "The CLI returns delivery facts without a summary when the summary does not fit",
+  );
+  expect(description).toContain(
+    "Other MCP sessions return complete Evidence within the transport limit",
+  );
+  expect(description).toContain(
+    "detail complete requests inline Evidence within that limit",
+  );
+});
