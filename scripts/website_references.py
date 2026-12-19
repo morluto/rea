@@ -209,6 +209,19 @@ def svg_references(root):
                 yield value
 
 
+SVG_URL_PRESENTATION_ATTRIBUTES = {
+    "clip-path", "cursor", "fill", "filter", "marker", "marker-end",
+    "marker-mid", "marker-start", "mask", "stroke",
+}
+
+
+def declaration_urls(declaration):
+    """Yield CSS url() references from one declaration or presentation value."""
+    for item in parse_blocks_contents(declaration, skip_comments=True, skip_whitespace=True):
+        if item.type == "declaration":
+            yield from _css_component_urls(item.value)
+
+
 def svg_css_references(root):
     namespace = "{http://www.w3.org/2000/svg}"
     for element in root.iter():
@@ -217,9 +230,10 @@ def svg_css_references(root):
         if element.tag == namespace + "style":
             yield from css_references("".join(element.itertext()))
         if style := element.get("style"):
-            for item in parse_blocks_contents(style, skip_comments=True, skip_whitespace=True):
-                if item.type == "declaration":
-                    yield from _css_component_urls(item.value)
+            yield from declaration_urls(style)
+        for name, value in element.attrib.items():
+            if name in SVG_URL_PRESENTATION_ATTRIBUTES:
+                yield from declaration_urls(f"{name}:{value}")
 
 
 def html_named_anchors(source):

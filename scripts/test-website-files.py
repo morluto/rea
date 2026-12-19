@@ -400,6 +400,42 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 4)
 
+    def test_svg_presentation_attributes_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:meta="urn:example:metadata">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<path fill="url(#local)" stroke="url(present.svg#stroke)"/>'
+                '<path fill="url(missing-paint.svg#paint)" '
+                'filter="url(&quot;missing-filter.svg#blur&quot;)"/>'
+                '<g clip-path="url(present.svg#clip)" mask="url(missing-mask.svg#shape)"/>'
+                '<rect marker-end="url(missing-marker.svg#arrow)" '
+                'data-fill="url(metadata.svg)" meta:fill="url(meta.svg)"/>'
+                '<text fill="not-a-url(missing-text.svg)">Guide</text>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-paint.svg#paint",
+                "diagram.svg: missing local target: missing-filter.svg#blur",
+                "diagram.svg: missing local target: missing-mask.svg#shape",
+                "diagram.svg: missing local target: missing-marker.svg#arrow",
+            ],
+        )
+        self.assertEqual(references, 7)
+
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
