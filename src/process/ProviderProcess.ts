@@ -192,6 +192,7 @@ export interface ProviderProcessSupervisorOptions {
   readonly captureStdout?: boolean;
   readonly maxDiagnosticBytes?: ProcessDiagnosticBudget;
   readonly diagnosticRetention?: "head" | "tail";
+  readonly onOutput?: (stream: "stdout" | "stderr", bytes: Buffer) => void;
   readonly onDiagnostic?: (event: ProviderProcessDiagnostic) => void;
   readonly onMemoryLimit?: () => void;
 }
@@ -946,6 +947,7 @@ export class ProviderProcessSupervisor {
     chunk: Buffer | string,
   ): void {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    this.#options.onOutput?.(stream, bytes);
     if (stream === "stdout") {
       this.#stdoutMarker?.scan(bytes, this.#stdoutObservedBytes);
       this.#stdoutObservedBytes += bytes.byteLength;

@@ -37,6 +37,7 @@ interface ClientLease {
   readonly client: AnalysisClient;
   readonly lease: AnalysisCleanupLease;
   report?: EngineCloseReport | null;
+  confirmedFailure?: AnalysisError | undefined;
   failure?: AnalysisError;
 }
 
@@ -276,8 +277,15 @@ export class AnalysisClientCreation {
             this.providerId,
             this.#closeOptions,
           );
-          if (!result.ok) throw result.error;
-          created.report = result.value;
+          if (result.ok) {
+            created.report = result.value;
+            return;
+          }
+          if (result.error.carriesCleanup && !result.error.cleanupIncomplete) {
+            created.confirmedFailure = result.error;
+            return;
+          }
+          throw result.error;
         }),
       };
       this.#clientLease = created;
@@ -286,6 +294,9 @@ export class AnalysisClientCreation {
     const clientLease = entry.lease;
     try {
       await clientLease.release();
+      const confirmed = entry.confirmedFailure;
+      entry.confirmedFailure = undefined;
+      if (confirmed !== undefined) return err(confirmed);
       const report = entry.report ?? null;
       entry.report = null;
       return ok(report);
