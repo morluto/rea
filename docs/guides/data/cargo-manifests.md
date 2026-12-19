@@ -75,11 +75,25 @@ partial. For example, if `[dependencies]` declares `helper = "1"` and
 still describes the registry declaration. Read the override in the supplied
 `Cargo.toml` before drawing conclusions about the dependency's source.
 
-## Select a useful answer
+## Inspect a manifest over MCP
+
+Call `inspect_cargo_manifest` with the absolute local path to the manifest.
+A relative path returns `invalid_request`.
 
 ```json
-{ "path": "/artifacts/Cargo.toml" }
+{
+  "name": "inspect_cargo_manifest",
+  "arguments": { "path": "/artifacts/Cargo.toml" }
+}
 ```
+
+In `normalized_result.dependencies`, use `source_pointer` to distinguish
+declarations with the same name. For example, a single manifest can contain
+both `serde = { workspace = true }` under `[dependencies]` and
+`serde = "1.0.200"` under `[workspace.dependencies]`. The row at
+`/dependencies/serde` has `source: "workspace"` and `requirement: null`.
+The row at `/workspace/dependencies/serde` has `source: "registry"` and
+`requirement: "1.0.200"`. Keep both rows when comparing declarations.
 
 `max_file_bytes` defaults to and is capped at 32 MiB. Retained facts are bounded
 by a separate 32 MiB allowance, so a manifest large enough to parse can still be
