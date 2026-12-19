@@ -133,6 +133,70 @@ await test("copy one guide section and recover from a denied clipboard write", a
   );
 });
 
+await test("code and section copy work while translations are still loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  const translationRequested = Promise.withResolvers();
+  const releaseTranslation = Promise.withResolvers();
+  t.after(releaseTranslation.resolve);
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html lang="de">
+        <button data-copy="command">Befehl kopieren</button>
+        <code id="command">rea doctor</code>
+        <section id="start"><h2>Setup</h2></section>
+        <script type="application/json" id="section-markdown">{"start":"## Setup"}</script>
+        <script type="application/json" id="website-messages">{"Copy section as Markdown":"Abschnitt kopieren","Copied":"Kopiert"}</script>
+        <script src="/main.js" defer></script>`,
+    }),
+  );
+  await page.route(origin + "/main.js", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+    }),
+  );
+  await page.route(origin + "/i18n.js", async (route) => {
+    translationRequested.resolve();
+    await releaseTranslation.promise;
+    await route.fulfill({
+      path: fileURLToPath(new URL("public/assets/i18n.js", import.meta.url)),
+    });
+  });
+  await page.addInitScript(() => {
+    window.copied = [];
+    navigator.clipboard.writeText = async (text) => {
+      window.copied.push(text);
+    };
+  });
+  await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
+  await translationRequested.promise;
+  await page.getByRole("button", { name: "Befehl kopieren" }).press("Enter");
+  const section = page.locator("#start .section-copy");
+  assert.deepEqual(
+    {
+      copied: await page.evaluate(() => window.copied),
+      sectionButton: await section.count(),
+    },
+    { copied: ["rea doctor"], sectionButton: 1 },
+  );
+
+  await section.press("Enter", { timeout: 3000 });
+  assert.deepEqual(await page.evaluate(() => window.copied), [
+    "rea doctor",
+    "## Setup",
+  ]);
+  releaseTranslation.resolve();
+  await section.and(page.getByRole("button", { name: "Kopiert" })).waitFor();
+  await section
+    .and(page.getByRole("button", { name: "Abschnitt kopieren" }))
+    .waitFor({ timeout: 5000 });
+});
+
 await test("a stale code copy cannot replace another button's announcement or selection", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
