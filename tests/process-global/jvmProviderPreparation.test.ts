@@ -192,6 +192,47 @@ it("reports the version command's actual timeout during decompilation", async ()
   }
 });
 
+it.each([
+  ["output-limit", "AnalysisResourceConstraintError"],
+  ["timeout", "AnalysisTimeoutError"],
+] as const)(
+  "keeps the probe %s primary if the export deadline elapses during shutdown",
+  async (reason, tag) => {
+    const f = await fixture();
+    const deadline = new AbortController();
+    vi.spyOn(commands, "prepareOwnedCommand").mockResolvedValue();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    vi.spyOn(commands, "runOwnedCommand").mockImplementationOnce(async () => {
+      const error = new commands.OwnedCommandFailure(
+        reason,
+        "probe failed first",
+      );
+      deadline.abort();
+      throw error;
+    });
+    try {
+      const result = await f.provider.execute({
+        operation: "decompile_jvm_artifact",
+        input: {
+          path: f.path,
+          output_directory: join(f.root, "sources"),
+          classpath: [],
+        },
+      });
+      if (result.ok) throw new Error("Expected probe failure");
+      expect(result.error).toMatchObject({
+        _tag: tag,
+        ...(reason === "timeout" ? { timeoutMs: 20_000 } : {}),
+        secondaryFailures: [
+          { _tag: "AnalysisTimeoutError", timeoutMs: 600_000 },
+        ],
+      });
+    } finally {
+      await f.provider.close();
+    }
+  },
+);
+
 it("names the fixed diagnostic allowance without suggesting worker memory", async () => {
   const f = await fixture();
   vi.spyOn(commands, "prepareOwnedCommand").mockResolvedValue();

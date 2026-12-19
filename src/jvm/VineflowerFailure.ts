@@ -1,7 +1,19 @@
 import {
   cancelledBy,
   AnalysisOutputError,
+  AnalysisCancelledError,
+  AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
+import {
+  primaryAnalysisError,
+  type AnalysisError,
+} from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { isAbortOf } from "../process/SignalAbort.js";
+import {
+  ArtifactReaderFailure,
+  artifactFileCancellationError,
+} from "../resources/index.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JvmOperation } from "../domain/jvm/jvmAnalysis.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -56,9 +68,12 @@ export const vineflowerFailureDialect = (
       : primary.retainCapturedOutput(
           capturedProviderOutput(outcome.output.snapshot),
         ),
-  recognise: (cause) => processInspectionCancellationError(cause, operation),
+  recognise: (cause, { cause: _original, ...details }) =>
+    cause instanceof ArtifactReaderFailure && cause.reason === "cancelled"
+      ? artifactFileCancellationError(operation, cause, details)
+      : processInspectionCancellationError(cause, operation),
   unclassified: (cause, { cause: _original, ...details }) =>
-    signal?.aborted
+    isAbortOf(cause, signal)
       ? cancelledBy(operation, signal, details)
       : new ProviderAdapterError(VINEFLOWER_PROVIDER_IDENTITY.id, operation, {
           ...details,
@@ -67,3 +82,46 @@ export const vineflowerFailureDialect = (
           diagnostics: { reason: errorMessage(cause) },
         }),
 });
+
+export const withVineflowerDeadline = (
+  failure: AnalysisError,
+  operation: JvmOperation,
+  timeoutMs: number,
+  deadline: AbortSignal,
+): AnalysisError => {
+  const primary = primaryAnalysisError(failure);
+  if (!(
+    primary instanceof AnalysisCancelledError &&
+    isAbortOf(primary.cause, deadline)
+  )) {
+    if (!(
+      primary instanceof AnalysisTimeoutError && primary.timeoutMs === timeoutMs
+    ))
+      primary.retainSecondaryFailure(
+        new AnalysisTimeoutError(operation, timeoutMs, {
+          cause: deadline.reason,
+        }),
+      );
+    return failure;
+  }
+  const timedOut = new AnalysisTimeoutError(operation, timeoutMs, {
+    cause: failure,
+    ...(failure.capturedOutput === undefined
+      ? {}
+      : { capturedOutput: failure.capturedOutput }),
+    ...(failure.partialObservation === undefined
+      ? {}
+      : { partialObservation: failure.partialObservation }),
+    ...(failure.diagnostics === undefined
+      ? {}
+      : { diagnostics: failure.diagnostics }),
+  });
+  for (const secondary of new Set([
+    ...failure.secondaryFailures,
+    ...primary.secondaryFailures,
+  ]))
+    timedOut.retainSecondaryFailure(secondary);
+  return failure.cleanupIncomplete
+    ? analysisErrorWithCleanupDependencies(timedOut, failure, operation)
+    : timedOut;
+};

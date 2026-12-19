@@ -25,6 +25,7 @@ import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   vineflowerFailureDialect,
+  withVineflowerDeadline,
   DIAGNOSTIC_BYTES,
   VERSION_PROBE_MS,
   TIMEOUT_MS,
@@ -37,7 +38,6 @@ import type {
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
-  AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
@@ -234,13 +234,13 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
       );
       if (resources.capturedOutput !== undefined)
         failure.retainCapturedOutput(resources.capturedOutput);
-      if (deadline?.aborted && !options?.signal?.aborted)
-        failure = new AnalysisTimeoutError(request.operation, timeoutMs, {
-          cause: failure,
-          ...(failure.capturedOutput === undefined
-            ? {}
-            : { capturedOutput: failure.capturedOutput }),
-        });
+      if (deadline?.aborted && Object.is(signal?.reason, deadline.reason))
+        failure = withVineflowerDeadline(
+          failure,
+          request.operation,
+          timeoutMs,
+          deadline,
+        );
       for (const dependency of pending)
         failure = analysisErrorWithCleanupDependencies(
           failure,
