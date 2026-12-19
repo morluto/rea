@@ -706,6 +706,7 @@ def main():
                     "--test",
                     "website/worker.test.mjs",
                     "website/home-art-theme.test.mjs",
+                    "website/page-enhancements.test.mjs",
                     "website/language-suggestion.test.mjs",
                     "website/guide-search-casing.test.mjs",
                 ],
