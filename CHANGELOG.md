@@ -464,6 +464,8 @@
 
 - Refuse website publication when its generated sitemap or example ZIP would overwrite an authored file. [#21467](https://github.com/morluto/rea/pull/21467). Thanks @ShuaixinHuang.
 
+- Report invalid UTF-8 filenames in the website example ZIP during verification. [#21569](https://github.com/morluto/rea/pull/21569). Thanks @2SinceJuly.
+
 - Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
 
 - Verify that a GitHub release asset upload completed before confirming a website download link. [#21205](https://github.com/morluto/rea/pull/21205). Thanks @2SinceJuly.

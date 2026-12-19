@@ -658,7 +658,7 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (DeflateError, EOFError, OSError) as error:
+                except (DeflateError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:
@@ -675,7 +675,7 @@ def check_example_archive(site):
                     if archived is not None and archived != current:
                         errors.append(f"Notes example ZIP has stale source: {name}")
             return errors
-    except (BadZipFile, RuntimeError, OSError) as error:
+    except (BadZipFile, RuntimeError, OSError, UnicodeDecodeError) as error:
         return [f"Notes example ZIP cannot be read: {error}"]
 
 

@@ -1018,6 +1018,29 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
             self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_invalid_utf8_archive_names_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"original")
+            PREPARE.prepare_notes_example(site)
+            path = site / "examples/notes-example.zip"
+            original = path.read_bytes()
+            (source / "main.js").unlink()
+            for header, flags, filename in ((b"PK\x03\x04", 6, 30), (b"PK\x01\x02", 8, 46)):
+                with self.subTest(header=header):
+                    payload = bytearray(original)
+                    start = payload.index(header)
+                    payload[start + flags + 1] |= 0x08
+                    payload[start + filename] = 0xff
+                    path.write_bytes(payload)
+                    errors = VERIFY.check_example_archive(site)
+                    self.assertTrue(any("ZIP cannot be read" in error for error in errors))
+                    if header == b"PK\x03\x04":
+                        self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
+
     def test_archive_io_failures_keep_later_mismatches(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
