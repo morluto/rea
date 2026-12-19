@@ -11,8 +11,16 @@ import {
 } from "../../tests/fixtures/wxapkg.js";
 
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
-import { hasWxapkgHeader } from "../domain/wxapkgFormat.js";
+import {
+  hasWxapkgHeader,
+  WXAPKG_FIRST_MARK,
+  WXAPKG_HEADER_BYTES,
+  WXAPKG_LAST_MARK,
+} from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-", "package.wxapkg", bytes);
@@ -491,6 +499,55 @@ describe("WxapkgArtifactReader damaged packages", () => {
     });
   });
 
+  it("recognizes a wxapkg prefix cut after both magic marks", () => {
+    const bytes = Buffer.alloc(14);
+    bytes[0] = WXAPKG_FIRST_MARK;
+    bytes[13] = WXAPKG_LAST_MARK;
+    expect(
+      recognizeArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "wxapkg" });
+    for (const prefix of [
+      bytes.subarray(0, 13),
+      Buffer.from(bytes).fill(0, 13),
+      Buffer.from(bytes).fill(0, 0, 1),
+    ]) {
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: prefix.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("wxapkg");
+    }
+  });
+
+  it.each([14, 17])(
+    "reports a %i-byte header cut after both magic marks as truncated",
+    async (size) => {
+      const bytes = Buffer.alloc(size);
+      bytes[0] = WXAPKG_FIRST_MARK;
+      bytes[13] = WXAPKG_LAST_MARK;
+      await withReader(bytes, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format: "wxapkg",
+            field: "header",
+            extent: {
+              availableBytes: size,
+              requiredBytes: WXAPKG_HEADER_BYTES,
+            },
+          },
+        });
+      });
+    },
+  );
+
   it("rejects a truncated package before the declared table ends", async () => {
     const bytes = buildWxapkg(members);
     await withReader(bytes.subarray(0, 30), async (reader) => {
@@ -588,3 +645,56 @@ it("names truncation when member data runs past the file", async () => {
     "wxapkg is truncated:",
   );
 });
+
+it("reports an encrypted package cut before the last V1MMWX byte as truncated", async () => {
+  const bytes = Buffer.from("V1MMW", "latin1");
+  expect(classifyArtifactBytesAtPath("package.wxapkg", bytes)).toEqual({
+    kind: "container",
+    format: "wxapkg",
+  });
+  const path = await writePackage(bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "wxapkg" },
+  });
+  const reader = new WxapkgArtifactReader(path);
+  try {
+    await expect(list(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "wxapkg",
+        detail:
+          "wxapkg is truncated: V1MMWX magic is cut short: 5 bytes available, 6 required",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: 5, requiredBytes: 6 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps shorter and different V1MMWX prefixes unrecognized", () => {
+  for (const bytes of [
+    Buffer.from("V1MM", "latin1"),
+    Buffer.concat([Buffer.from("V1MMWY", "latin1"), Buffer.alloc(8)]),
+  ])
+    expect(classifyArtifactBytesAtPath("package.wxapkg", bytes).format).toBe(
+      "file",
+    );
+});
+
+it.each([1, 2, 3, 4, 5])(
+  "keeps a %i-byte V1MMWX prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: Buffer.from("V1MMWX", "latin1").subarray(0, length),
+        fileSize: 64,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("wxapkg");
+  },
+);

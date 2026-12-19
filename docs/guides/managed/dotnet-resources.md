@@ -45,7 +45,9 @@ not read into memory.
 Use `rea inspect-artifact Strings.resources --json` or MCP `inspect_artifact` to
 inventory a `.resources` stream, the format `ResourceWriter` and `resgen`
 produce and `ResourceManager` reads. Recognition uses the `0xBEEFCACE` magic
-and a usable ResourceManager header; the file name does not matter. WPF
+and a usable ResourceManager header; the file name does not matter. A file of
+two or three bytes that match the start of the magic is also recognized and
+reported as truncated at the `magic` field. WPF
 assemblies embed their compiled XAML (BAML), images and other loose files in
 one such set, conventionally named `<Assembly>.g.resources`.
 
