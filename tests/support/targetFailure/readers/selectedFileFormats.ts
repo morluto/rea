@@ -251,11 +251,9 @@ export default targetFailureReaders([
       },
     ],
   },
-  ...["inspect_elf_notes", "inspect_elf_dependencies"].map((operation) => ({
-    operation,
-    cases: [malformedElfMagic, machoObject],
-  })),
   ...[
+    "inspect_elf_notes",
+    "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
     "inspect_kernel_module",

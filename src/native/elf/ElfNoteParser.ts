@@ -11,7 +11,7 @@ import {
 } from "../../domain/elfDeclaredRanges.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
-  requireElfMagic,
+  readElfHeaderLayout,
   type ElfFixedHeader,
 } from "../../domain/elfFixedHeader.js";
 import {
@@ -768,7 +768,8 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
-  requireElfMagic(headerBytes, "elf");
+  const layout = readElfHeaderLayout(headerBytes, fileSize);
+  if (!layout.ok) throw layout.error;
   const declarations = readElfTableDeclarations(headerBytes, fileSize);
   let declaration = declarations.next();
   while (!declaration.done) {

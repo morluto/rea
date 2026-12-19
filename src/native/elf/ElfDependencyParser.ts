@@ -20,7 +20,10 @@ import {
   elfHeaderTableBatches,
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
-import { requireElfMagic } from "../../domain/elfFixedHeader.js";
+import {
+  readElfHeaderLayout,
+  requireElfMagic,
+} from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -884,6 +887,8 @@ const parseElfDependenciesCore = function* (
     "ELF header",
   );
   requireElfMagic(headerBytes);
+  const layout = readElfHeaderLayout(headerBytes, fileSize);
+  if (!layout.ok) throw layout.error;
   const declarations = readElfTableDeclarations(headerBytes, fileSize);
   let declaration = declarations.next();
   while (!declaration.done) {

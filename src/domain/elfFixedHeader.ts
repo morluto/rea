@@ -36,13 +36,12 @@ export const elfFixedHeaderWidth = (bits: 32 | 64): 52 | 64 =>
 const elfMagicMismatch = (bytes: Buffer): string | undefined =>
   bytes.length >= 4 && !hasElfMagic(bytes) ? "not an ELF image" : undefined;
 
-export const requireElfMagic = (
-  bytes: Buffer,
-  format = "native-binary",
-): void => {
+export const requireElfMagic = (bytes: Buffer): void => {
   const mismatch = elfMagicMismatch(bytes);
   if (mismatch !== undefined)
-    throw new BinaryFormatFailure("unrecognized", mismatch, { format });
+    throw new BinaryFormatFailure("unrecognized", mismatch, {
+      format: "native-binary",
+    });
 };
 
 export const ELF_IDENTIFICATION_BYTES = 16;
