@@ -32,6 +32,10 @@ P_CLOSING_STARTS = frozenset((
 P_SCOPE_BOUNDARIES = frozenset((
     "applet", "button", "caption", "html", "marquee", "object", "table", "td", "th", "template",
 ))
+LIST_ITEM_PARENTS = frozenset(("ol", "menu", "ul"))
+LIST_ITEM_SCOPE_BOUNDARIES = frozenset((
+    "applet", "caption", "html", "marquee", "menu", "object", "ol", "table", "td", "th", "template", "ul",
+))
 ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
@@ -219,9 +223,25 @@ class Document(HTMLParser):
         while self.stack[-1].tag != tag:
             self._close_implicit(self.stack[-1], position)
 
+    def _close_implied_list_item(self, position):
+        for index in range(len(self.stack) - 1, 0, -1):
+            open_node = self.stack[index]
+            if open_node.namespace != "html" or open_node.tag in LIST_ITEM_SCOPE_BOUNDARIES:
+                return
+            if open_node.tag != "li":
+                continue
+            for child in self.stack[index + 1:]:
+                if child.namespace != "html" or child.tag != "p":
+                    raise ValueError(f"Unclosed HTML element: {child.tag}")
+            while len(self.stack) > index:
+                self._close_implicit(self.stack[-1], position)
+            return
+
     def _start_tag(self, tag, attrs, *, self_closing):
         start = self.position()
         namespace = self.elements.namespace_for(tag, attrs)
+        if namespace == "html" and tag == "li":
+            self._close_implied_list_item(start)
         if namespace == "html" and tag in P_CLOSING_STARTS:
             self._close_paragraph(start)
         namespace = self.elements.start(tag, attrs, self_closing)
@@ -273,6 +293,8 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
+        if tag in LIST_ITEM_PARENTS and (len(self.stack) < 2 or self.stack[-1].tag != tag):
+            self._close_implied_list_item(self.position())
         if len(self.stack) < 2 or self.stack[-1].tag != tag:
             self._close_implied_paragraph(tag)
         if len(self.stack) < 2 or self.stack[-1].tag != tag:
