@@ -1,5 +1,5 @@
 import { generateExampleCode } from "./aegis-otp.js";
-import { t } from "./i18n.js";
+// Keep the demo interactive while its translated labels load on demand.
 
 async function initializeAegisDemo() {
   const demo = document.querySelector("[data-aegis-demo]");
@@ -85,6 +85,22 @@ async function initializeAegisDemo() {
       checkButton.disabled = false;
     }
   });
+  refreshAegisDemo = () => updateTime(Number(clock.value));
 }
 
+let refreshAegisDemo = null;
+let t = (message, values = {}) =>
+  message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+    Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
+
 await initializeAegisDemo();
+import("./i18n.js").then(
+  ({ t: translate }) => {
+    t = translate;
+    refreshAegisDemo?.();
+  },
+  (cause) => {
+    console.error("Aegis demo translation failed", cause);
+  },
+);

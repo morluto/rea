@@ -442,3 +442,63 @@ await test("late translations preserve the current percent calculation", async (
     resolve();
   }
 });
+
+const aegisBody = (messages = {}) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
+
+async function openAegis(browser, messages = {}, translations = true) {
+  const page = await browser.newPage();
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({
+        body: aegisBody(messages),
+        contentType: "text/html",
+      });
+    const name = url.pathname.split("/").pop();
+    const assets = ["aegis-demo.js", "aegis-otp.js", "i18n.js"];
+    if (!assets.includes(name) || (name === "i18n.js" && !translations))
+      return route.abort();
+    return route.fulfill({
+      path: fileURLToPath(new URL(`public/assets/${name}`, import.meta.url)),
+    });
+  });
+  await page.goto(`${origin}/`);
+  return page;
+}
+
+await test("aegis demo keeps working without translations and applies them when they load", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser, {}, false);
+  t.after(() => page.close());
+  const clock = page.locator("input[type=range]");
+  await page.waitForFunction(
+    () => !document.querySelector("input[type=range]").disabled,
+    null,
+    { timeout: 3000 },
+  );
+  await clock.fill("60");
+  await page.waitForFunction(
+    () => document.querySelector("[data-aegis-code]").textContent === "359152",
+    null,
+    { timeout: 5000 },
+  );
+  assert.equal(
+    await page.locator("[data-aegis-window]").textContent(),
+    "60–89 seconds",
+  );
+  const localized = await openAegis(browser, {
+    "{start}–{end} seconds": "{start}–{end} 秒",
+  });
+  t.after(() => localized.close());
+  await localized.waitForFunction(
+    () =>
+      document.querySelector("[data-aegis-window]").textContent === "30–59 秒",
+    null,
+    { timeout: 5000 },
+  );
+});
