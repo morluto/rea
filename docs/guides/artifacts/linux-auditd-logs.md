@@ -37,6 +37,11 @@ identities in the order A, A, B bring `event_count` to 4,098. In the
 order A, B, A the reader counts A twice and reports 4,099. Both captures
 have the same `record_count` of 4,099.
 
-Check `event_count_upper_bound` before comparing totals. When it is true,
-a split event may have inflated both `event_count` and `omitted_events`.
-Use the original records to confirm the number of distinct events.
+Check `event_count_identity_omitted` first. If it is true, the reader
+ran out of space to track new identities beyond the grouping window.
+It sets neither bound flag, so `event_count_upper_bound: false` does
+not establish an exact count.
+
+When `event_count_upper_bound` is true, a split event may have inflated
+both `event_count` and `omitted_events`. Use the original records to
+confirm the number of distinct events in either case.
