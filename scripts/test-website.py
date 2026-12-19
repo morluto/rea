@@ -293,7 +293,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             path = Path(directory) / "report.json"
             with (
                 patch.object(AUDIT, "urlopen", side_effect=missing) as probe,
-                patch.object(AUDIT, "external_links", return_value=links),
+                patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery(links, [])),
                 patch.object(sys, "argv", ["audit", "--report", str(path)]),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -328,7 +328,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 patch.object(AUDIT, "github_api", return_value={"name": "project"}) as probe,
                 patch.object(AUDIT, "urlopen", opener.open),
             ):
-                reports = {report["url"]: report for report in AUDIT.audit_links(AUDIT.external_links(root))}
+                reports = {report["url"]: report for report in AUDIT.audit_links(AUDIT.external_links(root).links)}
 
         probe.assert_called_once_with("repos/example/project")
         self.assertEqual(set(reports), {*invalid, valid})
@@ -363,7 +363,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 f'<img src="{relative}"><img src="{target}"><a href="/local">'
             )
             (root / "website/doc.md").write_text(f"[icon]({target})")
-            links = AUDIT.external_links(root)
+            links = AUDIT.external_links(root).links
             self.assertEqual(set(links), {target})
             with patch.object(AUDIT, "urlopen") as request:
                 response = request.return_value.__enter__.return_value
@@ -404,7 +404,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 
                 [ref]: HTTPS://example.invalid/release(v1)
             '''))
-            self.assertCountEqual(AUDIT.external_links(root), [
+            self.assertCountEqual(AUDIT.external_links(root).links, [
                 "HTTPS://example.invalid/release(v1)", "https:/missing-authority",
                 "https://[::1/guide", "https://example.invalid/docs(1)",
                 "HTTPS://example.invalid/figure(1).png",
@@ -2659,7 +2659,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             )
             self.assertIn('poster="../assets/localized/fr/figures/start.svg?v=2#frame"', output)
             self.assertIn('src="../clip.mp4"', output)
-            self.assertIn("https://example.org/cover.png", AUDIT.external_links(root))
+            self.assertIn("https://example.org/cover.png", AUDIT.external_links(root).links)
             self.assertIn("index.html: missing local target: assets/figures/start.svg?v=2#frame", VERIFY.check_site(site)[3])
 
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
