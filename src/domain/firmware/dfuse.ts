@@ -63,14 +63,18 @@ const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
   hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
 
+const declaredImageSize = (prefix: Uint8Array): number =>
+  prefix.length >= PREFIX_BYTES ? readUint32(prefix, 6) : 0;
+
 export const isTruncatedDfuSe = (
   prefix: Uint8Array,
   fileBytes: number,
 ): boolean =>
-  fileBytes < MINIMUM_BYTES &&
-  (fileBytes === SIGNATURE.length
-    ? hasDfuSeSignature(prefix)
-    : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix));
+  fileBytes < MINIMUM_BYTES
+    ? fileBytes === SIGNATURE.length
+      ? hasDfuSeSignature(prefix)
+      : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix)
+    : hasDfuSePrefix(prefix) && declaredImageSize(prefix) > fileBytes;
 
 const hasDfuSeSuffix = (suffix: Uint8Array): boolean =>
   suffix.length === DFUSE_SUFFIX_BYTES &&
@@ -112,12 +116,20 @@ const parseDfuSe = (
   bytes: Uint8Array,
 ): Result<DfuSeImage, RegionDecodeFailure> => {
   const suffixStart = bytes.length - DFUSE_SUFFIX_BYTES;
-  if (isTruncatedDfuSe(bytes, bytes.length))
+  if (isTruncatedDfuSe(bytes, bytes.length)) {
+    const imageSize = readUint32(bytes, 6);
     return err({
       kind: "truncated",
-      message: `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`,
-      extent: { availableBytes: bytes.length, requiredBytes: MINIMUM_BYTES },
+      message:
+        bytes.length < MINIMUM_BYTES
+          ? `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`
+          : `DFUImageSize declares ${String(imageSize)} bytes, but the file holds ${String(bytes.length)} bytes`,
+      extent: {
+        availableBytes: bytes.length,
+        requiredBytes: bytes.length < MINIMUM_BYTES ? MINIMUM_BYTES : imageSize,
+      },
     });
+  }
   if (
     bytes.length < MINIMUM_BYTES ||
     !hasDfuSePrefix(bytes) ||

@@ -303,6 +303,32 @@ it.each([
   });
 });
 
+it("reports a cut after the prefix whose declared extent exceeds the file as truncated", () => {
+  const full = dfuseFile(
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0x0800_0000, data: [1, 2, 3, 4] }],
+    }),
+  );
+  for (const availableBytes of [27, 30, full.length - 17]) {
+    expect(decode(full.subarray(0, availableBytes))).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: {
+          availableBytes,
+          requiredBytes: full.readUInt32LE(6),
+        },
+      },
+    });
+  }
+  const withoutSuffix = full.subarray(0, full.readUInt32LE(6));
+  expect(decode(withoutSuffix)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
+  });
+});
+
 it("refuses files above the fixed ceiling and more elements than retained", () => {
   expect(createDfuSeDecoder(DFUSE_MAX_FILE_BYTES + 1)).toMatchObject({
     ok: false,
