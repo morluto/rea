@@ -2289,6 +2289,7 @@
 * **nuget:** explain the size limit on OPC relationships ([#21224](https://github.com/morluto/rea/issues/21224)) ([b20bc94](https://github.com/morluto/rea/commit/b20bc94bd36c4c88e51c9f81c7cef1d6a175b83b))
 * **nuget:** recover a package inventory when the summary is withheld ([#21265](https://github.com/morluto/rea/issues/21265)) ([68dd22d](https://github.com/morluto/rea/commit/68dd22d1f6ab67e34004afd7422589e2f84a83a0))
 * **nuget:** state withheld-summary delivery in the contract ([#21348](https://github.com/morluto/rea/issues/21348)) ([1e3515b](https://github.com/morluto/rea/commit/1e3515b661e4399894bd250b8555ca6de5842b6c))
+* **objdump:** state budgeted delivery for inspect_with_objdump ([#21517](https://github.com/morluto/rea/issues/21517)) ([9b9d646](https://github.com/morluto/rea/commit/9b9d64651493f1022ac311dc3977c6d69653ce1a))
 * **oci-image-layout:** state budgeted default delivery ([#21095](https://github.com/morluto/rea/issues/21095)) ([eab9cd8](https://github.com/morluto/rea/commit/eab9cd89e41d059a7917b4e429a49144dfaf4aff))
 * **oci:** explain recovery when evidence is not retained ([#21105](https://github.com/morluto/rea/issues/21105)) ([737b058](https://github.com/morluto/rea/commit/737b058d665a5cee6ed4ca69b1d0d18bf4ee3d1c))
 * **oci:** select the layout root after extracting an image archive ([#20639](https://github.com/morluto/rea/issues/20639)) ([aef086d](https://github.com/morluto/rea/commit/aef086d6c53d08550d53a72b75f040999b2c618a))
