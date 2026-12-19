@@ -105,11 +105,12 @@ class WebsitePageTextChecks(unittest.TestCase):
             '<script/>const docs = "https://rea.tools/api/missing/";</script>'
             '<style/>.logo{background:url("https://rea.tools/assets/missing.png")}</style>'
         )
-        for content in (
-            raw_text,
-            '<svg><foreignObject>' + raw_text + '</foreignObject></svg>',
-            '<svg><script/><style/></svg>',
-            '<math><script/><style/></math>',
+        stylesheet_error = "index.html: missing local target: https://rea.tools/assets/missing.png"
+        for content, stylesheet_errors in (
+            (raw_text, [stylesheet_error]),
+            ('<svg><foreignObject>' + raw_text + '</foreignObject></svg>', [stylesheet_error]),
+            ('<svg><script/><style/></svg>', []),
+            ('<math><script/><style/></math>', []),
         ):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
@@ -126,6 +127,7 @@ class WebsitePageTextChecks(unittest.TestCase):
                 ]
                 self.assertEqual(errors, [
                     "index.html: missing local target: https://rea.tools/visible-missing.html",
+                    *stylesheet_errors,
                 ])
 
     def test_script_and_style_source_are_not_visible_page_links(self):
@@ -147,6 +149,7 @@ class WebsitePageTextChecks(unittest.TestCase):
             ]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.png",
         ])
 
 
