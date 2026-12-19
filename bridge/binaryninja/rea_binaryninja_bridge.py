@@ -838,10 +838,26 @@ def dispatch(session: Session, op: str, params: Dict[str, Any]) -> Any:
     raise BridgeError("unknown_operation", "Unknown bridge operation", {"op": op})
 
 
+def startup_failure(writer: ProtocolWriter, api_dir: str, code: str, cause: Exception) -> int:
+    writer.send(
+        {
+            "event": "fatal",
+            "code": code,
+            "message": "%s: %s" % (type(cause).__name__, cause),
+            "api_dir": api_dir,
+        }
+    )
+    return 3
+
+
 def serve(bn: Any, api_dir: str, stdin: Any, writer: ProtocolWriter) -> int:
+    try:
+        ready = ready_frame(bn, api_dir)
+    except Exception as cause:
+        return startup_failure(writer, api_dir, "initialization_failed", cause)
     session = Session(bn)
     try:
-        writer.send(ready_frame(bn, api_dir))
+        writer.send(ready)
         return read_requests(session, stdin, writer)
     finally:
         session.close()
@@ -959,15 +975,7 @@ def main(argv: Sequence[str]) -> int:
             raise ImportError("Python did not select the Binary Ninja API at %s" % expected)
         import binaryninja as bn
     except Exception as cause:
-        writer.send(
-            {
-                "event": "fatal",
-                "code": "import_failed",
-                "message": "%s: %s" % (type(cause).__name__, cause),
-                "api_dir": api_dir,
-            }
-        )
-        return 3
+        return startup_failure(writer, api_dir, "import_failed", cause)
     try:
         bn.disable_default_log()
         bn.log_to_stderr(bn.LogLevel.WarningLog)

@@ -83,9 +83,11 @@ const processFailure = (
       cause,
       ...context,
       userMessage:
-        cause.stage === "startup"
+        cause.code === "import_failed"
           ? `The Binary Ninja Python API could not be imported by ${startup.pythonPath}: ${cause.message}. ${RECOVERY}`
-          : `${cause.message}. ${RECOVERY}`,
+          : cause.code === "initialization_failed"
+            ? `Python imported the Binary Ninja API, but initialization failed. ${cause.message}. ${RECOVERY}`
+            : `${cause.message}. ${RECOVERY}`,
       diagnostics: {
         startup_operation: cause.stage,
         ...(cause.code === undefined ? {} : { bridge_code: cause.code }),

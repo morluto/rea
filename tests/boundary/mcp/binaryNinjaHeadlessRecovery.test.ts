@@ -15,6 +15,74 @@ import { waitForTestPidFile } from "../../support/process/pidFile.js";
 import { testWaitDeadline, waitFor } from "../../support/testWait.js";
 
 workspaceCliTest(
+  "reports headless initialization failure after import and retries without reopening the MCP session",
+  async ({ cli, processes, workspace }) => {
+    const fixture = await createBinaryNinjaHeadlessFixture(
+      workspace,
+      processes,
+    );
+    const refused = await workspace.write(
+      "Binary Ninja/refuse-initialization",
+      "",
+    );
+    const result = await cli.run({
+      arguments: [
+        "function",
+        fixture.target,
+        "main",
+        "--provider",
+        "binary-ninja-headless",
+        "--json",
+      ],
+      freshProcess: true,
+      environment: fixture.environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const failure = {
+      message: expect.stringContaining(
+        "RuntimeError: Fixture license unavailable",
+      ),
+      details: {
+        diagnostics: {
+          startup_operation: "startup",
+          bridge_code: "initialization_failed",
+        },
+      },
+    };
+    expect(result.json).toMatchObject(failure);
+    const cleanups: (() => Promise<void>)[] = [];
+    await withVerifierCleanup(async () => {
+      const { call } = await connectLocalToolsMcp(
+        fixture.environment,
+        (cleanup) => cleanups.push(cleanup),
+      );
+      const opened = await call("open_binary", {
+        path: fixture.target,
+        provider_id: "binary-ninja-headless",
+      });
+      expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+      const first = parseMcpToolError(await call("list_procedures", {}));
+      expect(first.error).toMatchObject(failure);
+      expect(first.error.message).not.toContain("could not be imported");
+      expect(await fixture.events()).toBe(
+        "initialization refused\ninitialization refused\n",
+      );
+      await unlink(refused);
+      const retry = await call("list_procedures", {});
+      expect(
+        parseEvidence(retry.structuredContent).subject.identity,
+      ).toMatchObject({
+        sha256: fixture.sha256,
+      });
+      expect((await call("close_binary", {})).isError).not.toBe(true);
+      expect(await fixture.events()).toBe(
+        "initialization refused\ninitialization refused\nopened\nclosed\n",
+      );
+    }, cleanups);
+  },
+);
+
+workspaceCliTest(
   "retires failed and cancelled headless loads before retrying in the same MCP session",
   async ({ processes, workspace }) => {
     const fixture = await createBinaryNinjaHeadlessFixture(

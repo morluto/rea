@@ -40,7 +40,9 @@ Select the provider once through `REA_ANALYSIS_PROVIDER`, the CLI's `--provider 
 
 REA starts the interpreter in isolated mode with UTF-8 stdio and bytecode generation disabled (`python -I -B -X utf8 -u bridge.py --api-dir <install>/python`). It sets `BN_DISABLE_USER_PLUGINS=1`, `BN_DISABLE_REPOSITORY_PLUGINS=1` and `BN_DISABLE_USER_SETTINGS=1`. Binary Ninja still maintains its own user directory, including its license and `lastrun` state, when it starts. REA owns the process through its usual Windows Job Object or POSIX process-group supervision and stops it on close, cancellation and failure.
 
-The bridge then:
+If startup fails, check `details.diagnostics.bridge_code`. With `import_failed`, Python could not import the selected API. With `initialization_failed`, Python imported the API but Binary Ninja failed while reporting its engine details. This can include a license refusal. Read the engine message, correct the cause and retry the operation in the same MCP session. REA starts a fresh interpreter.
+
+After startup, the bridge:
 
 1. loads the file with `binaryninja.load(path, update_analysis=False)`;
 2. hashes the Raw parent view in bounded reads and requires it to match the admitted SHA-256, and requires the resulting view type to match the admitted format (`PE`, `ELF` or `Mach-O`); a `Mapped` fallback view or different bytes fail closed before analysis;
