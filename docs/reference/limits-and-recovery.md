@@ -741,6 +741,16 @@ byte allowance"). This release has no runtime override for them. Regular file by
 `artifact_limits.expanded_bytes`. See
 [Linux romfs images](../guides/firmware/romfs-images.md).
 
+Sony PSP PBP `PARAM.SFO` decoding refuses three representation allowances.
+"The PSP PBP PARAM.SFO byte allowance" (`psp_pbp.param_sfo_bytes`) is 262,144
+bytes (256 KiB). "The PSP PBP PARAM.SFO entry allowance"
+(`psp_pbp.param_sfo_entries`) is 256 entries. "The PSP PBP PARAM.SFO decoded
+byte allowance" (`psp_pbp.param_sfo_decoded_bytes`) is 524,288 bytes (512 KiB)
+of decoded keys, strings, hex (2 bytes per source byte), and uint32 values,
+counted per entry before each value is created, so repeated or overlapping
+ranges count every time. This release has no runtime override for them. See
+[Sony PSP PBP containers](../guides/firmware/psp-pbp-containers.md).
+
 Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
 The PEF section count allowance is 256 sections. The PEF loader section read
 allowance is 8388608 bytes (8 MiB). This release has no runtime override for

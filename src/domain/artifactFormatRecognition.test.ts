@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { buildPspPbpFixture } from "./pspPbp.fixture.js";
 import { tarHeader } from "../../tests/fixtures/tar.js";
 
 import { im4p } from "./apple/image4.fixture.js";
@@ -939,4 +940,17 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
+});
+
+it("recognizes a Sony PSP PBP container and refuses a truncated header", () => {
+  const pbp = buildPspPbpFixture();
+  expect(recognize(pbp)).toMatchObject({
+    state: "recognized",
+    format: "psp-pbp",
+  });
+  expect(recognize(pbp.subarray(0, 20))).toMatchObject({
+    state: "refused",
+    format: "psp-pbp",
+    reason: expect.stringContaining("needs 40 bytes"),
+  });
 });

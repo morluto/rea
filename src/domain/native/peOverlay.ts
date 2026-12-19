@@ -59,6 +59,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
+  "psp-pbp",
   "psx-exe",
   "zip",
   "godot-pck",
