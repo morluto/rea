@@ -35,29 +35,21 @@ const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 const endsArgument = (token) => isPunct(token, ",") || isPunct(token, ")");
 
 const optionsLiteralEndsArgument = (source, tokens, start) => {
-  let depth = 0;
-  let angles = 0;
-  let end = start;
-  for (; end < tokens.length; end += 1) {
-    const token = tokens[end];
-    if (token.kind !== "punct") continue;
-    if (token.text === "," && depth === 0 && angles === 0) break;
-    if (token.text === ")" && depth === 0) break;
-    if (OPENERS.has(token.text)) depth += 1;
-    else if (token.text === ")" || token.text === "}" || token.text === "]")
-      depth -= 1;
-    else if (token.text === "<") angles += 1;
-    else if (token.text === ">" && angles > 0) angles -= 1;
+  let parens = 0;
+  let close = start;
+  for (; close < tokens.length; close += 1) {
+    const token = tokens[close];
+    if (isPunct(token, "(")) parens += 1;
+    if (!isPunct(token, ")")) continue;
+    if (parens === 0) break;
+    parens -= 1;
   }
-  if (end === start) return false;
-  const text = source.slice(
-    tokens[start].start,
-    end < tokens.length ? tokens[end].start : source.length,
-  );
+  if (close === tokens.length) return false;
+  const text = source.slice(tokens[start].start, tokens[close].start + 1);
+  const prefix = "checkOptions(";
   try {
-    const stripped = stripTypeScriptTypes(`const __options = ${text};`);
     const { tokens: shape } = tokenize(
-      stripped.slice(stripped.indexOf("=") + 1),
+      stripTypeScriptTypes(prefix + text).slice(prefix.length),
     );
     let open = 0;
     while (isPunct(shape[open], "(")) open += 1;
@@ -70,7 +62,7 @@ const optionsLiteralEndsArgument = (source, tokens, start) => {
     }
     for (let wrapper = 0; wrapper < open; wrapper += 1, at += 1)
       if (!isPunct(shape[at], ")")) return false;
-    return shape.length === at + 1 && isPunct(shape[at], ";");
+    return endsArgument(shape[at]);
   } catch {
     return false;
   }
@@ -80,6 +72,7 @@ const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
   let optionsStart = 0;
+  let optionsObject = 0;
   let argumentObject = false;
   let objectDepth = 0;
   let named = false;
@@ -89,16 +82,12 @@ const callNamesValidator = (source, tokens, open) => {
       if (inOptions) return false;
       inOptions = true;
       optionsStart = index + 1;
+      optionsObject = optionsStart;
+      while (isPunct(tokens[optionsObject], "(")) optionsObject += 1;
       continue;
     }
     if (token.kind === "punct" && OPENERS.has(token.text)) {
-      if (
-        inOptions &&
-        token.text === "{" &&
-        tokens
-          .slice(optionsStart, index)
-          .every((prefix) => isPunct(prefix, "("))
-      ) {
+      if (index === optionsObject && token.text === "{") {
         argumentObject = true;
         objectDepth = closers.length + 1;
         named = false;
