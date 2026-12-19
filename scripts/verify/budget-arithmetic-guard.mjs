@@ -7,7 +7,7 @@ const memberDeclaration =
 const namedAllowance = /[Rr]emaining|[Rr]etained|[Uu]sed/u;
 
 const adjusted =
-  /(?:\+\+|--)this\.(#?\w+)|this\.(#?\w+)\s*(?:[-+]=|\+\+|--)|this\.(#?\w+)\s*=\s*this\.\3\s*[-+](?![-+=])/gu;
+  /(?:\+\+|--)[ \t]*this\.(#?\w+)|this\.(#?\w+)\s*(?:[-+]=|\+\+|--)|this\.(#?\w+)\s*=\s*this\.\3\s*[-+](?![-+=])/gu;
 
 const escape = (name) => name.replaceAll("$", "\\$");
 
