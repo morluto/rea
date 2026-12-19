@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 export const digest = async (path) =>
@@ -49,6 +49,7 @@ export async function buildJvmFixture(directory, environment, commands) {
   for (const [name, text] of Object.entries(FIXTURE_SOURCES))
     await writeFile(join(source, name), `${text}\n`);
   await execute(tool("javac"), [
+    "-proc:none",
     "--release",
     "17",
     "-g",
@@ -71,6 +72,7 @@ export async function buildJvmFixture(directory, environment, commands) {
     classpath.push(path);
   }
   await execute(tool("javac"), [
+    "-proc:none",
     "--release",
     "17",
     "-g",
@@ -92,13 +94,19 @@ export async function buildJvmFixture(directory, environment, commands) {
     "fixture",
   ]);
   const classPath = join(classes, "Plain.class");
+  const zipPath = join(directory, "service package.zip");
+  await copyFile(jarPath, zipPath);
   const probePath = join(classes, "fixture", "Probe.class");
   const helper = join(dependencies, "dependency", "Helper.class");
   const caseFixture = await buildCaseFixture(tool, directory, execute);
+  const truncatedPath = join(directory, "truncated.jar");
+  await writeFile(truncatedPath, Buffer.from("504b0304", "hex"));
   const inputs = await Promise.all(
     [
       classPath,
       jarPath,
+      truncatedPath,
+      zipPath,
       probePath,
       helper,
       caseFixture.casePath,
@@ -113,6 +121,8 @@ export async function buildJvmFixture(directory, environment, commands) {
     probePath,
     helper,
     jarPath,
+    truncatedPath,
+    zipPath,
     classpath,
     inputs,
     javacVersion,
@@ -134,7 +144,14 @@ async function buildCaseFixture(tool, directory, execute) {
       source,
       `package fixture; public class ${name} { public String marker() { return "REA_JVM_FIXTURE_${marker}"; } }`,
     );
-    await execute(tool("javac"), ["--release", "17", "-d", root, source]);
+    await execute(tool("javac"), [
+      "-proc:none",
+      "--release",
+      "17",
+      "-d",
+      root,
+      source,
+    ]);
     arguments_.push("-C", root, `fixture/${name}.class`);
   }
   await execute(tool("jar"), arguments_);
@@ -174,6 +191,13 @@ export function jvmScenarios(fixture) {
       name: "jar",
       path: fixture.jarPath,
       classpath: fixture.classpath,
+      overrides: true,
+    },
+    {
+      name: "zip",
+      path: fixture.zipPath,
+      classpath: fixture.classpath,
+      class_prefix: "fixture/Probe",
       overrides: true,
     },
     {
