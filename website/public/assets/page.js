@@ -202,9 +202,9 @@ function initializeSectionEnhancements(t) {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.section.matches(":target"));
       const selectedTop = selected?.section.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
