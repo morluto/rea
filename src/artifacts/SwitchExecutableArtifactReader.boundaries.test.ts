@@ -328,6 +328,43 @@ it("reports invalid LZ4 data as a segment limitation", async () => {
   }
 });
 
+it("reports truncated NRO content with a truncated parse failure", async () => {
+  const cases = [
+    {
+      path: "assets/romfs.bin",
+      bytes: buildNro({
+        assets: { romfs: Buffer.from("romfs-bytes") },
+        truncateBy: 2,
+      }),
+    },
+    { path: "data.bin", bytes: buildNro({ truncateBy: 2 }) },
+  ] as const;
+  for (const { path, bytes } of cases) {
+    const reader = new SwitchExecutableArtifactReader(
+      await fixture(bytes),
+      "nro",
+    );
+    try {
+      const { entries } = await collect(reader);
+      const entry = entries.find((candidate) => candidate.path === path);
+      const failure = await reader
+        .open(entry!)
+        .catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+      expect((failure as Error).cause).toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nro",
+          field: path === "data.bin" ? "data" : "romfs",
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  }
+});
+
 it("lists a truncated NRO asset with a limitation", async () => {
   const reader = new SwitchExecutableArtifactReader(
     await fixture(
@@ -346,7 +383,7 @@ it("lists a truncated NRO asset with a limitation", async () => {
     expect(romfs?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
     expect(text?.formatMetadata).toMatchObject({ hash_status: "not-checked" });
     expect(coverage?.status).toBe("unknown");
-    await expect(reader.open(romfs!)).rejects.toThrow(/NRO is malformed/u);
+    await expect(reader.open(romfs!)).rejects.toThrow(/NRO is truncated/u);
   } finally {
     await reader.close();
   }
@@ -362,7 +399,7 @@ it("lists a truncated NRO asset with a limitation", async () => {
     expect(data?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
     expect(coverage?.status).toBe("unknown");
     await expect(truncatedSegment.open(data!)).rejects.toThrow(
-      /NRO is malformed/u,
+      /NRO is truncated/u,
     );
   } finally {
     await truncatedSegment.close();

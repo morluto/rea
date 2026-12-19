@@ -37,6 +37,7 @@ import {
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
   malformedArtifactFor,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   createExactArtifactRead,
@@ -392,9 +393,13 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         const detail = `${role} ${memoryOffset === null ? "asset" : "segment"} is truncated: it declares ${String(size)} bytes at offset ${String(fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
         limitations.push(detail);
-        this.#refusals.set(adapterKey, () =>
-          unavailable(detail, malformedArtifactFor("nro", "NRO")(detail)),
-        );
+        const failure = truncatedArtifactFor("nro", "NRO")(detail, {
+          offset: fileOffset,
+          field: role,
+          availableBytes: Math.max(0, fileSize - fileOffset),
+          requiredBytes: size,
+        });
+        this.#refusals.set(adapterKey, () => unavailable(detail, failure));
       }
       entries.push({
         path,
