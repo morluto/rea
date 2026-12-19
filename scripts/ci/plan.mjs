@@ -70,7 +70,16 @@ if (process.env.GITHUB_OUTPUT)
             shards: 1,
           })
         : "",
-      confirm_apple_tests: plan.confirmAppleTests,
+      confirm_apple_tests: plan.appleTestFiles.length > 0,
+      apple_test_selection: plan.appleTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Tests that may be gated to macOS",
+            files: plan.appleTestFiles,
+            shards: 1,
+          })
+        : "",
       apple_suites: JSON.stringify(plan.appleSuites),
       advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,

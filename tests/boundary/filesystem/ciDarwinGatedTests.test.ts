@@ -20,8 +20,14 @@ const script = fileURLToPath(
 const DIRECTORY = "tests/boundary/filesystem";
 
 const FIXTURES = {
+  "darwinTemplate.test.ts":
+    'it.runIf(process.platform === `darwin`)("runs", () => {});',
+  "dynamicTemplate.test.ts":
+    'const target = process.env.TARGET ?? "darwin"; it.runIf(process.platform === `darwin${target}`)("dynamic", () => {});',
   "darwinSkip.test.ts": `it.skipIf(process.platform !== "darwin")("runs", () => {});`,
   "darwinRun.test.ts": `describe.runIf(process.platform === "darwin")("runs", () => {});`,
+  "darwinConditional.test.ts": `const supported = process.platform === "darwin" ? process.arch === "arm64" : false; it.runIf(supported)("arm", () => {});`,
+  "portableConditional.test.ts": `it.skipIf(process.platform === "darwin" ? false : process.env.SKIP === "1")("optional", () => {});`,
   "darwinConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.skipIf(!onDarwin)("runs", () => {});`,
   "darwinArm64.test.ts": `it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("runs", () => {});`,
   "darwinCaseConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.each(["portable", ...(onDarwin ? ["plist"] : [])])("%s", () => {});`,
@@ -44,6 +50,11 @@ const FIXTURES = {
   "ungated.test.ts": `it("runs everywhere", () => {});`,
   "linuxOnly.test.ts": `it.skipIf(process.platform !== "linux")("runs", () => {});`,
   "posixHosts.test.ts": `it.skipIf(!["darwin", "linux"].includes(process.platform))("runs", () => {});`,
+  "darwinArrayAlias.test.ts": `const unsupported = ["linux", "win32"] as const; const alias = (unsupported satisfies readonly string[]); it.skipIf(alias.includes(process.platform))("runs", () => {});`,
+  "darwinSharedArray.test.ts": `const unsupported = ["linux", "win32"] as const; it.skipIf(unsupported.includes(process.platform))("runs", () => {}); it.runIf(!unsupported.includes(process.platform))("also runs", () => {});`,
+  "mutatedArrayAlias.test.ts": `const hosts = ["linux"]; const writer = hosts; const reader = hosts; writer.pop(); it.skipIf(reader.includes(process.platform))("portable", () => {});`,
+  "escapedArrayAlias.test.ts": `const hosts = ["linux"]; function clear(values: string[]) { values.pop(); } clear(hosts); it.skipIf(hosts.includes(process.platform))("portable", () => {});`,
+  "portableArrayAlias.test.ts": `const hosts = ["darwin", "linux"] as const; it.runIf(hosts.includes(process.platform))("runs", () => {});`,
   "windowsOnly.test.ts": `it.runIf(process.platform === "win32")("runs", () => {});`,
   "notDarwin.test.ts": `it.skipIf(process.platform === "darwin")("runs", () => {});`,
   "unknownGate.test.ts": `it.skipIf(process.env.CI === "1")("runs", () => {});`,
@@ -52,8 +63,10 @@ const FIXTURES = {
 
 const GATED = [
   "darwinArm64.test.ts",
+  "darwinArrayAlias.test.ts",
   "darwinCaseConstant.test.ts",
   "darwinCases.test.ts",
+  "darwinConditional.test.ts",
   "darwinConstant.test.ts",
   "darwinEmptyAlias.test.ts",
   "darwinLocalCases.test.ts",
@@ -62,9 +75,11 @@ const GATED = [
   "darwinPopulatedAlias.test.ts",
   "darwinReversed.test.ts",
   "darwinRun.test.ts",
+  "darwinSharedArray.test.ts",
   "darwinSkip.test.ts",
   "darwinSpread.test.ts",
   "darwinSpreadEmptyAlias.test.ts",
+  "darwinTemplate.test.ts",
   "notLinux.test.ts",
 ].map((name) => `${DIRECTORY}/${name}`);
 
@@ -195,9 +210,68 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     );
   const job = workflow.jobs["apple-artifacts"];
   expect(job["runs-on"]).toMatch(/^macos-/u);
-  expect(job.steps.map((step) => step.run)).toContainEqual(
-    expect.stringMatching(
-      /tests="\$\(node scripts\/ci\/darwin-gated-tests\.mjs\)"[\s\S]*npm run test:focused -- \$tests/u,
+  const steps = job.steps
+    .map((step) => step.run?.trim())
+    .filter(
+      (run) =>
+        run?.includes("apple-native-test-inventory.mjs") ||
+        run?.includes("prepare-apple-test-helper.mjs"),
+    );
+  expect(steps).toEqual([
+    'tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"\nnpm run test:focused -- $tests',
+    "node scripts/ci/prepare-apple-test-helper.mjs",
+    'tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"\nnpm run test:focused -- $tests',
+  ]);
+});
+
+it("runs every Apple test once and keeps compiler-sensitive cases on the fallback path", async () => {
+  const explicit = "tests/boundary/filesystem/installScript.test.ts";
+  const processCase =
+    "tests/boundary/process/darwinProcessRunTokenReader.test.ts";
+  const setupCase =
+    "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts";
+  const availability =
+    "tests/boundary/mcp/hostRestrictedAvailabilityMcp.test.ts";
+  const unavailableCompiler = "tests/acceptance/darwinAvailabilityMcp.test.ts";
+  const artifact = "tests/boundary/cli/rawDiskImageCli.test.ts";
+  const directory = await fixtureRepository(
+    Object.fromEntries(
+      [
+        explicit,
+        processCase,
+        setupCase,
+        availability,
+        unavailableCompiler,
+        artifact,
+      ].map((name) => [name, FIXTURES["darwinSkip.test.ts"]]),
     ),
   );
+  const inventory = fileURLToPath(
+    new URL(
+      "../../../scripts/ci/apple-native-test-inventory.mjs",
+      import.meta.url,
+    ),
+  );
+  const tests = async (phase: "compiler" | "packaged") => {
+    const { stdout } = await executeWorkflowFixture(
+      process.execPath,
+      [inventory, phase],
+      {
+        cwd: directory,
+        env: workflowFixtureEnvironment(),
+      },
+    );
+    return stdout.trim().split(" ");
+  };
+  const compiler = await tests("compiler");
+  expect(compiler).toEqual(
+    expect.arrayContaining([
+      processCase,
+      setupCase,
+      availability,
+      unavailableCompiler,
+    ]),
+  );
+  expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
+  expect(await tests("packaged")).toEqual([artifact]);
 });

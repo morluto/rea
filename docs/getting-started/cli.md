@@ -40,6 +40,13 @@ The CLI resolves the Evidence file path against the working directory. MCP
 clients pass an absolute path. REA reads and validates the saved record, then
 projects the requested view. The request stays small even for a large graph.
 
+For the request argument, `inspect-analysis-view` tries inline JSON before
+opening a file. If the request file has a name that is valid JSON, prefix it
+with `./`. For example, `rea inspect-analysis-view 123` treats `123` as a
+number and rejects it because the request must be an object. Use
+`rea inspect-analysis-view ./123` to read the request from the file.
+To read a file named `-`, use `./-` to avoid selecting standard input.
+
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
 temporary file:
@@ -94,6 +101,16 @@ measures CLI command dispatch and result delivery; it is not provider-only or
 analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
 and has no command timing record.
+
+Commands such as `analyze-javascript-application` can also write
+`rea_progress` records to stderr. Keep stderr separate from the result and
+read it one line at a time. To extract the timing object with `jq` while
+keeping the original diagnostics:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app --json --timings > result.json 2> diagnostics.log
+jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
+```
 
 ## JSON Lines record output
 

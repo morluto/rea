@@ -19,6 +19,7 @@ import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
+  truncatedArtifact,
   normalizeArtifactPath,
   withoutCurrentDirectoryPrefix,
   type ArtifactEntry,
@@ -154,7 +155,19 @@ export class ArArtifactReader extends PositionalArtifactReader<
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
-        else
+        else if (step.error.kind === "truncated-header") {
+          terminalFailure = truncatedArtifact(
+            this.format,
+            `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
+            {
+              offset,
+              field: "header",
+              availableBytes: fileSize - offset,
+              requiredBytes: AR_HEADER_BYTES,
+            },
+          );
+          limitations.push(terminalFailure.message);
+        } else
           limitations.push(
             step.error.kind === "inline-name"
               ? `Invalid or unsupported BSD ar name at byte ${String(offset)}.`

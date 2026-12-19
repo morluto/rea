@@ -1281,7 +1281,6 @@ it.each([
   [100, 1, true, false],
   [100, 1, false, true],
   [1_000, 10, true, false],
-  [1_001, 10, false, false],
 ] as const)(
   "checks a full final page against %i advertised workflow runs (case %#)",
   async (total, pages, complete, duplicate) => {
@@ -1307,6 +1306,89 @@ it.each([
     expect(report.pullRequests[0]?.ci.category).toBe(
       complete ? "completed_success" : "unknown",
     );
+  },
+);
+
+it.each([
+  ["complete", null],
+  ["changed first page", "workflow_run_inventory_incomplete"],
+  ["duplicate runs", "workflow_run_inventory_incomplete"],
+  ["missing count", "workflow_run_page_malformed"],
+  ["foreign row", "workflow_run_page_malformed"],
+] as const)(
+  "splits capped workflow-run searches into bounded time windows (%s)",
+  async (scenario, error) => {
+    const current = run({
+      id: 1,
+      head_sha: mergeSha,
+      head_branch: "feature-62",
+      created_at: "2026-10-13T13:00:00Z",
+      pull_requests: [{ number: 62, head: { sha: headSha, repo: { id: 73 } } }],
+    });
+    const rows = [
+      ...Array.from({ length: 520 }, (_, index) =>
+        run({
+          id: 2_000 - index,
+          head_branch: "other",
+          created_at: "2026-10-13T23:00:00Z",
+        }),
+      ),
+      ...Array.from({ length: 480 }, (_, index) =>
+        run({
+          id: 1_000 - index,
+          head_branch: "other",
+          created_at: "2026-10-13T17:30:00Z",
+        }),
+      ),
+      current,
+    ];
+    const windows = new Set<string>();
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [
+          rawPull(62, { mergeable: true, created_at: "2026-10-13T12:01:00Z" }),
+        ];
+      const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+      const window = query.get("created")!;
+      windows.add(window);
+      const offset = (Number(query.get("page")) - 1) * 100;
+      const [start, end] = window.split("..");
+      const filtered = end
+        ? rows.filter(({ created_at }) => {
+            const time = Date.parse(created_at!);
+            return time >= Date.parse(start!) && time <= Date.parse(end);
+          })
+        : rows.slice(0, 1_000);
+      const page = filtered.slice(offset, offset + 100);
+      if (end && page[0]?.id === 2_000 && scenario === "changed first page")
+        page[0] = { ...page[0], id: 2_001 };
+      if (end && page.at(-1)?.id === 1 && scenario === "duplicate runs")
+        page[page.length - 1] = { ...current, id: 2_000 };
+      if (end && page.at(-1)?.id === 1 && scenario === "foreign row")
+        page[0] = { ...page[0], created_at: "2026-10-13T23:30:00Z" };
+      if (end && page[0]?.id === 1_000 && scenario === "missing count")
+        return { workflow_runs: page };
+      return {
+        total_count: end ? filtered.length : rows.length,
+        workflow_runs: page,
+      };
+    });
+    const complete = error === null;
+    expect([...windows]).toEqual([
+      ">=2026-10-13T12:00:00.000Z",
+      "2026-10-13T17:30:00.001Z..2026-10-13T23:00:00.000Z",
+      "2026-10-13T12:00:00.000Z..2026-10-13T17:30:00.000Z",
+    ]);
+    expect(report.scan).toMatchObject({
+      workflowRunInventoryComplete: complete,
+      workflowRunPages: 12,
+      apiRequests: 13,
+    });
+    expect(report.scan.errors).toEqual(error === null ? [] : [error]);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: complete ? "completed_success" : "unknown",
+      runs: [{ identityBasis: "event_pr_number_and_head_sha" }],
+    });
   },
 );
 

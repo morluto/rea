@@ -3,18 +3,38 @@ import {
   machoImage,
 } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
-import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
+import {
+  peCertificateFixture,
+  pkcs7SignedDataFixture,
+} from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-const truncatedElfHeader: TargetFailureCase = {
+const elfMagicOnly = {
   name: "elf-magic-only",
-  kind: "malformed",
   bytes: () => Buffer.from("\x7fELF"),
   identity: true,
+};
+
+const truncatedElfHeader: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "truncated",
+  facts: {
+    format: "elf",
+    field: "identification",
+    offset: 0,
+    available_bytes: 4,
+    required_bytes: 16,
+  },
+};
+
+const malformedElfMagic: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "malformed",
 };
 
 const truncatedMzHeader: TargetFailureCase = {
@@ -25,7 +45,7 @@ const truncatedMzHeader: TargetFailureCase = {
 };
 
 const foreignElfHeader: TargetFailureCase = {
-  ...truncatedElfHeader,
+  ...elfMagicOnly,
   kind: "unrecognized",
 };
 
@@ -73,9 +93,27 @@ const overlappingUniversalMacho = (): Buffer => {
 const truncatedUniversalMacho = (): Buffer =>
   universalMachoBytes().subarray(0, 20);
 
-const shortCertificateHeader = (): Buffer => {
+const invalidCertificateEntryLength = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
+  return bytes;
+};
+
+const certificateDirectorySizeAt = 0x98 + 96 + 4 * 8 + 4;
+
+const certificateTableWithDeclaredSize = (size: number): Buffer => {
+  const bytes = peCertificateFixture(false, Buffer.from([1]), 0x0001);
+  bytes.writeUInt32LE(size, certificateDirectorySizeAt);
+  return bytes;
+};
+
+const certificatePaddingCutShort = (): Buffer => {
+  const bytes = peCertificateFixture(
+    false,
+    pkcs7SignedDataFixture("x".repeat(3)),
+  );
+  const tableSize = bytes.readUInt32LE(certificateDirectorySizeAt);
+  bytes.writeUInt32LE(tableSize - 1, certificateDirectorySizeAt);
   return bytes;
 };
 
@@ -129,7 +167,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_devicetree",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       shortFdtHeader,
       {
         name: "fdt-totalsize-past-eof",
@@ -148,7 +186,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_python_pyc",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       {
         name: "pyc-magic-cut-short",
         kind: "truncated",
@@ -213,9 +251,11 @@ export default targetFailureReaders([
       },
     ],
   },
+  ...["inspect_elf_notes", "inspect_elf_dependencies"].map((operation) => ({
+    operation,
+    cases: [malformedElfMagic, machoObject],
+  })),
   ...[
-    "inspect_elf_notes",
-    "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
     "inspect_kernel_module",
@@ -249,12 +289,56 @@ export default targetFailureReaders([
     "inspect_pe_imports",
     "inspect_pe_load_config",
     "inspect_pe_resources",
-    "inspect_pe_overlay",
     "inspect_pe_unwind_ranges",
   ].map((operation) => ({
     operation,
     cases: [truncatedMzHeader, foreignElfHeader, machoObject],
   })),
+  {
+    operation: "inspect_pe_overlay",
+    cases: [
+      truncatedMzHeader,
+      foreignElfHeader,
+      machoObject,
+      {
+        name: "pe-overlay-section-past-eof",
+        kind: "truncated",
+        bytes: () =>
+          peOverlayImage({
+            fileSize: 0x300,
+            sections: [
+              { name: ".text", rawOffset: 0x200, rawSize: 0x100 },
+              { name: ".data", rawOffset: 0x400, rawSize: 0x100 },
+            ],
+          }),
+        facts: {
+          format: "pe",
+          offset: 0x400,
+          field: "section[1].PointerToRawData",
+          available_bytes: 0,
+          required_bytes: 0x100,
+        },
+        identity: true,
+      },
+      {
+        name: "pe-overlay-headers-past-eof",
+        kind: "truncated",
+        bytes: () => {
+          const bytes = peOverlayImage();
+          bytes.writeUInt32LE(0x500, 0x98 + 60);
+          return bytes;
+        },
+        facts: {
+          format: "pe",
+          offset: 0,
+          field: "SizeOfHeaders",
+          available_bytes: 0x400,
+          required_bytes: 0x500,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
     "inspect_go_binary",
     "inspect_rust_binary",
@@ -270,7 +354,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_apple_ips",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       {
         name: "ips-truncated-body",
         kind: "malformed",
@@ -282,12 +366,51 @@ export default targetFailureReaders([
   {
     operation: "inspect_erlang_beam",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       {
         name: "beam-form-header-only",
         kind: "truncated",
         bytes: () => Buffer.from("FOR1"),
-        facts: { format: "beam" },
+        facts: {
+          format: "beam",
+          offset: 0,
+          field: "header",
+          available_bytes: 4,
+          required_bytes: 12,
+        },
+        identity: true,
+      },
+      {
+        name: "beam-form-past-eof",
+        kind: "truncated",
+        bytes: () => Buffer.from("FOR1\0\0\0\x20BEAM", "latin1"),
+        facts: {
+          format: "beam",
+          offset: 8,
+          field: "form",
+          available_bytes: 4,
+          required_bytes: 32,
+        },
+        identity: true,
+      },
+      {
+        name: "beam-chunk-header-cut-by-form",
+        kind: "truncated",
+        bytes: () => {
+          const bytes = Buffer.alloc(24);
+          bytes.write("FOR1");
+          bytes.writeUInt32BE(10, 4);
+          bytes.write("BEAM", 8);
+          bytes.write("AtU8", 12);
+          return bytes;
+        },
+        facts: {
+          format: "beam",
+          offset: 12,
+          field: "chunk_header",
+          available_bytes: 6,
+          required_bytes: 8,
+        },
         identity: true,
       },
     ],
@@ -299,10 +422,49 @@ export default targetFailureReaders([
       foreignElfHeader,
       machoObject,
       {
-        name: "short-certificate-header",
+        name: "certificate-entry-length-smaller-than-header",
         kind: "malformed",
-        bytes: shortCertificateHeader,
+        bytes: invalidCertificateEntryLength,
         facts: { format: "pe-certificate-table" },
+        identity: true,
+      },
+      {
+        name: "certificate-table-past-file-end",
+        kind: "truncated",
+        bytes: () => certificateTableWithDeclaredSize(24),
+        facts: {
+          format: "pe-certificate-table",
+          offset: 512,
+          field: "certificate table",
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+        identity: true,
+      },
+      {
+        name: "certificate-entry-header-cut-short",
+        kind: "truncated",
+        bytes: () => certificateTableWithDeclaredSize(4),
+        facts: {
+          format: "pe-certificate-table",
+          offset: 512,
+          field: "WIN_CERTIFICATE header",
+          available_bytes: 4,
+          required_bytes: 8,
+        },
+        identity: true,
+      },
+      {
+        name: "certificate-padding-cut-short",
+        kind: "truncated",
+        bytes: certificatePaddingCutShort,
+        facts: {
+          format: "pe-certificate-table",
+          offset: 870,
+          field: "WIN_CERTIFICATE alignment padding",
+          available_bytes: 1,
+          required_bytes: 2,
+        },
         identity: true,
       },
     ],

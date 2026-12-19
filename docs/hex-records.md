@@ -21,10 +21,13 @@ returns a fresh `output_root` containing one raw file per region.
 A file is recognized only when its first line, starting at byte 0, is a fully
 valid record: correct start character, hex digits, byte count, checksum, known
 record type and fixed length. The file name does not matter. A byte-order mark,
-a leading blank line or an invalid first record leaves the file unrecognized,
-so it falls through to plain `file` classification. Recognition never searches
-for a record later in the file. The container formats are `intel-hex` and
-`srec`.
+a leading blank line or an invalid first record prevents recognition as
+`intel-hex` or `srec`. REA never searches later lines for a valid first record.
+
+If no other format matches, the CLI and MCP reject the file with
+`file_format_rejected`. On MCP, `open_binary` can select a file with a
+valid first record even if a later record is incomplete. Inspection and
+extraction then fail on the newly selected file.
 
 ## Regions and metadata
 
@@ -67,10 +70,12 @@ proven entry points.
 | Out-of-order records                                                                        | Sorted into regions                                                                        |
 | An address written twice with the same value                                                | Accepted and counted in `duplicate_bytes`                                                  |
 | An address written twice with different values                                              | Fails, naming the address and the line spans of both writes                                |
-| Checksum mismatch, odd hex length, non-hex character, byte count disagreeing with the line  | Fails with the line, declared and computed values, and record type                         |
+| File ends inside a later record header or before all declared bytes, without a newline      | `truncated` with the line number                                                           |
+| The same short record ends with LF or CRLF                                                  | `malformed` with the line number                                                           |
+| Checksum mismatch, extra hex digits or a non-hex character                                  | `malformed` with the line number and reason                                                |
 | Line longer than 521 (Intel) or 514 (S-record) characters, excluding the line ending        | Fails before the line is decoded                                                           |
 | Intel type `06` or higher, `S4`, wrong fixed length for Intel `01`–`05` or `S5`–`S9`        | Fails                                                                                      |
-| Missing Intel `01` or `S7`–`S9`                                                             | Regions are returned; coverage is unknown and the file may be truncated                    |
+| Intel `01` or `S7`–`S9` entirely absent                                                     | Regions are returned with unknown coverage                                                 |
 | A non-blank record after termination, or a second `S0`                                      | Fails; blank lines are allowed anywhere                                                    |
 | `S5`/`S6` count different from the preceding data records                                   | Fails                                                                                      |
 | Data records after the final `S5`/`S6` count                                                | Regions are retained and a limitation identifies the count that does not cover all records |
@@ -83,6 +88,23 @@ proven entry points.
 Lowercase hex, LF and CRLF line endings, and trailing spaces or tabs are
 accepted. A CR not followed by LF is an invalid character. Failures apply to
 the whole file and return no partial regions.
+
+### Missing termination or a cut record
+
+After a valid first record, check whether the file ends between records or
+inside one. For example, an Intel HEX file containing only the data record
+`:0100000001FE` returns one region with `termination: "absent"` and unknown
+coverage. Appending a second line changes the result:
+
+- `:00000001FF` completes the image even without a final newline.
+- `:00000001F` at end of file is missing a checksum digit. Inspection fails
+  with `details.failure_kind: "truncated"`.
+- The same short line followed by LF or CRLF fails as `malformed`.
+
+Both failures identify line 2 and return no regions. Obtain the complete
+export before retrying. Adding a newline cannot restore a missing digit.
+A damaged byte count can also make a record look short. Do not remove or
+pad the last line.
 
 ## Limits
 

@@ -422,6 +422,23 @@ omitted, the CLI and MCP return complete Evidence inline when it fits the
 [agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
 and the retained summary otherwise.
 
+In MCP, the retained summary requires a session that retains Evidence and
+offers `inspect_analysis_view`. If the complete result and its summary both
+exceed the budget, or the summary cannot be retained, the call returns
+`resource_constraint` and keeps the complete Evidence. Follow
+`details.reported_limits.agent_budget.next` to page the retained record
+instead of repeating Ghidra work. A withheld summary does not mean the
+relocation inventory is empty; the retained complete Evidence remains available
+for paging. MCP sessions without retention or that view return complete Evidence
+within the transport limit.
+
+Explicit `detail: "complete"` requests full inline Evidence within the MCP
+transport limit. Explicit `detail: "summary"` retains the complete Evidence
+and returns verification state, observed identity and counts; page the
+retained record with `normalized_result.parent_evidence_id`. On the CLI,
+`--detail complete` prints the full report inline, while summary delivery
+keeps the `--evidence_output` requirement shown above.
+
 An unsuccessful numeric procedure lookup reports the current Ghidra image base
 and gives the CLI commands above alongside the corresponding MCP operations.
 Repeat any target-format, architecture, and entry-point options used to open the

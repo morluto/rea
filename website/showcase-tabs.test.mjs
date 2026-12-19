@@ -5,7 +5,11 @@ import { chromium } from "playwright-core";
 
 const origin = "https://rea.tools";
 
-async function openShowcase(browser, route = "/") {
+async function openShowcase(
+  browser,
+  route = "/",
+  { translations = true, translationsReady } = {},
+) {
   const page = await browser.newPage({
     reducedMotion: "reduce",
     viewport: { width: 1440, height: 900 },
@@ -16,9 +20,11 @@ async function openShowcase(browser, route = "/") {
     ["/assets/i18n.js", "assets/i18n.js"],
     ["/assets/styles.css", "assets/styles.css"],
   ]);
-  await page.route("**/*", (request) => {
+  if (!translations) files.delete("/assets/i18n.js");
+  await page.route("**/*", async (request) => {
     const url = new URL(request.request().url());
     const file = url.origin === origin && files.get(url.pathname);
+    if (file === "assets/i18n.js") await translationsReady;
     return file
       ? request.fulfill({
           path: fileURLToPath(new URL("_site/" + file, import.meta.url)),
@@ -72,6 +78,30 @@ await test("showcase arrow keys move visually left and right in each edition", a
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
+      for (const [key, modifier] of [
+        ["ArrowLeft", "altKey"],
+        ["ArrowRight", "metaKey"],
+        ["Home", "ctrlKey"],
+        ["End", "shiftKey"],
+      ]) {
+        const allowed = await start.evaluate(
+          (tab, { key, modifier }) =>
+            tab.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key,
+                [modifier]: true,
+                bubbles: true,
+                cancelable: true,
+              }),
+            ),
+          { key, modifier },
+        );
+        assert.ok(
+          allowed,
+          `${modifier}+${key} remains available to the browser`,
+        );
+        assert.equal(await start.getAttribute("aria-selected"), "true");
+      }
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],
@@ -143,6 +173,57 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
     await hovered.mouse.move(0, 0);
     assert.deepEqual(await progressAnimations(hovered), ["running"]);
   });
+});
+
+await test("showcase rotation pauses while the page is hidden", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  await setMotion(page, "no-preference");
+  assert.deepEqual(await progressAnimations(page), ["running"]);
+  await page.evaluate(() => {
+    window.setHidden = (hidden) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  });
+  const progress = page.locator(".showcase-progress");
+  const observed = await progress.evaluate(async (element) => {
+    const animation = element.getAnimations()[0];
+    await animation.ready;
+    animation.currentTime = 2000;
+    window.setHidden(true);
+    await animation.ready;
+    const pausedAt = animation.currentTime;
+    const stateWhenHidden = animation.playState;
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    const afterFrames = animation.currentTime;
+
+    window.setHidden(false);
+    const resumed = element.getAnimations()[0];
+    return {
+      stateWhenHidden,
+      pausedAt,
+      afterFrames,
+      sameAnimation: resumed === animation,
+      resumedAt: resumed.currentTime,
+      stateWhenShown: resumed.playState,
+    };
+  });
+  assert.equal(observed.stateWhenHidden, "paused");
+  assert.ok(observed.pausedAt >= 2000);
+  assert.equal(observed.afterFrames, observed.pausedAt);
+  assert.equal(observed.sameAnimation, true);
+  assert.ok(observed.resumedAt >= observed.pausedAt);
+  assert.equal(observed.stateWhenShown, "running");
 });
 
 await test("hero video follows reduced motion changes after loading", async (t) => {
@@ -302,4 +383,195 @@ await test("reasoning captions align with the reading edge in narrow home pages"
       assert.ok(gaps[align === "left" ? "right" : "left"] > 10);
     });
   }
+});
+
+await test("showcase and percent controls work when translation loading fails", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/", { translations: false });
+  const dino = page.locator("#showcase-tab-dino");
+  await dino.click();
+  assert.equal(await dino.getAttribute("aria-selected"), "true");
+  await page.locator('[data-percent-key="percent"]').click();
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "20",
+  );
+  assert.equal(
+    await page.locator("[data-percent-status]").textContent(),
+    "10% of 200 is 20. Press = to add it.",
+  );
+});
+
+await test("late translations preserve the current percent calculation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const { promise, resolve } = Promise.withResolvers();
+  try {
+    const page = await openShowcase(browser, "/ar/", {
+      translationsReady: promise,
+    });
+    const percentStatus = page.locator("[data-percent-status]");
+    const display = page.locator("[data-percent-display]");
+    const fallback = "10% of 200 is 20. Press = to add it.";
+    const translated = await page.evaluate((key) => {
+      const messages = document.getElementById("website-messages");
+      return JSON.parse(messages.textContent)[key];
+    }, fallback);
+    assert.ok(translated && translated !== fallback);
+    await page.locator('[data-percent-key="percent"]').click();
+    assert.equal(await display.textContent(), "20");
+    assert.equal(await percentStatus.textContent(), fallback);
+    resolve();
+    await page.waitForFunction(
+      (label) =>
+        document.querySelector("[data-percent-status]").textContent === label,
+      translated,
+      { timeout: 5000 },
+    );
+    assert.equal(await display.textContent(), "20");
+    assert.equal(
+      await page.locator('[data-percent-key="equals"]').isEnabled(),
+      true,
+    );
+  } finally {
+    resolve();
+  }
+});
+
+const aegisBody = (messages = {}) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
+
+async function openAegis(browser, messages = {}, translations = true) {
+  const page = await browser.newPage();
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({
+        body: aegisBody(messages),
+        contentType: "text/html",
+      });
+    const name = url.pathname.split("/").pop();
+    const assets = ["aegis-demo.js", "aegis-otp.js", "i18n.js"];
+    if (url.pathname === "/showcase/aegis/test-vectors.json") {
+      return route.fulfill({
+        path: fileURLToPath(
+          new URL("public/showcase/aegis/test-vectors.json", import.meta.url),
+        ),
+      });
+    }
+    if (!assets.includes(name) || (name === "i18n.js" && !translations))
+      return route.abort();
+    if (name === "i18n.js") await translations;
+    return route.fulfill({
+      path: fileURLToPath(new URL(`public/assets/${name}`, import.meta.url)),
+    });
+  });
+  await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+  return page;
+}
+
+await test("aegis demo keeps working without translations and applies them when they load", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser, {}, false);
+  t.after(() => page.close());
+  const clock = page.locator("input[type=range]");
+  await page.waitForFunction(
+    () => !document.querySelector("input[type=range]").disabled,
+    null,
+    { timeout: 3000 },
+  );
+  await clock.fill("60");
+  await page.waitForFunction(
+    () => document.querySelector("[data-aegis-code]").textContent === "359152",
+    null,
+    { timeout: 5000 },
+  );
+  assert.equal(
+    await page.locator("[data-aegis-window]").textContent(),
+    "60–89 seconds",
+  );
+  const { promise: labels, resolve: releaseLabels } = Promise.withResolvers();
+  try {
+    const localized = await openAegis(
+      browser,
+      {
+        "{start}–{end} seconds": "{start}–{end} 秒",
+        "{passed} / {total} checks passed (six reference cases, at six and eight digits).":
+          "Reference checks: {passed}/{total}",
+      },
+      labels,
+    );
+    t.after(() => localized.close());
+    const selectedTime = localized.locator("input[type=range]");
+    const windowLabel = localized.locator("[data-aegis-window]");
+    const result = localized.locator("[data-aegis-check-result]");
+    await windowLabel
+      .filter({ hasText: "30–59 seconds" })
+      .waitFor({ timeout: 5000 });
+    await selectedTime.fill("60");
+    await windowLabel
+      .filter({ hasText: "60–89 seconds" })
+      .waitFor({ timeout: 5000 });
+    await localized.locator("[data-aegis-check]").click();
+    await result
+      .filter({ hasText: "12 / 12 checks passed" })
+      .waitFor({ timeout: 5000 });
+    releaseLabels();
+    await windowLabel
+      .filter({ hasText: "60–89 秒" })
+      .waitFor({ timeout: 5000 });
+    await result
+      .filter({ hasText: "Reference checks: 12/12" })
+      .waitFor({ timeout: 1500 });
+    assert.equal(await selectedTime.inputValue(), "60");
+  } finally {
+    releaseLabels();
+  }
+});
+
+await test("finishing a keyboard calculation moves focus from disabled equals to reset", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  const key = (name) => page.locator(`[data-percent-key="${name}"]`);
+  await key("percent").press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "220",
+  );
+  assert.equal(await key("equals").isDisabled(), true);
+  assert.equal(
+    await key("reset").evaluate((button) => button === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "10",
+  );
+  await key("percent").press("Enter");
+  await key("equals").evaluate((button) => button.click());
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "220",
+  );
+  assert.equal(
+    await key("percent").evaluate(
+      (button) => button === document.activeElement,
+    ),
+    true,
+  );
 });

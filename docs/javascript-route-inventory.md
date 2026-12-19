@@ -21,13 +21,20 @@ Select a compact view in either MCP analysis call:
 }
 ```
 
-Keep the original analysis inputs in that call. For the CLI, pass the same
-selection as `--view '<JSON>' --detail summary --evidence_output routes.json`.
-The complete Evidence bundle is written without overwriting existing files.
-To get a general summary from either tool, pass `detail: "summary"` and omit
-`view`.
+Keep the original analysis inputs in that call. On the CLI, pass only the
+inner `view` object to `--view` and set `--detail` separately. For example:
 
-Use the returned `normalized_result.parent_evidence_id` with
+```sh
+rea analyze-javascript-application ./app --detail summary --evidence_output routes.json \
+  --view '{"kind":"javascript-routes","collection":"routes","where":{"path_prefix":"/reports"},"fields":["path","classification","confidence"],"limit":20}' --json
+```
+
+The CLI reply lists the selected routes in `summary.normalized_result.items`.
+Its `summary.normalized_result.parent_evidence_id` identifies the complete
+record in `routes.json`. Choose a new filename for each export. To get a
+general summary from either tool, request summary detail and omit the view.
+
+On MCP, use the returned `normalized_result.parent_evidence_id` with
 `inspect_analysis_view` on the same connection. The CLI's exported bundle can be
 reopened with `inspect-evidence-bundle`. Its `records` contain the complete
 Evidence. The `evidence-file` source for `inspect_analysis_view` accepts either

@@ -240,9 +240,16 @@ complete a truncated embedded bundle header.
 
 ## CLI
 
-The CLI uses the same service and contracts. It defaults to
-`--detail complete`; `--view` requires `--detail summary` and
-`--evidence_output`:
+With `--detail` omitted, the CLI returns complete Evidence when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+For larger results, follow `delivery.next` to page the retained Evidence.
+The reply can omit the summary if it also exceeds the budget. With
+`--no-retain`, an oversized result can have `delivery.retained: "not-retained"`
+and no paging call. Pass `--detail complete` when a script needs the full
+kernel list inline.
+
+To select a page with `--view`, supply `--detail summary` and a new
+`--evidence_output` path:
 
 ```sh
 rea inspect-gpu-code-objects /artifacts/library.so --analysis kernels \

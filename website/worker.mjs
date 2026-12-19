@@ -31,6 +31,7 @@ function prefersMarkdown(accept) {
       const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
       let quality;
       let charset;
+      let parametersMatch = true;
       for (const parameter of parameters) {
         const separator = parameter.indexOf("=");
         const name = (
@@ -48,12 +49,15 @@ function prefersMarkdown(accept) {
             value.startsWith('"') && value.endsWith('"')
               ? value.slice(1, -1).replace(/\\(.)/gu, "$1")
               : value;
+        } else if (quality === undefined && separator >= 0) {
+          parametersMatch = false;
         }
       }
       return {
         type: type.trim(),
         charset,
         q: quality === undefined ? 1 : quality,
+        parametersMatch,
       };
     })
     .filter((range) => range !== null);
@@ -62,6 +66,7 @@ function prefersMarkdown(accept) {
       const matches = ranges.filter(
         (range) =>
           range.type === match &&
+          range.parametersMatch &&
           (range.charset === undefined || range.charset === "utf-8"),
       );
       if (matches.length) {
@@ -94,11 +99,50 @@ function advertiseMarkdown(response, path) {
   return response;
 }
 
+async function discard(response) {
+  try {
+    await response?.body?.cancel();
+  } catch (error) {
+    console.warn("Unused asset cancellation failed", error);
+  }
+}
+
 const htmlFallback = async (original, request, probeChanged, env) => {
   if (!probeChanged) return original;
-  await original.body?.cancel();
+  await discard(original);
   return env.ASSETS.fetch(request);
 };
+
+async function fetchSidecar(env, request) {
+  try {
+    return await env.ASSETS.fetch(request);
+  } catch (error) {
+    console.warn("Markdown asset lookup failed", error);
+    return null;
+  }
+}
+
+const multipartRanges = (response) =>
+  response?.status === 206 && mediaType(response) === "multipart/byteranges";
+
+async function lookupMarkdown(env, markdown, request, useMarkdown) {
+  const candidate = await fetchSidecar(
+    env,
+    useMarkdown
+      ? new Request(markdown, request)
+      : new Request(markdown, { method: "HEAD" }),
+  );
+  const metadata =
+    useMarkdown &&
+    ([304, 412, 416].includes(candidate?.status) || multipartRanges(candidate))
+      ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
+      : candidate;
+  if (!metadata?.ok || mediaType(metadata) === "text/html") {
+    await discard(candidate);
+    return null;
+  }
+  return candidate;
+}
 
 export default {
   async fetch(request, env) {
@@ -136,29 +180,18 @@ export default {
     markdown.pathname = url.pathname.endsWith("/")
       ? `${url.pathname}index.md`
       : url.pathname.slice(0, -5) + ".md";
-    const candidate = await env.ASSETS.fetch(
-      useMarkdown
-        ? new Request(markdown, request)
-        : new Request(markdown, { method: "HEAD" }),
-    );
-    const sidecarType = mediaType(candidate);
-    if (
-      (candidate.ok && sidecarType === "text/html") ||
-      (!candidate.ok && ![304, 412, 416].includes(candidate.status))
-    ) {
-      await candidate.body?.cancel();
-      return htmlFallback(original, request, probeChanged, env);
-    }
+    const candidate = await lookupMarkdown(env, markdown, request, useMarkdown);
+    if (!candidate) return htmlFallback(original, request, probeChanged, env);
     const response = new Response(
       useMarkdown ? candidate.body : original.body,
       useMarkdown ? candidate : original,
     );
     if (useMarkdown) {
-      await original.body?.cancel();
-      if (candidate.status < 400)
+      await discard(original);
+      if (candidate.status < 400 && !multipartRanges(candidate))
         response.headers.set("Content-Type", "text/markdown; charset=utf-8");
     } else {
-      await candidate.body?.cancel();
+      await discard(candidate);
     }
     return advertiseMarkdown(response, markdown.pathname);
   },

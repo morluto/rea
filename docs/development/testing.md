@@ -105,11 +105,20 @@ If `test:focused` reports `No test project owns`, it stopped before building
 or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
-Use `--dry-run` to check the selection and `needsBuild` without building or
-running tests. Source-only selections skip the build. Selecting any boundary,
-acceptance or process-global test requires a build. For `test:changed`,
-the plan also reports the merge base. A missing Git base reports how to fetch
-it or select another revision.
+Use `--dry-run` to inspect the plan without building or running tests.
+For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
+selections skip the build. Selecting any boundary, acceptance or process-global
+test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
+even when `artifactTasks` is empty. That list names tasks requested by specific
+test files. For example, to see why a focused run prepares the product catalog,
+inspect this plan for `artifacts:product-catalog`:
+
+```bash
+npm run test:focused -- tests/boundary/filesystem/documentationFacts.test.ts --dry-run
+```
+
+For `test:changed`, the plan also reports the merge base. A missing Git base
+reports how to fetch it or select another revision.
 
 Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
 broad test lock. Build and documentation writers retain checkout-local locks
@@ -1370,10 +1379,10 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs ten built-dependent shards after the build.
-These jobs select every portable test. Full qualification keeps twelve complete
-Vitest shards with coverage. Neither tier retries tests. Canonical
+When fast CI runs the complete portable suite, the source-only projects start
+after classification, independently of build and static checks. Ten shards run
+the built-dependent tests after the build. Full qualification keeps twelve
+complete Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
@@ -1429,9 +1438,14 @@ built process modules. Bridge tests are discovered from the source tree. The
 mitmproxy, native, and pwndbg families must each contain a test module and
 execute at least one non-skipped case or subtest. A parent case with only skipped
 subtests does not satisfy this requirement. A newly added failing test fails the job.
-Portable test shards and documentation checks remain independent of static results, so they can still provide
-diagnostic feedback. The required gate rejects skipped selected lanes when
-static checks fail; on the full tier it also requires the deep static job.
+
+When a fast PR falls back to the complete suite, its ten built-dependent shards
+(`test-shard-broad`) also wait for static checks to pass. If those checks fail,
+the source tests can still provide diagnostics. Selected PR shards and the
+shards on other runs (`test-shard`) wait for classification and build only.
+Documentation checks also run independently of static results. The required
+gate rejects skipped selected lanes when static checks fail. On the full tier
+it also requires the deep static job.
 Passing revisions retain all selected coverage. This ordering reduces peak
 demand on invalid revisions but can add static-check waiting to otherwise
 passing runs; it is not a measured reduction in end-to-end latency.
@@ -1463,9 +1477,9 @@ are retained in `ci-health-diagnostics`; its ten-minute job limit covers the
 existing four-minute timing collection plus the bounded diagnostic stages.
 
 Fast built shards target under ten minutes of uncontended shard-job execution.
-That figure is the `test-shard` job. The job waits for classification and the
-build, and the portable-test merge runs after the slowest shard. Runner queue is
-separate and grows when more shard jobs compete for runners. The npm download
+This target excludes time waiting for dependencies and the portable-test
+merge after the slowest shard. Queue time grows when more shard jobs compete
+for runners. The npm download
 cache stays the setup cache rather than a shared `node_modules` artifact.
 `process-boundary` stays serial because process-tree sampling shares the host.
 Hosted CI jobs use four workers; other hosts stay at two
@@ -1474,8 +1488,11 @@ shards; its longer instrumentation is outside this fast budget.
 
 The separate `CI timings` workflow batches recent completed CI and Release runs
 every six hours or on manual dispatch, and snapshots pull-request CI health across
-the preceding twelve hours using full ISO 8601 timestamps within a ten-page
-(1,000-run) API budget. It uploads `ci-job-timings-batch` with raw API pages and
+the preceding twelve hours using full ISO 8601 timestamps within a twenty-page
+request budget. If a search exceeds GitHub's 1,000-run limit, the reporter
+partitions the same time window and reconciles the distinct run IDs against
+the original count and observations. Incomplete coverage stays partial.
+The workflow uploads `ci-job-timings-batch` with raw API pages and
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
@@ -1609,6 +1626,10 @@ jobs check them. `EXPLICIT_TEST_OWNERS` binds inputs with a known test suite the
 selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
+
+The read-only PR CI health reporter and its type declaration use their declared
+tests on fast pull requests. A change that also touches a shared CI input
+runs the full suite.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

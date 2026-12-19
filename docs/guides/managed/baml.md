@@ -15,18 +15,28 @@ rea extract-artifact /absolute/assembly/App.g.resources --output-root /absolute/
 rea inspect-baml /absolute/views/views/mainwindow.baml --json
 ```
 
-`inspect_baml` is an agent-budget operation. With `detail` omitted, the CLI
-and an MCP server that retains Evidence return the complete report inline
-when it fits the
+With detail omitted, the CLI and a retaining MCP session that offers
+`inspect_analysis_view` deliver the complete report inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-A larger result returns a summary with the artifact identity, format,
+The summary of a larger report includes the artifact identity, format,
 `class_name`, coverage and counts of assemblies, types, elements, bindings and
-resource references. On MCP, the complete report stays retained for
-`inspect_analysis_view` kind `evidence-json`, using
-`normalized_result.parent_evidence_id`. If the CLI retains a file in its local
-Evidence cache, use `evidence_bundle.path` as the path for an `evidence-file`
-source. To save the full report to a path you choose, combine `--detail summary`
-with `--evidence_output`.
+resource references.
+
+MCP delivers the summary when it fits the budget and can be retained. Use
+`normalized_result.parent_evidence_id` with `inspect_analysis_view` kind
+`evidence-json` to page the complete report. When the summary exceeds the
+budget or cannot be retained, MCP returns `resource_constraint`. Follow
+`details.reported_limits.agent_budget.next` to page the retained complete
+report. MCP sessions without retention or paging return complete Evidence
+within the transport limit.
+
+The CLI can deliver a fitting summary even if `--no-retain` disables the cache
+or a cache save fails. If `delivery.retained` is `"not-retained"`, follow
+`delivery.rerun` to recover the complete report. An over-budget summary is
+withheld and its delivery facts remain. Follow `delivery.next` when present
+to page a saved report, or use `evidence_bundle.path` as an `evidence-file`
+source. Combine `--detail summary` with `--evidence_output` to save the full
+report to a path you choose.
 
 `--detail complete` / `detail: "complete"` requests the full report inline
 even when it exceeds the budget. `detail: "summary"` retains the complete

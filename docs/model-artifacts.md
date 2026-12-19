@@ -223,13 +223,20 @@ Safetensors reports the header extent, exact string `__metadata__` values, dtype
 shape and declared data ranges. A null `__metadata__` is treated as omitted;
 unknown fields on tensor entries are ignored within the reader's 32-level JSON
 nesting limit, while the required dtype, shape and data offsets are still
-validated. JSON duplicate keys, invalid UTF-8, out-of-file
-ranges, overlaps, gaps, trailing unindexed data and known dtype/shape byte-length
-contradictions are rejected as an invalid `path` (public code `invalid_request`,
-category `invalid_input`, issue reason `invalid_format`), like any other
-malformed or truncated model header. A form outside the reader's coverage, such
-as a ZIP archive without a `<name>/data.pkl` record or a pickle protocol above
-5, is `unsupported_target`.
+validated.
+
+A damaged safetensors file returns `unsupported_target` with `details.format`
+set to `model`. Check `details.failure_kind` to decide how to recover.
+
+- `malformed` covers duplicate JSON keys, invalid UTF-8, overlapping ranges,
+  gaps, trailing unindexed data and byte lengths inconsistent with a known
+  dtype and shape. Select a well-formed copy.
+- `truncated` covers a recognized header or declared tensor range that extends
+  beyond the file. Compare `details.available_bytes` with
+  `details.required_bytes` and retrieve the complete file.
+
+A form outside the reader's coverage, such as a ZIP archive without a
+`<name>/data.pkl` record or a pickle protocol above 5, is `unsupported_target`.
 A missing, non-regular or otherwise unusable selected path is `target_unavailable`;
 host I/O or resource failures on a valid selection, such as `EMFILE` or `EIO`, are
 `execution_failure` with the path and reason in `details.diagnostics`. Empty
@@ -304,12 +311,25 @@ link to complete parent Evidence when messages are omitted. Page offsets count f
 matches, while row indices retain their original scope. Each page carries source
 identity, header coverage, array omissions, unknowns and parent Evidence links.
 
-Pages read historical retained facts without reopening the model. Complete
-Evidence can also be supplied inline or as a single authenticated Evidence JSON
-record through `source: {"kind": "evidence-file", "path": "/absolute/path/model-record.json"}`.
-CLI Evidence bundles contain a `records` array; import the bundle with
-`import_evidence_bundle` before using retained queries, or save one complete
-record as a standalone Evidence file. A bundle is not a single Evidence record.
+Pages read historical facts without reopening the model. You can supply
+complete Evidence inline or use an `evidence-file` source for a saved record
+or bundle. For example, read a tensor directly from the single-record bundle
+created by the CLI summary command above:
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind": "evidence-file", "path": "/absolute/path/model-evidence.json"},
+  "view": {"kind": "model-artifact", "collection": "tensors",
+           "names": ["output.weight"], "fields": ["name", "shape"]}
+}' --json
+```
+
+For a bundle with multiple records, set `source.evidence_id` to the complete
+model record's ID. In the CLI summary reply, use
+`summary.normalized_result.parent_evidence_id`. The summary's own ID identifies
+a different record. To use a `retained-evidence` source in a new MCP session,
+import the bundle with `import_evidence_bundle` first.
+
 The session owns validated indexes until that Evidence is released; there is no
 live-file result cache or automatic freshness claim.
 Imported reports must retain positional indices and unique names, keys and
@@ -352,6 +372,12 @@ model of what loading would build. Detection is by content: a ZIP local header,
 or a pickle `PROTO` opcode for protocol 2–5, when the bytes are not a
 safetensors length followed by `{`. A protocol 0 or 1 stream is walked inside a
 PyTorch ZIP but is not detected as a standalone file.
+
+If the file contains only the `PROTO` marker (`0x80`), the protocol number
+is missing. `inspect-model-artifact --json` reports `unsupported_target` with
+`details.failure_kind` set to `truncated` and `details.offset` set to `0`.
+Retrieve the complete file before checking which protocol it uses. A lone
+`0x7f`, for example, does not identify a pickle and is reported as `malformed`.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 

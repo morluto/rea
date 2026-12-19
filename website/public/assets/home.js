@@ -1,6 +1,6 @@
-import { t } from "./i18n.js";
-
 function initializePercentDemo() {
+  let t = (message) => message;
+
   const demo = document.querySelector("[data-percent-demo]");
   if (demo === null) return;
   const display = demo.querySelector("[data-percent-display]");
@@ -49,12 +49,23 @@ function initializePercentDemo() {
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
+      if (stage === "result" && document.activeElement === equals)
+        demo.querySelector('[data-percent-key="reset"]').focus();
       render();
     });
   });
   demo.querySelector(".percent-operation").hidden = false;
   demo.querySelector(".percent-controls").hidden = false;
   render();
+  import("./i18n.js").then(
+    ({ t: translate }) => {
+      t = translate;
+      render();
+    },
+    (cause) => {
+      console.error("Percent demo translation failed", cause);
+    },
+  );
 }
 
 function initializeHomeNavigation() {
@@ -101,11 +112,14 @@ function initializeHomeNavigation() {
     });
     currentLabel.textContent = current.link.textContent;
   };
+  const summary = menu.querySelector("summary");
   const updateLayout = () => {
     const nextSidebarLayout =
       window.getComputedStyle(menu).position === "fixed";
     if (nextSidebarLayout !== sidebarLayout) {
       sidebarLayout = nextSidebarLayout;
+      if (!sidebarLayout && menu.contains(document.activeElement))
+        summary?.focus({ preventScroll: true });
       menu.open = sidebarLayout;
     }
     updatePosition();
@@ -119,8 +133,16 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
+  const isPlainClick = (event) =>
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey;
   entries.forEach(({ link, target }) => {
-    link.addEventListener("click", () => {
+    link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
       heading.setAttribute("tabindex", "-1");
@@ -129,7 +151,6 @@ function initializeHomeNavigation() {
       );
     });
   });
-  const summary = menu.querySelector("summary");
   const dismiss = () => {
     if (sidebarLayout || !menu.open) return false;
     menu.open = false;
@@ -138,9 +159,11 @@ function initializeHomeNavigation() {
   menu.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && dismiss()) summary?.focus();
   });
-  document.addEventListener("pointerdown", (event) => {
+  const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
-  });
+  };
+  document.addEventListener("pointerdown", dismissOutside);
+  document.addEventListener("focusin", dismissOutside);
   window.addEventListener("scroll", schedulePosition, { passive: true });
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
@@ -185,7 +208,7 @@ function initializeShowcaseTabs() {
 
   const play = () => {
     stop();
-    if (still.matches || stoppedForInteraction) return;
+    if (still.matches || stoppedForInteraction || document.hidden) return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -203,6 +226,8 @@ function initializeShowcaseTabs() {
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
       const target = {
         ArrowRight: current + rightStep,
@@ -216,13 +241,26 @@ function initializeShowcaseTabs() {
       select(target, true);
     });
   });
-  root.addEventListener("pointerenter", () => animation?.pause());
-  root.addEventListener("pointerleave", () => animation?.play());
+  const pause = () => animation?.pause();
+  const resume = () => {
+    if (!document.hidden && !root.matches(":hover")) animation?.play();
+  };
+  const syncVisibility = () => {
+    if (document.hidden) {
+      pause();
+      return;
+    }
+    if (animation === null) play();
+    else resume();
+  };
+  root.addEventListener("pointerenter", pause);
+  root.addEventListener("pointerleave", resume);
   root.addEventListener("focusin", stopForInteraction);
   still.addEventListener("change", () => {
     if (still.matches) stop();
     else play();
   });
+  document.addEventListener("visibilitychange", syncVisibility);
   tablist.hidden = false;
   play();
 }
