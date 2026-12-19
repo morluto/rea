@@ -572,6 +572,8 @@
 
 ### Fixes
 
+- Read the supported OS versions that `productbuild` writes inside a macOS product archive's `<volume-check>` element instead of reporting none. Thanks @mvanhorn.
+
 - Reject a UBI volume table copy whose volume name holds a NUL byte within `name_len`, is not NUL-terminated at `name_len`, or repeats another volume's name, as Linux UBI attach does, instead of counting the copy valid and inventing sanitized volume paths. Thanks @mvanhorn.
 
 - Refuse a PyTorch checkpoint whose byteorder record is not exactly `little` or `big`, such as `little` with a trailing newline or a leading space, as `torch.load` does, instead of trimming it and reporting little-endian storage. Thanks @mvanhorn.
