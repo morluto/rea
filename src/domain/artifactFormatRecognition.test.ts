@@ -893,7 +893,9 @@ it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
   expect(recognize(romfs.subarray(0, 8))).toMatchObject(
     recognizedFormat("romfs"),
   );
-  expect(recognize(romfs.subarray(0, 7))).toBeUndefined();
+  expect(recognize(romfs.subarray(0, 7))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
 });
 
 it("recognizes EVTX by its complete signature, independently of structural validity", () => {

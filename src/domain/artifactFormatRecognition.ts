@@ -239,7 +239,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "apple-pef" }
       : undefined,
   when("mql-program", hasMqlProgramMagic),
-  when("romfs", hasRomfsMagic),
+  ({ prefix, fileSize }) =>
+    hasRomfsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "romfs" }
+      : undefined,
   ({ prefix }) => {
     const reason = tarHeaderRefusal(prefix);
     return reason === undefined
