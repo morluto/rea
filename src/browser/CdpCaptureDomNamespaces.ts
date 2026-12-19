@@ -192,7 +192,8 @@ interface NamespaceRestore {
 }
 
 type XmlWalkStep =
-  { readonly node: number } | { readonly restore: readonly NamespaceRestore[] };
+  | { readonly node: number }
+  | { readonly restore: readonly NamespaceRestore[] };
 
 const resolveXmlElements = (
   nodes: DomSnapshotNodes,
