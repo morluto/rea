@@ -11,7 +11,6 @@ export type RetainedViewParentEvidence =
 interface RetainedViewOperation {
   readonly parentEvidence: RetainedViewParentEvidence;
   readonly agentBudget: boolean;
-  /** Omitted detail selects a summary unless the caller supplies one of these bounds. */
   readonly summaryUnlessBoundedBy?: readonly string[];
 }
 
@@ -154,7 +153,6 @@ const AGENT_BUDGET_OPERATION_NAMES: ReadonlySet<string> = new Set(
 export const isAgentBudgetOperation = (name: string): boolean =>
   AGENT_BUDGET_OPERATION_NAMES.has(name);
 
-/** Default delivery is an operation fact, independent of adapter or result size. */
 export const defaultsToRetainedSummary = (
   operation: string,
   input: unknown,

@@ -65,7 +65,6 @@ interface CliEvidencePublication {
   readonly operation: string;
   readonly signal: AbortSignal;
   readonly detail: CliDeliveryDetail;
-  /** Operation-selected default; the caller's explicit detail remains unchanged. */
   readonly defaultSummary?: boolean;
   readonly evidenceOutput: string | undefined;
   readonly callerInputPath?: string;
@@ -261,7 +260,6 @@ export const publishCliAnalysisEvidence = async (
     : answer;
 };
 
-/** One recovery contract for default summaries that cannot retain their parent. */
 export const defaultSummaryRetentionError = (
   operation: string,
   reason = "The retained-Evidence cache is disabled.",
@@ -276,7 +274,6 @@ export const defaultSummaryRetentionError = (
     },
   );
 
-/** Keep a fitting default summary normal; withhold only a measured oversized response. */
 const defaultSummaryAnswer = (
   complete: Evidence,
   answer: {
@@ -307,7 +304,6 @@ const defaultSummaryAnswer = (
   } as unknown as JsonValue;
 };
 
-/** Retain an operation's normal summary without claiming its result exceeded a budget. */
 const deliverDefaultSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
@@ -350,8 +346,6 @@ const deliverDefaultSummary = async (
       reason,
     ).retainPartialObservation(complete),
   );
-  // A late cache failure may follow an expensive completed observation. Apply
-  // the existing partial-result budget without retrying the failed cache write.
   return budgetFailurePartialEvidence(
     failure,
     { ...input, detail: undefined },
@@ -359,13 +353,6 @@ const deliverDefaultSummary = async (
   );
 };
 
-/**
- * An over-budget result without --evidence_output: its summary, with the
- * complete Evidence kept in the private cache when that is on, and the
- * rerun arguments otherwise. An operation without a summary view keeps
- * complete delivery, as does one whose rerun would not reproduce it when
- * the cache does not keep it.
- */
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
@@ -451,13 +438,6 @@ const notRetainedDelivery = (
     withheld,
   );
 
-/**
- * Keep a summarized result this invocation was not told to save in the
- * private retained-Evidence cache, so it pages without a rerun. Undefined
- * when retention is off (--no-retain, or the setting is 0); a failure says
- * why, and the result falls back to the rerun arguments unless the writer
- * committed or left incomplete staging cleanup.
- */
 const retainSummaryEvidence = async (
   complete: Evidence,
   input: CliEvidencePublication,
@@ -720,9 +700,6 @@ const budgetFailurePartialEvidence = async (
             overBudget({ kind: "not-retained" }).complete_bytes,
             summary,
           );
-  // Either the cache file committed before a later failure, or staging
-  // cleanup stayed incomplete before commit: preserve the original analysis
-  // failure and report the committed receipt or remaining cleanup owner.
   if (retained?.ok === false && retained.error.reportError !== undefined) {
     const committedPath =
       retained.error.committed === true &&

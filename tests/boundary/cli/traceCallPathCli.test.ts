@@ -75,7 +75,6 @@ const cliFailureSchema = z.object({
     .loose(),
 });
 
-/** One-shot CLI harness backed by a simulated static call-relationship provider. */
 const createCallPathCli = async (options: CallPathFixtureOptions) => {
   const directory = await createTestTempDirectory("rea-call-path-cli-");
   const targetPath = join(directory, "fixture.macho");
@@ -186,7 +185,6 @@ const createCallPathCli = async (options: CallPathFixtureOptions) => {
     directory,
     targetPath,
     reads,
-    // Existing graph-semantic cases explicitly request their complete records.
     run: async (args: readonly string[], defaultDelivery = false) => {
       const served = await serveInProcessCli(cli, [
         "trace-call-path",

@@ -96,8 +96,6 @@ const INPUT_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
   xrefs: { address: "0x1000" },
-  // Without traversal bounds `trace_call_path` returns a retained summary on
-  // both adapters; complete detail makes them return the Evidence itself.
   trace_call_path: { detail: "complete" },
 };
 

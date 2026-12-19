@@ -24,7 +24,6 @@ export const nativeCallPathTraceSummarySchema = z.strictObject({
   truncated: z.boolean(),
 });
 
-/** Project a bounded summary for retained call-path Evidence. */
 export const projectNativeCallPathTraceView = createSummaryReportProjector(
   nativeCallPathTraceSchema,
   "Native call path traces support summary views.",

@@ -64,7 +64,6 @@ const relationshipExecution = (
     }),
   );
 
-/** Session-backed delivery fixture with retained Evidence available to both adapters. */
 const connectCallPathSession = async (
   callees: Readonly<Record<string, readonly string[]>>,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,

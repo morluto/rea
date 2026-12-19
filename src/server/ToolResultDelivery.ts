@@ -387,7 +387,6 @@ export class ToolResultDelivery {
     );
   }
 
-  /** A default view has its own response size; its complete parent is already retained. */
   toDefaultSummaryToolResult(
     complete: Evidence,
     summary: Evidence,
@@ -420,7 +419,6 @@ export class ToolResultDelivery {
     );
   }
 
-  /** Deliver Evidence using the producer's explicit recording acknowledgment. */
   toEvidenceToolResult(
     evidence: Evidence,
     contract: ToolContract,

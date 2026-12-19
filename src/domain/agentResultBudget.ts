@@ -225,7 +225,6 @@ export const agentBudgetDelivery = (input: {
   readonly recovery: AgentBudgetRecovery;
   readonly failure?: { readonly tool: string };
   readonly withheld?: true | "retention";
-  /** The measured selected summary response exceeded the budget; the parent may fit. */
   readonly withheldSummaryBytes?: number;
 }): AgentBudgetDelivery => {
   const { budget, completeBytes, evidenceId, recovery } = input;
@@ -277,7 +276,6 @@ export const agentBudgetSummaryResultOf = <Summary extends z.ZodType>(
   summary: Summary,
 ) => z.strictObject({ summary, delivery: agentBudgetDeliverySchema });
 
-/** Measure the selected response, independently of the complete parent's size. */
 export const selectedSummaryOverflow = (
   answer: JsonValue,
   seed?: string,

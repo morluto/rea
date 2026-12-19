@@ -16,7 +16,6 @@ export const callPathSearchScopeSchema = z.object({
   observed_goal_status: callPathGoalStatusSchema,
 });
 
-/** Canonical Evidence payload for `trace_call_path`. */
 export const nativeCallPathTraceSchema = z.object({
   start: z.string(),
   goal: z.string().nullable(),

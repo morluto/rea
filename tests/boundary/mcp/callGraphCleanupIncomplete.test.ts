@@ -158,7 +158,6 @@ describe.each(directions)("%s relationship reads", (direction, operation) => {
       expect(partial).toMatchObject({
         operation: tool,
         confidence: "derived",
-        // Delivery choices are not recorded as analysis parameters.
         parameters:
           tool === "get_call_graph"
             ? { address: "0x1", direction }
