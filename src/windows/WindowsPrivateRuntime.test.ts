@@ -553,6 +553,9 @@ it("seals runtime admission as cleanup begins", async () => {
   });
   const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
   const closing = runtime.close();
+  expect(() => runtime.writeFile("after-close.txt", "forbidden")).toThrow(
+    "Windows private runtime cleanup is in progress or complete",
+  );
   expect(() => runtime.readFile("endpoint", 64)).toThrow(
     "Windows private runtime cleanup is in progress or complete",
   );
@@ -560,6 +563,7 @@ it("seals runtime admission as cleanup begins", async () => {
     { message: "Windows private runtime cleanup is in progress or complete" },
   );
   expect(operations).not.toContain("runtime_open");
+  expect(operations).not.toContain("runtime_write");
   expect(operations).not.toContain("runtime_snapshot");
   await closing;
 });

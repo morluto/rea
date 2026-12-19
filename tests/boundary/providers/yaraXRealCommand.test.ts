@@ -5,7 +5,7 @@ import { join, sep } from "node:path";
 import { expect, it, type TestContext } from "vitest";
 
 import { YaraMatchesService } from "../../../src/application/yara/YaraMatchesService.js";
-import { resolveWindowsProviderExecutable } from "../../../src/composition/resolveWindowsProviderExecutable.js";
+import { resolveWindowsProviderExecutable } from "../../../src/process/resolveWindowsProviderExecutable.js";
 import { createYaraMatchesService } from "../../../src/composition/yara.js";
 import { ok } from "../../../src/domain/result.js";
 import { yaraMatchesSchema } from "../../../src/domain/yara/yaraMatches.js";

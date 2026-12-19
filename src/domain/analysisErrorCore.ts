@@ -231,6 +231,19 @@ export const fixedCeilingConstraint = (
     fixedAllowance: ceiling,
   });
 
+export const capacityConstraint = (
+  operation: string,
+  reason: string,
+  options: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    null,
+    options,
+  );
+
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,

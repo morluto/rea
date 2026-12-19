@@ -19,7 +19,7 @@ import {
   YaraMatchesProvider,
   type YaraCommandSelection,
 } from "../yara/YaraMatchesProvider.js";
-import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
+import { resolveWindowsProviderExecutable } from "../process/resolveWindowsProviderExecutable.js";
 
 const commandUnavailable = (
   reason: string,

@@ -435,6 +435,11 @@ export interface AnalysisProviderCandidate extends AnalysisProvider {
   closeOwnedResources?(): Promise<Result<null, AnalysisError>>;
 }
 
+export interface RetainedUiCleanupReconciler {
+  reconcileRetainedUiCleanup(
+    operation: string,
+  ): Promise<Result<null, AnalysisError>>;
+}
 export interface RequestAnalysisPort<TRequest> {
   inspectAvailability(signal?: AbortSignal): Promise<ProviderAvailability>;
   close(): Promise<void>;

@@ -10,6 +10,7 @@ import { ownedProcessPrerequisiteAvailability } from "../providers/ownedProcessA
 import { lstat, link, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
+import { awaitPredecessor } from "../domain/awaitPredecessor.js";
 import {
   type ExecutionOptions,
   type ProviderAvailability,
@@ -17,7 +18,11 @@ import {
   type AnalysisExecution,
 } from "../ports/AnalysisProvider.js";
 import { providerConfigurationRefusal } from "../domain/providerConfigurationRefusal.js";
-import { ADB_DEVICE_OBSERVATION_AUTHORITY } from "../domain/adb/adbDeviceAnalysis.js";
+import {
+  ADB_DEVICE_OBSERVATION_AUTHORITY,
+  adbDisplayPartialObservationSchema,
+  adbResultSchemas,
+} from "../domain/adb/adbDeviceAnalysis.js";
 import type {
   AdbAcquiredFilePartialObservation,
   AdbPackagePullPartialObservation,
@@ -56,6 +61,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { stableFileHashCause } from "../filesystem/StableFileHash.js";
 import { RegularFileCancelled } from "../filesystem/OwnedRegularFile.js";
+import type { Evidence } from "../domain/evidence.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   PrivateRuntimeRoot,
@@ -87,6 +93,7 @@ import {
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { displayDevicePath, parsePmPathOutput } from "./AdbDeviceOutput.js";
 import { adbHostFileName } from "./AdbHostFileName.js";
+import { AdbUiRunner } from "./AdbUiRunner.js";
 import {
   AdbInputSnapshotFailure,
   snapshotAdbInput,
@@ -186,6 +193,7 @@ const observedExecution = (
 
 export interface AdbProviderOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
+  readonly onLateUiEvidence?: (evidence: Evidence) => void;
   readonly createRuntimeRoot?: (
     options?: PrivateRuntimeRootOptions,
   ) => Promise<AdbRuntimeRoot>;
@@ -193,19 +201,23 @@ export interface AdbProviderOptions {
 }
 
 export class AdbProvider {
-  private readonly environment: Readonly<Record<string, string | undefined>>;
   private readonly platform: NodeJS.Platform;
+  private readonly environment: Readonly<Record<string, string | undefined>>;
+  readonly #ui: AdbUiRunner;
+  readonly #uiCleanup: AnalysisCleanupLease;
   readonly #createRuntimeRoot: (
     options?: PrivateRuntimeRootOptions,
   ) => Promise<AdbRuntimeRoot>;
   readonly #resources = new ArtifactResourceScope();
-  readonly #outputDirectoryRetryLeases = new WeakMap<
+  readonly #cleanupRetryLeases = new WeakMap<
     AnalysisError,
     readonly AnalysisCleanupLease[]
   >();
   readonly #pendingOutputDirectoryCleanup =
     new Set<PendingOutputDirectoryCleanup>();
-  readonly #activeOperations = new Set<Promise<void>>();
+
+  #tail: Promise<void> = Promise.resolve();
+  readonly #localProbes = new Set<Promise<void>>();
   #closing = false;
   #closePromise: Promise<void> | undefined;
   #outputCleanupPromise: Promise<void> | undefined;
@@ -216,6 +228,14 @@ export class AdbProvider {
       options.environment ?? process.env,
       this.platform,
     );
+    this.#ui = new AdbUiRunner(
+      this.environment,
+      undefined,
+      this.platform,
+      undefined,
+      options.onLateUiEvidence,
+    );
+    this.#uiCleanup = new AnalysisCleanupLease(() => this.#ui.close());
     this.#createRuntimeRoot =
       options.createRuntimeRoot ??
       ((rootOptions) => PrivateRuntimeRoot.create(rootOptions));
@@ -237,7 +257,7 @@ export class AdbProvider {
         isAborted(signal) ? signal : OwnerCancellation.ownerClosed,
       );
     if (isAborted(signal)) throw cancelledBy("inspect_adb_client", signal);
-    const release = this.#beginOperation();
+    const release = this.#beginLocalProbe();
     try {
       const retried = await this.#retryPendingCleanup("inspect_adb_client", {});
       if (!retried.ok) throw retried.error;
@@ -263,14 +283,14 @@ export class AdbProvider {
     }
   }
 
-  #beginOperation(): () => void {
+  #beginLocalProbe(): () => void {
     let release!: () => void;
     const active = new Promise<void>((resolve) => {
       release = resolve;
     });
-    this.#activeOperations.add(active);
+    this.#localProbes.add(active);
     return () => {
-      this.#activeOperations.delete(active);
+      this.#localProbes.delete(active);
       release();
     };
   }
@@ -279,11 +299,13 @@ export class AdbProvider {
     this.#closing = true;
     if (this.#closePromise !== undefined) return this.#closePromise;
     const closing = (async () => {
-      await Promise.all(this.#activeOperations);
+      await this.#tail;
+      await Promise.all(this.#localProbes);
       const failures: unknown[] = [];
       const failedLeases = new Set<AnalysisCleanupLease>();
       let allFailuresHaveExactLeaseOwners = true;
       for (const cleanup of [
+        () => this.#closeUi(),
         () => this.#resources.close(),
         () => this.#retryOutputDirectoryCleanup(),
       ]) {
@@ -293,7 +315,7 @@ export class AdbProvider {
           failures.push(cause);
           const leases =
             (cause instanceof AnalysisError
-              ? this.#outputDirectoryRetryLeases.get(cause)
+              ? this.#cleanupRetryLeases.get(cause)
               : undefined) ??
             (cause instanceof ArtifactResourceRetryFailure
               ? cause.cleanupLeases
@@ -329,6 +351,52 @@ export class AdbProvider {
     });
     this.#closePromise = closing;
     return this.#closePromise;
+  }
+
+  async #closeUi(): Promise<void> {
+    try {
+      await this.#uiCleanup.release();
+    } catch (cause) {
+      throw this.#bindUiCleanupFailure(
+        cause instanceof AnalysisError
+          ? cause
+          : new ProviderCleanupError(
+              ADB_PROVIDER_IDENTITY.id,
+              this.#ui.pendingResources,
+              { reason: errorMessage(cause) },
+              { cause, operation: "close_binary" },
+            ),
+      );
+    }
+  }
+
+  #bindUiCleanupFailure(error: AnalysisError): AnalysisError {
+    this.#uiCleanup.bindCleanupError(error);
+    this.#cleanupRetryLeases.set(error, [this.#uiCleanup]);
+    return error;
+  }
+
+  async reconcileRetainedUiCleanup(
+    operation: string,
+  ): Promise<Result<null, AnalysisError>> {
+    if (this.#uiCleanup.released) return ok(null);
+    try {
+      await this.#ui.close();
+      return ok(null);
+    } catch (cause) {
+      return err(
+        this.#bindUiCleanupFailure(
+          cause instanceof AnalysisError
+            ? cause
+            : new ProviderCleanupError(
+                ADB_PROVIDER_IDENTITY.id,
+                this.#ui.pendingResources,
+                { reason: errorMessage(cause) },
+                { cause, operation },
+              ),
+        ),
+      );
+    }
   }
 
   #cleanupResources(cause: unknown, resource: string): readonly string[] {
@@ -574,7 +642,7 @@ export class AdbProvider {
       const leases = [...this.#pendingOutputDirectoryCleanup].map(
         ({ lease }) => lease,
       );
-      this.#outputDirectoryRetryLeases.set(error, leases);
+      this.#cleanupRetryLeases.set(error, leases);
       if (failures.length > 1) new AnalysisCleanupLeaseGroup(error, leases);
       throw error;
     }
@@ -586,8 +654,43 @@ export class AdbProvider {
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     if (this.#closing)
       return err(cancelledBy(request.operation, OwnerCancellation.ownerClosed));
-    const release = this.#beginOperation();
+
+    if (request.operation === "inspect_adb_client") {
+      const release = this.#beginLocalProbe();
+      try {
+        return await this.#executeOperation(request, options);
+      } finally {
+        release();
+      }
+    }
+    const predecessor = this.#tail;
+    let release!: () => void;
+    const completed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    this.#tail = predecessor.then(() => completed);
     try {
+      try {
+        await awaitPredecessor(predecessor, request.operation, options?.signal);
+        const recovered = await this.#ui.reconcile(
+          request.operation,
+          options?.signal,
+        );
+        if (recovered !== undefined) return err(recovered);
+      } catch (cause: unknown) {
+        if (cause instanceof AnalysisCancelledError && !cause.cleanupIncomplete)
+          return err(cause);
+        const error = this.#cleanupError(
+          request.operation,
+          jsonObjectSchema.parse(request.input),
+          [cause],
+          this.#cleanupResources(cause, "ADB provider-owned resource"),
+        );
+        if (cause instanceof AnalysisError && cause.cleanupIncomplete)
+          this.#ui.bindCleanupError(error);
+        return err(error);
+      }
       const retried = await this.#retryPendingCleanup(
         request.operation,
         jsonObjectSchema.parse(request.input),
@@ -723,6 +826,20 @@ export class AdbProvider {
       shell,
     };
     switch (operation) {
+      case "inspect_adb_ui":
+      case "find_adb_ui_elements":
+      case "wait_for_adb_ui":
+      case "perform_adb_ui_action": {
+        const started = await selection.startServer?.();
+        if (started !== undefined && !started.ok) return started;
+        return this.#ui.execute(
+          request,
+          selection.binary,
+          client,
+          provider,
+          signal,
+        );
+      }
       case "inspect_adb_client":
         return inspectAdbClientOperation(context);
       case "list_adb_devices":
