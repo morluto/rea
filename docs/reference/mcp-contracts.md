@@ -553,11 +553,11 @@ total; historical saved views remain valid.
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
 [agent result budget](limits-and-recovery.md#agent-result-budget). The complete
-graph or reference set is returned inline when it fits, and a larger result
-becomes a retained summary when the session retains Evidence and offers
-`inspect_analysis_view`. If the session withholds that summary, follow
-`details.reported_limits.agent_budget.next`; sessions without retention return
-complete Evidence within the transport limit. The summary includes up to the first 64 recorded
+result is returned inline when it fits. For a larger result, a session that
+retains Evidence and offers `inspect_analysis_view` retains the complete result
+and returns a summary when the summary fits. If it withholds the summary, follow
+`details.reported_limits.agent_budget.next` to page the retained result. Sessions
+without retention return complete Evidence within the transport limit. The summary includes up to the first 64 recorded
 observations within the analysis-view page byte budget (continuing via
 `coverage.next_offset`), exact source parameters and provider/profile identity, relationship
 coverage where recorded, and the retained complete parent's ID. Continue from
