@@ -69,6 +69,35 @@ describe("GPU asset recognition", () => {
       value: { format: "glb" },
     });
   });
+
+  it.each([
+    ["ktx", ktxFixture(), 64],
+    ["ktx2", ktx2Fixture(), 80],
+  ] as const)(
+    "recognizes %s from the version bytes when the identifier is cut",
+    async (format, full, requiredBytes) => {
+      for (const length of [6, 8, 11]) {
+        const bytes = full.subarray(0, length);
+        expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject(
+          { state: "recognized", format },
+        );
+        const path = await write(`cut-${format}-${String(length)}.bin`, bytes);
+        expect(await parseBinaryTarget(path)).toMatchObject({
+          ok: true,
+          value: { format },
+        });
+        await expect(inventoryArtifact(path)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format,
+            offset: 0,
+            extent: { availableBytes: length, requiredBytes },
+          },
+        });
+      }
+    },
+  );
 });
 
 describe("GPU asset header truncation", () => {
