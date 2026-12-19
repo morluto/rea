@@ -260,6 +260,8 @@
 
 - Use the official Node distribution for the final CI gate and fall back to setup-node when downloads fail.
 
+- Recover default-branch CI failure evidence when unrelated runs fill the live index. [#21492](https://github.com/morluto/rea/pull/21492). Thanks @XiaoBinGan.
+
 - Release stalled HTTP fetches early enough for checkout to retry in change classification and the final CI gate.
 
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
