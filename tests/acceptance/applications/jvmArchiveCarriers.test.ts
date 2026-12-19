@@ -666,6 +666,7 @@ cliTest(
       fieldErrors: [
         {
           path: "jarClass.internal_name",
+          missing: false,
           message: expect.stringContaining("app/Main"),
         },
       ],
