@@ -614,3 +614,40 @@ await test("translated labels and manual language links work without Intl.Locale
     "en",
   );
 });
+
+await test("home navigation tracks sections shifted by disclosures without scrolling", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><html style="overflow-anchor:none"><body>
+      <details data-home-nav>
+        <summary><span data-home-nav-current>Sections</span></summary>
+        <a href="#first">First</a><a href="#second">Second</a>
+      </details>
+      <section id="first">
+        <div style="height:300px"></div>
+        <details id="more"><summary>More</summary><div style="height:500px"></div></details>
+      </section>
+      <section id="second" style="height:1500px">Second</section>
+      <script type="module" src="home.js"></script>`,
+  );
+  const expectSection = async (name) => {
+    await page
+      .locator(`a[href="#${name.toLowerCase()}"][aria-current="location"]`)
+      .waitFor({ state: "attached", timeout: 2000 });
+    assert.equal(
+      await page.locator("[data-home-nav-current]").textContent(),
+      name,
+    );
+    assert.equal(await page.evaluate(() => window.scrollY), 300);
+  };
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await expectSection("Second");
+  await page.locator("#more summary").click();
+  await expectSection("First");
+  await page.locator("#more summary").click();
+  await expectSection("Second");
+});
