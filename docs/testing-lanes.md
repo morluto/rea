@@ -805,10 +805,10 @@ affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows 
 helpers select the package matrix and curated Windows job. Changes to host
 identity, shared command launch or process ownership select both. Full
 qualification still selects every lane.
-CI timing collection, timing history, and test-report helper edits retain static
-checks and the complete portable suite without selecting unrelated host/provider
-lanes. Classification, qualification, gate, release receipt, and unknown CI
-scripts keep that fast baseline.
+CI timing collection, timing history, Markdown summary formatting, and test-report
+helper edits retain static checks and the complete portable suite without
+selecting unrelated host/provider lanes. Classification, qualification, gate,
+release receipt, and unknown CI scripts keep that fast baseline.
 Package script-only edits select their owning verifier when its entrypoint is
 identifiable; unknown or shared script changes select the fast baseline.
 Changes to `jscpd`, `jscpd:details`, or their npm pre/post hooks select code
