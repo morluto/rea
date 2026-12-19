@@ -164,7 +164,7 @@ def check_repository_links(root):
                 errors.append(f"{label}: missing repository target: {reference}")
             elif repository_kind == "blob" and (repository_path.endswith("/") or not target.is_file()):
                 errors.append(f"{label}: missing repository file: {reference}")
-            elif repository_kind == "tree" and not target.is_dir():
+            elif (repository_kind == "tree" or url.path.endswith("/")) and not target.is_dir():
                 errors.append(f"{label}: missing repository directory: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
                 identifiers = browser_fragment_ids(url.fragment)
@@ -459,7 +459,7 @@ def check_site(site):
                 continue
             if document_links and target.is_dir():
                 target /= "index.html"
-            elif document_links and url.path.endswith("/"):
+            elif url.path.endswith("/"):
                 errors.append(f"{label}: missing local target: {reference}")
                 continue
             if not target.is_file():

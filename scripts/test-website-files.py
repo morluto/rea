@@ -303,6 +303,39 @@ class WebsiteObjectReferenceChecks(unittest.TestCase):
         self.assertIn('<object data="../diagram.svg"></object>', output)
 
 
+class WebsiteDirectoryReferenceChecks(unittest.TestCase):
+    def test_stylesheet_urls_cannot_add_a_slash_to_an_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "logo.svg").touch()
+            (site / "site.css").write_text(
+                '.a{background:url(logo.svg?v=2)}.b{background:url(logo.svg/?v=2)}',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            ["site.css: missing local target: logo.svg/?v=2"],
+        )
+
+    def test_markdown_paths_ending_in_a_slash_require_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide", encoding="utf-8")
+            (root / "website/index.md").write_text(
+                "[Directory](../docs/) [File](../docs/guide.md#guide) "
+                "[Relative](../docs/guide.md/#guide) [Root](/docs/guide.md/)",
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/index.md: missing repository directory: ../docs/guide.md/#guide",
+            "website/index.md: missing repository directory: /docs/guide.md/",
+        ])
+
+
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
