@@ -110,6 +110,8 @@
 
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
 
+- Explain in Binary Ninja GUI string results when a search can miss non-ASCII text. Thanks to @coygeek for the [reproduction](https://github.com/morluto/rea/pull/5794#issuecomment-6755444428).
+
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
 - In model checkpoints, report the surviving value when equal numeric dictionary keys are written more than once. [#20522](https://github.com/morluto/rea/pull/20522). Thanks @mvanhorn.
