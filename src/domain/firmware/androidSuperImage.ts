@@ -48,6 +48,8 @@ const hasGeometryHeaderAt = (bytes: Buffer, offset: number): boolean =>
 
 export const hasAndroidSuperGeometry = (prefix: Buffer): boolean =>
   geometryMagicAt(prefix, 0) ||
+  (geometryMagicAt(prefix, PRIMARY_GEOMETRY) &&
+    prefix.length < PRIMARY_GEOMETRY + GEOMETRY_SIZE) ||
   hasGeometryHeaderAt(prefix, PRIMARY_GEOMETRY) ||
   hasGeometryHeaderAt(prefix, BACKUP_GEOMETRY);
 

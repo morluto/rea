@@ -1131,9 +1131,11 @@ confirm each in the disassembly before citing it. Windows Ghidra P0 admits raw i
 
 Intel HEX, S-record, UF2 and DfuSe files are containers, not raw images:
 `inspect_artifact` lists address regions (UF2 per familyID, DfuSe per element
-with its alternate setting), and `extract_artifact` writes each region. Open an
-extracted region as `raw-binary` with its start address as `entry_point`. UF2
-numbering gaps leave coverage unknown; a DfuSe suffix CRC mismatch follows
+with its alternate setting), and `extract_artifact` writes each region. A
+region can hold data or a vector table. Use the default raw mapping only
+when file offset zero is a confirmed code entry. For Cortex-M, follow the
+[region analysis steps](https://github.com/morluto/rea/blob/main/docs/hex-records.md#analyzing-a-region).
+UF2 numbering gaps leave coverage unknown; a DfuSe suffix CRC mismatch follows
 `integrity_policy`. See [UF2 and DfuSe](https://github.com/morluto/rea/blob/main/docs/uf2-dfuse.md).
 
 ### Function annotations in Ghidra

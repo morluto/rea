@@ -20,20 +20,36 @@ const propertyName = (property) =>
     ? property.name.text
     : undefined;
 
+const unwrapExpression = (node) => {
+  while (
+    node !== undefined &&
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isTypeAssertionExpression(node))
+  )
+    node = node.expression;
+  return node;
+};
+
 const forwardsListenerRecovery = (resource, options) => {
+  const literal = unwrapExpression(options);
   if (
     resource === undefined ||
     !ts.isStringLiteral(resource) ||
     resource.text !== "transport" ||
-    options === undefined ||
-    !ts.isObjectLiteralExpression(options)
+    literal === undefined ||
+    !ts.isObjectLiteralExpression(literal)
   )
     return false;
-  const cause = options.properties.find(
+  const cause = literal.properties.find(
     (property) => propertyName(property) === "cause",
   );
-  const action = namedProperty(options, "remediationAction")?.initializer;
-  const diagnostics = namedProperty(options, "diagnostics")?.initializer;
+  const action = namedProperty(literal, "remediationAction")?.initializer;
+  const diagnostics = unwrapExpression(
+    namedProperty(literal, "diagnostics")?.initializer,
+  );
   if (
     cause === undefined ||
     !ts.isShorthandPropertyAssignment(cause) ||
@@ -46,7 +62,9 @@ const forwardsListenerRecovery = (resource, options) => {
     !ts.isObjectLiteralExpression(diagnostics)
   )
     return false;
-  const failure = namedProperty(diagnostics, "listener_failure")?.initializer;
+  const failure = unwrapExpression(
+    namedProperty(diagnostics, "listener_failure")?.initializer,
+  );
   return (
     failure !== undefined &&
     ts.isObjectLiteralExpression(failure) &&
@@ -73,18 +91,17 @@ const allowanceText = (node, source) => {
 };
 
 const authoredOnly = (options) => {
-  if (options === undefined) return 0;
-  if (ts.isParenthesizedExpression(options))
-    return authoredOnly(options.expression);
-  if (ts.isConditionalExpression(options))
-    return authoredOnly(options.whenTrue) + authoredOnly(options.whenFalse);
-  return ts.isObjectLiteralExpression(options) &&
-    !options.properties.some(
+  const option = unwrapExpression(options);
+  if (option === undefined) return 0;
+  if (ts.isConditionalExpression(option))
+    return authoredOnly(option.whenTrue) + authoredOnly(option.whenFalse);
+  return ts.isObjectLiteralExpression(option) &&
+    !option.properties.some(
       (property) =>
         ts.isSpreadAssignment(property) ||
         OWNER_KEYS.has(propertyName(property)),
     ) &&
-    options.properties.some(
+    option.properties.some(
       (property) => propertyName(property) === "remediationAction",
     )
     ? 1

@@ -72,7 +72,8 @@ if (!warm)
   for (const scope of selectedScopes) {
     if (
       scope === "apple" &&
-      testMode === "selected" &&
+      outputs.tier === "fast" &&
+      process.env.GITHUB_EVENT_NAME === "pull_request" &&
       outputs.confirm_apple_tests === "true" &&
       jobs.build?.result === "success" &&
       jobs.build.outputs?.apple_test_gate === "false"
@@ -101,7 +102,7 @@ const pendingWindowsTests = jobs.test?.outputs?.windows_test_files;
 if (pendingWindowsTests) {
   if (
     testMode !== "selected" ||
-    outputs.package !== "true" ||
+    jobs.build?.outputs?.windows_curated !== "true" ||
     jobs["windows-curated"]?.result !== "success"
   )
     throw new Error(

@@ -8,6 +8,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  truncatedInput,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -57,26 +58,33 @@ const INITIALIZED_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
 const ENTRIES_PER_PAGE = ESP_NVS_ENTRY_COUNT;
 const PAGES_PER_YIELD = 16;
 
+const espNvsPageExtent = (prefix: Uint8Array): number | undefined => {
+  if (prefix.length < 9) return undefined;
+  const state = PAGE_STATES.get(readUint32At(prefix, 0, true));
+  if (state === undefined || !INITIALIZED_PAGE_STATES.has(state))
+    return undefined;
+  const versionByte = prefix[8]!;
+  if (versionByte !== 0xfe && versionByte !== 0xff) return undefined;
+  for (let i = 9; i < Math.min(prefix.length, 28); i += 1)
+    if (prefix[i] !== 0xff) return undefined;
+  const headerBytes = Math.min(prefix.length, ESP_NVS_ENTRY_TABLE_OFFSET);
+  if (headerBytes > 28) {
+    const crc = espIdfCrc32(prefix.subarray(4, 28));
+    for (let i = 28; i < headerBytes; i += 1)
+      if (prefix[i] !== ((crc >>> ((i - 28) * 8)) & 0xff)) return undefined;
+  }
+  return headerBytes === ESP_NVS_ENTRY_TABLE_OFFSET
+    ? ESP_NVS_PAGE_BYTES
+    : ESP_NVS_ENTRY_TABLE_OFFSET;
+};
+
 export const hasEspNvsHeader = (
   prefix: Uint8Array,
   fileSize: number,
-): boolean => {
-  if (
-    fileSize < ESP_NVS_PAGE_BYTES ||
-    fileSize % ESP_NVS_PAGE_BYTES !== 0 ||
-    prefix.length < ESP_NVS_ENTRY_TABLE_OFFSET
-  ) {
-    return false;
-  }
-  const state = PAGE_STATES.get(readUint32At(prefix, 0, true));
-  if (state === undefined || !INITIALIZED_PAGE_STATES.has(state)) return false;
-  const versionByte = prefix[8]!;
-  if (versionByte !== 0xfe && versionByte !== 0xff) return false;
-  for (let i = 9; i < 28; i += 1) {
-    if (prefix[i] !== 0xff) return false;
-  }
-  return espIdfCrc32(prefix.subarray(4, 28)) === readUint32At(prefix, 28, true);
-};
+): boolean =>
+  fileSize >= ESP_NVS_PAGE_BYTES &&
+  fileSize % ESP_NVS_PAGE_BYTES === 0 &&
+  espNvsPageExtent(prefix) === ESP_NVS_PAGE_BYTES;
 
 interface PageWalkAccumulator {
   readonly pages: EspNvsPageSummary[];
@@ -355,7 +363,9 @@ export const parseEspNvsPartition = async (
 ): Promise<
   Result<
     EspNvsReport,
-    ParseFailureError<"malformed"> | ParseFailureError<"limit">
+    | ParseFailureError<"malformed">
+    | ParseFailureError<"truncated">
+    | ParseFailureError<"limit">
   >
 > => {
   const {
@@ -366,14 +376,11 @@ export const parseEspNvsPartition = async (
     maxDecodedBytes = DEFAULT_ESP_NVS_MAX_DECODED_BYTES,
     onCheckpoint,
   } = options;
-  if (
-    partitionOffset >= artifact.bytes ||
-    sliceBytes.length < ESP_NVS_PAGE_BYTES
-  ) {
+  if (partitionOffset >= artifact.bytes) {
     return err(
       malformedInput(
         "esp-nvs",
-        `partition_offset ${String(partitionOffset)} leaves fewer than ${String(ESP_NVS_PAGE_BYTES)} bytes (one NVS page) in the ${String(artifact.bytes)}-byte file.`,
+        `partition_offset ${String(partitionOffset)} starts at or beyond the end of the ${String(artifact.bytes)}-byte file.`,
       ),
     );
   }
@@ -386,6 +393,32 @@ export const parseEspNvsPartition = async (
       malformedInput(
         "esp-nvs",
         `Requested partition_bytes (${String(partitionBytes)}) at partition_offset ${String(partitionOffset)} exceeds the ${String(artifact.bytes)}-byte file.`,
+      ),
+    );
+  }
+  if (sliceBytes.length < ESP_NVS_PAGE_BYTES) {
+    const requiredBytes =
+      partitionBytes === undefined &&
+      sliceBytes.length === artifact.bytes - partitionOffset
+        ? espNvsPageExtent(sliceBytes)
+        : undefined;
+    if (requiredBytes !== undefined)
+      return err(
+        truncatedInput(
+          "esp-nvs",
+          `ESP-IDF NVS page is truncated: the slice holds ${String(sliceBytes.length)} of its ${String(requiredBytes)} bytes.`,
+          {
+            offset: partitionOffset,
+            field:
+              requiredBytes === ESP_NVS_PAGE_BYTES ? "page" : "page_header",
+            extent: { availableBytes: sliceBytes.length, requiredBytes },
+          },
+        ),
+      );
+    return err(
+      malformedInput(
+        "esp-nvs",
+        `partition_offset ${String(partitionOffset)} leaves fewer than ${String(ESP_NVS_PAGE_BYTES)} bytes (one NVS page) in the ${String(artifact.bytes)}-byte file.`,
       ),
     );
   }

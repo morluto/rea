@@ -15,12 +15,12 @@ const execFileAsync = promisify(execFile);
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
 const MAX_BUFFER = 16 * 1024 * 1024;
 const API_TIMEOUT_MS = 30_000;
-const WORKFLOWS = [
-  { id: "ci.yml", name: "CI" },
-  { id: "release.yml", name: "Release" },
-];
+const CI = { id: "ci.yml", name: "CI" };
+const RELEASE = { id: "release.yml", name: "Release" };
+const WORKFLOWS = [CI, RELEASE];
 const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const MAX_RUNS_PER_WORKFLOW = 100;
+const MAX_SCHEDULED_CI_RUNS = 24;
 const TIME_BUDGET_MS = 240_000;
 const MAX_CONCURRENT_RUNS = 4;
 
@@ -47,13 +47,15 @@ export async function collectJobTimingsBatch({
       lookbackHours: 24,
       overlap: "Each scheduled run re-reads the preceding 24 hours.",
       pagination:
-        "Run listings use the first 100; jobs are paginated within the remaining time and 16 MiB response limits.",
+        "Mixed-event listings use the first 100 per workflow. A separate scheduled CI listing supplements them. Job listings use the remaining time and 16 MiB response limits.",
       maxRunsPerWorkflow: MAX_RUNS_PER_WORKFLOW,
+      maxScheduledCiRuns: MAX_SCHEDULED_CI_RUNS,
       timeBudgetMs: TIME_BUDGET_MS,
       exhaustive: false,
     },
     coverage: {
       workflowsQueried: [],
+      scheduledCiQueried: false,
       runsListed: 0,
       selectedRuns: 0,
       collectedRuns: 0,
@@ -66,17 +68,26 @@ export async function collectJobTimingsBatch({
   const budgetExpired = () => now() - started >= TIME_BUDGET_MS;
 
   let rateLimited = false;
-  const selected = [];
+  const selectedByWorkflow = new Map();
   const attempts = new Set();
-  for (const workflow of WORKFLOWS) {
+  for (const workflow of [CI, { ...CI, event: "schedule" }, RELEASE]) {
     if (budgetExpired()) {
       manifest.truncation.push("Time budget reached while listing workflows.");
       break;
     }
+    const { event } = workflow;
+    const scheduled = event === "schedule";
+    const label = scheduled ? "CI scheduled" : workflow.name;
+    const scope = scheduled
+      ? "workflow:CI:schedule"
+      : `workflow:${workflow.name}`;
+    const limit = scheduled ? MAX_SCHEDULED_CI_RUNS : MAX_RUNS_PER_WORKFLOW;
+    const listingAttempts = scheduled ? new Set() : attempts;
     try {
       const latest = new Map();
+      const eventFilter = scheduled ? "&event=schedule" : "";
       const response = await apiJson(
-        `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
+        `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(limit)}&page=1${eventFilter}`,
         env,
         started,
         now,
@@ -85,25 +96,27 @@ export async function collectJobTimingsBatch({
       if (!Array.isArray(runs))
         throw new Error("run listing must contain a workflow_runs array");
       const listed = runs.length;
-      const reachedPageLimit = listed >= MAX_RUNS_PER_WORKFLOW;
-      manifest.coverage.workflowsQueried.push(workflow.name);
+      const reachedPageLimit =
+        listed > limit || (listed === limit && total !== listed);
+      if (scheduled) manifest.coverage.scheduledCiQueried = true;
+      else manifest.coverage.workflowsQueried.push(workflow.name);
       manifest.coverage.runsListed += listed;
       if (reachedPageLimit)
         manifest.truncation.push(
-          `${workflow.name} run listing reached the 100-run first-page limit.`,
+          `${label} run listing reached the ${String(limit)}-run first-page limit.`,
         );
       if (total !== undefined) {
         if (!Number.isSafeInteger(total) || total < listed)
           manifest.errors.push({
-            scope: `workflow:${workflow.name}`,
+            scope,
             message: "Inconsistent workflow run total_count.",
           });
         else if (!reachedPageLimit && total > listed)
           manifest.truncation.push(
-            `${workflow.name} run listing returned ${listed} of ${total} reported runs.`,
+            `${label} run listing returned ${listed} of ${total} reported runs.`,
           );
       }
-      for (const run of runs.slice(0, MAX_RUNS_PER_WORKFLOW)) {
+      for (const run of runs.slice(0, limit)) {
         if (
           run?.status !== "completed" ||
           !Number.isSafeInteger(run.id) ||
@@ -112,17 +125,25 @@ export async function collectJobTimingsBatch({
           run.run_attempt <= 0
         ) {
           manifest.errors.push({
-            scope: `workflow:${workflow.name}`,
+            scope,
             runId: run?.id ?? null,
             message:
               "Run record missing completed status, numeric id, or numeric latest attempt.",
           });
           continue;
         }
+        if (scheduled && run.event !== event) {
+          manifest.errors.push({
+            scope,
+            runId: run.id,
+            message: "Run record does not match the requested event.",
+          });
+          continue;
+        }
         const createdAtMs = parseGitHubTimestamp(run.created_at);
         if (!Number.isFinite(createdAtMs)) {
           manifest.errors.push({
-            scope: `workflow:${workflow.name}`,
+            scope,
             runId: run.id,
             message: "Run record has an invalid creation timestamp.",
           });
@@ -130,20 +151,20 @@ export async function collectJobTimingsBatch({
         }
         if (createdAtMs < cutoffMs) continue;
         const key = `${run.id}-${run.run_attempt}`;
-        if (attempts.has(key)) {
+        if (listingAttempts.has(key)) {
           manifest.errors.push({
-            scope: `workflow:${workflow.name}`,
+            scope,
             runId: run.id,
             runAttempt: run.run_attempt,
             message: "Duplicate workflow attempt in run inventory.",
           });
           continue;
         }
-        attempts.add(key);
+        listingAttempts.add(key);
         const previous = latest.get(run.id);
         if (previous !== undefined) {
           manifest.errors.push({
-            scope: `workflow:${workflow.name}`,
+            scope,
             runId: run.id,
             message: "Multiple attempts for one run in the workflow listing.",
           });
@@ -163,10 +184,37 @@ export async function collectJobTimingsBatch({
           },
         });
       }
-      for (const entry of latest.values()) selected.push(entry);
+      if (!scheduled) {
+        selectedByWorkflow.set(workflow.name, latest);
+        continue;
+      }
+      const recent = selectedByWorkflow.get(CI.name) ?? new Map();
+      for (const [id, entry] of latest) {
+        const previous = recent.get(id);
+        if (
+          previous !== undefined &&
+          previous.run.event !== null &&
+          previous.run.event !== event
+        ) {
+          manifest.errors.push({
+            scope,
+            runId: id,
+            message:
+              "Scheduled run conflicts with the event in the mixed listing.",
+          });
+          continue;
+        }
+        if (
+          previous === undefined ||
+          previous.run.runAttempt < entry.run.runAttempt
+        )
+          recent.set(id, entry);
+        attempts.add(`${id}-${entry.run.runAttempt}`);
+      }
+      selectedByWorkflow.set(CI.name, recent);
     } catch (cause) {
       manifest.errors.push({
-        scope: `workflow:${workflow.name}`,
+        scope,
         message: errorMessage(cause),
       });
       if (isGhRateLimitError(cause)) {
@@ -176,6 +224,9 @@ export async function collectJobTimingsBatch({
     }
   }
 
+  const selected = [...selectedByWorkflow.values()].flatMap((runs) => [
+    ...runs.values(),
+  ]);
   selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
   manifest.coverage.selectedRuns = selected.length;
   const collectRun = async (run) => {
@@ -264,7 +315,12 @@ function selectionShadowCost(jobs) {
       !/^Test shard \(\d+\/\d+\)$/u.test(job.name)
     )
       continue;
-    if (job.conclusion === "skipped" || job.runnerId === 0) continue;
+    if (
+      job.conclusion === "skipped" ||
+      job.runnerId === 0 ||
+      job.runnerStartUnobserved
+    )
+      continue;
     if (job.runnerId === null || job.execution.seconds === null) unknownJobs++;
     else measuredSeconds += job.execution.seconds;
   }
@@ -321,7 +377,7 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
     "### Batched CI timing snapshot",
     "",
     `Observed ${manifest.observedAt}; collected ${String(collected)} of ${String(manifest.coverage.selectedRuns)} selected recent completed runs (${String(failed)} run errors).`,
-    `Coverage uses the first ${String(MAX_RUNS_PER_WORKFLOW)} runs per workflow created in the preceding 24 hours and a ${String(TIME_BUDGET_MS / 1_000)} second total budget. This sample is bounded and is not exhaustive.`,
+    `Coverage uses the first ${String(MAX_RUNS_PER_WORKFLOW)} mixed-event runs per workflow and up to ${String(MAX_SCHEDULED_CI_RUNS)} scheduled CI runs created in the preceding 24 hours. The ${String(TIME_BUDGET_MS / 1_000)} second total budget limits this sample.`,
     `Recorded affected-test predictions: ${shadows.length} PR attempts, ${minutes.toFixed(1)} observed source and shard runner-minutes, ${unknown} jobs with unknown cost. These minutes measure the broad suites that actually ran.`,
     `Manifest: \`${manifestPath}\`.`,
     ...manifest.truncation.map((message) => `- Truncated: ${message}`),
