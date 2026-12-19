@@ -2034,6 +2034,7 @@
 * explain REA Evidence and reconstruction ledgers ([#5197](https://github.com/morluto/rea/issues/5197)) ([91c76ae](https://github.com/morluto/rea/commit/91c76ae4cc87e59a28320edf879e29c7691f20ef))
 * **firmware:** distinguish a short first UF2 block from a partial tail ([#21264](https://github.com/morluto/rea/issues/21264)) ([4df65ca](https://github.com/morluto/rea/commit/4df65caa93d2947ef07ab9996c695097aea63592))
 * **firmware:** distinguish a short NVS page from a malformed partition selection ([#21291](https://github.com/morluto/rea/issues/21291)) ([4cd9609](https://github.com/morluto/rea/commit/4cd96094ed81243755e7fa5955d03abd16741ed8))
+* **firmware:** state budgeted delivery for firmware vector tables ([#21301](https://github.com/morluto/rea/issues/21301)) ([a251cb6](https://github.com/morluto/rea/commit/a251cb6b1b61f38c64b07985fea6fda2a410baaa))
 * **firmware:** state budgeted delivery for inspect_firmware_mmio ([#21156](https://github.com/morluto/rea/issues/21156)) ([dd89782](https://github.com/morluto/rea/commit/dd89782d71b65b4b3410506fa6c76b977a3b1964))
 * **firmware:** state CLI agent-budget delivery for ESP NVS ([#21066](https://github.com/morluto/rea/issues/21066)) ([132ad5a](https://github.com/morluto/rea/commit/132ad5ac0f15137723723fb0a522bf38d9931445))
 * **flutter:** explain withheld Dart AOT summary recovery ([#21249](https://github.com/morluto/rea/issues/21249)) ([e164b11](https://github.com/morluto/rea/commit/e164b118ac9f996fb55647d71b4c2aeaf6ddd3d6))
