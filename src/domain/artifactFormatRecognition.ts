@@ -50,7 +50,11 @@ import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
-import { hasUnityFsHeader } from "./unityfsFormat.js";
+import {
+  hasUnityFsHeader,
+  hasUnityFsHeaderPrefix,
+  UNITYFS_SIGNATURE,
+} from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import {
   hasMamSignature,
@@ -208,7 +212,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? undefined
       : { state: "recognized", format: "tar" },
   when("godot-pck", hasGodotPckHeader),
-  when("unityfs", hasUnityFsHeader),
+  ({ prefix, fileSize }) =>
+    hasUnityFsHeader(prefix) ||
+    (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
+      ? { state: "recognized", format: "unityfs" }
+      : undefined,
   when(
     "wxapkg",
     (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgMagic(prefix),
