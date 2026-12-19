@@ -68,7 +68,7 @@ If `inspect-pe-unwind-ranges --json` returns `unsupported_target`, check
 - A file cut inside the table so that the declared PE section extends past
   the file returns `truncated` with `details.format` set to `native-binary`.
   Retrieve the complete image.
-- A directory outside every file-backed section, or a zero RVA paired with
+- A directory not backed by file bytes, or a zero RVA paired with
   a nonzero size, returns `malformed`. Select a well-formed image.
 
 Neither failure returns partial function ranges. A table with more entries
