@@ -148,10 +148,14 @@ does not apply it as a load base.
 
 To read the game code in a loader that accepts a raw big-endian MIPS image:
 
-1. Run `rea extract-artifact ./game.z64 --json` and note `boot_address` from
-   the root format metadata.
-2. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
-3. Map file offset `0x1000` at `boot_address`, and start disassembly there.
+1. Run `rea inspect-artifact ./game.z64 --detail complete --json`. In the
+   `inventory_artifact` substep, read `format_metadata.boot_address` on the
+   root occurrence. For example, the JSON number `2147484672` is `0x80000400`.
+2. Run `rea extract-artifact ./game.z64 --output-root /absolute/new-directory --json`
+   with a fresh output directory. Locate `program.z64` in `artifacts` by its
+   `relative_path`. The extraction result omits the boot address.
+3. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
+4. Map file offset `0x1000` at `boot_address`, and start disassembly there.
 
 ## Verification scope
 
