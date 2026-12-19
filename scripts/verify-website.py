@@ -30,6 +30,7 @@ from website_references import (
     srcset_attribute,
     srcset_references,
     svg_css_references,
+    svg_presentation_urls,
     svg_reference_attributes,
 )
 
@@ -296,6 +297,8 @@ class HtmlReferences(PageMetadata):
                 self.references.append((reference, attribute == selected_use_href))
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
+        if namespace == "svg":
+            self.style_references.extend(svg_presentation_urls(attributes))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":

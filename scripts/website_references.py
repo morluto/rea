@@ -183,7 +183,7 @@ class _ReferenceParser(HeadTitleParser):
         self.include_css = include_css
 
     def handle_element_start(self, tag, attrs):
-        super().handle_element_start(tag, attrs)
+        namespace = super().handle_element_start(tag, attrs)
         if not self.template_depth:
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value
@@ -191,6 +191,8 @@ class _ReferenceParser(HeadTitleParser):
             attributes = dict(attrs)
             self.references.extend(srcset_references(tag, attributes))
             self.references.extend(refresh_references(tag, attrs))
+            if self.include_css and namespace == "svg":
+                self.references.extend(svg_presentation_urls(attributes))
             if self.include_css and (style := attributes.get("style")):
                 self.references.extend(declaration_urls(style))
 
@@ -265,6 +267,12 @@ def rewrite_declaration_urls(declaration, rewrite):
     return serialize(components) if changed else declaration
 
 
+def svg_presentation_urls(attributes):
+    for name, value in attributes.items():
+        if name in SVG_URL_PRESENTATION_ATTRIBUTES and value:
+            yield from declaration_urls(f"{name}:{value}")
+
+
 def svg_css_references(root):
     namespace = "{http://www.w3.org/2000/svg}"
     for element in root.iter():
@@ -274,9 +282,7 @@ def svg_css_references(root):
             yield from css_references("".join(element.itertext()))
         if style := element.get("style"):
             yield from declaration_urls(style)
-        for name, value in element.attrib.items():
-            if name in SVG_URL_PRESENTATION_ATTRIBUTES:
-                yield from declaration_urls(f"{name}:{value}")
+        yield from svg_presentation_urls(element.attrib)
 
 
 def html_named_anchors(source):
