@@ -22,7 +22,8 @@ stored CRC. Both checksums use CRC-16/MODBUS.
 - `logo_crc` and `header_crc`: the declared and computed values. A mismatch
   is a limitation, never assumed away.
 - Counts: FAT entries (`file_count`), directories reached from the root, and
-  ARM9 and ARM7 overlay entries.
+  complete overlay table rows (`arm9_overlay_count` and `arm7_overlay_count`).
+  Both overlay counts include rows that cannot produce a member.
 
 ## Members
 
@@ -37,6 +38,13 @@ Each member's `format_metadata` (`kind: "nds-entry"`) gives its role, FAT
 file ID, and for overlays the overlay ID, RAM address, RAM and BSS sizes,
 static initializer range and flags word. An ARM9 binary's trailing
 module-parameter footer, if any, is not part of `arm9.bin`.
+
+To find extractable overlays, check the paths under `overlays/` and their
+`format_metadata.file_id` values. For example, a single ARM9 overlay row
+that names missing FAT file ID 9 still gives `arm9_overlay_count: 1` but
+produces no overlay member. Look for the reason in the inventory
+limitations. A valid FAT file without an overlay or filesystem name
+remains available by ID, such as `fat/00000.bin` for file ID 0.
 
 ## Comparison
 
