@@ -11,8 +11,12 @@ export function t(message, values = {}) {
 
 const LANGUAGE_CHOICE = "rea-language";
 
-function rememberLanguage(code) {
+function dismissSuggestion() {
   document.querySelector(".language-suggestion")?.remove();
+}
+
+function rememberLanguage(code) {
+  dismissSuggestion();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
@@ -104,8 +108,10 @@ function offerLanguage(link, current) {
 
 function suggestLanguage() {
   if (picker === null) return;
+  let storage;
   try {
-    if (localStorage.getItem(LANGUAGE_CHOICE) !== null) return;
+    storage = localStorage;
+    if (storage.getItem(LANGUAGE_CHOICE) !== null) return;
   } catch {
     return;
   }
@@ -130,7 +136,16 @@ function suggestLanguage() {
   for (const preference of navigator.languages ?? [navigator.language]) {
     const link = matchLanguage(preference, editions);
     if (link === undefined) continue;
-    if (link !== current) offerLanguage(link, current.dataset.language);
+    if (link === current) return;
+    offerLanguage(link, current.dataset.language);
+    window.addEventListener("storage", (event) => {
+      if (
+        event.storageArea === storage &&
+        event.key === LANGUAGE_CHOICE &&
+        event.newValue !== null
+      )
+        dismissSuggestion();
+    });
     return;
   }
 }
