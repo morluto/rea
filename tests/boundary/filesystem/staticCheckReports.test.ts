@@ -120,6 +120,95 @@ it("covers the lint inventory and root tool configs in resolved cache inputs", (
   ).toEqual([]);
 });
 
+it.each(["lint", "typed-lint"])(
+  "keeps the last %s diagnostics when Oxlint prints information",
+  async (mode) => {
+    const root = await fixture();
+    await writeFile(join(root, "src/fault.js"), "debugger;\n");
+    const reportPath = join(
+      root,
+      ".cache/static-checks",
+      mode === "lint" ? "oxlint.json" : "typed-oxlint.json",
+    );
+    const checked = invoke(root, mode, "src/fault.js");
+    expect(checked.error).toBeUndefined();
+    expect(checked.status, checked.stderr).toBe(1);
+    const before = await readFile(reportPath, "utf8");
+    expect(before).toContain("eslint(no-debugger)");
+
+    for (const args of [
+      ["--help"],
+      ["-h"],
+      ["--version"],
+      ["-V"],
+      ["--rules"],
+      ["--print-config"],
+      ["--print-config", "--config", "missing-config.json"],
+    ]) {
+      const native = spawnSync(
+        process.execPath,
+        [
+          join(repository, "node_modules/oxlint/bin/oxlint"),
+          ...(mode === "typed-lint" ? ["--type-aware"] : []),
+          ...args,
+        ],
+        { cwd: root, encoding: "utf8", timeout: 15_000 },
+      );
+      expect(native.error).toBeUndefined();
+      expect(native.status).toBe(args.length === 1 ? 0 : 1);
+      const result = invoke(root, mode, ...args);
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(native.status);
+      expect(result.stdout).toBe(native.stdout);
+      expect(result.stderr).toBe(native.stderr);
+      expect(await readFile(reportPath, "utf8")).toBe(before);
+    }
+
+    const pathArgument = invoke(
+      root,
+      mode,
+      "--format=json",
+      "--",
+      "src/fault.js",
+      "--help",
+    );
+    expect(pathArgument.error).toBeUndefined();
+    expect(pathArgument.stdout).not.toContain("Usage:");
+    expect(pathArgument.stdout).toContain("Full diagnostics:");
+  },
+);
+
+it("does not create a report for an Oxlint information query", async () => {
+  const root = await fixture();
+  const reportDirectory = join(root, ".cache/static-checks");
+  const version = invoke(root, "lint", "--version");
+  expect(version.error).toBeUndefined();
+  expect(version.status, version.stderr).toBe(0);
+  await expect(access(reportDirectory)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("preserves the changed-file lint selection when passed --help", async () => {
+  const root = await fixture();
+  const ci = invokeWithEnvironment(
+    root,
+    "typed-lint-changed",
+    { ...process.env, CI_TYPED_LINT_FILES: "[]" },
+    "--help",
+  );
+  expect(ci.error).toBeUndefined();
+  expect(ci.status, ci.stderr).toBe(0);
+  expect(ci.stdout.trim()).toBe("Typed lint: 0 changed files to check.");
+});
+
+it("leaves duplicate-check help with jscpd", async () => {
+  const root = await fixture();
+  const result = invoke(root, "duplicates", "--help");
+  expect(result.error).toBeUndefined();
+  expect(result.stdout).toMatch(/Usage: jscpd(?:\.exe)?\b/u);
+});
+
 it("summarizes warnings without losing their complete diagnostic records", async () => {
   const root = await fixture();
   await writeFile(join(root, "src/warning.js"), "const forgotten = 1;\n");

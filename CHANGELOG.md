@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the last lint diagnostics when requesting Oxlint help, version, rules, or configuration through the lint report script or `npm run lint:typed`. Thanks @Plastic-time.
+
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.

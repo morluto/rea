@@ -85,13 +85,39 @@ const parseChangedLintFiles = () => {
   return files;
 };
 
+const oxlintInformationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--rules",
+  "--print-config",
+]);
+const isOxlintInformationQuery = (arguments_) => {
+  for (const argument of arguments_) {
+    if (argument === "--") return false;
+    if (oxlintInformationFlags.has(argument)) return true;
+  }
+  return false;
+};
+
 try {
-  await mkdir(reportRoot, { recursive: true });
+  const informationQuery =
+    (mode === "lint" || mode === "typed-lint") &&
+    isOxlintInformationQuery(extraArguments);
+  if (!informationQuery) await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
   const changedFiles = changed ? parseChangedLintFiles() : null;
-  if (changedFiles?.length === 0) {
+  if (informationQuery) {
+    const result = run("oxlint", "bin/oxlint", [
+      ...(mode === "typed-lint" ? ["--type-aware"] : []),
+      ...extraArguments,
+    ]);
+    process.stdout.write(result.stdout);
+    process.exitCode = result.status;
+  } else if (changedFiles?.length === 0) {
     console.log("Typed lint: 0 changed files to check.");
   } else if (mode === "lint" || mode === "typed-lint" || changed) {
     const typed = mode !== "lint";
