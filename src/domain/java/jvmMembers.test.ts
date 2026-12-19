@@ -82,6 +82,49 @@ it("counts undecodable class names separately from confirmed matches in each tab
   });
 });
 
+it("keeps full byte offsets and reserved double slots at the end of a full pool", () => {
+  const base = javaClassFile();
+  const header = base.subarray(0, -14);
+  const body = base.subarray(-14);
+  const classIndex = 65_533;
+  const doubles = (classIndex - header.readUInt16BE(8)) / 2;
+  const padding = Buffer.alloc(
+    doubles * 9,
+    Buffer.from([6, 0, 0, 0, 0, 0, 0, 0, 0]),
+  );
+  const offset = header.length + padding.length;
+  header.writeUInt16BE(65_535, 8);
+  body.writeUInt16BE(classIndex, 2);
+  const bytes = Buffer.concat([
+    header,
+    padding,
+    Buffer.from([7, 0xff, 0xfe, 1, 0, 3]),
+    Buffer.from("End"),
+    body,
+  ]);
+  const identity = parseJvmClassMetadata(bytes);
+  if (!identity) throw new Error("Expected a full constant pool");
+  expect(identity.internal_name).toBe("End");
+  const page = new JvmClassNamePage(
+    { table: "class_constants", name: "End", offset: 0, limit: 1 },
+    identity,
+  );
+  expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
+  expect(page.result()).toMatchObject({
+    items: [
+      {
+        name: "End",
+        class_index: classIndex,
+        name_index: 65_534,
+        byte_offset: offset,
+      },
+    ],
+    filter_coverage: { table_total: 3, unresolved: 0 },
+  });
+  bytes.writeUInt16BE(classIndex - 1, offset + 1);
+  expect(parseJvmClassMetadata(bytes)).toBeNull();
+});
+
 it("preserves every declaration when repeated constant-pool text fills a page", () => {
   const base = javaClassFile(65_535).subarray(0, -14);
   base.writeUInt16BE(7, 8);
