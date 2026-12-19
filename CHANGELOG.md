@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a binary glTF model cut inside its four-byte `glTF` magic as truncated.
+
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
 
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
