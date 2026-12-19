@@ -359,6 +359,9 @@ The default page contains up to 32 entries. Pass the returned
 the requested limit when the next row would exceed the byte budget.
 These are bytecode declarations. They do not reconstruct Java source.
 
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
+
 ## Native analysis
 
 Inspect embedded Go build metadata without installing Go or configuring a
