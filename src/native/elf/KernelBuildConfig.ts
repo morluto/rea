@@ -420,7 +420,17 @@ const findConfig = async (
     from = marker + 1;
     const gzipAt = marker + IKCFG_ST.length;
     const magicProbe = await openingMarkers.probe(gzipAt, 16);
-    if (codecAt(magicProbe, 0) !== "gzip") continue;
+    if (codecAt(magicProbe, 0) !== "gzip") {
+      if (
+        magicProbe.length === 1 &&
+        magicProbe[0] === 0x1f &&
+        gzipAt + magicProbe.length === span.size
+      ) {
+        truncated = true;
+        break;
+      }
+      continue;
+    }
     if (closing === null || (closing >= 0 && closing < gzipAt))
       closing = await closingMarkers.find(gzipAt);
     if (closing < 0 && truncated) break;
