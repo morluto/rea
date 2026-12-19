@@ -2986,6 +2986,7 @@
 * **javascript:** share the socket acquisition helper across four cases ([#17603](https://github.com/morluto/rea/issues/17603)) ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
 * **javascript:** verify reachable and unrelated returns when paths grow ([a6bc1e3](https://github.com/morluto/rea/commit/a6bc1e316a4b99ce5cf7b7f0c40664fb3d016918))
 * **java:** share the Maven metadata refusal across adapters ([#20617](https://github.com/morluto/rea/issues/20617)) ([50eea20](https://github.com/morluto/rea/commit/50eea205862555a05886d4c37fc1a95183433cda))
+* **jvm:** verify real class files across native host runners ([#20817](https://github.com/morluto/rea/issues/20817)) ([f1fb18e](https://github.com/morluto/rea/commit/f1fb18e21898ce9aab6b9040de6beb5bbde1acf5))
 * keep deliberate fixture signals out of systemd-coredump ([#6886](https://github.com/morluto/rea/issues/6886)) ([b9e9851](https://github.com/morluto/rea/commit/b9e98515739e620916820dcd69cc755de0328bae))
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
 * **kuna:** skip read-only directory cases when the suite runs as root ([#11811](https://github.com/morluto/rea/issues/11811)) ([2039c3b](https://github.com/morluto/rea/commit/2039c3b8256559c11707fadfbc890fe5cb6b3ce7))
