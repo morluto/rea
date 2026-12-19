@@ -121,6 +121,8 @@ def github_target(url):
     if kind == "commit" and len(parts) == 4:
         return GitHubTarget(f"{repo}/commits/{quote(parts[3], safe='')}")
     if kind == "releases":
+        if (parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]) and url_path_requires_directory(url.path):
+            raise InvalidLink("GitHub release download needs a file path")
         if parts[3:] == ["latest"]:
             return GitHubTarget(f"{repo}/releases/latest")
         if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
@@ -282,10 +284,10 @@ def external_links(root):
     for path, text in text_sources(sorted(public.rglob("*.html"))):
         for value in html_references(text, include_css=True):
             add(value, path)
-    for path, text in text_sources(sorted(public.rglob("*.css"))):
+    for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):
         for value in css_references(text):
             add(value, path)
-    for path in sorted(public.rglob("*.svg")):
+    for path in sorted(public.rglob("*.[sS][vV][gG]")):
         try:
             document = ET.parse(path).getroot()
         except (OSError, ET.ParseError, LookupError, ValueError) as error:

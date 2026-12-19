@@ -28,7 +28,8 @@ function rememberLanguage(code) {
 }
 
 function followLanguage(link) {
-  const choose = () => {
+  const choose = (event) => {
+    if (event.defaultPrevented) return;
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
@@ -36,7 +37,7 @@ function followLanguage(link) {
   };
   link.addEventListener("click", choose);
   link.addEventListener("auxclick", (event) => {
-    if (event.button === 1) choose();
+    if (event.button === 1) choose(event);
   });
 }
 

@@ -227,10 +227,11 @@ const arrayLiteralPath = (path, aliases, initializer = constantInitializer) => {
 const caseArray = (path, aliases) =>
   arrayLiteralPath(path, aliases)?.node.elements;
 
-const isEmptyArray = (path, aliases) => {
+const isEmptyArray = (path, aliases, empty = new Set()) => {
   const array = arrayLiteralPath(path, aliases);
   if (array === undefined) return false;
-  return array
+  if (empty.has(array.node)) return true;
+  const result = array
     .get("elements")
     .every(
       (element) =>
@@ -239,8 +240,11 @@ const isEmptyArray = (path, aliases) => {
         isEmptyArray(
           element.get("argument"),
           aliases === undefined ? undefined : new Set(aliases),
+          empty,
         ),
     );
+  if (result) empty.add(array.node);
+  return result;
 };
 
 const hasExplicitCases = (path, aliases) =>

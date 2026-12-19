@@ -82,7 +82,12 @@ make coverage `unknown`. The reader names each problem in a limitation.
 - A banner that starts or ends past the file, or whose version is not 1, 2, 3
   or `0x103`, is not listed and leaves coverage `unknown`. Each banner CRC16
   the version declares is checked; a mismatch is named and also leaves
-  coverage `unknown`, while the banner bytes remain listed.
+  coverage `unknown`, while the banner bytes remain listed. The reported
+  CRC offset is relative to `banner.bin` and locates the stored checksum.
+  For example, in a version `0x103` banner, the CRC at `0x0008` covers
+  bytes from `0x1240` through `0x23BF` inclusive. Add the root
+  `banner_offset` to those offsets to locate the range in the ROM.
+  A mismatch alone cannot identify which byte changed.
 - A table that starts past the file is not read. A table that runs past the
   file is read up to the file end. An empty table is not read, wherever it is
   declared, and is not a limitation.

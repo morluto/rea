@@ -192,6 +192,24 @@ await test("guide search displays results for a restored query", async (t) => {
   });
   await page.goto(origin + "/");
   const input = page.getByRole("searchbox");
+  await t.test(
+    "a malformed index leaves no partial results before retry",
+    async () => {
+      await page.route(
+        origin + "/index.json",
+        (route) =>
+          route.fulfill({
+            json: [{ title: "Setup", path: "/setup/", sections: [] }, null],
+          }),
+        { times: 1 },
+      );
+      await input.fill("set", { timeout: 3000 });
+      await page
+        .getByText("Guide search unavailable")
+        .waitFor({ timeout: 3000 });
+      assert.equal(await page.getByRole("link").count(), 0);
+    },
+  );
   await input.fill("setup", { timeout: 3000 });
   await page.getByRole("link", { name: "Setup" }).click({ timeout: 3000 });
   await page.goBack();

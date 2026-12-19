@@ -114,9 +114,14 @@ budget reports `details.limit` for its control (`max_dlls`, `max_functions` or
 allowance (`dlls`, `functions` or `retained_text`). See
 [adjustable budget recovery](reference/limits-and-recovery.md#adjustable-budget-recovery).
 
+The reader also limits each name to 4096 bytes. For example, a DLL name
+of 4096 ASCII bytes followed by a NUL fits. At 4097 bytes the descriptor
+remains in `imports` with `name: null`, `coverage.status` is `partial`, and
+`issues` includes `name_unreadable`. Raising `--max-text-bytes` changes the
+aggregate text budget only.
+
 Unreadable DLL names, hint/name entries, thunks, or descriptors are reported as
-partial coverage with `issues`. A
-descriptor whose required table RVA is zero (a
+partial coverage with `issues`. A descriptor whose required table RVA is zero (a
 standard `FirstThunk`, or a delay-load import address or name table) is
 reported as `malformed_entry` with no functions, never as a complete empty
 inventory. Delay-load descriptors that store virtual addresses rather than RVAs

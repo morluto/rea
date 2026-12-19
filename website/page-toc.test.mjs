@@ -98,6 +98,7 @@ await test("a late clipboard result does not replace the latest section link sta
   await page.goto(`${origin}/`);
   await page.locator(".anchor-btn").first().waitFor();
   const writes = await page.evaluate(() => {
+    history.replaceState({ reader: "saved" }, "", location.href);
     window.pendingWrites = [];
     navigator.clipboard.writeText = (text) =>
       new Promise((resolve, reject) => {
@@ -106,6 +107,9 @@ await test("a late clipboard result does not replace the latest section link sta
     document.querySelector("#first .anchor-btn").click();
     document.querySelector("#second .anchor-btn").click();
     return window.pendingWrites.map(({ text }) => text);
+  });
+  assert.deepEqual(await page.evaluate(() => history.state), {
+    reader: "saved",
   });
   assert.deepEqual(writes, [
     "https://rea.tools/#first",
