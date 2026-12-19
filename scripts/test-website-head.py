@@ -419,10 +419,23 @@ class OmittedRubyAnnotationChecks(unittest.TestCase):
             [node.tag for node in document.nodes if node.tag in ("ruby", "rtc", "rt")],
             ["ruby", "rtc", "rt", "rt", "rtc", "rt"],
         )
+        path = "guide/index.html"
+        units = I18N.prose_units(source, path)
         self.assertEqual(
-            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            [text for _, text, *_ in units],
             ["Read", "base", "first", "second", "third", "now."],
         )
+        translations = ["Lire", "texte", "premier", "deuxième", "troisième", "maintenant."]
+        messages = {
+            (context, text): translation
+            for (context, text, *_), translation in zip(units, translations, strict=True)
+        }
+        rendered = I18N.render_prose(source, path, messages, units=units)
+        self.assertEqual(
+            rendered,
+            '<p>Lire <ruby>texte<rtc><rt>premier<rt>deuxième<rtc><rt>troisième</rt></ruby> maintenant.</p>',
+        )
+        self.assertEqual([text for _, text, *_ in I18N.prose_units(rendered, path)], translations)
 
 
 if __name__ == "__main__":
