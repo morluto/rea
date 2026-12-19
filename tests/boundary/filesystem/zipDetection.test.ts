@@ -78,7 +78,7 @@ describe("ZIP signature detection", () => {
     expect(await fixtureFileFormat(asar)).toBe("asar");
     expect(await fixtureFileFormat(textAsar)).toBe("file");
     await writeFile(asar, asarBytes.subarray(0, -1));
-    expect(await fixtureFileFormat(asar)).toBe("file");
+    expect(await fixtureFileFormat(asar)).toBe("asar");
     expect(await fixtureFileFormat(pkg)).toBe("pkg");
     expect(await fixtureFileFormat(textPkg)).toBe("file");
     expect(await fixtureFileFormat(dmg)).toBe("dmg");

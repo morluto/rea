@@ -16,8 +16,9 @@ Evidence.
 
 ## Tool results
 
-Evidence-producing tools return the complete canonical Evidence record in both
-text and structured content. Read `structuredContent.normalized_result` for the
+For complete delivery, Evidence-producing tools return the canonical Evidence
+record in both text and structured content. Read
+`structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
 as an upstream tool's original report, and is `null` when there is none. The same
@@ -36,10 +37,15 @@ content or only text. Failures omit `structuredContent` and carry their facts
 in text (see
 [error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
 and a forwarded provider tool can append upstream content after REA's value.
-When a tool
-whose `detail` was omitted produces Evidence over the agent result budget, that
-value is `{"summary": …, "delivery": …}`: the retained summary record and the
-facts that say it is a summary and how to page the complete record. See
+
+When you omit `detail` on a budgeted tool, a session that retains Evidence
+and offers `inspect_analysis_view` can summarize an oversized result.
+If the summary and delivery facts fit together and the session retains the
+summary, read `structuredContent.summary` and use `structuredContent.delivery.next` to page the
+complete record. If the pair exceeds the budget or the session cannot retain
+the summary, the reply is a `resource_constraint` error. The complete Evidence
+is still available. Pass `details.reported_limits.agent_budget.next.arguments`
+to `inspect_analysis_view` to read it without repeating the operation. See
 [agent result budget](limits-and-recovery.md#agent-result-budget).
 
 `compare_artifacts` does not need that Evidence sent back. Name each side once
@@ -55,6 +61,25 @@ sources resolve to, so all three forms give the same comparison Evidence. A
 retained reference that the session cannot resolve is refused with
 `invalid_request` and `details.reason: "missing"`; import the bundle that
 holds it, then retry.
+
+For a large comparison, set `detail: "summary"` to receive the comparison status,
+counts, source manifest IDs, and the number of retained change rows. Pass
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
+Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
+for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
+for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
+`compare-artifacts --detail summary --evidence_output PATH` and saves complete
+Evidence and both source inventories in the bundle. Complete delivery is the
+default in both interfaces.
+
+For Evidence bundles, set `detail: "summary"` on `compare_bundles` to receive
+the status, bundle digests, counts, and retained comparison ID. Use that ID in
+`inspect_analysis_view` with `view: {kind: "bundle-comparison", offset: 0, limit: 20}`
+to read exact changes. One-sided membership remains unresolved. Read or export
+the complete Evidence through the same retained-record tools.
+For the CLI's `compare` command, use
+`--filter-output 'status,summary,changes[0,3]'` to select counts and three rows
+from the JSON result.
 
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
@@ -449,11 +474,15 @@ restart or recreate the server to apply changes. If a result cannot fit, REA ret
 `resource_constraint` with `details.resource: "transport"` before constructing
 a document-sized string. Analysis Evidence remains complete in the current
 session. Its exact reference is reported in
-`details.reported_limits.evidence_reference`; for supported parent operations,
-call `inspect_analysis_view` with that reference and a compatible view. To recover
-any retained record, export the complete session with `export_evidence_bundle`
-to a destination path. Complete bundle exports stream canonical JSON into an
-atomically published file.
+`details.reported_limits.evidence_reference`. When
+`details.reported_limits.continuation` is present, it is a ready-to-call
+`inspect_analysis_view` request for that record: a page of a compatible view for
+supported parent operations, and otherwise an `evidence-json` page of the exact
+record with `retain_page: false`. Follow `coverage.next_offset`; the
+`evidence-json` pages joined in offset order are the complete record. Without a
+continuation, the response names `export_evidence_bundle` when the session
+tool family is available. Pass a destination path to export the full session.
+Complete bundle exports stream canonical JSON into an atomically published file.
 
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
@@ -523,7 +552,12 @@ total; historical saved views remain valid.
 `procedure_address`, `procedure_callees`, `procedure_callers`,
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
-[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes up to the first 64 recorded
+[agent result budget](limits-and-recovery.md#agent-result-budget). The complete
+result is returned inline when it fits. For a larger result, a session that
+retains Evidence and offers `inspect_analysis_view` retains the complete result
+and returns a summary when the summary fits. If it withholds the summary, follow
+`details.reported_limits.agent_budget.next` to page the retained result. Sessions
+without retention return complete Evidence within the transport limit. The summary includes up to the first 64 recorded
 observations within the analysis-view page byte budget (continuing via
 `coverage.next_offset`), exact source parameters and provider/profile identity, relationship
 coverage where recorded, and the retained complete parent's ID. Continue from
@@ -601,9 +635,17 @@ To discover existing records without their large payloads, call
 `get_evidence_bundle` with `detail: "summary"`. Its `result.records` contain
 Evidence IDs, artifact/provider identities, analysis-profile digests and native
 procedure metadata. Optional `filters` match exact `evidence_id`, `operation`,
-`target_sha256`, `analysis_profile_digest` or `procedure_address`. For a supported
-parent operation, use a discovered ID with a compatible `inspect_analysis_view`;
-neither discovery nor retained selection starts a provider. For records without
+`target_sha256`, `analysis_profile_digest` or `procedure_address`. The address
+filter uses the stored entry address from `analyze_function` or the refreshed
+dossier in `annotate_native_function`. For an edit, the recorded name and
+address must agree with the annotation readback. If older records lack those
+facts, search by operation or Evidence ID. A retained annotation can recover a
+proposed edit even when the checkpoint never saved it.
+
+For an edit, use `detail: "records"` or page the `evidence-json` view. For
+native analysis facets, filter by `operation: "analyze_function"` and use
+its Evidence ID with a compatible `inspect_analysis_view`. Neither
+discovery nor retained selection starts a provider. For records without
 a supported view, use `detail: "records"` to retrieve selected complete records,
 or export the bundle to a caller-selected path. Record and bundle delivery are
 subject to the MCP response budget. Summary rows are not complete records.
@@ -614,7 +656,9 @@ pages do not start a provider or create another decompilation. An
 `analyze_function` dossier is a different observation.
 `retention: "complete-record"` describes stored Evidence, while
 `native_dossier.value_flow` independently reports truncation, unavailable or
-unknown metadata. Missing omission counts remain null.
+unknown metadata. A missing or null flow is `not-recorded`. An observed
+flow missing required omission counts has status `unknown`. Only an
+`observed` summary reports those counts.
 
 Summary output carries every matching record when neither `offset` nor `limit`
 is supplied. To page metadata, supply either field: `offset` defaults to 0 and
@@ -636,8 +680,9 @@ records in canonical bundle (Evidence ID) order with `offset` (default 0) and
 `limit` (default 8), and reports `matching_records`, `total_retained_records`
 and `next_offset`. Each record is the retained Evidence itself, with an
 unchanged ID, subject digest, provider, profile and readback, so it works for
-any operation, including records that `inspect_analysis_view` does not support
-such as annotations. `missing_evidence_links` lists direct `evidence_links` of
+any operation. For annotations, `inspect_analysis_view` can page the
+stored JSON with `evidence-json`. Native analysis facets require their own
+supported parent operation. `missing_evidence_links` lists direct `evidence_links` of
 the returned records that this session or bundle does not retain; links are not
 traversed. A selection is not an Evidence bundle: it omits manifests and
 residual unknowns, cannot be imported, and describes historical observations
@@ -944,9 +989,13 @@ identities, paging and resource bounds.
 `analyze_function` accept `detail`:
 `complete` returns the complete analysis Evidence; `summary` records
 that complete Evidence in the session and returns the derived
-`inspect_analysis_view` summary Evidence instead. `complete` is the default
-except for `analyze_function`, whose dossier can reach several megabytes of
-value flow and references, so it defaults to `summary`. Its
+`inspect_analysis_view` summary Evidence instead. With `detail` omitted,
+`analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
+`inspect_wasm_artifact`, `inspect_macho` and `decode_interface_builder` return
+complete Evidence inline when it fits the
+[agent result budget](limits-and-recovery.md#agent-result-budget), and the
+retained summary otherwise. `analyze_function` defaults to `summary` because
+its dossier can reach several megabytes of value flow and references. Its
 `normalized_result.parent_evidence_id` and `evidence_links` name the retained
 analysis, so later views and application workflows read it without repeating
 analysis or moving the complete record through the response. A server without
@@ -1169,10 +1218,13 @@ characters. Summaries report the selected artifact's identity, validation,
 available counts, decoded WAT digest/length and exact tool profile. Runtime
 execution and network acquisition remain `not-performed`. A valid WAT digest
 is checked at the owning model boundary for current output and portable input.
-The original producer still returns complete Evidence by default. When its
-complete MCP reply exceeds the frame, use the exact reported retained
-reference with these views, or export the complete source. Views do not run
-WABT again and do not turn decoded WAT into original source.
+With `detail` omitted, the original producer returns complete Evidence inline
+when it fits the [agent result budget](limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Request
+`detail: "complete"` for the full result. When a complete MCP reply exceeds
+the frame, follow the reported recovery. Use any retained reference it
+provides with these views or to export the complete source. Views do not
+run WABT again and do not turn decoded WAT into original source.
 For counts, validation and WAT identity, select `detail: "summary"` on the first
 `inspect_wasm_artifact` call. It retains the original complete source without
 attempting oversized delivery, and returns the same summary with an exact
@@ -1375,8 +1427,11 @@ missing from the complete inventory; it is not an implicit unavailable entry.
 For `analyze_javascript_application` and `capture_process_scenario`, discovery
 checks whether REA can supervise a child process. This can run `ps` on Linux,
 check the selected packaged helper or Swift toolchain on macOS, or inspect the
-Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
-application. A successful check cannot guarantee the next launch will work.
+Windows helper for the JavaScript worker. On Linux and macOS, capture also needs a loadable native
+terminal module. Discovery does not compile Swift, open a terminal or run the
+selected application. A successful check cannot guarantee the next launch will work.
+If only the terminal module is missing, static JavaScript analysis and
+`compare_process_captures` remain available.
 
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
@@ -2716,12 +2771,15 @@ whose tools the registration advertises; an operation omitted from those
 projections because of the scope is not callable through this registration,
 and `tools/list` remains the canonical catalog. Availability is derived from
 the complete provider facts before those sets are narrowed, so hiding a direct
-tool does not report an advertised composed tool as unavailable. Guided
-prompts follow the scope too: a workflow is advertised only when every tool in
-its suggested steps belongs to a selected family, so a partially available
-workflow is omitted from `prompts/list` instead of rendering a disabled call;
-`prompts/get` reports it as not found. A scope can omit all guided prompts;
-doctor treats a server without the prompts capability as an empty inventory.
+tool does not report an advertised composed tool as unavailable.
+
+If a [guided prompt](../getting-started/mcp-prompts.md#prompt-inventory)
+requires an out-of-scope tool, `prompts/list` omits the workflow and
+`prompts/get` reports it as not found. If an optional
+step needs an out-of-scope tool, only that step is omitted. The same selection
+applies to `guided_workflows` when its `application` family is enabled.
+Doctor treats a server without the prompts capability as an empty inventory.
+
 Recovery instructions recommend runtime settings tools only when `application`
 is advertised; otherwise they explain launch settings and how to widen the scope.
 The server identity digest and
@@ -2863,6 +2921,11 @@ rule classifies `EntryPoint` or a `FUN_` prefix as generated. A name observed at
 multiple procedure entries retains its label constraint but cannot establish equal
 endpoints. Same-container records without a common coordinate context likewise
 cannot establish equality from matching labels.
+
+A call or reference can therefore remain `unchanged` when a procedure moves
+between builds. Check the endpoint addresses in both linked `analyze_function`
+records. To compare the bytes, use `read_bytes` on the corresponding range in
+each file.
 
 Pairing preserves duplicate counts and considers alternative compatible
 pairings; array order never identifies an edge. Compatible records with unknown

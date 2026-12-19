@@ -70,6 +70,11 @@ export type LabviewParseResult =
 const inside = (offset: number, length: number, total: number): boolean =>
   offset >= 0 && length >= 0 && offset + length <= total;
 
+const extentOf = (offset: number, requiredBytes: number, total: number) => ({
+  availableBytes: Math.max(0, total - offset),
+  requiredBytes,
+});
+
 const limit = (name: string, maximum: number, required?: number): LimitRef => ({
   name,
   maximum,
@@ -174,12 +179,14 @@ const sectionName = (
     throw truncatedInput(FORMAT, "RSRC section name leaves the info section", {
       offset: at,
       field: "section name",
+      extent: extentOf(at, 1, infoEnd),
     });
   const length = reader.u8(at);
   if (!inside(at + 1, length, infoEnd))
     throw truncatedInput(FORMAT, "RSRC section name exceeds the info section", {
-      offset: at,
+      offset: at + 1,
       field: "section name",
+      extent: extentOf(at + 1, length, infoEnd),
     });
   return reader.range(at + 1, length, "section name").toString("latin1");
 };
@@ -200,12 +207,22 @@ export const parseLabviewRsrc = (
   const reader = new BinaryReader(bytes, false, FORMAT);
   try {
     if (
-      bytes.length < HEADER_BYTES ||
+      bytes.length < LABVIEW_RSRC_MAGIC.length ||
       reader
         .range(0, LABVIEW_RSRC_MAGIC.length, "RSRC magic")
         .toString("latin1") !== LABVIEW_RSRC_MAGIC
     )
       throw malformedInput(FORMAT, "not an RSRC container", { offset: 0 });
+    if (bytes.length < HEADER_BYTES)
+      throw truncatedInput(
+        FORMAT,
+        `RSRC header needs ${String(HEADER_BYTES)} bytes; the container has ${String(bytes.length)}`,
+        {
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes: HEADER_BYTES },
+        },
+      );
     const formatVersion = reader.u16(6);
     const fileType = reader.range(8, 4, "file type").toString("latin1");
     const creator = reader.range(12, 4, "creator").toString("latin1");
@@ -213,13 +230,17 @@ export const parseLabviewRsrc = (
     const infoBytes = reader.u32(20);
     const dataOffset = reader.u32(24);
     const dataBytes = reader.u32(28);
-    if (
-      !inside(dataOffset, dataBytes, bytes.length) ||
-      !inside(infoOffset, infoBytes, bytes.length)
-    )
+    const dataFits = inside(dataOffset, dataBytes, bytes.length);
+    if (!dataFits || !inside(infoOffset, infoBytes, bytes.length)) {
+      const [offset, required, field] = dataFits
+        ? [infoOffset, infoBytes, "info offset"]
+        : [dataOffset, dataBytes, "data offset"];
       throw truncatedInput(FORMAT, "RSRC data or info range exceeds the file", {
-        offset: infoOffset,
+        offset,
+        field,
+        extent: extentOf(offset, required, bytes.length),
       });
+    }
     if (dataOffset < HEADER_BYTES)
       throw malformedInput(
         FORMAT,
@@ -235,12 +256,20 @@ export const parseLabviewRsrc = (
         offset: 24,
         field: "data offset",
       });
-    if (
-      infoBytes < HEADER_BYTES + LIST_HEADER_BYTES ||
-      infoOffset < HEADER_BYTES
-    )
+    if (infoOffset < HEADER_BYTES)
+      throw malformedInput(
+        FORMAT,
+        "RSRC info section overlaps the fixed header",
+        { offset: 16, field: "info offset" },
+      );
+    if (infoBytes < HEADER_BYTES + LIST_HEADER_BYTES)
       throw truncatedInput(FORMAT, "RSRC info section is too small", {
         offset: infoOffset,
+        field: "info offset",
+        extent: {
+          availableBytes: infoBytes,
+          requiredBytes: HEADER_BYTES + LIST_HEADER_BYTES,
+        },
       });
     const infoEnd = infoOffset + infoBytes;
     const dataEnd = dataOffset + dataBytes;
@@ -252,26 +281,26 @@ export const parseLabviewRsrc = (
         { offset: infoOffset + 44 },
       );
     const blockInfo = infoOffset + blockInfoOffset;
-    if (!inside(blockInfo, 4, infoEnd))
-      throw truncatedInput(
-        FORMAT,
-        "RSRC block-info list is outside the info section",
-        {
-          offset: blockInfo,
-        },
-      );
     const blockInfoBytes = reader.u32(infoOffset + 48);
-    if (blockInfoBytes < 4)
-      throw truncatedInput(FORMAT, "RSRC block-info list declares no records", {
-        offset: infoOffset + 48,
-      });
     const listEnd = Math.min(infoOffset + blockInfoBytes, infoEnd);
+    if (!inside(blockInfo, 4, listEnd))
+      throw truncatedInput(FORMAT, "truncated RSRC block count", {
+        offset: blockInfo,
+        field: "block count",
+        extent: extentOf(blockInfo, 4, listEnd),
+      });
     const blockCount = reader.u32(blockInfo) + 1;
     const blockHeadersAt = blockInfo + 4;
     const headersEnd = blockHeadersAt + blockCount * BLOCK_HEADER_BYTES;
     if (!inside(blockHeadersAt, blockCount * BLOCK_HEADER_BYTES, listEnd))
       throw truncatedInput(FORMAT, "truncated RSRC block headers", {
         offset: blockHeadersAt,
+        field: "block headers",
+        extent: extentOf(
+          blockHeadersAt,
+          blockCount * BLOCK_HEADER_BYTES,
+          listEnd,
+        ),
       });
     if (blockCount > MAX_BLOCKS)
       throw decodeLimit(
@@ -313,6 +342,7 @@ export const parseLabviewRsrc = (
         throw truncatedInput(FORMAT, "truncated RSRC section starts", {
           offset: startsAt,
           field: identifier,
+          extent: extentOf(startsAt, tableBytes, listEnd),
         });
       if (sectionCount > MAX_SECTIONS_PER_BLOCK)
         throw decodeLimit(
@@ -358,13 +388,18 @@ export const parseLabviewRsrc = (
           throw truncatedInput(FORMAT, "truncated RSRC section data header", {
             offset: sectionAt,
             field: identifier,
+            extent: extentOf(sectionAt, 4, dataEnd),
           });
         const storedBytes = reader.u32(sectionAt);
         if (!inside(sectionAt + 4, storedBytes, dataEnd))
           throw truncatedInput(
             FORMAT,
             "RSRC section data exceeds the container's data section",
-            { offset: sectionAt, field: identifier },
+            {
+              offset: sectionAt + 4,
+              field: identifier,
+              extent: extentOf(sectionAt + 4, storedBytes, dataEnd),
+            },
           );
         const stored = reader.range(sectionAt + 4, storedBytes, "section data");
         const decoded = decodeSection(

@@ -59,7 +59,7 @@ const SPECIAL_OMISSION_KINDS: Readonly<
 };
 
 export const hasRomfsMagic = (prefix: Uint8Array): boolean => {
-  if (prefix.length < ROMFS_SUPERBLOCK_MIN_BYTES) return false;
+  if (prefix.length < ROMFS_MAGIC_BYTES.length) return false;
   for (let i = 0; i < ROMFS_MAGIC_BYTES.length; i++) {
     if (prefix[i] !== ROMFS_MAGIC_BYTES[i]) return false;
   }

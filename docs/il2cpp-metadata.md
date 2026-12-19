@@ -140,10 +140,13 @@ budget.
 rea inspect-il2cpp-metadata /absolute/path/global-metadata.dat --json
 ```
 
-The CLI defaults to complete Evidence. Compact delivery requires
-`--evidence_output`, which never overwrites an existing file. The saved bundle
-preserves every decoded row; query it offline by the returned
-`parent_evidence_id`, without the original file:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` to read all decoded rows inline. Explicit
+`--detail summary` requires a new `--evidence_output` path. The saved bundle
+preserves every decoded row. Query it offline using the returned
+`summary.normalized_result.parent_evidence_id`, without the original file:
 
 ```bash
 rea inspect-il2cpp-metadata /absolute/path/global-metadata.dat \

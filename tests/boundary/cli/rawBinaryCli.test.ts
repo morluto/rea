@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { buildGamecubeDol } from "../../../src/domain/gamecubeDol.fixture.js";
+// distinct-adapter: CLI checks raw-binary format and architecture selection, headerless-image refusal, entry alignment before provider startup and Hopper display claims. MCP boundary checks lifecycle output contracts, architecture omission errors and canonical entry session replacement.
 
 cliTest(
   "validates GameCube format and architecture selections",

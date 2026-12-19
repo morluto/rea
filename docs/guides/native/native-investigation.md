@@ -42,6 +42,9 @@ Ghidra's `native_api.parameter_list` says where `parameters` came from and
 whether the function takes variable arguments. `basis: "signature"` means a
 stored, non-default signature fixes those parameters; `basis: "recovered"`
 means the decompiler inferred them from uses and may have missed some.
+When a recovered list is empty, check how callers set up arguments before the
+call. For example, a stripped RV32 function can have an empty recovered list
+even when its caller loads three arguments into `a0`, `a1` and `a2`.
 `variadic: true` records a variadic prototype. With a signature basis, variable
 arguments follow the listed fixed parameters. With a recovered basis, fixed
 parameters may also be missing, so their count stays unknown. No storage is
@@ -83,9 +86,15 @@ original selection, text availability and length without the body. Use
 `view: {kind: "native", facet: "pseudocode", offset: 0, limit: 20000}`;
 follow `coverage.next_offset` for later pages. Offsets and limits count UTF-16
 code units, not lines or tokens. Pages reuse the same observation without
-repeating decompilation. Null and empty text remain distinct. Omitted or
-`complete` detail preserves full inline delivery. Summary delivery requires a
-retaining session and does not reduce the work or memory of decompilation.
+repeating decompilation. Null and empty text remain distinct. With `detail`
+omitted, `procedure_pseudo_code` returns complete Evidence inline when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and a summary for larger results when it fits with the delivery facts and
+can be retained. If MCP reports `resource_constraint` with
+`details.reported_limits.agent_budget.next`, pass its `arguments` to
+`inspect_analysis_view` to page the retained record without decompiling
+again. This automatic summary requires a retaining session that offers
+`inspect_analysis_view`. It does not reduce the work or memory of decompilation.
 
 ## Exact CLI selectors
 
@@ -153,7 +162,26 @@ execution. A 1 MiB projection allowance, also used by other bounded analysis vie
 shorten a requested page; `byte_limited: true` and `coverage.next_offset` identify the
 continuation. A single row or summary that cannot fit returns a resource error;
 retrieve or export the complete parent Evidence. This allowance has no runtime
-override. Omit detail to receive the complete observation inline.
+override. With `detail` omitted, `procedure_references` returns complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and can return a retained summary for larger results. If MCP withholds
+that summary, follow `details.reported_limits.agent_budget.next` to page
+the complete record. Reducing the row count of a references view addresses
+the separate projection allowance, not the initial tool reply.
+
+`procedure_address`, `procedure_callees`, `procedure_callers` and
+`resolve_containing_procedure` are also agent-budget operations. In an MCP session
+that retains Evidence and offers `inspect_analysis_view`, omitted `detail` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+and otherwise the retained summary. MCP sessions that do not retain Evidence or
+offer `inspect_analysis_view` deliver the complete Evidence within the transport
+limit, as does explicit `detail: "complete"`. If a retaining MCP session withholds
+the summary, follow `details.reported_limits.agent_budget.next` to page the
+complete record. `detail: "summary"` retains the complete Evidence and returns
+selected facts with a context digest for the native-observation and
+native-context views.
 
 For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
@@ -283,8 +311,14 @@ under the current profile. Other providers may omit the classification
 evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
-non-call outcomes from static call references. It does not establish runtime
-execution or classify Objective-C/Swift/vtable/closure mechanisms from names.
+non-call outcomes from static call references. A `direct` result describes
+the provider's classification of the transfer. To check the instruction
+itself, run `rea inspect-native-instruction` or MCP `inspect_native_instruction`
+at the same address. For a decoded instruction, compare `bytes` and `mnemonic`
+with the typed references and `flow.classification_evidence` when available.
+An `unavailable` result leaves the question open. Neither tool establishes
+runtime execution or identifies Objective-C, Swift, vtable or closure
+mechanisms from names.
 
 `batch_decompile` keeps each caller-selected symbol or address in `items[].address`.
 The separate `procedure` field reports the canonical entry and the provider's
@@ -312,13 +346,42 @@ identities and sizes. `inspect_analysis_view` then reads rows or one body from
 the retained record, an Evidence file or a portable bundle without repeating
 decompilation: see [selected batch results](../../reference/mcp-contracts.md#selected-batch-decompile-results).
 
+`batch_decompile` is an agent-budget operation. With `detail` omitted, it
+returns the complete batch inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Otherwise a retaining MCP session
+that offers `inspect_analysis_view` returns the summary when it fits the budget
+and can be retained. The summary keeps the counts, identities and sizes described
+above. Its `normalized_result.parent_evidence_id` identifies the complete batch
+for the item and pseudocode pages. If the summary is withheld, follow
+`details.reported_limits.agent_budget.next` to read the complete retained batch.
+
+When retention or paging is unavailable, MCP delivers the complete batch within
+its transport limit. Select `detail: "complete"` to request the complete batch
+inline regardless of the agent result budget. The MCP transport limit still
+applies.
+
+For a batch expected to exceed the default agent result budget, select
+`detail: "summary"` on the first request:
+
+```json
+{
+  "name": "batch_decompile",
+  "arguments": { "addresses": ["0x1000"], "detail": "summary" }
+}
+```
+
+The summary comes from the same analysis. It does not reduce the number of
+requested rows or pseudocode bodies.
+
 Each batch schedules one provider read at a time, but has no shared input-count
 or aggregate retained-output allowance. It retains every requested row and full
-pseudocode body through Evidence construction. The MCP response budget checks
-complete delivery afterward; it does not bound provider work or retained batch
-state. Select small explicit batches when using this workflow. A general batch
-admission/output policy, including completed per-item facts when capacity is
-exhausted, remains unresolved.
+pseudocode body through Evidence construction. The agent result budget and the
+MCP transport response budget limit delivery. Provider work and retained batch
+state still grow with the number and size of requested bodies. Select small
+explicit batches when using this workflow.
+A general batch admission/output policy, including completed per-item facts when
+capacity is exhausted, remains unresolved.
 
 `decompile_all` (`rea decompile-all <target> --output <directory>`) writes one
 pseudocode file per analyzed function and returns only a manifest: counts, the
@@ -897,6 +960,19 @@ cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
 
+With `detail` omitted, `inspect_macho` returns the complete inspection inline
+when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+On MCP, an over-budget summary requires a session that retains Evidence and
+offers `inspect_analysis_view`. Other sessions receive the complete inspection,
+within the transport limit. The CLI can summarize larger results and normally
+keeps complete Evidence in its cache. `detail: "complete"` requests the complete
+inspection inline. `detail: "summary"` retains the complete
+Evidence and returns its `inspect_analysis_view` summary; use
+`normalized_result.parent_evidence_id` to page the retained facts. On the CLI,
+`--detail summary --evidence_output /absolute/path/macho.json` saves the
+complete Evidence bundle.
+
 Unknown or partially decoded commands retain their selected-slice-relative
 offset and size. Their unexamined fields are described in load-command coverage
 limitations; an exhaustive command inventory does not by itself establish that
@@ -1084,6 +1160,26 @@ complete observation.
   retains the complete Evidence; page rows with `inspect_analysis_view`
   `view: {kind: "interface-builder", collection: "nodes", document:
   "Contents/Resources/Base.lproj/MainMenu.nib", offset: 0, limit: 64}`.
+  With `detail` omitted over MCP, `decode_interface_builder` is an
+  [agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+  A retaining session that offers `inspect_analysis_view` returns the
+  complete decoded graph inline when it fits the agent result budget and
+  otherwise returns the retained summary. The summary's
+  `normalized_result.parent_evidence_id` names the retained graph for the
+  views above. For an explicit summary request, reuse that ID in later
+  `inspect_analysis_view` calls as `source: {"kind": "retained-evidence",
+  "evidence_id": "<parent_evidence_id>"}`; those pages read the retained
+  graph without decoding the app bundle again, and `coverage.next_offset`
+  continues a shortened page. If the summary and its delivery facts exceed the budget or
+  the summary cannot be retained, the call returns `resource_constraint`;
+  follow `details.reported_limits.agent_budget.next` to page the complete
+  record. The complete record remains retained for that paging call; no rows
+  are truncated to fit the summary. Other MCP sessions return complete
+  Evidence within the transport
+  limit. `detail: "complete"` requests inline Evidence, and
+  `detail: "summary"` retains the graph and returns that summary. The
+  one-shot CLI command returns complete Evidence inline and has no
+  `--detail` option, so the agent result budget does not reduce its output.
   `document` selects rows whose evidence names that exact
   `documents[].relative_path` (nodes and edges only); `source_truncated` keeps
   graph incompleteness visible on every page. `verify:interface-builder` compiles
@@ -1105,8 +1201,14 @@ complete observation.
   accepts recognized NSKeyedArchiver or ibtool document structures and native
   NIBArchive records; an ordinary plist renamed `.nib` remains undecoded with
   partial `archive_decode` coverage. An explicitly empty ibtool object document
-  remains a recognized empty document. The decoder limits aggregate input
-  archives to 32 MiB.
+  remains a recognized empty document.
+- When `archive_decode` is partial, check the limitation for each named
+  archive. A NIBArchive table offset inside the 50-byte header is invalid.
+  An offset beyond the available bytes indicates truncation. For example,
+  a key table starting at byte 55 cannot be read from a 50-byte archive.
+  Check the original bundle for a complete copy before treating missing
+  objects as absent. Other archives in the bundle can still be decoded.
+- The decoder limits aggregate input archives to 32 MiB.
   Before decoding, it also bounds the serialized structure: expanded binary
   plist references, NIB table records, XML elements and text, plus their
   projected representations must fit the 256 MiB aggregate decode budget.

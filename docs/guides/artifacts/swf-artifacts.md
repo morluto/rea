@@ -6,14 +6,30 @@ CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
 An inventory request for ZWS returns an unsupported-format error. Supply an
 FWS or CWS copy to inspect it.
 
+To choose a payload, list its logical path and occurrence ID together. A large
+inventory can return a summary without those IDs. Request complete output and
+use `jq` to select the inventory step and skip the movie itself.
+
 ```sh
-rea inspect-artifact ./movie.swf --json
+rea inspect-artifact ./movie.swf --detail complete --json | jq -er '
+  .normalized_result.substeps[].evidence
+  | select(.operation == "inventory_artifact")
+  | .normalized_result.occurrences[]
+  | select(.parent_occurrence_id != null)
+  | [.logical_path, .occurrence_id] | @tsv'
+```
+
+If the inspection succeeds but there are no payloads, `jq -e` produces no
+rows and exits nonzero. Otherwise, replace `occ_EXAMPLE` with the second
+column of the row you want, for example the row for `binary-data/7.swf`.
+Choose a new output directory under an existing parent.
+
+```sh
 rea extract-artifact ./movie.swf --occurrence-id occ_EXAMPLE --output-root /absolute/selected-swf --json
 ```
 
-Replace `occ_EXAMPLE` with the occurrence ID from the inventory. Through MCP,
-use `open_binary` on the file, then `inspect_artifact`. Pass the selected IDs
-as `occurrence_ids` and a fresh absolute destination as `output_root` to
+Through MCP, use `open_binary` on the file, then `inspect_artifact`. Pass the
+selected IDs as `occurrence_ids` and a fresh absolute destination as `output_root` to
 `extract_artifact`. For a large inventory, request `detail: "summary"`. Page
 the complete parent Evidence with the `inventory` view of
 `inspect_analysis_view`.
@@ -31,9 +47,16 @@ character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. A payload starting with a SWF signature gets a
 `.swf` suffix and reports the observed signature. Other payloads get `.bin`.
 Extract a selected candidate and inspect it separately to validate its
-structure. Equal payload bytes can share a digest while their occurrences
-remain distinct. Artifact comparison compares SymbolClass names at matching
+structure. Artifact comparison compares SymbolClass names at matching
 logical paths.
+
+Equal payloads with different character IDs can share a digest and still
+have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.
+Reusing ID 7 in a second top-level `DefineBinaryData` tag makes the whole
+inventory fail as malformed, even if the payloads match. For this error,
+check each tag's six-byte header inside the tag body. The first two bytes
+must give a nonzero little-endian ID unique among these tags, and the
+remaining four reserved bytes must be zero.
 
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
@@ -56,8 +79,16 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 
 The reader checks the declared decoded length before inflation. A CWS body
 also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume
-the whole compressed body. On a limit refusal, the result reports the active
-parameter, effective value, and the amount needed at that boundary.
+the whole compressed body.
+
+On a limit refusal, check `details.reader_limit` for the active parameter
+and effective value. For `movie_bytes` and CWS `expanded_bytes`,
+`required_value` gives the bytes needed at that boundary. For `tag_count`,
+`binary_data_count` and `symbol_bytes`, the reader stops before it knows
+the total and omits `required_value`. If `can_increase` is true, raise the
+named limit within its range and retry the complete file. Paging the result
+does not raise the reader limit.
+
 REA reports malformed framing and capacity refusals through the artifact
 error contract. Reading and extracting use local bytes and do not execute
 ActionScript.

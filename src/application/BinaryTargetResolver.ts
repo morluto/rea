@@ -85,8 +85,12 @@ import {
 } from "../domain/apple/appleArchiveFormat.js";
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
-import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import {
+  isTruncatedQualcommMbnSelection,
+  recognizeArtifactFormat,
+} from "../domain/artifactFormatRecognition.js";
 import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
+import { isTruncatedRiffXma2Selection } from "../domain/mediaAssetFormats.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
@@ -903,9 +907,13 @@ const detectArtifactFormat = async (
       recognition.index,
     );
   }
+  if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
+    return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);
   if (named !== undefined && !claimsExecutableHeader(magic, initial.size))
     return named;
+  if (isTruncatedRiffXma2Selection(path, recognitionPrefix, initial.size))
+    return "riff-xma2";
   if (lower.endsWith(".pkg") && hasXarMagic(magic)) return "pkg";
   if (
     lower.endsWith(".dmg") &&

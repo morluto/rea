@@ -5,7 +5,6 @@ import { byteToHex } from "../../kernel/byteToHex.js";
 
 const FORMAT = "apple-pef";
 
-/** Leading 8-byte ASCII signature (`Joy!peff`) of a Classic Mac OS PEF container. */
 export const PEF_PREFIX_BYTES = 8;
 export const PEF_CONTAINER_HEADER_BYTES = 40;
 export const PEF_SECTION_HEADER_BYTES = 28;
@@ -16,26 +15,18 @@ export const PEF_EXPORTED_KEY_BYTES = 4;
 export const PEF_EXPORTED_SYMBOL_BYTES = 10;
 const PEF_RELOC_HEADER_BYTES = 12;
 
-/** Maximum section headers admitted for one PEF container. */
 export const PEF_MAX_SECTIONS = 256;
-/** Maximum loader section bytes read into memory for table decoding. */
 export const PEF_MAX_LOADER_BYTES = 8 * 1024 * 1024;
-/** Maximum imported library rows retained inline in container metadata. */
 export const PEF_MAX_INLINE_IMPORTED_LIBRARIES = 256;
-/** Maximum imported symbol rows retained inline in container metadata. */
 export const PEF_MAX_INLINE_IMPORTED_SYMBOLS = 1024;
-/** Maximum exported symbol rows retained inline in container metadata. */
 export const PEF_MAX_INLINE_EXPORTED_SYMBOLS = 1024;
-/** Maximum bytes decoded for one section, library, or symbol name. */
 export const PEF_MAX_STRING_BYTES = 4096;
 
 export const PEF_SECTION_COUNT_LIMIT = "pef_section_count";
 export const PEF_LOADER_BYTES_LIMIT = "pef_loader_bytes";
 
-/** Seconds between 1904-01-01T00:00:00Z (Mac HFS epoch) and 1970-01-01T00:00:00Z. */
 const HFS_TO_UNIX_EPOCH_SECONDS = 2_082_844_800;
 
-/** Maximum export hash table power decoded (2^20 slots = 4 MiB). */
 const MAX_EXPORT_HASH_POWER = 20;
 
 export const PEF_SECTION_KINDS = [
@@ -220,7 +211,6 @@ export type PefInspection =
       readonly limitations: readonly string[];
     };
 
-/** Random-access byte source. A short read is treated as truncation. */
 export interface PefByteSource {
   readonly length: number;
   read(offset: number, length: number): Promise<Uint8Array>;
@@ -228,7 +218,6 @@ export interface PefByteSource {
 
 const MAGIC_BYTES = [0x4a, 0x6f, 0x79, 0x21, 0x70, 0x65, 0x66, 0x66] as const;
 
-/** True when `prefix` starts with the 8-byte ASCII signature `Joy!peff`. */
 export const hasApplePefMagic = (prefix: Uint8Array): boolean => {
   if (prefix.length < PEF_PREFIX_BYTES) return false;
   for (let index = 0; index < MAGIC_BYTES.length; index += 1)
@@ -317,8 +306,6 @@ const readNullTerminatedString = (
   );
   let end = startOffset;
   while (end < maxEnd && buffer[end] !== 0) end += 1;
-  // The terminator must sit inside the bounded scan, so a name never runs
-  // past PEF_MAX_STRING_BYTES.
   if (end >= maxEnd || buffer[end] !== 0) return undefined;
   const slice = buffer.subarray(startOffset, end);
   return {
@@ -373,11 +360,6 @@ const decodeLibraryOptions = (
   return { names, unknown: options & ~0xc0 };
 };
 
-/**
- * Validate per-kind section size invariants per Mac OS Runtime Architectures
- * (section headers). Conflicting sizes are noted as limitations while the raw
- * declared values stay intact in the output.
- */
 const checkSectionSizes = (
   index: number,
   sectionKind: PefSectionKind,
@@ -406,7 +388,6 @@ const checkSectionSizes = (
           `PEF section ${index} declares totalSize ${totalSize} below unpackedSize ${unpackedSize}.`,
         );
       return;
-    // Non-instantiated sections ignore totalSize and unpackedSize.
     case "loader":
     case "debug":
     case "exception":
@@ -416,11 +397,6 @@ const checkSectionSizes = (
   }
 };
 
-/**
- * Validate a loader entry point section index against the container section
- * count. A value of -1 means "no entry point"; anything else outside
- * [0, containerSectionCount) is reported as a limitation.
- */
 const checkLoaderEntryPointSection = (
   field: "main" | "init" | "term",
   sectionIndex: number,
@@ -434,11 +410,6 @@ const checkLoaderEntryPointSection = (
   );
 };
 
-/**
- * Validate an exported symbol's section index against the container section
- * count. -2 (absolute symbol) and -3 (re-export) are allowed special values;
- * other negatives are unknown, and non-negative indices must be in range.
- */
 const checkExportedSymbolSection = (
   symbolIndex: number,
   sectionIndex: number,
@@ -513,9 +484,6 @@ const parseLoaderSection = (
   const stringTableValid =
     loaderStringsOffset >= PEF_LOADER_HEADER_BYTES &&
     loaderStringsOffset <= loaderBytes.length;
-  // Standard layout: imported libraries, imported symbols, relocation headers,
-  // relocation instructions, strings, then the export hash, key and symbol tables.
-  // The string table ends at the next table start so names cannot run into it.
   const importedTablesEnd =
     PEF_LOADER_HEADER_BYTES +
     importedLibraryCount * PEF_IMPORTED_LIBRARY_BYTES +
@@ -568,7 +536,6 @@ const parseLoaderSection = (
     notes.add("PEF relocation header table is truncated.");
   for (let index = 0; index < availableRelocationHeaders; index++) {
     const header = relocationHeadersOffset + index * PEF_RELOC_HEADER_BYTES;
-    // Counts are 16-bit blocks; offsets are bytes relative to the instruction area.
     const blocks = loaderReader.u32(header + 4);
     if (blocks === 0) continue;
     const start = relocInstrOffset + loaderReader.u32(header + 8);
@@ -599,7 +566,6 @@ const parseLoaderSection = (
       );
   }
 
-  // Imported libraries start immediately after the 56-byte loader header.
   const availableLibraries = Math.min(
     importedLibraryCount,
     Math.floor(
@@ -628,7 +594,6 @@ const parseLoaderSection = (
       notes.add(
         `PEF imported library ${index} has unknown option bits 0x${byteToHex(decodedOptions.unknown)}.`,
       );
-    // Compare without overflowing first_imported_symbol + imported_symbol_count.
     if (
       firstImportedSymbol > totalImportedSymbolCount ||
       libImportedSymbolCount > totalImportedSymbolCount - firstImportedSymbol
@@ -663,7 +628,6 @@ const parseLoaderSection = (
       `PEF loader lists ${importedLibraryCount} imported libraries; ${omittedImportedLibraries} omitted past the inline ceiling of ${PEF_MAX_INLINE_IMPORTED_LIBRARIES}.`,
     );
 
-  // Imported symbols follow the full declared imported library table.
   const importedSymbolsOffset =
     PEF_LOADER_HEADER_BYTES + importedLibraryCount * PEF_IMPORTED_LIBRARY_BYTES;
   const availableImportedSymbols =
@@ -725,9 +689,6 @@ const parseLoaderSection = (
       "PEF loader declares relocation instructions; relocations are not applied.",
     );
 
-  // Export hash table -> export key table (4B each) -> exported symbol table (10B each).
-  // The hash table always reserves 2^power slots, even with no exports, so its
-  // span is checked regardless of the exported symbol count.
   const exportedSymbols: PefExportedSymbolFacts[] = [];
   if (!exportHashPowerSupported) {
     notes.add(
@@ -823,10 +784,6 @@ const parseLoaderSection = (
   };
 };
 
-/**
- * Inspect a Classic Mac OS PEF (`Joy!peff`) container offline.
- * All multi-byte fields are big-endian per Mac OS Runtime Architectures Chapter 8.
- */
 export const inspectApplePef = async (
   source: PefByteSource,
 ): Promise<PefInspection> => {
@@ -889,8 +846,6 @@ export const inspectApplePef = async (
   const currentVersion = headerReader.u32(28);
   const sectionCount = headerReader.u16(32);
   const instSectionCount = headerReader.u16(34);
-  // Instantiated sections are a subset of all sections, so a larger count is a
-  // contradictory header; both values are kept and the conflict is reported.
   if (instSectionCount > sectionCount)
     notes.add(
       `PEF container declares ${instSectionCount} instantiated sections, more than its ${sectionCount} total sections.`,
@@ -918,8 +873,6 @@ export const inspectApplePef = async (
       },
     );
 
-  // The declared table is checked against the file first, so a truncated
-  // header table reports truncation rather than the section-count allowance.
   if (sectionCount > PEF_MAX_SECTIONS)
     throw decodeLimit(
       FORMAT,
@@ -1049,7 +1002,6 @@ export const inspectApplePef = async (
     });
   }
 
-  // Read bounded section name table immediately following the section headers when needed.
   let nameTable: Buffer = Buffer.alloc(0);
   let maxResolvedNameEnd = 0;
   if (hasNamedSection) {
@@ -1082,8 +1034,6 @@ export const inspectApplePef = async (
       } else {
         name = decoded.text;
       }
-      // A located NUL terminator bounds the stored name even when its bytes are
-      // not valid UTF-8, so the fallback header extent still covers the name.
       if (decoded !== undefined) {
         maxResolvedNameEnd = Math.max(
           maxResolvedNameEnd,
@@ -1117,7 +1067,6 @@ export const inspectApplePef = async (
     });
   }
 
-  // Parse the first loader section (section_kind === "loader"), if present.
   let loader: PefLoaderFacts | null = null;
   const loaderSections = sections.filter(
     (section) => section.section_kind === "loader",
@@ -1144,8 +1093,6 @@ export const inspectApplePef = async (
         { offset: firstLoader.container_offset, field: "loader" },
       );
     } else {
-      // An empty loader stores nothing, so its offset is never read and an
-      // unused offset past EOF cannot drop the other section facts.
       const loaderBytes =
         firstLoader.packed_size === 0
           ? Buffer.alloc(0)

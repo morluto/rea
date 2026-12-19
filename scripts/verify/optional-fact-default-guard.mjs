@@ -31,6 +31,7 @@ const matchingOpen = (tokens, close) => {
 
 const endsOperand = (token) =>
   (token?.kind === "id" && token.keyword !== true) ||
+  token?.nonNullAssertion === true ||
   kind(token) === ")" ||
   kind(token) === "]";
 
@@ -42,6 +43,10 @@ const operandStart = (tokens, end) => {
       const open = matchingOpen(tokens, at);
       if (open === undefined) return at;
       at = open;
+    }
+    if (tokens[at]?.nonNullAssertion === true) {
+      at -= 1;
+      continue;
     }
     const previous = tokens[at - 1];
     if ((kind(previous) === "." || kind(previous) === "?.") && at >= 2) at -= 2;

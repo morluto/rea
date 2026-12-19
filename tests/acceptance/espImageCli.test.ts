@@ -23,7 +23,7 @@ import {
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { evidenceResult } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 const assertAppFacts = (graph: ArtifactInventoryResult, bytes: Buffer) => {
@@ -318,7 +318,6 @@ cliTest(
       ).toBe(0);
       await call("close_binary", {});
 
-      // The CLI adapter reports the same root metadata for the same images.
       const cliRun = await cli.run({
         arguments: [
           "inspect-artifact",
@@ -346,6 +345,47 @@ cliTest(
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+cliTest(
+  "keeps both sources when ESP segments declare overlapping addresses",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-esp-overlap-");
+    const path = join(root, "app.bin");
+    const segments = [
+      { address: 0x3ffb_0200, data: Buffer.alloc(12, 7) },
+      { address: 0x3ffb_0208, data: Buffer.alloc(8, 8) },
+    ];
+    await writeFile(path, espImage({ chipId: 0, segments }));
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    const overlap = ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208);
+    expect(graph.limitations).toContainEqual(overlap);
+    expect(graph.coverage.status).toBe("complete");
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session,artifact,application",
+      TMPDIR: root,
+      TMP: root,
+      TEMP: root,
+    });
+    await callOk(call, "open_binary", { path });
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.limitations).toContain(overlap);
+      const result = evidenceResult(
+        await callOk(call, "extract_artifact"),
+        artifactExtractionResultSchema,
+      );
+      expect(result.limitations).toContainEqual(overlap);
+      for (const [index, segment] of segments.entries()) {
+        const file = join(result.output_root, `segment-0${String(index)}.bin`);
+        expect((await readFile(file)).equals(segment.data)).toBe(true);
+      }
+    } finally {
+      await callOk(call, "close_binary");
     }
   },
 );

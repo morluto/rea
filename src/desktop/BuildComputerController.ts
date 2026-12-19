@@ -132,7 +132,8 @@ export const runBuildController = async (
       ),
     );
   const result = await computer.exec(argv, timeoutS + 60, signal);
-  const line = result.stdout.trim().split("\n").at(-1) ?? "";
+  const output = result.stdout.trim();
+  const line = output.slice(output.lastIndexOf("\n") + 1);
   try {
     const parsed = z
       .record(z.string(), z.unknown())

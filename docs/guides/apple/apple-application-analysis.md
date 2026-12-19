@@ -1,11 +1,11 @@
 # Apple Application Inventory Projection
 
-REA can project one or more authenticated `inventory_artifact` Evidence records
-for the same IPA, macOS `.app` directory, ZIP, or DMG into an Apple application
-inventory. The projection is execution-free: it reports exact paths, content
+REA can project one or more authenticated inventory records from
+`inspect_artifact` for the same IPA, macOS `.app` directory, ZIP, or DMG into
+an Apple application inventory. The projection reports exact paths, content
 hashes, detected formats, bundle anatomy, runtime-family hints, and path-based
-bridge hypotheses. It does not parse plist or CMS semantics or claim observed
-runtime calls.
+bridge hypotheses without running the application. It does not parse plist or
+CMS semantics or claim observed runtime calls.
 
 Framework hints match complete path segments such as `React.framework`,
 `ReactNative.framework`, `hermes.framework`, `Flutter.framework`, and
@@ -17,15 +17,26 @@ and dylib paths do not establish Swift or Objective-C; this projection does not
 decode language metadata. A bridge basis is inferred from the native path and
 repeated for each paired script, rather than proving a particular binding.
 
+For example, use the CLI and `jq` to place the complete inspection Evidence
+object in the `inventory_evidence` array:
+
 ```sh
-rea project-apple-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.ipa --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-apple-application-graph projection-input.json --json
 ```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_apple_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```

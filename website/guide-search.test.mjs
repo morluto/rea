@@ -39,6 +39,22 @@ await test("guide search retries, reuses its index and opens the matching headin
   await status.filter({ hasText: "Guide search unavailable" }).waitFor();
   await input.fill("no-such-guide");
   await status.filter({ hasText: "No matching guides" }).waitFor();
+  await input.fill("AGENT  ");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.imeSetComposition", {
+    text: "choose",
+    selectionStart: 6,
+    selectionEnd: 6,
+  });
+  assert.equal(await input.inputValue(), "AGENT  choose");
+  await page.keyboard.press("Escape");
+  await session.send("Input.imeSetComposition", {
+    text: "",
+    selectionStart: 0,
+    selectionEnd: 0,
+  });
+  assert.equal(await input.inputValue(), "AGENT  ");
+  await session.detach();
   await input.fill("AGENT  choose");
   await links.filter({ hasText: "Choose a coding agent" }).waitFor();
   assert.equal(await status.textContent(), "Results (1)");
@@ -54,6 +70,23 @@ await test("guide search retries, reuses its index and opens the matching headin
   await input.press("Tab");
   await page.keyboard.press("Enter");
   await page.waitForURL(origin + "/get-started/#choose-agent");
+
+  await t.test(
+    "search remains usable when translations fail to load",
+    async () => {
+      await page.route("**/assets/i18n.js", (route) => route.abort());
+      await page.reload();
+      await input.fill("choose agent", { timeout: 3000 });
+      await links
+        .filter({ hasText: "Choose a coding agent" })
+        .waitFor({ timeout: 3000 });
+      assert.equal(await status.textContent(), "Results (1)");
+      await input.fill("no-such-guide");
+      await status
+        .filter({ hasText: "No matching guides" })
+        .waitFor({ timeout: 3000 });
+    },
+  );
 });
 
 await test("Turkish guide search finds lowercase tool names and keeps Turkish casing", async (t) => {
@@ -63,6 +96,9 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
   t.after(() => browser.close());
   const origin = "https://rea.tools";
   const page = await browser.newPage({ locale: "tr" });
+  const translations = Promise.withResolvers();
+  t.after(translations.resolve);
+  let indexRequests = 0;
   const files = new Map([
     ["/tr/get-started/", "tr/get-started/index.html"],
     ["/tr/guide-search.json", "tr/guide-search.json"],
@@ -70,9 +106,11 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
     ["/assets/i18n.js", "assets/i18n.js"],
     ["/assets/styles.css", "assets/styles.css"],
   ]);
-  await page.route("**/*", (route) => {
+  await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     const file = url.origin === origin && files.get(url.pathname);
+    if (file === "assets/i18n.js") await translations.promise;
+    if (file === "tr/guide-search.json") indexRequests += 1;
     return file
       ? route.fulfill({
           path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
@@ -80,12 +118,34 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
       : route.abort();
   });
   await page.goto(origin + "/tr/get-started/");
+  const englishInput = page.getByRole("searchbox", { name: "Search guides" });
+  await englishInput.fill("ida kurulumu", { timeout: 3000 });
+  const status = page.locator(".guide-search [role=status]");
+  const before = page.getByRole("link", { name: /^IDA kurulumu · / });
+  await before.waitFor({ timeout: 3000 });
+  const count = await page.locator(".guide-search a").count();
+  const expectedFallback = `Results (${count})`;
+  assert.equal(await status.textContent(), expectedFallback);
+  const translatedStatus = await page.evaluate((count) => {
+    const messages = JSON.parse(
+      document.getElementById("website-messages").textContent,
+    );
+    return messages["Results ({count})"].replace(
+      "{count}",
+      count.toLocaleString("tr"),
+    );
+  }, count);
+  assert.notEqual(translatedStatus, expectedFallback);
+  translations.resolve();
   const input = page.getByRole("searchbox", { name: "Kılavuzlarda ara" });
+  await status.filter({ hasText: translatedStatus }).waitFor({ timeout: 3000 });
+  assert.equal(await input.inputValue(), "ida kurulumu");
+  assert.equal(await page.locator(".guide-search a").count(), count);
+  assert.equal(indexRequests, 1);
   const ida = page.getByRole("link", { name: /^IDA kurulumu · / });
   const computer = page.getByRole("link", {
     name: /^1\. Bilgisayarınızı hazırlayın · /,
   });
-  const status = page.locator(".guide-search [role=status]");
   for (const query of ["IDA kurulumu", "ida kurulumu"]) {
     await input.fill(query);
     await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5_000 });

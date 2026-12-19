@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import { randomUUID } from "node:crypto";
 
@@ -194,7 +195,7 @@ export class PlaywrightScenarioStorage {
         signal,
       );
     } catch (cause: unknown) {
-      if (signal?.aborted === true) {
+      if (isAborted(signal)) {
         let detached = false;
         const lateCleanup = async (): Promise<void> => {
           let session: PlaywrightCdpSession;
@@ -563,7 +564,7 @@ export class PlaywrightScenarioStorage {
         "Storage initialization and debugger resume both failed",
         { cause: primaryFailure },
       );
-    if (this.signal?.aborted === true && resumeFailure === undefined) return;
+    if (isAborted(this.signal) && resumeFailure === undefined) return;
     if (hasPrimaryFailure) throw primaryFailure;
     if (resumeFailure !== undefined) throw resumeFailure;
   }
@@ -629,7 +630,7 @@ export class PlaywrightScenarioStorage {
           await this.initializeTarget(target);
       } catch (cause: unknown) {
         if (
-          this.signal?.aborted !== true &&
+          !isAborted(this.signal) &&
           !this.#closed &&
           this.#targets.get(sessionId) === target
         )
@@ -649,7 +650,7 @@ export class PlaywrightScenarioStorage {
         target.waitingForDebugger = false;
       } catch (cause: unknown) {
         if (
-          this.signal?.aborted !== true &&
+          !isAborted(this.signal) &&
           !this.#closed &&
           this.#targets.get(sessionId) === target
         )

@@ -102,10 +102,11 @@ before paths are allocated or retained. Aggregate readable member bytes
 against `artifact_limits.expanded_bytes` before member bytes are hashed or
 extracted.
 
-A file shorter than the `0x160`-byte header, or one with an unknown unit
-code, is not detected as `nds`, so `inspect-artifact` reports an unsupported
-binary format. The reader refuses the same inputs as truncated or malformed
-when it is handed one directly.
+A file shorter than the `0x160`-byte detection prefix, or one with an unknown
+unit code, is not detected as `nds`, so `inspect-artifact` reports an unsupported
+binary format. A detected file shorter than the full `0x200`-byte cartridge
+header is reported as truncated, and the reader also refuses the shorter
+inputs as truncated or malformed when it is handed one directly.
 
 ## CLI
 
