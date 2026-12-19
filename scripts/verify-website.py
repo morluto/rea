@@ -5,6 +5,7 @@ from os import SEEK_END
 from pathlib import Path
 import json
 import re
+from stat import S_ISREG
 import sys
 import unicodedata
 from urllib.parse import unquote
@@ -661,6 +662,12 @@ def check_publisher(root):
 
 def check_example_archive(site):
     """Verify the downloadable ZIP contains the current six source files."""
+    def is_regular_file(path):
+        try:
+            return S_ISREG(path.stat().st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+
     source = site / "examples/notes-electron"
     expected = {
         f"notes-example/{name}": source / name
@@ -675,7 +682,7 @@ def check_example_archive(site):
     }
     path = site / "examples/notes-example.zip"
     try:
-        if not path.is_file():
+        if not is_regular_file(path):
             return ["Notes example ZIP is missing; run python3 scripts/prepare-website.py."]
         with ZipFile(path) as archive:
             if sorted(archive.namelist()) != sorted(expected):
@@ -693,7 +700,7 @@ def check_example_archive(site):
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {error}")
                 try:
-                    if not original.is_file():
+                    if not is_regular_file(original):
                         errors.append(f"Notes example ZIP has missing source: {name}")
                         continue
                     current = original.read_bytes()
