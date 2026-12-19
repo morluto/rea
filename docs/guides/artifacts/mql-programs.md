@@ -89,12 +89,25 @@ adds a limitation. For example, an offset of 0x20 with zero resources leaves
 the body available, while the same offset with one resource fails because
 the table would start inside the header.
 
-REA refuses a file shorter than the 0x2E8-byte header. For a nonempty table,
-it also refuses a table that ends past the file or a declared section that
-does not end at the file boundary. These failures identify the offset and
-field. A payload range that ends past the file is omitted and reported as
-a limitation, and coverage
-becomes `unknown`. A program declaring more than 65,536 resources is refused at
+REA refuses a file shorter than the 0x2E8-byte header. For a nonempty
+resource table, check `details.field` to interpret a size failure:
+
+- `resource_table` means the file ends before all records fit. The offset
+  points to the start of the table.
+- `resource_section` means the table fits but the file ends before the
+  declared section does. The offset points to the size field at 0x1C.
+- `resource_section_bytes` means the declared section ends before the file
+  does. REA reports this as `malformed`.
+
+The first two failures are `truncated`. In both, `available_bytes` is the
+whole file length and `required_bytes` is the file length needed to reach
+that boundary. For example, a 172-byte section starting at offset 761
+requires 933 file bytes. If only 932 are available, obtain the complete
+file before retrying.
+
+When the section fits but an individual payload extends past the file,
+REA omits that payload, records a limitation and reports `unknown` coverage.
+A program declaring more than 65,536 resources is refused at
 the fixed MQL program resource record allowance; see
 [analysis settings, limits, and recovery](../../reference/limits-and-recovery.md).
 

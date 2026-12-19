@@ -5,7 +5,11 @@ import { chromium } from "playwright-core";
 
 const origin = "https://rea.tools";
 
-async function openShowcase(browser, route = "/") {
+async function openShowcase(
+  browser,
+  route = "/",
+  { translations = true, translationsReady } = {},
+) {
   const page = await browser.newPage({
     reducedMotion: "reduce",
     viewport: { width: 1440, height: 900 },
@@ -16,9 +20,11 @@ async function openShowcase(browser, route = "/") {
     ["/assets/i18n.js", "assets/i18n.js"],
     ["/assets/styles.css", "assets/styles.css"],
   ]);
-  await page.route("**/*", (request) => {
+  if (!translations) files.delete("/assets/i18n.js");
+  await page.route("**/*", async (request) => {
     const url = new URL(request.request().url());
     const file = url.origin === origin && files.get(url.pathname);
+    if (file === "assets/i18n.js") await translationsReady;
     return file
       ? request.fulfill({
           path: fileURLToPath(new URL("_site/" + file, import.meta.url)),
@@ -376,5 +382,63 @@ await test("reasoning captions align with the reading edge in narrow home pages"
       assert.ok(Math.abs(gaps[align]) < 1);
       assert.ok(gaps[align === "left" ? "right" : "left"] > 10);
     });
+  }
+});
+
+await test("showcase and percent controls work when translation loading fails", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/", { translations: false });
+  const dino = page.locator("#showcase-tab-dino");
+  await dino.click();
+  assert.equal(await dino.getAttribute("aria-selected"), "true");
+  await page.locator('[data-percent-key="percent"]').click();
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "20",
+  );
+  assert.equal(
+    await page.locator("[data-percent-status]").textContent(),
+    "10% of 200 is 20. Press = to add it.",
+  );
+});
+
+await test("late translations preserve the current percent calculation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const { promise, resolve } = Promise.withResolvers();
+  try {
+    const page = await openShowcase(browser, "/ar/", {
+      translationsReady: promise,
+    });
+    const percentStatus = page.locator("[data-percent-status]");
+    const display = page.locator("[data-percent-display]");
+    const fallback = "10% of 200 is 20. Press = to add it.";
+    const translated = await page.evaluate((key) => {
+      const messages = document.getElementById("website-messages");
+      return JSON.parse(messages.textContent)[key];
+    }, fallback);
+    assert.ok(translated && translated !== fallback);
+    await page.locator('[data-percent-key="percent"]').click();
+    assert.equal(await display.textContent(), "20");
+    assert.equal(await percentStatus.textContent(), fallback);
+    resolve();
+    await page.waitForFunction(
+      (label) =>
+        document.querySelector("[data-percent-status]").textContent === label,
+      translated,
+      { timeout: 5000 },
+    );
+    assert.equal(await display.textContent(), "20");
+    assert.equal(
+      await page.locator('[data-percent-key="equals"]').isEnabled(),
+      true,
+    );
+  } finally {
+    resolve();
   }
 });

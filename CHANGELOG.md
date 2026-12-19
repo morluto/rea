@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
+
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
@@ -12,17 +14,23 @@
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
 
+- Report Game Boy ROMs with a recognized logo and an incomplete header as truncated. [#21373](https://github.com/morluto/rea/pull/21373). Thanks @XiaoBinGan.
+
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
 - Report truncated NRO segments and assets with the required and available byte counts.
 
+- Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
 
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
+
+- Preserve breadcrumb links and labels when authored HTML uses self-closing paragraph or link tags. [#21374](https://github.com/morluto/rea/pull/21374). Thanks @XiaoBinGan.
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
@@ -34,13 +42,25 @@
 
 - Keep the website theme switch usable when label translations fail to load.
 
+- Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
+
+- Show reading-page controls immediately and update their labels when translations load.
+
 - Keep contributor search usable while translated result counts load or when translation fails.
+
+- Keep guide search available while translations load and when they fail. [#21394](https://github.com/morluto/rea/pull/21394). Thanks @2SinceJuly.
 
 - Preserve contributor searches when Escape cancels text composition. [#21363](https://github.com/morluto/rea/pull/21363). Thanks @2SinceJuly.
 
+- Keep home showcase and percent controls usable when translations fail to load. [#21383](https://github.com/morluto/rea/pull/21383). Thanks @2SinceJuly.
+
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.
 
+- Verify and localize responsive image preload candidates. [#21376](https://github.com/morluto/rea/pull/21376). Thanks @2SinceJuly.
+
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
+
+- Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
 
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
@@ -48,9 +68,17 @@
 
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
 
+- Verify local asset links inside SVG style attributes. [#21396](https://github.com/morluto/rea/pull/21396). Thanks @2SinceJuly.
+
 - Keep relative meta refresh URLs reachable on localized website pages.
 
+- Match literal percent-encoded website fragment targets before decoding them. [#21382](https://github.com/morluto/rea/pull/21382). Thanks @2SinceJuly.
+
+- Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
+
+- Keep pull request CI health classifiable when the workflow run search exceeds GitHub’s 1,000-run limit.
 
 - Reuse verified scheduled qualification receipts from later artifact pages. [#21150](https://github.com/morluto/rea/pull/21150). Thanks @XiaoBinGan.
 
@@ -64,7 +92,11 @@
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
+- Preserve browser shortcuts on in-page links and Back to top. [#21366](https://github.com/morluto/rea/pull/21366). Thanks @2SinceJuly.
+
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
+
+- Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
 
 ### Features
 

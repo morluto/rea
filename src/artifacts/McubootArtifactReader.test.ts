@@ -395,6 +395,30 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
   }
 });
 
+it("fails a file cut inside the unprotected TLV info header", async () => {
+  const cut = Buffer.concat([
+    buildMcubootImage({ omitUnprotectedTlv: true }),
+    Buffer.from([0x07, 0x69]),
+  ]);
+  const reader = new McubootArtifactReader(
+    await writeMcuboot("short-tlv-info.bin", cut),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "mcuboot",
+        field: "image_tlv_info",
+        offset: cut.length - 2,
+        extent: { availableBytes: cut.length, requiredBytes: cut.length + 2 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails truncated payloads, truncated TLV areas, and inconsistent protected TLV sizes", async () => {
   const truncatedPayload = buildMcubootImage({
     declaredImageSize: 1024,

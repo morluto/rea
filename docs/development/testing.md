@@ -1488,8 +1488,11 @@ shards; its longer instrumentation is outside this fast budget.
 
 The separate `CI timings` workflow batches recent completed CI and Release runs
 every six hours or on manual dispatch, and snapshots pull-request CI health across
-the preceding twelve hours using full ISO 8601 timestamps within a ten-page
-(1,000-run) API budget. It uploads `ci-job-timings-batch` with raw API pages and
+the preceding twelve hours using full ISO 8601 timestamps within a twenty-page
+request budget. If a search exceeds GitHub's 1,000-run limit, the reporter
+partitions the same time window and reconciles the distinct run IDs against
+the original count and observations. Incomplete coverage stays partial.
+The workflow uploads `ci-job-timings-batch` with raw API pages and
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
@@ -1623,6 +1626,10 @@ jobs check them. `EXPLICIT_TEST_OWNERS` binds inputs with a known test suite the
 selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
+
+The read-only PR CI health reporter and its type declaration use their declared
+tests on fast pull requests. A change that also touches a shared CI input
+runs the full suite.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

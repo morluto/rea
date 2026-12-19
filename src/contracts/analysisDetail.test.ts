@@ -177,6 +177,18 @@ it("registers the agent result budget for every contract whose omitted detail is
   expect([...AGENT_BUDGET_OPERATIONS].sort()).toEqual(budgeted.sort());
 });
 
+it("describes get_call_graph's budgeted delivery and withheld-summary recovery", () => {
+  const description = toolContract("get_call_graph").description;
+  expect(description).toContain(
+    "Omitted detail follows the agent result budget",
+  );
+  expect(description).toContain(
+    "when the retaining session offers inspect_analysis_view",
+  );
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain("native-observation");
+});
+
 it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
   const description = toolContract("inspect_erlang_beam").description;
   expect(description).toContain(
