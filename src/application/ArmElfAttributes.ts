@@ -1,16 +1,15 @@
 import type { FileHandle } from "node:fs/promises";
-import type {
-  ArmElfMetadata,
-  ArmIsaExtensionDeclaration,
+import {
+  ARM_ATTRIBUTE_TAG as tagId,
+  type ArmElfMetadata,
+  type ArmIsaExtensionDeclaration,
 } from "../domain/binaryTargetTypes.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readElfHeaderFacts } from "../domain/elfFixedHeader.js";
 import { readElfTableDeclarationsWithPolicy } from "../domain/elfDeclaredRanges.js";
-import {
-  readElfSectionHeader,
-  elfSectionHeaderWidth,
-} from "../domain/elfSectionHeader.js";
+import { elfSectionHeaderWidth } from "../domain/elfSectionHeader.js";
+import { visitDeclaredElfSectionHeaders } from "../domain/elfSectionTable.js";
 import { readLeb128, ULEB64 } from "../domain/leb128.js";
 import { readElfDeclarations } from "./ElfDeclarationReader.js";
 
@@ -26,7 +25,19 @@ const ARM_ATTRIBUTES_MAX_BYTES = 65536;
 const ARM_ATTRIBUTES_MAX_TAGS = 4096;
 const TAG_CPU_ARCH = 6;
 const TAG_CPU_ARCH_PROFILE = 7;
-const ISA_EXTENSION_TAGS = new Set([44, 66, 68]);
+const ISA_EXTENSION_TAGS = new Set<number>([
+  tagId.divUse,
+  tagId.t2eeUse,
+  tagId.virtualizationUse,
+]);
+const M_PROFILE_DECLARATIONS = new Set<number>([
+  tagId.armIsaUse,
+  tagId.thumbIsaUse,
+  tagId.fpArch,
+  tagId.advancedSimdArch,
+  tagId.vfpArgs,
+  tagId.noDefaults,
+]);
 
 const readUleb128 = (
   bytes: Buffer,
@@ -71,6 +82,7 @@ const scanAeabiScope = (
   section: Buffer,
   start: number,
   end: number,
+  scope: "file" | "section" | "symbol",
 ):
   | (Pick<AeabiDeclarations, "cpuArch" | "cpuArchProfile" | "extensions"> & {
       readonly repeatedDeclarationConflicts: boolean;
@@ -129,6 +141,8 @@ const scanAeabiScope = (
     cursor = value.next;
     if (ISA_EXTENSION_TAGS.has(tag.value))
       extensions.push({ tag: tag.value, value: value.value });
+    else if (M_PROFILE_DECLARATIONS.has(tag.value))
+      extensions.push({ tag: tag.value, value: value.value, scope });
   }
   return {
     cpuArch,
@@ -186,7 +200,12 @@ const aeabiDeclarations = (
         ? scope.next + 4
         : skipAeabiIndices(section, scope.next + 4, blockEnd);
     if (tagsStart === null) return null;
-    const scanned = scanAeabiScope(section, tagsStart, blockEnd);
+    const scanned = scanAeabiScope(
+      section,
+      tagsStart,
+      blockEnd,
+      scope.value === 1 ? "file" : scope.value === 2 ? "section" : "symbol",
+    );
     if (scanned === null) return null;
     if (scanned.repeatedDeclarationConflicts || disagrees(scanned))
       conflict = true;
@@ -358,70 +377,61 @@ export const readArmElfCpuArch = async (
     structure.some(
       ([start, end]) => start < end && offset < end && start < offset + size,
     );
+  let attributes: { offset: bigint; size: bigint } | undefined;
+  const visited = await readElfDeclarations(
+    handle,
+    header.value,
+    visitDeclaredElfSectionHeaders(
+      observed.value.declarations,
+      (section) => {
+        checkCancelled();
+        if (section.type !== SHT_ARM_ATTRIBUTES) return undefined;
+        if (attributes !== undefined)
+          return "duplicate ARM attribute sections in the section table";
+        attributes = section;
+        return undefined;
+      },
+      { firstIndex: 1, headerBytes: elfSectionHeaderWidth(elfClass) },
+    ),
+    checkCancelled,
+  );
+  if (!visited.ok) return visited;
   const locateAttributesSection = async (): Promise<
     Result<Buffer | undefined, string>
   > => {
-    let section: Buffer | undefined;
-    let attributeSectionSeen = false;
-    const width = elfSectionHeaderWidth(elfClass);
-    const perRead = Math.max(
-      1,
-      Math.floor((65536 - width) / sections.width) + 1,
-    );
-    for (let index = 1; index < sections.count; index += perRead) {
-      const count = Math.min(perRead, sections.count - index);
-      const contents = await read(
-        Number(sections.offset) + index * sections.width,
-        (count - 1) * sections.width + width,
-        "section header table",
+    if (attributes === undefined) return ok(undefined);
+    const { offset, size } = attributes;
+    if (size === 0n) return err("invalid ARM attribute section size");
+    if (size > BigInt(ARM_ATTRIBUTES_MAX_BYTES)) {
+      limitations.push(
+        "ARM attribute section at file offset " +
+          offset +
+          " exceeds the " +
+          ARM_ATTRIBUTES_MAX_BYTES +
+          "-byte inspection bound; declarations remain unknown.",
       );
-      if (!contents.ok) return contents;
-      for (let item = 0; item < count; item += 1) {
-        checkCancelled();
-        const position = item * sections.width;
-        const parsed = readElfSectionHeader(
-          contents.value.subarray(position, position + width),
-          elfClass,
-          byteOrder === "little",
-        );
-        if (!parsed.ok) return err(parsed.error.message);
-        const { type, offset, size } = parsed.value;
-        if (type !== SHT_ARM_ATTRIBUTES) continue;
-        if (attributeSectionSeen)
-          return err("duplicate ARM attribute sections in the section table");
-        attributeSectionSeen = true;
-        if (size === 0n) return err("invalid ARM attribute section size");
-        if (size > BigInt(ARM_ATTRIBUTES_MAX_BYTES)) {
-          limitations.push(
-            "ARM attribute section at file offset " +
-              offset +
-              " exceeds the " +
-              ARM_ATTRIBUTES_MAX_BYTES +
-              "-byte inspection bound; declarations remain unknown.",
-          );
-          continue;
-        }
-        if (overlapsStructure(offset, size))
-          return err(
-            "ARM attribute section overlaps the ELF header or a header table",
-          );
-        const candidate = await read(
-          Number(offset),
-          Number(size),
-          "attribute section",
-        );
-        if (!candidate.ok) return candidate;
-        section = candidate.value;
-      }
+      return ok(undefined);
     }
-    return ok(section);
+    if (overlapsStructure(offset, size))
+      return err(
+        "ARM attribute section overlaps the ELF header or a header table",
+      );
+    return read(Number(offset), Number(size), "attribute section");
   };
   const section = await locateAttributesSection();
   if (!section.ok) return section;
+  const declarationsForProfile =
+    section.value === undefined
+      ? NO_AEABI_DECLARATIONS
+      : armAttributesDeclarations(section.value);
   return ok({
-    ...(section.value === undefined
-      ? { cpuArch: null, cpuArchProfile: null, extensions: [] }
-      : armAttributesDeclarations(section.value)),
+    ...declarationsForProfile,
+    extensions:
+      declarationsForProfile.cpuArchProfile === "M"
+        ? declarationsForProfile.extensions
+        : declarationsForProfile.extensions.filter(({ tag }) =>
+            ISA_EXTENSION_TAGS.has(tag),
+          ),
     limitations,
   });
 };

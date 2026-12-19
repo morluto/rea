@@ -1,4 +1,5 @@
 import {
+  elfHeaderTableBatches,
   readElfTableDeclarations,
   type ElfDeclarationRead,
   type ElfTableDeclarations,
@@ -7,29 +8,36 @@ import {
   readElfSectionHeader,
   type ElfSectionHeader,
 } from "./elfSectionHeader.js";
-import { err, type Result } from "./result.js";
+import { err, ok, type Result } from "./result.js";
+
+type SectionVisitor = (
+  section: ElfSectionHeader,
+  index: number,
+  tables: ElfTableDeclarations,
+) => string | undefined;
 
 export function* visitElfSectionHeaders(
   prefix: Buffer,
   fileSize: number,
-  visit: (
-    section: ElfSectionHeader,
-    index: number,
-    tables: ElfTableDeclarations,
-  ) => string | undefined,
+  visit: SectionVisitor,
 ): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
   const declarations = yield* readElfTableDeclarations(prefix, fileSize);
   if (!declarations.ok) return declarations;
-  const { header, sections } = declarations.value;
+  return yield* visitDeclaredElfSectionHeaders(declarations.value, visit);
+}
+
+export function* visitDeclaredElfSectionHeaders(
+  tables: ElfTableDeclarations,
+  visit: SectionVisitor,
+  options?: Parameters<typeof elfHeaderTableBatches>[1],
+): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
+  const { header, sections } = tables;
   const little = header.byteOrder === "little";
-  const perRead = Math.max(1, Math.floor((64 * 1024) / sections.width));
-  for (let index = 0; index < sections.count; index += perRead) {
-    const count = Math.min(perRead, sections.count - index);
-    const size = count * sections.width;
-    const bytes = yield {
-      offset: Number(sections.offset) + index * sections.width,
-      size,
-    };
+  for (const { index, count, offset, size } of elfHeaderTableBatches(
+    sections,
+    options,
+  )) {
+    const bytes = yield { offset, size };
     if (bytes.length !== size) return err("truncated ELF section header table");
     for (let item = 0; item < count; item += 1) {
       const at = item * sections.width;
@@ -39,9 +47,9 @@ export function* visitElfSectionHeaders(
         little,
       );
       if (!parsed.ok) return err(parsed.error.message);
-      const failure = visit(parsed.value, index + item, declarations.value);
+      const failure = visit(parsed.value, index + item, tables);
       if (failure !== undefined) return err(failure);
     }
   }
-  return declarations;
+  return ok(tables);
 }

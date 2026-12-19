@@ -288,17 +288,27 @@ export function* readElfTableDeclarationsWithPolicy(
 /** Work batches for an admitted table; the byte size is not an admission limit. */
 export function* elfHeaderTableBatches(
   table: ElfDeclaredTable,
+  {
+    firstIndex = 0,
+    headerBytes = table.width,
+  }: {
+    readonly firstIndex?: number;
+    readonly headerBytes?: number;
+  } = {},
 ): Generator<
   ElfDeclarationRead & { readonly index: number; readonly count: number }
 > {
-  const perRead = Math.max(1, Math.floor((64 * 1024) / table.width));
-  for (let index = 0; index < table.count; index += perRead) {
+  const perRead = Math.max(
+    1,
+    Math.floor((64 * 1024 - headerBytes) / table.width) + 1,
+  );
+  for (let index = firstIndex; index < table.count; index += perRead) {
     const count = Math.min(perRead, table.count - index);
     yield {
       index,
       count,
       offset: Number(table.offset) + index * table.width,
-      size: count * table.width,
+      size: (count - 1) * table.width + headerBytes,
     };
   }
 }

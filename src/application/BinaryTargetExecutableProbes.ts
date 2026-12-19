@@ -1,4 +1,4 @@
-import { hasElfMagic } from "../domain/binaryContainer.js";
+import { BinaryReader, hasElfMagic } from "../domain/binaryContainer.js";
 import type { FileHandle } from "node:fs/promises";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
@@ -290,6 +290,11 @@ const readElfMetadata = async (
         ...(ranges.value.hasInterpreter ? { hasInterpreter: true } : {}),
         cpuArch: attributes.value.cpuArch,
         cpuArchProfile: attributes.value.cpuArchProfile,
+        ...(attributes.value.cpuArchProfile === "M"
+          ? {
+              declaredEntry: new BinaryReader(bytes, true, "ARM ELF32").u32(24),
+            }
+          : {}),
         ...(attributes.value.extensions.length === 0
           ? {}
           : { extensions: attributes.value.extensions }),

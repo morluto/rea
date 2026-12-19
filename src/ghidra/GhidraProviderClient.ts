@@ -1,3 +1,9 @@
+import {
+  ghidraArmElfVariant,
+  ghidraArmProfileParameters,
+  ghidraArmLimitations,
+  GHIDRA_ARMV7_M_LANE,
+} from "./GhidraArmProfile.js";
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
@@ -546,6 +552,30 @@ export const createGhidraProviderClient = (input: {
     committedProfile.parameters,
   );
   const targetLanguage = ghidraPinnedLanguage(target);
+  const armVariant = ghidraArmElfVariant(target);
+  if (
+    armVariant !== undefined ||
+    committedProfile.parameters.arm_support_lane === GHIDRA_ARMV7_M_LANE
+  ) {
+    const expected = ghidraArmProfileParameters(target);
+    if (
+      armVariant === undefined ||
+      project !== undefined ||
+      checkpoint.data !== undefined ||
+      !pinnedLanguage ||
+      !targetLanguage ||
+      !sameGhidraLanguageOverride(pinnedLanguage, targetLanguage) ||
+      !Object.entries(expected).every(([k, v]) =>
+        isDeepStrictEqual(committedProfile.parameters[k], v),
+      )
+    )
+      return err(
+        ghidraProfileConflict(
+          "open_binary",
+          "Reopen the original ARMv7-M ELF in a fresh project with its complete processor profile.",
+        ),
+      );
+  }
   if (pinnedLanguage !== undefined && targetLanguage === undefined)
     return err(
       ghidraProfileConflict(
@@ -677,22 +707,7 @@ export const createGhidraProviderClient = (input: {
     ...(target.architecture === "mips"
       ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
       : []),
-    ...(target.format === "elf" &&
-    target.architecture === "arm" &&
-    pinnedLanguage !== undefined
-      ? [
-          "The ARM lane pins the ARM:LE:32:v7 import language and checks it after import; Ghidra header auto-selection is not used for this admission.",
-        ]
-      : []),
-    ...(target.kind === "executable" &&
-    target.architecture === "arm" &&
-    target.format === "elf"
-      ? [
-          pinnedLanguage === undefined
-            ? "The ELF float ABI declaration does not verify Ghidra's modeled calling convention."
-            : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
-        ]
-      : []),
+    ...ghidraArmLimitations(target, pinnedLanguage),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
       ? [
           "The ELF header declares no ABI field and no ABI flags record was observed; o32 calling conventions are an analysis assumption of this lane, not a declared fact.",
@@ -838,6 +853,11 @@ export const createGhidraProviderClient = (input: {
         : importLanguage === undefined
           ? {}
           : { languageOverride: importLanguage }),
+      ...(armVariant !== undefined &&
+      committedProfile.parameters.processor_labels ===
+        GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
+        ? { applyProcessorLabels: false as const }
+        : {}),
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),

@@ -667,6 +667,27 @@ describe("Ghidra configured import language and seeds", () => {
     scriptLogPath: "/tmp/script.log",
   };
 
+  it("disables processor labels only for a pin that requests it", () => {
+    const languageOverride = {
+      languageId: "ARM:LE:32:Cortex",
+      compilerSpecId: "default",
+    };
+    const args = ghidraHeadlessArguments({
+      ...base,
+      languageOverride,
+      applyProcessorLabels: false,
+    });
+    expectOptions(args, [
+      ["-loader", "ElfLoader"],
+      ["-processor", "ARM:LE:32:Cortex"],
+      ["-cspec", "default"],
+      ["-loader-applyLabels", "false"],
+    ]);
+    expect(
+      ghidraHeadlessArguments({ ...base, languageOverride }),
+    ).not.toContain("-loader-applyLabels");
+  });
+
   it("passes a configured language and compiler spec to the import", () => {
     const arguments_ = ghidraHeadlessArguments({
       ...base,

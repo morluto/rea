@@ -620,7 +620,7 @@ export const documentationSections = [
         "providers/",
       ),
       guideAtRoute(
-        "32-bit ARM (armhf) analysis through Ghidra",
+        "32-bit ARM ELF analysis through Ghidra",
         "/ghidra-arm",
         "providers/",
       ),

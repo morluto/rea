@@ -146,6 +146,18 @@ try {
       "The fixture must declare the Application profile the lane pins",
     );
     assert.equal(resolved.value.sha256, fixture.sha256);
+    const compatibilityFixtures = await buildArmCompatibilityFixtures(
+      workspace,
+      { exec: execute },
+    );
+    const cortex = compatibilityFixtures.find(
+      ({ name }) => name === "cortex-m3",
+    );
+    assert.ok(cortex);
+    const cortexBytes = await readFile(cortex.path);
+    const cortexEntry = new BinaryReader(cortexBytes, true, "elf").u32(24);
+    assert.equal(cortexEntry & 1, 1);
+    let cortexProcedures;
     const snapshotPath = join(workspace, "arm.snapshot.json");
     const transport = new VerifierStdioTransport({
       command: process.execPath,
@@ -280,6 +292,29 @@ try {
         snapshot_path: snapshotPath,
       });
       assert.deepEqual(await call("list_procedures"), procedures);
+      await call("close_binary");
+
+      await call("open_binary", { path: cortex.path, provider_id: "ghidra" });
+      cortexProcedures = await call("list_procedures");
+      const codeAddress = cortexEntry - 1;
+      assert.ok(
+        cortexProcedures.some(
+          (p) =>
+            p.value === "rea_arm_compatibility" &&
+            nativeAddressCoordinateInputSchema.parse(p.address).offset ===
+              BigInt(codeAddress),
+        ),
+      );
+      const first = await call("inspect_native_instruction", {
+        address: "0x" + codeAddress.toString(16),
+      });
+      assert.equal(first.status, "decoded");
+      assert.equal(first.architecture, "ARM:LE:32:Cortex");
+      assert.ok(
+        first.decoder_context.some(
+          ({ register, value }) => register === "TMode" && value === "1",
+        ),
+      );
       await call("close_binary");
     } catch (cause) {
       throw new Error(`ARM verification failed; MCP stderr: ${stderr}`, {
@@ -507,9 +542,7 @@ try {
       "Analysis modified the source executable",
     );
     const compatibility = [];
-    for (const variant of await buildArmCompatibilityFixtures(workspace, {
-      exec: execute,
-    })) {
+    for (const variant of compatibilityFixtures) {
       const resolved = await parseBinaryTarget(variant.path);
       if (!resolved.ok) throw resolved.error;
       assert.equal(resolved.value.architecture, "arm");
@@ -519,6 +552,39 @@ try {
         resolved.value.arm?.hasInterpreter === true,
         variant.hasInterpreter,
       );
+      if (variant === cortex) {
+        const result = await execute(
+          process.execPath,
+          [
+            entrypoint,
+            ...(await completeEvidenceCliArguments([
+              "list-procedures",
+              variant.path,
+              "--provider",
+              "ghidra",
+              "--json",
+            ])),
+          ],
+          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+        );
+        const listing = parseEvidence(JSON.parse(result.stdout));
+        assert.deepEqual(listing.normalized_result, cortexProcedures);
+        const parameters = listing.analysis_profile.parameters;
+        assert.equal(
+          parameters.arm_support_lane,
+          "elf32-exec-le-eabi5-v7-m-pinned",
+        );
+        assert.equal(
+          parameters.arm_elf.declared_entry,
+          "0x" + cortexEntry.toString(16),
+        );
+        assert.equal(parameters.language_id, "ARM:LE:32:Cortex");
+        assert.equal(parameters.processor_labels, "not-applied");
+        assert.deepEqual(await readFile(variant.path), cortexBytes);
+        assert.equal(listing.subject.identity.sha256, resolved.value.sha256);
+        compatibility.push({ ...variant, sha256: resolved.value.sha256 });
+        continue;
+      }
       const analyzed = await execute(
         process.execPath,
         [

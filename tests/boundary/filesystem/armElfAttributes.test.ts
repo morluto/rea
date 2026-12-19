@@ -2,6 +2,11 @@ import { expect, it, vi } from "vitest";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import {
+  ghidraArmLanguageOverride,
+  ghidraArmProfileParameters,
+  ghidraArmUnsupportedReason,
+} from "../../../src/ghidra/GhidraArmProfile.js";
 import { readArmElfCpuArch } from "../../../src/application/ArmElfAttributes.js";
 import { BinaryReader } from "../../../src/domain/binaryContainer.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
@@ -407,14 +412,13 @@ it("bounds descriptor reads for the maximum padded section stride", async () => 
     );
     if (!inspected.ok) throw new Error(inspected.error);
     expect(inspected.value.cpuArch).toBe(10);
-    expect(reads.mock.calls.length).toBeGreaterThan(0);
     expect(
-      reads.mock.calls.every(
-        (args) =>
-          typeof (args as readonly unknown[])[2] === "number" &&
-          Number((args as readonly unknown[])[2]) <= 65536,
-      ),
-    ).toBe(true);
+      reads.mock.calls.map((args) => (args as readonly unknown[]).slice(2, 4)),
+    ).toEqual([
+      [52, 0],
+      [40, SECTION_TABLE_OFFSET + stride],
+      [V7_ATTRIBUTES.length, SECTION_TABLE_OFFSET + stride * 2],
+    ]);
   } finally {
     reads.mockRestore();
     await handle.close();
@@ -577,3 +581,77 @@ it.each([
     );
   },
 );
+
+const microcontroller = (file: number[], local: number[] = []) => {
+  const declaration = [6, 10, 7, 77, ...file];
+  const attributes = Buffer.from([
+    0x41,
+    0,
+    0,
+    0,
+    0,
+    ...Buffer.from("aeabi\0"),
+    1,
+    5 + declaration.length,
+    0,
+    0,
+    0,
+    ...declaration,
+    ...(local.length ? [3, 7 + local.length, 0, 0, 0, 1, 0, ...local] : []),
+  ]);
+  attributes.writeUInt32LE(attributes.length - 1, 1);
+  const image = armFixture(attributes);
+  image.writeUInt32LE(0x08000049, 24);
+  image.writeUInt32LE(0x05000200, 36);
+  return image;
+};
+
+it.each([
+  { mode: "explicit", attributes: [8, 0, 9, 2] },
+  { mode: "default", attributes: [9, 2] },
+])(
+  "pins Cortex with $mode absence of ARM instruction use",
+  async ({ attributes }) => {
+    const target = await resolveArm(microcontroller(attributes));
+    expect(ghidraArmUnsupportedReason(target)).toBeNull();
+    expect(ghidraArmLanguageOverride(target)).toEqual({
+      languageId: "ARM:LE:32:Cortex",
+      compilerSpecId: "default",
+    });
+    expect(ghidraArmProfileParameters(target)).toMatchObject({
+      arm_elf: { declared_entry: "0x8000049", cpu_arch_profile: "M" },
+    });
+  },
+);
+
+it.each([
+  { reason: "no defaults", file: [64, 0, 9, 2], local: [] },
+  {
+    reason: "disabled defaults and explicit ARM use",
+    file: [64, 0, 8, 0, 9, 2],
+    local: [],
+  },
+  { reason: "symbol-only ARM use", file: [9, 2], local: [8, 0] },
+  { reason: "conflicting Thumb declarations", file: [9, 2, 9, 0], local: [] },
+  { reason: "no Thumb use", file: [8, 0, 9, 0], local: [] },
+  { reason: "symbol-only Thumb use", file: [8, 0], local: [9, 2] },
+  { reason: "symbol ARM conflict", file: [8, 0, 9, 2], local: [8, 1] },
+  { reason: "floating point instructions", file: [9, 2, 10, 2], local: [] },
+  { reason: "symbol SIMD use", file: [9, 2], local: [12, 1] },
+  { reason: "VFP arguments", file: [9, 2, 28, 1], local: [] },
+])("refuses an M-profile file with $reason", async ({ file, local }) => {
+  const target = await resolveArm(microcontroller(file, local));
+  expect(ghidraArmUnsupportedReason(target)).toBeTruthy();
+  expect(ghidraArmLanguageOverride(target)).toBeUndefined();
+});
+
+it("leaves an M-profile EABI4 import under the existing header policy", async () => {
+  const bytes = microcontroller([9, 2]);
+  bytes.writeUInt32LE(0x04000000, 36);
+  const target = await resolveArm(bytes);
+  expect(ghidraArmUnsupportedReason(target)).toBeNull();
+  expect(ghidraArmLanguageOverride(target)).toBeUndefined();
+  expect(ghidraArmProfileParameters(target)).not.toHaveProperty(
+    "arm_elf.declared_entry",
+  );
+});

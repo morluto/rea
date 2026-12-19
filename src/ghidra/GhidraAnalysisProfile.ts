@@ -35,6 +35,7 @@ import {
 } from "./GhidraPowerPcProfile.js";
 import {
   ghidraArmLanguageOverride,
+  ghidraArmElfVariant,
   ghidraArmProfileParameters,
 } from "./GhidraArmProfile.js";
 import {
@@ -154,6 +155,16 @@ export const resolveGhidraAnalysisProfile = async (
           target.format,
           processorReason,
         ),
+      ),
+    );
+  if (
+    ghidraArmElfVariant(target) !== undefined &&
+    languageOverride !== undefined
+  )
+    return err(
+      languageOverrideConflict(
+        languageOverride,
+        "ARMv7-M ELF analysis pins the Cortex processor and default compiler. Unset REA_GHIDRA_LANGUAGE_ID and REA_GHIDRA_COMPILER_SPEC_ID, then restart REA before reopening the file.",
       ),
     );
   if (isGhidraPspTarget(target) && languageOverride !== undefined)
