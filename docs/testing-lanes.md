@@ -275,6 +275,11 @@ and exported Evidence, durability after shutdown
 and unchanged inputs. Case-distinct classes must both survive or publication
 must fail cleanly. The verifier never executes fixture code.
 
+The JAR prefix case requests a summary in both adapters. It uses the CLI
+Evidence bundle and MCP session to find the complete exports. It compares
+the manifest hash, input identity, file counts and diagnostic lengths with
+each receipt, then checks the files again after the MCP session closes.
+
 `npm run test:focused -- tests/acceptance/jvmCli.test.ts` checks missing
 tools and occupied destinations without installing Vineflower.
 
