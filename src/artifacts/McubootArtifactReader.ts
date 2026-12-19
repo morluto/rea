@@ -107,8 +107,12 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
 
     let unprotectedArea: ParsedMcubootTlvArea | undefined;
     let imageEnd = protectedEnd;
-    if (initial.size >= protectedEnd + MCUBOOT_TLV_INFO_BYTES) {
-      const infoPeek = await readBytes(protectedEnd, MCUBOOT_TLV_INFO_BYTES);
+    const unprotectedBytes = initial.size - protectedEnd;
+    if (unprotectedBytes > 0) {
+      const infoPeek = await readBytes(
+        protectedEnd,
+        Math.min(unprotectedBytes, MCUBOOT_TLV_INFO_BYTES),
+      );
       const magic = (infoPeek[0] ?? 0) | ((infoPeek[1] ?? 0) << 8);
       if (magic === MCUBOOT_TLV_MAGIC) {
         const info = parseMcubootTlvInfo(
@@ -134,7 +138,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
-      } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
+      } else if (
+        unprotectedBytes >= MCUBOOT_TLV_INFO_BYTES &&
+        magic === MCUBOOT_PROTECTED_TLV_MAGIC
+      ) {
         throw malformedArtifactFor(
           "mcuboot",
           "MCUboot image",

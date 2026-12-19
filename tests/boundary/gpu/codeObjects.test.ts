@@ -1718,6 +1718,35 @@ it("rejects out-of-range bundle entries without guessing a payload", async () =>
   });
 });
 
+it("reports short Clang bundle, CCOB and CUDA fatbin headers as truncated", async () => {
+  const cases = [
+    [ccobFixture(1, "zlib").subarray(0, 4), "hip-bundle", 4, 20],
+    [ccobFixture(1, "zlib").subarray(0, 19), "hip-bundle", 19, 20],
+    [ccobFixture(2, "zlib").subarray(0, 20), "hip-bundle", 20, 24],
+    [ccobFixture(3, "zlib").subarray(0, 24), "hip-bundle", 24, 32],
+    [hipFixture().subarray(0, 24), "hip-bundle", 24, 32],
+    [hipFixture().subarray(0, 31), "hip-bundle", 31, 32],
+    [cudaFixture().subarray(0, 4), "cuda-fatbin", 4, 16],
+    [cudaFixture().subarray(0, 15), "cuda-fatbin", 15, 16],
+  ] as const;
+  for (const [bytes, format, availableBytes, requiredBytes] of cases) {
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes, requiredBytes },
+        },
+      },
+    });
+  }
+});
+
 it("preserves standalone PTX BOM and trailing NUL bytes in the retained text artifact", async () => {
   const bytes = Buffer.from("\uFEFF" + ptxFixture + "\0");
   const result = await inspectSuccessfully(bytes);

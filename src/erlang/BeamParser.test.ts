@@ -314,9 +314,30 @@ it("accepts extended compact atom lengths and rejects truncated or overflowing v
 });
 
 it("refuses truncated and non-BEAM FOR1 headers", async () => {
-  await expect(parse(Buffer.from("FOR1"))).rejects.toThrow(
-    beamFailure("truncated", "BEAM range 0 + 12 leaves the artifact."),
-  );
+  await expect(parse(Buffer.from("FOR1"))).rejects.toMatchObject({
+    message: "BEAM range 0 + 12 leaves the artifact.",
+    failure: {
+      kind: "truncated",
+      format: "beam",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 4, requiredBytes: 12 },
+    },
+  });
+  const shortForm = Buffer.concat([
+    Buffer.from("FOR1", "latin1"),
+    Buffer.from([0, 0, 0, 32]),
+    Buffer.from("BEAM", "latin1"),
+  ]);
+  await expect(parse(shortForm)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "beam",
+      offset: 8,
+      field: "form",
+      extent: { availableBytes: 4, requiredBytes: 32 },
+    },
+  });
   await expect(parse(Buffer.from("\x7fELF"))).rejects.toThrow(
     beamFailure("malformed", "Expected a FOR1 IFF container."),
   );
@@ -358,7 +379,16 @@ it("rejects a short remainder inside the BEAM form", async () => {
   bytes.write("FOR1");
   bytes.writeUInt32BE(8, 4);
   bytes.write("BEAM", 8);
-  await expect(parse(bytes)).rejects.toThrow(/BEAM chunk header is truncated/);
+  await expect(parse(bytes)).rejects.toMatchObject({
+    message: "BEAM chunk header is truncated.",
+    failure: {
+      kind: "truncated",
+      format: "beam",
+      offset: 12,
+      field: "chunk_header",
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    },
+  });
 });
 
 it("rejects an AtU8 atom name that is not UTF-8", async () => {

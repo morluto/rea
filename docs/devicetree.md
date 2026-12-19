@@ -5,8 +5,16 @@ engine, target execution or external tools. It supports FDT versions 16 and 17.
 As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#versioning)
 requires, a later version whose `last_comp_version` is 17 or lower is read with
 the version 17 header layout. Other versions return `unsupported_target`.
-Corrupt recognized blobs return `invalid_request`, and exhausted budgets return
-`resource_constraint` without partial success.
+Exhausted budgets return `resource_constraint` without partial success.
+
+A damaged DTB also returns `unsupported_target`. Check `details.failure_kind`
+to distinguish the two size errors.
+
+- If a block extends beyond the declared `totalsize` even though the file
+  contains that many bytes, the layout is `malformed`. Select a well-formed DTB.
+- If the header is shorter than the version requires or `totalsize` exceeds
+  the file length, the DTB is `truncated`. Compare `details.available_bytes`
+  with `details.required_bytes` and retrieve the complete file.
 
 [DTSpec §5.4.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#lexical-structure)
 requires zero padding after structure node names and property values. For
@@ -47,6 +55,29 @@ adds a limitation, and references to either value stay unresolved. A present
 resolve that node when the canonical declaration is malformed. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
+
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
+subject to the transport limit.
+
+Above the budget, REA can return a summary with delivery facts. Follow
+`delivery.next` when present to page the complete report. If the summary is
+withheld, the CLI prints the delivery facts and MCP returns
+`resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`.
+
+The CLI normally saves over-budget Evidence in its private cache. When it
+returns a summary and a saved bundle, `evidence_bundle` describes that bundle.
+If `delivery.retained` is `"not-retained"`,
+use `delivery.rerun.retained` to rerun and save the report, or
+`delivery.rerun.complete` to rerun and print it inline.
+
+`detail: "complete"` (CLI `--detail complete`) requests full inline delivery
+subject to the transport limit on MCP. For explicit CLI `--detail summary`,
+pass `--evidence_output /absolute/path/board.evidence.json` to save the complete
+bundle at a chosen path.
 
 MCP `detail: summary` retains complete Evidence in the session. Follow its
 `parent_evidence_id` with `inspect_analysis_view`:

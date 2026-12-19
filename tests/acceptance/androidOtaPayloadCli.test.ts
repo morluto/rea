@@ -529,3 +529,59 @@ cliTest(
     expect(await readdir(root)).toEqual(["payload.bin"]);
   },
 );
+
+cliTest(
+  "reports truncated OTA payload headers and manifests with byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-ota-truncated-extents-");
+    const headerPath = join(root, "header.bin");
+    const shortHeader = Buffer.alloc(12);
+    shortHeader.write("CrAU", 0, "latin1");
+    shortHeader.writeBigUInt64BE(2n, 4);
+    await writeFile(headerPath, shortHeader);
+    const headerReply = await cli.run({
+      arguments: ["inspect-artifact", headerPath, "--json"],
+    });
+    expect(headerReply.exitCode, headerReply.stderr).toBe(1);
+    expect(headerReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: headerPath,
+        failure_kind: "truncated",
+        format: "android-ota-payload",
+        offset: 0,
+        field: "header",
+        available_bytes: 12,
+        required_bytes: 24,
+      },
+    });
+    const manifestPath = join(root, "manifest.bin");
+    const header = Buffer.alloc(24);
+    header.write("CrAU", 0, "latin1");
+    header.writeBigUInt64BE(2n, 4);
+    header.writeBigUInt64BE(100n, 12);
+    await writeFile(manifestPath, Buffer.concat([header, Buffer.alloc(10)]));
+    const manifestReply = await cli.run({
+      arguments: ["inspect-artifact", manifestPath, "--json"],
+    });
+    expect(manifestReply.exitCode, manifestReply.stderr).toBe(1);
+    expect(manifestReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: manifestPath,
+        failure_kind: "truncated",
+        format: "android-ota-payload",
+        offset: 24,
+        field: "manifest",
+        available_bytes: 10,
+        required_bytes: 100,
+      },
+    });
+  },
+);

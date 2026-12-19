@@ -55,6 +55,8 @@ export const jsonByteLength = (
 };
 
 export const jsonTextCodeUnits = (value: unknown): number => {
+  const text = scalarText(value);
+  if (text !== undefined) return text.length;
   let length = 0;
   for (const part of jsonParts(value)) length += part.length;
   return length;
