@@ -1450,6 +1450,7 @@
 * **ci:** run website checks on Linux ARM64 ([#20315](https://github.com/morluto/rea/issues/20315)) ([6a2fa8d](https://github.com/morluto/rea/commit/6a2fa8d2c832bc73f3068eb806f04a9b484c6a92))
 * **ci:** run Windows package and portable checks in parallel ([#20572](https://github.com/morluto/rea/issues/20572)) ([66b9e7b](https://github.com/morluto/rea/commit/66b9e7bc0ea24aba2cc9538edb23f6cbda085cf8))
 * **ci:** run Windows portable command regressions once ([#21057](https://github.com/morluto/rea/issues/21057)) ([22b68c5](https://github.com/morluto/rea/commit/22b68c54cb066d11c5be8bec94b57f37ed655c43))
+* **ci:** score shard placements without copying every candidate schedule ([#21750](https://github.com/morluto/rea/issues/21750)) ([c26f7c0](https://github.com/morluto/rea/commit/c26f7c051497cae0853df5d4c94bde394575a199))
 * **ci:** select CodeQL languages on Linux ARM64 ([#20203](https://github.com/morluto/rea/issues/20203)) ([7630ef0](https://github.com/morluto/rea/commit/7630ef0aeaf9600bda016acce38eab5b5e70fd39))
 * **ci:** select workflow-policy tests for title changes ([#20607](https://github.com/morluto/rea/issues/20607)) ([2fc7144](https://github.com/morluto/rea/commit/2fc7144a8570d378e5820b7fda0e206aded97e17))
 * **ci:** skip duplicate npm audits on matching test shards ([#20774](https://github.com/morluto/rea/issues/20774)) ([29f9216](https://github.com/morluto/rea/commit/29f9216ff8800a454403e0289829fa3da9d3870c))
