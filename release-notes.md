@@ -2188,6 +2188,7 @@
 * **macho:** describe budgeted omitted detail ([#21028](https://github.com/morluto/rea/issues/21028)) ([4a114bd](https://github.com/morluto/rea/commit/4a114bdcd27b58509fa3900b7865c99b1456b407))
 * **managed:** avoid writing a bogus protobuf descriptor set ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
 * **managed:** explain paging when assembly inventories omit the summary ([#21241](https://github.com/morluto/rea/issues/21241)) ([2879476](https://github.com/morluto/rea/commit/287947662ebaf7779b37e5a0c85b89a1cb4fc47f))
+* **managed:** explain withheld-summary recovery for inspect_baml ([#21450](https://github.com/morluto/rea/issues/21450)) ([f5ba63e](https://github.com/morluto/rea/commit/f5ba63ea75334d9891260b1b885d62af25190383))
 * **managed:** skip protobuf export when no descriptor set is recovered ([#20636](https://github.com/morluto/rea/issues/20636)) ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
 * **managed:** state budgeted delivery for BAML inspection ([#21093](https://github.com/morluto/rea/issues/21093)) ([69dbdf6](https://github.com/morluto/rea/commit/69dbdf6554d2db14e3480cc5e287e3f3e6c2f33c))
 * **managed:** state budgeted delivery for feature inventory ([#21124](https://github.com/morluto/rea/issues/21124)) ([ffa6e76](https://github.com/morluto/rea/commit/ffa6e767522dceea4c320fe27253f14d06de6c70))
