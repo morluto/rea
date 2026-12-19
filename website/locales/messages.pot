@@ -15367,43 +15367,43 @@ msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:241
-#: website/public/assets/dino-demo.js:246
+#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:242
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:221
+#: website/public/assets/dino-demo.js:222
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:224
+#: website/public/assets/dino-demo.js:225
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:235
+#: website/public/assets/dino-demo.js:236
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:236
+#: website/public/assets/dino-demo.js:237
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:282
+#: website/public/assets/dino-demo.js:283
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-game check "
 "when rounded to three decimals."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:285
+#: website/public/assets/dino-demo.js:286
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed rule and "
