@@ -13,24 +13,22 @@ import type {
   AnalysisError,
   AnalysisErrorOptions,
 } from "../../domain/analysisErrorBase.js";
-import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
+  type AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
-  fixedCeilingConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  CARGO_MANIFEST_MAX_FILE_BYTES,
+  CARGO_MANIFEST_BUDGETS,
   CARGO_MANIFEST_OPERATION as operation,
   CARGO_MANIFEST_PROVIDER,
+  cargoManifestBudgetLimit,
   type CargoManifest,
   type CargoManifestArtifact,
 } from "../../domain/cargoManifest/cargoManifest.js";
@@ -92,61 +90,44 @@ const decodeManifest = (
   }
 };
 
-const inputAllowanceLimit = (
-  maxFileBytes: number,
+const requiredFileBytes = (
   observedBytes: bigint | undefined,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_file_bytes",
-  effective_value: maxFileBytes,
-  unit: "bytes",
-  minimum: 1,
-  maximum: CARGO_MANIFEST_MAX_FILE_BYTES,
-  default_value: CARGO_MANIFEST_MAX_FILE_BYTES,
-  applies_at: "next_call",
-  ...(observedBytes !== undefined &&
+): number | undefined =>
+  observedBytes !== undefined &&
   observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? { required_value: Number(observedBytes) }
-    : {}),
-});
+    ? Number(observedBytes)
+    : undefined;
 
 const manifestFileSizeRefusal = (
   maxFileBytes: number,
   cause: ArtifactReaderFailure,
   details: AnalysisErrorOptions,
-): AnalysisResourceConstraintError =>
-  maxFileBytes >= CARGO_MANIFEST_MAX_FILE_BYTES
-    ? fixedCeilingConstraint(
-        operation,
-        cause.boundary ?? "file-size",
-        cause.message,
-        fixedAllowanceOptions("The Cargo manifest input allowance", "input", {
-          limit: CARGO_MANIFEST_MAX_FILE_BYTES,
-          unit: "bytes",
-        }).fixedAllowance,
-        {
-          ...details,
-          limit: inputAllowanceLimit(maxFileBytes, cause.observedBytes),
-        },
-      )
-    : parseLimitConstraint(
-        operation,
-        "file-size",
-        decodeLimit(
-          "cargo-toml",
-          cause.message,
-          { name: "max_file_bytes", maximum: maxFileBytes },
-          { cause },
-        ),
-        {
-          legacyMaximumKey: "max_file_bytes",
-          reportedLimitContext: {
-            maximum_file_bytes: CARGO_MANIFEST_MAX_FILE_BYTES,
-          },
-          retryable: false,
-          limit: inputAllowanceLimit(maxFileBytes, cause.observedBytes),
-        },
-      );
+): AnalysisResourceConstraintError => {
+  const { cause: _cause, ...errorDetails } = details;
+  return parseLimitConstraint(
+    operation,
+    "file-size",
+    decodeLimit(
+      "cargo-toml",
+      cause.message,
+      { name: "max_file_bytes", maximum: maxFileBytes },
+      { cause },
+    ),
+    {
+      ...errorDetails,
+      legacyMaximumKey: "max_file_bytes",
+      reportedLimitContext: {
+        maximum_file_bytes: CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum,
+      },
+      retryable: false,
+      limit: cargoManifestBudgetLimit(
+        "max_file_bytes",
+        maxFileBytes,
+        requiredFileBytes(cause.observedBytes),
+      ),
+    },
+  );
+};
 
 const manifestReadRefusal = (cause: unknown, path: string) =>
   cause instanceof Error &&
@@ -248,7 +229,9 @@ export const inspectCargoManifestEvidence = async (
     sha256,
     bytes: bytes.length,
   };
-  const parsed = retain(parseCargoManifest(document.value, artifact));
+  const parsed = retain(
+    parseCargoManifest(document.value, artifact, input.max_fact_bytes),
+  );
   if (!parsed.ok) return parsed;
   const result = parsed.value;
   const evidence = await completeProviderEvidence(
@@ -262,6 +245,7 @@ export const inspectCargoManifestEvidence = async (
           path: input.path,
           format: input.format,
           max_file_bytes: input.max_file_bytes,
+          max_fact_bytes: input.max_fact_bytes,
         }),
         result,
         confidence: "observed",

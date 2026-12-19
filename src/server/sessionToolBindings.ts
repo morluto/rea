@@ -375,7 +375,7 @@ export const bindApplicationWorkflowTools = (
         ),
     },
     inspect_cargo_manifest: {
-      admission: "sdk",
+      admission: "application",
       workflow: async (input, { signal }) => {
         const inspected = await inspectCargoManifestEvidence(input, resources, {
           signal,
