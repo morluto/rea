@@ -598,6 +598,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([item.text for item in rendered.select("li")], ["Actual step"])
                 self.assertIn("500. Error", [p.text for p in rendered.select("p")])
 
+    def test_literal_separators_survive_download_and_section_copy(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><p>---</p><p>___</p><p>_ _ _</p><hr>'
+                            '<pre>---</pre></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([p.text for p in rendered.find_all("p")][:3], ["---", "___", "_ _ _"])
+                self.assertEqual(len(rendered.select("hr")), 1)
+                self.assertEqual(rendered.select_one("pre code").text, "---\n")
+
     def test_literal_hash_lines_do_not_create_markdown_headings(self):
         from website_references import parse_markdown, render_markdown
 
