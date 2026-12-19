@@ -161,3 +161,41 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
   await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5_000 });
   assert.equal(await computer.count(), 0);
 });
+
+await test("guide search displays results for a restored query", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/")
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html lang="en"><meta name="guide-search" content="/index.json"><div class="page-heading"><p class="breadcrumb"></p></div><script src="/guide-search.js"></script></html>',
+      });
+    if (url.pathname === "/guide-search.js")
+      return route.fulfill({
+        path: fileURLToPath(
+          new URL("public/assets/guide-search.js", import.meta.url),
+        ),
+      });
+    if (url.pathname === "/index.json")
+      return route.fulfill({
+        json: [{ title: "Setup", path: "/setup/", sections: [] }],
+      });
+    if (url.pathname === "/setup/")
+      return route.fulfill({ contentType: "text/html", body: "<p>Setup</p>" });
+    return route.abort();
+  });
+  await page.goto(origin + "/");
+  const input = page.getByRole("searchbox");
+  await input.fill("setup");
+  await page.getByRole("link", { name: "Setup" }).click({ timeout: 3000 });
+  await page.goBack();
+  assert.equal(await input.inputValue(), "setup");
+  await page.getByRole("link", { name: "Setup" }).waitFor({ timeout: 3000 });
+  assert.equal(await page.getByRole("status").textContent(), "Results (1)");
+});

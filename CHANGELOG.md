@@ -442,6 +442,8 @@
 
 - Preserve committed guide search text when Escape cancels input-method composition. [#21201](https://github.com/morluto/rea/pull/21201). Thanks @2SinceJuly.
 
+- Rebuild guide search results when the browser restores a query during history navigation. [#21520](https://github.com/morluto/rea/pull/21520). Thanks @2SinceJuly.
+
 - Keep hidden and template-contained breadcrumb trails out of published search metadata. [#21079](https://github.com/morluto/rea/pull/21079). Thanks @ShuaixinHuang.
 
 - Resolve form submission targets for each translated website edition and include them in link checks. [#21469](https://github.com/morluto/rea/pull/21469). Thanks @ShuaixinHuang.
