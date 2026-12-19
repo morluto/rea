@@ -2739,6 +2739,7 @@
 * **web:** preserve linked paths on CLI and MCP script export refusal ([#20732](https://github.com/morluto/rea/issues/20732)) ([f0c6c80](https://github.com/morluto/rea/commit/f0c6c80c84c6dd0ee1f21809f3e9ee9bdcdfd0c4))
 * **webruntime:** mark the CLI and MCP boundary suites as distinct adapters ([e647415](https://github.com/morluto/rea/commit/e647415c409408797361e56ccec353eec7a56136))
 * **web:** share the test deadline across source map parity checks ([#20046](https://github.com/morluto/rea/issues/20046)) ([6ea8aa7](https://github.com/morluto/rea/commit/6ea8aa7ffc2f791d6e44039eb6c626b14641f388))
+* **website:** align the DOM fixture with theme-color matching ([#21614](https://github.com/morluto/rea/issues/21614)) ([cfc4b80](https://github.com/morluto/rea/commit/cfc4b8095c4595d9a7056068f4bb121b5589e2c3))
 * **website:** await language suggestion cases ([#20043](https://github.com/morluto/rea/issues/20043)) ([2f811bb](https://github.com/morluto/rea/commit/2f811bba28c6190dfd53de8bad2768776e6de9ae))
 * **website:** cover theme toggle fallback when translations fail ([#21350](https://github.com/morluto/rea/issues/21350)) ([5ce0302](https://github.com/morluto/rea/commit/5ce0302ccc4b7ac3f0fa1eac676015d72f487491))
 * **website:** expect the label fallback diagnostic ([#21453](https://github.com/morluto/rea/issues/21453)) ([01c41b5](https://github.com/morluto/rea/commit/01c41b52d1ee53e972eaccd911c78e77883bd609))
