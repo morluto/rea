@@ -74,6 +74,24 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             for target in ("panel", "secret", "drawing", "first-invalid")
         ])
 
+    def test_output_for_requires_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<output for="missing&#9;also-missing">Total</output>'
+                '<input id="quantity" value="2"><output id="result" for="quantity">2</output>'
+                '<output for="missing&#10;quantity">Mixed</output>'
+                '<input id="route&nbsp;hint"><output for="route&nbsp;hint">Hint</output>'
+                '<template><output for="inert">Inert</output></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            "index.html: missing form association output[for]: missing",
+            "index.html: missing form association output[for]: also-missing",
+            "index.html: missing form association output[for]: missing",
+        ])
+
     def test_accessible_names_and_descriptions_require_live_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

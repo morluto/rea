@@ -34,6 +34,7 @@ from website_references import (
 )
 
 LEGACY_ORIGIN = "morluto.github.io"
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
     "raw.githubusercontent.com": "/morluto/rea/",
     "github.com": "/morluto/rea/raw/",
@@ -312,6 +313,9 @@ class HtmlReferences(PageMetadata):
                 self.form_targets.append((f"{tag}[form]", attributes["form"]))
             if tag == "label" and attributes.get("for"):
                 self.form_targets.append(("label[for]", attributes["for"]))
+            if tag == "output" and attributes.get("for"):
+                for target in HTML_IDREF_TOKENS.findall(attributes["for"]):
+                    self.form_targets.append(("output[for]", target))
             if tag == "input" and attributes.get("list"):
                 self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
@@ -323,7 +327,7 @@ class HtmlReferences(PageMetadata):
             "aria-details", "aria-errormessage", "aria-flowto",
         ):
             if value := attributes.get(attribute):
-                for target in re.findall(r"[^ \t\n\r\f]+", value):
+                for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
 
     def handle_data(self, data):
