@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const origin = "https://rea.tools";
+const body =
+  '<!doctype html><html lang="en"><head><script type="module" src="/assets/dino-demo.js"></script></head><body>' +
+  '<figure data-dino-demo><svg class="dino-fallback"></svg>' +
+  '<canvas width="600" height="180" tabindex="0" hidden></canvas>' +
+  '<div class="dino-controls" hidden>' +
+  '<button type="button" data-dino-start>Play</button>' +
+  '<button type="button" data-dino-jump>Jump</button>' +
+  '<button type="button" data-dino-reset>Restart</button>' +
+  "<output data-dino-speed>6.0</output>" +
+  '<input type="range" data-dino-slider min="2" max="18" step="0.1" value="6" />' +
+  '<input type="checkbox" data-dino-auto checked /></div>' +
+  '<p data-dino-status role="status">Original rule</p></figure><button type="button" data-speed-check hidden>Run the speed check</button><table><tr><td data-speed-updates="0"></td><td>6.000</td></tr></table><p data-speed-check-status></p></body></html>';
+
+async function dinoPage(t, translations) {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname.startsWith("/assets/dino-"))
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL(`public${url.pathname}`, import.meta.url)),
+      });
+    if (url.pathname === "/assets/i18n.js") return translations(route);
+    return route.abort();
+  });
+  return page;
+}
+
+await test("the dinosaur demo stays playable when translations fail", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  const failureHandled = page.waitForEvent("console", {
+    predicate: (message) =>
+      message.type() === "error" &&
+      message.text().startsWith("Dino demo label translation failed"),
+    timeout: 5000,
+  });
+  await page.goto(`${origin}/`);
+  await failureHandled;
+  await page
+    .locator(".dino-controls")
+    .waitFor({ state: "visible", timeout: 5000 });
+  assert.equal(
+    await page.locator("canvas").isVisible(),
+    true,
+    "the playable canvas replaces the fallback picture",
+  );
+  const start = page.locator("[data-dino-start]");
+  const status = page.locator("[data-dino-status]");
+  await start.click();
+  await status
+    .filter({ hasText: "Running. Space or Jump clears a cactus." })
+    .waitFor({ timeout: 5000 });
+  await start.click();
+  assert.equal(
+    await status.textContent(),
+    "Paused. Press Play to continue.",
+    "the controls keep driving the game without translated labels",
+  );
+});
+
+await test("the dinosaur demo plays while labels are loading", async (t) => {
+  const gate = Promise.withResolvers();
+  const page = await dinoPage(t, async (route) => {
+    await gate.promise;
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: `export const t = (message) => ({
+        "Pause": "Suspendre",
+        "Running. Space or Jump clears a cactus.": "En cours.",
+        "Replayed the recovered rule. All four values match the controlled original-game check when rounded to three decimals.": "Vitesse confirmée."
+      }[message] ?? message);`,
+    });
+  });
+  try {
+    await page.goto(`${origin}/`);
+    const replay = page.locator("[data-speed-check-status]");
+    await page.locator("[data-speed-check]").click({ timeout: 3000 });
+    await replay
+      .filter({ hasText: "Replayed the recovered rule." })
+      .waitFor({ timeout: 3000 });
+    const button = page.locator("[data-dino-start]");
+    const status = page.locator("[data-dino-status]");
+    await button.click({ timeout: 3000 });
+    await status.filter({ hasText: "Running." }).waitFor({ timeout: 3000 });
+    gate.resolve();
+    await status.filter({ hasText: "En cours." }).waitFor({ timeout: 3000 });
+    assert.equal(await button.textContent(), "Suspendre");
+    await replay
+      .filter({ hasText: "Vitesse confirmée." })
+      .waitFor({ timeout: 3000 });
+    assert.equal(
+      await page.locator("[data-speed-updates]").textContent(),
+      "6.000",
+    );
+  } finally {
+    gate.resolve();
+  }
+});
