@@ -2885,6 +2885,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(source[:node.open_end] + translated + source[node.end_start:],
                          source.replace("Read", "Lire").replace("the guide", "le guide"))
 
+    def test_catalog_accepts_self_closing_tspan_in_svg_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figure = root / "website/public/assets/figures/guide.svg"
+            figure.parent.mkdir(parents=True)
+            figure.write_text('<svg><text>Read<tspan dx="2"/> more</text></svg>')
+            template = website_i18n.source_catalog(root)
+            key = ("figure:guide.svg", "Read{ph0} more")
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            catalog.append(polib.POEntry(msgctxt=key[0], msgid=key[1], msgstr="Lire{ph0} plus"))
+            messages, _ = checked_catalog(root, {"code": "fr"}, template, catalog=catalog)
+            self.assertEqual(messages[key], "Lire{ph0} plus")
+
     def test_figure_labels_respect_inherited_translation_exclusions(self):
         source = ('<svg><title>Diagram</title><g translate="NO"><g><text>Protocol</text></g></g>'
                   '<desc data-i18n-skip="">Evidence</desc><text>Results</text></svg>')
