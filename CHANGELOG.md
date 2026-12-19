@@ -72,6 +72,8 @@
 
 - Report a cut Image4 magic as truncated with the observed and required byte counts. [#21607](https://github.com/morluto/rea/pull/21607). Thanks @XiaoBinGan.
 
+- Report a kernel configuration as incomplete when its embedded gzip signature ends after the first byte. [#21681](https://github.com/morluto/rea/pull/21681). Thanks @XiaoBinGan.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Translate website pages that omit closing head or body tags. [#21465](https://github.com/morluto/rea/pull/21465). Thanks @XiaoBinGan.

@@ -16,7 +16,10 @@ import {
   type KernelBuildConfig,
   type KernelBuildConfigEntry,
 } from "../../domain/native/kernelBuildConfig.js";
-import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
+import {
+  hasTruncatedGzipMagic,
+  kernelCompressionCodecAt,
+} from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
@@ -422,9 +425,8 @@ const findConfig = async (
     const magicProbe = await openingMarkers.probe(gzipAt, 16);
     if (codecAt(magicProbe, 0) !== "gzip") {
       if (
-        magicProbe.length === 1 &&
-        magicProbe[0] === 0x1f &&
-        gzipAt + magicProbe.length === span.size
+        gzipAt + magicProbe.length === span.size &&
+        hasTruncatedGzipMagic(magicProbe)
       ) {
         truncated = true;
         break;

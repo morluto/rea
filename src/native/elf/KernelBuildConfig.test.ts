@@ -837,10 +837,22 @@ it("reports an IKCFG gzip magic cut to its first byte as incomplete", async () =
   expect(report.coverage.status).toBe("partial");
 });
 
-it("keeps an IKCFG opening marker without a gzip magic byte absent", async () => {
-  const report = await parse(Buffer.from("IKCFG_ST", "latin1"));
-  expect(report.config).toMatchObject({ status: "absent", reason: null });
-});
+it.each([
+  ["no bytes", []],
+  ["a different first byte", [0x2f]],
+  ["a different second byte", [0x1f, 0x00]],
+] as const)(
+  "keeps an IKCFG opening marker followed by %s absent",
+  async (_, suffix) => {
+    const bytes = Buffer.concat([
+      Buffer.from("IKCFG_ST", "latin1"),
+      Buffer.from(suffix),
+    ]);
+    const report = await parse(bytes);
+    expect(report.config).toMatchObject({ status: "absent", reason: null });
+    expect(report.coverage.status).toBe("complete");
+  },
+);
 
 it("ignores marker bytes inside a gzip member", async () => {
   const bytes = Buffer.concat([
