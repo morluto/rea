@@ -403,7 +403,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasHermesBytecodeHeader(prefix, fileSize)
       ? { state: "recognized", format: "hermes-bytecode" }
       : undefined,
-  when("windows-shortcut", hasWindowsShortcutHeader),
+  ({ prefix, fileSize }) =>
+    hasWindowsShortcutHeader(prefix, fileSize)
+      ? { state: "recognized", format: "windows-shortcut" }
+      : undefined,
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
   ({ prefix, fileSize }) =>
