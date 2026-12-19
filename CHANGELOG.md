@@ -32,6 +32,8 @@
 
 - Tell people to add the REA registration, not refresh it, when doctor finds a client with no REA registration. [#21784](https://github.com/morluto/rea/pull/21784). Thanks @Plastic-time.
 
+- Keep edits to the detailed duplication check and its npm hooks on the code CI lane instead of also starting installed-package runtime checks. Thanks @Plastic-time.
+
 - Keep the full CI test fallback for fixture paths shown only in comments and for dynamic relative import arguments. [#21513](https://github.com/morluto/rea/pull/21513). Thanks @2SinceJuly.
 
 - Read and edit REA user settings saved with a UTF-8 byte order mark, such as files written by Windows PowerShell 5.1 with `Set-Content -Encoding utf8`. [#21794](https://github.com/morluto/rea/pull/21794). Thanks @Plastic-time.
