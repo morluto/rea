@@ -412,7 +412,9 @@ class WebsiteMarkdownReferenceChecks(unittest.TestCase):
                 '<style>.hero { background: url(./missing-style.png) }</style>\n\n'
                 '<div style="background: url(\'./missing-inline.png\')"></div>\n\n'
                 '<div style="background: url(https://example.org/from-style-attr.png)"></div>\n\n'
-                '<style>.other { background: url(https://example.org/from-style-block.png) }</style>\n',
+                '<style>.other { background: url(https://example.org/from-style-block.png) }</style>\n\n'
+                'Before <style>.inline { background: url(./missing-paragraph.png); '
+                'cursor: url(https://example.org/from-style-paragraph.cur), auto }</style> after.\n',
                 encoding="utf-8",
             )
             links = AUDIT.external_links(root).links
@@ -420,10 +422,12 @@ class WebsiteMarkdownReferenceChecks(unittest.TestCase):
         self.assertEqual(set(links), {
             "https://example.org/from-style-attr.png",
             "https://example.org/from-style-block.png",
+            "https://example.org/from-style-paragraph.cur",
         })
         self.assertEqual(errors, [
             "website/guide.md: missing repository target: ./missing-style.png",
             "website/guide.md: missing repository target: ./missing-inline.png",
+            "website/guide.md: missing repository target: ./missing-paragraph.png",
         ])
 
 
