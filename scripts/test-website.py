@@ -3037,6 +3037,34 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<table><tr><td><em>One<td>Two</table>")
 
+    def test_omitted_option_end_tags_keep_choices_translatable(self):
+        source = (
+            "<main><select><option>English<option>French</select>"
+            '<select><optgroup label="A"><option>One<option>Two'
+            '<optgroup label="B"><option>Three<hr><option>Four</select>'
+            "<datalist><option>Alpha<option>Beta</datalist></main>"
+        )
+        separator = next(node for node in Document(source).nodes if node.tag == "hr")
+        self.assertEqual(separator.parent.tag, "select")
+        units = ["English", "French", "One", "Two", "Three", "Four", "Alpha", "Beta"]
+        translations = {
+            "English": "Anglais", "French": "Français", "One": "Un",
+            "Two": "Deux", "Three": "Trois", "Four": "Quatre", "Alpha": "Alfa", "Beta": "Bêta",
+        }
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")], units,
+        )
+        messages = {("page:guide", text): translations[text] for text in units}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><select><option>Anglais<option>Français</select>"
+            '<select><optgroup label="A"><option>Un<option>Deux'
+            '<optgroup label="B"><option>Trois<hr><option>Quatre</select>'
+            "<datalist><option>Alfa<option>Bêta</datalist></main>",
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<select><option><em>One<option>Two</select>")
+
     def test_omitted_paragraphs_close_with_implicit_list_items(self):
         source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
         self.assertEqual(
