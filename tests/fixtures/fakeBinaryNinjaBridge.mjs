@@ -239,6 +239,10 @@ const handle = (request) => {
     send({ id, ok: false, error: { code, message, details } });
   switch (op) {
     case "health":
+      if (mode === "hang-health") {
+        process.stderr.write("health requested\n");
+        return undefined;
+      }
       return reply({
         open: open && mode !== "health-closed",
         core_version: mode === "health-core" ? "changed" : ready.core_version,
@@ -246,6 +250,7 @@ const handle = (request) => {
           ? {
               analysis_state: "IdleState",
               path: mode === "health-path" ? "wrong" : openPath,
+              string_count: strings.length,
             }
           : {}),
       });
@@ -286,7 +291,6 @@ const handle = (request) => {
           endianness: "LittleEndian",
           analysis_state: "IdleState",
           function_count: functions.length,
-          string_count: strings.length,
           segment_count: 3,
           has_symbols: true,
           relocatable: true,
