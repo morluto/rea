@@ -197,22 +197,28 @@ unavailable. It does not assume an inaccessible sidecar is absent. Use the
 application's supported consistent offline export or copy workflow to place
 the complete known file set at a shorter path.
 
-With `detail` omitted, complete Evidence is returned when it fits the
+`inspect_sqlite_database` is an agent-budget operation. With `detail` omitted,
+the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained `summary` otherwise: database and WAL identity, engine,
-encoding, schema scope and object counts, and the selected row window
-(table, column count, returned rows, order and next offset) without cell
-values. `detail: "complete"` always returns everything. `inspect_analysis_view`
-kind `evidence-json` pages the complete record without reopening the database,
-so its offsets page the retained result, while `row_offset` selects new
-database rows. The CLI accepts
-`--detail summary --evidence_output /absolute/path/sqlite.json` to save the
-complete Evidence and print the summary.
+which defaults to 32,768 compact JSON bytes. Larger results include
+`delivery` facts and return a summary when it also fits: database and WAL
+identity, engine, encoding, schema scope and object counts, and the selected
+row window (table, column count, returned rows, order and next offset) without
+cell values. When the summary is withheld, the CLI prints the delivery facts
+and MCP returns `resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. Follow `delivery.next` when
+present to page the complete Evidence through `inspect_analysis_view` kind
+`evidence-json` without reopening the database. Its offsets page the retained
+result, while `row_offset` selects new database rows.
+`--detail complete` / `detail: "complete"` requests the full Evidence inline
+even when it exceeds the agent result budget; the MCP transport limit still
+applies. Other MCP sessions deliver complete Evidence within that limit.
 
-MCP also applies its configured response budget to the complete Evidence
-envelope. If delivery exceeds that budget, it reports a transport constraint
-with guidance for exporting retained Evidence, requesting a matching larger
-client/server response budget or using complete CLI JSON output.
+The CLI accepts `--detail summary --evidence_output /absolute/path/sqlite.json`
+to retain the complete Evidence in a bundle of your choosing and print the
+summary. An MCP server without Evidence retention refuses explicit summary
+before scanning and returns complete Evidence when `detail` is omitted.
 
 A cancellation received after the worker has completed does not erase the
 completed observation. If subsequent private-root cleanup fails, the error

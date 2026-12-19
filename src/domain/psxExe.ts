@@ -56,21 +56,12 @@ const truncatedHeader = (fileSize: number) =>
     },
   );
 
-export type PsxExeClaim =
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string };
-
 export const psxExeRecognition = (
   prefix: Uint8Array,
   fileSize: number,
-): PsxExeClaim | undefined => {
+): { readonly state: "recognized" } | undefined => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0) return undefined;
   if (!hasPsxExeMagic(prefix)) return undefined;
-  if (fileSize < PSX_EXE_HEADER_BYTES)
-    return {
-      state: "refused",
-      reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
-    };
   return { state: "recognized" };
 };
 

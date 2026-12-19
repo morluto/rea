@@ -8,6 +8,21 @@ const malformed = (detail: string): never => {
   throw new BinaryFormatFailure("malformed", detail);
 };
 
+const FDT_MIN_HEADER_BYTES = 28;
+
+const truncatedHeader = (availableBytes: number, requiredBytes: number) => {
+  throw new BinaryFormatFailure(
+    "truncated",
+    `FDT header is truncated: ${availableBytes} bytes, expected ${requiredBytes}`,
+    {
+      format: "devicetree",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes, requiredBytes },
+    },
+  );
+};
+
 export const hasDevicetreeMagic = (prefix: Buffer): boolean =>
   prefix.length >= 4 &&
   new BinaryReader(prefix, false, "devicetree").u32(0) === FDT_MAGIC;
@@ -21,8 +36,11 @@ export const readDevicetreeHeader = (
   structureEnd: number;
   reservationEnd: number;
 } => {
-  if (bytes.length < 28)
-    throw new BinaryFormatFailure("malformed", "Truncated FDT header");
+  if (bytes.length < FDT_MIN_HEADER_BYTES) {
+    if (!hasDevicetreeMagic(bytes))
+      malformed("Not a flattened devicetree blob");
+    truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
+  }
   const reader = new BinaryReader(bytes, false, "devicetree");
   const magic = reader.u32(0);
   if (magic !== FDT_MAGIC)
@@ -38,8 +56,7 @@ export const readDevicetreeHeader = (
       `FDT version ${version} with last_comp_version ${lastCompatibleVersion} is unsupported; supported versions are 16, 17 and later versions backwards compatible with 17`,
     );
   const headerBytes = version >= 17 ? FDT_MAX_HEADER_BYTES : 36;
-  if (bytes.length < headerBytes)
-    throw new BinaryFormatFailure("malformed", "Truncated FDT header");
+  if (bytes.length < headerBytes) truncatedHeader(bytes.length, headerBytes);
   const header: DevicetreeHeader = {
     magic,
     totalsize: reader.u32(4),

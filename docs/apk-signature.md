@@ -70,7 +70,10 @@ verified rotation. Partial decoding and its reason remain visible even when a
 lineage page contains no rows. A weak cache reuses validated immutable report
 facts; each read checks its parent subject, and new file inspections read again.
 
-CLI defaults to complete delivery. A compact one-shot response requires a complete
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and a retained summary or delivery note otherwise. Pass `--detail complete` to require complete
+delivery. A compact one-shot response with a selected page requires a complete
 Evidence export:
 
 ```sh

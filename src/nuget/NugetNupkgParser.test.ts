@@ -980,6 +980,34 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   ).toBe(true);
 });
 
+it.each([
+  ["other.nuspec", "root-nuspec", 2],
+  ["demo.package.nuspec", "opc-relationship", 1],
+] as const)(
+  "reports missing OPC targets once per part alongside %s",
+  async (second, source, missingCount) => {
+    const bytes = await nugetNupkgFixture({
+      relationships: manifestRels(
+        "./part/../Gone.nuspec",
+        "/gone.nuspec",
+        second,
+      ),
+    });
+    const report = await parseFixtureReport(bytes);
+    expect(report.nuspec).toMatchObject({
+      path: "Demo.Package.nuspec",
+      source,
+    });
+    expect(report.identity?.id).toBe("Demo.Package");
+    const missing = report.limitations.filter((line) =>
+      line.includes("is missing from the package"),
+    );
+    expect(missing).toHaveLength(missingCount);
+    expect(missing[0]).toContain('"./part/../Gone.nuspec"');
+    if (missingCount === 2) expect(missing[1]).toContain('"other.nuspec"');
+  },
+);
+
 it("follows multiple relationship spellings of a single physical manifest", async () => {
   const bytes = await packageWithRelatedNuspec(
     manifestRels("/CONTENT/OTHER.nuspec", "/content/./Other.nuspec"),

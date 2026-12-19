@@ -37,7 +37,11 @@ are malformed. A named Mach-O section is also malformed when it declares zero-fi
 or falls outside its containing segment's file or virtual address range. A confirmed
 section graph requires a complete Mach-O load command table. An absent
 trailer without a named section does not establish a Bun graph. Unknown enum values
-remain raw, with a null name.
+remain raw, with a null name. Bytes inside the declared graph data that no module
+region, the module table, or `compile_exec_argv` references are reported with
+unknown coverage and a limitation naming their count and first offset, while the
+referenced modules remain available. This includes zero-filled alignment padding
+written before bytecode, which no pointer references.
 
 Bun 1.4.3 and later can write one linked bytecode payload for all modules
 (`flags` bit 13, `HAS_LINKED_BYTECODE_PAYLOAD`). Each module's bytecode pointer

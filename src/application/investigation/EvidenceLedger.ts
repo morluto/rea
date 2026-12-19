@@ -600,6 +600,16 @@ export class EvidenceLedger {
     };
   }
 
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    const exact = this.#unknownHeads.get(prefix);
+    const heads = exact === undefined ? this.#headsForQuery({}) : [exact];
+    const ids: string[] = [];
+    for (const head of heads)
+      if (head.status !== "resolved" && head.unknown_id.startsWith(prefix))
+        ids.push(head.unknown_id);
+    return ids;
+  }
+
   verifyUnknownResolution(
     unknownId: string,
   ): ReturnType<UnknownRegistryPort["verifyUnknownResolution"]> {

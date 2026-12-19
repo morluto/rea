@@ -77,7 +77,7 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
@@ -236,6 +236,10 @@ export const bindSessionDerivedTools = ({
   },
   compare_artifacts: {
     admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { evidenceForAnalysis, signal, resources }) => {
@@ -265,6 +269,10 @@ export const bindSessionDerivedTools = ({
   },
   compare_bundles: {
     admission: "sdk",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { signal, resources }) => {
@@ -672,7 +680,7 @@ export const bindSessionRecordTools = ({
         "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
-      if (signal.aborted)
+      if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
       const imported = session.importEvidenceBundle(loaded.value);
       return imported.ok

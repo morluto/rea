@@ -45,20 +45,24 @@ unchanged. Restart the client after applying the update.
 If doctor reports a saved session path that still resolves, run setup to
 refresh that registration before the session directory is removed.
 
-If a runtime manager removes the registered executable and no surviving alias
-was available, doctor reports its identity as unknown and setup retains the
-registration. REA does not infer that an arbitrary missing executable was Node
-from its script argument. Back up the client's configuration, verify the absolute
-path and supported version of the runtime you intend to use, then update only
-the runtime command, preserving the REA script arguments and other settings.
-Rerun setup to review the registration and restart the client.
+If a runtime manager removes the registered executable, run
+`rea doctor --client <client-id> --json` before editing the configuration.
+Check `command_identity` separately from the registration's readiness `state`:
 
-Doctor JSON records each registration's `command_identity` as `owned`, `foreign`,
-or `unknown`, separately from its readiness `state`. A launcher of another
-installed `rea-agents` package or runtime is `owned` with a `stale` state. An
-invalid timeout or client policy can leave ownership established. Setup uses that recorded observation for
-its default client selection, then inspects selected configuration again before
-planning writes; a missing or unreadable launcher remains unknown.
+- **`owned` and `stale`:** the launcher may point to another REA installation
+  or runtime. Even if Node or Bun is gone, REA can recognize the saved script
+  as the declared CLI of an installed `rea-agents` package. Preview the scoped
+  setup plan above, approve the new launcher and restart the client. For a
+  removed npm cache entry, see
+  [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
+- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+  the configuration and verify the launcher before following doctor's recovery
+  instructions. A script argument alone does not identify an arbitrary missing
+  executable as Node.
+
+An invalid timeout or client policy can leave ownership established. Setup
+uses the recorded observation for its default client selection, then inspects
+the selected configuration again before planning writes.
 
 A retained command does not prove the client selects it. Doctor also checks
 that client's native transport selectors; a higher-priority remote selector can
@@ -204,9 +208,15 @@ rea setup --client codex --tool-catalog-profile hot-cold
 The plan shows `REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` before approval. This
 selects server catalog loading; enable and verify the client's catalog refresh
 separately. Setup preserves its existing feature flags and tool approval lists.
-To restore upfront advertisement, use `--tool-catalog-profile full`, then
-reconnect. Omitting the option preserves the saved profile and keeps `full` for
-a new registration. Existing explicit environment selections are also retained.
+To advertise all tools in the selected families upfront, use
+`--tool-catalog-profile full`, then reconnect. Omitting the option preserves
+the saved profile and keeps `full` for a new registration.
+
+Changing the profile leaves the family selection in place. For example, if you
+previously selected `--tool-families session`, switching to `full` still exposes
+only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
+from REA's registration and restart the client. Omitting `--tool-families`
+during setup preserves the saved selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit
@@ -1148,6 +1158,14 @@ working directory up to the Git root, or only the working directory outside a
 Git repository. A same-named server there overrides the user entry, and doctor
 reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
 row from the workspace file in `DIR`.
+
+REA can inspect and remove an existing Amp workspace entry, but
+`rea mcp add --agent amp --no-global` cannot create one. Including Amp in a
+project-only request rejects the entire selection with
+`AMP_PROJECT_SCOPE_UNSUPPORTED` before any client settings change. Keep
+`--no-global` and omit `--agent amp` to register the other project clients.
+If you want a user-wide Amp registration, run `rea mcp add --agent amp`
+separately.
 
 Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
 block a server. Doctor reports workspace approval as unknown. Run

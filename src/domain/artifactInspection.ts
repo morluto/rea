@@ -435,12 +435,11 @@ const formatProbes = (
         row.format_metadata?.kind === "dfuse-element",
     )
       ? [
-          {
-            operation: "open_binary",
-            rationale:
-              "Extract regions with extract_artifact, then open one with format raw-binary, a caller-chosen architecture, and entry_point set to the region start address (raw-binary maps file offset 0 at entry_point).",
-            authority: "native-analysis-provider",
-          },
+          extractionProbe(
+            "Select the region with occurrence_ids. It may contain only data. " +
+              "For suspected code, try inspect_firmware_architecture_candidates on the extracted file. Confirm the CPU and addresses from device or build information. " +
+              "Use the default raw-binary mapping only for a confirmed code entry at offset zero. For Cortex-M, set architecture_variant and base_address. Omit entry_point to derive Reset from a known vector table.",
+          ),
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
@@ -1004,13 +1003,48 @@ export const artifactInspectionSources = (
   );
 };
 
+const validatedInspectionSnapshots = new WeakSet<object>();
+
+const isValidatedInspectionSnapshot = (
+  value: unknown,
+): value is ArtifactInspectionResult =>
+  typeof value === "object" &&
+  value !== null &&
+  validatedInspectionSnapshots.has(value);
+
+const borrowValidatedInspection = (
+  input: unknown,
+  parsed: ArtifactInspectionResult,
+): ArtifactInspectionResult => {
+  if (!canBorrowParsedJsonSnapshot(input, parsed)) return parsed;
+  validatedInspectionSnapshots.add(input);
+  return input;
+};
+
+export const parseArtifactInspectionResult = (
+  input: unknown,
+): ArtifactInspectionResult =>
+  isValidatedInspectionSnapshot(input)
+    ? input
+    : borrowValidatedInspection(
+        input,
+        artifactInspectionResultSchema.parse(input),
+      );
+
 export const readArtifactInspectionSources = (
-  result: unknown,
+  evidence: Evidence,
 ): Result<readonly Evidence[], EvidenceIntegrityError> => {
+  const result =
+    immutableJsonSnapshotMember(evidence, "normalized_result") ??
+    evidence.normalized_result;
+  if (isValidatedInspectionSnapshot(result))
+    return ok(artifactInspectionSources(result));
   const parsed = readEvidencePayload(artifactInspectionResultSchema, result);
-  if (!parsed.ok) return parsed;
-  const inspection = canBorrowParsedJsonSnapshot(result, parsed.value)
-    ? result
-    : parsed.value;
-  return ok(artifactInspectionSources(inspection));
+  return parsed.ok
+    ? ok(
+        artifactInspectionSources(
+          borrowValidatedInspection(result, parsed.value),
+        ),
+      )
+    : parsed;
 };

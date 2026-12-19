@@ -284,7 +284,6 @@ public class ReaJadxMetadataRegression {
     System.out.println("RAW_CLASS_SELECTOR_REGRESSION_PASS nested=true metadata=true references=true");
   }
 
-  /** Source generation can populate def_pos; it must not change reference identity. */
   private static JsonObject referenceIdentities(JsonObject references) {
     JsonObject identity = references.deepCopy();
     for (JsonElement item : identity.getAsJsonArray("items"))

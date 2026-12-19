@@ -37,6 +37,17 @@ if (group === "selected") {
     ...process.env,
     VITEST_BLOB_LABEL: `selected-${shard.split("/")[0]}`,
   };
+} else if (group === "focused-selected") {
+  const plan = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
+  if (plan.mode !== "selected" || arguments_.length !== 0)
+    throw new Error(
+      "Focused tests require a selected inventory and no arguments",
+    );
+  runner = [
+    resolve("scripts/run-development-tests.mjs"),
+    "focused",
+    ...plan.files,
+  ];
 } else if (group === "fast-built") {
   const [shard, ...rest] = arguments_;
   if (rest.some((argument) => /^--shard(?:=|$)/u.test(argument)))
@@ -63,7 +74,9 @@ if (group === "selected") {
     built: BUILT_TEST_PROJECTS,
   }[group];
   if (!projects)
-    throw new Error("Expected source, built, fast-built or selected tests");
+    throw new Error(
+      "Expected source, built, fast-built, selected or focused-selected tests",
+    );
   runner = [
     resolve("node_modules/vitest/vitest.mjs"),
     "run",

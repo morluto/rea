@@ -70,6 +70,8 @@ module TriageLabels
           pullRequest(number: $number) {
             state
             title
+            changedFiles
+            files(first: 100) { totalCount nodes { path } pageInfo { hasNextPage } }
             labels(first: 100) { totalCount nodes { name } }
             closingIssuesReferences(first: 100, after: $endCursor) {
               nodes { repository { nameWithOwner } labels(first: 100) { nodes { name } } }
@@ -82,6 +84,7 @@ module TriageLabels
     projection = <<~JQ
       .data.repository.pullRequest | {
         state, title, label_count: .labels.totalCount, labels: [.labels.nodes[].name],
+        changed_files: .changedFiles, files: .files,
         linked_issues: [.closingIssuesReferences.nodes[] | {repo: .repository.nameWithOwner, labels: [.labels.nodes[].name]}]
       } | @json
     JQ
@@ -105,7 +108,18 @@ module TriageLabels
         issue.fetch("repo").casecmp?(repo) ? issue.fetch("labels") : []
       end
     end
-    {title: title, labels: existing, linked_labels: linked_labels}
+    page = item["files"]
+    paths = page&.dig("nodes")&.map { |node| node&.dig("path") }
+    if paths && page.dig("pageInfo", "hasNextPage") == false &&
+       paths.length == page["totalCount"] && paths.length == item["changed_files"] &&
+       paths.all? { |path| path.is_a?(String) }
+      files = paths
+    else
+      pages = request.call("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
+                           "--jq", "[.[].filename] | @json")
+      files = pages.each_line.flat_map { |line| JSON.parse(line) }
+    end
+    {title: title, labels: existing, linked_labels: linked_labels, files: files}
   end
 
   def self.pr_numbers(repo, repository_id, run, request)
@@ -148,10 +162,7 @@ module TriageLabels
       item = pr_label_inputs(repo, number, read)
       return unless item
 
-      pages = read.call("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
-                        "--jq", "[.[].filename] | @json")
-      files = pages.each_line.flat_map { |page| JSON.parse(page) }
-      labels = for_pr(config, item.fetch(:title), files, item.fetch(:linked_labels))
+      labels = for_pr(config, item.fetch(:title), item.fetch(:files), item.fetch(:linked_labels))
       existing = item.fetch(:labels)
     else
       item = JSON.parse(read.call(issue_path))

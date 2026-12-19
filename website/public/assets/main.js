@@ -46,7 +46,7 @@ async function initializeGitHubStars(t) {
 }
 
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js");
+  const { t } = await import("./i18n.js").catch(englishLabels);
 
   function initializeCopyButtons() {
     document.querySelectorAll("[data-copy]").forEach((button) => {
@@ -132,16 +132,32 @@ async function initializeWebsite() {
 
   initializeStepComparisons();
 
+  const isPlainClick = (event) =>
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey;
+
   function initializeLinkedDetails() {
+    const findTarget = (name) =>
+      document.getElementById(name) ??
+      Array.from(document.getElementsByName(name)).find(
+        (element) => element instanceof HTMLAnchorElement,
+      );
+
     const revealTarget = (fragment) => {
-      if (!fragment.startsWith("#")) return;
-      let id;
-      try {
-        id = decodeURIComponent(fragment.slice(1));
-      } catch {
-        return;
+      const name = fragment.slice(1).split(":~:", 1)[0];
+      if (!fragment.startsWith("#") || !name) return;
+      let target = findTarget(name);
+      if (!target) {
+        try {
+          target = findTarget(decodeURIComponent(name));
+        } catch {
+          return;
+        }
       }
-      const target = document.getElementById(id);
       let opened = false;
       for (let element = target; element; element = element.parentElement) {
         if (element instanceof HTMLDetailsElement && !element.open) {
@@ -155,9 +171,9 @@ async function initializeWebsite() {
       revealTarget(window.location.hash),
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", () =>
-        revealTarget(link.getAttribute("href")),
-      );
+      link.addEventListener("click", (event) => {
+        if (isPlainClick(event)) revealTarget(link.hash);
+      });
     });
     revealTarget(window.location.hash);
   }
@@ -175,6 +191,7 @@ async function initializeWebsite() {
     updateVisibility();
 
     link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) return;
       event.preventDefault();
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
@@ -238,3 +255,10 @@ function initializeSectionCopy(t) {
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
+
+function englishLabels(cause) {
+  console.error("Website label translation failed", cause);
+  return {
+    t: (message, { count } = {}) => message.replace("{count}", () => count),
+  };
+}

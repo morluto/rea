@@ -15,10 +15,22 @@ saves the complete Evidence as a new bundle and prints a summary view with the
 distribution name and version, file name tags, `WHEEL` fields, `RECORD` state
 counts, top-level names, coverage, and counts of requirements, entry points,
 native extensions, contents and limitations. MCP `detail: "summary"` returns
-the same summary and retains the complete Evidence in the session. With
-`detail` omitted, complete Evidence is returned when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the summary otherwise; `detail: "complete"` always returns everything.
+the same summary and retains the complete Evidence in the session.
+
+With `detail` omitted, the CLI returns complete Evidence when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger reports, it prints delivery facts and includes the summary only
+if it fits. Follow `delivery.next` to page a retained report. If the CLI
+could not retain it, use `delivery.rerun.retained` to save it on a new run.
+
+MCP applies this budget when the session retains Evidence and offers
+`inspect_analysis_view`. If the summary is too large or cannot be retained,
+MCP returns `resource_constraint`. Page the complete report using
+`details.reported_limits.agent_budget.next`. Sessions without retention or
+paging use complete delivery.
+
+Use CLI `--detail complete` or MCP `detail: "complete"` to bypass the agent
+result budget. The MCP transport limit still applies.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -71,21 +83,25 @@ outside `.dist-info` and `.data`.
 
 Each member's `record` state compares it with its `RECORD` row:
 
-| State                   | Meaning                                                                           |
-| ----------------------- | --------------------------------------------------------------------------------- |
-| `verified`              | The digest matches, along with any usable size declared in the row                |
-| `hash-mismatch`         | The bytes were hashed and the digest differs                                      |
-| `size-mismatch`         | The row's size differs from the member's size                                     |
-| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                       |
-| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512                 |
-| `not-listed`            | `RECORD` has no row for the member                                                |
-| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design     |
-| `not-verified`          | Nothing was compared: no usable `RECORD`, an encrypted member, or the hash budget |
+| State                   | Meaning                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `verified`              | The digest matches, along with any usable size declared in the row             |
+| `hash-mismatch`         | The bytes were hashed and the digest differs                                   |
+| `size-mismatch`         | The row's size differs from the member's size                                  |
+| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                    |
+| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512              |
+| `not-listed`            | `RECORD` has no row for the member                                             |
+| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design  |
+| `not-verified`          | No digest check due to missing record data, encryption, unknown size or budget |
 
-A row names a member by its stored ZIP name or by its logical path, so a member
-stored as `./demo/a.py` matches a row spelled either way. Rows are read as
-Python's `csv.reader` reads them: a quote opens a quoted field only at the start
-of a field.
+REA looks up the stored ZIP name first and falls back to the logical path
+only if no well-formed row names the stored member. For a member stored as
+`./demo/a.py`, a row for `./demo/a.py` takes precedence over `demo/a.py`
+even if the latter appears first. A digest mismatch on the stored name
+does not trigger a second comparison against the logical path.
+
+Rows are read as Python's `csv.reader` reads them. A quote opens a quoted
+field only at the start of a field.
 
 `record_states` counts members by state. `record` reports the `RECORD` path,
 its decoded byte length, its row count, `rows_without_member` (row paths that
@@ -93,8 +109,8 @@ name no file member), and any `RECORD.jws` or `RECORD.p7s` members, which are
 listed and not verified. `rows_without_member` holds at most `max_entries`
 paths. `rows_without_member_omitted` counts the rest. Each row contains a
 nonempty path, an empty or `algorithm=digest` hash, and a size field that can
-be empty. The report counts malformed rows in a limitation and omits them. When a path has more than one
-row, members are compared with the first.
+be empty. The report counts malformed rows in a limitation and omits them.
+For repeated rows with the same path spelling, the first well-formed row wins.
 
 A `verified` member matches the digest the wheel itself declares. That does not
 establish who built the wheel or that it is the file a package index published;
@@ -112,10 +128,16 @@ default (16 MiB maximum). Exceeding one of these budgets fails without a
 partial result and names the control to raise.
 
 `max_verified_bytes` bounds the total expanded member bytes hashed against
-`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). It bounds time, not
-memory: members are hashed as a stream. Members past the budget are reported as
-`not-verified`, coverage is `partial`, and a limitation gives their count; the
-call still succeeds. `0` skips hashing and returns the inventory and metadata.
+`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). REA hashes members
+as a stream. If a member exceeds the
+remaining budget, REA marks it `not-verified` and continues without spending
+those bytes. With three bytes left, REA can skip a nine-byte member and
+still verify a later three-byte member. Coverage is `partial` and a limitation
+counts the skipped members. Raise `--max-verified-bytes` to retry.
+
+A zero budget skips digest checks. REA still compares usable `RECORD` sizes
+with the ZIP sizes for unencrypted members with supported hashes, so
+`size-mismatch` can appear even when `coverage.verified_bytes` is zero.
 
 Invalid ZIP input, including a member whose data fails its ZIP checksum while
 being hashed, fails without a partial inventory. A missing, duplicated,

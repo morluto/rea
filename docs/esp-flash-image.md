@@ -14,6 +14,12 @@ headers, segments, integrity and descriptors appear in the root
 `bootloader_common_loader.c`, `bootloader_utility.c` and each chip's
 `esp_rom_caps.h`).
 
+A download can end after the application and before the end of its
+partition. When the decoder reaches the checksum and any declared
+appended SHA-256 in a short partition, the inventory reports how many
+bytes it found through that point. This describes the captured range.
+Check integrity separately. A later signature sector may be missing.
+
 ## Recognition
 
 A file is a flash image when REA finds a partition table in the entry
@@ -62,6 +68,21 @@ outcome, not a malformed file: flash encryption, which encrypts the
 bootloader and the table, is one cause. When a table is found without a
 located bootloader and `flash_offset` is omitted, a limitation says that
 each partition's file offset assumes the dump starts at flash `0x0`.
+
+### A dump cut inside a partition table entry
+
+If the table at the default or selected offset begins with `0x50AA` and
+the dump ends partway through an entry, inspection can report a
+`truncated` failure for `partition_table`. The offset is the start of
+the incomplete entry in the file. The byte counts refer to that entry
+alone. For example, a table starting at `0x8000` in a dump ending at
+`0x802A` has 10 of the required 32 bytes at `0x8020`.
+
+For a shifted dump, subtract `flash_offset` from the table's flash address
+before comparing it with the reported file offset. If the dump starts at
+`0x1000`, the first entry of a table at flash address `0x8000` starts at
+file offset `0x7000`. Recover the missing bytes from the original capture.
+An end exactly between entries does not establish a cut entry.
 
 ## Caller inputs
 
@@ -179,9 +200,27 @@ classification of each segment that is mapped, loaded or unclassified),
 builds apart (an app's `project_name`, `version`, `idf_ver`,
 `secure_version` and `app_elf_sha256`; a bootloader's `version`, `idf_ver`
 and `secure_version`), the `checksum` and `appended_sha256` statuses,
-`coverage` and `limitations`. The default complete detail keeps the full
-facts, every segment included, and the summary's `inventory_evidence_ids`
-name the Evidence that holds them.
+`coverage` and `limitations`. The summary's `inventory_evidence_ids` name the
+Evidence that holds the full facts, every segment included.
+
+With `detail` omitted, the CLI and MCP return complete Evidence inline when it
+fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger result can use a retained
+summary when the summary fits and can be retained. MCP budgeted delivery
+requires a session with Evidence retention and paging. `detail: "complete"`
+requests the full facts inline, every segment included, even when they exceed
+the agent result budget. The MCP transport limit still applies.
+
+When the summary itself exceeds the budget or cannot be retained, the CLI
+prints the retention and paging details. MCP returns `resource_constraint`
+with the paging call at `details.reported_limits.agent_budget.next`.
+
+```sh
+rea inspect-artifact /absolute/path/to/flash.bin --json
+rea inspect-artifact /absolute/path/to/flash.bin --detail summary \
+  --evidence_output /absolute/path/to/flash.bundle.json --json
+```
 
 `erased` is the bootloader's view: with no image header at the start of the
 slot, it finds no app there. An erased slot can still hold data further in,

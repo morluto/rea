@@ -37,7 +37,7 @@
   });
 
   const initializeToggle = async (button) => {
-    const { t } = await import("./i18n.js");
+    let t = (message) => message;
     const updateLabel = () => {
       const label =
         root.dataset.theme === "dark"
@@ -57,6 +57,13 @@
       applyTheme();
     });
     updateLabel();
+    try {
+      const { t: translate } = await import("./i18n.js");
+      t = translate;
+      updateLabel();
+    } catch (cause) {
+      console.error("Theme label translation failed", cause);
+    }
   };
   document.addEventListener("DOMContentLoaded", () => {
     const button = document.querySelector("[data-theme-toggle]");

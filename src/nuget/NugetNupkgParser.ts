@@ -376,19 +376,33 @@ const findNuspec = (
   limitations: string[],
 ) => {
   if (targets?.length) {
-    const targetKeys = new Set(
-      targets.map(({ lookup }) => opcPartNameKey(lookup)),
-    );
+    const parts = new Map<
+      string,
+      { display: string | null; matched: boolean }
+    >();
+    for (const { lookup, display } of targets) {
+      const key = opcPartNameKey(lookup);
+      if (!parts.has(key)) parts.set(key, { display, matched: false });
+    }
     let member: (typeof files)[number] | undefined;
+    let ambiguous = false;
     for (const file of files) {
-      if (!targetKeys.has(opcPartNameKey(file.name))) continue;
-      if (member !== undefined) {
-        limitations.push(
-          "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
-        );
-        return undefined;
-      }
+      const part = parts.get(opcPartNameKey(file.name));
+      if (part === undefined) continue;
+      part.matched = true;
+      if (member !== undefined) ambiguous = true;
       member = file;
+    }
+    for (const { display, matched } of parts.values())
+      if (!matched)
+        limitations.push(
+          `OPC manifest relationship Target ${targetLabel(display)} is missing from the package; identity was not decoded from that path.`,
+        );
+    if (ambiguous) {
+      limitations.push(
+        "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
+      );
+      return undefined;
     }
     if (member !== undefined) {
       const name = member.name;
@@ -398,10 +412,6 @@ const findNuspec = (
         );
       return { member, source: "opc-relationship" } as const;
     }
-    if (targets.length === 1)
-      limitations.push(
-        `OPC manifest relationship Target ${targetLabel(targets[0]!.display)} is missing from the package; identity was not decoded from that path.`,
-      );
   }
   const rootNuspecs = files.filter(
     (file) =>

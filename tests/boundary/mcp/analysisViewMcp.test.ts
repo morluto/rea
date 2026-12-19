@@ -886,10 +886,14 @@ it("projects opted-in query names identically from retained and portable MCP Evi
 
 it("discovers an oversized native dossier by exact metadata and reads its retained view", async () => {
   const { client, session } = await connect();
-  const advertised = (await client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_analysis_view",
+  const { tools } = await client.listTools();
+  expect(tools.some((tool) => tool.name === "inspect_analysis_view")).toBe(
+    true,
   );
-  expect(advertised?.name).toBe("inspect_analysis_view");
+  const discovery = tools.find((tool) => tool.name === "get_evidence_bundle");
+  expect(discovery?.description).toContain(
+    "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
+  );
   const provider = { id: "ghidra", name: "Ghidra", version: "12.1.4" };
   const profile = createAnalysisProfile(provider, { language: "fixture" });
   const parent = createEvidence(

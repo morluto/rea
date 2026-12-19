@@ -89,7 +89,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "get_call_graph",
     providerEffects(evidenceEffects, providerRemoteEffects),
-    "Traverse the provider-observed caller or callee graph from one symbol/address, returning canonical-address nodes with per-node outcomes. Use trace_call_path for a shortest path to a goal, or build_call_path to compose existing function dossiers without provider reads. Indirect calls may be unresolved; this is not a whole-program CFG. detail summary retains the complete graph for native-observation pages and native-context caveats.",
+    "Traverse the provider-observed caller or callee graph from one symbol/address, returning canonical-address nodes with per-node outcomes. Use trace_call_path for a shortest path to a goal, or build_call_path to compose existing function dossiers without provider reads. Indirect calls may be unresolved; this is not a whole-program CFG. detail summary retains the complete graph for native-observation pages and native-context caveats. Omitted detail follows the agent result budget when the retaining session offers inspect_analysis_view: the complete graph is returned inline when it fits, otherwise a retained summary; if the summary is withheld, follow details.reported_limits.agent_budget.next. detail complete requests full inline delivery, and other sessions return complete Evidence within the transport limit.",
     enhancedInputSchemas.get_call_graph.extend({
       detail: analysisDetailSchema,
     }),
@@ -130,7 +130,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
       toolEffects({ mutatesSession: true, idempotent: false }),
       providerRemoteEffects,
     ),
-    "Resolve start and optional goal symbols or addresses, then trace direct callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown.",
+    "Resolve start and optional goal symbols or addresses, then trace provider-reported callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown.",
     enhancedInputSchemas.trace_call_path,
   ),
   enhanced(

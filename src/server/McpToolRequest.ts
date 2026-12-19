@@ -81,6 +81,10 @@ export class McpToolRequest {
     ) as Readonly<Record<string, JsonValue>>;
   }
 
+  get handlerStarted(): boolean {
+    return this.#handlerStarted;
+  }
+
   beginHandler(): void {
     this.#handlerStarted = true;
   }

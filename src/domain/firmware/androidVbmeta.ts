@@ -20,6 +20,7 @@ import {
   type LimitRef,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
 export const AVB_MAGIC = "AVB0";
@@ -172,6 +173,7 @@ export type AndroidVbmetaChild = {
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
+  readonly auxiliaryAccounted: boolean;
   readonly children: readonly AndroidVbmetaChild[];
   readonly limitations: readonly string[];
   readonly imageSize: number;
@@ -196,8 +198,18 @@ const malformed = (detail: string, field?: string, offset?: number): never => {
   });
 };
 
-const truncated = (detail: string, field: string, offset: number): never => {
-  throw truncatedInput(FORMAT, detail, { field, offset });
+const truncated = (
+  detail: string,
+  field: string,
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): never => {
+  throw truncatedInput(FORMAT, detail, {
+    field,
+    offset,
+    extent: { availableBytes, requiredBytes },
+  });
 };
 
 const capacity = (
@@ -364,7 +376,9 @@ export const androidVbmetaImageExtent = (
       truncated(
         `header is truncated: ${String(bytes.length)} bytes available, 256 required`,
         "header",
+        0,
         bytes.length,
+        AVB_HEADER_SIZE,
       );
     if (!hasAndroidVbmetaMagic(bytes))
       malformed("magic is not AVB0", "magic", 0);
@@ -423,13 +437,21 @@ export const androidVbmetaImageExtent = (
       BigInt(AVB_HEADER_SIZE) +
       BigInt(authenticationSize) +
       BigInt(auxiliarySize);
-    if (declaredEnd > BigInt(fileSize))
-      truncated(
-        `image is truncated: vbmeta ends at byte ${declaredEnd.toString()} but the file is ${String(fileSize)} bytes`,
-        "image",
-        fileSize,
+    if (declaredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      malformed(
+        "the authentication and auxiliary blocks together exceed a safe integer",
+        "authentication block",
+        12,
       );
     const imageSize = Number(declaredEnd);
+    if (imageSize > fileSize)
+      truncated(
+        `image is truncated: vbmeta ends at byte ${String(imageSize)} but the file is ${String(fileSize)} bytes`,
+        "image",
+        AVB_HEADER_SIZE,
+        Math.max(0, fileSize - AVB_HEADER_SIZE),
+        imageSize - AVB_HEADER_SIZE,
+      );
     requireAdmitted(
       authenticationSize,
       12,
@@ -950,6 +972,61 @@ const walkDescriptors = (
   return { descriptors, children, limitations, failure };
 };
 
+const auxiliaryAccounting = (
+  bytes: Buffer,
+  auxiliaryOffset: number,
+  header: HeaderFields,
+): { readonly accounted: boolean; readonly limitations: string[] } => {
+  const extents = [
+    { offset: header.publicKeyOffset, size: header.publicKeySize },
+    {
+      offset: header.publicKeyMetadataOffset,
+      size: header.publicKeyMetadataSize,
+    },
+    { offset: header.descriptorsOffset, size: header.descriptorsSize },
+  ]
+    .filter((extent) => extent.size > 0)
+    .sort((left, right) => left.offset - right.offset);
+  const padding: { offset: number; size: number }[] = [];
+  let reach = 0;
+  let overlaps = 0;
+  let firstOverlap: number | null = null;
+  const accountGap = (end: number): void => {
+    if (end <= reach) return;
+    if (
+      !nonzero(bytes.subarray(auxiliaryOffset + reach, auxiliaryOffset + end))
+    )
+      padding.push({ offset: reach, size: end - reach });
+  };
+  for (const extent of extents) {
+    if (extent.offset < reach) {
+      overlaps += 1;
+      firstOverlap ??= extent.offset;
+    } else accountGap(extent.offset);
+    reach = Math.max(reach, extent.offset + extent.size);
+  }
+  accountGap(header.auxiliarySize);
+  const gap = unaccountedBytes(0, header.auxiliarySize, [
+    ...extents,
+    ...padding,
+  ]);
+  return {
+    accounted: gap.firstOffset === null && firstOverlap === null,
+    limitations: [
+      ...(gap.firstOffset === null
+        ? []
+        : [
+            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(auxiliaryOffset + gap.firstOffset)}, inside the vbmeta auxiliary block belong to no listed child and contain non-NUL data. They were not exposed as entries.`,
+          ]),
+      ...(firstOverlap === null
+        ? []
+        : [
+            `${String(overlaps)} declared vbmeta auxiliary range(s), the first at file offset ${String(auxiliaryOffset + firstOverlap)}, overlap bytes already claimed by another declared auxiliary range.`,
+          ]),
+    ],
+  };
+};
+
 export const parseAndroidVbmeta = (
   bytes: Buffer,
   fileSize: number,
@@ -963,7 +1040,9 @@ export const parseAndroidVbmeta = (
       truncated(
         `image is truncated: vbmeta ends at byte ${String(header.imageSize)} but ${String(bytes.length)} bytes were read`,
         "image",
-        bytes.length,
+        AVB_HEADER_SIZE,
+        bytes.length - AVB_HEADER_SIZE,
+        header.imageSize - AVB_HEADER_SIZE,
       );
     const auxiliaryOffset = AVB_HEADER_SIZE + header.authenticationSize;
     const table = bytes.subarray(
@@ -984,10 +1063,12 @@ export const parseAndroidVbmeta = (
           );
     const algorithmName =
       ALGORITHM_NAMES[header.algorithmType] ?? ("UNKNOWN" as const);
+    const auxiliary = auxiliaryAccounting(bytes, auxiliaryOffset, header);
     const limitations = [
       ANDROID_VBMETA_LIMITATIONS.unverified,
       ANDROID_VBMETA_LIMITATIONS.untrusted,
       ...walked.limitations,
+      ...auxiliary.limitations,
     ];
     const layoutSupported = header.major === AVB_SUPPORTED_MAJOR;
     if (!layoutSupported)
@@ -1026,6 +1107,7 @@ export const parseAndroidVbmeta = (
     return {
       imageSize: header.imageSize,
       layoutSupported,
+      auxiliaryAccounted: auxiliary.accounted,
       children,
       limitations,
       metadata: {

@@ -144,6 +144,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     const table = parseVendorRamdiskTable(bytes, {
       entryCount: header.vendorRamdiskTableEntryCount,
       entrySize: header.vendorRamdiskTableEntrySize,
+      tableOffset: range.offset,
       sectionOffset: section.offset,
       sectionSize: section.size,
     });

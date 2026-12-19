@@ -110,7 +110,6 @@ def generate():
         for name, _, values in CASES:
             getattr(message, name).extend(values)
         wire = message.SerializeToString(deterministic=True)
-        # Protobuf requires parsers to accept either representation regardless of the option.
         for other, _ in schemas:
             decoded = other.FromString(wire)
             for name, _, values in CASES:

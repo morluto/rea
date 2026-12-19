@@ -263,12 +263,12 @@ it("excludes skipped artifact steps even when GitHub supplies timestamps", async
   ]);
 });
 
-it("excludes an unassigned cancellation from job elapsed metrics", async () => {
+it("excludes unassigned cancellations from job elapsed metrics", async () => {
   const created = "2026-10-13T00:00:00Z";
   const finished = "2026-10-13T00:01:10Z";
   const fixture = await createFixture([
     {
-      total_count: 2,
+      total_count: 3,
       jobs: [
         {
           ...attempt,
@@ -278,6 +278,19 @@ it("excludes an unassigned cancellation from job elapsed metrics", async () => {
           conclusion: "cancelled",
           runner_id: 0,
           runner_name: "",
+          created_at: created,
+          started_at: created,
+          completed_at: finished,
+          steps: [],
+        },
+        {
+          ...attempt,
+          id: 3,
+          name: "Cancelled without runner metadata",
+          status: "completed",
+          conclusion: "cancelled",
+          runner_id: null,
+          runner_name: null,
           created_at: created,
           started_at: created,
           completed_at: finished,
@@ -312,9 +325,16 @@ it("excludes an unassigned cancellation from job elapsed metrics", async () => {
     createdAt: created,
     startedAt: created,
     completedAt: finished,
+    runnerStartUnobserved: true,
     queue: unmeasured,
     execution: unmeasured,
   });
+  expect(report.jobs[1]).toMatchObject({
+    runnerStartUnobserved: true,
+    queue: unmeasured,
+    execution: unmeasured,
+  });
+  expect(report.jobs[2]).toMatchObject({ runnerStartUnobserved: false });
   expect(report.aggregates.queueSeconds).toMatchObject({ count: 1, p50: 10 });
   expect(report.aggregates.completedExecutionSeconds).toMatchObject({
     count: 1,
@@ -323,7 +343,7 @@ it("excludes an unassigned cancellation from job elapsed metrics", async () => {
   expect(report.aggregates.summedCompletedJobElapsedSeconds).toMatchObject({
     value: 60,
     knownCount: 1,
-    unknownCount: 1,
+    unknownCount: 2,
   });
 });
 

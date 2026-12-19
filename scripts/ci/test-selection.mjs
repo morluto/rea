@@ -4,9 +4,14 @@ import {
   LINUX_X64_BUILT_TEST_FILES,
   projectForTest,
 } from "../lib/test-projects.mjs";
-import { SHARED_BOUNDARY } from "./scopes.mjs";
+import {
+  callOpenAfterTypeArguments,
+  quotedSourceText,
+  tokenize,
+} from "../verify/source-tokens.mjs";
+import { PR_CI_HEALTH_INPUTS, SHARED_BOUNDARY } from "./scopes.mjs";
 
-const SELECTION_CAP = 400;
+export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
 const FILES_PER_SHARD = 50;
 const MAX_SHARDS = 8;
@@ -179,7 +184,22 @@ const isCheckerInput = (path) =>
   path === "scripts/verify/fixed-ceiling-registry.json" ||
   path === "scripts/verify/untyped-budget-refusal-baseline.json" ||
   /^scripts\/verify\/advertised-schemas\/tools\/[^/]+\.json$/u.test(path);
+const PR_CI_HEALTH_TESTS = [
+  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  "tests/boundary/filesystem/ciFeedback.test.ts",
+  "tests/boundary/filesystem/ciPrHealth.test.ts",
+  "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
+];
 const EXPLICIT_TEST_OWNERS = [
+  ...PR_CI_HEALTH_INPUTS.flatMap((path) =>
+    PR_CI_HEALTH_TESTS.map((test) => [path, test]),
+  ),
+  ...[
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciPrEvents.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ].map((owner) => [".github/workflows/pr-title.yml", owner]),
   [
     "tests/fixtures/cli-parity/*.txt",
     "tests/boundary/cli/cliParityGoldens.test.ts",
@@ -195,6 +215,22 @@ const EXPLICIT_TEST_OWNERS = [
   [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
+  ],
+  [
+    "src/domain/zipPackageFormat.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+  ],
+  [
+    "src/domain/zipPackageFormat.ts",
+    "tests/boundary/filesystem/zipDetection.test.ts",
+  ],
+  [
+    "src/resources/ZipArtifactReader.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+  ],
+  [
+    "src/resources/AsarHeader.ts",
+    "tests/boundary/filesystem/zipDetection.test.ts",
   ],
 ];
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
@@ -257,7 +293,9 @@ const isNonModuleFixture = (path) =>
   isTraceableFixture(path) && !isModule(path);
 const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 const untracedInput = (path) =>
-  !isTest(path) && SHARED_BOUNDARY.test(path)
+  !isTest(path) &&
+  SHARED_BOUNDARY.test(path) &&
+  !PR_CI_HEALTH_INPUTS.includes(path)
     ? `Shared boundary: ${path}`
     : !isTest(path) && ERROR_CLASSIFICATION.test(path)
       ? `Error classification: ${path}`
@@ -270,16 +308,36 @@ const untracedInput = (path) =>
         : undefined;
 
 const SPECIFIER =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bvi\.mock\(\s*|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
 const STATIC_IMPORT_TEMPLATE =
   /\bimport\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
+const mockedSpecifiers = function* (source) {
+  if (!source.includes("mock") && !source.includes("doMock")) return;
+  const { tokens } = tokenize(source);
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].kind !== "id" || tokens[index].text !== "vi") continue;
+    if (tokens[index + 1]?.text !== ".") continue;
+    const method = tokens[index + 2]?.text;
+    if (method !== "mock" && method !== "doMock") continue;
+    const open = callOpenAfterTypeArguments(tokens, index + 3);
+    if (open === undefined) continue;
+    const argument = tokens[open + 1];
+    if (argument?.kind !== "string") continue;
+    const specifier = quotedSourceText(source, argument);
+    if (specifier?.startsWith("./") || specifier?.startsWith("../"))
+      yield specifier;
+  }
+};
+
 const importsOf = (path, source) =>
   [
-    ...source.matchAll(SPECIFIER),
-    ...[...source.matchAll(STATIC_IMPORT_TEMPLATE)].filter(
-      ([, specifier]) => !specifier.includes("${"),
-    ),
-  ].flatMap(([, specifier]) => {
+    ...Array.from(source.matchAll(SPECIFIER), ([, specifier]) => specifier),
+    ...Array.from(
+      source.matchAll(STATIC_IMPORT_TEMPLATE),
+      ([, specifier]) => specifier,
+    ).filter((specifier) => !specifier.includes("${")),
+    ...mockedSpecifiers(source),
+  ].flatMap((specifier) => {
     const target = posix.normalize(posix.join(posix.dirname(path), specifier));
     return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
   });
@@ -340,18 +398,16 @@ export function traceAffectedTests({ files, snapshot }) {
 
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
-    for (let grew = true; grew;) {
-      grew = false;
-      const namedReached = [...reached].filter(isNamedTarget);
+    for (let scanned = 0; scanned < reached.size;) {
+      const namedReached = [...reached].slice(scanned).filter(isNamedTarget);
+      scanned = reached.size;
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
         if (
           imports.get(helper).some((target) => reached.has(target)) ||
           names(helper, namedReached, matches)
-        ) {
+        )
           reached.add(helper);
-          grew = true;
-        }
       }
     }
     return reached;
@@ -433,9 +489,9 @@ export function traceAffectedTests({ files, snapshot }) {
     for (const test of tests) {
       const targets = imports.get(test);
       if (
+        targets.some((target) => changedOwners.has(posix.dirname(target))) &&
         (LAUNCHES_BUILT_RUNTIME.test(sources.get(test) ?? "") ||
-          targets.some((target) => launchers.has(target))) &&
-        targets.some((target) => changedOwners.has(posix.dirname(target)))
+          targets.some((target) => launchers.has(target)))
       )
         select(test, "built");
     }
@@ -451,8 +507,11 @@ export function traceAffectedTests({ files, snapshot }) {
       )
         select(test, "beside");
   }
+  const checkedGlobs = new Set();
   for (const path of files) {
-    const patterns = ownedTests(path);
+    const patterns = ownedTests(path).filter((glob) => !checkedGlobs.has(glob));
+    if (!patterns.length) continue;
+    for (const glob of patterns) checkedGlobs.add(glob);
     for (const test of tests)
       if (patterns.some((glob) => matchesGlob(test, glob)))
         select(test, "owner");

@@ -27,6 +27,8 @@ import {
 } from "./binaryTargetTypes.js";
 import {
   detachedEvidenceBundleSchema,
+  isImmutableEvidenceBundle,
+  type EvidenceBundle,
   evidenceBundleForTarget,
   evidenceBundleSchema,
   parseEvidenceBundle,
@@ -190,6 +192,17 @@ const detachedAnalysisSnapshotSchema = analysisSnapshotSchema.extend({
   workflow_entries: z.array(detachedWorkflowEntrySchema),
   evidence_bundle: detachedEvidenceBundleSchema,
 });
+
+const authenticatedBundleField = z.custom<EvidenceBundle>(
+  isImmutableEvidenceBundle,
+);
+const snapshotWithAuthenticatedBundleSchema = analysisSnapshotSchema.extend({
+  evidence_bundle: authenticatedBundleField,
+});
+const detachedSnapshotWithAuthenticatedBundleSchema =
+  detachedAnalysisSnapshotSchema.extend({
+    evidence_bundle: authenticatedBundleField,
+  });
 
 export type AnalysisSnapshot = z.infer<typeof analysisSnapshotSchema>;
 export type AnalysisSnapshotEntry = z.infer<typeof entrySchema>;
@@ -704,13 +717,23 @@ const authenticateSnapshot = (
   readonly parsed: AnalysisSnapshot;
   readonly restored: AnalysisSnapshot;
 } => {
+  let hasAuthenticatedBundle = false;
   if (typeof input === "object" && input !== null) {
     const owned = validatedSnapshots.get(input);
     if (owned !== undefined) return { parsed: owned, restored: owned };
+    hasAuthenticatedBundle = isImmutableEvidenceBundle(
+      Object.getOwnPropertyDescriptor(input, "evidence_bundle")?.value,
+    );
   }
-  const parsed = (
-    detach ? detachedAnalysisSnapshotSchema : analysisSnapshotSchema
-  ).parse(input);
+  const schema = detach
+    ? detachedAnalysisSnapshotSchema
+    : analysisSnapshotSchema;
+  const schemaWithProof = detach
+    ? detachedSnapshotWithAuthenticatedBundleSchema
+    : snapshotWithAuthenticatedBundleSchema;
+  const parsed = (hasAuthenticatedBundle ? schemaWithProof : schema).parse(
+    input,
+  );
   const restored = restoreSnapshot(
     parsed,
     parseSnapshotBundle(parsed.evidence_bundle, parseEvidenceBundle),
@@ -725,7 +748,18 @@ const authenticateSnapshot = (
       digest: snapshotEntryContentDigest(entry),
     })),
   );
-  return { parsed, restored };
+  return {
+    parsed:
+      detach && hasAuthenticatedBundle
+        ? {
+            ...parsed,
+            evidence_bundle: detachedEvidenceBundleSchema.parse(
+              parsed.evidence_bundle,
+            ),
+          }
+        : parsed,
+    restored,
+  };
 };
 
 export const immutableAnalysisSnapshot = (input: unknown): AnalysisSnapshot =>
