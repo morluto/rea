@@ -308,7 +308,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
           neededPrefixBytes: claim.bytes,
         };
   },
-  when("bflt", hasBfltMagic),
+  ({ prefix, fileSize }) =>
+    hasBfltMagic(prefix, fileSize)
+      ? { state: "recognized", format: "bflt" }
+      : undefined,
   ({ prefix, suffix, fileSize }) => {
     if (isTruncatedDfuSe(prefix, fileSize))
       return { state: "recognized", format: "dfuse" };
