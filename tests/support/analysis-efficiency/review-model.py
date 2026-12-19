@@ -442,9 +442,6 @@ def main():
             for key, value in expected[layer].items():
                 if key in ['limits', 'families']: continue
                 check('coverage.' + layer + '.' + key, coverage[layer].get(key), value)
-        # Budgets vary with parent heap and belong to this actual invocation.
-        # Exact optional provenance remains a separate strict check; omissions
-        # must not be hidden by accepting the coarse coverage summary.
         original = producer_results['analyze_javascript_application'][-1]['normalized_result']['summary']['coverage']
         check('full_coverage_provenance', coverage, original)
         select = lambda rows: sorted([{

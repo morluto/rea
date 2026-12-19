@@ -130,6 +130,7 @@
         ".jscpd.json",
         "package.json",
         "package-lock.json",
+        "scripts/ci/duplicate-report-path.mjs",
         "scripts/ci/static-check-report.mjs",
         "src/**",
         "tests/**"
