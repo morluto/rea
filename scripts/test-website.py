@@ -3059,6 +3059,30 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "<table><caption>Légende</caption><tr><td>Suivant</td></tr></table></main>",
         )
 
+    def test_visible_choice_and_track_labels_translate_without_changing_values(self):
+        source = (
+            '<select><optgroup label="Languages"><option label="French" value="fr">FR</option>'
+            '<option translate="no" label="Original" value="original"></option></optgroup></select>'
+            '<video><track label="Captions" srclang="en" src="captions.vtt"></video>'
+            '<div label="Metadata"></div>'
+        )
+        messages = {
+            ("page:guide", "Languages"): "Langues",
+            ("page:guide", "French"): "Français",
+            ("page:guide", "Captions"): "Sous-titres",
+        }
+        self.assertEqual(
+            {(context, text) for context, text, *_ in website_i18n.attribute_units(source, "guide")},
+            set(messages),
+        )
+        self.assertEqual(
+            website_i18n.render_attributes(source, "guide", messages),
+            '<select><optgroup label="Langues"><option label="Français" value="fr">FR</option>'
+            '<option translate="no" label="Original" value="original"></option></optgroup></select>'
+            '<video><track label="Sous-titres" srclang="en" src="captions.vtt"></video>'
+            '<div label="Metadata"></div>',
+        )
+
     def test_omitted_option_end_tags_keep_choices_translatable(self):
         source = (
             "<main><select><option>English<option>French</select>"
