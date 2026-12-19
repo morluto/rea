@@ -4,6 +4,11 @@ import {
   LINUX_X64_BUILT_TEST_FILES,
   projectForTest,
 } from "../lib/test-projects.mjs";
+import {
+  callOpenAfterTypeArguments,
+  quotedSourceText,
+  tokenize,
+} from "../verify/source-tokens.mjs";
 import { PR_CI_HEALTH_INPUTS, SHARED_BOUNDARY } from "./scopes.mjs";
 
 export const SELECTION_CAP = 400;
@@ -303,16 +308,36 @@ const untracedInput = (path) =>
         : undefined;
 
 const SPECIFIER =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bvi\.mock\(\s*|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
 const STATIC_IMPORT_TEMPLATE =
   /\bimport\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
+const mockedSpecifiers = function* (source) {
+  if (!source.includes("mock") && !source.includes("doMock")) return;
+  const { tokens } = tokenize(source);
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].kind !== "id" || tokens[index].text !== "vi") continue;
+    if (tokens[index + 1]?.text !== ".") continue;
+    const method = tokens[index + 2]?.text;
+    if (method !== "mock" && method !== "doMock") continue;
+    const open = callOpenAfterTypeArguments(tokens, index + 3);
+    if (open === undefined) continue;
+    const argument = tokens[open + 1];
+    if (argument?.kind !== "string") continue;
+    const specifier = quotedSourceText(source, argument);
+    if (specifier?.startsWith("./") || specifier?.startsWith("../"))
+      yield specifier;
+  }
+};
+
 const importsOf = (path, source) =>
   [
-    ...source.matchAll(SPECIFIER),
-    ...[...source.matchAll(STATIC_IMPORT_TEMPLATE)].filter(
-      ([, specifier]) => !specifier.includes("${"),
-    ),
-  ].flatMap(([, specifier]) => {
+    ...Array.from(source.matchAll(SPECIFIER), ([, specifier]) => specifier),
+    ...Array.from(
+      source.matchAll(STATIC_IMPORT_TEMPLATE),
+      ([, specifier]) => specifier,
+    ).filter((specifier) => !specifier.includes("${")),
+    ...mockedSpecifiers(source),
+  ].flatMap((specifier) => {
     const target = posix.normalize(posix.join(posix.dirname(path), specifier));
     return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
   });

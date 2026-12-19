@@ -68,6 +68,38 @@ it("follows test and verifier imports and directory scans, not production import
   ]);
 });
 
+it("selects tests that mock a changed module with vi.doMock", () => {
+  const mocked = "src/windows/WindowsNativeLoader.ts";
+  const direct = "src/windows/WindowsNativeLoader.test.ts";
+  const consumer = "tests/boundary/providers/CutterBridgeClient.test.ts";
+  const formatted = "tests/boundary/providers/FormattedMock.test.ts";
+  const synchronous = "tests/boundary/providers/LegacyMock.test.ts";
+  const ignored = "tests/boundary/providers/MockTextOnly.test.ts";
+  const sources = {
+    [mocked]: "",
+    "src/cutter/CutterBridgeClient.ts": "",
+    [direct]: 'import "./WindowsNativeLoader.js";\n',
+    [formatted]:
+      'vi /* fixture */ . doMock (\n  "../../../src/windows/WindowsNativeLoader.js", () => ({}));',
+    [synchronous]:
+      'vi.mock("../../../src/windows/WindowsNativeLoader.js", () => ({}));',
+    [ignored]: '// vi.doMock("../../../src/windows/WindowsNativeLoader.js");',
+    [consumer]: [
+      'vi.doMock("../../../src/windows/WindowsNativeLoader.js", () => ({}));',
+      'import "../../../src/cutter/CutterBridgeClient.js";',
+      "",
+    ].join("\n"),
+  };
+  const result = plan([mocked], sources);
+  expect(result.mode).toBe("selected");
+  expect(selectedFiles(result)).toEqual([
+    direct,
+    consumer,
+    formatted,
+    synchronous,
+  ]);
+});
+
 it("selects the policy tests for changes to the pull request title workflow", () => {
   const workflow = ".github/workflows/pr-title.yml";
   const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";

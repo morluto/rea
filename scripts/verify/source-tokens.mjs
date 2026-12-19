@@ -111,6 +111,16 @@ const quotedEnd = (source, at) => {
   return at + 1;
 };
 
+export const quotedSourceText = (source, token) => {
+  const quote = source[token.start];
+  if (token.kind !== "string" || (quote !== '"' && quote !== "'"))
+    return undefined;
+  const end = quotedEnd(source, token.start);
+  return source[end - 1] === quote
+    ? source.slice(token.start + 1, end - 1)
+    : undefined;
+};
+
 const regexEnd = (source, at) => {
   at += 1;
   let inClass = false;
