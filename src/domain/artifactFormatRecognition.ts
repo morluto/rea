@@ -95,6 +95,7 @@ import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
+  endsInsideDdsMagic,
   hasDdsHeader,
   hasGlbHeader,
   hasKtx1Identifier,
@@ -254,7 +255,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? undefined
       : { state: "refused", format: "tar", reason };
   },
-  when("dds", hasDdsHeader),
+  ({ prefix, fileSize }) =>
+    hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "dds" }
+      : undefined,
   when("glb", hasGlbHeader),
   ({ prefix, fileSize }) =>
     hasKtx1Identifier(prefix, fileSize)
