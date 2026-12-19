@@ -239,7 +239,7 @@ it("reads Size bytes past a legacy 64-byte PE32 directory", async () => {
   expect(report.load_config?.guard_flags?.raw).toBe(0x500);
 });
 
-it("reads only the first 512 bytes of a larger declared load configuration", async () => {
+it("checks the declared extent and reads at most 512 field bytes", async () => {
   const bytes = peLoadConfigImage({
     bits: 64,
     tls: false,
