@@ -3,6 +3,7 @@ import { traverseFast } from "@babel/types";
 
 const limitName = /Limit|Budget|Exhausted|Exceeded/u;
 
+/** @param {import("@babel/types").Expression | null | undefined} node */
 const isLimitBase = (node) =>
   node?.type === "Identifier" &&
   (node.name === "Error" || node.name === "BinaryResourceFailure");
