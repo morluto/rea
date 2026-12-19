@@ -22,6 +22,9 @@ it.each([
   "(result?.ok) && (isAborted(state.signal))",
   "result.ok && ((signal?.aborted))",
   "(result).ok && signal.aborted",
+  "( result.ok ) && ( signal.aborted )",
+  "if (((( result . ok )))\n  && ((( isAborted((state.signal)) ))))",
+  "if ((result /* keep result */ .ok) && (options?.signal?.aborted))",
 ])("counts the completed-result check %s", (source) => {
   expect(completedAbortReclassificationCount(source)).toBe(1);
 });
@@ -40,6 +43,10 @@ it.each([
   "if (!(result.ok) && signal.aborted)",
   "if (!((result.ok)) && (signal.aborted))",
   "if (result.ok && !(signal.aborted))",
+  "if ( ! ( result.ok ) && ( signal.aborted ))",
+  "if (((cached || result.ok)) && (signal.aborted))",
+  "if ((result.ok) && ((cached || signal.aborted)))",
+  'const example = "(result.ok) && (signal.aborted)";',
 ])("ignores %s", (source) => {
   expect(completedAbortReclassificationCount(source)).toBe(0);
 });
