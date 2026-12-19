@@ -398,3 +398,58 @@ it.each([true, false])(
     ).toBe(moved);
   },
 );
+
+it("recovers conflicts beyond 40 details when the open PR listing is partial and runs are absent", async () => {
+  const pulls = Array.from({ length: 100 }, (_, index) => ({
+    ...pull(index + 1, "topic-" + String(index + 1), index >= 45),
+    mergeable: null,
+  }));
+  const details: string[] = [];
+  const batches: number[] = [];
+  const report = await collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) {
+        if (!endpoint.endsWith("&page=1")) throw new Error("page unavailable");
+        return pulls;
+      }
+      if (endpoint.includes("/runs?"))
+        return { total_count: 0, workflow_runs: [] };
+      details.push(endpoint);
+      const n = Number(endpoint.split("/").at(-1));
+      return pull(n, "topic-" + String(n));
+    },
+    apiHeadLookup: async (_repository, refs) => {
+      batches.push(refs.length);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            ...Object.fromEntries(
+              refs.map((ref, index) => {
+                const n = Number(ref.slice(6));
+                return [
+                  "head" + String(index),
+                  connection([
+                    {
+                      ...graphHead(n, ref),
+                      mergeable: n === 45 ? "CONFLICTING" : "MERGEABLE",
+                    },
+                  ]),
+                ];
+              }),
+            ),
+          },
+        },
+      };
+    },
+  });
+  expect(report.counts.merge_conflict).toBe(1);
+  expect(report.scan.pullRequestInventoryComplete).toBe(false);
+  expect(report.counts.missing).toBe(0);
+  expect(batches).toEqual([16, 16, 13]);
+  expect(details).toEqual([]);
+});
