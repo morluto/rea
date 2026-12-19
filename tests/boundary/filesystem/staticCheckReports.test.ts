@@ -534,8 +534,17 @@ it("uses repository paths on the same Windows volume without rewriting foreign p
   ).toBe(String.raw`src/a\b.ts`);
 });
 
-it("preserves the duplication threshold and complete clone locations", async () => {
+it.each([
+  { dir: "tests", args: [], status: 1 },
+  {
+    dir: "extra",
+    args: ["--threshold", "100", "--", "extra"],
+    status: 0,
+  },
+  { dir: "--list", args: ["--", "--list"], status: 1 },
+])("checks clone paths for $dir", async ({ dir, args, status }) => {
   const root = await fixture();
+  await mkdir(join(root, dir), { recursive: true });
   const source = [
     "export function calculate(value) {",
     ...Array.from({ length: 34 }, (_, index) => `  value += ${index + 1};`),
@@ -544,11 +553,11 @@ it("preserves the duplication threshold and complete clone locations", async () 
   ].join("\n");
   await Promise.all([
     writeFile(join(root, "src/same.ts"), source),
-    writeFile(join(root, "tests/same.ts"), source),
+    writeFile(join(root, dir, "same.ts"), source),
   ]);
-  const result = invoke(root, "duplicates");
+  const result = invoke(root, "duplicates", ...args);
   expect(result.error).toBeUndefined();
-  expect(result.status).toBe(1);
+  expect(result.status, result.stderr).toBe(status);
   expect(result.stdout).toContain("Duplication:");
   expect(result.stdout.split("\n").length).toBeLessThan(15);
   const report = z
@@ -576,7 +585,7 @@ it("preserves the duplication threshold and complete clone locations", async () 
       report.duplicates[0]?.firstFile.name,
       report.duplicates[0]?.secondFile.name,
     ].sort(),
-  ).toEqual(["src/same.ts", "tests/same.ts"]);
+  ).toEqual(["src/same.ts", `${dir}/same.ts`].sort());
 });
 
 it.each([
