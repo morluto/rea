@@ -257,6 +257,10 @@ def fixture_api(package_file):
         with log.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(stage + "\n")
 
+    def product():
+        record("initialization refused")
+        raise RuntimeError("Fixture license unavailable")
+
     def view_for(path):
         if (log.parent / "refuse-load").exists():
             record("refused")
@@ -282,6 +286,8 @@ def fixture_api(package_file):
     if not (sys.flags.isolated and sys.flags.utf8_mode and sys.dont_write_bytecode):
         raise RuntimeError("expected isolated UTF-8 Python without bytecode writes")
     bn = make_fake_binaryninja(view_for)
+    if (log.parent / "refuse-initialization").exists():
+        bn.core_product = product
     bn.LogLevel = types.SimpleNamespace(WarningLog=1)
     bn.disable_default_log = lambda: None
     bn.log_to_stderr = lambda _level: None

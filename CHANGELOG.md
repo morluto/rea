@@ -231,6 +231,8 @@
 
 - Stop active reverse-engineering commands and version probes when the caller cancels. [#19747](https://github.com/morluto/rea/pull/19747). Thanks @ShuaixinHuang01.
 
+- Report Binary Ninja headless initialization errors, including license refusals after a successful Python import, in the CLI and MCP.
+
 - Save analysis snapshots faster by reusing validation while preserving their canonical bytes.
 
 - Point Objective-C class-label refusals to dispatch metadata when the current session has an available reader. [#8185](https://github.com/morluto/rea/issues/8185).
