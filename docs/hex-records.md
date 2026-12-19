@@ -16,6 +16,31 @@ delivery retains the complete Evidence; use `parent_evidence_id` with
 `inspect_analysis_view` to read selected regions and fields. `extract_artifact`
 returns a fresh `output_root` containing one raw file per region.
 
+## Delivery
+
+`inspect_artifact` is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
+when `detail` is omitted. If the complete inventory fits the agent result
+budget, it is returned inline. Above it, an MCP session that retains Evidence
+and offers `inspect_analysis_view` returns the retained summary; its
+`normalized_result.parent_evidence_id` names the complete record for the
+`inventory` view. If the summary also exceeds the budget or cannot be retained,
+MCP returns `resource_constraint`; follow
+`details.reported_limits.agent_budget.next` to page the complete record. Other
+MCP sessions return complete Evidence within the transport limit.
+
+On the CLI, an over-budget omitted-detail result prints delivery facts instead
+of the complete inline record. Follow `delivery.next` to page saved Evidence,
+or pass `--detail complete` to print the complete record inline.
+`--evidence_output PATH` saves the complete Evidence bundle. `--detail summary`
+requires that option; without a durable output path the command refuses the
+request instead of discarding the complete record.
+
+Explicit `detail: "complete"` requests full inline Evidence within the MCP
+transport limit, independent of the agent result budget. Explicit
+`detail: "summary"` retains the complete record and returns the summary; page it
+with `inspect_analysis_view` using the returned `parent_evidence_id`.
+
 ## Recognition
 
 A file is recognized only when its first line, starting at byte 0, is a fully
