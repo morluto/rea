@@ -510,6 +510,44 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
             "index.html: missing local target: ./attribute.png",
         ])
 
+    def test_css_image_string_sources_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<style>.hero { background-image: image("./missing.png"); }</style>'
+                '<p style="background-image: image(ltr \'./attribute.png\')"></p>'
+                '<style>@font-face { src: local("not-a-link"); }</style>'
+                '<template><style>.inert { background-image: image("./inert.png"); }</style></template>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html: missing local target:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: ./missing.png",
+            "index.html: missing local target: ./attribute.png",
+        ])
+
+
+    def test_css_image_string_sources_are_external_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "index.html").write_text(
+                '<style>.hero { background-image: image("https://example.com/hero.png"); }</style>'
+                '<p style="background-image: image(rtl \'https://example.com/inline.png\', blue)"></p>',
+                encoding="utf-8",
+            )
+            links, skipped = AUDIT.external_links(root)
+
+        self.assertEqual(links, {
+            url: {AUDIT.AuthoredReference("website/public/index.html", url)}
+            for url in ("https://example.com/hero.png", "https://example.com/inline.png")
+        })
+        self.assertEqual(skipped, [])
+
 
 if __name__ == "__main__":
     unittest.main()
