@@ -196,7 +196,7 @@ class _ReferenceParser(HeadTitleParser):
 
     def handle_data(self, data):
         super().handle_data(data)
-        if self.include_css and not self.template_depth and self.cdata_elem == "style":
+        if self.include_css and not self.template_depth and self.in_style_element:
             self.references.extend(css_references(data))
 
 

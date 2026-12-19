@@ -331,7 +331,7 @@ class HtmlReferences(PageMetadata):
                     self.aria_targets.append((attribute, target))
 
     def handle_data(self, data):
-        if not self.template_depth and self.cdata_elem == "style":
+        if not self.template_depth and self.in_style_element:
             self.style_references.extend(css_references(data))
         super().handle_data(data)
 

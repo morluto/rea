@@ -434,6 +434,12 @@ class HeadTitleParser(HTMLParser):
         if tag == "title":
             self.in_title = False
 
+    @property
+    def in_style_element(self):
+        # SVG style text does not trigger HTMLParser's HTML raw-text mode.
+        elements = self._elements.elements
+        return self.cdata_elem == "style" or (bool(elements) and elements[-1][:2] == ("style", "svg"))
+
     def handle_data(self, data):
         if self.template_depth or any(
             tag in ("script", "style") for tag, _, _ in self._elements.elements
