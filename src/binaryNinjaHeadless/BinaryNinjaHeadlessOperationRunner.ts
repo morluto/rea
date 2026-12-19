@@ -320,7 +320,7 @@ export class BinaryNinjaHeadlessOperationRunner {
         undecodable === 0
           ? []
           : [
-              `${String(undecodable)} strings could not be decoded from their Binary Ninja string type and retain a Latin-1 rendering with an explicit decoding unknown.`,
+              `Strings with unavailable decoding use Latin-1 to preserve bytes (${String(undecodable)} in this inventory).`,
             ],
     };
   }
