@@ -19,24 +19,27 @@ function dismissSuggestion() {
 }
 
 function rememberLanguage(code) {
-  dismissSuggestion();
+  const focused = dismissSuggestion();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
     // Without storage the choice lasts for this page only.
   }
+  return focused;
 }
 
 function followLanguage(link) {
-  const choose = () => {
+  const choose = (event) => {
+    if (event.defaultPrevented) return;
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
-    rememberLanguage(link.dataset.language);
+    if (rememberLanguage(link.dataset.language) && event.detail === 0)
+      picker.querySelector("summary")?.focus({ preventScroll: true });
   };
   link.addEventListener("click", choose);
   link.addEventListener("auxclick", (event) => {
-    if (event.button === 1) choose();
+    if (event.button === 1) choose(event);
   });
 }
 
@@ -112,7 +115,7 @@ function offerLanguage(link, current) {
 }
 
 function suggestLanguage() {
-  if (picker === null) return;
+  if (picker === null || typeof Intl.Locale !== "function") return;
   let storage;
   try {
     storage = localStorage;
@@ -128,7 +131,10 @@ function suggestLanguage() {
   const translated = new Set(
     [...document.querySelectorAll("link[hreflang]")]
       .filter((link) =>
-        link.rel.toLowerCase().split(/\s+/).includes("alternate"),
+        link.rel
+          .toLowerCase()
+          .split(/[ \t\n\f\r]+/)
+          .includes("alternate"),
       )
       .map((link) => link.hreflang.toLowerCase()),
   );

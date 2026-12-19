@@ -15,6 +15,8 @@ import {
   zipArchive,
 } from "../../../src/domain/desktop/zipArchive.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
+import { javaClassFile } from "../../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
@@ -68,6 +70,15 @@ cliTest(
         member: "app/Version.class",
       },
       {
+        name: "library.aar",
+        format: "zip",
+        bytes: zipArchive([
+          { name: "AndroidManifest.xml", data: "<manifest/>" },
+          { name: "classes.jar", data: jar },
+        ]),
+        member: "classes.jar",
+      },
+      {
         name: "archive.apk",
         format: "apk",
         bytes: zipArchive([
@@ -94,6 +105,9 @@ cliTest(
         expect.objectContaining({ logical_path: member }),
       );
 
+      const opened = await call("open_binary", { path });
+      expect(opened.structuredContent).toMatchObject({ result: { format } });
+      expect((await call("close_binary", {})).isError).not.toBe(true);
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
@@ -115,6 +129,107 @@ cliTest(
         } else expect(extraction?.rationale ?? "").not.toContain("jar_class");
       }
     }
+  },
+);
+
+cliTest(
+  "keeps later JAR members after a manifest CRC failure only on explicit continuation",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-crc-");
+    const path = join(root, "broken.jar");
+    const name = "meta-inf/Manifest.mf";
+    const sibling = "META-INF/versions/11/App.class";
+    const bytes = javaClassFile();
+    const archive = zipArchive([
+      { name, data: "Multi-Release: true\r\n\r\n", crc: 0 },
+      { name: sibling, data: bytes },
+    ]);
+    await writeFile(path, archive);
+    const { call } = await connectLocalToolsMcp();
+    const strict = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(strict.exitCode).not.toBe(0);
+    expect(strict.json).toMatchObject({
+      code: "unsupported_target",
+      message: expect.stringMatching(/CRC32.*record-and-continue/),
+    });
+    expect((await call("inspect_artifact", { path })).isError).toBe(true);
+    const policy = "record-and-continue";
+    const result = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        path,
+        "--integrity-policy",
+        policy,
+        "--json",
+      ],
+    });
+    const mcp = await call("inspect_artifact", {
+      path,
+      integrity_policy: policy,
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+    const inventory = inventoryFromInspection(result.json);
+    expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
+    expect(artifactRootOccurrence(inventory)?.format_metadata).toEqual({
+      kind: "jar-manifest",
+      stored_name_overrides: "recorded",
+      status: "unreadable",
+      manifest_path: name,
+      multi_release: null,
+      limit_bytes: null,
+    });
+    const damaged = artifactOccurrenceAt(inventory, name);
+    expect(damaged).toMatchObject({
+      artifact_id: null,
+      hash_status: "unavailable",
+      limitations: expect.arrayContaining([expect.stringContaining("CRC32")]),
+    });
+    const intact = artifactOccurrenceAt(inventory, sibling);
+    expect(intact.hash_status).toBe("verified");
+    expect(
+      inventory.nodes.find((node) => node.artifact_id === intact.artifact_id)
+        ?.sha256,
+    ).toBe(createHash("sha256").update(bytes).digest("hex"));
+    expect((await call("open_binary", { path })).isError).toBeFalsy();
+    for (const member of [damaged, intact]) {
+      const cliRoot = join(root, `cli-${member.hash_status}`);
+      const mcpRoot = join(root, `mcp-${member.hash_status}`);
+      const extracted = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--integrity-policy",
+          policy,
+          "--occurrence-id",
+          member.occurrence_id,
+          "--output-root",
+          cliRoot,
+          "--json",
+        ],
+      });
+      const response = await call("extract_artifact", {
+        integrity_policy: policy,
+        occurrence_ids: [member.occurrence_id],
+        output_root: mcpRoot,
+      });
+      if (member === damaged) {
+        expect(extracted.exitCode).not.toBe(0);
+        expect(response.isError).toBe(true);
+        for (const output of [cliRoot, mcpRoot])
+          await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+        expect(response.isError, JSON.stringify(response)).toBeFalsy();
+        for (const output of [cliRoot, mcpRoot])
+          expect((await readFile(join(output, sibling))).equals(bytes)).toBe(
+            true,
+          );
+      }
+    }
+    expect((await readFile(path)).equals(archive)).toBe(true);
   },
 );
 
@@ -234,6 +349,7 @@ cliTest(
         },
         { name: companion, data: "options" },
         { name: eligible, data: "effective" },
+        { name: "META-INF/versions/9/app/Main.class/" },
         { name: "META-INF/versions/17/app/Main.class", data: "future" },
         { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
       ]),
@@ -244,6 +360,11 @@ cliTest(
       {
         internalName: "app/Main",
         release: 8,
+        files: [{ entry: "app/Main.class", data: "base" }],
+      },
+      {
+        internalName: "app/Main",
+        release: 9,
         files: [{ entry: "app/Main.class", data: "base" }],
       },
       {
@@ -477,6 +598,62 @@ for (const { name, members, reason, names } of [
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 }
+
+cliTest(
+  "keeps Java 8 base selection but refuses to guess a release after a manifest CRC failure",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-selection-crc-");
+    const path = join(root, "selection.jar");
+    await writeFile(
+      path,
+      zipArchive([{ ...manifest, crc: 0 }, base, override]),
+    );
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const policy = "record-and-continue";
+    for (const release of [8, 11]) {
+      const selection = { internal_name: "app/Main", java_release: release };
+      const cliRoot = join(root, `cli-${release}`);
+      const mcpRoot = join(root, `mcp-${release}`);
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--integrity-policy",
+          policy,
+          "--jar-class",
+          JSON.stringify(selection),
+          "--output-root",
+          cliRoot,
+          "--json",
+        ],
+      });
+      const mcp = await call("extract_artifact", {
+        jar_class: selection,
+        integrity_policy: policy,
+        output_root: mcpRoot,
+      });
+      if (release === 8) {
+        expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+        expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+        for (const output of [cliRoot, mcpRoot])
+          expect(await readFile(join(output, base.name), "utf8")).toBe(
+            base.data,
+          );
+      } else {
+        const error = {
+          code: "artifact_operation_failed",
+          message: expect.stringContaining("manifest decision is unresolved"),
+        };
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject(error);
+        expect(parseMcpToolError(mcp).error).toMatchObject(error);
+        for (const output of [cliRoot, mcpRoot])
+          await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    }
+  },
+);
 
 cliTest(
   "rejects invalid JAR class names at the request field before inventory",

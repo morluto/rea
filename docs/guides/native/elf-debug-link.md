@@ -74,6 +74,14 @@ mismatch, is `matches`. If neither check can run, the status is
 those sections are present, and the legacy compressed `.zdebug_info` name
 also counts, so the result shows what the file would add.
 
+If `debuglink.reason` is `debuglink_empty_name`, check `debuglink.crc32_hex`.
+An empty name makes `debuglink.status` report `malformed`, but the section
+can still supply a CRC32. With no image build-id, `lookup_paths` can be
+empty even when an explicit `--candidate-path` yields
+`verification.status: "matches"`. Check `verification.crc32.status` for
+`match` or `mismatch`. If the image supplies neither a CRC32 nor a build-id,
+the candidate's observed CRC32 alone leaves the result at `cannot_verify`.
+
 The candidate is streamed in bounded chunks, so its size is not limited by
 `max_file_bytes`. A candidate within `max_file_bytes` is also decoded for its
 sections and GNU build-id. A larger candidate is still checked by CRC32 and

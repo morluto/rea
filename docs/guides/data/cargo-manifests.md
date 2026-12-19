@@ -64,6 +64,20 @@ target-specific tables. REA keeps the declarations and records an
 Earlier editions can still use the underscore spellings; an inherited or
 unknown package edition does not establish that the spelling is invalid.
 
+The report always spells the dependency field `default_features`. In
+`Cargo.toml`, use `default-features`. For example, an entry in the package's
+`[dependencies]` table with
+`version = "1"` and only the legacy `default_features = false` yields
+`false` in edition 2021. It yields `null` in edition 2024 or when
+`edition.workspace = true`. Check `diagnostics` at the dependency's
+`source_pointer` to distinguish an unsupported spelling from an unknown
+edition. If both spellings appear, the hyphenated value takes precedence
+even when the legacy key triggers `invalid-dependency-declaration`.
+
+For `[workspace.dependencies]`, REA does not apply the root package's
+edition to this spelling. The same legacy declaration returns `false`
+without an edition warning even when the root package uses edition 2024.
+
 `source_coverage` states what was not examined (`lockfile`, `resolution`,
 `workspace_member_manifests`) and its `status` is `partial` whenever a
 diagnostic was recorded.

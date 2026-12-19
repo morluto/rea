@@ -36,6 +36,8 @@ public class ArchiveFixture {
                     if (release == 8) add(output, COMPANION, classes.resolve(COMPANION));
                 }
             }
+            jar.putNextEntry(new JarEntry("META-INF/versions/17/" + ENTRY + "/"));
+            jar.closeEntry();
         }
 
         for (String release : new String[]{"8", "11", "17", "21"}) {

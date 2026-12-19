@@ -53,7 +53,7 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
       initial.size,
       signal,
     );
-    if (!header.matches(prefix))
+    if (!header.matches(prefix, initial.size))
       throw malformedArtifact(this.format, header.malformed);
     if (available < header.bytes)
       throw artifactParseFailure(

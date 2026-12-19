@@ -256,9 +256,18 @@ file-backed reads.
 
 `build_info: null` means no recognized record was found in the inspected image.
 It does not prove that the binary is not Go. Stripping, old builds, deliberate
-removal and obfuscation can limit metadata. A malformed supported container or
-recognized build-info record returns an input-format failure. Unsupported
-containers receive a separate unsupported-target failure.
+removal and obfuscation can limit metadata.
+
+When `inspect-go-binary --json` returns `unsupported_target`, check
+`details.failure_kind` and `details.format` before selecting another file.
+
+- Plain text without a recognized image signature returns `unrecognized`
+  with format `native-binary`.
+- An ELF header with an invalid class byte returns `malformed` with format
+  `elf`, even though the reason reads `unsupported ELF class`.
+- A recognized Go build-info section that ends before its 32-byte header
+  is complete returns `truncated`. Compare `details.available_bytes` with
+  `details.required_bytes` and obtain a complete image.
 
 Symlinks and nonregular files are rejected. The shared stable reader detects
 replacement and observed in-place changes during acquisition. Missing files,
