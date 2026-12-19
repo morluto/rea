@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { expect } from "vitest";
 
 import { elf } from "../../src/domain/binaryTarget.fixture.js";
+import {
+  evidenceSemanticContent,
+  type Evidence,
+} from "../../src/domain/evidence.js";
 import type { TestProcesses } from "../support/process/processFixture.js";
 import type { TestWorkspace } from "../support/workspace/workspaceFixture.js";
 
@@ -12,6 +17,36 @@ const apiFixture = fileURLToPath(
     import.meta.url,
   ),
 );
+
+export const expectHeadlessEvidenceParity = (
+  direct: Evidence,
+  mcp: Evidence,
+  context: Evidence,
+) => {
+  expect(context).toMatchObject({
+    operation: "health",
+    parameters: { facet: "session-limitations" },
+    provider: mcp.provider,
+    subject: { identity: mcp.subject.identity },
+    analysis_profile: mcp.analysis_profile,
+    normalized_result: { limitations: context.limitations },
+  });
+  expect(context.limitations).toContainEqual(
+    expect.stringContaining("license"),
+  );
+  const count = context.limitations.length;
+  expect(direct.evidence_links).toEqual([]);
+  expect(direct.limitations.slice(0, count)).toEqual(context.limitations);
+  expect(mcp.evidence_id).not.toBe(direct.evidence_id);
+  expect(evidenceSemanticContent(mcp)).toEqual({
+    ...evidenceSemanticContent(direct),
+    limitations: [
+      ...direct.limitations.slice(count),
+      expect.stringContaining(context.evidence_id),
+    ],
+    evidence_links: [context.evidence_id],
+  });
+};
 
 export const createBinaryNinjaHeadlessFixture = async (
   workspace: TestWorkspace,
