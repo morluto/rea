@@ -295,6 +295,25 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('alt="Quick start"', page.read_text())
             self.assertIn("# Quick start", page.with_suffix(".md").read_text())
 
+    def test_guide_index_does_not_offer_invisible_section_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><h1>Guide</h1>'
+                            '<section id="old"><h2><span hidden>Old</span></h2></section>'
+                            '<section id="icon"><h2><img src="dot.png" alt=""></h2></section>'
+                            '<section id="live"><h2>Read</h2></section></main></body></html>')
+            empty = page.with_name("untitled.html")
+            empty_title = "<h1><span hidden>Obsolete title</span></h1>"
+            empty.write_text(f"<html><head></head><body><main>{empty_title}</main></body></html>")
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "Guide")
+            self.assertEqual(guide["sections"], [["Read", "live"]])
+            self.assertIn("<span hidden>Old</span>", page.read_text())
+            self.assertIn(empty_title, empty.read_text())
+
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
