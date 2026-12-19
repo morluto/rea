@@ -64,17 +64,17 @@ image is unsigned in every catalog or overlay sense.
 
 ## Limits and failures
 
-A file whose first two bytes are not `MZ` returns `unsupported_target` with
-`details.failure_kind` `unrecognized` and `details.format` `native-binary`.
-No reader signature matched, so there is nothing in the file to repair; select
-another reader or a different target.
+With at least two bytes present, a signature other than `MZ` returns
+`unsupported_target` with `details.failure_kind` `unrecognized` and
+`details.format` `native-binary`. Select a reader for the observed format or
+supply the intended PE file.
 
-A file that starts with `MZ` but is damaged before its header can be admitted
-returns `unsupported_target` with `details.failure_kind` `malformed` and
-`details.format` `native-binary`. This covers a truncated DOS header, invalid
-DOS page counts, and a Windows header that cannot be resolved to one PE
-declaration. `details.partial_observation` carries the file size and SHA-256
-when it was hashed before refusal.
+A file shorter than two bytes, such as one containing only `M`, has an
+incomplete signature. It returns `unsupported_target` with
+`details.failure_kind` `malformed` and `details.format` `native-binary`.
+The same classification covers a truncated DOS header, invalid DOS page
+counts, and invalid PE declarations. `details.partial_observation` carries
+the file size and SHA-256 when the reader hashed the file before refusal.
 
 The distinction is visible in the CLI result:
 
