@@ -50,7 +50,6 @@ function prefersMarkdown(accept) {
               ? value.slice(1, -1).replace(/\\(.)/gu, "$1")
               : value;
         } else if (quality === undefined && separator >= 0) {
-          // Neither representation has media parameters beyond its charset.
           parametersMatch = false;
         }
       }

@@ -292,6 +292,10 @@ await test("quoted Accept parameters do not split media ranges", async () => {
     ['text/markdown; note="a,b"; q=0.1, text/html; q=0.5', false],
     ['text/html; note="a;q=0.9"; q=0.6, text/markdown; q=0.5', true],
     ['text/html; note="a\\"b,c"; q=0.1, text/markdown; q=0.5', true],
+    [
+      'text/markdown; q=0.9; note="x;charset=iso-8859-1;", text/html; q=0.5',
+      true,
+    ],
   ]) {
     const response = await fetchAsset("/guide/", {
       headers: { Accept: accept },
