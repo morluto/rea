@@ -3,6 +3,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
@@ -37,7 +38,7 @@ import {
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import { hasZipSignature, ZIP_SIGNATURES } from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
@@ -427,6 +428,21 @@ const findNuspec = (
   return undefined;
 };
 
+const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+
+const hasTruncatedZipSignaturePrefix = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  prefix.length > 0 &&
+  prefix.length < ZIP_SIGNATURE_BYTES &&
+  ZIP_SIGNATURES.some((signature) =>
+    signature
+      .slice(0, prefix.length)
+      .every((byte, index) => byte === prefix[index]),
+  );
+
 export const parseNugetNupkg = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -438,11 +454,25 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix))
+  if (!hasZipSignature(source.prefix)) {
+    if (hasTruncatedZipSignaturePrefix(source.prefix, source.size))
+      throw truncatedInput(
+        NUGET_NUPKG_FORMAT,
+        "NuGet package ends inside its four-byte ZIP signature.",
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: source.prefix.length,
+            requiredBytes: ZIP_SIGNATURE_BYTES,
+          },
+        },
+      );
     throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
+  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,
