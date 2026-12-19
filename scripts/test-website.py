@@ -1886,16 +1886,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_inline_svg_style_urls_are_checked_outside_templates(self):
         from website_references import html_references
 
-        source = ('<svg><style>.icon { fill: url(missing.svg#paint) }</style></svg>'
-                  '<template><svg><style>.icon { fill: url(inert.svg) }</style></svg></template>')
-        self.assertEqual(html_references(source, include_css=True), ["missing.svg#paint"])
+        source = ('<svg><style>.icon { fill: url(missing.svg#paint) }</style>'
+                  '<style><![CDATA[.icon { fill: url(cdata.svg) }]]></style>'
+                  '<style>.icon { fill: <![CDATA[url(split.svg)]]> }</style></svg>'
+                  '<template><svg><style><![CDATA[.icon { fill: url(inert.svg) }]]></style></svg></template>')
+        references = ["missing.svg#paint", "cdata.svg", "split.svg"]
+        self.assertEqual(html_references(source, include_css=True), references)
         self.assertEqual(html_references(source), [])
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(source)
             errors = VERIFY.check_site(site)[3]
-            self.assertTrue(any("missing local target: missing.svg" in error for error in errors))
-            self.assertFalse(any("inert.svg" in error for error in errors))
+            self.assertEqual(
+                [error for error in errors if "missing local target" in error],
+                [f"index.html: missing local target: {reference}" for reference in references],
+            )
 
     def test_blank_video_posters_are_not_current_page_references(self):
         with tempfile.TemporaryDirectory() as directory:
