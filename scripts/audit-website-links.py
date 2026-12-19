@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote
@@ -17,7 +18,7 @@ from urllib.request import Request, urlopen
 import idna
 
 from website import authored_markdown
-from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference
+from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references
 
 
 @lru_cache(maxsize=None)
@@ -234,6 +235,16 @@ def external_links(root):
             add(value, path)
     for path in sorted(public.rglob("*.css")):
         for value in css_references(path.read_text(encoding="utf-8")):
+            add(value, path)
+    for path in sorted(public.rglob("*.svg")):
+        try:
+            document = ET.parse(path).getroot()
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
+            print(f"{path.relative_to(root)}: cannot audit SVG: {error}", file=sys.stderr)
+            continue
+        for value in svg_references(document):
+            add(value, path)
+        for value in svg_css_references(document):
             add(value, path)
     for path in authored_markdown(root):
         for value in markdown_references(path.read_text(encoding="utf-8")):

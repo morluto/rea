@@ -80,6 +80,26 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_external_svg_links_include_styles_and_preserve_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "bad.svg").write_text("<svg>")
+            (public / "map.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<image xlink:href="//cdn.example/map.png"/><a href="https://example.org/help"/>'
+                '<style>.map { fill: url(https://example.org/colors.svg#blue) }</style>'
+                '<rect fill="url(#local)"/><text>https://example.org/ignored</text></svg>')
+            with patch.object(AUDIT.sys, "stderr") as stderr:
+                links = AUDIT.external_links(root)
+                self.assertIn("bad.svg", str(stderr.write.call_args_list))
+            self.assertEqual(set(links), {"https://cdn.example/map.png", "https://example.org/help",
+                                          "https://example.org/colors.svg#blue"})
+            self.assertEqual(links["https://cdn.example/map.png"], {
+                AUDIT.AuthoredReference("website/public/map.svg", "//cdn.example/map.png"),
+            })
+
     def test_external_stylesheet_links_share_probes_and_keep_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
