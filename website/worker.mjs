@@ -103,8 +103,8 @@ const htmlFallback = async (original, request, probeChanged, env) => {
 async function fetchSidecar(env, request) {
   try {
     return await env.ASSETS.fetch(request);
-  } catch {
-    console.warn("Markdown asset lookup failed");
+  } catch (error) {
+    console.warn("Markdown asset lookup failed", error);
     return null;
   }
 }

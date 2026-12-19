@@ -430,7 +430,9 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
   }
 });
 
-await test("a failed Markdown lookup preserves the page and its validators", async () => {
+await test("a failed Markdown lookup preserves the page and its validators", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const failure = new Error("sidecar unavailable");
   for (const [accept, method, validator, status] of [
     ["text/html", "GET", null, 200],
     ["text/markdown", "HEAD", null, 200],
@@ -439,7 +441,7 @@ await test("a failed Markdown lookup preserves the page and its validators", asy
     const env = assets();
     const fetch = env.ASSETS.fetch;
     env.ASSETS.fetch = async (request) => {
-      if (request.url.endsWith(".md")) throw new Error("sidecar unavailable");
+      if (request.url.endsWith(".md")) throw failure;
       return fetch(request);
     };
     const headers = new Headers({ Accept: accept });
@@ -448,6 +450,11 @@ await test("a failed Markdown lookup preserves the page and its validators", asy
       new Request("https://rea.tools/guide/", { method, headers }),
       env,
     );
+    assert.deepEqual(warn.mock.calls.at(-1).arguments, [
+      "Markdown asset lookup failed",
+      failure,
+    ]);
+    warn.mock.resetCalls();
     assert.equal(response.status, status);
     assert.equal(response.headers.get("ETag"), '"html"');
     assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
