@@ -157,6 +157,15 @@ class FakeView:
     def get_symbol_at(self, address):
         return None
 
+    def get_callers(self, address):
+        return []
+
+    def get_symbols_by_name(self, name):
+        return []
+
+    def get_symbols_by_raw_name(self, name):
+        return []
+
     def get_callees(self, address, function=None):
         return list(self._callees.get(address, []))
 
@@ -435,6 +444,65 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(main["body"]["span_bytes"], 64)
         self.assertEqual(main["symbol"]["source"], "user_defined")
         self.assertEqual(functions[1]["symbol"]["source"], "default")
+
+    def test_import_callers_collect_call_code_and_data_reference_owners(self):
+        view = FakeView()
+        _, main = view.functions
+        symbol = Symbol("emit", auto=True, type_name="ImportAddressSymbol")
+        symbol.address = 0x4000
+        symbol.raw_name = "__imp_emit"
+        view.get_symbol_at = lambda a: symbol if a == symbol.address else None
+        view.get_symbols_by_name = lambda name: [symbol] if name == symbol.short_name else []
+        view.get_symbols_by_raw_name = lambda name: [symbol] if name == symbol.raw_name else []
+        view._callees[0x1008] = [symbol.address, 0x5000]
+        view.get_callers = lambda a: [Site(0x1008, main)] if a in (0x4000, 0x5000) else []
+        view._code_refs[symbol.address] = [Site(0x1008, main), Site(0x1004)]
+        view._data_refs[symbol.address] = [0x2004, 0x1004, 0x9000]
+        requests = [{"procedure": "main", "facets": ["callees"]}]
+        requests.extend(
+            {"procedure": name, "facets": ["callers"]}
+            for name in ("0x4000", "emit", "__imp_emit", "0x5000", "0x9999", "missing")
+        )
+        requests.append({"procedure": "emit", "facets": ["assembly"]})
+        _, frames, _ = run(
+            [OPEN] + [{"id": i, "op": "function", "params": p} for i, p in enumerate(requests, 2)],
+            lambda path: view,
+        )
+        _, imported, address = [e["target"] for e in frames[2]["result"]["callees"]["resolved"]]
+        for frame in frames[3:6]:
+            self.assertTrue(frame["ok"], frame)
+            self.assertEqual(frame["result"]["target"], imported)
+            self.assertEqual(
+                [(c["procedure"]["address"], c["sites"]) for c in frame["result"]["callers"]],
+                [("0x1000", ["0x1004", "0x1008"]), ("0x2000", ["0x2004"])],
+            )
+        self.assertEqual(frames[6]["result"]["target"], address)
+        self.assertEqual(frames[6]["result"]["callers"][0]["sites"], ["0x1008"])
+        for frame in frames[7:10]:
+            self.assertEqual(frame["error"]["code"], "function_not_found")
+
+    def test_import_name_ambiguity_requires_an_address_and_unused_import_has_no_callers(self):
+        view = FakeView()
+        symbols = [Symbol("emit", auto=True, type_name="ImportAddressSymbol") for _ in range(2)]
+        symbols[0].address, symbols[1].address = 0x5000, 0x4000
+        view.get_symbols_by_name = lambda name: symbols
+        view.get_symbols_by_raw_name = lambda name: symbols
+        view.get_symbol_at = lambda a: symbols[1]
+        _, frames, _ = run(
+            [
+                OPEN,
+                {"id": 2, "op": "function", "params": {"procedure": "emit", "facets": ["callers"]}},
+                {
+                    "id": 3,
+                    "op": "function",
+                    "params": {"procedure": "0x4000", "facets": ["callers"]},
+                },
+            ],
+            lambda path: view,
+        )
+        self.assertEqual(frames[2]["error"]["code"], "function_ambiguous")
+        self.assertEqual(frames[2]["error"]["details"]["candidates"], ["0x4000", "0x5000"])
+        self.assertEqual(frames[3]["result"]["callers"], [])
 
     def test_function_facets_are_served_only_when_requested(self):
         facets = [

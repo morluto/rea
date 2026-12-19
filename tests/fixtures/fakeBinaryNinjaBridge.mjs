@@ -89,7 +89,30 @@ const strings = [
   },
 ];
 
+const importTarget = {
+  kind: "symbol",
+  address: "0x14000a298",
+  name: "Sleep",
+  symbol: {
+    ...symbol("Sleep", true, "ImportAddressSymbol"),
+    source: "imported",
+    external: true,
+  },
+};
+
 const functionResult = (selector, facets) => {
+  if (
+    facets.length === 1 &&
+    facets[0] === "callers" &&
+    (selector === importTarget.name || selector === importTarget.address)
+  )
+    return {
+      ok: true,
+      result: {
+        target: importTarget,
+        callers: [{ procedure: main, sites: ["0x140001020"] }],
+      },
+    };
   const found = functions.find(
     (fn) => fn.address === selector || fn.name === selector,
   );
@@ -137,16 +160,7 @@ const functionResult = (selector, facets) => {
                 sites: ["0x140001004"],
               },
               {
-                target: {
-                  kind: "symbol",
-                  address: "0x14000a298",
-                  name: "Sleep",
-                  symbol: {
-                    ...symbol("Sleep", true, "ImportAddressSymbol"),
-                    source: "imported",
-                    external: true,
-                  },
-                },
+                target: importTarget,
                 sites: ["0x140001020"],
               },
             ],

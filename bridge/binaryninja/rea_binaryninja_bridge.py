@@ -318,7 +318,6 @@ class Session:
         }
 
     def function(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        function = self._resolve(params.get("procedure"))
         facets = params.get("facets", [])
         if not isinstance(facets, list) or any(f not in FUNCTION_FACETS for f in facets):
             raise BridgeError(
@@ -326,6 +325,10 @@ class Session:
                 "function facets must name %s" % ", ".join(FUNCTION_FACETS),
             )
         wanted = set(facets)
+        selector = params.get("procedure")
+        address, function = self._resolve(selector, allow_reference_target=wanted == {"callers"})
+        if function is None:
+            return self._reference_callers(address, selector)
         result: Dict[str, Any] = {"procedure": self._identity(function)}
         self.budget.take(result["procedure"])
         if "pseudocode" in wanted:
@@ -335,7 +338,9 @@ class Session:
         if "assembly" in wanted:
             result["assembly"] = self._assembly(function)
         if "callers" in wanted:
-            result["callers"] = self._callers(function)
+            result["callers"] = self._callers(
+                (site.address, site.function) for site in function.caller_sites
+            )
         if "callees" in wanted:
             result["callees"] = self._callees(function)
         if "blocks" in wanted:
@@ -356,20 +361,20 @@ class Session:
                 result["referenced_names"] = names
         return result
 
-    def _resolve(self, selector: Any) -> Any:
+    def _resolve(self, selector: Any, *, allow_reference_target: bool) -> Tuple[int, Any]:
         view = self.require_view()
         if not isinstance(selector, str) or selector == "":
             raise BridgeError("invalid_request", "procedure must be a name or 0x address")
         if HEX_ADDRESS_PATTERN.fullmatch(selector) is not None:
             address = int(selector, 16)
             function = view.get_function_at(address)
-            if function is None:
+            if function is None and not allow_reference_target:
                 raise BridgeError(
                     "function_not_found",
                     "No Binary Ninja function starts at this address",
                     {"procedure": selector, "address": hex_address(address)},
                 )
-            return function
+            return address, function
         matches = {}
         for function in view.functions:
             symbol = function.symbol
@@ -378,8 +383,13 @@ class Session:
                 names.update({symbol.short_name, symbol.full_name, symbol.raw_name})
             if selector in names:
                 matches[function.start] = function
+        if not matches and allow_reference_target:
+            for lookup in (view.get_symbols_by_name, view.get_symbols_by_raw_name):
+                for symbol in lookup(selector):
+                    if selector in (symbol.short_name, symbol.full_name, symbol.raw_name):
+                        matches[symbol.address] = view.get_function_at(symbol.address)
         if len(matches) == 1:
-            return next(iter(matches.values()))
+            return next(iter(matches.items()))
         if not matches:
             raise BridgeError(
                 "function_not_found",
@@ -388,7 +398,7 @@ class Session:
             )
         raise BridgeError(
             "function_ambiguous",
-            "Several Binary Ninja functions share this name; select an entry address",
+            "Several Binary Ninja entries share this name. Select an address.",
             {
                 "procedure": selector,
                 "candidates": [hex_address(start) for start in sorted(matches)],
@@ -493,18 +503,51 @@ class Session:
         instructions.sort(key=lambda item: int(item["address"], 16))
         return instructions
 
-    def _callers(self, function: Any) -> List[Dict[str, Any]]:
+    def _reference_callers(self, address: int, selector: str) -> Dict[str, Any]:
+        view = self.require_view()
+        target = self._callee_target(address)
+        self.budget.take(target)
+
+        def sites() -> Iterable[Tuple[int, Any]]:
+            observed = target["kind"] == "symbol"
+            for lookup in (view.get_callers, view.get_code_refs):
+                for ref in lookup(address):
+                    observed = True
+                    if ref.function is not None:
+                        yield ref.address, ref.function
+                    else:
+                        for owner in view.get_functions_containing(ref.address):
+                            yield ref.address, owner
+            for source in view.get_data_refs(address):
+                observed = True
+                for owner in view.get_functions_containing(source):
+                    yield source, owner
+            if not observed:
+                raise BridgeError(
+                    "function_not_found",
+                    "Binary Ninja has no function, symbol or references at this address",
+                    {"procedure": selector, "address": hex_address(address)},
+                )
+
+        return {"target": target, "callers": self._callers(sites())}
+
+    def _callers(self, sites: Iterable[Tuple[int, Any]]) -> List[Dict[str, Any]]:
         callers = {}
-        for site in function.caller_sites:
-            caller = site.function
+        for address, caller in sites:
             if caller is None:
                 continue
             if caller.start not in callers:
                 identity = self._identity(caller)
                 self.budget.take(identity)
-                callers[caller.start] = {"procedure": identity, "sites": []}
-            self.budget.append(callers[caller.start]["sites"], hex_address(site.address))
-        return [callers[start] for start in sorted(callers)]
+                callers[caller.start] = (identity, set())
+            sources = callers[caller.start][1]
+            if address not in sources:
+                self.budget.take(hex_address(address))
+                sources.add(address)
+        return [
+            {"procedure": identity, "sites": [hex_address(site) for site in sorted(sources)]}
+            for _, (identity, sources) in sorted(callers.items())
+        ]
 
     def _callees(self, function: Any) -> Dict[str, Any]:
         view = self.require_view()
