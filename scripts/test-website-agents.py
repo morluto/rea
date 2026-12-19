@@ -364,19 +364,27 @@ class AgentPublishingChecks(unittest.TestCase):
 
     def test_resource_titles_with_trailing_backslashes_keep_links_and_images(self):
         with tempfile.TemporaryDirectory() as directory:
-            from website_references import markdown_references
+            from website_references import parse_markdown
 
             site = Path(directory)
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="paths">'
-                            '<h2>Paths</h2><a href="/docs/" title="C:\\">Docs</a>'
-                            '<img src="/chart.png" title="D:\\" alt="Chart"></section></main></body></html>')
+                            '<h2>Paths</h2><a href="/docs/" title="&amp;copy; C:\\">Docs</a>'
+                            '<img src="/chart.png" title="&amp;#65; D:\\" alt="Chart"></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["paths"]):
-                self.assertEqual(list(markdown_references(content)),
-                                 ["https://rea.tools/docs/", "https://rea.tools/chart.png"])
+                resources = [
+                    (child.type, child.attrGet("href" if child.type == "link_open" else "src"), child.attrGet("title"))
+                    for token in parse_markdown(content)
+                    for child in token.children or []
+                    if child.type in ("link_open", "image")
+                ]
+                self.assertEqual(resources, [
+                    ("link_open", "https://rea.tools/docs/", "&copy; C:\\"),
+                    ("image", "https://rea.tools/chart.png", "&#65; D:\\"),
+                ])
 
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
