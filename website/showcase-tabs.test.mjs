@@ -164,30 +164,36 @@ await test("showcase rotation pauses while the page is hidden", async (t) => {
     };
   });
   const progress = page.locator(".showcase-progress");
-  await page.evaluate(() => window.setHidden(true));
-  assert.deepEqual(
-    await progressAnimations(page),
-    ["paused"],
-    "hiding the page pauses the rotation",
-  );
-  await page.waitForTimeout(100);
-  const pausedAt = await progress.evaluate(
-    (element) => element.getAnimations()[0].currentTime,
-  );
-  await page.waitForTimeout(200);
-  assert.equal(
-    await progress.evaluate(
-      (element) => element.getAnimations()[0].currentTime,
-    ),
-    pausedAt,
-    "the rotation does not advance while the page is hidden",
-  );
-  await page.evaluate(() => window.setHidden(false));
-  assert.deepEqual(
-    await progressAnimations(page),
-    ["running"],
-    "showing the page resumes the rotation",
-  );
+  const observed = await progress.evaluate(async (element) => {
+    const animation = element.getAnimations()[0];
+    await animation.ready;
+    animation.currentTime = 2000;
+    window.setHidden(true);
+    await animation.ready;
+    const pausedAt = animation.currentTime;
+    const stateWhenHidden = animation.playState;
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    const afterFrames = animation.currentTime;
+
+    window.setHidden(false);
+    const resumed = element.getAnimations()[0];
+    return {
+      stateWhenHidden,
+      pausedAt,
+      afterFrames,
+      sameAnimation: resumed === animation,
+      resumedAt: resumed.currentTime,
+      stateWhenShown: resumed.playState,
+    };
+  });
+  assert.equal(observed.stateWhenHidden, "paused");
+  assert.ok(observed.pausedAt >= 2000);
+  assert.equal(observed.afterFrames, observed.pausedAt);
+  assert.equal(observed.sameAnimation, true);
+  assert.ok(observed.resumedAt >= observed.pausedAt);
+  assert.equal(observed.stateWhenShown, "running");
 });
 
 await test("hero video follows reduced motion changes after loading", async (t) => {

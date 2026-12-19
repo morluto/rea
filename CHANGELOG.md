@@ -16,6 +16,8 @@
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
+- Pause showcase rotation while the page is hidden and resume from the same progress.
+
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Keep the website theme switch usable when label translations fail to load.
