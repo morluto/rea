@@ -16,7 +16,7 @@ from urllib.parse import quote, unquote, urlunsplit
 
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
 from website_references import local_reference, reference_attributes, refresh_target, split_reference, srcset_attribute, srcset_candidates, srcset_references
 
 
@@ -305,6 +305,8 @@ class Document(HTMLParser):
         self.element_nodes.append(head)
 
     def _start_tag(self, tag, attrs, *, self_closing):
+        raw_attrs = attrs
+        attrs = first_attributes(attrs)
         start = self.position()
         if tag not in HeadTitleParser.HEAD_CONTENT and (head := self._open_head()):
             self._close_implicit(head, start)
@@ -342,7 +344,7 @@ class Document(HTMLParser):
         if self.track_attribute_spans and attrs:
             node.attribute_spans = {}
             cursor = tagfind_tolerant.match(raw, 1).end()
-            for name, _ in attrs:
+            for name, _ in raw_attrs:
                 match = attrfind_tolerant.match(raw, cursor)
                 if not match or match[1].lower() != name:
                     raise ValueError(f"Cannot locate {name} on line {node.line}")

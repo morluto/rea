@@ -246,5 +246,40 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
         self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
 
 
+class DuplicateTranslationAttributeChecks(unittest.TestCase):
+    def test_translation_units_use_the_first_duplicate_attribute(self):
+        source = (
+            '<meta name="description" name="robots" content="Guide description">'
+            '<p translate="no" translate="yes">Keep English</p>'
+            '<script src="first.js" src="second.js"></script>'
+        )
+        document = I18N.Document(source)
+        self.assertEqual(
+            next(node.attrs for node in document.nodes if node.tag == "meta"),
+            {"name": "description", "content": "Guide description"},
+        )
+        self.assertEqual(
+            next(node.attrs["src"] for node in document.nodes if node.tag == "script"),
+            "first.js",
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.attribute_units(source, "guide/index.html")],
+            ["Guide description"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            [],
+        )
+
+    def test_translation_rejects_writing_a_duplicate_attribute(self):
+        source = '<meta name="description" content="Guide description" content="Other description">'
+        messages = {
+            ("page:guide/index.html", "Guide description"): "Description du guide",
+            ("page:guide/index.html", "Other description"): "Autre description",
+        }
+        with self.assertRaisesRegex(ValueError, "Expected one explicit content attribute"):
+            I18N.render_attributes(source, "guide/index.html", messages)
+
+
 if __name__ == "__main__":
     unittest.main()
