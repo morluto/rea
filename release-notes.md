@@ -3106,6 +3106,7 @@
 * add OpenSSF Scorecard analysis workflow ([#4920](https://github.com/morluto/rea/issues/4920)) ([62eb5c0](https://github.com/morluto/rea/commit/62eb5c088cf657197ed5c4b47f2433bbbbc1c70f))
 * **android:** check the real metadata bridge on native ARM and x64 hosts ([#19554](https://github.com/morluto/rea/issues/19554)) ([4343672](https://github.com/morluto/rea/commit/43436729ccc2b9205efb2731f289c01222431433))
 * **android:** qualify native arm64 CLI and MCP workflows on demand ([#19555](https://github.com/morluto/rea/issues/19555)) ([7e1a1d7](https://github.com/morluto/rea/commit/7e1a1d7ff00718a913a9ff7b89e08451b64b6d13))
+* **android:** verify JADX with x64 Node on Intel macOS and Windows Arm ([#20901](https://github.com/morluto/rea/issues/20901)) ([17e292f](https://github.com/morluto/rea/commit/17e292f5d9a0f4534b710809d5179a7144ddabd0))
 * **android:** verify real JADX through CLI and MCP on x64 ([#20883](https://github.com/morluto/rea/issues/20883)) ([6c4b053](https://github.com/morluto/rea/commit/6c4b053d7fa40112a8c53990676c2cf7067b9fad))
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
 * **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
