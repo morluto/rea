@@ -2759,6 +2759,33 @@ class WebsiteTranslationChecks(unittest.TestCase):
         keys = [key for key, _, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
 
+    def test_localized_svg_images_still_resolve_to_shared_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figures = root / "website/public/assets/figures"
+            figures.mkdir(parents=True)
+            (figures.parent / "chart one.png").write_bytes(b"shared")
+            source = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                      '<image href="../chart%20one.png?v=2&amp;size=3#crop"/>'
+                      '<image xlink:href="../chart%20one.png"/><image href="#local"/>'
+                      '<image href="https://example.org/logo.png"/><image href="/logo.png"/>'
+                      '<g xml:base="https://example.org/"><image href="icon.png"/></g>'
+                      '<feImage href="../chart%20one.png"/><text id="local">Start</text></svg>')
+            (figures / "flow.svg").write_text(source)
+            inventory = [{"code": code} for code in ("en", "de", "fr")]
+            output = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
+                patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
+            ):
+                build_translations(root, output)
+            self.assertEqual((output / "assets/figures/flow.svg").read_text(), source)
+            for code in ("de", "fr"):
+                path = output / "assets/localized" / code / "figures/flow.svg"
+                self.assertEqual(path.read_text(), source.replace("../chart", "../../../chart"))
+                self.assertEqual((path.parent / "../../../chart one.png").read_bytes(), b"shared")
+
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
