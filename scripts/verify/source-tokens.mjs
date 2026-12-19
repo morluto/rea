@@ -229,12 +229,53 @@ const controlHead = (tokens) => {
   );
 };
 
+const functionExpressionKeywords = new Set(
+  "await case delete extends in instanceof new of return throw typeof void yield".split(
+    " ",
+  ),
+);
+const isExpressionBeforeFunction = (token) =>
+  (token?.kind === "punct" && !/^[;{}()\]]$/u.test(token.text)) ||
+  (token?.kind === "id" && functionExpressionKeywords.has(token.text));
+
+const functionTokenBeforeParen = (tokens) => {
+  let index = tokens.length - 1;
+  if (tokens[index]?.kind === "id" && tokens[index].text !== "function")
+    index -= 1;
+  if (tokens[index]?.text === "*") index -= 1;
+  return tokens[index]?.kind === "id" && tokens[index].text === "function"
+    ? tokens[index]
+    : undefined;
+};
+
 const markToken = (token, tokens, parens, braces) => {
   const previous = tokens.at(-1);
-  if (token.text === "(") parens.push(controlHead(tokens));
-  else if (token.text === ")" && parens.pop() === true)
-    token.controlHead = true;
-  else if (
+  if (
+    token.kind === "id" &&
+    token.text === "function" &&
+    !isMemberAccess(previous)
+  ) {
+    let before = previous;
+    if (before?.kind === "id" && before.text === "async")
+      before = tokens.at(-2);
+    token.functionExpression = isExpressionBeforeFunction(before);
+  }
+  if (token.text === "(") {
+    const fn = functionTokenBeforeParen(tokens);
+    parens.push(
+      controlHead(tokens)
+        ? "control"
+        : fn === undefined
+          ? "group"
+          : fn.functionExpression
+            ? "function-expression"
+            : "function",
+    );
+  } else if (token.text === ")") {
+    const head = parens.pop();
+    if (head === "control") token.controlHead = true;
+    if (head === "function-expression") token.functionExpressionHead = true;
+  } else if (
     token.kind === "id" &&
     expressionKeywords.has(token.text) &&
     !isMemberAccess(previous)
@@ -242,9 +283,13 @@ const markToken = (token, tokens, parens, braces) => {
     token.keyword = true;
   else if (token.text === "!" && !regexAllowedAfter(previous))
     token.nonNullAssertion = true;
-  if (token.text === "{")
-    braces.push(opensBlock(previous, tokens) ? "block" : "object");
-  else if (token.text === "}" && braces.pop() === "block")
+  if (token.text === "{") {
+    const block = opensBlock(previous, tokens);
+    const expressionBody = block && previous?.functionExpressionHead === true;
+    braces.push(
+      expressionBody ? "expression-block" : block ? "block" : "object",
+    );
+  } else if (token.text === "}" && braces.pop() === "block")
     token.closesBlock = true;
 };
 

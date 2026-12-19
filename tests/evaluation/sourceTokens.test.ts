@@ -67,6 +67,26 @@ it("reads a regular expression after a generic declaration body", () => {
   ).toBe(true);
 });
 
+it("keeps division and comments after a function expression body", () => {
+  for (const expression of [
+    "function() {}",
+    "function named() {}",
+    "async function() {}",
+  ]) {
+    const source = [
+      `const value = ${expression} / 2; // --pool-policy`,
+      'const r = "--pool-policy";',
+    ].join("\n");
+    expect(count(source)).toBe(1);
+    const { tokens, comments } = tokenize(source);
+    expect(tokens.some((token) => token.kind === "regex")).toBe(false);
+    expect(
+      tokens.some((token) => token.kind === "punct" && token.text === "/"),
+    ).toBe(true);
+    expect(comments.map(({ text }) => text)).toContain("// --pool-policy");
+  }
+});
+
 it("reads a regular expression after a for-await statement head", () => {
   for (const source of [
     [
