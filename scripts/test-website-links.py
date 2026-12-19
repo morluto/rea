@@ -357,6 +357,16 @@ class WebsiteXlinkReferenceChecks(unittest.TestCase):
         ])
 
 
+class WebsiteMarkdownReferenceChecks(unittest.TestCase):
+    def test_markdown_links_in_html_text_elements_are_not_active(self):
+        source = (
+            "Before <textarea>[Example](missing.md) ![Preview](missing.png)</textarea> "
+            "[Live](live.md) <iframe>[Fallback](fallback.md)</iframe> "
+            "![Visible](visible.png)"
+        )
+        self.assertEqual(list(VERIFY.markdown_references(source)), ["live.md", "visible.png"])
+
+
 class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
     def test_meta_refresh_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
