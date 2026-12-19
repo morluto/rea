@@ -12,6 +12,8 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Report a cut ar member header as truncated and keep readable members in the partial inventory.
+
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.

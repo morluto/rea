@@ -130,8 +130,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
         limit("header_count", headers + 1);
         break;
       }
-      if (fileSize - offset < AR_HEADER_BYTES)
-        throw truncatedArtifact(
+      if (fileSize - offset < AR_HEADER_BYTES) {
+        terminalFailure = truncatedArtifact(
           this.format,
           `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
           {
@@ -141,6 +141,9 @@ export class ArArtifactReader extends PositionalArtifactReader<
             requiredBytes: AR_HEADER_BYTES,
           },
         );
+        limitations.push(terminalFailure.message);
+        break;
+      }
       let bytes = readFromWindow(offset, AR_HEADER_BYTES);
       if (bytes === undefined) {
         if (nearPreviousHeader) {
