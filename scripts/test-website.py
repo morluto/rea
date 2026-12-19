@@ -1429,6 +1429,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 page = WEBSITE.new_page(root, "blog/fr", "Guide", "Example")
                 self.assertTrue(page.is_file())
 
+    def test_new_page_rejects_an_existing_markdown_download_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            download = root / "website/public/guides/demo/index.md"
+            download.parent.mkdir(parents=True)
+            download.write_text("Handwritten reference")
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            with patch.object(WEBSITE, "shared_blocks", return_value={}):
+                with self.assertRaisesRegex(ValueError, "guides/demo/index.md"):
+                    WEBSITE.new_page(root, "guides/demo", "Demo", "Guide")
+                self.assertFalse(download.with_suffix(".html").exists())
+                self.assertEqual(download.read_text(), "Handwritten reference")
+                sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
+                self.assertTrue(sibling.is_file())
+
     def test_new_pages_cannot_occupy_generated_redirect_directories(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

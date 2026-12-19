@@ -631,6 +631,9 @@ def new_page(root, route, title, description):
         raise ValueError("The new page must stay inside website/public.")
     if path.exists():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
+    sidecar = path.with_suffix(".md")
+    if sidecar.exists() or sidecar.is_symlink():
+        raise ValueError(f"Publishing this page would overwrite {sidecar.relative_to(site).as_posix()}")
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
