@@ -624,7 +624,48 @@ it.each(["failure", "timed_out"])(
   },
 );
 
-it.each(["already covered", "no PRs", "lookup failed"])(
+it("recovers the default branch when unrelated pushes fill the live index", async () => {
+  const created = "2026-12-16T11:00:00.000Z";
+  const calls: URLSearchParams[] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+      calls.push(query);
+      if (query.get("status") !== "failure")
+        return { total_count: 0, workflow_runs: [] };
+      if (query.get("branch") === "main")
+        return {
+          total_count: 1,
+          workflow_runs: [
+            {
+              ...run({ id: 900, event: "push", head_branch: "main" }),
+              created_at: created,
+            },
+          ],
+        };
+      expect(query.get("exclude_pull_requests")).toBe("true");
+      return {
+        total_count: 101,
+        workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+          ...run({
+            id: i + 1,
+            event: "push",
+            head_branch: `release/${i}`,
+          }),
+          created_at: created,
+        })),
+      };
+    },
+  });
+  const index = await api.listRecentFailures("owner/rea", created, "main");
+  expect(index.truncated).toBe(true);
+  expect(index.runs.some((item) => item.headBranch === "main")).toBe(true);
+  expect(calls).toHaveLength(3);
+  expect(calls[2]?.get("branch")).toBe("main");
+});
+
+it.each(["already covered", "unrelated pushes", "lookup failed"])(
   "bounds supplementary failure reads when %s",
   async (scenario) => {
     const created = "2026-12-16T11:00:00.000Z";
@@ -642,7 +683,7 @@ it.each(["already covered", "no PRs", "lookup failed"])(
             ...run({
               id: i + 1,
               event:
-                scenario === "no PRs" ||
+                scenario === "unrelated pushes" ||
                 (scenario === "already covered" && i === 0)
                   ? "push"
                   : "pull_request",
@@ -656,11 +697,11 @@ it.each(["already covered", "no PRs", "lookup failed"])(
     });
     const index = await api.listRecentFailures("owner/rea", created, "main");
     expect(index.runs).toHaveLength(100);
-    expect(requests).toBe(scenario === "lookup failed" ? 3 : 2);
+    expect(requests).toBe(scenario === "already covered" ? 2 : 3);
     expect(index.errors).toEqual(
-      scenario === "lookup failed"
-        ? [{ conclusion: "failure", reason: "branch unavailable" }]
-        : [],
+      scenario === "already covered"
+        ? []
+        : [{ conclusion: "failure", reason: "branch unavailable" }],
     );
   },
 );
