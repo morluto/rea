@@ -1,8 +1,10 @@
-import { resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
 
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { waitForExit } from "../../support/process/processFixture.js";
 
@@ -10,13 +12,57 @@ const probe = pathToFileURL(
   resolve("tests/fixtures/cliJsonStdinProbe.mjs"),
 ).href;
 
+cliTest.for(["inline", "file", "stdin"] as const)(
+  "locates the first syntax error in %s JSON without echoing the request",
+  async (source, { cli }) => {
+    const input = '{\r\n  "label": "private-value"\r\n  "next": false,\r\n}';
+    let argument = source === "stdin" ? "-" : input;
+    if (source === "file") {
+      argument = join(
+        await createTestTempDirectory("rea-json-"),
+        "request.json",
+      );
+      await writeFile(argument, input);
+    }
+    const result = await cli.run({
+      arguments: ["compare-wasm-interfaces", argument, "--json"],
+      ...(source === "stdin" ? { input } : {}),
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.stdout).not.toContain("private-value");
+    expect(result.stderr).not.toContain("private-value");
+    const message = expect.stringMatching(/line 3, column 3.*comma/iu);
+    expect(result.json).toMatchObject({
+      code: "invalid_request",
+      message,
+      ...(source === "inline"
+        ? {}
+        : { input_path: argument, input_reason: "invalid-json" }),
+      details: {
+        issues: [
+          {
+            path: [],
+            reason: "invalid_format",
+            expected: "JSON",
+            message,
+            observed: { line: 3, column: 3 },
+          },
+        ],
+      },
+    });
+  },
+);
+
 cliTest.for([
   [
     Buffer.from("\uFEFF{}"),
     expect.stringMatching(/byte-order mark.*UTF-8 without a byte-order mark/iu),
   ],
   [Buffer.from([0xf0, 0x28, 0x8c, 0xbc]), "JSON input is not valid UTF-8"],
-  [Buffer.from('{"secret-value":'), undefined],
+  [
+    Buffer.from('{"secret-value":'),
+    expect.stringMatching(/line 1, column 17.*JSON value/u),
+  ],
 ] as const)(
   "projects piped JSON failures through the public CLI (%j)",
   async ([input, message], { cli }) => {
@@ -29,7 +75,7 @@ cliTest.for([
       code: "invalid_request",
       input_path: "-",
       input_reason: "invalid-json",
-      ...(message === undefined ? {} : { details: { issues: [{ message }] } }),
+      details: { issues: [{ message }] },
     });
     expect(result.stdout).not.toContain("secret-value");
   },
@@ -77,7 +123,13 @@ cliTest.for([false, true])(
     expect(await waitForExit(child, 10_000), stderr).toBe(true);
     await closed;
     if (writeFailure !== undefined)
-      expect(writeFailure).toMatchObject({ code: "EPIPE" });
+      expect(writeFailure).toMatchObject({
+        code:
+          process.platform === "win32"
+            ? expect.stringMatching(/^(?:EPIPE|EOF)$/u)
+            : "EPIPE",
+        syscall: "write",
+      });
     const result = {
       exitCode: child.exitCode,
       stderr,
