@@ -97,7 +97,16 @@ def languages(root):
         if any(edition != "README.md" for edition in editions):
             raise ValueError("Missing languages.json for the translated README editions")
         return [{"code": "en", "name": "English", "readme": "README.md", "dir": "ltr"}]
-    data = json.loads(path.read_text(encoding="utf-8"))
+
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"{path}: duplicate language field: {key}")
+            fields[key] = value
+        return fields
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(data, list) or not data or not isinstance(data[0], dict) or data[0].get("code") != "en":
         raise ValueError("languages.json must start with English")
     codes, filenames = set(), set()
