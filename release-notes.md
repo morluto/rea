@@ -65,6 +65,7 @@
 * **jvm:** inventory JAR, WAR and EAR with ZIP readers ([#20813](https://github.com/morluto/rea/issues/20813)) ([c4cbed6](https://github.com/morluto/rea/commit/c4cbed6f8614eca614e72ecc9a07c958a9d98842))
 * **jvm:** report JAR multi-release manifest evidence ([#20822](https://github.com/morluto/rea/issues/20822)) ([f7ea907](https://github.com/morluto/rea/commit/f7ea9072c0d897e8d6928860c9a7921fa66ead7f))
 * **jvm:** report observed standalone class structure ([#20821](https://github.com/morluto/rea/issues/20821)) ([9283788](https://github.com/morluto/rea/commit/92837882f289538c7443e230d06eabca139e675b))
+* **jvm:** retain selected method bytecode as original Evidence ([#20893](https://github.com/morluto/rea/issues/20893)) ([dfbb9f1](https://github.com/morluto/rea/commit/dfbb9f16d3d97f234b9134d0eb058ff63f9c805e))
 * **jvm:** select a JAR class for an explicit Java release ([#20823](https://github.com/morluto/rea/issues/20823)) ([93ec11d](https://github.com/morluto/rea/commit/93ec11d079dc6c10f5291a693aa7a09bafdf832e))
 * **jvm:** show declared superclass identity and class flags ([#20838](https://github.com/morluto/rea/issues/20838)) ([f04e7ca](https://github.com/morluto/rea/commit/f04e7ca99bbaf2ca4d127c9b2c1a9c5b189ae7bd))
 * **macos-pkg:** report stapled notarization ticket SHA-256 and offline verification caveats ([#21926](https://github.com/morluto/rea/issues/21926)) ([19f046c](https://github.com/morluto/rea/commit/19f046cd2460b0664701d093c46f5af33538125b)), refs [#4305](https://github.com/morluto/rea/issues/4305)
