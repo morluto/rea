@@ -87,8 +87,13 @@ const isCutMagic = (prefix: Uint8Array): boolean =>
     (byte, index) => byte === (DOTNET_RESOURCES_MAGIC >>> (index * 8)) % 0x100,
   );
 
-export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < MAGIC_BYTES) return isCutMagic(prefix);
+export const hasDotnetResourcesHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  if (fileSize < MAGIC_BYTES)
+    return prefix.length === fileSize && isCutMagic(prefix);
+  if (prefix.length < MAGIC_BYTES) return false;
   const reader = littleEndian(prefix);
   return (
     reader.u32(0) === DOTNET_RESOURCES_MAGIC &&
