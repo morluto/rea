@@ -63,14 +63,26 @@ const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
   hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
 
+const truncatedDfuSeExtent = (
+  prefix: Uint8Array,
+  fileBytes: number,
+): number | undefined => {
+  if (fileBytes < MINIMUM_BYTES) {
+    const recognized =
+      fileBytes === SIGNATURE.length
+        ? hasDfuSeSignature(prefix)
+        : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix);
+    return recognized ? MINIMUM_BYTES : undefined;
+  }
+  if (prefix.length < PREFIX_BYTES || !hasDfuSePrefix(prefix)) return undefined;
+  const imageSize = readUint32(prefix, 6);
+  return imageSize > fileBytes ? imageSize : undefined;
+};
+
 export const isTruncatedDfuSe = (
   prefix: Uint8Array,
   fileBytes: number,
-): boolean =>
-  fileBytes < MINIMUM_BYTES &&
-  (fileBytes === SIGNATURE.length
-    ? hasDfuSeSignature(prefix)
-    : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix));
+): boolean => truncatedDfuSeExtent(prefix, fileBytes) !== undefined;
 
 const hasDfuSeSuffix = (suffix: Uint8Array): boolean =>
   suffix.length === DFUSE_SUFFIX_BYTES &&
@@ -112,17 +124,22 @@ const parseDfuSe = (
   bytes: Uint8Array,
 ): Result<DfuSeImage, RegionDecodeFailure> => {
   const suffixStart = bytes.length - DFUSE_SUFFIX_BYTES;
-  if (isTruncatedDfuSe(bytes, bytes.length))
+  const hasSuffix =
+    bytes.length >= MINIMUM_BYTES &&
+    hasDfuSeSuffix(bytes.subarray(suffixStart));
+  const requiredBytes = hasSuffix
+    ? undefined
+    : truncatedDfuSeExtent(bytes, bytes.length);
+  if (requiredBytes !== undefined)
     return err({
       kind: "truncated",
-      message: `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`,
-      extent: { availableBytes: bytes.length, requiredBytes: MINIMUM_BYTES },
+      message:
+        bytes.length < MINIMUM_BYTES
+          ? `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`
+          : `DFUImageSize declares ${String(requiredBytes)} bytes, but the file holds ${String(bytes.length)} bytes`,
+      extent: { availableBytes: bytes.length, requiredBytes },
     });
-  if (
-    bytes.length < MINIMUM_BYTES ||
-    !hasDfuSePrefix(bytes) ||
-    !hasDfuSeSuffix(bytes.subarray(suffixStart))
-  )
+  if (!hasSuffix || !hasDfuSePrefix(bytes))
     return malformedAt(
       0,
       "the file does not begin with a DfuSe prefix and end with a DFU 1.1a suffix",

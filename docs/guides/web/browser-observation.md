@@ -157,8 +157,12 @@ reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
 line of text usually form one region; smaller cells split nearby changes
 apart, larger cells join them.
 
-Regions are sorted by box area, largest first. At most `max_regions` (default 32) are returned; `total` and `omitted` count the rest, and a limitation says
-the list was cut.
+Regions are sorted by box area, largest first. `total` counts all detected
+regions, including those returned in `items`. Only `omitted` counts the
+regions left out by `max_regions` (default 32). For example, with three
+regions and `max_regions: 1`, the result reports `total: 3`, `omitted: 2`
+and the largest region in `items`. Raise `max_regions` (CLI `--max-regions`)
+to see more regions without changing how pixels are grouped.
 
 `include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
 same size with changed pixels in red and unchanged pixels as light grey from

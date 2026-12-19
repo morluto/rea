@@ -14,9 +14,15 @@
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
+
+- Pause showcase rotation while the page is hidden and resume from the same progress.
+
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Keep the website theme switch usable when label translations fail to load.
+
+- Keep contributor search usable while translated result counts load or when translation fails.
 
 - Report the available and required byte counts for truncated Image4 headers and values. [#21236](https://github.com/morluto/rea/pull/21236). Thanks @2SinceJuly.
 
@@ -145,6 +151,8 @@
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
 - Reuse authored page text and prose spans when preparing every website language edition.
+
+- Reduce repeated HTML tree scans when generating the website’s Markdown pages.
 
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
 

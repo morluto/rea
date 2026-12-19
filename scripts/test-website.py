@@ -2482,7 +2482,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
     def test_figure_labels_respect_inherited_translation_exclusions(self):
         source = ('<svg><title>Diagram</title><g translate="NO"><g><text>Protocol</text></g></g>'
                   '<desc data-i18n-skip="">Evidence</desc><text>Results</text></svg>')
-        keys = [key for key, _ in website_i18n.figure_units(source, "demo.svg")]
+        keys = [key for key, _, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
 
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
@@ -2490,21 +2490,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
             root = Path(directory)
             figures = root / "website/public/assets/figures"
             figures.mkdir(parents=True)
-            (figures / "flow.svg").write_text("<svg><text>Start</text></svg>")
+            source = "<svg><text>Start</text><text>End <!-- keep --> here</text></svg>"
+            (figures / "flow.svg").write_text(source)
             inventory = [{"code": code} for code in ("en", "de", "fr")]
             key = ("figure:flow.svg", "Start")
+            commented = ("figure:flow.svg", "End {ph0} here")
+            entry = website_i18n.source_catalog(root).find(commented[1], msgctxt=commented[0])
+            self.assertEqual(entry.comment, "{ph0}: <!-- keep -->")
+            translated = {key: "Los & mehr", commented: "Ende {ph0} hier"}
             site = root / "website/_site"
             with (
                 patch.object(website_i18n, "languages", return_value=inventory),
                 patch.object(website_i18n, "extract_catalogs", return_value=[]),
-                patch.object(website_i18n, "checked_catalog", side_effect=[({key: "Los & mehr"}, []), ({}, [])]),
+                patch.object(website_i18n, "checked_catalog", side_effect=[(translated, []), ({}, [])]),
                 patch.object(website_i18n, "figure_units", wraps=website_i18n.figure_units) as parse,
             ):
                 build_translations(root, site)
             self.assertEqual(parse.call_count, 1)
             localized = site / "assets/localized"
-            self.assertEqual((localized / "de/figures/flow.svg").read_text(), "<svg><text>Los &amp; mehr</text></svg>")
-            self.assertEqual((localized / "fr/figures/flow.svg").read_text(), "<svg><text>Start</text></svg>")
+            self.assertEqual(
+                (localized / "de/figures/flow.svg").read_text(),
+                "<svg><text>Los &amp; mehr</text><text>Ende <!-- keep --> hier</text></svg>",
+            )
+            self.assertEqual((localized / "fr/figures/flow.svg").read_text(), source)
 
     def test_source_change_preserves_review_and_excludes_stale_translation_from_search(self):
         with self.translated_project() as root:
@@ -2763,6 +2771,53 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
         output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
         self.assertEqual(output, source.replace("Read ", "Lire "))
+
+    def test_html_comments_inside_prose_are_protected_translation_slots(self):
+        source = '<p>Read <!-- keep this note --> the <a href="guide/">guide</a>.</p>'
+        units = prose_units(source, "guide.html")
+        self.assertEqual([(context, text, slots) for context, text, slots, *_ in units], [
+            ("page:guide.html", "Read {ph0} the {ph1}guide{ph2}.", {
+                "ph0": "<!-- keep this note -->", "ph1": '<a href="guide/">', "ph2": "</a>",
+            }),
+        ])
+        messages = {("page:guide.html", "Read {ph0} the {ph1}guide{ph2}."): "Lisez {ph0} le {ph1}guide{ph2}."}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide.html", messages),
+            '<p>Lisez <!-- keep this note --> le <a href="guide/">guide</a>.</p>',
+        )
+        self.assertIn("<!-- keep this note -->", website_i18n.render_prose(
+            source, "guide.html", {("page:guide.html", "Read {ph0} the {ph1}guide{ph2}."): "Read {ph0} the {ph1}guide{ph2}."},
+        ))
+
+    def test_comment_slots_preserve_the_text_and_comments_after_declaration(self):
+        for first_comment in ("<!review note>", "<!-- previous > note -->"):
+            with self.subTest(first_comment=first_comment):
+                second_comment = "<!-- next > note -->"
+                source = f"<p>Read {first_comment} this {second_comment} text.</p>"
+                message = "Read {ph0} this {ph1} text."
+                units = prose_units(source, "guide.html")
+                self.assertEqual(
+                    [(context, text, slots) for context, text, slots, *_ in units],
+                    [("page:guide.html", message, {"ph0": first_comment, "ph1": second_comment})],
+                )
+                self.assertEqual(
+                    website_i18n.render_prose(
+                        source, "guide.html",
+                        {("page:guide.html", message): "Lisez {ph0} ce {ph1} texte."},
+                    ),
+                    f"<p>Lisez {first_comment} ce {second_comment} texte.</p>",
+                )
+
+    def test_comments_follow_the_browser_parent_after_leaving_foreign_content(self):
+        source = (
+            '<div><template><svg><g><b>Inert text</b>'
+            '<!-- keep --></g></svg></template></div>'
+        )
+        document = Document(source)
+        text_node = next(node for node in document.nodes if node.tag == "b")
+        comment = next(node for node in document.nodes if node.tag == "!--")
+        self.assertIs(comment.parent, text_node.parent)
+        self.assertTrue(comment.in_template)
 
     def test_inert_template_content_stays_out_of_translation_units(self):
         source = ('<p>Live text</p><template><p>Draft template</p>'

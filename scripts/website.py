@@ -368,7 +368,11 @@ class HeadTitleParser(HTMLParser):
             if tag != "template":
                 self.set_cdata_mode(tag)
         else:
-            super().handle_startendtag(tag, attrs)
+            namespace = self._elements.namespace_for(tag, attrs)
+            if namespace == "html" and tag not in self._elements.HTML_VOID_ELEMENTS:
+                self.handle_starttag(tag, attrs)
+            else:
+                super().handle_startendtag(tag, attrs)
 
     def set_cdata_mode(self, elem, *args, **kwargs):
         """Enter text mode only for HTML elements, not foreign SVG or MathML names."""
@@ -694,7 +698,7 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-links.py"):
+            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [

@@ -18,12 +18,14 @@ from website_references import html_named_anchors, render_markdown
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
+    css_references,
     markdown_references,
     parse_markdown,
     reference_attributes,
     refresh_references,
     split_reference,
     srcset_references,
+    svg_references,
 )
 
 LEGACY_ORIGIN = "morluto.github.io"
@@ -424,11 +426,52 @@ def check_search_metadata(site, pages, unreadable=()):
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
-    resolve_absolute = cache(Path.resolve)
+    resolve = cache(Path.resolve)
+
+    def local_target(path, label, reference, url):
+        if url.hostname == "rea.tools":
+            if url.scheme != "https" or url.netloc != "rea.tools":
+                errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
+                return None
+            return resolve(site / unquote(url.path).lstrip("/"))
+        if url.scheme or url.netloc:
+            return None
+        if url.path.startswith("/"):
+            errors.append(f"{label}: use a relative site reference: {reference}")
+            return None
+        return resolve(path.parent / unquote(url.path)) if url.path else path
+
     pages = {}
     unreadable = set()
     errors = []
     references = 0
+
+    def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
+        nonlocal references
+        for reference, url in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
+            target = local_target(path, label, reference, url)
+            if target is None:
+                continue
+            references += 1
+            if not target.is_relative_to(site):
+                errors.append(f"{label}: reference leaves the website: {reference}")
+                continue
+            if document_links and target.is_dir():
+                target /= "index.html"
+            elif document_links and url.path.endswith("/"):
+                errors.append(f"{label}: missing local target: {reference}")
+                continue
+            if not target.is_file():
+                errors.append(f"{label}: missing local target: {reference}")
+            elif document_links and target in pages:
+                identifier = browser_fragment_id(url.fragment)
+                if (
+                    identifier is not None
+                    and identifier not in pages[target].ids
+                    and identifier not in pages[target].named_anchors
+                ):
+                    errors.append(f"{label}: missing HTML fragment: {reference}")
+
     for path in sorted(site.rglob("*.html")):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
@@ -446,7 +489,6 @@ def check_site(site):
 
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
-        resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
@@ -455,44 +497,22 @@ def check_site(site):
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        for reference, url in checked_references(page.references + text_urls, label, errors, obsolete_hint="; use rea.tools"):
-            if url.hostname == "rea.tools":
-                if url.scheme != "https" or url.netloc != "rea.tools":
-                    errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
-                    continue
-                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
-            elif url.scheme or url.netloc:
-                continue
-            elif url.path.startswith("/"):
-                errors.append(f"{label}: use a relative site reference: {reference}")
-                continue
-            else:
-                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
-            references += 1
-            if not target.is_relative_to(site):
-                errors.append(f"{label}: reference leaves the website: {reference}")
-                continue
-            if target.is_dir():
-                target /= "index.html"
-            elif url.path.endswith("/"):
-                errors.append(f"{label}: missing local target: {reference}")
-                continue
-            if not target.is_file():
-                errors.append(f"{label}: missing local target: {reference}")
-            elif target in pages:
-                identifier = browser_fragment_id(url.fragment)
-                if (
-                    identifier is not None
-                    and identifier not in pages[target].ids
-                    and identifier not in pages[target].named_anchors
-                ):
-                    errors.append(f"{label}: missing HTML fragment: {reference}")
+        check_local_references(path, label, page.references + text_urls, document_links=True, obsolete_hint="; use rea.tools")
+
+    for path in sorted(site.rglob("*.css")):
+        label = path.relative_to(site).as_posix()
+        source = read_utf8(path, label, errors)
+        if source is not None:
+            check_local_references(path, label, css_references(source))
 
     for path in sorted(site.rglob("*.svg")):
+        label = path.relative_to(site).as_posix()
         try:
-            ET.parse(path)
+            document = ET.parse(path)
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
-            errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
+            errors.append(f"{label}: invalid SVG XML: {error}")
+            continue
+        check_local_references(path, label, svg_references(document.getroot()), document_links=True)
     indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
