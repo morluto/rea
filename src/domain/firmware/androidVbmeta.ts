@@ -198,8 +198,18 @@ const malformed = (detail: string, field?: string, offset?: number): never => {
   });
 };
 
-const truncated = (detail: string, field: string, offset: number): never => {
-  throw truncatedInput(FORMAT, detail, { field, offset });
+const truncated = (
+  detail: string,
+  field: string,
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): never => {
+  throw truncatedInput(FORMAT, detail, {
+    field,
+    offset,
+    extent: { availableBytes, requiredBytes },
+  });
 };
 
 const capacity = (
@@ -366,7 +376,9 @@ export const androidVbmetaImageExtent = (
       truncated(
         `header is truncated: ${String(bytes.length)} bytes available, 256 required`,
         "header",
+        0,
         bytes.length,
+        AVB_HEADER_SIZE,
       );
     if (!hasAndroidVbmetaMagic(bytes))
       malformed("magic is not AVB0", "magic", 0);
@@ -425,13 +437,21 @@ export const androidVbmetaImageExtent = (
       BigInt(AVB_HEADER_SIZE) +
       BigInt(authenticationSize) +
       BigInt(auxiliarySize);
-    if (declaredEnd > BigInt(fileSize))
-      truncated(
-        `image is truncated: vbmeta ends at byte ${declaredEnd.toString()} but the file is ${String(fileSize)} bytes`,
-        "image",
-        fileSize,
+    if (declaredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      malformed(
+        "the authentication and auxiliary blocks together exceed a safe integer",
+        "authentication block",
+        12,
       );
     const imageSize = Number(declaredEnd);
+    if (imageSize > fileSize)
+      truncated(
+        `image is truncated: vbmeta ends at byte ${String(imageSize)} but the file is ${String(fileSize)} bytes`,
+        "image",
+        AVB_HEADER_SIZE,
+        Math.max(0, fileSize - AVB_HEADER_SIZE),
+        imageSize - AVB_HEADER_SIZE,
+      );
     requireAdmitted(
       authenticationSize,
       12,
@@ -1020,7 +1040,9 @@ export const parseAndroidVbmeta = (
       truncated(
         `image is truncated: vbmeta ends at byte ${String(header.imageSize)} but ${String(bytes.length)} bytes were read`,
         "image",
-        bytes.length,
+        AVB_HEADER_SIZE,
+        bytes.length - AVB_HEADER_SIZE,
+        header.imageSize - AVB_HEADER_SIZE,
       );
     const auxiliaryOffset = AVB_HEADER_SIZE + header.authenticationSize;
     const table = bytes.subarray(

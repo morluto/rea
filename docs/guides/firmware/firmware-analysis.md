@@ -216,6 +216,13 @@ structural records. Artifact inventory applies the same ceiling to volume
 candidates, block maps, extension entries, and FFS headers. Inventory reports
 unknown coverage when a volume exceeds the readable range, metadata conflicts
 with the bytes, the file walk meets an unparsed suffix, or a scan limit is reached.
+
+For example, an aligned first volume can declare 4096 bytes in a capture
+that ends after 68 bytes. If the header is plausible, artifact inventory
+can still identify `uefi` and report `coverage.status` as `unknown`. Check
+`limitations` for the declared and observed lengths. Acquire the missing
+bytes before concluding that the volume contains no files.
+
 The nesting depth defaults to 3 for firmware and 2 for NVAR. Decoding is limited to 64 MiB per stream and 128 MiB across one operation.
 An admitted operation has a 60-second deadline covering input, parsing,
 decoding, and staging. Owned cleanup can continue past the deadline. Extraction
@@ -597,6 +604,16 @@ an MCP session opened on the image. REA reads AOSP logical partition metadata
 versions 10.0–10.2 from raw super images and metadata-only templates such as
 `super_empty.img`. For a sparse super image, first use the Android sparse
 image reader's `extract-artifact` workflow and then inspect `image.raw`.
+
+REA reads the 52-byte geometry structure at offset 4096 in a raw image
+and tries the backup at 8192 if the primary fails. A metadata-only template
+has one geometry structure at offset 0. If a raw capture ends just after
+the four-byte primary geometry magic, inspection fails before it can list
+partitions. The error describes both failed copies. Its `details` identify
+the primary with `failure_kind: "truncated"`, `field: "geometry"`,
+`offset: 4096`, `available_bytes: 4` and `required_bytes: 52`.
+Obtain the complete image and retry. Padding the capture cannot recover
+the missing geometry.
 
 The root reports the selected geometry and metadata copies, their byte offsets,
 and their verified SHA-256 checksums. Each raw slot prefers its primary

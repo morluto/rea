@@ -56,8 +56,14 @@ consumers, and release history depend on the listed paths. Update the producer
 or its inputs and regenerate.
 
 Do not write the number of tools in living prose; link the generated catalog
-instead. `docs:check` refuses a count of ten or more tools outside dated
-records (`docs/releases/` and `docs/verification/`).
+instead. If `docs:check` reports a literal tool count, use the file and line
+in the diagnostic to find the number. The check scans `README.md`,
+`CONTRIBUTING.md`, `AGENTS.md` and the `.md` and `.html` files under `docs/`,
+`.agents/skills/` and `website/public/` for counts of ten or more tools.
+It skips `docs/releases/`, `docs/verification/` and the rendered site under
+`docs/.vitepress/dist/`. The scan reads source text, so a count in a code
+block can also trigger the check.
+
 Keep a verification record only while a document, test or script cites it;
 otherwise put its measurements in the PR or issue, as the
 [repository guidance](https://github.com/morluto/rea/blob/main/AGENTS.md#development)
