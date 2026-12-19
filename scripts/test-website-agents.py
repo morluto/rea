@@ -337,6 +337,23 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn("<span hidden>Old</span>", page.read_text())
             self.assertIn(empty_title, empty.read_text())
 
+    def test_guide_index_rejects_a_dangling_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = "<html><head></head><body><main><h1>Demo</h1></main></body></html>"
+            page.write_text(source)
+            index = site / "guide-search.json"
+            target = site / "authored-index.json"
+            index.symlink_to(target.name)
+            with self.assertRaisesRegex(ValueError, "guide-search.json"):
+                prepare_markdown(site)
+            self.assertTrue(index.is_symlink())
+            self.assertFalse(target.exists())
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
