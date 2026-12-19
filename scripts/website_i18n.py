@@ -187,6 +187,10 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
+        head = HeadTitleParser()
+        head.feed(source)
+        head.close()
+        self.implicit_head_start_position = head.implicit_head_start_position
         self.feed(source)
         self.close()
         while (
@@ -285,11 +289,25 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
+    def _start_implicit_head(self, position):
+        """Represent an omitted HTML head start tag in the source-position tree."""
+        parent = self.dom_stack[-1]
+        head = Node("head", [], position, position, self.getpos()[0], parent=parent)
+        head.end_start = head.end = position
+        parent.children.append(head)
+        self.nodes.append(head)
+        self.stack.append(head)
+        self.dom_stack.append(head)
+        self.elements.start("head", [], False)
+        self.element_nodes.append(head)
+
     def _start_tag(self, tag, attrs, *, self_closing):
         start = self.position()
         if tag not in HeadTitleParser.HEAD_CONTENT and (head := self._open_head()):
             self._close_implicit(head, start)
         namespace = self.elements.namespace_for(tag, attrs)
+        if self.getpos() == self.implicit_head_start_position:
+            self._start_implicit_head(start)
         if namespace == "html" and tag == "li":
             self._close_implied_list_item(start)
         if namespace == "html" and tag in ("dt", "dd"):
