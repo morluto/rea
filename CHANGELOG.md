@@ -28,6 +28,8 @@
 
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
+- Report a model file cut after the pickle protocol marker as truncated. [#21446](https://github.com/morluto/rea/pull/21446). Thanks @XiaoBinGan.
+
 - Report truncated NRO segments and assets with the required and available byte counts.
 
 - Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
