@@ -128,8 +128,16 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
+  const isPlainClick = (event) =>
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey;
   entries.forEach(({ link, target }) => {
-    link.addEventListener("click", () => {
+    link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
       heading.setAttribute("tabindex", "-1");

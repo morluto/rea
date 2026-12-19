@@ -123,3 +123,41 @@ await test("literal fragment targets take precedence over decoded targets", asyn
   });
   assert.deepEqual(await openDetails(), ["named", "decoded", "percent"]);
 });
+
+await test("modified home navigation clicks keep the menu and focus in place", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.REA_BROWSER_EXECUTABLE });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  await page.route("https://rea.tools/", (route) =>
+    route.fulfill({ contentType: "text/html", body: `<details data-home-nav open>
+      <summary><span data-home-nav-current>Entry</span></summary><a href="#entry">Entry</a></details>
+      <section id="entry"><h2>Entry</h2></section><script type="module" src="/assets/home.js"></script>` }));
+  await page.route("https://rea.tools/assets/home.js", (route) =>
+    route.fulfill({ path: fileURLToPath(new URL("public/assets/home.js", import.meta.url)) }));
+  await page.goto("https://rea.tools/");
+  const outcomes = await page.evaluate(async () => {
+    const menu = document.querySelector("[data-home-nav]");
+    const heading = document.querySelector("#entry h2");
+    const link = menu.querySelector('a[href="#entry"]');
+    const summary = menu.querySelector("summary");
+    const results = [];
+    const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
+      menu.open = true;
+      summary.focus();
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true }));
+      await settle();
+      results.push({ modifier, open: menu.open, headingFocused: document.activeElement === heading });
+    }
+    menu.open = true;
+    summary.focus();
+    link.click();
+    await settle();
+    results.push({ modifier: "plain", open: menu.open, headingFocused: document.activeElement === heading });
+    return results;
+  });
+  for (const outcome of outcomes) {
+    assert.equal(outcome.open, outcome.modifier !== "plain", outcome.modifier);
+    assert.equal(outcome.headingFocused, outcome.modifier === "plain", outcome.modifier);
+  }
+});
