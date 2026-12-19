@@ -184,7 +184,7 @@ def index_guide(site, edition, path, main, indexes):
     if not title_text:
         return ""
     target = edition / "guide-search.json"
-    if edition not in indexes and target.exists():
+    if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = [
