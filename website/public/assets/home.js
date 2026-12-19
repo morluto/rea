@@ -1,6 +1,6 @@
-import { t } from "./i18n.js";
-
 function initializePercentDemo() {
+  let t = (message) => message;
+
   const demo = document.querySelector("[data-percent-demo]");
   if (demo === null) return;
   const display = demo.querySelector("[data-percent-display]");
@@ -55,6 +55,15 @@ function initializePercentDemo() {
   demo.querySelector(".percent-operation").hidden = false;
   demo.querySelector(".percent-controls").hidden = false;
   render();
+  import("./i18n.js").then(
+    ({ t: translate }) => {
+      t = translate;
+      render();
+    },
+    (cause) => {
+      console.error("Percent demo translation failed", cause);
+    },
+  );
 }
 
 function initializeHomeNavigation() {
