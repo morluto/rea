@@ -999,6 +999,7 @@
 * **website:** check refresh destinations with an unclosed URL quote ([#21749](https://github.com/morluto/rea/issues/21749)) ([a637c8a](https://github.com/morluto/rea/commit/a637c8a2d3afa465c23f71217fa03bf5559b652c))
 * **website:** check style URLs in Markdown raw HTML ([#21730](https://github.com/morluto/rea/issues/21730)) ([49b4fbe](https://github.com/morluto/rea/commit/49b4fbee745dac95b28c4f0bc3c768594a1c7198))
 * **website:** check the element anchor before browser text-fragment directives ([#20993](https://github.com/morluto/rea/issues/20993)) ([8b19291](https://github.com/morluto/rea/commit/8b19291255a757f72ce556cfe808c9063341a830))
+* **website:** classify GitHub HTTP 410 link responses as broken ([#21842](https://github.com/morluto/rea/issues/21842)) ([5acbb64](https://github.com/morluto/rea/commit/5acbb64de1c2069525a94e90b1b6b6bec8933cca))
 * **website:** clear guide search synchronously and await tests ([#19962](https://github.com/morluto/rea/issues/19962)) ([6d207b6](https://github.com/morluto/rea/commit/6d207b652abadfee4262063c949129e74371dd1d))
 * **website:** clear partial results when a guide index fails to render ([#21788](https://github.com/morluto/rea/issues/21788)) ([ee29031](https://github.com/morluto/rea/commit/ee2903127c1a272e15981a83e31ff153eee0b4ed))
 * **website:** close the home navigation overlay when focus moves outside ([#21432](https://github.com/morluto/rea/issues/21432)) ([aeb6891](https://github.com/morluto/rea/commit/aeb6891ea6917b30789cf8b48d2b629e427934b4))
