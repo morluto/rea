@@ -2089,6 +2089,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([e for e in errors if "[headers]" in e],
                              ["index.html: td[headers] requires a header in the same table: outer"] * 2)
 
+    def test_disjoint_ownership_cycles_and_deep_chain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            chain = "".join(f'<div id="n{i}" aria-owns="n{i+1}"></div>' for i in reversed(range(1500)))
+            (site / "index.html").write_text(
+                chain + '<div id="n1500"></div>'
+                '<div id="a" aria-owns="b"></div><div id="b" aria-owns="a"></div>'
+                '<div id="c" aria-owns="d"></div><div id="d" aria-owns="c"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            cycles = [e.split()[-1] for e in errors if "aria-owns cycle" in e]
+            self.assertEqual(len(cycles), 2)
+            self.assertTrue(set(cycles) & {"a", "b"})
+            self.assertTrue(set(cycles) & {"c", "d"})
+
     def test_indirect_aria_ownership_cycles_are_reported_once(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
