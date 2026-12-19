@@ -46,6 +46,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { HermesBytecodeArtifactReader } from "./HermesBytecodeArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
   GameBoyRomArtifactReader,
@@ -723,6 +724,8 @@ const NON_ZIP_FORMATS = {
   "hermes-bytecode": described("hermes-bytecode", {
     ...plain,
     role: "resource",
+    createReader: (path, options) =>
+      new HermesBytecodeArtifactReader(path, sourceOf(options)),
   }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
