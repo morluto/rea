@@ -141,11 +141,14 @@ async function collectApiSnapshot({
     cutoff,
   });
 
+  const unresolved = candidates.filter(needsMergeability);
+  const batchDetails =
+    pulls.complete && unresolved.length > MAX_PULL_REQUEST_DETAILS;
   const headLookup =
-    !pulls.complete && runs.complete && apiHeadLookup
+    apiHeadLookup && (batchDetails || (!pulls.complete && runs.complete))
       ? await resolveRunHeadProofs({
-          candidates,
-          runs: runs.items,
+          candidates: batchDetails ? unresolved : candidates,
+          runs: batchDetails ? undefined : runs.items,
           identity,
           request,
           apiHeadLookup,
@@ -176,7 +179,7 @@ async function resolveRunHeadProofs({
   apiHeadLookup,
 }) {
   const runsByHead = new Map();
-  for (const row of runs) {
+  for (const row of runs ?? []) {
     const { run } = row;
     if (
       run.event !== "pull_request" ||
@@ -204,6 +207,7 @@ async function resolveRunHeadProofs({
     );
     const matching = runsByHead.get(key) ?? [];
     if (
+      runs &&
       !matching.some(
         ({ run, associations }) =>
           matchExplicitPullAssociation(run, pull, associations) === "absent",
@@ -218,7 +222,7 @@ async function resolveRunHeadProofs({
   const limit = MAX_HEAD_LOOKUP_REQUESTS * HEAD_LOOKUP_BATCH_SIZE;
   const proven = new Set();
   const errors = new Set();
-  if (refs.length > limit)
+  if (runs && refs.length > limit)
     errors.add("pull_request_head_lookup_budget_exhausted");
   for (
     let index = 0;
@@ -368,10 +372,12 @@ function classifyPullRequests(snapshot) {
   });
 }
 
+function needsMergeability(pull) {
+  return pull.identityValid && pull.mergeable === undefined;
+}
+
 async function resolveMergeability({ candidates, requestGet, identity }) {
-  const unresolved = candidates.filter(
-    (pull) => pull.identityValid && pull.mergeable === undefined,
-  );
+  const unresolved = candidates.filter(needsMergeability);
   const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
   const lookups = [];
   for (

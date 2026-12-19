@@ -264,3 +264,55 @@ it("uses confirmed head mergeability without spending the detail budget on the s
   expect(result.counts.merge_conflict).toBe(2);
   expect(result.counts.completed_success).toBe(38);
 });
+
+it("finds conflicts beyond the REST detail cap with a complete PR inventory", async () => {
+  const pulls = Array.from({ length: 45 }, (_, i) => ({
+    ...pull(i + 1, "topic-" + String(i + 1)),
+    mergeable: null,
+  }));
+  const details: string[] = [];
+  const batches: string[][] = [];
+  const result = await collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) return pulls;
+      if (endpoint.includes("/runs?"))
+        return { total_count: 0, workflow_runs: [] };
+      details.push(endpoint);
+      const number = Number(endpoint.split("/").at(-1));
+      return pull(number, "topic-" + String(number));
+    },
+    apiHeadLookup: async (_repository, batch) => {
+      batches.push([...batch]);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            ...Object.fromEntries(
+              batch.map((ref, index) => {
+                const number = Number(ref.slice("topic-".length));
+                return [
+                  "head" + String(index),
+                  connection([
+                    {
+                      ...graphHead(number, ref),
+                      headRefOid: number === 2 ? otherSha : sha,
+                      mergeable: number === 45 ? "CONFLICTING" : "MERGEABLE",
+                    },
+                  ]),
+                ];
+              }),
+            ),
+          },
+        },
+      };
+    },
+  });
+  expect(result.counts.merge_conflict).toBe(1);
+  expect(result.pullRequests[44]?.ci.category).toBe("merge_conflict");
+  expect(batches.map((batch) => batch.length)).toEqual([16, 16, 13]);
+  expect(details).toEqual(["repos/owner/rea/pulls/2"]);
+});
