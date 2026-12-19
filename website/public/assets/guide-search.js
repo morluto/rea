@@ -106,6 +106,9 @@ function initializeGuideSearch() {
     },
     (cause) => console.error("Guide search translation failed", cause),
   );
+  document.defaultView?.addEventListener("pageshow", () => {
+    if (revision === 0 && input.value) update();
+  });
 }
 
 initializeGuideSearch();
