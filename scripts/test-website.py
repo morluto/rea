@@ -681,6 +681,18 @@ class WebsiteSearchChecks(unittest.TestCase):
         data = PREPARE.breadcrumb_list(draft + visible, url)
         self.assertEqual(data["itemListElement"][0]["item"], f"https://rea.tools{href}")
 
+    def test_breadcrumb_with_linked_current_page_keeps_the_trail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            url = "https://rea.tools/guides/start/"
+            source = ('<p class="breadcrumb"><a href="/">Home</a> / <a href="../">Guides</a> / '
+                      '<a aria-current="page" href="./">Quick <em>start</em></a></p>')
+            data = PREPARE.breadcrumb_list(source, url)
+            self.assertIsNotNone(data)
+            items = data["itemListElement"]
+            self.assertEqual([item["name"] for item in items], ["Home", "Guides", "Quick start"])
+            self.assertEqual(items[1]["item"], "https://rea.tools/guides/")
+            self.assertNotIn("item", items[-1])
+
     def test_breadcrumb_current_label_can_follow_a_wrapped_link(self):
         source = ('<p class="breadcrumb"><a href="/">Home</a> / '
                   '<span><strong><a href="../">Guides</a></strong></span>'
