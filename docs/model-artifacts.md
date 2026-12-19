@@ -12,7 +12,43 @@ Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
 refused as "Big-endian GGUF requires version 3". Other versions are refused
 with the four version bytes and both UINT32 interpretations, byte order
 unknown, rather than inferring big-endian from an unrecognized little-endian
-value.
+value. A file that begins with the `GGUF` magic but ends before the fixed
+24-byte header (magic, version, tensor count and metadata count) fails with
+`failure_kind: "truncated"`, `details.format: "model"`, `details.offset: 0`,
+`details.field: "header"`, `details.available_bytes`, and
+`details.required_bytes: 24`. An unsupported version in a file of at least 8
+bytes is still reported as `unsupported`. Once the fixed header is read, a
+declared metadata and tensor directory whose minimum extent extends past the
+end of the file fails with `failure_kind: "truncated"`, `details.format:
+"model"`, `details.offset` at the start of the directory, `details.field:
+"directory"`, `details.available_bytes` from that start to the file end and
+`details.required_bytes` as the minimum directory extent (13 bytes per metadata
+row and 24 bytes per tensor descriptor). A file cut inside a metadata row,
+tensor descriptor or metadata array row fails the same way with
+`details.field: "directory"` and `details.offset` at the start of the
+checked range. A file that ends inside the alignment padding before the tensor data
+section reports `details.offset` at the directory end, `details.field:
+"tensor_data_offset"`, `details.available_bytes` from that offset to the file
+end and `details.required_bytes` as the padding needed to reach the aligned
+offset. A tensor whose declared `data_offset` plus derived byte length ends
+past the file fails with `details.offset` at the start of the tensor data
+section, `details.field` as `tensors.<name>.data_offset`, `details.available_bytes`
+from that section start to the file end and `details.required_bytes` as its
+declared end relative to that section. Extents that exceed exact host offset
+precision remain `malformed`.
+
+Once the opening JSON brace identifies a safetensors header, a declared header
+extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
+`details.offset: 0`, `details.field: "header"`, `details.available_bytes`
+(the file size) and `details.required_bytes` (the eight-byte length prefix plus
+the declared header length). A declared JSON header that fits the file while a
+tensor's declared `data_offsets` end extends past it fails the same way with
+`details.offset` at the start of the tensor data section, `details.field` as
+`tensors.<name>.data_offsets`, `details.available_bytes` from that section start
+to the file end and `details.required_bytes` as the declared end offset. A
+declared length or offset that exceeds exact host offset precision, or bytes
+without the opening brace after the length prefix, remain `malformed` or
+`unrecognized` as appropriate.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
@@ -56,8 +92,8 @@ commitment to the weights. Different files can have identical headers and sizes.
 The reported GGUF tensor-data offset follows the aligned tensor directory when
 padding is present. For zero-tensor metadata-only files that end at the
 directory, it is the directory end; no tensor payload is implied. A partial
-alignment gap is rejected. `header_length` still ends at the directory, before
-any padding.
+alignment gap is rejected as `truncated`. `header_length` still ends at the
+directory, before any padding.
 
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
@@ -268,12 +304,25 @@ link to complete parent Evidence when messages are omitted. Page offsets count f
 matches, while row indices retain their original scope. Each page carries source
 identity, header coverage, array omissions, unknowns and parent Evidence links.
 
-Pages read historical retained facts without reopening the model. Complete
-Evidence can also be supplied inline or as a single authenticated Evidence JSON
-record through `source: {"kind": "evidence-file", "path": "/absolute/path/model-record.json"}`.
-CLI Evidence bundles contain a `records` array; import the bundle with
-`import_evidence_bundle` before using retained queries, or save one complete
-record as a standalone Evidence file. A bundle is not a single Evidence record.
+Pages read historical facts without reopening the model. You can supply
+complete Evidence inline or use an `evidence-file` source for a saved record
+or bundle. For example, read a tensor directly from the single-record bundle
+created by the CLI summary command above:
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind": "evidence-file", "path": "/absolute/path/model-evidence.json"},
+  "view": {"kind": "model-artifact", "collection": "tensors",
+           "names": ["output.weight"], "fields": ["name", "shape"]}
+}' --json
+```
+
+For a bundle with multiple records, set `source.evidence_id` to the complete
+model record's ID. In the CLI summary reply, use
+`summary.normalized_result.parent_evidence_id`. The summary's own ID identifies
+a different record. To use a `retained-evidence` source in a new MCP session,
+import the bundle with `import_evidence_bundle` first.
+
 The session owns validated indexes until that Evidence is released; there is no
 live-file result cache or automatic freshness claim.
 Imported reports must retain positional indices and unique names, keys and
@@ -287,7 +336,9 @@ the fixed eight-byte length prefix; GGUF counts the complete header) and a separ
 retained representation budget before retaining rows or expanding strings.
 GGUF checks that a declared string leaves room for the minimum framing of
 later metadata rows, tensor descriptors and array elements before charging
-its representation budget.
+its representation budget. A short checked header range reports `truncated`
+before that range is charged. A header that exhausts its representation budget
+can stop inspection before later tensor data extents are checked.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals
 are typed, rather than returned as complete empty inventories. Cancellation
@@ -314,6 +365,12 @@ model of what loading would build. Detection is by content: a ZIP local header,
 or a pickle `PROTO` opcode for protocol 2–5, when the bytes are not a
 safetensors length followed by `{`. A protocol 0 or 1 stream is walked inside a
 PyTorch ZIP but is not detected as a standalone file.
+
+If the file contains only the `PROTO` marker (`0x80`), the protocol number
+is missing. `inspect-model-artifact --json` reports `unsupported_target` with
+`details.failure_kind` set to `truncated` and `details.offset` set to `0`.
+Retrieve the complete file before checking which protocol it uses. A lone
+`0x7f`, for example, does not identify a pickle and is reported as `malformed`.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 

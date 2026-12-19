@@ -65,16 +65,24 @@ function initializeSectionEnhancements(t) {
     .filter(Boolean);
 
   const announce = createToast();
+  const labelUpdates = [];
+  const relabel = () => labelUpdates.forEach((update) => update());
+  let syncCurrent = () => {};
   headings.forEach(({ section, heading, text }) => {
-    const button = createElement("button", "anchor-btn", {
-      type: "button",
-      "aria-label": t("Copy link to section: {heading}", { heading: text }),
-    });
+    const button = createElement("button", "anchor-btn", { type: "button" });
+    const updateLabel = () =>
+      button.setAttribute(
+        "aria-label",
+        t("Copy link to section: {heading}", { heading: text }),
+      );
+    updateLabel();
+    labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
       const base = `${window.location.origin}${window.location.pathname}`;
       const url = `${base}${window.location.search}#${section.id}`;
       window.history.replaceState(null, "", `#${section.id}`);
+      syncCurrent(section.id);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(
           () => announce(t("Link copied")),
@@ -95,13 +103,18 @@ function initializeSectionEnhancements(t) {
     main.querySelector(".contents") !== null ||
     headings.length < 3
   ) {
-    return;
+    return relabel;
   }
 
   const tocLabel = t("On this page");
   const nav = createElement("nav", "toc", { "aria-label": tocLabel });
   const title = createElement("p");
   title.textContent = tocLabel;
+  const updateTocLabel = () => {
+    title.textContent = t("On this page");
+    nav.setAttribute("aria-label", title.textContent);
+  };
+  labelUpdates.push(updateTocLabel);
   const list = createElement("ol");
   const links = new Map();
 
@@ -124,8 +137,20 @@ function initializeSectionEnhancements(t) {
     link: links.get(section.id),
   }));
   let scheduled = false;
+  let copiedLink;
+  const markCurrent = (currentLink) => {
+    entries.forEach(({ link }) => {
+      if (link === currentLink) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    });
+  };
   const updateCurrent = () => {
     scheduled = false;
+    if (copiedLink !== undefined) {
+      markCurrent(copiedLink);
+      copiedLink = undefined;
+      return;
+    }
     const offset = Math.max(88, Math.round(window.innerHeight * 0.2));
     let current = entries[0];
     entries.forEach((entry) => {
@@ -148,28 +173,40 @@ function initializeSectionEnhancements(t) {
           ? selected
           : entries[entries.length - 1];
     }
-    entries.forEach(({ link }) => {
-      if (link === current.link) link.setAttribute("aria-current", "true");
-      else link.removeAttribute("aria-current");
-    });
+    markCurrent(current.link);
   };
   const scheduleUpdate = () => {
     if (scheduled) return;
     scheduled = true;
     window.requestAnimationFrame(updateCurrent);
   };
+  syncCurrent = (id) => {
+    copiedLink = links.get(id);
+    scheduleUpdate();
+  };
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
   updateCurrent();
+  return relabel;
 }
 
-async function initializePageEnhancements() {
-  const { t } = await import("./i18n.js");
+function initializePageEnhancements() {
+  let translate = (message, values = {}) =>
+    message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+      Object.hasOwn(values, key) ? String(values[key]) : match,
+    );
   initializeScrollProgress();
-  initializeSectionEnhancements(t);
+  const relabel = initializeSectionEnhancements((message, values) =>
+    translate(message, values),
+  );
+  import("./i18n.js").then(
+    ({ t }) => {
+      translate = t;
+      relabel();
+    },
+    (cause) => console.error("Page label translation failed", cause),
+  );
 }
 
-initializePageEnhancements().catch((cause) => {
-  console.error("Page enhancements failed", cause);
-});
+initializePageEnhancements();

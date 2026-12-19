@@ -1,5 +1,9 @@
 import { advanceSpeed, simulateSpeed, SPEED_RULE } from "./dino-speed.js";
-import { t } from "./i18n.js";
+
+let t = (message, values = {}) =>
+  message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+    Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
 
 function initializeDinoDemo(demo) {
   const canvas = demo.querySelector("canvas");
@@ -89,11 +93,24 @@ function initializeDinoDemo(demo) {
     }
   };
 
+  let statusLabel = () => "";
+  const setStatus = (label) => {
+    statusLabel = label;
+    status.textContent = label();
+  };
+  const updateStart = () => {
+    start.textContent = running
+      ? t("Pause")
+      : crashed
+        ? t("Play again")
+        : t("Play");
+  };
+
   const stop = (message) => {
     running = false;
     cancelAnimationFrame(frame);
-    start.textContent = crashed ? t("Play again") : t("Play");
-    if (message) status.textContent = message;
+    updateStart();
+    if (message) setStatus(message);
     draw();
   };
 
@@ -106,8 +123,8 @@ function initializeDinoDemo(demo) {
     obstacles = [{ x: 550, height: 38 }];
     if (auto.checked) speed = SPEED_RULE.start;
     elapsed = 0;
-    start.textContent = t("Play");
-    status.textContent = t("Press Play, then jump over the cactus.");
+    updateStart();
+    setStatus(() => t("Press Play, then jump over the cactus."));
     updateSpeedDisplay();
     draw();
   };
@@ -141,7 +158,7 @@ function initializeDinoDemo(demo) {
       )
     ) {
       crashed = true;
-      stop(
+      stop(() =>
         t("Hit a cactus. Press Play again, or change the speed and restart."),
       );
     }
@@ -166,8 +183,8 @@ function initializeDinoDemo(demo) {
     running = true;
     lastTime = performance.now();
     elapsed = 0;
-    start.textContent = t("Pause");
-    status.textContent = t("Running. Space or Jump clears a cactus.");
+    updateStart();
+    setStatus(() => t("Running. Space or Jump clears a cactus."));
     frame = requestAnimationFrame(animate);
   };
 
@@ -178,12 +195,14 @@ function initializeDinoDemo(demo) {
   };
 
   start.addEventListener("click", () => {
-    if (running) stop(t("Paused. Press Play to continue."));
+    if (running) stop(() => t("Paused. Press Play to continue."));
     else play();
   });
   demo.querySelector("[data-dino-jump]").addEventListener("click", jump);
   demo.querySelector("[data-dino-reset]").addEventListener("click", reset);
   canvas.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     if (event.code === "Space" || event.code === "ArrowUp") {
       event.preventDefault();
       if (!event.repeat) jump();
@@ -197,29 +216,34 @@ function initializeDinoDemo(demo) {
     auto.checked = false;
     speed = Number(slider.value);
     updateSpeedDisplay();
-    status.textContent = running
-      ? t("Fixed speed: {speed}. Space or Jump clears a cactus.", {
-          speed: speed.toFixed(1),
-        })
-      : t("Fixed speed: {speed}. Press Play to try it.", {
-          speed: speed.toFixed(1),
-        });
+    setStatus(() =>
+      running
+        ? t("Fixed speed: {speed}. Space or Jump clears a cactus.", {
+            speed: speed.toFixed(1),
+          })
+        : t("Fixed speed: {speed}. Press Play to try it.", {
+            speed: speed.toFixed(1),
+          }),
+    );
     draw();
   });
   auto.addEventListener("change", () => {
     if (auto.checked) speed = SPEED_RULE.start;
     updateSpeedDisplay();
-    status.textContent = auto.checked
-      ? t("Recovered rule: start at 6, then increase toward 13.")
-      : t("Fixed speed: {speed}.", { speed: speed.toFixed(1) });
+    setStatus(() =>
+      auto.checked
+        ? t("Recovered rule: start at 6, then increase toward 13.")
+        : t("Fixed speed: {speed}.", { speed: speed.toFixed(1) }),
+    );
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && running) stop(t("Paused. Press Play to continue."));
+    if (document.hidden && running)
+      stop(() => t("Paused. Press Play to continue."));
   });
   if ("IntersectionObserver" in window) {
     new IntersectionObserver((entries) => {
       if (!entries.at(-1).isIntersecting && running)
-        stop(t("Paused. Press Play to continue."));
+        stop(() => t("Paused. Press Play to continue."));
     }).observe(demo);
   }
   window.addEventListener("website-theme-change", draw);
@@ -227,10 +251,19 @@ function initializeDinoDemo(demo) {
   demo.querySelector(".dino-controls").hidden = false;
   canvas.hidden = false;
   reset();
+  return () => {
+    updateStart();
+    status.textContent = statusLabel();
+    draw();
+  };
 }
 
-document.querySelectorAll("[data-dino-demo]").forEach(initializeDinoDemo);
+const updateDemoLabels = Array.from(
+  document.querySelectorAll("[data-dino-demo]"),
+  initializeDinoDemo,
+);
 
+let updateSpeedCheckStatus = () => {};
 const speedCheck = document.querySelector("[data-speed-check]");
 if (speedCheck !== null) speedCheck.hidden = false;
 speedCheck?.addEventListener("click", () => {
@@ -243,11 +276,24 @@ speedCheck?.addEventListener("click", () => {
     matches =
       matches && speed === cell.parentElement.children[1].textContent.trim();
   });
-  document.querySelector("[data-speed-check-status]").textContent = matches
-    ? t(
-        "Replayed the recovered rule. All four values match the controlled original-game check when rounded to three decimals.",
-      )
-    : t(
-        "The replay differs from the recorded original-game values. Compare the speed rule and settings above.",
-      );
+  const status = document.querySelector("[data-speed-check-status]");
+  updateSpeedCheckStatus = () => {
+    status.textContent = matches
+      ? t(
+          "Replayed the recovered rule. All four values match the controlled original-game check when rounded to three decimals.",
+        )
+      : t(
+          "The replay differs from the recorded original-game values. Compare the speed rule and settings above.",
+        );
+  };
+  updateSpeedCheckStatus();
 });
+
+import("./i18n.js").then(
+  ({ t: translate }) => {
+    t = translate;
+    for (const update of updateDemoLabels) update?.();
+    updateSpeedCheckStatus();
+  },
+  (cause) => console.error("Dino demo label translation failed", cause),
+);

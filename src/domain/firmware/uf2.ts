@@ -81,9 +81,13 @@ interface NumberingFacts {
   readonly ambiguous: BoundedList<string>;
 }
 
+const hasUf2StartMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= 8 &&
+  readUint32At(bytes, 0, true) === UF2_MAGIC_START0 &&
+  readUint32At(bytes, 4, true) === UF2_MAGIC_START1;
+
 const magicFault = (block: Uint8Array): string | undefined =>
-  readUint32At(block, 0, true) !== UF2_MAGIC_START0 ||
-  readUint32At(block, 4, true) !== UF2_MAGIC_START1
+  !hasUf2StartMagic(block)
     ? "start magic numbers do not match"
     : readUint32At(block, UF2_BLOCK_BYTES - 4, true) !== UF2_MAGIC_END
       ? "end magic number does not match"
@@ -134,6 +138,22 @@ const groupText = (group: NumberingGroup): string =>
 
 export const hasUf2Block = (prefix: Uint8Array): boolean =>
   prefix.length >= UF2_BLOCK_BYTES && magicFault(prefix) === undefined;
+
+export const recognizeUf2 = (
+  prefix: Uint8Array,
+  fileSize: number,
+):
+  | { readonly state: "recognized" }
+  | { readonly state: "refused"; readonly reason: string }
+  | undefined => {
+  if (hasUf2Block(prefix)) return { state: "recognized" };
+  if (fileSize >= UF2_BLOCK_BYTES || !hasUf2StartMagic(prefix))
+    return undefined;
+  return {
+    state: "refused",
+    reason: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(fileSize)}`,
+  };
+};
 
 export const createUf2Decoder = (
   fileBytes: number,

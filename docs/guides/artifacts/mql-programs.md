@@ -57,7 +57,7 @@ which REA does not do.
 
 ## Stored ranges
 
-Inventory lists the body as `body.stored` and each resource payload as
+Inventory lists a nonempty body as `body.stored` and each resource payload as
 `resources/NNNN.stored`, in table order. Each entry carries kind
 `mql-program-entry` metadata:
 
@@ -75,22 +75,46 @@ Inventory lists the body as `body.stored` and each resource payload as
 the stored payload, so a changed declaration is reported even when the payload
 bytes match. The body declares nothing beyond its bytes.
 
-`extract-artifact` writes the stored bytes unchanged. A resource payload is not
-the original file: its stored size is smaller than `unpacked_size` and its
-encoding is unknown, so it is named `.stored` rather than after the resource.
+`extract-artifact` writes exactly the stored byte count from record offset
+0x08 for each resource. REA reports `unpacked_size` from offset 0x04
+independently, without requiring it to exceed the stored count. The encoding
+is unknown. Use the `.stored` file to examine the payload as stored.
 
 ## Failures and limitations
 
-A file shorter than the 0x2E8-byte header, or a resource table that starts
-inside the header, ends past the file, or whose declared section does not end
-at the end of the file, is refused with its offset and field. A payload range
-that ends past the file is omitted and reported as a limitation, and coverage
-becomes `unknown`. A program declaring more than 65,536 resources is refused at
+Check `resource_count` before interpreting a resource table offset. With a
+zero count, REA reports `resource_section: null` and treats all bytes after
+the header as the body. A nonzero table offset or section size in this case
+adds a limitation. For example, an offset of 0x20 with zero resources leaves
+the body available, while the same offset with one resource fails because
+the table would start inside the header.
+
+REA refuses a file shorter than the 0x2E8-byte header. For a nonempty
+resource table, check `details.field` to interpret a size failure:
+
+- `resource_table` means the file ends before all records fit. The offset
+  points to the start of the table.
+- `resource_section` means the table fits but the file ends before the
+  declared section does. The offset points to the size field at 0x1C.
+- `resource_section_bytes` means the declared section ends before the file
+  does. REA reports this as `malformed`.
+
+The first two failures are `truncated`. In both, `available_bytes` is the
+whole file length and `required_bytes` is the file length needed to reach
+that boundary. For example, a 172-byte section starting at offset 761
+requires 933 file bytes. If only 932 are available, obtain the complete
+file before retrying.
+
+When the section fits but an individual payload extends past the file,
+REA omits that payload, records a limitation and reports `unknown` coverage.
+A program declaring more than 65,536 resources is refused at
 the fixed MQL program resource record allowance; see
 [analysis settings, limits, and recovery](../../reference/limits-and-recovery.md).
 
-REA checks bytes outside resource payload slots, whose stored lengths are
-rounded up to multiples of 16.
+For the gap scan only, REA rounds each resource length up to a multiple of
+16 bytes, capped at the file end. A five-byte payload therefore occupies a
+16-byte slot when space permits, but its `.stored` file contains five bytes.
+REA checks bytes outside these slots.
 Observed non-NUL bytes leave coverage unknown, with their count and first
 offset reported. NUL bytes add no limitation. This is REA's coverage policy;
 the sampled layout does not establish the meaning of all zero-filled gaps.

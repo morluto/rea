@@ -102,10 +102,13 @@ describe("readInt7", () => {
 });
 
 describe("hasDotnetResourcesHeader", () => {
-  it("claims the magic with a usable ResourceManager header only", () => {
+  it("claims the magic and checks ResourceManager fields when they are present", () => {
     const set = dotnetResourcesFile({ a: resourceString("x") });
     expect(hasDotnetResourcesHeader(set)).toBe(true);
-    expect(hasDotnetResourcesHeader(set.subarray(0, 11))).toBe(false);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 4))).toBe(true);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 8))).toBe(true);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 11))).toBe(true);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 3))).toBe(false);
     const zeroVersion = Buffer.from(set);
     zeroVersion.writeInt32LE(0, 4);
     expect(hasDotnetResourcesHeader(zeroVersion)).toBe(false);

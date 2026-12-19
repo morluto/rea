@@ -237,6 +237,9 @@ export const draftCounts = (
     })
     // generation-cap: suggested count checks
     .slice(0, MAX_COUNTS);
+  const changedTags = new Set(
+    [...changed.values()].map(({ list, tag }) => `${list}\u0000${tag}`),
+  );
   const edited = new Map<string, EditedCount>();
   for (const pointer of change.changed) {
     const counted = context.noisy(pointer)
@@ -245,9 +248,7 @@ export const draftCounts = (
     if (
       counted !== undefined &&
       !context.covered(counted.list.slice(0, -"/children".length)) &&
-      ![...changed.values()].some(
-        ({ list, tag }) => list === counted.list && tag === counted.tag,
-      )
+      !changedTags.has(`${counted.list}\u0000${counted.tag}`)
     )
       edited.set(keyOf(counted), counted);
   }

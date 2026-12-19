@@ -4,7 +4,10 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
-import { isDarwinGatedTestSource } from "./darwin-gated-tests.mjs";
+import {
+  isDarwinGatedTestSource,
+  isWindowsX64GatedTestSource,
+} from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
@@ -58,9 +61,11 @@ const failedFiles = files
   .filter(({ state }) => state === "failed")
   .map(({ name }) => name)
   .sort();
-const incompleteFiles = files.filter(
-  ({ state }) =>
-    state !== undefined && !["passed", "failed", "skipped"].includes(state),
+const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
+const incompleteFiles = files.filter(({ state }) =>
+  state === undefined
+    ? verifyInventory
+    : !["passed", "failed", "skipped"].includes(state),
 );
 const workflowPassed =
   groupResults.every((state) => state === "success") &&
@@ -72,7 +77,6 @@ const passed =
   incompleteFiles.length === 0 &&
   failedFiles.length === 0 &&
   (report.unhandledErrors ?? 0) === 0;
-const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
 const selection = process.env.CI_TEST_SELECTION
   ? parseTestSelection(process.env.CI_TEST_SELECTION)
   : undefined;
@@ -87,6 +91,8 @@ const expected = !verifyInventory
       })
         .split("\0")
         .filter((path) => path.endsWith(".test.ts"));
+const skippedFiles = files.filter(({ state }) => state === "skipped");
+const windowsSelected = process.env.CI_WINDOWS_SELECTED === "true";
 let macosOnlySelection = false;
 let windowsTestFiles = [];
 if (passed && verifyInventory) {
@@ -101,7 +107,7 @@ if (passed && verifyInventory) {
     throw new Error(
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
-  if (files.every(({ state }) => state === "skipped")) {
+  if (skippedFiles.length === files.length) {
     const gated = await Promise.all(
       files.map(async ({ name }) =>
         isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
@@ -110,20 +116,35 @@ if (passed && verifyInventory) {
     const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
     macosOnlySelection = appleSelected && gated.every(Boolean);
     if (!macosOnlySelection) {
-      if (!selected || process.env.CI_WINDOWS_SELECTED !== "true")
+      if (!selected || !windowsSelected)
         throw new Error("Every portable test module was skipped");
       windowsTestFiles = actual.filter(
         (_, index) => !appleSelected || !gated[index],
       );
-      await mkdir(windowsSelectionDirectory, { recursive: true });
-      await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
-        flag: "wx",
-      });
     }
+  } else if (selected) {
+    const gated = await Promise.all(
+      skippedFiles.map(async ({ name }) =>
+        isWindowsX64GatedTestSource(await readFile(join(root, name), "utf8")),
+      ),
+    );
+    windowsTestFiles = skippedFiles
+      .filter((_, index) => gated[index])
+      .map(({ name }) => name);
+    if (windowsTestFiles.length > 0 && !windowsSelected)
+      throw new Error(
+        "Selected Windows tests require a Windows lane: " +
+          windowsTestFiles.join(", "),
+      );
+  }
+  if (windowsTestFiles.length > 0) {
+    await mkdir(windowsSelectionDirectory, { recursive: true });
+    await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
+      flag: "wx",
+    });
   }
 }
 const publishesHistory = passed && !selected;
-const skippedFiles = files.filter(({ state }) => state === "skipped");
 const failureListLimit = 20;
 const failureDetails = [];
 if (!passed) {

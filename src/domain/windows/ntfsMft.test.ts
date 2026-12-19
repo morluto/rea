@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   createMftDecoder,
   hasMftFileRecordHeader,
@@ -508,14 +509,48 @@ describe("MFT record slots", () => {
 });
 
 describe("parseMftIndex refusals and limits", () => {
-  it("refuses a file shorter than one record header", () => {
-    const parsed = parseMftIndex(new Uint8Array(32));
+  it("reports a FILE-signed file shorter than one record header as truncated", () => {
+    const parsed = parseMftIndex(recordOf().subarray(0, 32));
     expect(parsed.ok).toBe(false);
     if (parsed.ok) return;
-    expect(parsed.error.message).toMatch(
-      /shorter than one 42-byte record header/u,
-    );
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      message: "file is 32 bytes, shorter than one 42-byte record header",
+      extent: { availableBytes: 32, requiredBytes: 42 },
+    });
   });
+
+  it.each([
+    { length: 8, usaEntries: 3 },
+    { length: 31, usaEntries: 3 },
+    { length: 32, usaEntries: 0 },
+  ])(
+    "recognizes a $length-byte record prefix from an available declaration",
+    ({ length, usaEntries }) => {
+      const bytes = Buffer.from(recordOf({ usaEntries }).subarray(0, length));
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    },
+  );
+
+  it.each(["FILE", "FILE NOT FOUND", "FILE NOT FOUND: no matching file"])(
+    "does not recognize plain text starting with FILE as ntfs-mft (%s)",
+    (text) => {
+      const bytes = Buffer.from(text);
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("ntfs-mft");
+    },
+  );
 
   it("refuses bytes that do not start with the FILE signature", () => {
     const parsed = parseMftIndex(Buffer.alloc(2048, 0x41));

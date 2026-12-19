@@ -186,7 +186,7 @@ export function createGhReportingClient({
         head${index}: pullRequests(headRefName: $head${index}, states: [OPEN], first: 12) {
           totalCount
           pageInfo { hasNextPage }
-          nodes { number state isDraft headRefName headRefOid headRepository { databaseId } baseRefName }
+          nodes { number state isDraft mergeable headRefName headRefOid headRepository { databaseId } baseRefName }
         }`,
     );
     const query = `query($owner:String!, $name:String!, ${variables.join(", ")}) {

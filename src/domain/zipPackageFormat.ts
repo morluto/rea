@@ -61,6 +61,46 @@ export const hasZipSignature = (bytes: Uint8Array): boolean =>
     signature.every((byte, index) => bytes[index] === byte),
   );
 
+const ZIP_DATA_DESCRIPTOR_BYTES = 16;
+
+const ZIP_RECORD_HEADERS = [
+  [ZIP_SIGNATURES[0], ZIP_LOCAL_HEADER_BYTES, "ZIP local file header"],
+  [ZIP_SIGNATURES[1], ZIP_EOCD_BYTES, "ZIP EOCD record"],
+  [ZIP_SIGNATURES[2], ZIP64_END.fixedBytes, "ZIP64 EOCD record"],
+  [ZIP_SIGNATURES[3], ZIP_DATA_DESCRIPTOR_BYTES, "ZIP data descriptor"],
+] as const;
+
+const ZIP_MAX_FIXED_RECORD_BYTES = Math.max(
+  ...ZIP_RECORD_HEADERS.map(([, requiredBytes]) => requiredBytes),
+);
+
+export const zipRecordShortfall = async (
+  fileSize: number,
+  read: PositionalRead,
+): Promise<
+  | {
+      readonly label: string;
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
+  | undefined
+> => {
+  const signatureBytes = ZIP_SIGNATURES[0].length;
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < signatureBytes ||
+    fileSize >= ZIP_MAX_FIXED_RECORD_BYTES
+  )
+    return undefined;
+  const prefix = await read(0, signatureBytes);
+  for (const [signature, requiredBytes, label] of ZIP_RECORD_HEADERS)
+    if (signature.every((byte, index) => prefix[index] === byte))
+      return fileSize < requiredBytes
+        ? { label, availableBytes: fileSize, requiredBytes }
+        : undefined;
+  return undefined;
+};
+
 export type PositionalRead = (
   position: number,
   length: number,

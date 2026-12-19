@@ -1,26 +1,79 @@
+function mediaType(response) {
+  return response.headers
+    .get("Content-Type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+}
+
+function splitOutsideQuotes(value, separator) {
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (quoted && char === "\\") {
+      index += 1;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (char === separator && !quoted) {
+      parts.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
 function prefersMarkdown(accept) {
-  const ranges = (accept ?? "")
-    .toLowerCase()
-    .split(",")
+  const ranges = splitOutsideQuotes((accept ?? "").toLowerCase(), ",")
     .map((range) => {
-      const [type, ...parameters] = range.trim().split(";");
-      const quality = parameters
-        .map((value) => value.trim())
-        .find((value) => value.startsWith("q="));
-      const q = quality === undefined ? 1 : Number(quality.slice(2));
+      const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
+      let quality;
+      let charset;
+      for (const parameter of parameters) {
+        const separator = parameter.indexOf("=");
+        const name = (
+          separator < 0 ? parameter : parameter.slice(0, separator)
+        ).trim();
+        if (separator < 0 && name !== "q") continue;
+        const value =
+          separator < 0 ? "" : parameter.slice(separator + 1).trim();
+        if (name === "q" && quality === undefined) {
+          if (!/^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(value))
+            return null;
+          quality = Number(value);
+        } else if (name === "charset") {
+          charset =
+            value.startsWith('"') && value.endsWith('"')
+              ? value.slice(1, -1).replace(/\\(.)/gu, "$1")
+              : value;
+        }
+      }
       return {
         type: type.trim(),
-        q: q >= 0 && q <= 1 ? q : 0,
+        charset,
+        q: quality === undefined ? 1 : quality,
       };
-    });
+    })
+    .filter((range) => range !== null);
   const quality = (types) => {
     for (const match of types) {
-      const matches = ranges.filter((range) => range.type === match);
-      if (matches.length) return Math.max(...matches.map((range) => range.q));
+      const matches = ranges.filter(
+        (range) =>
+          range.type === match &&
+          (range.charset === undefined || range.charset === "utf-8"),
+      );
+      if (matches.length) {
+        const specific = matches.filter((range) => range.charset !== undefined);
+        return Math.max(
+          ...(specific.length ? specific : matches).map((range) => range.q),
+        );
+      }
     }
     return 0;
   };
-  const markdown = quality(["text/markdown"]);
+  const markdown = quality(["text/markdown", "text/*", "*/*"]);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 
@@ -47,6 +100,33 @@ const htmlFallback = async (original, request, probeChanged, env) => {
   return env.ASSETS.fetch(request);
 };
 
+async function fetchSidecar(env, request) {
+  try {
+    return await env.ASSETS.fetch(request);
+  } catch (error) {
+    console.warn("Markdown asset lookup failed", error);
+    return null;
+  }
+}
+
+async function lookupMarkdown(env, markdown, request, useMarkdown) {
+  const candidate = await fetchSidecar(
+    env,
+    useMarkdown
+      ? new Request(markdown, request)
+      : new Request(markdown, { method: "HEAD" }),
+  );
+  const metadata =
+    useMarkdown && [304, 412, 416].includes(candidate?.status)
+      ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
+      : candidate;
+  if (!metadata?.ok || mediaType(metadata) === "text/html") {
+    await candidate?.body?.cancel();
+    return null;
+  }
+  return candidate;
+}
+
 export default {
   async fetch(request, env) {
     if (!["GET", "HEAD"].includes(request.method))
@@ -69,9 +149,10 @@ export default {
     }
     const original = await env.ASSETS.fetch(probe);
     const url = new URL(request.url);
+    const originalType = mediaType(original);
     const isHtml =
-      original.headers.get("Content-Type")?.startsWith("text/html") ??
-      original.status === 304;
+      originalType === "text/html" ||
+      (originalType === undefined && original.status === 304);
     if (
       ![200, 206, 304].includes(original.status) ||
       !isHtml ||
@@ -82,15 +163,8 @@ export default {
     markdown.pathname = url.pathname.endsWith("/")
       ? `${url.pathname}index.md`
       : url.pathname.slice(0, -5) + ".md";
-    const candidate = await env.ASSETS.fetch(
-      useMarkdown
-        ? new Request(markdown, request)
-        : new Request(markdown, { method: "HEAD" }),
-    );
-    if (!candidate.ok && ![304, 412, 416].includes(candidate.status)) {
-      await candidate.body?.cancel();
-      return htmlFallback(original, request, probeChanged, env);
-    }
+    const candidate = await lookupMarkdown(env, markdown, request, useMarkdown);
+    if (!candidate) return htmlFallback(original, request, probeChanged, env);
     const response = new Response(
       useMarkdown ? candidate.body : original.body,
       useMarkdown ? candidate : original,

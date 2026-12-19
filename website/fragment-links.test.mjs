@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+async function openFragmentPage(browser, body) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  await page.route("https://rea.tools/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body,
+    }),
+  );
+  for (const file of ["main.js", "home.js", "i18n.js", "styles.css"]) {
+    await page.route("https://rea.tools/" + file, (route) =>
+      route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      }),
+    );
+  }
+  await page.goto("https://rea.tools/");
+  return page;
+}
+
+await test("modified fragment clicks leave the current page in place", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><head><link rel="stylesheet" href="styles.css"></head>
+      <body id="top" style="height:3000px">
+      <a class="brand" href="/">REA</a>
+      <a href="#entry">Read</a>
+      <details><summary>More</summary><p id="entry">Entry</p></details>
+      <a class="back-to-top" href="#top">Top</a>
+      <script src="main.js"></script>`,
+  );
+  const top = page.locator(".back-to-top");
+  await top.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await top.waitFor();
+  for (const key of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
+    const canceled = await page.evaluate((modifier) => {
+      const results = [];
+      const listener = (event) => {
+        results.push(event.defaultPrevented);
+        event.preventDefault();
+      };
+      document.addEventListener("click", listener);
+      for (const link of document.querySelectorAll('a[href^="#"]')) {
+        link.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            [modifier]: true,
+          }),
+        );
+      }
+      document.removeEventListener("click", listener);
+      return results;
+    }, key);
+    assert.deepEqual(canceled, [false, false], key);
+    assert.equal(
+      await page.locator("details").evaluate((node) => node.open),
+      false,
+    );
+    assert.equal(await page.evaluate(() => window.scrollY), 600);
+  }
+  await top.focus();
+  assert.equal(
+    await page.evaluate(() => window.scrollY),
+    600,
+    "focusing the fixed Back to top link keeps the scroll position",
+  );
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.scrollY === 0);
+  assert.equal(
+    await page
+      .locator(".brand")
+      .evaluate((link) => document.activeElement === link),
+    true,
+    "Enter on Back to top focuses the brand link",
+  );
+  assert.equal(new URL(page.url()).hash, "");
+  await page.getByText("Read").click();
+  await page.locator("#entry").waitFor();
+});
+
+await test("literal fragment targets take precedence over decoded targets", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <a href="#item%20one">Named fragment</a>
+    <a href="#item%20two">Decoded fragment</a>
+    <a href="#malformed%">Literal percent</a>
+    <details id="wrong"><summary>Wrong target</summary><p id="item one">Wrong</p></details>
+    <details id="named"><summary>Named target</summary><a name="item%20one">Named</a></details>
+    <details id="decoded"><summary>Decoded target</summary><p id="item two">Decoded</p></details>
+    <details id="percent"><summary>Percent target</summary><p id="malformed%">Percent</p></details>
+    <script src="main.js"></script>`,
+  );
+  await page.getByRole("link", { name: "Named fragment" }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector(":target")?.getAttribute("name") === "item%20one",
+  );
+  const openDetails = () =>
+    page
+      .locator("details[open]")
+      .evaluateAll((nodes) => nodes.map((node) => node.id));
+  assert.deepEqual(await openDetails(), ["named"]);
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault());
+    for (const fragment of ["#item%20two", "#malformed%"]) {
+      document.querySelector(`a[href="${fragment}"]`).click();
+    }
+  });
+  assert.deepEqual(await openDetails(), ["named", "decoded", "percent"]);
+});
+
+await test("modified home navigation clicks keep the menu and focus in place", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  await page.route("https://rea.tools/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<details data-home-nav open>
+      <summary><span data-home-nav-current>Entry</span></summary><a href="#entry">Entry</a></details>
+      <section id="entry"><h2>Entry</h2></section><script type="module" src="/assets/home.js"></script>`,
+    }),
+  );
+  await page.route("https://rea.tools/assets/home.js", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("public/assets/home.js", import.meta.url)),
+    }),
+  );
+  await page.goto("https://rea.tools/");
+  const outcomes = await page.evaluate(async () => {
+    const menu = document.querySelector("[data-home-nav]");
+    const heading = document.querySelector("#entry h2");
+    const link = menu.querySelector('a[href="#entry"]');
+    const summary = menu.querySelector("summary");
+    const results = [];
+    const settle = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+    const clicks = [
+      ["metaKey", { metaKey: true }],
+      ["ctrlKey", { ctrlKey: true }],
+      ["shiftKey", { shiftKey: true }],
+      ["altKey", { altKey: true }],
+      ["canceled", {}],
+      ["middle", { button: 1 }],
+      ["secondary", { button: 2 }],
+      ["plain", {}],
+    ];
+    for (const [kind, options] of clicks) {
+      menu.open = true;
+      summary.focus();
+      if (kind === "canceled") {
+        link.addEventListener("click", (event) => event.preventDefault(), {
+          capture: true,
+          once: true,
+        });
+      }
+      link.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          ...options,
+        }),
+      );
+      await settle();
+      results.push({
+        kind,
+        open: menu.open,
+        headingFocused: document.activeElement === heading,
+      });
+    }
+    return results;
+  });
+  for (const outcome of outcomes) {
+    assert.equal(outcome.open, outcome.kind !== "plain", outcome.kind);
+    assert.equal(
+      outcome.headingFocused,
+      outcome.kind === "plain",
+      outcome.kind,
+    );
+  }
+});
+
+await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><link rel="stylesheet" href="styles.css">
+    <button>Before</button>
+    <details class="home-page-nav" data-home-nav>
+      <summary><span data-home-nav-current>Entry</span></summary>
+      <nav class="home-nav-links"><a href="#entry">Entry</a></nav>
+    </details>
+    <section id="entry"><button>After</button></section>
+    <script type="module" src="home.js"></script>`,
+  );
+  const menu = page.locator("[data-home-nav]");
+  const summary = menu.locator("summary");
+  const link = menu.getByRole("link");
+  const isOpen = () => menu.evaluate((node) => node.open);
+  await summary.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await link.evaluate((node) => node === document.activeElement));
+  assert.equal(await isOpen(), true);
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "After");
+  assert.equal(await isOpen(), false);
+  await summary.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await page.locator(":focus").textContent(), "Before");
+  assert.equal(await isOpen(), false);
+
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await link.waitFor();
+  await link.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "After");
+  assert.equal(await isOpen(), true);
+});
+
+await test("new-tab fragment links leave disclosures closed in the current tab", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <a class="back-to-top" href="#top">Top</a>
+    <a href="#entry" target="_BLANK">Read elsewhere</a>
+    <details><summary>More</summary><p id="entry">Entry</p></details>
+    <script src="main.js"></script>`,
+  );
+  await page.context().route("https://rea.tools/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<p id="entry">Entry</p>',
+    }),
+  );
+  await page.locator(".back-to-top[hidden]").waitFor({ state: "attached" });
+  const popup = page.waitForEvent("popup", { timeout: 5000 });
+  await page.getByRole("link").click();
+  assert.equal(new URL((await popup).url()).hash, "#entry");
+  assert.equal(
+    await page.locator("details").evaluate((node) => node.open),
+    false,
+  );
+});
