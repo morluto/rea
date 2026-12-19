@@ -55,12 +55,6 @@ def css_references(source):
             yield from _css_component_urls(rule.content)
 
 
-def _css_declaration_references(source):
-    for item in parse_blocks_contents(source, skip_comments=True, skip_whitespace=True):
-        if item.type == "declaration":
-            yield from _css_component_urls(item.value)
-
-
 def parse_markdown(source):
     """Parse the document body, excluding a leading YAML metadata mapping."""
     front_matter = _FRONT_MATTER.match(source)
@@ -173,8 +167,10 @@ class _ReferenceParser(HeadTitleParser):
             attributes = dict(attrs)
             self.references.extend(srcset_references(tag, attributes))
             self.references.extend(refresh_references(tag, attrs))
-            if self.include_css and (style := attributes.get("style")):
-                self.references.extend(_css_declaration_references(style))
+            if self.include_css:
+                style = next((value for name, value in attrs if name == "style"), None)
+                if style:
+                    self.references.extend(declaration_urls(style))
 
     def handle_data(self, data):
         super().handle_data(data)
@@ -224,6 +220,19 @@ def svg_references(root):
                 yield value
 
 
+SVG_URL_PRESENTATION_ATTRIBUTES = {
+    "clip-path", "cursor", "fill", "filter", "marker", "marker-end",
+    "marker-mid", "marker-start", "mask", "stroke",
+}
+
+
+def declaration_urls(declaration):
+    """Yield CSS url() references from one declaration or presentation value."""
+    for item in parse_blocks_contents(declaration, skip_comments=True, skip_whitespace=True):
+        if item.type == "declaration":
+            yield from _css_component_urls(item.value)
+
+
 def svg_css_references(root):
     namespace = "{http://www.w3.org/2000/svg}"
     for element in root.iter():
@@ -232,7 +241,10 @@ def svg_css_references(root):
         if element.tag == namespace + "style":
             yield from css_references("".join(element.itertext()))
         if style := element.get("style"):
-            yield from _css_declaration_references(style)
+            yield from declaration_urls(style)
+        for name, value in element.attrib.items():
+            if name in SVG_URL_PRESENTATION_ATTRIBUTES:
+                yield from declaration_urls(f"{name}:{value}")
 
 
 def html_named_anchors(source):

@@ -119,6 +119,9 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 '<div style="background: url(\'https://cdn.example.org/inline.png\')"></div>'
                 '<textarea><style>x{background:url(https://example.org/text.png)}</style></textarea>'
                 '<div style="color:red;} x{background:url(https://example.org/nondeclaration.png)}"></div>'
+                '<div style="background:url(https://cdn.example.org/first.png)" '
+                'style="background:url(https://example.org/duplicate.png)"></div>'
+                '<div style="" style="background:url(https://example.org/after-empty.png)"></div>'
                 '<template><style>.hidden { background: url(https://example.org/inert.png); }</style>'
                 '<div style="background: url(https://example.org/inert-inline.png)"></div></template>',
                 encoding="utf-8",
@@ -127,6 +130,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(
             sorted(links),
             [
+                "https://cdn.example.org/first.png",
                 "https://cdn.example.org/hero.png",
                 "https://cdn.example.org/inline.png",
                 "https://cdn.example.org/theme.css",
