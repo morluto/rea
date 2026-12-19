@@ -211,6 +211,7 @@ function initializeDinoDemo(demo) {
   });
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || hasModifier(event)) return;
+    if (event.pointerType === "touch" && !event.isPrimary) return;
     canvas.focus();
     jump();
   });
