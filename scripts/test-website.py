@@ -661,6 +661,24 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
 
+    def test_generated_images_cannot_replace_authored_files(self):
+        for name in ("favicon.ico", "assets/rea-social-card.png", "assets/share/aegis.png"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                target = site / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"authored image")
+                stylesheet = site / "assets/styles.css"
+                stylesheet.parent.mkdir(exist_ok=True)
+                stylesheet.write_text("a { color: red; }")
+                with (
+                    patch.object(PREPARE, "prepare_search_images", side_effect=AssertionError("started publishing")),
+                    self.assertRaisesRegex(FileExistsError, name),
+                ):
+                    PREPARE.prepare_assets(site)
+                self.assertEqual(target.read_bytes(), b"authored image")
+                self.assertEqual(stylesheet.read_text(), "a { color: red; }")
+
     def test_publish_collision_keeps_authored_sitemap_and_download(self):
         for name in ("sitemap.xml", "examples/notes-example.zip"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
