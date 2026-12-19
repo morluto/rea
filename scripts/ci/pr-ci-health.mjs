@@ -788,7 +788,7 @@ async function listPages(
     try {
       const rows = await readRows(page);
       pages += 1;
-      items.push(...parseRows(rows));
+      items.push(...parseRows(rows, page));
       if (rows.length < PAGE_SIZE || reachedTotal(items.length))
         return { items, pages, complete: true, error: null };
     } catch (cause) {
@@ -923,19 +923,36 @@ async function listWorkflowRunWindow({ requestPage, identity, start, end }) {
             countError ??= "workflow_run_inventory_incomplete";
         }
       }
-      const runs = response.workflow_runs;
+      if (end !== undefined && count === undefined)
+        countError ??= "workflow_run_page_malformed";
+      return response.workflow_runs;
+    },
+    (rows, page) => {
+      let runs = rows;
+      if (end === undefined) {
+        if (!rows.every(isRecord))
+          throw new Error("workflow_run_page_malformed");
+      } else {
+        runs = rows.filter((run) => {
+          const time = parseGitHubTimestamp(run?.created_at);
+          return (
+            isRecord(run) &&
+            Number.isFinite(time) &&
+            time >= start &&
+            time <= end
+          );
+        });
+        if (runs.length !== rows.length)
+          countError ??= "workflow_run_page_malformed";
+      }
       if (
-        end !== undefined &&
-        (expected === undefined ||
-          runs.some((run) => {
-            const time = parseGitHubTimestamp(run?.created_at);
-            return !Number.isFinite(time) || time < start || time > end;
-          }))
-      )
-        throw new Error("workflow_run_page_malformed");
-      if (page === 1 && expected !== undefined && runs.length === PAGE_SIZE) {
+        page === 1 &&
+        countError === undefined &&
+        expected !== undefined &&
+        runs.length === PAGE_SIZE
+      ) {
         const newestCreatedAt = Math.max(
-          ...runs.map((run) => parseGitHubTimestamp(run?.created_at)),
+          ...runs.map((run) => parseGitHubTimestamp(run.created_at)),
         );
         const through = end ?? newestCreatedAt;
         if (
@@ -953,11 +970,7 @@ async function listWorkflowRunWindow({ requestPage, identity, start, end }) {
             `${cutoffIso}..${new Date(newestCreatedAt).toISOString()}`,
           );
       }
-      return runs;
-    },
-    (rows) => {
-      if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
-      return rows.map((run) => ({
+      return runs.map((run) => ({
         run,
         associations: parseRunPullAssociations(run.pull_requests),
       }));

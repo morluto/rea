@@ -1309,9 +1309,15 @@ it.each([
   },
 );
 
-it.each(["complete", "changed first page", "duplicate runs"] as const)(
+it.each([
+  ["complete", null],
+  ["changed first page", "workflow_run_inventory_incomplete"],
+  ["duplicate runs", "workflow_run_inventory_incomplete"],
+  ["missing count", "workflow_run_page_malformed"],
+  ["foreign row", "workflow_run_page_malformed"],
+] as const)(
   "splits capped workflow-run searches into bounded time windows (%s)",
-  async (scenario) => {
+  async (scenario, error) => {
     const current = run({
       id: 1,
       head_sha: mergeSha,
@@ -1358,12 +1364,16 @@ it.each(["complete", "changed first page", "duplicate runs"] as const)(
         page[0] = { ...page[0], id: 2_001 };
       if (end && page.at(-1)?.id === 1 && scenario === "duplicate runs")
         page[page.length - 1] = { ...current, id: 2_000 };
+      if (end && page.at(-1)?.id === 1 && scenario === "foreign row")
+        page[0] = { ...page[0], created_at: "2026-10-13T23:30:00Z" };
+      if (end && page[0]?.id === 1_000 && scenario === "missing count")
+        return { workflow_runs: page };
       return {
         total_count: end ? filtered.length : rows.length,
         workflow_runs: page,
       };
     });
-    const complete = scenario === "complete";
+    const complete = error === null;
     expect([...windows]).toEqual([
       ">=2026-10-13T12:00:00.000Z",
       "2026-10-13T17:30:00.001Z..2026-10-13T23:00:00.000Z",
@@ -1374,9 +1384,7 @@ it.each(["complete", "changed first page", "duplicate runs"] as const)(
       workflowRunPages: 12,
       apiRequests: 13,
     });
-    expect(report.scan.errors).toEqual(
-      complete ? [] : ["workflow_run_inventory_incomplete"],
-    );
+    expect(report.scan.errors).toEqual(error === null ? [] : [error]);
     expect(report.pullRequests[0]?.ci).toMatchObject({
       category: complete ? "completed_success" : "unknown",
       runs: [{ identityBasis: "event_pr_number_and_head_sha" }],
