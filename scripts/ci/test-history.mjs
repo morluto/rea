@@ -92,6 +92,7 @@ function* timingArtifactPages({
   now,
 }) {
   let listed = 0;
+  const seenArtifacts = new Set();
   for (let page = 1; ; page += 1) {
     let listing;
     try {
@@ -129,6 +130,13 @@ function* timingArtifactPages({
           COMMIT_SHA.test(lineage.head_sha) &&
           lineage.head_branch === branch
         );
+      })
+      .filter(({ id, workflow_run: lineage }) => {
+        if (!isGitHubId(id)) return true;
+        const key = `${String(lineage.id)}:${String(id)}`;
+        if (seenArtifacts.has(key)) return false;
+        seenArtifacts.add(key);
+        return true;
       })
       .sort(newestArtifactFirst);
     if (

@@ -102,6 +102,20 @@ const readOnlyArrayInitializer = (path) => {
     : undefined;
 };
 
+const processImport = (path) => {
+  const binding = path.scope.getBinding(path.node.name);
+  if (!binding?.path.isImportSpecifier()) return undefined;
+  const declaration = binding.path.parentPath.node;
+  if (
+    !["node:process", "process"].includes(declaration.source.value) ||
+    declaration.importKind === "type" ||
+    binding.path.node.importKind === "type"
+  )
+    return undefined;
+  const imported = binding.path.node.imported;
+  return imported.type === "Identifier" ? imported.name : imported.value;
+};
+
 const processMemberName = (node) =>
   node.object.type === "Identifier" && node.object.name === "process"
     ? directMemberName(node)
@@ -121,6 +135,9 @@ const evaluate = (path, platform, values = new Map()) => {
     case "BooleanLiteral":
       return node.value;
     case "Identifier": {
+      const imported = processImport(path);
+      if (imported === "platform") return platform;
+      if (imported === "arch" && platform === "win32") return "x64";
       const init = constantInitializer(path);
       if (init === undefined) return UNKNOWN;
       if (values.has(init.node)) return values.get(init.node);
@@ -210,10 +227,11 @@ const arrayLiteralPath = (path, aliases, initializer = constantInitializer) => {
 const caseArray = (path, aliases) =>
   arrayLiteralPath(path, aliases)?.node.elements;
 
-const isEmptyArray = (path, aliases) => {
+const isEmptyArray = (path, aliases, empty = new Set()) => {
   const array = arrayLiteralPath(path, aliases);
   if (array === undefined) return false;
-  return array
+  if (empty.has(array.node)) return true;
+  const result = array
     .get("elements")
     .every(
       (element) =>
@@ -222,8 +240,11 @@ const isEmptyArray = (path, aliases) => {
         isEmptyArray(
           element.get("argument"),
           aliases === undefined ? undefined : new Set(aliases),
+          empty,
         ),
     );
+  if (result) empty.add(array.node);
+  return result;
 };
 
 const hasExplicitCases = (path, aliases) =>

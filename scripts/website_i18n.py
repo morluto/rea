@@ -17,7 +17,10 @@ from urllib.parse import quote, unquote, urlunsplit
 import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
-from website_references import local_reference, reference_attributes, refresh_target, split_reference, srcset_attribute, srcset_candidates, srcset_references
+from website_references import (
+    declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
+    split_reference, srcset_attribute, srcset_candidates, srcset_references,
+)
 
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
@@ -43,6 +46,7 @@ TABLE_ITEM_SCOPE_BOUNDARIES = frozenset(("html", "table", "template"))
 TABLE_CELLS = ("td", "th")
 TABLE_ROWS = ("tr",)
 TABLE_SECTIONS = ("tbody", "thead", "tfoot")
+RUBY_ANNOTATIONS = ("rb", "rtc", "rt", "rp")
 OPTGROUP_SCOPE_BOUNDARIES = frozenset((
     "applet", "caption", "datalist", "html", "marquee", "object", "select", "table", "td", "th", "template",
 ))
@@ -292,6 +296,21 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
+    def _close_implied_ruby_items(self, position, boundaries):
+        for index in range(len(self.stack) - 1, 0, -1):
+            open_node = self.stack[index]
+            if open_node.namespace != "html":
+                return
+            if open_node.tag in boundaries:
+                for child in self.stack[index + 1:]:
+                    if child.namespace != "html" or child.tag not in RUBY_ANNOTATIONS:
+                        raise ValueError(f"Unclosed HTML element: {child.tag}")
+                while len(self.stack) > index + 1:
+                    self._close_implicit(self.stack[-1], position)
+                return
+            if open_node.tag in ("ruby", "template"):
+                return
+
     def _start_implicit_head(self, position):
         """Represent an omitted HTML head start tag in the source-position tree."""
         parent = self.dom_stack[-1]
@@ -319,12 +338,18 @@ class Document(HTMLParser):
             self._close_implied_definition_item(start)
         if namespace == "html" and tag in P_CLOSING_STARTS:
             self._close_paragraph(start)
+        if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS, "colgroup", "caption"):
+            self._close_implied_item(start, ("colgroup",), TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS):
             self._close_implied_item(start, TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_ROWS, *TABLE_SECTIONS):
             self._close_implied_item(start, TABLE_ROWS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in TABLE_SECTIONS:
             self._close_implied_item(start, TABLE_SECTIONS, TABLE_ITEM_SCOPE_BOUNDARIES)
+        if namespace == "html" and tag in ("rb", "rtc"):
+            self._close_implied_ruby_items(start, ("ruby",))
+        if namespace == "html" and tag in ("rt", "rp"):
+            self._close_implied_ruby_items(start, ("ruby", "rtc"))
         if namespace == "html" and tag in ("option", "optgroup", "hr"):
             self._close_implied_item(start, ("option",), OPTION_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in ("optgroup", "hr"):
@@ -390,12 +415,18 @@ class Document(HTMLParser):
             self._close_implied_item(self.position(), ("option",), OPTION_SCOPE_BOUNDARIES)
         if tag in ("datalist", "select"):
             self._close_implied_item(self.position(), ("optgroup",), OPTGROUP_SCOPE_BOUNDARIES)
+        if tag == "table":
+            self._close_implied_item(self.position(), ("colgroup",), TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_ROWS, *TABLE_SECTIONS, "table"):
             self._close_implied_item(self.position(), TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_SECTIONS, "table"):
             self._close_implied_item(self.position(), TABLE_ROWS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag == "table":
             self._close_implied_item(self.position(), TABLE_SECTIONS, TABLE_ITEM_SCOPE_BOUNDARIES)
+        if tag == "rtc":
+            self._close_implied_ruby_items(self.position(), ("rtc",))
+        if tag == "ruby":
+            self._close_implied_ruby_items(self.position(), ("ruby",))
         if tag in ("dl", "div") and self.stack[-1].tag != tag:
             self._close_implied_definition_item(self.position(), parent_tag=tag)
         if tag in LIST_ITEM_PARENTS and (len(self.stack) < 2 or self.stack[-1].tag != tag):
@@ -602,7 +633,7 @@ def runtime_units(root):
         yield "suggestion", text, "scripts/website_i18n.py", ""
     site = root / "website/public"
     assets = site / "assets"
-    scripts = (path for path in assets.rglob("*") if path.suffix in {".js", ".mjs"} and path.is_file())
+    scripts = (path for path in assets.rglob("*") if path.suffix.lower() in {".js", ".mjs"} and path.is_file())
     for path in sorted(scripts):
         if path == assets / "i18n.js":
             continue
@@ -815,7 +846,11 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
-        if fields(entry.msgid) != fields(entry.msgstr):
+        try:
+            changed = fields(entry.msgid) != fields(entry.msgstr)
+        except ValueError as error:
+            raise ValueError(f"{path}: {entry.msgctxt}: invalid placeholder in {entry.msgid[:100]!r}: {error}") from error
+        if changed:
             raise ValueError(f"{path}: translation changed placeholders: {entry.msgid[:100]}")
         slots = dict(re.findall(r"^\{(ph\d+)\}: (.*)$", source[key].comment, re.MULTILINE))
         if slots:
@@ -1022,6 +1057,12 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
+        if style := node.attrs.get("style"):
+            value = rewrite_declaration_urls(style, lambda reference: relative_reference(
+                reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
+            ))
+            if value != style:
+                replacements.append(attribute_edit(node, "style", value))
     return apply_edits(source, replacements)
 
 
@@ -1092,6 +1133,7 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        references.extend(declaration_urls(node.attrs.get("style") or ""))
         refresh = refresh_target(node.tag, node.attrs)
         if refresh is not None:
             references.append(refresh[2])
@@ -1133,7 +1175,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
     for node in document.nodes:
-        if node.tag not in ("image", "feimage", "use"):
+        if node.tag not in ("a", "image", "feimage", "use"):
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:

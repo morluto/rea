@@ -117,18 +117,22 @@ function initializeHomeNavigation() {
       else entry.link.removeAttribute("aria-current");
     });
     currentLabel.textContent = current.link.textContent;
+    return current.link;
   };
   const summary = menu.querySelector("summary");
   const updateLayout = () => {
     const nextSidebarLayout =
       window.getComputedStyle(menu).position === "fixed";
+    const summaryBecomesHidden =
+      nextSidebarLayout && !sidebarLayout && document.activeElement === summary;
     if (nextSidebarLayout !== sidebarLayout) {
       sidebarLayout = nextSidebarLayout;
       if (!sidebarLayout && menu.contains(document.activeElement))
         summary?.focus({ preventScroll: true });
       menu.open = sidebarLayout;
     }
-    updatePosition();
+    const currentLink = updatePosition();
+    if (summaryBecomesHidden) currentLink.focus();
   };
   let scheduled = false;
   const schedulePosition = () => {
@@ -141,6 +145,10 @@ function initializeHomeNavigation() {
   };
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    (
+      event.currentTarget.getAttribute("target") ??
+      document.querySelector("base[target]")?.target
+    )?.toLowerCase() !== "_blank" &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -204,7 +212,9 @@ function initializeShowcaseTabs() {
   };
 
   const stop = () => {
-    animation?.cancel();
+    if (animation === null) return;
+    animation.onfinish = null;
+    animation.cancel();
     animation = null;
   };
 

@@ -398,7 +398,10 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
 }
 
 function errorMessage(cause) {
-  return cause instanceof Error ? cause.message : String(cause);
+  const message = cause instanceof Error ? cause.message : String(cause);
+  const half = 512;
+  if (message.length <= 2 * half) return message;
+  return `${message.slice(0, half)} [truncated] ${message.slice(-half)}`;
 }
 
 if (

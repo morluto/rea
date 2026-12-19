@@ -1743,7 +1743,7 @@ pre code {
     border: 0;
     z-index: 2;
   }
-  .home-page-nav[open] > summary {
+  .home-page-nav[open] > summary:not(:focus) {
     display: none;
   }
   .home-nav-links {

@@ -97,8 +97,15 @@ def checked_contributors(data):
             url = urlsplit(value)
             if url.scheme != "https" or url.netloc != host or not url.path:
                 raise ValueError(f"Invalid public {key}: {login}")
+            path = unquote(url.path)
+            if key == "avatar_url":
+                if "\\" in path or any(segment in (".", "..") for segment in path.split("/")):
+                    raise ValueError(f"Invalid public avatar path: {login}")
+                user = re.fullmatch(r"/u/([0-9]+)/?", path)
+                if user and user[1] != str(identity):
+                    raise ValueError(f"Contributor avatar does not match ID: {login}")
             if key == "html_url" and person["type"] == "User":
-                if unquote(url.path).rstrip("/").casefold() != "/" + login.casefold():
+                if path.rstrip("/").casefold() != "/" + login.casefold():
                     raise ValueError(f"Contributor profile does not match login: {login}")
         ids.add(identity)
         logins.add(login.casefold())
@@ -336,6 +343,7 @@ class HeadTitleParser(HTMLParser):
         self.body_started = False
         self._templates = []
         self._elements = ElementContext()
+        self._svg_style = None
         self.in_title = False
         self.titles = []
         self.implicit_head_start_position = None
@@ -360,6 +368,9 @@ class HeadTitleParser(HTMLParser):
         if self._templates:
             return self._start_template_content(tag, attrs, self_closing=False)
         namespace = self._elements.start(tag, attrs, self_closing=False)
+        self._finish_popped_svg_style()
+        if namespace == "svg" and tag == "style" and self._svg_style is None:
+            self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
         if tag == "template" and namespace != "html":
             return namespace
         if not self.body_started:
@@ -425,6 +436,7 @@ class HeadTitleParser(HTMLParser):
                 self._templates.pop()
             return
         self._elements.end(tag)
+        self._finish_popped_svg_style()
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
         if tag == "html" and self.html_end_position is None:
@@ -434,8 +446,40 @@ class HeadTitleParser(HTMLParser):
         if tag == "title":
             self.in_title = False
 
+    def _finish_popped_svg_style(self):
+        if self._svg_style is not None:
+            depth, element, _ = self._svg_style
+            elements = self._elements.elements
+            if len(elements) < depth or elements[depth - 1] is not element:
+                self._finish_svg_style()
+
+    def _finish_svg_style(self):
+        _, _, parts = self._svg_style
+        self._svg_style = None
+        self.handle_stylesheet("".join(parts))
+
+    def close(self):
+        super().close()
+        if self._svg_style is not None:
+            self._finish_svg_style()
+
+    def unknown_decl(self, data):
+        if self._svg_style is not None and not self.template_depth and data.startswith("CDATA["):
+            self._svg_style[2].append(data.removeprefix("CDATA["))
+
+    def handle_stylesheet(self, text):
+        pass
+
     def handle_data(self, data):
-        if self.template_depth or any(
+        if self.template_depth:
+            return
+        if self._svg_style is not None:
+            self._svg_style[2].append(data)
+            return
+        if self.cdata_elem == "style":
+            self.handle_stylesheet(data)
+            return
+        if any(
             tag in ("script", "style") for tag, _, _ in self._elements.elements
         ):
             return

@@ -496,6 +496,45 @@ it.each([
   },
 );
 
+it("keeps oversized collection errors inside the failure report input budget", async () => {
+  const fixture = await createFixture([
+    {
+      workflow_runs: [
+        {
+          id: 42,
+          run_attempt: 1,
+          status: "completed",
+          created_at: new Date().toISOString(),
+        },
+      ],
+    },
+    { workflow_runs: [] },
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  const { manifestPath } = await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    collect: async () => {
+      throw new Error(
+        "command failed " + "x".repeat(5 * 1024 * 1024) + " HTTP 503",
+      );
+    },
+  });
+  const data = await readFile(manifestPath);
+  expect(data.byteLength).toBeLessThan(8 * 1024 * 1024);
+  const manifest = JSON.parse(data.toString("utf8"));
+  expect(manifest.runs[0].error).toMatch(
+    /^command failed .*\[truncated\].*HTTP 503$/u,
+  );
+  expect(manifest.errors[0].message).toBe(manifest.runs[0].error);
+  expect(
+    (await readFile(join(fixture.directory, "summary.md"))).byteLength,
+  ).toBeLessThan(1024 * 1024);
+});
+
 it("publishes a partial timing manifest when run inventory is throttled", async () => {
   const fixture = await createFixture([
     { error: "gh: You have exceeded a secondary rate limit. (HTTP 403)" },

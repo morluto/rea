@@ -86,6 +86,15 @@ offset and length while retaining the declared assets. A non-empty asset
 whose start falls inside the ASET header is omitted and named in a
 limitation. Other assets and executable segments remain available.
 
+For a compressed NSO segment, `source_location.length` gives the stored
+length from the header, even if the file ends inside the segment.
+`declared_size` gives the loaded size. For example, if `data.bin` starts at
+offset 312 and needs 14 stored bytes to produce 13 loaded bytes, a 323-byte
+file supplies only 11 of the 14 bytes. A 311-byte file supplies none.
+In both cases `hash_status` is `unavailable`. Recover the missing file bytes
+before retrying. Raising `artifact_limits.expanded_bytes` cannot repair a
+truncated segment.
+
 ## Extract an intact segment from a short NRO
 
 Run `rea inspect-artifact main.nro --detail complete --json` and check the

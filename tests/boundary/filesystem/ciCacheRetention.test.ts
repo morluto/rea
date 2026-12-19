@@ -877,3 +877,29 @@ exit 1
     families: [{ deleteCount: 1 }],
   });
 });
+
+it("protects a distinct fallback when duplicate saves occupy both newest slots", () => {
+  const prefix = "rea-static-v1-Linux-X64-";
+  const keepKey = prefix + "current";
+  const entries = [
+    cache(1, prefix + "obsolete", "2026-10-20T01:00:00Z"),
+    cache(2, prefix + "previous", "2026-10-20T02:00:00Z"),
+    cache(3, keepKey, "2026-10-20T03:00:00Z"),
+    cache(4, keepKey, "2026-10-20T04:00:00Z"),
+  ];
+  for (const family of [{ prefix, keepKey }, { prefix }]) {
+    expect(
+      selectPrefixDeletions(entries, family).map((entry) => entry.id),
+    ).toEqual([1]);
+  }
+});
+
+it("still expires surplus copies when no distinct fallback exists", () => {
+  const prefix = "rea-static-v1-Linux-X64-";
+  const entries = [1, 2, 3, 4].map((id) =>
+    cache(id, prefix + "current", `2026-10-20T0${String(id)}:00:00Z`),
+  );
+  expect(
+    selectPrefixDeletions(entries, { prefix }).map((entry) => entry.id),
+  ).toEqual([1, 2]);
+});

@@ -54,9 +54,17 @@ bytes were not searched.
   `# CONFIG_X is not set`, or `CONFIG_X=value`, and the text is valid UTF-8
   with no control bytes other than tab, CR, and LF.
 
-REA skips `IKCFG_ST` text without gzip magic and complete members followed
-by unrelated bytes. If the searched bytes end before a closing marker that
-starts immediately after the member can be read in full, framing is incomplete. When `IKCFG_ST`, gzip magic, and a later `IKCFG_ED` frame
+If the searched bytes end with `IKCFG_ST` followed by only the first gzip
+magic byte (`1f`), the reader reports `config.status: "incomplete"`,
+`config.reason: "config_gzip_truncated"`, and `coverage.status: "partial"`
+when the search has found no valid or malformed config. The empty `entries`
+list leaves the option states unknown. With only the marker, or with
+`1f 00` after it, REA skips that candidate and reports `absent` if it finds
+no other candidate.
+
+REA also skips complete members followed by unrelated bytes. Framing is
+incomplete when the search ends before reading the full closing marker
+immediately after the member. When `IKCFG_ST`, gzip magic, and a later `IKCFG_ED` frame
 a member that does not decode, a deflate stream cut off by that marker, a
 member that fails its CRC-32 or ISIZE check, or text that fails the grammar,
 the config is `malformed` with coverage
