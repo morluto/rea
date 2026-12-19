@@ -1650,6 +1650,11 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (root / "website/guide.md").write_text(
                 f"[File]({repo}/blob/main/docs/read%20me.md)\n"
                 f"[Directory]({repo}/tree/main/docs)\n"
+                f"[Root]({repo}/tree/main)\n"
+                f"[Qualified root]({repo}/tree/refs/heads/main/)\n"
+                f"[Other ref]({repo}/blob/main-next)\n"
+                f"[Missing file]({repo}/blob/main)\n"
+                f"[Missing qualified file]({repo}/blob/refs/heads/main/)\n"
                 f"[Directory as blob]({repo}/blob/main/docs)\n"
                 f"[Literal slash after file]({repo}/blob/main/docs/read%20me.md/)\n"
                 f"[Encoded slash after file]({repo}/blob/main/docs/read%20me.md%2F)\n"
@@ -1657,6 +1662,8 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository file: {repo}/blob/main",
+                f"website/guide.md: missing repository file: {repo}/blob/refs/heads/main/",
                 f"website/guide.md: missing repository file: {repo}/blob/main/docs",
                 f"website/guide.md: missing repository file: {repo}/blob/main/docs/read%20me.md/",
                 f"website/guide.md: missing repository file: {repo}/blob/main/docs/read%20me.md%2F",

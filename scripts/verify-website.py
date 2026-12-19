@@ -180,11 +180,11 @@ def check_repository_links(root):
                 continue
             repository_kind = None
             if url.hostname == "github.com":
-                match = re.match(r"^/morluto/rea/(blob|tree)/(?:refs/heads/)?main/(.+)$", url.path)
+                match = re.fullmatch(r"/morluto/rea/(blob|tree)/(?:refs/heads/)?main(?:/(.*))?", url.path)
                 if not match:
                     continue
                 repository_kind = match[1]
-                repository_path = unquote(match[2])
+                repository_path = unquote(match[2] or "")
                 target = resolve_target(root / repository_path, label, reference)
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
