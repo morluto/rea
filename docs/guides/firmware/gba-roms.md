@@ -83,6 +83,19 @@ rea inspect-artifact ./game.gba --detail summary --evidence_output gba-evidence.
 rea extract-artifact ./game.gba --json
 ```
 
+## Recover a short cartridge header
+
+If `inspect-artifact` returns `unsupported_target`, check
+`details.failure_kind` and `details.format` before changing tools. For
+`truncated` and `gba-rom`, the reader recognized the cartridge but could
+not finish the header. For example, a capture ending just after the fixed
+byte at `0xB2` reports `offset: 179`, `available_bytes: 179` and
+`required_bytes: 192`. The last value is the full header length. The
+remaining 13 bytes would complete only the header.
+
+Reacquire the full ROM and retry the same command. Padding the capture
+would invent fields such as the complement byte at `0xBD`.
+
 ## Opening the program image
 
 `program.bin` is ARM7TDMI code with the cartridge mapped at `0x08000000`, and
