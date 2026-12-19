@@ -502,8 +502,11 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
             errors.append(
                 "sitemap.xml: must contain each indexable page once, using its rea.tools URL"
             )
-        if any(
-            len(entry) != 1 or entry[0].tag != f"{namespace}loc" for entry in sitemap
+        if (sitemap.text or "").strip() or any(
+            (entry.text or "").strip() or (entry.tail or "").strip()
+            or len(entry) != 1 or entry[0].tag != f"{namespace}loc"
+            or len(entry[0]) or (entry[0].tail or "").strip()
+            for entry in sitemap
         ):
             errors.append(
                 "sitemap.xml: keep entries to loc; do not invent lastmod or add priority/changefreq"

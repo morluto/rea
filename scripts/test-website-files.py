@@ -881,6 +881,30 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         self.assertEqual(references, 5)
 
 
+class WebsiteSitemapStructureChecks(unittest.TestCase):
+    def test_sitemap_locations_are_text_only_and_have_no_stray_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            page = VERIFY.HtmlReferences()
+            page.feed('<html lang="en"><head><title>Guide</title></head></html>')
+            pages = {site / "index.html": page}
+            location = "<loc>https://rea.tools/</loc>"
+            for body, valid in (
+                (f"<url>\n  {location}\n</url>\n", True),
+                ("<url><loc>https://rea.tools/<extra/>wrong</loc></url>", False),
+                (f"<url>unexpected{location}</url>", False),
+                (f"<url>{location}unexpected</url>", False),
+                (f"<url>{location}</url>unexpected", False),
+                (f"unexpected<url>{location}</url>", False),
+            ):
+                with self.subTest(body=body):
+                    (site / "sitemap.xml").write_text(
+                        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
+                    )
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual(not any(e.startswith("sitemap.xml:") for e in errors), valid)
+
+
 class WebsiteAlternateRouteChecks(unittest.TestCase):
     def test_reciprocal_alternates_must_describe_the_same_page(self):
         with tempfile.TemporaryDirectory() as directory:
