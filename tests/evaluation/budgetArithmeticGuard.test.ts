@@ -7,6 +7,21 @@ it("counts arithmetic on fields named for an allowance", () => {
   expect(budgetArithmeticCount("this.#arenaWriteOffset += size;")).toBe(0);
 });
 
+it("counts prefix and postfix updates on named allowances exactly once", () => {
+  expect(budgetArithmeticCount("this.#remainingBytes--;")).toBe(1);
+  expect(budgetArithmeticCount("++this.used;")).toBe(1);
+  expect(budgetArithmeticCount("this.retained++; --this.retained;")).toBe(2);
+  expect(budgetArithmeticCount("this.#observed++;")).toBe(0);
+  const source = [
+    "class ReaderBudget {",
+    "  #remaining = 0;",
+    "  #used = 0; // not-an-allowance: index into a retained list.",
+    "  next() { if (--this.#remaining < 0) throw failure(); this.#used++; }",
+    "}",
+  ].join("\n");
+  expect(budgetArithmeticCount(source, { source })).toBe(1);
+});
+
 it("counts hand-checked fields inside a hand-written Budget class", () => {
   const cuda = [
     "export class CudaMetadataBudget {",
