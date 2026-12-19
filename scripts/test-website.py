@@ -2025,6 +2025,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing aria-activedescendant target: option other",
             ])
 
+    def test_table_headers_must_belong_to_the_same_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th id="outer">Name</th><td headers="outer">'
+                '<table><tr><td headers="outer inner">Item</td><th id="inner">Value</th></tr></table>'
+                '</td><td headers="outer">Next</td></tr></table>'
+                '<table><tr><td headers="outer">Other</td></tr></table>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "[headers]" in e],
+                             ["index.html: td[headers] requires a header in the same table: outer"] * 2)
+
     def test_form_associations_resolve_after_later_controls_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

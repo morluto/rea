@@ -239,7 +239,7 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
-        self.header_ids = set()
+        self.header_ids = {}
         self.header_targets = []
         self.image_maps = set()
         self.image_map_targets = []
@@ -311,11 +311,13 @@ class HtmlReferences(PageMetadata):
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
             if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
                 self.image_map_targets.append(attributes["usemap"])
-            if tag == "th" and identifier:
-                self.header_ids.add(identifier)
+            if tag in ("td", "th"):
+                table = next((element for element in reversed(elements) if element[:2] == ("table", "html")), None)
+                if tag == "th" and identifier:
+                    self.header_ids[identifier] = table
             if tag in ("td", "th") and attributes.get("headers"):
                 for target in HTML_IDREF_TOKENS.findall(attributes["headers"]):
-                    self.header_targets.append((tag, target))
+                    self.header_targets.append((tag, target, table))
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
             if "popovertarget" in attributes and (
@@ -670,11 +672,13 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
-        for tag, target in page.header_targets:
+        for tag, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
             elif target not in page.header_ids:
                 errors.append(f"{label}: {tag}[headers] requires a header cell: {target}")
+            elif page.header_ids[target] is not table:
+                errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
         for target in page.image_map_targets:
             if target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
