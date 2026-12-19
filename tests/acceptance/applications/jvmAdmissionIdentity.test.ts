@@ -290,6 +290,20 @@ for (const { title, root, internalName, name, declarations } of [
   },
   {
     title:
+      "reads Kotlin Pair's getter behind the first property through CLI and MCP",
+    root: libraryRoot,
+    internalName: "kotlin/Pair",
+    name: "getFirst",
+    declarations: [
+      [
+        "()Ljava/lang/Object;",
+        ["public", "final"],
+        { byte_offset: 1959, byte_length: 5, bytes_hex: "2ab40011b0" },
+      ],
+    ],
+  },
+  {
+    title:
       "reads Kotlin Pair's static synthetic default helper through CLI and MCP",
     root: libraryRoot,
     internalName: "kotlin/Pair",
