@@ -62,6 +62,7 @@
 * **jvm:** export Vineflower sources with explicit dependencies ([#3753](https://github.com/morluto/rea/issues/3753)) ([5a742f1](https://github.com/morluto/rea/commit/5a742f13f622360f8f63159d77b582d6174b67ee))
 * **jvm:** identify class files in artifact inspection ([#20812](https://github.com/morluto/rea/issues/20812)) ([ca2428d](https://github.com/morluto/rea/commit/ca2428d12b91cb6f892c8b21a59aedddca242a05))
 * **jvm:** inventory JAR, WAR and EAR with ZIP readers ([#20813](https://github.com/morluto/rea/issues/20813)) ([c4cbed6](https://github.com/morluto/rea/commit/c4cbed6f8614eca614e72ecc9a07c958a9d98842))
+* **jvm:** report JAR multi-release manifest evidence ([#20822](https://github.com/morluto/rea/issues/20822)) ([f7ea907](https://github.com/morluto/rea/commit/f7ea9072c0d897e8d6928860c9a7921fa66ead7f))
 * **macos-pkg:** report stapled notarization ticket SHA-256 and offline verification caveats ([#21926](https://github.com/morluto/rea/issues/21926)) ([19f046c](https://github.com/morluto/rea/commit/19f046cd2460b0664701d093c46f5af33538125b)), refs [#4305](https://github.com/morluto/rea/issues/4305)
 * **managed:** retain switch branch destinations ([#14137](https://github.com/morluto/rea/issues/14137)) ([beb999f](https://github.com/morluto/rea/commit/beb999f8d01ee3585d43082cd46a81e6e1e4a797))
 * **mcp:** preview discovery matches before loading ([#20244](https://github.com/morluto/rea/issues/20244)) ([ed9abd1](https://github.com/morluto/rea/commit/ed9abd1c32a6b4794d641b4e4b8fee283a551d80))
