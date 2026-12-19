@@ -65,9 +65,8 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
     resources,
   } = context;
   const staging = join(root, "modules");
-  const commandContext = {
+  const sharedContext = {
     command: engine.command.invocationPath,
-    limiter: engine.limiter.invocationPath,
     cwd: root,
     deadline: context.deadline,
     environment: environment,
@@ -75,25 +74,7 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
     ...(launcher === undefined ? {} : { launcher: launcher }),
     resources,
   };
-  const run = async (execution: Parameters<typeof runWakaruCommand>[0]) => {
-    for (const selected of [engine.command, engine.limiter])
-      await assertArtifactCommandPath(selected, OPERATION, {
-        signal: options?.signal,
-      });
-    const output = await runWakaruCommand(execution);
-    for (const selected of [engine.command, engine.limiter])
-      await assertArtifactCommandPath(selected, OPERATION, {
-        capturedOutput: {
-          stdout: output.stdout,
-          stderr: output.stderr,
-          exit_code: output.exit_code,
-          signal: output.signal,
-          truncated: false,
-        },
-      });
-    return output;
-  };
-  await admitLinuxLimiter({
+  const { command: limiter } = await admitLinuxLimiter({
     environment,
     configurationKey: "REA_JAVASCRIPT_PRLIMIT_COMMAND",
     subject: "running Wakaru",
@@ -102,8 +83,9 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
     provider: "wakaru",
     probe: async (selected, arguments_) => {
       const output = await runWakaruCommand({
-        ...commandContext,
+        ...sharedContext,
         command: selected.invocationPath,
+        limiter: selected.invocationPath,
         arguments: arguments_,
         limiterProbe: true,
       });
@@ -125,6 +107,28 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
       return { stdout: output.stdout, capturedOutput };
     },
   });
+  const commandContext = {
+    ...sharedContext,
+    limiter: limiter.invocationPath,
+  };
+  const run = async (execution: Parameters<typeof runWakaruCommand>[0]) => {
+    for (const selected of [engine.command, limiter])
+      await assertArtifactCommandPath(selected, OPERATION, {
+        signal: options?.signal,
+      });
+    const output = await runWakaruCommand(execution);
+    for (const selected of [engine.command, limiter])
+      await assertArtifactCommandPath(selected, OPERATION, {
+        capturedOutput: {
+          stdout: output.stdout,
+          stderr: output.stderr,
+          exit_code: output.exit_code,
+          signal: output.signal,
+          truncated: false,
+        },
+      });
+    return output;
+  };
   const version = await run({
     ...commandContext,
     arguments: ["--version"],

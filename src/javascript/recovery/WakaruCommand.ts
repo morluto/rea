@@ -3,7 +3,7 @@ import { selectArtifactCommandPath } from "../../process/ArtifactCommandPath.js"
 import type { HostPlatform } from "../../platform/HostPlatform.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
   AnalysisArtifactChangedError,
@@ -114,15 +114,7 @@ export const resolveWakaruCommand = async (
       signal,
       resources,
     );
-    const limiter =
-      environment.REA_JAVASCRIPT_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-    if (!isAbsolute(limiter))
-      throw new TypeError("REA_JAVASCRIPT_PRLIMIT_COMMAND must be absolute");
-    const limiterSelection = await selectArtifactCommandPath(limiter, signal);
-    await access(limiterSelection.resolvedPath, constants.X_OK);
-    if (!(await stat(limiter)).isFile())
-      throw new TypeError(`Resource limiter is not a regular file: ${limiter}`);
-    return { command: selection, limiter: limiterSelection, ...fingerprint };
+    return { command: selection, ...fingerprint };
   } catch (cause: unknown) {
     if (
       cause instanceof AnalysisCancelledError ||
@@ -131,7 +123,7 @@ export const resolveWakaruCommand = async (
         (cause.cleanup !== undefined || cause.reason === "cancelled"))
     )
       throw cause;
-    const reason = `Configured Wakaru or util-linux prlimit is unavailable: ${errorMessage(cause)}`;
+    const reason = `Configured Wakaru is unavailable: ${errorMessage(cause)}`;
     throw new AnalysisCapabilityUnavailableError("wakaru", OPERATION, reason, {
       cause,
       userMessage: reason,

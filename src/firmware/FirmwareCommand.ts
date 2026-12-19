@@ -174,36 +174,8 @@ export const resolveFirmwareCommand = async (
     if (cause instanceof ArtifactReaderFailure) throw cause;
     throw engineUnavailable(errorMessage(cause));
   }
-  const limiter =
-    environment.REA_FIRMWARE_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-  if (!isAbsolute(limiter))
-    throw firmwareToolUnavailable(
-      engine,
-      operation,
-      "REA_FIRMWARE_PRLIMIT_COMMAND must be absolute",
-    );
-  const limiterUnavailable = (reason: string) =>
-    firmwareToolUnavailable(
-      engine,
-      operation,
-      `Resource limiter is not an executable regular file: ${limiter}: ${reason}; provide util-linux prlimit`,
-    );
-  let limiterSelection: ArtifactCommandPath;
-  try {
-    limiterSelection = await selectArtifactCommandPath(limiter, signal);
-  } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure) throw cause;
-    throw limiterUnavailable(errorMessage(cause));
-  }
-  const limiterRefusal = await executableRegularFileRefusal(
-    limiterSelection.resolvedPath,
-    limiter,
-    constants.X_OK,
-  );
-  if (limiterRefusal !== undefined) throw limiterUnavailable(limiterRefusal);
   return {
     command: selection,
-    limiter: limiterSelection,
     sha256,
     fileSizeCeiling: await files.fileSizeCeiling(signal),
   };

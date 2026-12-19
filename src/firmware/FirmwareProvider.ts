@@ -371,47 +371,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
       const ownedRootLease = new AnalysisCleanupLease(() => ownedRoot.close());
       rootLease = ownedRootLease;
       const target = await this.#files.snapshot(request, root.path, signal);
-      const run = async (
-        args: readonly string[],
-        outputBudget?: { root: string; bytes: number; entries: number },
-      ) => {
-        for (const selected of [command.command, command.limiter])
-          await assertArtifactCommandPath(selected, request.operation, {
-            signal,
-          });
-        const output = await runFirmwareCommand({
-          engine: engineName,
-          operation: request.operation,
-          fileSizeCeiling: command.fileSizeCeiling,
-          command: command.command.invocationPath,
-          limiter: command.limiter.invocationPath,
-          args,
-          cwd: root?.path ?? "",
-          environment,
-          signal,
-          deadline,
-          resources: this.#files.resources,
-          retainCleanup: (supervisor) => {
-            this.#pendingCleanup.set(ownedRoot.path, {
-              supervisor,
-              root: ownedRoot,
-              rootLease: ownedRootLease,
-              engine: engineName,
-              operation: request.operation,
-            });
-          },
-          ...(this.launcher === undefined ? {} : { launcher: this.launcher }),
-          ...(outputBudget === undefined
-            ? {}
-            : { outputBudget, acceptReportedExtractionFailure: true }),
-        });
-        for (const selected of [command.command, command.limiter])
-          await assertArtifactCommandPath(selected, request.operation, {
-            capturedOutput: firmwareExecutionOutput(output),
-          });
-        return output;
-      };
-      await admitLinuxLimiter({
+      const { command: limiter } = await admitLinuxLimiter({
         environment,
         configurationKey: "REA_FIRMWARE_PRLIMIT_COMMAND",
         subject: `running ${engineName}`,
@@ -424,7 +384,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
             operation: request.operation,
             fileSizeCeiling: command.fileSizeCeiling,
             command: selected.invocationPath,
-            limiter: command.limiter.invocationPath,
+            limiter: selected.invocationPath,
             args: arguments_,
             cwd: ownedRoot.path,
             environment,
@@ -450,6 +410,46 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           };
         },
       });
+      const run = async (
+        args: readonly string[],
+        outputBudget?: { root: string; bytes: number; entries: number },
+      ) => {
+        for (const selected of [command.command, limiter])
+          await assertArtifactCommandPath(selected, request.operation, {
+            signal,
+          });
+        const output = await runFirmwareCommand({
+          engine: engineName,
+          operation: request.operation,
+          fileSizeCeiling: command.fileSizeCeiling,
+          command: command.command.invocationPath,
+          limiter: limiter.invocationPath,
+          args,
+          cwd: root?.path ?? "",
+          environment,
+          signal,
+          deadline,
+          resources: this.#files.resources,
+          retainCleanup: (supervisor) => {
+            this.#pendingCleanup.set(ownedRoot.path, {
+              supervisor,
+              root: ownedRoot,
+              rootLease: ownedRootLease,
+              engine: engineName,
+              operation: request.operation,
+            });
+          },
+          ...(this.launcher === undefined ? {} : { launcher: this.launcher }),
+          ...(outputBudget === undefined
+            ? {}
+            : { outputBudget, acceptReportedExtractionFailure: true }),
+        });
+        for (const selected of [command.command, limiter])
+          await assertArtifactCommandPath(selected, request.operation, {
+            capturedOutput: firmwareExecutionOutput(output),
+          });
+        return output;
+      };
       const versionRun = await run(["--version"]);
       const version = versionRun.stdout.text.trim();
       if (versionRun.stdout.bytes > 1024)
