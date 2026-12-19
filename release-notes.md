@@ -695,6 +695,7 @@
 * **nds:** report a cartridge header cut before 0x200 bytes as truncated ([#21132](https://github.com/morluto/rea/issues/21132)) ([c211d63](https://github.com/morluto/rea/commit/c211d6366e6bd5bd23e931894c7e0cbf837c34e3))
 * **nib:** report a NIBArchive cut before its tables as truncated ([#21243](https://github.com/morluto/rea/issues/21243)) ([7c9a806](https://github.com/morluto/rea/commit/7c9a80631b1c37553bdbd839b77b935a846ccfea))
 * **nro:** report a truncated segment or asset as truncated ([#21343](https://github.com/morluto/rea/issues/21343)) ([f01d6e1](https://github.com/morluto/rea/commit/f01d6e145df9907835d14c543ee11b03ad266323))
+* **nso:** report truncated segment content as truncated ([#21392](https://github.com/morluto/rea/issues/21392)) ([b680f56](https://github.com/morluto/rea/commit/b680f5633c6f548cf6b817dfb2fee74a6176cde4))
 * **ntfs-mft:** report a short record header as truncated ([#21065](https://github.com/morluto/rea/issues/21065)) ([0e74017](https://github.com/morluto/rea/commit/0e74017e51d34656996ecca7184841e503786c29))
 * **nuget:** cancel in-flight ZIP member reads when abort propagation stops ([#19737](https://github.com/morluto/rea/issues/19737)) ([9ebfe32](https://github.com/morluto/rea/commit/9ebfe32f37cddd6baf7c7372732be74ecfc4e83b))
 * **nuget:** keep a nested .nuspec in its folder role ([#19157](https://github.com/morluto/rea/issues/19157)) ([e8d0ff2](https://github.com/morluto/rea/commit/e8d0ff27e14c2dd8f3ce687265c9addc279a04d5))
