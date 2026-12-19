@@ -68,6 +68,13 @@ unknown package edition does not establish that the spelling is invalid.
 `workspace_member_manifests`) and its `status` is `partial` whenever a
 diagnostic was recorded.
 
+Check `diagnostics` for `unsupported-manifest-form` at `/patch` or `/replace`.
+REA leaves those source overrides out of the inventory and marks coverage
+partial. For example, if `[dependencies]` declares `helper = "1"` and
+`[patch.crates-io]` points `helper` at a Git repository, the dependency row
+still describes the registry declaration. Read the override in the supplied
+`Cargo.toml` before drawing conclusions about the dependency's source.
+
 ## Select a useful answer
 
 ```json
