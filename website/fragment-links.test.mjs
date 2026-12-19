@@ -417,7 +417,7 @@ for (const [kind, markup] of [
   });
 }
 
-await test("canceled language links leave the choice and fragment unchanged", async (t) => {
+await test("language links honor cancellation and carry the fragment on a middle click", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -433,11 +433,22 @@ await test("canceled language links leave the choice and fragment unchanged", as
   );
   await page.evaluate(() => {
     location.hash = "entry";
-    for (const name of ["click", "auxclick"])
-      document.addEventListener(name, (event) => event.preventDefault(), true);
   });
   const link = page.getByRole("link");
   for (const button of ["left", "middle"]) {
+    await page.evaluate(
+      (eventType) => {
+        document.addEventListener(
+          eventType,
+          (event) => event.preventDefault(),
+          {
+            capture: true,
+            once: true,
+          },
+        );
+      },
+      button === "left" ? "click" : "auxclick",
+    );
     await link.click({ button });
     assert.equal(
       await page.evaluate(() => localStorage.getItem("rea-language")),
@@ -445,4 +456,23 @@ await test("canceled language links leave the choice and fragment unchanged", as
     );
     assert.equal(await link.getAttribute("href"), "/hi/");
   }
+
+  const choice = await link.evaluate((node) => {
+    // Suppress navigation after the link's handler has run.
+    document.addEventListener("auxclick", (event) => event.preventDefault(), {
+      once: true,
+    });
+    node.dispatchEvent(
+      new MouseEvent("auxclick", {
+        button: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    return { language: localStorage.getItem("rea-language"), href: node.href };
+  });
+  assert.deepEqual(choice, {
+    language: "hi",
+    href: "https://rea.tools/hi/#entry",
+  });
 });
