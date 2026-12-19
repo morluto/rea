@@ -36,6 +36,8 @@
 
 - Report truncated NRO segments and assets with the required and available byte counts.
 
+- Flag GitHub blob links that lack a file path or point to a directory. [#21458](https://github.com/morluto/rea/pull/21458). Thanks @XiaoBinGan.
+
 - Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
 
 - Report a Bun standalone file with its trailer marker and an incomplete suffix as truncated. [#21424](https://github.com/morluto/rea/pull/21424). Thanks @XiaoBinGan.

@@ -200,6 +200,23 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
 
+    def test_github_blob_routes_require_a_file_target(self):
+        sha = "a" * 40
+        repo = "https://github.com/morluto/rea"
+        cases = (
+            (f"{repo}/blob/{sha}/docs", [], "GitHub blob URL points to a directory"),
+            (f"{repo}/blob/{sha}", [], "GitHub blob URL needs a file path"),
+            (f"{repo}/blob", [], "GitHub blob URL needs a file path"),
+            (f"{repo}/tree/{sha}/docs", [], None),
+            (f"{repo}/blob/{sha}/README.md", {"type": "file"}, None),
+        )
+        for value, payload, reason in cases:
+            with self.subTest(value=value), patch.object(AUDIT, "github_api", return_value=payload):
+                report = AUDIT.probe_url(value)
+            self.assertEqual(report["status"], "broken" if reason else "ok", report)
+            if reason:
+                self.assertIn(reason, report["reason"])
+
 
 class WebsiteXlinkReferenceChecks(unittest.TestCase):
     def test_svg_xlink_href_targets_are_local_references(self):
