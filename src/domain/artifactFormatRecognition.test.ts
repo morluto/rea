@@ -153,6 +153,15 @@ it.each([
   });
 });
 
+it.each([4, 8, 15])(
+  "recognizes a magic-bearing iNES header cut at %i bytes",
+  (length) => {
+    const bytes = Buffer.alloc(length);
+    bytes.set([0x4e, 0x45, 0x53, 0x1a]);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("ines"));
+  },
+);
+
 it("recognizes a Lua precompiled chunk from its signature", () => {
   for (const version of ["5.1", "5.2", "5.3", "5.4"] as const)
     expect(recognize(luaBytecodeChunk({ version }))).toMatchObject(
