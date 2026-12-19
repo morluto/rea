@@ -312,6 +312,9 @@ it("reuses complete collector pages for the requested attempt and falls back to 
   expect(requests).toEqual([]);
 
   for (const page of [
+    { total_count: 0, jobs: [] },
+    { total_count: 1, jobs: [{ ...job, conclusion: "success" }] },
+    { total_count: 1, jobs: [{ ...job, conclusion: null }] },
     { jobs: [job] },
     { total_count: 2, jobs: [job] },
     { total_count: 1, jobs: [{ ...job, run_attempt: 1 }] },

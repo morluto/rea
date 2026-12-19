@@ -517,7 +517,11 @@ export function createGitHubApi({
             identity,
             validation,
           );
-          if (jobs.every((job) => job.status === "completed")) return jobs;
+          if (
+            jobs.every((job) => job.status === "completed") &&
+            jobs.some((job) => isFailedConclusion(job.conclusion))
+          )
+            return jobs;
         } catch {
           // Missing or invalid collector output falls back to the live attempt.
         }
