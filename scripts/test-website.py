@@ -1818,7 +1818,8 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             templates.mkdir(parents=True)
             (templates / "page.html").write_text("<main>$title</main>")
             with patch.object(WEBSITE, "shared_blocks", return_value={}):
-                for route in ("sitemap.xml/demo", "examples/notes-example.zip/info", "favicon.ico/help",
+                for route in ("sitemap.xml/demo", "SiteMap.XML/demo", "Examples/Notes-Example.ZIP/info",
+                              "examples/notes-example.zip/info", "favicon.ico/help",
                               ".well-known/ard.json/demo", "assets/rea-social-card.png/detail"):
                     with self.subTest(route=route), self.assertRaisesRegex(ValueError, "generated file"):
                         WEBSITE.new_page(root, route, "Guide", "Example")

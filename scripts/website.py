@@ -677,7 +677,8 @@ def new_page(root, route, title, description):
     if not route or parts.is_absolute() or ".." in parts.parts or "\\" in route or parts.suffix:
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
-    alias = parts.parts[0].casefold() if parts.parts else ""
+    folded = PurePosixPath(route.casefold())
+    alias = folded.parts[0] if folded.parts else ""
     if alias == REDIRECT_RULES_PATH:
         raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
@@ -685,7 +686,7 @@ def new_page(root, route, title, description):
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
     from website_agents import generated_asset_paths
     for name in generated_asset_paths():
-        if parts.is_relative_to(name):
+        if folded.is_relative_to(name.casefold()):
             raise ValueError(f"{name} is a generated file. Choose another route.")
     from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
