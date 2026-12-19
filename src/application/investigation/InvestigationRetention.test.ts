@@ -577,7 +577,7 @@ it("does not offer a same-call retry for a record larger than the whole allowanc
     retry_class: "change_first",
   });
   expect(projected.remediation.action).toContain(
-    "larger than the whole allowance",
+    "cannot fit the whole allowance",
   );
   expect(projected.remediation.action).toContain("restart REA");
   expect(projected.remediation.action).toContain(
@@ -590,11 +590,51 @@ it("does not offer a same-call retry for a record larger than the whole allowanc
     retry_class: "change_first",
   });
   expect(invocation.remediation.action).toContain(
-    "larger than the whole allowance",
+    "cannot fit the whole allowance",
   );
   expect(invocation.remediation.action).toContain("next REA invocation");
   expect(invocation.remediation.action).toContain(
     "--semantic-analysis structure-only",
   );
   expect(invocation.remediation.action).not.toContain("reset_investigation");
+});
+
+it("does not offer a same-call retry when the request cannot fit an empty investigation", () => {
+  const large = createEvidence(
+    { path: "/fixture", sha256: "a".repeat(64), format: "file" },
+    provider,
+    {
+      operation: "health",
+      parameters: {},
+      result: { values: Array.from({ length: 4096 }, (_, index) => index) },
+    },
+    { immutable: true },
+  );
+  const maximum = recordCost(large) - 1;
+  const records = new InvestigationRecords({
+    maximumRepresentationBytes: maximum,
+  });
+  const earlier = records.recordEvidence(observe(12));
+  if (!earlier.ok) throw earlier.error;
+  const refused = records.recordEvidence(large);
+  if (refused.ok) throw new Error("Expected retention refusal");
+  const projected = projectAnalysisError(refused.error);
+  const reported = (
+    projected.details as {
+      reported_limits: { requested_delta_bytes: number };
+    }
+  ).reported_limits;
+  expect(reported.requested_delta_bytes).toBeLessThan(maximum);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(projected.remediation.action).toContain("empty investigation");
+  expect(
+    projectAnalysisError(refused.error, "invocation").remediation.action,
+  ).not.toContain("reset_investigation");
+
+  records.clear();
+  expect(records.recordEvidence(large).ok).toBe(false);
 });

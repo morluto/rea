@@ -596,7 +596,10 @@ the delivery facts describe how to recover the complete result:
     `maximum_representation_bytes` beside `retained_representation_bytes`.
     `reset_investigation` empties the retained records but keeps the
     allowance; only a larger process heap at the next start
-    (`NODE_OPTIONS=--max-old-space-size=<MiB>`) raises it.
+    (`NODE_OPTIONS=--max-old-space-size=<MiB>`) raises it. A refusal's
+    `requested_delta_bytes` counts the request only until it passes the
+    remaining space, so it is a lower bound. A request that cannot fit even
+    an empty investigation is refused with `retry_class: "change_first"`.
   - **Directory inputs:** if the cache resolves to the input directory or
     a directory inside it, the CLI skips automatic retention so the read
     does not change the input. Use `--detail complete` or choose an
