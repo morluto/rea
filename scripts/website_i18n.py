@@ -673,11 +673,22 @@ def read_runtime(root, page=None, *, units=None):
     return document_runtime(root, page, Document(page.read_text(encoding="utf-8")), units)
 
 
+RUNTIME_SCRIPT_TYPES = frozenset((
+    "", "module", "application/ecmascript", "application/javascript", "application/x-ecmascript",
+    "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0",
+    "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4",
+    "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript",
+))
+
+
 def document_runtime(root, page, document, units):
     site = root / "website/public"
     paths = {}
     for node in document.nodes:
         if node.tag == "script" and not node.in_template and node.attrs.get("src"):
+            script_type = (node.attrs.get("type") or "").strip(" \t\n\r\f").lower()
+            if node.namespace == "html" and script_type not in RUNTIME_SCRIPT_TYPES:
+                continue
             try:
                 reference = split_reference(node.attrs["src"])
             except ValueError:
