@@ -288,7 +288,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasTruncatedAndroidDtboMagic(prefix, fileSize)
       ? { state: "recognized", format: "android-dtbo" }
       : undefined,
-  when("android-vbmeta", hasAndroidVbmetaMagic),
+  ({ prefix, fileSize }) =>
+    hasAndroidVbmetaMagic(prefix, fileSize)
+      ? { state: "recognized", format: "android-vbmeta" }
+      : undefined,
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
   whenClaimed("ubi-image", recognizeUbiImage),
   whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
