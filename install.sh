@@ -1,12 +1,5 @@
 #!/bin/bash
 {
-# Truncation guard: this brace group opens on line 2 and closes on the last
-# line, so bash must read the entire file before it runs any command. On the
-# `curl ... | bash` path, a download cut off anywhere before the final `}` is
-# an unterminated compound command, which bash reports as a syntax error at
-# EOF without running anything. Without the guard, a cut right after `set`
-# would run the bare builtin and print every shell variable, and a cut right
-# after `main` would run the installer without the caller's flags.
 set -euo pipefail
 
 PACKAGE="rea-agents"
@@ -26,18 +19,10 @@ fail() {
   exit 1
 }
 
-# Bash can return status 0 while parsing an incomplete [[ condition. Keep that
-# grammar in a constant quoted expression so truncated downloads fail while
-# parsing the outer brace group. eval parses only this literal; the arguments
-# are expanded as data by the conditional, not interpolated into shell code.
 matches() {
   eval '[[ "$1" =~ $2 ]]'
 }
 
-# Resolve the current host's Node.js tarball label pair; a label we cannot map
-# is kept verbatim so the operator can still read it. Falls back on the raw
-# `uname` outputs rather than inventing a label the Node.js release index does
-# not publish, so a mismatch is obvious instead of silently wrong.
 node_host_labels() {
   case "$(uname -m)" in
     arm64|aarch64) node_arch_label="arm64" ;;
@@ -51,8 +36,6 @@ node_host_labels() {
   esac
 }
 
-# Exit with actionable remediation when the active Node.js is unsupported.
-# The engine floor stays in sync with package.json#engines.node — change both.
 fail_node_version() {
   local observed="$1"
   node_host_labels
@@ -136,8 +119,6 @@ main() {
     version="${BASH_REMATCH[1]}"
   fi
 
-  # npm's exact-version resolver cleans build metadata from the requested version,
-  # so it may install the base release and make the post-install identity check fail.
   if matches "$version" '\+'; then
     fail "npm cannot install an exact version with build metadata. Pass a version without build metadata, then retry."
   fi
@@ -182,8 +163,6 @@ main() {
     printf 'NOTE: bare rea resolves to %s instead of the new installation.\n' "$resolved_rea"
     printf 'Run %q to use the new version.\n' "$install_bin"
   fi
-  # Inherited terminal streams do not guarantee a controlling terminal.
-  # Open it once and reuse that descriptor for setup if it is available.
   if [ "$start_setup" = true ] && [ -t 1 ] && [ -t 2 ] &&
     { exec 3<>/dev/tty; } 2>/dev/null; then
     printf 'Starting REA setup...\n'

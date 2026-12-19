@@ -23,6 +23,10 @@ const languages = new Map(
     ["javascript", "js jsx mjs cjs ts tsx mts cts"],
     ["yaml", "yaml yml"],
     ["python", "py pyi"],
+    ["shellscript", "sh bash"],
+    ["powershell", "ps1"],
+    ["bat", "cmd bat"],
+    ["css", "css"],
     ["c", "c"],
     ["cpp", "h cc cpp cxx hh hpp hxx"],
     ["objective-c", "m mm"],
@@ -34,12 +38,17 @@ const languages = new Map(
   ),
 );
 
+const languageFor = (path) =>
+  /^\.husky\/[a-z-]+$/u.test(path)
+    ? "shellscript"
+    : languages.get(extname(path));
+
 const isSource = (path) =>
   path !== undefined &&
   !path.startsWith("third_party/") &&
   path !== "src/generatedPackageMetadata.ts" &&
   path !== "src/domain/managed/wpfBamlKnownTypes.ts" &&
-  languages.has(extname(path));
+  languageFor(path) !== undefined;
 
 function requiredJSDoc(path, text) {
   if (!text.startsWith("/**") || !text.includes("@")) return false;
@@ -81,7 +90,7 @@ function requiredJSDoc(path, text) {
 
 const required = (path, language, text, before, line) => {
   if (
-    /^(?:#|\/[/*]+!?|[ \t]*\*)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
+    /^(?:<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
       text,
     )
   )
@@ -94,9 +103,16 @@ const required = (path, language, text, before, line) => {
         text,
       )
     );
+  if (line === 1 && !before && text.startsWith("#!")) return true;
+  if (language === "shellscript")
+    return /^#\s*shellcheck\s+[\w-]+=/u.test(text);
+  if (language === "powershell") return /^#requires\s+-\w/iu.test(text);
+  if (language === "css")
+    return /^\/\*\s*(?:stylelint-(?:disable|enable)\b|#\s*sourceMappingURL=)/u.test(
+      text,
+    );
   if (language === "python")
     return (
-      (line === 1 && !before && text.startsWith("#!")) ||
       (line <= 2 &&
         !before.trim() &&
         /^#.*?coding[:=]\s*[-\w.]+/u.test(text)) ||
@@ -141,13 +157,37 @@ function* yamlComments(token) {
   for (const child of Object.values(token)) yield* yamlComments(child);
 }
 
-function* grammarComments(grammar, source) {
+function batchCommentStart(line, tokens) {
+  let commandStart = 0;
+  for (const { startIndex, endIndex, scopes } of tokens) {
+    if (scopes.includes("keyword.operator.conditional.batchfile"))
+      commandStart = endIndex;
+    if (
+      !scopes.includes("keyword.command.rem.batchfile") &&
+      !scopes.includes("comment.line.colon.batchfile")
+    )
+      continue;
+    const prefix = line.slice(commandStart, startIndex);
+    if (/^\s*@?$/u.test(prefix))
+      return startIndex - (prefix.endsWith("@") ? 1 : 0);
+  }
+}
+
+function* grammarComments(grammar, source, language) {
   let state = null;
-  let offset = 0;
+  let nextLine = 0;
   let block;
   for (const line of source.split("\n")) {
+    const offset = nextLine;
+    nextLine += line.length + 1;
     const { tokens, ruleStack } = grammar.tokenizeLine(line, state);
     state = ruleStack;
+    if (language === "bat") {
+      const start = batchCommentStart(line, tokens);
+      if (start !== undefined)
+        yield { start: offset + start, end: offset + line.length };
+      continue;
+    }
     for (const { startIndex, endIndex, scopes } of tokens) {
       if (
         scopes.some((scope) => scope.startsWith("string.regexp.")) ||
@@ -163,15 +203,14 @@ function* grammarComments(grammar, source) {
           yield { start, end: offset + line.length };
           break;
         }
-        if (!marker.startsWith("/*")) continue;
+        if (!marker.startsWith("/*") && !marker.startsWith("<#")) continue;
         block = start;
       }
-      if (marker.endsWith("*/")) {
+      if (marker.endsWith("*/") || marker.endsWith("#>")) {
         yield { start: block, end: offset + endIndex };
         block = undefined;
       }
     }
-    offset += line.length + 1;
   }
   if (block !== undefined) yield { start: block, end: source.length };
 }
@@ -184,7 +223,7 @@ async function comments(path, language, source) {
       langs: [language],
       themes: [],
     });
-    return grammarComments(highlighter.getLanguage(language), source);
+    return grammarComments(highlighter.getLanguage(language), source, language);
   }
   return parse(source, {
     sourceFilename: path,
@@ -201,7 +240,7 @@ async function comments(path, language, source) {
 
 async function prose(path, source) {
   source = source.replace(/\r\n?/gu, "\n");
-  const language = languages.get(extname(path));
+  const language = languageFor(path);
   const result = [];
   let line = 1;
   let lineStart = 0;
