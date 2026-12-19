@@ -24,9 +24,9 @@ _FRONT_MATTER = re.compile(
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
 
 
-def _css_component_urls(tokens):
+def _css_component_urls(tokens, *, image_set=False):
     for token in tokens:
-        if token.type == "url" and token.value:
+        if (token.type == "url" or (image_set and token.type == "string")) and token.value:
             yield token.value
         elif token.type == "function":
             if token.lower_name == "url":
@@ -34,17 +34,15 @@ def _css_component_urls(tokens):
                 if len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
                     yield arguments[0].value
             else:
-                if token.lower_name in ("image-set", "-webkit-image-set"):
-                    for argument in token.arguments:
-                        if argument.type == "string" and argument.value:
-                            yield argument.value
-                yield from _css_component_urls(token.arguments)
+                yield from _css_component_urls(
+                    token.arguments, image_set=token.lower_name in ("image-set", "-webkit-image-set")
+                )
         elif token.type in ("{} block", "[] block", "() block"):
             yield from _css_component_urls(token.content)
 
 
 def css_references(source):
-    """Yield decoded CSS url() tokens and string @import destinations."""
+    """Yield decoded CSS URL references in source order."""
     for rule in parse_stylesheet(source, skip_comments=True, skip_whitespace=True):
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
