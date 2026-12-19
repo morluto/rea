@@ -220,6 +220,7 @@ export const readJsonObjectFile = (
   scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
+  options: JsonObjectFileReadOptions = {},
 ): Promise<Result<void, JsonInputFileFailure>> =>
   withJsonInputFile(
     path,
@@ -268,7 +269,14 @@ export const readJsonObjectFile = (
           }
         return ok(undefined);
       }
-      for (const members of scans) {
+      const combined =
+        options.combineScans === true &&
+        scans.length > 1 &&
+        nativeJsonParseRequiredBytes(stats.size, true) <=
+          getHeapStatistics().total_available_size
+          ? combinedReaders(scans)
+          : undefined;
+      for (const members of combined === undefined ? scans : [combined]) {
         const hash = createHash("sha256");
         let rootObject = false;
         let depth = 0;
@@ -352,6 +360,23 @@ export const readJsonObjectFile = (
           throw new RegularFileChangedError(path);
         previousDigest = digest;
       }
+      if (combined !== undefined) {
+        const verification = createHash("sha256");
+        for await (const _ of decodedChunks(
+          handle,
+          stats.size,
+          path,
+          operation,
+          signal,
+          (bytes) => {
+            verification.update(bytes);
+          },
+          physicalRead,
+        )) {
+        }
+        if (verification.digest("hex") !== previousDigest)
+          throw new RegularFileChangedError(path);
+      }
       return ok(undefined);
     },
     {
@@ -359,6 +384,22 @@ export const readJsonObjectFile = (
       ...(resources === undefined ? {} : { resources }),
     },
   );
+
+export interface JsonObjectFileReadOptions {
+  readonly combineScans?: boolean;
+}
+
+const combinedReaders = (
+  scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
+): ReadonlyMap<string, JsonObjectMemberReader> | undefined => {
+  const combined = new Map<string, JsonObjectMemberReader>();
+  for (const scan of scans)
+    for (const [key, reader] of scan) {
+      if (combined.has(key)) return undefined;
+      combined.set(key, reader);
+    }
+  return combined;
+};
 
 const memberConsumer = (
   member: JsonObjectMemberReader,

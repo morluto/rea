@@ -426,17 +426,20 @@ export const environmentArguments = (
   call: ProbeToolCall,
   map: IdMap,
   bulk?: BulkIds,
-): Record<string, JsonValue> =>
-  Object.fromEntries(
+): Record<string, JsonValue> => {
+  const literal = new Set(call.pathArguments);
+  for (const name of call.pagingArguments) literal.add(name);
+  return Object.fromEntries(
     Object.entries(call.args).map(([name, value]) => [
       name,
-      call.pathArguments.includes(name) || call.pagingArguments.includes(name)
+      literal.has(name)
         ? value
         : bulk !== undefined && name === bulk.body
           ? translateBulkBody(value, map, bulk)
           : translateValue(value, map),
     ]),
   );
+};
 
 export const translatePath = (
   path: string,

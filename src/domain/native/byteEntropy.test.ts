@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  computeBlockEntropy,
   createBlockEntropyCalculator,
   countByteValues,
   entropyFromCounts,
@@ -64,4 +65,20 @@ it("counts a repeated byte past 2^32 without wrapping", () => {
   countByteValues(chunk, counts);
   expect(counts[0]).toBe(2 ** 32 + 2 ** 15);
   expect(entropyFromCounts(counts, counts[0]!)).toBe(0);
+});
+
+it("preserves entropy and file counts across cached terms and partial blocks", () => {
+  const counted = wholeFileByteCounts();
+  const reference = wholeFileByteCounts();
+  const measure = createBlockEntropyCalculator(counted, 4096);
+  for (const bytes of [
+    Uint8Array.from({ length: 4096 }, (_, index) => index % 256),
+    Uint8Array.from({ length: 4096 }, (_, index) => index % 7),
+    Uint8Array.from({ length: 641 }, (_, index) => index % 53),
+    new Uint8Array(),
+  ]) {
+    countByteValues(bytes, reference);
+    expect(measure(bytes)).toBe(computeBlockEntropy(bytes));
+  }
+  expect(counted).toEqual(reference);
 });

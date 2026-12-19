@@ -394,6 +394,19 @@ it("serves retained Evidence by template only, and refuses an ID this session do
     });
 });
 
+it("refuses a retained Evidence URI whose template variable is not valid percent-encoding", async () => {
+  const client = await connect();
+  for (const uri of ["rea://evidence/%E0%A4%A", "rea://evidence/ev_%ZZ"]) {
+    await expect(client.readResource({ uri })).rejects.toMatchObject({
+      code: -32602,
+      message: expect.stringContaining(
+        `Resource URI ${uri} is not valid percent-encoding.`,
+      ),
+      data: { uri, reason: "invalid_uri" },
+    });
+  }
+});
+
 it("delivers complete Evidence that fits, and follows a runtime budget override", async () => {
   const client = await connect();
   const small = await entropyTarget(4096);

@@ -183,9 +183,10 @@ const lineVerdict = (
       : fail(`${file} still has the line ${shown(found)}`);
   }
   const { exact, contains } = check;
-  const n = lines.filter((line) =>
-    contains === undefined ? line === exact : line.includes(contains),
-  ).length;
+  let n = 0;
+  for (const line of lines)
+    if (contains === undefined ? line === exact : line.includes(contains))
+      n += 1;
   return compared(
     check,
     n,

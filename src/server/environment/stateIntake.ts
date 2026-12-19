@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ReadableStreamReadResult } from "node:stream/web";
 import { ResponseBodyCleanup } from "../../providers/ResponseBodyCleanup.js";
 import { fileURLToPath } from "node:url";
@@ -126,7 +127,6 @@ const MAX_INLINE_BASE64_CHARACTERS =
 const parseDocumentBytes = (bytes: Uint8Array): Result<unknown, RpcError> => {
   let text: string;
   try {
-    // A user-saved JSON document may carry a BOM signature (RFC 8259 8.1).
     text = decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     return err(invalidParams("the file is not UTF-8 text"));
@@ -198,7 +198,11 @@ const downloadBounds = (
   return {
     signal: AbortSignal.any([timeout, cancel]),
     failure: () =>
-      cancel.aborted ? "cancelled" : timeout.aborted ? "timeout" : "network",
+      isAborted(cancel)
+        ? "cancelled"
+        : isAborted(timeout)
+          ? "timeout"
+          : "network",
   };
 };
 
@@ -237,7 +241,7 @@ const readCapped = async (
   let mustCancel = true;
   try {
     for (;;) {
-      if (bounds.signal.aborted) return err(fetchFailed(bounds.failure()));
+      if (isAborted(bounds.signal)) return err(fetchFailed(bounds.failure()));
       let result: ReadableStreamReadResult<Uint8Array> | AbortedWait;
       try {
         result = await waitForAbortable(reader.read(), bounds.signal);

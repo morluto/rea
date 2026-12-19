@@ -13,11 +13,17 @@ import {
   type ZipEndOfCentralDirectory,
 } from "../zipEndOfCentralDirectory.js";
 
-import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
+import {
+  decodeLimit,
+  truncatedInput,
+  type ParseFailureError,
+} from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 import type { PrefixedByteSource } from "../byteSource.js";
+import { zipSignatureShortfall } from "../zipPackageFormat.js";
 
 const BLOCK_MAGIC = "APK Sig Block 42";
+const BLOCK_FOOTER_BYTES = 8 + BLOCK_MAGIC.length;
 export const APK_SIGNING_BLOCK_MAX_PAIRS = 4096;
 
 export const apkSigningPairEnd = (
@@ -51,6 +57,7 @@ export type ApkSigningBlockError =
       readonly offset: number;
       readonly detail: string;
     }
+  | ParseFailureError<"truncated">
   | ParseFailureError<"limit">;
 
 export interface ZipTail {
@@ -114,10 +121,10 @@ const classicDirectory = (
 };
 
 const hasBlockMagic = (bytes: Uint8Array, cdOffset: number): boolean => {
-  if (cdOffset < 16) return false;
+  if (cdOffset < BLOCK_MAGIC.length) return false;
   let magic = "";
-  for (let i = 0; i < 16; i += 1)
-    magic += String.fromCharCode(bytes[cdOffset - 16 + i]!);
+  for (let i = 0; i < BLOCK_MAGIC.length; i += 1)
+    magic += String.fromCharCode(bytes[cdOffset - BLOCK_MAGIC.length + i]!);
   return magic === BLOCK_MAGIC;
 };
 
@@ -145,7 +152,7 @@ const parseApkSigningBlockBytes = (
 
   const pairs: ApkSigningBlockPair[] = [];
   let cursor = 8;
-  const pairsEnd = blockBytes.length - 24;
+  const pairsEnd = blockBytes.length - BLOCK_FOOTER_BYTES;
   while (cursor < pairsEnd) {
     const length = u64(reader, cursor);
     const next =
@@ -192,6 +199,15 @@ export const parseZipTailFromReader = async (
     ApkSigningBlockError
   >
 > => {
+  const extent = zipSignatureShortfall(source.prefix, source.size);
+  if (extent !== undefined)
+    return err(
+      truncatedInput("zip", "APK ends inside its four-byte ZIP signature.", {
+        offset: 0,
+        field: "header",
+        extent,
+      }),
+    );
   if (source.size < ZIP_EOCD_BYTES)
     return err({ kind: "not-a-zip", detail: "shorter than a ZIP EOCD record" });
   const tailLength = Math.min(source.size, ZIP_TAIL_WINDOW_BYTES);
@@ -413,22 +429,31 @@ export const locateApkSigningBlockFromReader = async (
   tail: ZipTail,
 ): Promise<Result<ApkSigningBlock | null, ApkSigningBlockError>> => {
   const cdOffset = tail.centralDirectoryOffset;
-  if (cdOffset < 16) return ok(null);
-  const footerStart = Math.max(0, cdOffset - 24);
+  if (cdOffset < BLOCK_MAGIC.length) return ok(null);
+  const footerStart = Math.max(0, cdOffset - BLOCK_FOOTER_BYTES);
   const footer = await source.readRange(footerStart, cdOffset - footerStart);
   if (!hasBlockMagic(footer, footer.length)) return ok(null);
-  if (cdOffset < 24)
-    return err({
-      kind: "malformed-block",
-      offset: cdOffset - 24,
-      detail: "bad trailing size",
-    });
+  if (cdOffset < BLOCK_FOOTER_BYTES)
+    return err(
+      truncatedInput(
+        "zip",
+        "APK Signing Block footer is cut by the start of the file.",
+        {
+          offset: footerStart,
+          field: "signing block footer",
+          extent: {
+            availableBytes: cdOffset,
+            requiredBytes: BLOCK_FOOTER_BYTES,
+          },
+        },
+      ),
+    );
   const footerReader = BinaryReader.fromView(footer, true, "zip");
   const trailingSize = u64(footerReader, 0);
-  if (trailingSize === null || trailingSize < 24)
+  if (trailingSize === null || trailingSize < BLOCK_FOOTER_BYTES)
     return err({
       kind: "malformed-block",
-      offset: cdOffset - 24,
+      offset: footerStart,
       detail: "bad trailing size",
     });
   const blockStart = cdOffset - trailingSize - 8;

@@ -5,6 +5,9 @@ import {
   type NativeApiInspectionResult,
 } from "../../domain/native/nativeApiBoundary.js";
 
+export const EMPTY_RECOVERED_PARAMETERS =
+  "No parameters were recovered. Check call sites for arguments.";
+
 const unavailableBoundary = (): NativeApiBoundary => ({
   available: false,
   reason:
@@ -47,6 +50,10 @@ export const projectNativeApiInspection = (
         observations: boundary.available
           ? [
               "return and parameter boundary types",
+              ...(boundary.parameter_list?.basis === "recovered" &&
+              boundary.parameters.length === 0
+                ? [EMPTY_RECOVERED_PARAMETERS]
+                : []),
               "confidence and inference evidence",
               "jump-table dispatch, data, and target addresses",
             ]

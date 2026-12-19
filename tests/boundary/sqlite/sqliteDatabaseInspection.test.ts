@@ -546,6 +546,37 @@ it.each(["UTF-16le", "UTF-16be"])(
   },
 );
 
+it.each([
+  { sampleBytes: 1024, count: 2048 },
+  { sampleBytes: 1024 * 1024, count: 2 },
+])(
+  "counts JSON escapes across $count selected rows with $sampleBytes text bytes each",
+  async ({ sampleBytes, count }) => {
+    const path = await createDatabase(`
+      CREATE TABLE records(payload TEXT);
+      WITH RECURSIVE
+        entries(id) AS (
+          VALUES(1) UNION ALL SELECT id + 1 FROM entries WHERE id < ${String(count)}
+        ),
+        sample(value) AS (
+          SELECT replace(hex(zeroblob(${String(sampleBytes)})), '00', char(1))
+        )
+      INSERT INTO records SELECT value FROM entries CROSS JOIN sample;
+    `);
+    const selected = { table: "records" };
+    const single = inspectFixture(path, { ...selected, row_limit: 1 }).rows;
+    expect(single).toMatchObject({ returned_rows: 1, truncated: true });
+    const cell = single?.values[0]?.[0];
+    if (cell?.type !== "text")
+      throw new Error("Expected the escaped text cell");
+    expect(cell.value.length).toBe(sampleBytes);
+    expect(cell.value.charCodeAt(0)).toBe(1);
+    expect(() =>
+      inspectFixture(path, { ...selected, row_limit: count }),
+    ).toThrowError(expect.objectContaining({ reason: "output-limit" }));
+  },
+);
+
 it("rejects the combined representation of individually small generated cells", async () => {
   const columns = Array.from(
     { length: 6 },

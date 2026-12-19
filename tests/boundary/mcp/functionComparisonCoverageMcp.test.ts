@@ -3,6 +3,7 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 
+import { DISCOVER_TOOLS } from "../../../src/contracts/catalog/catalogDiscovery.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import {
   createEvidence,
@@ -15,6 +16,25 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { functionComparisonResultSchema } from "../../../src/domain/functionComparisonSchemas.js";
+
+it("explains cross-file name matches in the comparison search preview", async () => {
+  const { client } = await createApplicationMcpHarness({
+    serverOptions: {
+      environment: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
+    },
+  });
+  const preview = await client.callTool({
+    name: "discover_tools",
+    arguments: { query: "compare_functions", load: false },
+  });
+  const { tools } = DISCOVER_TOOLS.outputSchema.parse(
+    preview.structuredContent,
+  );
+  const comparison = tools.find(({ name }) => name === "compare_functions");
+  expect(comparison?.description).toContain(
+    "Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately.",
+  );
+});
 
 const sourceWithCoverage = (
   template: typeof FUNCTION_COMPARISON_EXAMPLE.left,

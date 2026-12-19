@@ -1100,6 +1100,80 @@ it.each([
   });
 });
 
+it("reports a lone pickle protocol marker as a truncated pickle header", async () => {
+  const error = await refusal(Buffer.from([0x80]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      reason: "Pickle PROTO at file offset 0 is truncated",
+      failure_kind: "truncated",
+      format: "model",
+      offset: 0,
+    },
+  });
+});
+
+it("keeps a one-byte non-pickle prefix malformed", async () => {
+  const error = await refusal(Buffer.from([0x7f]));
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      operation: "inspect_model_artifact",
+      failure_kind: "malformed",
+      format: "model",
+    },
+  });
+});
+
+it.each([1, 2, 3])(
+  "reports a model artifact cut to %i ZIP signature bytes as truncated",
+  async (length) => {
+    const { result } = await inspect(
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]).subarray(0, length),
+    );
+    if (result.ok) throw new Error("Cut ZIP signature was admitted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        detail: "File ends inside the four-byte ZIP local header signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: length,
+        required_bytes: 4,
+      },
+    });
+  },
+);
+
+it("keeps a longer file that only starts like a ZIP signature unrecognized", async () => {
+  const { result } = await inspect(
+    Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]),
+  );
+  if (result.ok) throw new Error("Non-checkpoint prefix was admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: {
+      kind: "unrecognized",
+      format: "model",
+      detail: "File does not contain a GGUF or safetensors header",
+    },
+  });
+});
+
 it("names the archive record of a malformed opcode inside data.pkl", async () => {
   const error = await refusal(
     pytorchZipFixture({
@@ -1419,6 +1493,54 @@ it("marks tensor coverage partial when a rebuild call cannot be read", async () 
     tensor_ranges: "partial",
   });
 });
+
+it.each([
+  {
+    case: "references constant storages",
+    constants: [
+      ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/constants/0", Buffer.alloc(24)],
+      ["archive/constants/1", Buffer.alloc(8)],
+    ],
+  },
+  {
+    case: "is the empty tuple torch.jit.save writes without constant tensors",
+    constants: [
+      ["archive/constants.pkl", pickle(op.proto(2), op.emptyTuple, op.stop)],
+    ],
+  },
+] as const)(
+  "keeps data tensors available at the data opcode budget when constants.pkl $case",
+  async ({ constants }) => {
+    const members = [
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ["archive/version", Buffer.from("3\n")],
+    ] as const;
+    const control = await inspected(storedZip(members));
+    expect(control.coverage).toMatchObject({
+      storage_sizes: "complete",
+      tensor_ranges: "complete",
+    });
+    const opcodeBudget = control.pickle?.streams[0]?.opcode_count;
+    if (opcodeBudget === undefined)
+      throw new Error("Missing data pickle facts");
+    const report = await inspected(storedZip([...members, ...constants]), {
+      max_pickle_opcodes: opcodeBudget,
+    });
+    expect(report.tensors.map((row) => row.name)).toEqual(
+      control.tensors.map((row) => row.name),
+    );
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "REA skipped archive/constants.pkl. Tensor and storage coverage excludes that stream.",
+    );
+  },
+);
 
 it("classifies a model whose first positional read returns fewer bytes", async () => {
   const root = await createTestTempDirectory("rea-model-short-peek-");

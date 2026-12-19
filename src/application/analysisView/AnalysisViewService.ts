@@ -30,6 +30,7 @@ import {
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 import {
   createEvidence,
+  evidenceEnvelopeForAdmission,
   evidenceLocalTarget,
   evidenceSubjectDisplay,
   evidenceSubjectInput,
@@ -43,20 +44,25 @@ import {
   type AnalysisViewRequest,
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
-import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import {
+  prepareAnalysisViewProjection,
+  sealAnalysisView,
+} from "../../domain/analysisView/analysisView.js";
 import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
 import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
-import type { AnalysisViewResult } from "../../domain/analysisView/analysisViewResult.js";
+import type { UnsignedAnalysisView } from "../../domain/analysisView/analysisViewResult.js";
 import {
+  freezeOwnedJsonTreeSnapshot,
   immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "../../domain/immutableJson.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { currentAgentResultBudget } from "../../domain/agentResultBudget.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResourceLimits.js";
-import { jsonValueByteLength } from "../../domain/jsonValueByteLength.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
+import { viewPageBytesWithDigest } from "../../domain/analysisView/analysisViewPageBudget.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
   readEvidenceFileSource,
@@ -354,34 +360,46 @@ const projectResolvedAnalysisView = (
     ...analysisViewParentOf(parent, presentation),
     ...(formatRecordPage === undefined ? {} : { formatRecordPage }),
   };
-  const project = (pageBytes: number): Result<Evidence, AnalysisError> => {
-    const projected = projection.project(viewParent, pageBytes);
-    if (!projected.ok) return projected;
-    const identity = validateAnalysisViewSubject(
-      parent.subject,
-      projected.value.artifact?.sha256,
-    );
-    if (!identity.ok) return identity;
-    return ok(createAnalysisViewEvidence(input, presentation, projected.value));
-  };
-  return input.view.kind === "evidence-json" && input.view.limit === undefined
-    ? evidenceJsonPageWithin(budgetBytes, project)
-    : project(budgetBytes);
-};
-
-const evidenceJsonPageWithin = (
-  budgetBytes: number,
-  project: (pageBytes: number) => Result<Evidence, AnalysisError>,
-): Result<Evidence, AnalysisError> => {
+  const autoPage =
+    input.view.kind === "evidence-json" && input.view.limit === undefined;
   let pageBytes = budgetBytes;
   for (;;) {
-    const page = project(pageBytes);
-    if (!page.ok) return page;
-    const excess = jsonValueByteLength(page.value) - budgetBytes;
-    if (excess <= 0 || pageBytes === 1) return page;
-    const { text } = page.value.normalized_result as { readonly text: string };
-    const textBytes = jsonStringByteLength(text) - 2;
-    pageBytes = Math.max(1, Math.min(pageBytes - 1, textBytes - excess));
+    const projected = projection.project(viewParent, pageBytes);
+    if (!projected.ok) return projected;
+    const page = projected.value;
+    const identity = validateAnalysisViewSubject(
+      parent.subject,
+      page.artifact?.sha256,
+    );
+    if (!identity.ok) return identity;
+    if (autoPage && page.kind === "evidence-json" && pageBytes !== 1) {
+      const envelope = evidenceEnvelopeForAdmission(
+        ...analysisViewEvidenceInput(input, presentation, {
+          ...page,
+          text: "",
+        }),
+      );
+      const textBudget =
+        budgetBytes -
+        viewPageBytesWithDigest(
+          envelope as unknown as JsonValue,
+          Number.POSITIVE_INFINITY,
+        );
+      if (jsonStringByteLength(page.text, textBudget + 2) - 2 > textBudget) {
+        pageBytes = Math.max(1, Math.min(pageBytes - 1, textBudget));
+        continue;
+      }
+    }
+    return ok(
+      createEvidence(
+        ...analysisViewEvidenceInput(
+          input,
+          presentation,
+          sealAnalysisView(page),
+        ),
+        { immutable: true },
+      ),
+    );
   }
 };
 
@@ -558,11 +576,11 @@ const authenticateEvidence = (
   );
 };
 
-const createAnalysisViewEvidence = (
+const analysisViewEvidenceInput = (
   input: ReadyAnalysisViewInput,
   parent: Evidence,
-  result: AnalysisViewResult,
-): Evidence => {
+  result: UnsignedAnalysisView,
+) => {
   const subject =
     parent.subject.identity.kind === "unknown"
       ? unknownTarget("derived-from-linked-evidence")
@@ -579,7 +597,7 @@ const createAnalysisViewEvidence = (
     result.kind === "native-instruction-references" ||
     (result.kind === "summary" &&
       isNativeObservationOperation(result.parent_operation));
-  return createEvidence(
+  return [
     subject,
     ANALYSIS_VIEW_PROVIDER,
     {
@@ -589,7 +607,10 @@ const createAnalysisViewEvidence = (
         parent_evidence_id: parent.evidence_id,
         view: input.view,
       },
-      result,
+      result:
+        result.kind === "byte-entropy"
+          ? freezeOwnedJsonTreeSnapshot(result)
+          : result,
       rawResult: null,
       confidence:
         parent.confidence === "inferred" ||
@@ -631,8 +652,7 @@ const createAnalysisViewEvidence = (
       ],
       evidenceLinks: [parent.evidence_id],
     },
-    { immutable: true },
-  );
+  ] as const;
 };
 
 const viewArtifact = (

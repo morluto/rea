@@ -79,6 +79,29 @@ describe("directory tree digest", () => {
     );
   });
 
+  it("orders equal paths by encoded bytes and keeps empty or binary link targets", () => {
+    const path = "é/item";
+    const digest = "01ff".repeat(16);
+    const records: readonly DirectoryTreeRecord[] = [
+      { kind: "symlink", path, targetHex: "00ff" },
+      { kind: "directory", path },
+      { kind: "symlink", path, targetHex: "" },
+      { kind: "file", path, sha256: digest },
+    ];
+    expect(directoryTreeDigest(records)).toBe(
+      specified(
+        Buffer.concat([
+          Buffer.of(0x01),
+          field(path),
+          Buffer.from(digest, "hex"),
+        ]),
+        Buffer.concat([Buffer.of(0x02), field(path)]),
+        Buffer.concat([Buffer.of(0x03), field(path), field("")]),
+        Buffer.concat([Buffer.of(0x03), field(path), field(Buffer.of(0, 255))]),
+      ),
+    );
+  });
+
   it("is independent of walk order", () => {
     expect(directoryTreeDigest([...tree].reverse())).toBe(
       directoryTreeDigest(tree),

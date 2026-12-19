@@ -13,6 +13,7 @@ import {
   artifactMd5PairSchema,
 } from "./artifactIntegrity.js";
 import { z } from "zod";
+import { basename } from "node:path";
 
 import {
   artifactInventoryResultSchema,
@@ -35,6 +36,7 @@ import {
   type Evidence,
 } from "./evidence.js";
 import { offsetText } from "./firmware/espImageStructures.js";
+import type { EspImageMetadata } from "./formatMetadata/firmwareMetadata.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -155,9 +157,14 @@ export interface ArtifactInspectionRootImage {
   readonly managed?: boolean | undefined;
 }
 
+export interface ArtifactInspectionRootPath {
+  readonly path: string;
+}
+
 export const createArtifactInspection = (
   inventoryInput: unknown,
   rootImage?: ArtifactInspectionRootImage,
+  rootPath?: ArtifactInspectionRootPath,
 ): ArtifactInspectionResult => {
   const inventoryEvidence = parseInventoryEvidence(inventoryInput);
   const inventory = artifactInventoryResultSchema.parse(
@@ -172,7 +179,7 @@ export const createArtifactInspection = (
     inventoryEvidence.evidence_id,
     rootImage,
   );
-  const nextProbes = probesFor(inventory, rootImage);
+  const nextProbes = probesFor(inventory, rootImage, rootPath);
   const branches = allUnexploredBranches(
     inventory,
     inventoryEvidence.evidence_id,
@@ -366,9 +373,10 @@ const contradictions = (
 const probesFor = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
+  rootPath: ArtifactInspectionRootPath | undefined,
 ): ArtifactInspectionResult["next_probes"] => {
   const probes = uniqueOperations([
-    ...formatProbes(inventory, rootImage),
+    ...formatProbes(inventory, rootImage, rootPath),
     ...(rootImage === undefined ||
     rootImage.format === inventory.manifest.root_format
       ? []
@@ -396,6 +404,7 @@ const uniqueOperations = (
 const formatProbes = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
+  rootPath: ArtifactInspectionRootPath | undefined,
 ): ArtifactInspectionResult["next_probes"] => {
   const format = inventory.manifest.root_format;
   if (format === "node-sea")
@@ -427,17 +436,16 @@ const formatProbes = (
         row.format_metadata?.kind === "dfuse-element",
     )
       ? [
-          {
-            operation: "open_binary",
-            rationale:
-              "Extract regions with extract_artifact, then open one with format raw-binary, a caller-chosen architecture, and entry_point set to the region start address (raw-binary maps file offset 0 at entry_point).",
-            authority: "native-analysis-provider",
-          },
+          extractionProbe(
+            "Select the region with occurrence_ids. It may contain only data. " +
+              "For suspected code, try inspect_firmware_architecture_candidates on the extracted file. Confirm the CPU and addresses from device or build information. " +
+              "Use the default raw-binary mapping only for a confirmed code entry at offset zero. For Cortex-M, set architecture_variant and base_address. Omit entry_point to derive Reset from a known vector table.",
+          ),
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
-  if (format === "esp-image") return espFlashDumpProbes(inventory);
-  if (format === "esp-flash-image") return espFlashImageProbes(inventory);
+  if (format === "esp-image" || format === "esp-flash-image")
+    return espImageProbes(inventory);
   if (format === "zip") return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
@@ -478,7 +486,27 @@ const formatProbes = (
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
     return nativeImageProbes({ format, managed: rootImage?.managed });
+  const manifest = cargoManifestProbe(format, rootPath);
+  if (manifest !== undefined) return [manifest];
   return probesForFormat(format);
+};
+
+const CARGO_MANIFEST_FILE_NAME = "cargo.toml";
+
+const cargoManifestProbe = (
+  format: ArtifactInventoryResult["manifest"]["root_format"],
+  rootPath: ArtifactInspectionRootPath | undefined,
+): ArtifactInspectionResult["next_probes"][number] | undefined => {
+  if (format !== "file" && format !== "unknown") return undefined;
+  if (rootPath === undefined) return undefined;
+  if (basename(rootPath.path).toLowerCase() !== CARGO_MANIFEST_FILE_NAME)
+    return undefined;
+  return {
+    operation: "inspect_cargo_manifest",
+    rationale:
+      "Read this Cargo.toml with inspect_cargo_manifest: declarations are inventoried offline and no build, registry or network request runs.",
+    authority: "artifact-bytes",
+  };
 };
 
 const dotnetResourcesProbes = (
@@ -539,13 +567,28 @@ const zipPackageProbes = (
       ]
     : [];
 
-const espFlashDumpProbes = (
+const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
+  const descriptor = image?.descriptor;
+  return (
+    descriptor?.kind === "app" &&
+    descriptor.app_elf_sha256 !== null &&
+    descriptor.app_elf_sha256 !== "0".repeat(64)
+  );
+};
+
+const espImageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const root = artifactRootOccurrence(inventory)?.format_metadata;
-  if (root?.kind !== "esp-image") return [];
+  if (root?.kind !== "esp-image" && root?.kind !== "esp-flash-image") return [];
+  if (root.kind === "esp-flash-image") {
+    const nvs = espNvsProbes(inventory);
+    return root.apps.some(({ facts }) => hasBuildDigest(facts.image))
+      ? [...nvs, espBuildProbe]
+      : nvs;
+  }
   const dump = root.flash_dump;
-  if (dump === null) return [];
+  if (dump === null) return hasBuildDigest(root) ? [espBuildProbe] : [];
   const offset = offsetText(dump.flash_offset);
   return [
     {
@@ -556,7 +599,14 @@ const espFlashDumpProbes = (
   ];
 };
 
-const espFlashImageProbes = (
+const espBuildProbe: ArtifactInspectionResult["next_probes"][number] = {
+  operation: "inspect_artifact",
+  rationale:
+    "Skip this step unless you have the build ELF. Supply its absolute path. Compare the ELF result's subject.identity.sha256 with the app's app_elf_sha256. Even if they match, check addresses and bytes before using symbols.",
+  authority: "artifact-bytes",
+};
+
+const espNvsProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const nvs = inventory.occurrences.find(
@@ -922,7 +972,9 @@ const allUnexploredBranches = (
     ...nextProbes.map((probe) =>
       branch(
         "format-specific-analysis-required",
-        `${probe.operation} was not run by provider-neutral artifact inspection.`,
+        probe.operation === "inspect_artifact"
+          ? "This inspection covered only the selected input."
+          : `${probe.operation} was not run by provider-neutral artifact inspection.`,
         probe,
         evidenceId,
       ),
@@ -971,13 +1023,48 @@ export const artifactInspectionSources = (
   );
 };
 
+const validatedInspectionSnapshots = new WeakSet<object>();
+
+const isValidatedInspectionSnapshot = (
+  value: unknown,
+): value is ArtifactInspectionResult =>
+  typeof value === "object" &&
+  value !== null &&
+  validatedInspectionSnapshots.has(value);
+
+const borrowValidatedInspection = (
+  input: unknown,
+  parsed: ArtifactInspectionResult,
+): ArtifactInspectionResult => {
+  if (!canBorrowParsedJsonSnapshot(input, parsed)) return parsed;
+  validatedInspectionSnapshots.add(input);
+  return input;
+};
+
+export const parseArtifactInspectionResult = (
+  input: unknown,
+): ArtifactInspectionResult =>
+  isValidatedInspectionSnapshot(input)
+    ? input
+    : borrowValidatedInspection(
+        input,
+        artifactInspectionResultSchema.parse(input),
+      );
+
 export const readArtifactInspectionSources = (
-  result: unknown,
+  evidence: Evidence,
 ): Result<readonly Evidence[], EvidenceIntegrityError> => {
+  const result =
+    immutableJsonSnapshotMember(evidence, "normalized_result") ??
+    evidence.normalized_result;
+  if (isValidatedInspectionSnapshot(result))
+    return ok(artifactInspectionSources(result));
   const parsed = readEvidencePayload(artifactInspectionResultSchema, result);
-  if (!parsed.ok) return parsed;
-  const inspection = canBorrowParsedJsonSnapshot(result, parsed.value)
-    ? result
-    : parsed.value;
-  return ok(artifactInspectionSources(inspection));
+  return parsed.ok
+    ? ok(
+        artifactInspectionSources(
+          borrowValidatedInspection(result, parsed.value),
+        ),
+      )
+    : parsed;
 };

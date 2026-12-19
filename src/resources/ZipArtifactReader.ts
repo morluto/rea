@@ -4,6 +4,7 @@ import {
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -12,6 +13,7 @@ import {
   malformedArtifact,
   malformedArtifactFor,
   sameArtifactEntry,
+  truncatedArtifact,
   type ArtifactEntry,
   type ArtifactFixedLimit,
   type ArtifactReader,
@@ -66,6 +68,7 @@ import {
 } from "../domain/zip/zipMemberRegion.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -125,7 +128,11 @@ export const ZIP_READER_OPTIONS = {
   filenameValidation: "tolerant",
 } as const satisfies ZipReaderConstructorOptions;
 
+const ZIP_READ_AHEAD_BYTES = 4096;
+const ZIP_SMALL_READ_BYTES = 256;
+
 class NodeFileReader extends Reader<string> {
+  #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
   #initPromise: Promise<void> | undefined;
@@ -148,10 +155,24 @@ class NodeFileReader extends Reader<string> {
     const source = await this.#source.read();
     this.#handle = source.handle;
     this.size = source.initial.size;
+    const shortfall = await zipRecordShortfall(this.size, (offset, length) =>
+      this.readUint8Array(offset, length),
+    );
+    if (shortfall !== undefined)
+      throw truncatedArtifact(
+        "zip",
+        `${shortfall.label} needs ${String(shortfall.requiredBytes)} bytes; the file holds ${String(shortfall.availableBytes)}`,
+        {
+          offset: 0,
+          field: "header",
+          availableBytes: shortfall.availableBytes,
+          requiredBytes: shortfall.requiredBytes,
+        },
+      );
   }
 
-  async verify(): Promise<void> {
-    await this.#source.read();
+  verify(): Promise<StableRegularFileDescriptor> {
+    return this.#source.read();
   }
 
   override async readUint8Array(
@@ -176,14 +197,48 @@ class NodeFileReader extends Reader<string> {
         "limit",
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
-    const bytes = await readFileHandleRange(handle, index, readBytes);
+    const end = index + readBytes;
+    const smallRead =
+      readBytes > 0 &&
+      readBytes <= ZIP_SMALL_READ_BYTES &&
+      index >= 0 &&
+      Number.isSafeInteger(index) &&
+      Number.isSafeInteger(readBytes) &&
+      Number.isSafeInteger(end);
+    const window = this.#readAhead;
+    const cached =
+      smallRead &&
+      window !== undefined &&
+      index >= window.start &&
+      end <= window.start + window.bytes.length;
+    const bytes = cached
+      ? Buffer.from(
+          window.bytes.subarray(index - window.start, end - window.start),
+        )
+      : await readFileHandleRange(handle, index, readBytes);
     if (bytes.length !== readBytes)
       throw new ArtifactReaderFailure(
         "integrity",
         `ZIP source ended before its admitted extent: ${this.path}`,
         { integrityCheck: "read-coverage" },
       );
+    const headroom =
+      smallRead && !cached
+        ? Math.min(
+            ZIP_READ_AHEAD_BYTES,
+            this.size - end,
+            (this.maximumReadBytes ?? Infinity) - readBytes,
+          )
+        : 0;
+    const ahead =
+      headroom > 0
+        ? await readFileHandleRange(handle, end, headroom).catch(
+            () => undefined,
+          )
+        : undefined;
     await this.verify();
+    if (ahead !== undefined && ahead.length > 0)
+      this.#readAhead = { start: end, bytes: ahead };
     return bytes;
   }
 
@@ -191,6 +246,7 @@ class NodeFileReader extends Reader<string> {
     await this.#initPromise?.catch(() => undefined);
     await this.#source.close();
     this.#handle = undefined;
+    this.#readAhead = undefined;
   }
 }
 
@@ -253,7 +309,7 @@ export class ZipArtifactReader implements ArtifactReader {
   ): AsyncGenerator<ArtifactEntry, void> {
     this.#assertOpen(signal);
     let index = 0;
-    let declaredFileBytes = 0n;
+    let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
     const records: ZipLocalRecord[] = [];
     const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
@@ -280,16 +336,16 @@ export class ZipArtifactReader implements ArtifactReader {
           Number.isSafeInteger(metadata.declaredSize) &&
           metadata.declaredSize >= 0
         ) {
-          declaredFileBytes += BigInt(metadata.declaredSize);
-          const budget =
+          const budget = (expansionBudget ??= new Budget(
             this.expandedBytes ??
-            artifactExpansionBudgetBytes(this.#source.size);
-          if (declaredFileBytes > BigInt(budget))
+              artifactExpansionBudgetBytes(this.#source.size),
+          ));
+          if (!budget.tryCharge(metadata.declaredSize))
             throw artifactReaderLimitFailure(
               "artifact_limits.expanded_bytes",
-              budget,
+              budget.maximum,
               "bytes",
-              declaredFileBytes,
+              BigInt(budget.used) + BigInt(metadata.declaredSize),
             );
         }
         const stored = this.#entries.get(metadata.adapterKey);
@@ -561,7 +617,7 @@ const ZIP_DEFLATE_METHOD = 8;
 
 const extractStream = (
   entry: FileEntry,
-  verifySource: () => Promise<void>,
+  verifySource: () => Promise<StableRegularFileDescriptor>,
   signal?: AbortSignal,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
@@ -582,10 +638,13 @@ const extractStream = (
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
   const writable = new WritableStream<Uint8Array>({
-    write: async (chunk) => {
+    write: (chunk) => {
       assertArtifactReadActive(signal);
-      if (!output.write(Buffer.from(chunk)))
-        await once(output, "drain", { signal: controller.signal });
+      return output.write(Buffer.from(chunk))
+        ? undefined
+        : once(output, "drain", { signal: controller.signal }).then(
+            () => undefined,
+          );
     },
     abort: (reason) => {
       output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));

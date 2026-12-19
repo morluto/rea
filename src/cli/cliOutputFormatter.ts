@@ -240,10 +240,12 @@ export function* formatDelimitedOutputParts({
 }: PreparedDelimitedOutput): Generator<string> {
   yield `# rea-delimited-v1 ${JSON.stringify(metadata)}${lineEnding}`;
   yield `${encodedHeaders.join(delimiter)}${lineEnding}`;
-  for (const row of rows)
-    yield `${row
+  for (const row of rows) {
+    const record = row
       .map((value) => encodeDelimitedScalar(value, format))
-      .join(delimiter)}${lineEnding}`;
+      .join(delimiter);
+    yield `${record === "" ? '""' : record}${lineEnding}`;
+  }
 }
 
 const encodeDelimitedScalar = (
@@ -299,6 +301,11 @@ const markdownTableEntities: Readonly<Record<string, string>> = {
   "<": "&lt;",
   ">": "&gt;",
   ":": "&#58;",
+  ";": "&#59;",
+  ")": "&#41;",
+  "\r": "<br>",
+  "\n": "<br>",
+  "\r\n": "<br>",
 };
 
 const escapeTableCell = (value: string): string =>
@@ -309,14 +316,10 @@ const escapeTableCell = (value: string): string =>
         `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
     )
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
-    // Encode renderer-extension introducers at the same boundary as HTML
-    // characters. Generated entities must not themselves be re-escaped.
     .replace(
-      /[&<>:]|;(?=-?[)(])/g,
-      (character) => markdownTableEntities[character] ?? "&#59;",
-    )
-    .replace(/([xXB8]-)\)/g, "$1&#41;")
-    .replace(/\r\n|\r|\n/g, "<br>");
+      /[&<>:]|;(?=-?[)(])|(?<=[xXB8]-)\)|\r\n?|\n/g,
+      (match) => markdownTableEntities[match]!,
+    );
 
 const encodeMarkdownWhitespace = (whitespace: string): string =>
   whitespace.replace(/\s/g, (character) => `&#${character.charCodeAt(0)};`);
@@ -339,10 +342,15 @@ const escapeMarkdownText = (value: string): string =>
       .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2"),
   );
 
+const markdownHeadingKey = (key: string): string =>
+  key === "" || key.includes(".") || key.startsWith('"')
+    ? JSON.stringify(key)
+    : key;
+
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t \p{Z}\ufeff]/u;
+const markdownEdgeWhitespace = /[\t\f \p{Z}\ufeff]/u;
 
 const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
@@ -460,7 +468,7 @@ const formatMarkdown = (value: unknown): string => {
     }
     const [key, child] = next.value;
     path.length = frames.length - 1;
-    path.push(key);
+    path.push(markdownHeadingKey(key));
     visit(child);
   }
   return sections.join("\n\n");

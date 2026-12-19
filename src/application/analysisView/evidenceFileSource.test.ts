@@ -19,10 +19,51 @@ import { readEvidence } from "../../domain/evidenceValidation.js";
 import { isImmutableJsonSnapshot } from "../../domain/immutableJson.js";
 import { ok } from "../../domain/result.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
-import { readEvidenceFileSource } from "./evidenceFileSource.js";
+import {
+  readEvidenceFileSource,
+  shareEvidenceFileSource,
+} from "./evidenceFileSource.js";
 import type { Evidence } from "../../domain/evidence.js";
 
 describe("evidence-file source reads", () => {
+  it("uses one authenticated bundle for a pair of selections and reads again for a new request", async () => {
+    const root = await createTestTempDirectory("rea-shared-evidence-file-");
+    const path = join(root, "bundle.json");
+    const left = analysisViewNativeEvidence();
+    const right = analysisViewCaptureEvidence();
+    await writeFile(path, JSON.stringify(createEvidenceBundle([left, right])));
+    const readShared = shareEvidenceFileSource(path);
+    const selectedLeft = await readShared(path, {}, left.evidence_id, {
+      operation: "compare_artifacts",
+      path: ["left"],
+    });
+    if (!selectedLeft.ok) throw selectedLeft.error;
+    expect(selectedLeft.value.evidence_id).toBe(left.evidence_id);
+
+    await writeFile(path, JSON.stringify(createEvidenceBundle([left])));
+    const selectedRight = await readShared(path, {}, right.evidence_id, {
+      operation: "compare_artifacts",
+      path: ["right"],
+      resolveSelected: (record, lookup) => {
+        expect(lookup(left.evidence_id)).toBe(selectedLeft.value);
+        return ok(record);
+      },
+    });
+    if (!selectedRight.ok) throw selectedRight.error;
+    expect(selectedRight.value.evidence_id).toBe(right.evidence_id);
+
+    const independentlySelected = await shareEvidenceFileSource(path)(
+      path,
+      {},
+      right.evidence_id,
+      { operation: "compare_artifacts", path: ["right"] },
+    );
+    expect(independentlySelected).toMatchObject({
+      ok: false,
+      error: { issues: [{ path: ["right", "evidence_id"] }] },
+    });
+  });
+
   it("owns immutable authentication proofs for selected records and related bundle parents", async () => {
     const root = await createTestTempDirectory("rea-evidence-file-proof-");
     const single = join(root, "single.json");

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   explicitValuesOccurIn,
   redactExplicitText,
@@ -208,6 +209,13 @@ export const publishCliAnalysisEvidence = async (
   );
   if (!published.ok) {
     const failure = projectFailure(published.error.error);
+    if (published.error.viewRefused === true)
+      return publishRefusedViewParent(
+        failure,
+        complete,
+        evidenceOutput,
+        closureInput,
+      );
     return published.error.committed
       ? failure
       : withUndeliveredSourceClosure(failure, closureInput);
@@ -554,7 +562,7 @@ const budgetFailurePartialEvidence = async (
   if (summary === undefined) return failure;
   const details = found.failure.details as JsonObject;
   const retained =
-    input.signal.aborted || found.failure.code === "cancelled"
+    isAborted(input.signal) || found.failure.code === "cancelled"
       ? undefined
       : await retainOverBudgetEvidence(
           found.partial,
@@ -621,7 +629,7 @@ const retainOverBudgetFailure = async (
     invocation.retention === undefined ||
     invocation.hasFilterOutput === true ||
     input.detail === "complete" ||
-    input.signal.aborted
+    isAborted(input.signal)
   )
     return failure;
   const document = readCliErrorDocument(failure);
@@ -724,6 +732,7 @@ interface CliEvidencePublicationFailure {
   readonly error: AnalysisError;
   readonly committed: boolean;
   readonly delivered?: Evidence;
+  readonly viewRefused?: true;
 }
 
 const prepareDeliveredEvidence = async (
@@ -749,6 +758,7 @@ const prepareDeliveredEvidence = async (
     return err({
       error: delivered.error.retainPartialObservation(complete),
       committed: false,
+      viewRefused: true,
     });
   const selected =
     input.detail === "summary" &&
@@ -879,7 +889,7 @@ const publishFailurePartialEvidence = async (
   input: CliEvidencePublication,
 ): Promise<JsonValue> => {
   if (
-    input.signal.aborted ||
+    isAborted(input.signal) ||
     !isRecord(failure) ||
     failure.code === "cancelled" ||
     !isRecord(failure.details) ||
@@ -944,6 +954,69 @@ const publishFailurePartialEvidence = async (
         ? {}
         : { [PARTIAL_OBSERVATION_DELIVERY]: delivery }),
       diagnostics: { ...diagnostics, evidence_bundle: published.value.receipt },
+    },
+  };
+};
+
+const publishRefusedViewParent = async (
+  failure: JsonValue,
+  parent: Evidence,
+  evidenceOutput: string,
+  input: CliEvidencePublication,
+): Promise<JsonValue> => {
+  const reported =
+    isRecord(failure) && isRecord(failure.details)
+      ? failure.details.reported_limits
+      : undefined;
+  if (!isRecord(reported)) return withUndeliveredSourceClosure(failure, input);
+  const { evidence_reference: reference, ...limits } = reported;
+  if (
+    !isRecord(reference) ||
+    reference.kind !== "retained-evidence" ||
+    reference.evidence_id !== parent.evidence_id
+  )
+    return withUndeliveredSourceClosure(failure, input);
+
+  const { view: _view, ...publication } = input;
+  const result = await publishFailurePartialEvidence(failure, evidenceOutput, {
+    ...publication,
+    detail: "complete",
+  });
+  if (!isRecord(result) || !isRecord(result.details)) return result;
+
+  const { partial_observation: inline, ...details } = result.details;
+  const receipt = isRecord(details.diagnostics)
+    ? details.diagnostics.evidence_bundle
+    : undefined;
+  const path = isRecord(receipt) ? receipt.path : undefined;
+  const source =
+    typeof path === "string"
+      ? { kind: "evidence-file", path, evidence_id: parent.evidence_id }
+      : undefined;
+  const recovery =
+    source === undefined
+      ? "Use details.partial_observation as the evidence in an inline source."
+      : "Use details.reported_limits.evidence_reference as the source.";
+  const { remediation } = result;
+  return {
+    ...result,
+    ...(isRecord(remediation) && typeof remediation.action === "string"
+      ? {
+          remediation: {
+            ...remediation,
+            action: `${remediation.action} ${recovery}`,
+          },
+        }
+      : {}),
+    details: {
+      ...details,
+      ...(source === undefined && inline !== undefined
+        ? { partial_observation: inline }
+        : {}),
+      reported_limits:
+        source === undefined
+          ? limits
+          : { ...limits, evidence_reference: source },
     },
   };
 };

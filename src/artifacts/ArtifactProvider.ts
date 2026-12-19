@@ -80,6 +80,7 @@ import {
   artifactInspectionSources,
   createArtifactInspection,
   type ArtifactInspectionRootImage,
+  type ArtifactInspectionRootPath,
 } from "../domain/artifactInspection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type {
@@ -148,6 +149,7 @@ export class ArtifactProvider implements AnalysisProvider {
         (inventory) => ({
           subject: artifactInventorySubject(path, inventory),
           rootImage: undefined,
+          rootPath: { path },
         }),
         options,
       );
@@ -603,6 +605,7 @@ class ArtifactClient implements AnalysisClient {
       (inventory) => ({
         subject: subjectFor(this.target, inventory),
         rootImage: rootImage(this.target, inventory.manifest),
+        rootPath: rootPathFor(this.target, inventory.manifest),
       }),
       options,
     );
@@ -727,6 +730,7 @@ const inspectInventory = async (
   describe: (inventory: ArtifactInventoryResult) => {
     readonly subject: InventorySubject;
     readonly rootImage: ArtifactInspectionRootImage | undefined;
+    readonly rootPath: ArtifactInspectionRootPath | undefined;
   },
   options: ExecutionOptions | undefined,
 ): Promise<Result<AnalysisExecution, AnalysisError>> => {
@@ -743,14 +747,14 @@ const inspectInventory = async (
     message: "inventory substep started",
   });
   const inventoryResult = await inventory(inventoryParameters);
-  const { subject, rootImage: image } = describe(inventoryResult);
+  const { subject, rootImage: image, rootPath } = describe(inventoryResult);
   const inventoryEvidence = createArtifactInventoryEvidence(
     subject,
     inventoryParameters,
     inventoryResult,
   );
   const result = freezeJsonSnapshot(
-    createArtifactInspection(inventoryEvidence, image),
+    createArtifactInspection(inventoryEvidence, image, rootPath),
   );
   await options?.progress?.report({
     phase: "inspect_artifact.inventory",
@@ -802,6 +806,14 @@ const rootImage = (
     ? { format: target.format }
     : undefined;
 };
+
+const rootPathFor = (
+  target: BinaryTarget,
+  manifest: { readonly root_sha256: string },
+): ArtifactInspectionRootPath | undefined =>
+  manifest.root_sha256 === target.sha256
+    ? { path: target.sourcePath ?? target.path }
+    : undefined;
 
 const subjectFor = (
   target: BinaryTarget,

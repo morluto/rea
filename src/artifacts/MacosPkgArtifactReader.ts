@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -15,6 +16,7 @@ import {
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
+  hasTruncatedXarMagicPrefix,
   XAR_VERSION,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
@@ -228,6 +230,7 @@ const refusalFromParse = (
   else if (error.kind === "unsupported")
     code =
       field === "encoding" ? "unsupported-encoding" : "unsupported-compression";
+  else if (field === "gzip") code = "gzip-inflate";
   else if (error.kind === "truncated") {
     if (field === "header") code = "truncated-header";
     else if (field === "toc" || field === "toc_length_compressed")
@@ -235,7 +238,6 @@ const refusalFromParse = (
     else if (cpioField) code = "cpio-malformed";
     else code = "heap-out-of-bounds";
   } else if (field === "extracted-size") code = "extracted-size-mismatch";
-  else if (field === "gzip") code = "gzip-inflate";
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
@@ -464,13 +466,16 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       initial.size,
       signal,
     );
-    if (!hasXarMagic(prefix))
+    if (
+      !hasXarMagic(prefix) &&
+      !hasTruncatedXarMagicPrefix(prefix, initial.size)
+    )
       throw malformedArtifact(
         MACOS_PKG_FORMAT,
         "Installer package magic is not xar!",
         { field: "magic" },
       );
-    metadata.xar.magic = XAR_MAGIC_TEXT;
+    metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
     if (prefix.length < XAR_HEADER_MIN_BYTES) {
       metadata.refusals.push({
         code: "truncated-header",
@@ -1325,9 +1330,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         if (!validating && !output.destroyed)
           output.destroy(cancellationFailure(signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal.removeEventListener("abort", onAbort));
       if (isAborted(signal)) onAbort();
+      else {
+        const subscription = addAbortListener(signal, onAbort);
+        output.once("close", () => subscription[Symbol.dispose]());
+      }
     }
     return output;
   }

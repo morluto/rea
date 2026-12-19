@@ -478,12 +478,24 @@ repeating it merely to request the same oversized response. Complete CLI JSON
 output also streams without a single MCP frame.
 
 When the retained parent ID is unknown, use `get_evidence_bundle` with
-`detail: "summary"` and exact filters for operation, target SHA-256,
-analysis-profile digest or canonical procedure address. Select its returned
-Evidence ID for the next view instead of requesting the complete bundle. When
-that record has no supported view (for example an annotation), read it with
-`detail: "records"` and an `evidence_id` filter; `missing_evidence_links`
-names linked sources this session does not retain.
+`detail: "summary"`. Filter by operation, target SHA-256 or analysis-profile
+digest. Only `analyze_function` and `annotate_native_function` match
+`procedure_address`. Copy `native_dossier.procedure_address` exactly.
+If a record is missing, drop the address filter and search by operation.
+
+Use `detail: "records"` with the selected `evidence_id` for one full record.
+`missing_evidence_links` lists direct links missing from this session or bundle.
+For `operation: "set_addresses_names"`, compare the requests in
+`parameters.names` with each address's success flag in `normalized_result`.
+Ghidra gives reasons in `raw_result.failures`. Check current names separately.
+
+To read a large record, including an annotation, use `inspect_analysis_view`
+with the ID in a `retained-evidence` source and
+`view: {"kind": "evidence-json", "offset": 0}`. Set `retain_page: false`
+at the top level on every call to avoid saving each page as new Evidence.
+Use `coverage.next_offset` as the next `view.offset` until it is null.
+Join the pages' `text` in order before parsing the JSON.
+
 `retention: "complete-record"` means the whole record is stored; native
 value-flow truncation and unknown metadata remain separate. For an exported
 portable bundle, use `rea inspect-evidence-bundle` with JSON containing `path`,

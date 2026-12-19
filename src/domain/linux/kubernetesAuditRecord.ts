@@ -2,7 +2,6 @@ import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "../artifactReaderLimits.js";
 import { isHostLimitFailure } from "../parseFailure.js";
-import { detachText } from "../../kernel/detachText.js";
 
 export const KUBERNETES_AUDIT_JSON_DEPTH = 64;
 const MAX_OWNED_KEY_CHARS = 64;
@@ -45,7 +44,7 @@ type Frame =
 export type KubernetesAuditLineParse =
   | {
       readonly kind: "event";
-      readonly value: Record<string, unknown>;
+      readonly borrowedFields: Record<string, unknown>;
       readonly depthLimited: boolean;
       readonly budgetOmitted: boolean;
       readonly timestampOmitted: boolean;
@@ -170,22 +169,21 @@ export const parseKubernetesAuditLine = (
         return;
       }
       frame.bytes += cost;
-      frame.values.push(detachText(entry));
+      frame.values.push(entry);
       return;
     }
-    const kept = detachText(entry);
     if (frame?.kind === "root" && pendingKey !== undefined)
-      value[pendingKey] = kept;
+      value[pendingKey] = entry;
     else if (frame?.kind === "user" && pendingKey === "username") {
       sawUser = true;
-      user.username = kept;
+      user.username = entry;
     } else if (
       frame?.kind === "objectRef" &&
       pendingKey !== undefined &&
       OBJECT_REF_STRINGS.has(pendingKey)
     ) {
       sawObject = true;
-      objectRef[pendingKey] = kept;
+      objectRef[pendingKey] = entry;
     }
   };
 
@@ -506,7 +504,7 @@ export const parseKubernetesAuditLine = (
     typeof value.auditID === "string" && typeof value.stage === "string"
       ? {
           kind: "event",
-          value: publish(),
+          borrowedFields: publish(),
           depthLimited: true,
           ...omissions(),
         }
@@ -544,7 +542,7 @@ export const parseKubernetesAuditLine = (
   }
   return {
     kind: "event",
-    value: publish(),
+    borrowedFields: publish(),
     depthLimited: false,
     ...omissions(),
   };

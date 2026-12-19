@@ -667,6 +667,13 @@ const readPytorchArchive = async (
     limitations.push(
       "Archive records with role other were listed but not interpreted.",
     );
+  const constantsEntry = files.find(
+    (entry) => entry.path === `${prefix}/constants.pkl`,
+  );
+  if (constantsEntry !== undefined)
+    limitations.push(
+      `REA skipped ${constantsEntry.path}. Tensor and storage coverage excludes that stream.`,
+    );
   limitations.push(
     "Storage bytes are ZIP records, so tensor file_offset is null; data_offset is relative to the storage record and source_offset is relative to data.pkl.",
   );
@@ -686,7 +693,7 @@ const readPytorchArchive = async (
     tensor_data_offset: null,
     metadata: [],
     tensors: interpreted.rows,
-    tensors_complete: interpreted.complete,
+    tensors_complete: interpreted.complete && constantsEntry === undefined,
     limitations: [
       ...facts.limitations,
       ...limitations,

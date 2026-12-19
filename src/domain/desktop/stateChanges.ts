@@ -29,7 +29,7 @@ interface Found {
 }
 
 interface PointerPath {
-  readonly segments: string[];
+  text: string;
   length: number;
 }
 
@@ -41,13 +41,10 @@ const countListed = (into: Found, value: string, count = 1): void => {
     into.listed.push(value);
 };
 
-const pointerOf = (path: PointerPath): string =>
-  path.segments.map((segment) => `/${segment}`).join("");
-
 const note = (into: Found, path: PointerPath): void => {
   into.count += 1;
   if (into.listed.length < MAX_LISTED && path.length <= MAX_LISTED_POINTER)
-    into.listed.push(pointerOf(path));
+    into.listed.push(path.text);
 };
 
 const ownEntry = (value: JsonValue): string => {
@@ -68,7 +65,52 @@ interface Noting extends WalkOptions {
   readonly missing: Found;
   readonly changed?: Found;
   readonly older?: boolean;
+  readonly memo: PairingMemo;
 }
+
+type Paired = ReturnType<typeof pairMembers>;
+
+interface PairingMemo {
+  readonly pairs: WeakMap<
+    readonly JsonValue[],
+    WeakMap<readonly JsonValue[], Map<string, Paired>>
+  >;
+  readonly lists: Map<string, string>;
+}
+
+const pairedMembers = (
+  memo: PairingMemo,
+  newer: readonly JsonValue[],
+  older: readonly JsonValue[],
+  at: {
+    readonly list: string;
+    readonly format: string | null | undefined;
+  },
+): Paired => {
+  let byOlder = memo.pairs.get(newer);
+  if (byOlder === undefined) {
+    byOlder = new WeakMap();
+    memo.pairs.set(newer, byOlder);
+  }
+  let byKey = byOlder.get(older);
+  if (byKey === undefined) {
+    byKey = new Map();
+    byOlder.set(older, byKey);
+  }
+  let placeKey = memo.lists.get(at.list);
+  if (placeKey === undefined) {
+    const place = holdsTagOnly(at.list);
+    placeKey = JSON.stringify([place.root, place.owner]);
+    memo.lists.set(at.list, placeKey);
+  }
+  const key = `${String(at.format)}\u0000${placeKey}`;
+  let paired = byKey.get(key);
+  if (paired === undefined) {
+    paired = pairMembers(newer, older, holdsTagOnly(at.list), at.format);
+    byKey.set(key, paired);
+  }
+  return paired;
+};
 
 const keyedMembers = (
   from: readonly JsonValue[],
@@ -79,6 +121,7 @@ const keyedMembers = (
     readonly format: string | null | undefined;
     readonly otherFormat: string | null | undefined;
   },
+  memo: PairingMemo,
 ) => {
   const others = Array.isArray(other) ? other : [];
   if (
@@ -91,16 +134,22 @@ const keyedMembers = (
       key: String(index),
       counterpart: others[index],
     }));
-  const hold = holdsTagOnly(at.list);
-  const pairing = at.older
-    ? pairMembers(others, from, hold, at.format)
-    : pairMembers(from, others, hold, at.format);
-  const older = at.older;
-  const side = older ? pairing.older : pairing.newer;
-  const lookup = memberLookup(other, [], at.otherFormat);
+  const pairing = pairedMembers(
+    memo,
+    at.older ? others : from,
+    at.older ? from : others,
+    at,
+  );
+  const side = at.older ? pairing.older : pairing.newer;
+  if (!Array.isArray(other)) {
+    const lookup = memberLookup(other, [], at.otherFormat);
+    return side.keys.map((key, index) => ({
+      key,
+      counterpart: side.partners[index] === undefined ? lookup(key) : undefined,
+    }));
+  }
   return side.keys.map((key, index) => {
     const partner = side.partners[index];
-    if (!Array.isArray(other)) return { key, counterpart: lookup(key) };
     return {
       key,
       counterpart: partner === undefined ? undefined : others[partner],
@@ -119,22 +168,27 @@ const walk = (
     if (into.outermost === true) return;
   } else if (into.changed !== undefined && ownEntry(from) !== ownEntry(other))
     note(into.changed, path);
+  const parent = path.text;
+  const parentLength = path.length;
   const visit = (key: string, item: JsonValue, counterpart?: JsonValue) => {
     const segment = escapeJsonPointerToken(key);
-    path.segments.push(segment);
-    path.length += segment.length + 1;
+    path.text = `${parent}/${segment}`;
+    path.length = parentLength + segment.length + 1;
     walk(item, counterpart, path, into);
-    path.segments.pop();
-    path.length -= segment.length + 1;
   };
   if (Array.isArray(from) && into.keyed === true) {
-    const list = pointerOf(path);
-    const members = keyedMembers(from, other, {
-      older: into.older === true,
-      list,
-      format: into.format?.(list, into.older === true),
-      otherFormat: into.format?.(list, into.older !== true),
-    });
+    const list = parent;
+    const members = keyedMembers(
+      from,
+      other,
+      {
+        older: into.older === true,
+        list,
+        format: into.format?.(list, into.older === true),
+        otherFormat: into.format?.(list, into.older !== true),
+      },
+      into.memo,
+    );
     from.forEach((item, index) => {
       const member = members[index];
       if (member !== undefined) visit(member.key, item, member.counterpart);
@@ -143,16 +197,19 @@ const walk = (
     const lookup = memberLookup(
       other,
       Array.isArray(from) ? [] : Object.keys(from),
-      into.format?.(pointerOf(path), into.older !== true),
+      into.format?.(parent, into.older !== true),
     );
     if (Array.isArray(from))
-      from.forEach((item, index) =>
-        visit(String(index), item, lookup(String(index))),
-      );
+      from.forEach((item, index) => {
+        const key = String(index);
+        visit(key, item, lookup(key));
+      });
     else
       for (const [key, item] of Object.entries(from))
         visit(key, item, lookup(key));
   }
+  path.text = parent;
+  path.length = parentLength;
 };
 
 const compareTrees = (
@@ -161,9 +218,15 @@ const compareTrees = (
   options: WalkOptions = {},
 ): DesktopStateDifference => {
   const [added, removed, changed] = [found(), found(), found()];
-  const start = () => ({ segments: [], length: 0 });
-  walk(after, before, start(), { ...options, missing: added, changed });
-  walk(before, after, start(), { ...options, missing: removed, older: true });
+  const start = (): PointerPath => ({ text: "", length: 0 });
+  const memo: PairingMemo = { pairs: new WeakMap(), lists: new Map() };
+  walk(after, before, start(), { ...options, missing: added, changed, memo });
+  walk(before, after, start(), {
+    ...options,
+    missing: removed,
+    older: true,
+    memo,
+  });
   return listedDifference("values", added, removed, changed);
 };
 

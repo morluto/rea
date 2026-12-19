@@ -2325,7 +2325,7 @@ const missingMachoMain = async (options: {
   }
 };
 
-const machoAddressLimitations = async (
+const machoAddressExecution = async (
   image: Buffer,
   project?: {
     readonly session: GhidraSessionInfo;
@@ -2368,10 +2368,45 @@ const machoAddressLimitations = async (
       procedure: "0x100000460",
     });
     if (!result.ok) throw result.error;
-    return result.value.limitations;
+    return result.value;
   } finally {
     await client.close();
   }
+};
+
+const machoAddressLimitations = async (
+  ...args: Parameters<typeof machoAddressExecution>
+) => (await machoAddressExecution(...args)).limitations;
+
+const selectedProject = async () => {
+  const root = await createTestTempDirectory("rea-encrypted-project-");
+  await mkdir(join(root, "selected.rep"));
+  await writeFile(join(root, "selected.gpr"), "marker");
+  return {
+    session: {
+      ...sessionInfo(),
+      read_only: true,
+      existing_project: true as const,
+      analysis_complete: null,
+      capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+        (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+      ),
+    },
+    environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+  };
+};
+
+const encryptedUniversalTarget: BinaryTarget = {
+  path: "/tmp/fixture",
+  sha256: "a".repeat(64),
+  kind: "executable",
+  format: "mach-o-universal",
+  architecture: "arm64",
+  availableArchitectures: ["arm64"],
+  universalSlice: {
+    offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+    size: 0x8000,
+  },
 };
 
 describe("Ghidra results on an encrypted Mach-O slice", () => {
@@ -2387,21 +2422,10 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
   });
 
   it("leaves a selected project's ciphertext addresses unknown", async () => {
-    const root = await createTestTempDirectory("rea-encrypted-project-");
-    await mkdir(join(root, "selected.rep"));
-    await writeFile(join(root, "selected.gpr"), "marker");
-    const limitations = await machoAddressLimitations(encryptedMacho(1), {
-      session: {
-        ...sessionInfo(),
-        read_only: true,
-        existing_project: true as const,
-        analysis_complete: null,
-        capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
-          (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
-        ),
-      },
-      environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
-    });
+    const limitations = await machoAddressLimitations(
+      encryptedMacho(1),
+      await selectedProject(),
+    );
     const notes = limitations.join("\n");
     expect(notes).toContain("are ciphertext (cryptid 1);");
     expect(notes).not.toContain("0x100004000");
@@ -2414,18 +2438,7 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
     const limitations = await machoAddressLimitations(
       encryptedUniversalMacho(1),
       undefined,
-      {
-        path: "/tmp/fixture",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "mach-o-universal",
-        architecture: "arm64",
-        availableArchitectures: ["arm64"],
-        universalSlice: {
-          offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
-          size: 0x8000,
-        },
-      },
+      encryptedUniversalTarget,
     );
     const notes = limitations.join("\n");
     expect(notes).toContain(
@@ -2443,6 +2456,29 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
   });
 });
 
+describe("Ghidra program addresses on a thin Mach-O", () => {
+  it("states that a fresh import keeps the image's declared addresses", async () => {
+    const execution = await machoAddressExecution(encryptedMacho(0));
+    expect(execution.imageDeclaredAddresses).toBe(true);
+  });
+
+  it("does not claim declared addresses for a selected project, which may be rebased", async () => {
+    const execution = await machoAddressExecution(
+      encryptedMacho(0),
+      await selectedProject(),
+    );
+    expect(execution.imageDeclaredAddresses).toBeUndefined();
+  });
+
+  it("does not claim declared addresses when Ghidra selects the slice from a universal file", async () => {
+    const execution = await machoAddressExecution(
+      encryptedUniversalMacho(0),
+      undefined,
+      encryptedUniversalTarget,
+    );
+    expect(execution.imageDeclaredAddresses).toBeUndefined();
+  });
+});
 /** A Mach-O session whose encryption reads follow `reads` in order, then succeed. */
 const encryptionReadSession = async (
   reads: (() => Promise<GhidraSessionError | undefined>)[],

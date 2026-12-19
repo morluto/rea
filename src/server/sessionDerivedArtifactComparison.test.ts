@@ -6,6 +6,11 @@ import {
   type ToolCallback,
 } from "@modelcontextprotocol/server";
 
+import { artifactComparisonExecution } from "../application/artifacts/ArtifactComparisonEvidence.js";
+import { toolContract } from "../contracts/toolContracts.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { err } from "../domain/result.js";
+import { deliverInvestigationWorkflow } from "./deliverInvestigationWorkflow.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import {
@@ -115,6 +120,75 @@ it.each([false, true])(
     } finally {
       partial.mockRestore();
       await resources.close();
+      await session.close();
+      await server.close();
+    }
+  },
+);
+
+it.each(["cancel", "refuse source"] as const)(
+  "preserves the full comparison during summary delivery (%s)",
+  async (failure) => {
+    const { left, right } = ARTIFACT_COMPARISON_EXAMPLE;
+    const computed = artifactComparisonExecution({ left, right });
+    if (!computed.ok) throw computed.error;
+    const { evidence } = computed.value;
+    const session = createTestBinarySession(createCacheProvider([]));
+    const server = new EvidenceMcpServer(
+      { name: "comparison-summary-retention", version: "1" },
+      {},
+      session.recordEvidence.bind(session),
+      new ToolResultDelivery(1024 * 1024),
+    );
+    const controller = new AbortController();
+    const refused = cancelledBy("record_evidence", AbortSignal.abort());
+    const record = session.recordEvidence.bind(session);
+    const recorder = vi
+      .spyOn(session, "recordEvidence")
+      .mockImplementation((source) =>
+        failure === "refuse source" && source.evidence_id === right.evidence_id
+          ? err(refused)
+          : record(source),
+      );
+    try {
+      const pending = deliverInvestigationWorkflow(
+        server,
+        session,
+        toolContract("compare_artifacts"),
+        computed,
+        { kind: "summary" },
+        controller.signal,
+      );
+      if (failure === "cancel") controller.abort();
+      const reply = await pending;
+      expect(reply.isError).toBe(true);
+      expect(session.evidenceForAnalysis(left.evidence_id)).toEqual(left);
+      if (failure === "cancel") {
+        const text = reply.content.find((part) => part.type === "text")?.text;
+        expect(JSON.parse(text ?? "null")).toMatchObject({
+          error: {
+            code: "cancelled",
+            details: {
+              partial_observation: {
+                kind: "retained-evidence",
+                evidence_id: evidence.evidence_id,
+              },
+            },
+          },
+        });
+        expect(session.evidenceForAnalysis(right.evidence_id)).toEqual(right);
+        expect(session.evidenceForAnalysis(evidence.evidence_id)).toEqual(
+          evidence,
+        );
+      } else {
+        expect(refused.sourcePublicationRecovery?.completed).toMatchObject({
+          kind: "unretained-evidence",
+          source_closure: "not-established",
+          evidence: { evidence_id: evidence.evidence_id },
+        });
+      }
+    } finally {
+      recorder.mockRestore();
       await session.close();
       await server.close();
     }
