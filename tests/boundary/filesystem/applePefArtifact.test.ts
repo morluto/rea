@@ -7,7 +7,7 @@ import { classifyArtifactBytesAtPath } from "../../fixtures/artifactClassificati
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 
 it.each([4, 5, 7])(
-  "reports a PEF file cut %i bytes after its magic as a truncated header",
+  "reports a PEF header cut at %i bytes as truncated",
   async (length) => {
     const bytes = Buffer.from("Joy!peff", "latin1").subarray(0, length);
     expect(classifyArtifactBytesAtPath("ClassicApp", bytes)).toEqual({
@@ -33,3 +33,21 @@ it.each([4, 5, 7])(
     });
   },
 );
+
+it("forbids contradictory tag bytes and a partial sample from claiming a PEF file", async () => {
+  const contradictsPeff = Buffer.from("Joy!px", "latin1");
+  expect(
+    classifyArtifactBytesAtPath("ClassicApp", contradictsPeff).format,
+  ).not.toBe("apple-pef");
+  const matchingSample = Buffer.from("Joy!pe", "latin1");
+  expect(
+    classifyArtifactBytesAtPath("ClassicApp", matchingSample, 8).format,
+  ).not.toBe("apple-pef");
+  const root = await createTestTempDirectory("rea-pef-bad-tag-");
+  const path = join(root, "ClassicApp");
+  await writeFile(path, contradictsPeff);
+  expect(await parseBinaryTarget(path)).not.toMatchObject({
+    ok: true,
+    value: { format: "apple-pef" },
+  });
+});

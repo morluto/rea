@@ -216,22 +216,27 @@ export interface PefByteSource {
   read(offset: number, length: number): Promise<Uint8Array>;
 }
 
-const PEF_MAGIC_BYTES = [0x4a, 0x6f, 0x79, 0x21] as const;
-const MAGIC_BYTES = [...PEF_MAGIC_BYTES, 0x70, 0x65, 0x66, 0x66] as const;
+const PEF_TAG_BYTES = 4;
+const MAGIC_BYTES = [0x4a, 0x6f, 0x79, 0x21, 0x70, 0x65, 0x66, 0x66] as const;
 
-export const hasApplePefMagicPrefix = (prefix: Uint8Array): boolean => {
-  if (prefix.length < PEF_MAGIC_BYTES.length) return false;
-  for (let index = 0; index < PEF_MAGIC_BYTES.length; index += 1)
-    if (prefix[index] !== PEF_MAGIC_BYTES[index]) return false;
-  return true;
-};
-
-export const hasApplePefMagic = (prefix: Uint8Array): boolean => {
-  if (prefix.length < PEF_PREFIX_BYTES) return false;
-  for (let index = 0; index < MAGIC_BYTES.length; index += 1)
+const matchesApplePefMagic = (prefix: Uint8Array, length: number): boolean => {
+  if (prefix.length < length) return false;
+  for (let index = 0; index < length; index += 1)
     if (prefix[index] !== MAGIC_BYTES[index]) return false;
   return true;
 };
+
+export const hasApplePefMagic = (prefix: Uint8Array): boolean =>
+  matchesApplePefMagic(prefix, PEF_PREFIX_BYTES);
+
+export const hasTruncatedApplePefMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize >= PEF_TAG_BYTES &&
+  fileSize < PEF_PREFIX_BYTES &&
+  prefix.length === fileSize &&
+  matchesApplePefMagic(prefix, fileSize);
 
 class Notes {
   readonly items: string[] = [];
@@ -795,15 +800,19 @@ const parseLoaderSection = (
 export const inspectApplePef = async (
   source: PefByteSource,
 ): Promise<PefInspection> => {
-  const prefix = await readExact(
-    source,
-    0,
-    Math.min(source.length, PEF_PREFIX_BYTES),
-    "magic",
-  );
+  const prefix =
+    source.length < PEF_TAG_BYTES
+      ? undefined
+      : await readExact(
+          source,
+          0,
+          Math.min(source.length, PEF_PREFIX_BYTES),
+          "magic",
+        );
   if (
-    !hasApplePefMagic(prefix) &&
-    !(source.length < PEF_PREFIX_BYTES && hasApplePefMagicPrefix(prefix))
+    prefix === undefined ||
+    (!hasApplePefMagic(prefix) &&
+      !hasTruncatedApplePefMagic(prefix, source.length))
   )
     return {
       kind: "unrecognized",

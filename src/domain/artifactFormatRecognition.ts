@@ -5,11 +5,7 @@ import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
-import {
-  PEF_PREFIX_BYTES,
-  hasApplePefMagic,
-  hasApplePefMagicPrefix,
-} from "./apple/pef.js";
+import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
   hasDfuSePrefix,
   isDfuSeFile,
@@ -219,8 +215,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ),
   when("apple-img4", hasImage4Prefix),
   ({ prefix, fileSize }) =>
-    hasApplePefMagic(prefix) ||
-    (fileSize < PEF_PREFIX_BYTES && hasApplePefMagicPrefix(prefix))
+    hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
       ? { state: "recognized", format: "apple-pef" }
       : undefined,
   when("mql-program", hasMqlProgramMagic),
