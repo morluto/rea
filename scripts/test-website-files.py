@@ -1320,6 +1320,20 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
 
 
 class WebsiteLanguageTagChecks(unittest.TestCase):
+    def test_root_rtl_direction_matches_the_html_keyword_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for code, direction, valid in (("ar", "RTL", True), ("fa", "RtL", True),
+                                           ("ar", "ltr", False), ("fa", None, False)):
+                with self.subTest(code=code, direction=direction):
+                    attribute = f' dir="{direction}"' if direction else ""
+                    page = VERIFY.HtmlReferences()
+                    page.feed(f'<html lang="{code}"{attribute}><head><title>Guide</title>'
+                              '<meta name="robots" content="noindex"></head><body><h1>Guide</h1></body></html>')
+                    _, errors = VERIFY.check_search_metadata(site, {site / code / "index.html": page})
+                    self.assertEqual([e for e in errors if "needs dir=rtl" in e],
+                                     [] if valid else [f"{code}/index.html: needs dir=rtl"])
+
     def test_language_tags_compare_case_insensitively(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
