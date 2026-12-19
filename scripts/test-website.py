@@ -393,6 +393,25 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 {"source": "website/public/index.html", "url": target},
             ])
 
+    def test_mixed_case_assets_reach_both_link_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "theme.CsS").write_text(
+                'a { background: url(missing.png), url(https://example.org/bg.png) }'
+            )
+            (site / "icon.SVG").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><image href="absent.png"/>'
+                '<image href="https://example.org/icon.png"/></svg>'
+            )
+            self.assertCountEqual(AUDIT.external_links(root).links, [
+                "https://example.org/bg.png", "https://example.org/icon.png",
+            ])
+            errors = VERIFY.check_site(site)[3]
+            self.assertIn("theme.CsS: missing local target: missing.png", errors)
+            self.assertIn("icon.SVG: missing local target: absent.png", errors)
+
     def test_markdown_destinations_reach_both_link_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
