@@ -755,6 +755,26 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual([tag["content"] for tag in alias.select('meta[property="og:image" i]')], ["card.png"])
             self.assertEqual([tag["content"] for tag in alias.select('meta[name="twitter:card" i]')], ["summary"])
 
+    def test_reciprocal_alternates_cannot_redirect_default_readers_to_another_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "fr").mkdir()
+            pages = {}
+            for language, route in (("en", ""), ("fr", "fr")):
+                page = VERIFY.HtmlReferences()
+                page.feed(f'<html lang="{language}"><head>'
+                          '<link rel="alternate" hreflang="en" href="https://rea.tools/">'
+                          '<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/">'
+                          '<link rel="alternate" hreflang="x-default" href="https://rea.tools/fr/">'
+                          '</head></html>')
+                pages[site / route / "index.html"] = page
+            _, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertEqual(sum("x-default" in error for error in errors), 2)
+            for page in pages.values():
+                page.alternates["x-default"] = "https://rea.tools/"
+            _, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertFalse(any("hreflang" in error for error in errors))
+
     def test_hreflang_matching_ignores_language_tag_case_but_preserves_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()

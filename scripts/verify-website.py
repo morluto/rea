@@ -388,6 +388,8 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if page.alternates:
             if page.alternates.get(page_language) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
+            if "x-default" in page.alternates and page.alternates["x-default"] != page.alternates.get("en"):
+                errors.append(f"{label}: hreflang x-default must match the English edition")
             for language, target in page.alternates.items():
                 try:
                     parsed = split_reference(target)
