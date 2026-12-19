@@ -18,6 +18,17 @@ export const hasGlbHeader = (prefix: Uint8Array): boolean =>
   matchesMagic(prefix, GLB_MAGIC) &&
   (prefix.length < 8 || readUint32At(prefix, 4, true) === 2);
 
+export const endsInsideGlbMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length > 0 &&
+  prefix.length === fileSize &&
+  prefix.length < GLB_MAGIC.length &&
+  GLB_MAGIC.every(
+    (byte, index) => index >= prefix.length || prefix[index] === byte,
+  );
+
 const KTX_IDENTIFIER_VERSION_BYTES = 6;
 
 const hasKtxIdentifier = (
