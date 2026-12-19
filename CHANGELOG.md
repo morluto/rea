@@ -512,6 +512,8 @@
 
 - Publish translated website pages when authored HTML uses valid unquoted attributes. [#21061](https://github.com/morluto/rea/pull/21061). Thanks @XiaoBinGan.
 
+- Localize resource paths on elements with data-language and keep language selection scoped to the picker. [#21572](https://github.com/morluto/rea/pull/21572). Thanks @ShuaixinHuang.
+
 - Reject duplicate translation keys before refreshing any catalog, including obsolete entries. [#21524](https://github.com/morluto/rea/pull/21524). Thanks @ShuaixinHuang.
 
 - Publish sharing metadata on website pages with an implied HTML head, including pages where body text ends the head. [#21151](https://github.com/morluto/rea/pull/21151). Thanks @XiaoBinGan.

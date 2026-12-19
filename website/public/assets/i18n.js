@@ -40,7 +40,9 @@ function followLanguage(link) {
   });
 }
 
-document.querySelectorAll("[data-language]").forEach(followLanguage);
+document
+  .querySelectorAll("details.language-picker a[data-language]")
+  .forEach(followLanguage);
 
 const picker = document.querySelector(".language-picker");
 if (picker !== null) {
