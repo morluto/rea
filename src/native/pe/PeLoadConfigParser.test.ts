@@ -239,6 +239,32 @@ it("reads Size bytes past a legacy 64-byte PE32 directory", async () => {
   expect(report.load_config?.guard_flags?.raw).toBe(0x500);
 });
 
+it("reads only the first 512 bytes of a larger declared load configuration", async () => {
+  const bytes = peLoadConfigImage({
+    bits: 64,
+    tls: false,
+    loadConfigSize: 600,
+    loadConfigDirectorySize: 600,
+  });
+  const source = bufferByteSource(bytes);
+  const readLengths: number[] = [];
+  const report = await parsePeLoadConfigFromReader(
+    async (offset, length) => {
+      readLengths.push(length);
+      return source.readRange(offset, length);
+    },
+    readPeImage(bytes),
+    { path: input.path, sha256: "a".repeat(64), bytes: bytes.length },
+    input,
+  );
+  expect(report.load_config?.size).toBe(600);
+  expect(report.load_config?.structure_location).toEqual({
+    offset: report.load_config?.directory.file_offset,
+    bytes: 600,
+  });
+  expect(readLengths).toEqual([4, 512]);
+});
+
 it("preserves pointer precision and unknown flag bits", async () => {
   const bytes = peLoadConfigImage();
   bytes.writeBigUInt64LE(0xfedcba9876543210n, 0x640 + 280);
