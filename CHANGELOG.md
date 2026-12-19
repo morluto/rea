@@ -2132,6 +2132,8 @@
 
 - Treat an Android boot image AVB footer with a major version newer than 1 as unparsed, as libavb does, instead of reporting its offsets and complete coverage. Thanks @mvanhorn.
 
+- Skip directories when selecting the Python interpreter for `REA_AGENT_ENV_COMMAND`, requiring an executable regular file after following symlinks. Thanks @mvanhorn.
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights
