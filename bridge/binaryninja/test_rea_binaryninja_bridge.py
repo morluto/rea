@@ -95,6 +95,7 @@ class StringRef:
 
 class RawView:
     view_type = "Raw"
+    start = 0
 
     def __init__(self, data):
         self._data = data
@@ -393,6 +394,51 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(opened["result"]["function_count"], 2)
         self.assertEqual(frames[2]["result"]["open"], True)
         self.assertEqual(frames[3]["result"], {"closed": True})
+
+    def test_open_hashes_the_entire_raw_address_range_despite_short_reads(self):
+        view = FakeView()
+        raw = view.parent_view
+        raw.start = 0x5000
+        calls = []
+
+        def read(address, length):
+            calls.append((address, length))
+            offset = address - raw.start
+            return RAW_BYTES[offset : offset + min(length, 13)]
+
+        raw.read = read
+        _code, frames, _bn = run([OPEN], lambda _: view)
+        self.assertTrue(frames[1]["ok"], frames[1])
+        self.assertEqual(frames[1]["result"]["raw_sha256"], RAW_DIGEST)
+        self.assertEqual(frames[1]["result"]["raw_length"], len(RAW_BYTES))
+        self.assertEqual(calls[0], (raw.start, len(RAW_BYTES)))
+        self.assertEqual(calls[-1], (raw.start + len(RAW_BYTES) - 1, 1))
+        self.assertTrue(view.analysis_waited)
+        self.assertTrue(view.closed)
+
+    def test_open_refuses_an_incomplete_or_changing_raw_view_before_analysis(self):
+        for behavior in ("stalled", "oversized", "shrunk", "moved"):
+            with self.subTest(behavior=behavior):
+                view = FakeView()
+                raw = view.parent_view
+
+                def read(address, length):
+                    if behavior == "stalled":
+                        return b""
+                    if behavior == "oversized":
+                        return RAW_BYTES + b"!"
+                    if behavior == "shrunk":
+                        raw.length -= 1
+                    else:
+                        raw.start += 1
+                    return RAW_BYTES
+
+                raw.read = read
+                _code, frames, _bn = run([OPEN], lambda _: view)
+                self.assertFalse(frames[1]["ok"], frames[1])
+                self.assertEqual(frames[1]["error"]["code"], "identity_unavailable")
+                self.assertFalse(view.analysis_waited)
+                self.assertTrue(view.closed)
 
     def test_open_rejects_a_digest_mismatch_and_closes_the_view(self):
         views = []

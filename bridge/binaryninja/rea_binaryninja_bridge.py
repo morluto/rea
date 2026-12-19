@@ -140,7 +140,8 @@ class Session:
         self.budget = ReplyBudget(0)
         self.view: Any = None
         self.path: Optional[str] = None
-        self.opened_at: Optional[float] = None
+        self.raw_sha256: Optional[str] = None
+        self.raw_length: Optional[int] = None
 
     def open(self, params: Dict[str, Any]) -> Dict[str, Any]:
         if self.view is not None:
@@ -169,37 +170,51 @@ class Session:
         if view is None:
             raise BridgeError("load_failed", "Binary Ninja returned no BinaryView", {"path": path})
         try:
-            self._verify_identity(view, expected_digest, view_types, target_format)
+            raw_sha256, raw_length = self._verify_identity(
+                view, expected_digest, view_types, target_format
+            )
             view.update_analysis_and_wait()
         except Exception:
             view.file.close()
             raise
         self.view = view
         self.path = path
-        self.opened_at = time.time()
+        self.raw_sha256 = raw_sha256
+        self.raw_length = raw_length
         overview = self.overview()
         overview["load_and_analysis_ms"] = int((time.monotonic() - started) * 1000)
         return overview
 
     def _verify_identity(
         self, view: Any, expected_digest: str, view_types: Sequence[str], target_format: str
-    ) -> None:
+    ) -> Tuple[str, int]:
         raw = view.parent_view
         if raw is None or raw.view_type != "Raw":
             raise BridgeError(
                 "identity_unavailable",
                 "Binary Ninja exposed no Raw parent view for the loaded file",
             )
+        start, length = raw.start, raw.length
         digest = hashlib.sha256()
         offset = 0
-        while offset < raw.length:
-            chunk = raw.read(offset, min(DIGEST_CHUNK_BYTES, raw.length - offset))
-            if not chunk:
-                break
+        while offset < length:
+            requested = min(DIGEST_CHUNK_BYTES, length - offset)
+            chunk = raw.read(start + offset, requested)
+            if not chunk or len(chunk) > requested:
+                raise BridgeError(
+                    "identity_unavailable",
+                    "Binary Ninja could not read the complete Raw view",
+                    {"raw_bytes": offset, "raw_length": length},
+                )
             digest.update(chunk)
             offset += len(chunk)
+        if (raw.start, raw.length) != (start, length):
+            raise BridgeError(
+                "identity_unavailable",
+                "The Raw view address range changed during verification",
+            )
         observed = digest.hexdigest()
-        if offset != raw.length or observed != expected_digest.lower():
+        if observed != expected_digest.lower():
             raise BridgeError(
                 "digest_mismatch",
                 "The bytes Binary Ninja loaded do not match the admitted target digest",
@@ -216,6 +231,7 @@ class Session:
                 % (view.view_type, target_format),
                 {"view_type": view.view_type, "format": target_format},
             )
+        return observed, length
 
     def close(self) -> Dict[str, Any]:
         if self.view is None:
@@ -236,6 +252,8 @@ class Session:
         return {
             "path": self.path,
             "view_type": view.view_type,
+            "raw_sha256": self.raw_sha256,
+            "raw_length": self.raw_length,
             "architecture": view.arch.name if view.arch is not None else None,
             "platform": view.platform.name if view.platform is not None else None,
             "entry_point": hex_address(view.entry_point),

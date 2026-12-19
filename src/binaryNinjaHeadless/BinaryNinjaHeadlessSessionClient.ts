@@ -173,7 +173,8 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
         binaryNinjaFailureDialect(operation, this.#options.target, options),
       );
       return err(
-        started?.bridge.failed
+        started !== undefined &&
+          (started.bridge.failed || operation === "health")
           ? await this.#retireFailed(operation, failure)
           : failure,
       );
@@ -225,6 +226,8 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       repository_plugins_disabled: started.ready.repository_plugins_disabled,
       user_settings_disabled: started.ready.user_settings_disabled,
       view_type: started.overview.view_type,
+      raw_sha256: started.overview.raw_sha256,
+      raw_length: started.overview.raw_length,
       architecture: started.overview.architecture,
       platform: started.overview.platform,
     };
@@ -237,6 +240,14 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     const health = bridgeHealthSchema.parse(
       await started.bridge.request("health", {}, options?.signal),
     );
+    if (
+      !health.open ||
+      health.path !== started.overview.path ||
+      health.core_version !== started.ready.core_version
+    )
+      throw new AnalysisProtocolError(
+        "Binary Ninja no longer reports the opened file and engine identity.",
+      );
     return {
       result: {
         ready: health.open,
@@ -312,6 +323,15 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
           deadline.signal,
         ),
       );
+      if (
+        overview.path !== target.path ||
+        overview.raw_sha256 !== target.sha256.toLowerCase() ||
+        overview.view_type.toLowerCase() !== target.format ||
+        overview.core_version !== ready.core_version
+      )
+        throw new AnalysisProtocolError(
+          "Binary Ninja reported a different file or engine identity after opening the target.",
+        );
       this.#options.logger?.info(
         {
           core_version: ready.core_version,

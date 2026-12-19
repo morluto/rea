@@ -72,7 +72,7 @@ REA admits PE, ELF and thin Mach-O executables whose detected architecture is x8
 
 The dossier's reference edges carry Binary Ninja's code, call or data category in their unavailable-kind reason; typed reference flags such as read or write are not exposed. Local variables come from `Function.vars` with their stack displacement when stack-based. Symbols report `source` as `user_defined` for non-auto symbols, `imported` for import symbols, `default` for auto `sub_...` names and `analysis` otherwise. Segments are not listed yet: REA's segment contract admits only Hopper and Ghidra provenance, and extending it is a maintainer decision; `binary_overview` therefore reports procedure and string counts without segments.
 
-Results are live observations with `cachePolicy: live`; they are never replayed from analysis snapshots because the analysis profile commits the installation, not the engine version. Each observation's raw result records the observed core version, build id, product type and interpreter version. `provider.version` identifies the REA adapter.
+Results are live observations with `cachePolicy: live`; they are never replayed from analysis snapshots because the analysis profile commits the installation, not the engine version. The engine facts in raw Evidence record the verified Raw SHA-256 and byte length alongside the core version, build ID, product type and interpreter version. REA checks the opening reply against the admitted path, digest, format and startup core version. A health reply that loses the open file or changes its path or core version retires that interpreter. The next request opens and verifies a fresh view. `provider.version` identifies the REA adapter.
 
 ## Verification
 
