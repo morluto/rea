@@ -50,6 +50,7 @@ it("reports an unconfigured Kuna as a missing optional engine", async () => {
 
 test.each([
   { name: "unset", environment: {}, configured: false },
+  { name: "empty", environment: { REA_KUNA_COMMAND: "" }, configured: false },
   {
     name: "set",
     environment: { REA_KUNA_COMMAND: "/opt/kuna/bin/kuna" },
