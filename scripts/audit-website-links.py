@@ -97,7 +97,8 @@ def github_target(url):
         raw_parts = parts[2:]
     elif parts[2:3] == ["raw"]:
         raw_parts = parts[3:]
-    if raw_parts is not None and (len(raw_parts) < 2 or url.path.endswith("/")):
+    directory_path = url.path.endswith("/") or parts[-1].endswith("/")
+    if raw_parts is not None and (len(raw_parts) < 2 or directory_path):
         raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
     if len(parts) < 2:
         return None
@@ -111,6 +112,8 @@ def github_target(url):
     if len(parts) == 2:
         return GitHubTarget(repo)
     kind = parts[2]
+    if kind == "blob" and directory_path:
+        raise InvalidLink("GitHub blob URL needs a file path")
     if kind in ("blob", "tree"):
         return github_contents(repo, parts[3:], kind)
     if kind in ("issues", "pull") and len(parts) == 4 and parts[3].isdigit():
