@@ -15,14 +15,18 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 const ELF_IDENT = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
 
 const TOOLS = [
-  ["inspect_native_exports", createNativeExportsService],
-  ["inspect_binary_hardening", createBinaryHardeningService],
-  ["inspect_native_initializers", createNativeInitializersService],
-  ["inspect_dwarf_units", createDwarfUnitsService],
-  ["inspect_uniffi_library", createUniffiLibraryService],
-  ["identify_native_toolchain", createNativeToolchainService],
-  ["inspect_go_binary", createGoBinaryService],
-  ["inspect_rust_binary", createRustBinaryService],
+  ["inspect_native_exports", createNativeExportsService, "unsupported"],
+  ["inspect_binary_hardening", createBinaryHardeningService, "unsupported"],
+  [
+    "inspect_native_initializers",
+    createNativeInitializersService,
+    "unrecognized",
+  ],
+  ["inspect_dwarf_units", createDwarfUnitsService, "unsupported"],
+  ["inspect_uniffi_library", createUniffiLibraryService, "unrecognized"],
+  ["identify_native_toolchain", createNativeToolchainService, "unrecognized"],
+  ["inspect_go_binary", createGoBinaryService, "unrecognized"],
+  ["inspect_rust_binary", createRustBinaryService, "unrecognized"],
 ] as const;
 
 const inspect = async (create: (typeof TOOLS)[number][1], bytes: Buffer) => {
@@ -51,7 +55,7 @@ const CONTROLS = [
 
 describe.each(TOOLS)(
   "%s on a file cut inside the ELF magic",
-  (operation, create) => {
+  (operation, create, refusal) => {
     it.each([1, 2, 3, 4])(
       "reports a %i-byte magic prefix as a truncated identification",
       async (length) => {
@@ -75,12 +79,13 @@ describe.each(TOOLS)(
     );
 
     it.each(CONTROLS)("does not claim %s as ELF", async (_label, bytes) => {
-      const result = await inspect(create, bytes);
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error).toMatchObject({ operation });
-      expect(result.error).not.toMatchObject({
-        failure: { kind: "truncated", format: "elf" },
+      expect(await inspect(create, bytes)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisTargetFailureError",
+          operation,
+          failure: { kind: refusal, format: "native-binary" },
+        },
       });
     });
   },
