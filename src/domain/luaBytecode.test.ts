@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
 import {
   luaBytecodeChunk,
   luajitBytecodeChunk,
@@ -721,6 +722,66 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
     expect(layout.metadata.trailing_bytes).toBe(3);
     expect(layout.complete).toBe(false);
     expect(layout.limitations).toHaveLength(1);
+  });
+
+  it("preserves an empty unstripped LuaJIT chunk name as empty string", () => {
+    const layout = parseLuaBytecode(
+      luajitBytecodeChunk({
+        version: "2.1",
+        flags: 0,
+        source: "",
+      }),
+    );
+    expect(layout.metadata.source).toBe("");
+    expect(layout.regions[0]?.metadata.source).toBe("");
+    expect(layout.complete).toBe(true);
+    expect(layout.limitations).toEqual([]);
+  });
+
+  it("includes LuaJIT constant split counts in comparison declarations", () => {
+    const left = parseLuaBytecode(
+      luajitBytecodeChunk({
+        version: "2.1",
+        flags: 0x02,
+        prototypes: [
+          {
+            sizekgc: 2,
+            sizekn: 0,
+            instructions: [0x0000_004b],
+            kgcBytes: [0x00, 0x00],
+          },
+        ],
+      }),
+    ).regions[0]!.metadata;
+    const right = parseLuaBytecode(
+      luajitBytecodeChunk({
+        version: "2.1",
+        flags: 0x02,
+        prototypes: [
+          {
+            sizekgc: 1,
+            sizekn: 1,
+            instructions: [0x0000_004b],
+            kgcBytes: [0x00],
+            knumBytes: [0x00],
+          },
+        ],
+      }),
+    ).regions[0]!.metadata;
+    expect(left.constants).toBe(right.constants);
+    expect(formatMetadataDeclaration(left)?.facts).toMatchObject({
+      luajit: { sizekgc: 2, sizekn: 0 },
+    });
+    expect(formatMetadataDeclaration(right)?.facts).toMatchObject({
+      luajit: { sizekgc: 1, sizekn: 1 },
+    });
+    expect(formatMetadataDeclaration(left)).not.toEqual(
+      formatMetadataDeclaration(right),
+    );
+    const puc = parseLuaBytecode(
+      luaBytecodeChunk({ version: "5.4", main: { instructions: 1 } }),
+    ).regions[0]!.metadata;
+    expect(formatMetadataDeclaration(puc)?.facts).not.toHaveProperty("luajit");
   });
 
   it("records an unreadable or overlong chunk name as a limitation", () => {
