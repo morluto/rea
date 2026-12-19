@@ -62,10 +62,28 @@ format failures.
 
 ## Select retained facts
 
-With `detail` omitted, `inspect_erlang_beam` returns complete Evidence inline
-when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. Request a summary with a `beam` view to
-read a few facts in the first call while retaining the complete inspection:
+With `detail` omitted, `inspect_erlang_beam` is an agent-budget operation.
+Complete Evidence is returned inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). Larger results follow the delivery path:
+
+- On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+  returns the retained summary with `delivery` facts. Follow `delivery.next` to
+  page the complete record. If the summary exceeds the budget or cannot be
+  retained, the call returns a `resource_constraint` error; use
+  `details.reported_limits.agent_budget.next` to page the retained record.
+  A session without retention returns complete Evidence within the transport
+  limit.
+- On the CLI, an over-budget result prints delivery facts and includes
+  `summary` only when it fits. Follow `delivery.next` to page a saved result;
+  if no copy was saved, append the flags from `delivery.rerun.complete` or
+  `delivery.rerun.retained` to the original command, keeping its inputs.
+- Explicit `detail: "complete"` returns all Evidence inline. Explicit
+  `detail: "summary"` retains complete Evidence in the MCP session or saves it
+  through the CLI `--evidence_output` option and returns the summary.
+
+Request a summary with a `beam` view to read a few facts in the first call
+while retaining the complete inspection:
 
 ```json
 {
