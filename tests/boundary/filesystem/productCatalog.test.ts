@@ -137,6 +137,7 @@ describe("canonical CLI catalog", () => {
       "decompile",
       "xrefs",
       "trace",
+      "trace-call-path",
       "function",
       "annotate-native-function",
       "inspect-native-api",

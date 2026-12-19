@@ -1,3 +1,5 @@
+import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
+import * as cliRetention from "../../../src/cli/cliEvidenceRetention.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmod,
@@ -1161,3 +1163,140 @@ it("delivers an unretained over-budget extraction complete, since a rerun cannot
   );
   expect(retained.delivery).toMatchObject({ retained: "cache-file" });
 });
+
+it("preserves a surviving cache receipt and removal diagnostic for a normal default summary", async () => {
+  const root = await createTestTempDirectory("rea-normal-summary-retention-");
+  const target = join(root, "bytes");
+  await writeFile(target, Buffer.alloc(64));
+  const inspected = await createByteEntropyService().inspect({
+    path: target,
+    block_size: 256,
+  });
+  if (!inspected.ok) throw inspected.error;
+  const retain = cliRetention.retainCliEvidence;
+  const mock = vi
+    .spyOn(cliRetention, "retainCliEvidence")
+    .mockImplementationOnce(async (input) => {
+      const saved = await retain(input);
+      if (!saved.ok) throw new Error("Expected a real saved bundle");
+      return err({
+        reason: "The oversized bundle could not be removed.",
+        fileRemains: true,
+        remainingFile: saved.value,
+      });
+    });
+  onTestFinished(() => mock.mockRestore());
+  const output = await withCliEvidencePublication(
+    () =>
+      publishCliAnalysisEvidence(inspected, {
+        operation: "inspect_byte_entropy",
+        signal: new AbortController().signal,
+        detail: undefined,
+        defaultSummary: true,
+        evidenceOutput: undefined,
+      }),
+    { retention: { directory: join(root, "cache"), capBytes: 1024 * 1024 } },
+  );
+  expect(output).toMatchObject({
+    summary: { operation: "inspect_analysis_view" },
+    evidence_bundle: { path: expect.any(String) },
+    retention_failure: "The oversized bundle could not be removed.",
+  });
+  expect(output).not.toHaveProperty("delivery");
+  const savedPath = (output as { evidence_bundle: { path: string } })
+    .evidence_bundle.path;
+  const saved = parseEvidenceBundle(
+    JSON.parse(await readFile(savedPath, "utf8")),
+  );
+  expect(
+    saved.records.some(
+      (record) => record.evidence_id === inspected.value.evidence_id,
+    ),
+  ).toBe(true);
+});
+
+it("budgets completed partial facts after a default-summary cache refusal without retrying retention", async () => {
+  const root = await createTestTempDirectory("rea-normal-summary-refusal-");
+  const target = join(root, "bytes");
+  await writeFile(target, randomBytes(1024 * 1024));
+  const inspected = await createByteEntropyService().inspect({
+    path: target,
+    block_size: 256,
+  });
+  if (!inspected.ok) throw inspected.error;
+  const retain = vi.spyOn(cliRetention, "retainCliEvidence");
+  onTestFinished(() => retain.mockRestore());
+  const output = await withCliEvidencePublication(
+    () =>
+      publishCliAnalysisEvidence(inspected, {
+        operation: "inspect_byte_entropy",
+        signal: new AbortController().signal,
+        detail: undefined,
+        defaultSummary: true,
+        evidenceOutput: undefined,
+      }),
+    { retention: { directory: join(root, "cache"), capBytes: 1 } },
+  );
+  expect(output).toMatchObject({
+    code: "capability_unavailable",
+    details: {
+      partial_observation: { operation: "inspect_analysis_view" },
+      partial_observation_delivery: { retained: "not-retained" },
+    },
+  });
+  expect(JSON.stringify(output)).toContain("--detail complete");
+  expect(retain).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "preserves pre-commit cache cancellation (default summary=%s)",
+  async (defaultSummary) => {
+    const root = await createTestTempDirectory("rea-cache-cancellation-");
+    const target = join(root, "bytes");
+    const directory = join(root, "cache");
+    await writeFile(target, randomBytes(1024 * 1024));
+    const inspected = await createByteEntropyService().inspect({
+      path: target,
+      block_size: 256,
+    });
+    if (!inspected.ok) throw inspected.error;
+    const controller = new AbortController();
+    const original = OwnedStagedOutput.prototype.assertReadyForPublication;
+    let attempts = 0;
+    const seam = vi
+      .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
+      .mockImplementationOnce(async function (
+        this: OwnedStagedOutput,
+        ...args: Parameters<OwnedStagedOutput["assertReadyForPublication"]>
+      ) {
+        attempts += 1;
+        await Reflect.apply(original, this, args);
+        controller.abort(new Error("cache publication interrupted"));
+      });
+    onTestFinished(() => seam.mockRestore());
+    const output = await withCliEvidencePublication(
+      async () => {
+        const output = await publishCliAnalysisEvidence(inspected, {
+          operation: "inspect_byte_entropy",
+          signal: controller.signal,
+          detail: undefined,
+          defaultSummary,
+          evidenceOutput: undefined,
+        });
+        expect(cliEvidencePublicationReceipt()).toBeUndefined();
+        return output;
+      },
+      {
+        retention: { directory, capBytes: 16 * 1024 * 1024 },
+        agentBudgetSeed: "4096",
+      },
+    );
+    expect(output).toMatchObject({
+      code: "cancelled",
+      details: { partial_observation: inspected.value },
+    });
+    expect(output).not.toHaveProperty("evidence_bundle");
+    expect(attempts).toBe(1);
+    expect(await files(directory)).toEqual([]);
+  },
+);

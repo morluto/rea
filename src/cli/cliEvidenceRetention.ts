@@ -57,17 +57,18 @@ export interface RetainedEvidenceFile {
   readonly reused: boolean;
 }
 
-export interface RetentionStop<Committed> {
+export interface RetentionStop<Failure> {
   readonly reason: string;
-  readonly committed?: Committed;
-  readonly cleanupIncomplete?: Committed;
+  readonly committed?: Failure;
+  readonly cleanupIncomplete?: Failure;
+  readonly cancelled?: Failure;
   readonly fileRemains?: true;
   readonly remainingFile?: RetainedEvidenceFile;
 }
 
-export type RetentionWrite<Committed> = Result<
+export type RetentionWrite<Failure> = Result<
   { readonly bytes: number },
-  "exists" | RetentionStop<Committed>
+  "exists" | RetentionStop<Failure>
 >;
 
 const isMissing = (cause: unknown): boolean =>
@@ -214,15 +215,15 @@ export const retainedEvidenceCapacityRefusal = (
       }
     : undefined;
 
-export const retainCliEvidence = async <Committed>(input: {
+export const retainCliEvidence = async <Failure>(input: {
   readonly cacheKey: string;
   readonly completeBytes: number;
   readonly retention: CliEvidenceRetention;
   readonly inputPath?: string | undefined;
-  readonly write: (path: string) => Promise<RetentionWrite<Committed>>;
+  readonly write: (path: string) => Promise<RetentionWrite<Failure>>;
   readonly rejectResolvedDirectory?: (directory: string) => string | undefined;
   readonly now?: number;
-}): Promise<Result<RetainedEvidenceFile, RetentionStop<Committed>>> => {
+}): Promise<Result<RetainedEvidenceFile, RetentionStop<Failure>>> => {
   const { directory, capBytes } = input.retention;
   const { cacheKey } = input;
   const name = `${cacheKey}.json`;
@@ -244,7 +245,7 @@ export const retainCliEvidence = async <Committed>(input: {
     const admitted = checked.value;
     const path = join(admitted, name);
     const reuse = async (): Promise<
-      Result<RetainedEvidenceFile, RetentionStop<Committed>> | undefined
+      Result<RetainedEvidenceFile, RetentionStop<Failure>> | undefined
     > => {
       const verified = await verifyAndRenewRetainedFile(
         path,

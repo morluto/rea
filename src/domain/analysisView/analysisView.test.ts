@@ -341,6 +341,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "procedure_pseudo_code",
     "inspect_native_instruction",
     "trace_feature",
+    "trace_call_path",
     "batch_decompile",
     "read_bytes",
   ]);

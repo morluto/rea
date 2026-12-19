@@ -1,7 +1,6 @@
 import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactComparisonSummarySchema.js";
 import { bundleComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
-import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
 import {
@@ -17,6 +16,7 @@ import {
   managedArtifactSummaryViewResultSchema,
   managedMemberSummaryViewResultSchema,
 } from "../domain/analysisView/summarySchemas/managedSummarySchemas.js";
+import { nativeCallPathTraceSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeCallPathTraceSummarySchema.js";
 import { nativeFeatureTraceSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeFeatureTraceSummarySchema.js";
 import { nativeFunctionMatchingSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeFunctionMatchingSummarySchema.js";
 import { nativeFunctionSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeFunctionSummarySchema.js";
@@ -107,6 +107,7 @@ import { artifactFamilyClusteringResultSchema } from "../domain/artifactFamilyCl
 import { functionComparisonResultSchema } from "../domain/functionComparisonSchemas.js";
 import { bundleComparisonResultSchema } from "../domain/bundleComparison.js";
 import { changedBehaviorResultSchema } from "../domain/changedBehavior.js";
+import { nativeCallPathTraceSchema } from "../domain/native/nativeCallPathTrace.js";
 import { callPathResultSchema } from "../domain/callPathSchemas.js";
 import { staticRuntimeCorrelationResultSchema } from "../domain/staticRuntimeCorrelation.js";
 import { reconstructionVerificationResultSchema } from "../domain/reconstructionVerificationSchemas.js";
@@ -117,7 +118,6 @@ import {
   analysisResourceErrorProjectionSchema,
   evidenceIntegrityErrorProjectionSchema,
 } from "../domain/analysisErrorProjectionSchema.js";
-import { relationshipCoverageSchema } from "../domain/relationshipCoverage.js";
 import { nativeDispatchMetadataResultSchema } from "../domain/native/objcSwiftMetadata.js";
 import { nativeInvestigationTraceSchema } from "../domain/native/nativeInvestigationGraph.js";
 import {
@@ -273,50 +273,9 @@ const literalTraceOutput = analysisDetailOutputSchemaOf(
   nativeFeatureTraceSummaryViewResultSchema,
 );
 
-const callPathTraceOutput = evidenceResultOf(
-  z.object({
-    start: z.string(),
-    goal: z.string().nullable(),
-    direction: z.enum(["forward", "backward"]),
-    goal_status: z.enum(["not_requested", "reached", "not_reached", "unknown"]),
-    search_scope: z.object({
-      graph: z.literal("provider_observed_graph"),
-      discovery: coverageStatusSchema,
-      observed_goal_status: z.enum([
-        "not_requested",
-        "reached",
-        "not_reached",
-        "unknown",
-      ]),
-    }),
-    nodes: z.array(
-      z.object({
-        address: z.string(),
-        depth: z.int().min(0),
-      }),
-    ),
-    edges: z.array(
-      z.object({
-        source_address: z.string(),
-        target_address: z.string(),
-        discovery_depth: z.int().min(1),
-      }),
-    ),
-    traversal_path: z.array(z.string()),
-    failures: z.array(
-      z.object({
-        address: z.string(),
-        error: analysisErrorProjectionSchema,
-      }),
-    ),
-    relationship_coverage: z.record(z.string(), relationshipCoverageSchema),
-    traversal: z.object({
-      nodes_visited: z.int().min(1),
-    }),
-    truncated: z.boolean(),
-    residual_unknowns: z.array(z.string()),
-    limitations: z.array(z.string()),
-  }),
+const callPathTraceOutput = analysisDetailOutputSchemaOf(
+  nativeCallPathTraceSchema,
+  nativeCallPathTraceSummaryViewResultSchema,
 );
 
 export const enhancedOutputSchemas = {

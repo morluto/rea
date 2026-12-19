@@ -1,3 +1,4 @@
+import { nativeCallPathTraceSummaryViewResultSchema } from "./summarySchemas/nativeCallPathTraceSummarySchema.js";
 import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
 import { fileStringsSummaryViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import { z } from "zod";
@@ -192,6 +193,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_native_instruction: null,
   read_bytes: nativeByteReadSummaryViewResultSchema,
   inspect_file_strings: fileStringsSummaryViewResultSchema,
+  trace_call_path: nativeCallPathTraceSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };

@@ -96,6 +96,7 @@ const INPUT_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
   xrefs: { address: "0x1000" },
+  trace_call_path: { detail: "complete" },
 };
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" } as const;

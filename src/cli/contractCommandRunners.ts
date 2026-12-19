@@ -1,4 +1,5 @@
 import { cliOutcomeFromResult } from "../cliLogging.js";
+import { defaultsToRetainedSummary } from "../domain/analysisView/retainedViewOperations.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import type { Logger } from "pino";
 
@@ -19,6 +20,7 @@ import {
   closeArtifactScope,
 } from "../resources/index.js";
 import {
+  defaultSummaryRetentionError,
   deliverCliAnalysisEvidence,
   publishCliAnalysisEvidence,
 } from "./analysisEvidenceDelivery.js";
@@ -179,6 +181,17 @@ export const runDirectOnTarget =
     if (sessionTarget === undefined)
       throw new Error(`${operation} declares no session target`);
     const evidenceOutput = delivery?.evidenceOutput;
+    const invocation = cliPublicationInvocation();
+    const defaultSummary =
+      delivery !== undefined &&
+      invocation.hasFilterOutput !== true &&
+      defaultsToRetainedSummary(operation, input, delivery.detail);
+    if (
+      defaultSummary &&
+      evidenceOutput === undefined &&
+      invocation.retention === undefined
+    )
+      return projectAnalysisError(defaultSummaryRetentionError(operation));
     const result = await runDirectAnalysis(
       sessionTarget,
       operation as DirectAnalysisOperation,
@@ -214,6 +227,7 @@ export const runDirectOnTarget =
       signal,
       callerInputPath: sessionTarget,
       detail: delivery.detail,
+      defaultSummary,
       evidenceOutput,
       rerunRecoversResult: delivery.rerunRecoversResult,
     });
