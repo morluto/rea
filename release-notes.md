@@ -1173,6 +1173,7 @@
 * **website:** verify links and IDs inside SVG text elements ([#21219](https://github.com/morluto/rea/issues/21219)) ([75a9d17](https://github.com/morluto/rea/commit/75a9d172654ae394099015502d2fdfbad79648e3))
 * **website:** verify local assets in HTML style attributes ([#21463](https://github.com/morluto/rea/issues/21463)) ([5769599](https://github.com/morluto/rea/commit/57695997fd9bac90813adf45df40a943e2d49cda))
 * **website:** verify local image candidates in srcset ([#21182](https://github.com/morluto/rea/issues/21182)) ([bc21e0c](https://github.com/morluto/rea/commit/bc21e0c2f26a068614df19a472e58541329f4da0))
+* **website:** verify local references inside inline style blocks ([#21603](https://github.com/morluto/rea/issues/21603)) ([4bce1b0](https://github.com/morluto/rea/commit/4bce1b06d479dfc8e5924f57709d28f99b40b727))
 * **website:** verify local targets in SVG xlink hrefs ([#21221](https://github.com/morluto/rea/issues/21221)) ([5422e23](https://github.com/morluto/rea/commit/5422e2377467710266eaba40bf06a06370ded4f1))
 * **website:** verify local URLs in SVG presentation attributes ([#21411](https://github.com/morluto/rea/issues/21411)) ([2523d93](https://github.com/morluto/rea/commit/2523d93ca66738ec69c31bea7c95d16132324786))
 * **website:** verify main-branch GitHub raw downloads offline ([#21233](https://github.com/morluto/rea/issues/21233)) ([69f0f61](https://github.com/morluto/rea/commit/69f0f6176967fcbe3fa89b6c7018c8818d153563))
