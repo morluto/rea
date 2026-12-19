@@ -1,3 +1,4 @@
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { artifactMemberCountSchema } from "./artifactMemberCount.js";
 import { err, ok } from "../domain/result.js";
 import type { z } from "zod";
@@ -54,6 +55,12 @@ const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
     REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS:
       ghidraInstructionSearchBudgetSchema,
     REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB: ghidraDecompilePayloadMiBSchema,
+    REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,
+    REA_BINARY_NINJA_MAX_REPLY_BYTES: positiveDecimalIntegerSchema(
+      ANALYSIS_SETTINGS["binary-ninja-headless.max_reply_bytes"].minimum,
+      ANALYSIS_SETTINGS["binary-ninja-headless.max_reply_bytes"].maximum,
+      "must be a positive decimal integer within the supported reply byte range",
+    ),
     REA_GHIDRA_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,
     REA_HOPPER_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,
     REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: ghidraDecompileTimeoutSchema,

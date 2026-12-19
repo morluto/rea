@@ -1,3 +1,7 @@
+import {
+  BINARY_NINJA_HEADLESS_OPERATIONS,
+  BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY,
+} from "../binaryNinjaHeadless/BinaryNinjaHeadlessProviderCapabilities.js";
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 // oxlint-disable max-lines -- Keep the exhaustive static provenance bindings together; this table has no execution or host-availability logic.
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
@@ -344,6 +348,14 @@ export const CAPABILITY_DECLARATIONS = {
   gdbSessions: {
     providers: [
       providerBinding(GDB_PROVIDER_IDENTITY, { group: "GDB_TOOL_CONTRACTS" }),
+    ],
+  },
+  binaryNinjaHeadless: {
+    providers: [
+      providerBinding(
+        BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY,
+        BINARY_NINJA_HEADLESS_OPERATIONS,
+      ),
     ],
   },
   ghidra: {

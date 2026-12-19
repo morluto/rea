@@ -53,6 +53,16 @@ const environmentSchema = z.object({
   REA_MCP_TOOL_FAMILIES: mcpToolFamiliesSchema.optional(),
   REA_MCP_OUTPUT_SCHEMA_PROFILE: mcpOutputSchemaProfileSchema.optional(),
   REA_MCP_TOOL_CATALOG_PROFILE: mcpToolCatalogProfileSchema.optional(),
+  BINARY_NINJA_INSTALL_DIR: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "BINARY_NINJA_INSTALL_DIR must be absolute")
+    .optional(),
+  REA_BINARY_NINJA_PYTHON: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_BINARY_NINJA_PYTHON must be absolute")
+    .optional(),
   REA_IDA_MCP_CONFIG: z
     .string()
     .min(1)

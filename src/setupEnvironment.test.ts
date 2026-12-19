@@ -190,6 +190,10 @@ it.each([
     environment: {
       REA_ANALYSIS_PROVIDER: "auto",
       REA_BRIDGE_MAX_REQUEST_BYTES: "33554432",
+      BINARY_NINJA_INSTALL_DIR: "/opt/binaryninja",
+      REA_BINARY_NINJA_PYTHON: "/opt/python3",
+      REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: "810000",
+      REA_BINARY_NINJA_MAX_REPLY_BYTES: "8000000",
       REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700000",
       REA_HOPPER_STARTUP_TIMEOUT_MS: "120000",
       REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
@@ -233,6 +237,10 @@ it.each([
         expect(initial.providerEnvironment).toMatchObject({
           REA_ANALYSIS_PROVIDER: "auto",
           REA_BRIDGE_MAX_REQUEST_BYTES: "33554432",
+          BINARY_NINJA_INSTALL_DIR: "/opt/binaryninja",
+          REA_BINARY_NINJA_PYTHON: "/opt/python3",
+          REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: "810000",
+          REA_BINARY_NINJA_MAX_REPLY_BYTES: "8000000",
           REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700000",
           REA_HOPPER_STARTUP_TIMEOUT_MS: "120000",
           REA_MCP_INPUT_SCHEMA_PROFILE: "compact",

@@ -167,6 +167,54 @@ it("reports a missing Linux ps as one candidate's unavailability and keeps the o
 });
 
 describe("inspection without deep binding", () => {
+  it("keeps an opt-in provider discoverable without selecting it automatically", async () => {
+    const optional = {
+      ...candidate("optional").provider,
+      requiresExplicitSelection: true as const,
+    };
+    const only = new AnalysisProviderRegistry([optional]);
+    expect(await only.select(DATABASE_TARGET)).toMatchObject({
+      ok: true,
+      value: {
+        binding: null,
+        candidates: [
+          {
+            provider: { id: "optional" },
+            availability: { status: "available" },
+            selected: false,
+          },
+        ],
+      },
+    });
+    const registry = new AnalysisProviderRegistry([
+      candidate("alpha").provider,
+      optional,
+    ]);
+    expect(await registry.select(DATABASE_TARGET)).toMatchObject({
+      ok: true,
+      value: { binding: { identity: { id: "alpha" } } },
+    });
+    expect(await registry.select(DATABASE_TARGET, "optional")).toMatchObject({
+      ok: true,
+      value: {
+        binding: { identity: { id: "optional" }, selectionSource: "request" },
+      },
+    });
+    expect(
+      await new AnalysisProviderRegistry([optional], "optional").select(
+        DATABASE_TARGET,
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        binding: {
+          identity: { id: "optional" },
+          selectionSource: "environment",
+        },
+      },
+    });
+  });
+
   it("retains discovery facts without resolving a deep profile for covered automatic inspection", async () => {
     const alpha = candidate("alpha", { profile: "error" });
     const beta = candidate("beta", { profile: "error" });

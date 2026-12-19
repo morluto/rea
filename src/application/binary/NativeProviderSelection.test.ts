@@ -140,7 +140,7 @@ const fixture = (
   };
 };
 
-it.each(["hopper", "ghidra", "ida", "kuna"])(
+it.each(["hopper", "ghidra", "ida", "kuna", "binary-ninja-headless"])(
   "attributes fresh %s materializations and preserves historical replay",
   async (id) => {
     const [path] = await createBinarySessionTargets();

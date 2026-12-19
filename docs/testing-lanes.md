@@ -522,6 +522,24 @@ Native IDA MCP verification uses `"protocol": "native"` with an already-running 
 
 The initial Linux x64 IDA Free 9.4 run used native MCP 1.1.2 with a local navigation correction. Windows x64 verification uses **IDA Pro 9.3**, the two-function public fixture, and the shipped Windows `whoami.exe` application. The native plugin was built from upstream `c9d15d98e8a143fc74f6e14037c48f63889b6d6c`, including the merged navigation fix, with a local loopback-listener change. Production CLI/MCP parity, switching, identity and cleanup passed. Correctness and performance measurements are recorded in the [Windows native verification notes](https://github.com/morluto/rea/blob/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency/ida-native-windows.md). Stock 1.1.2 switching, native macOS, and Windows IDA Free remain unverified. See the [native bridge prerequisites](providers/ida-provider.md#native-ida-mcp-bridge).
 
+## Binary Ninja headless
+
+Run `npm run test:local -- src/binaryNinjaHeadless/BinaryNinjaHeadlessProvider.test.ts src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts`
+for the adapter and `npm run test:python` for the bridge. The adapter tests
+start a protocol fixture. The bridge tests use a substitute Python module.
+Neither needs a license or proves engine behavior. See the
+[provider guide](providers/binary-ninja-headless.md) before real-engine checks.
+
+The [original contributor](https://github.com/morluto/rea/pull/7041) reported
+a manual Windows 11 x64 CLI check with Binary Ninja 6.0.10905 and bundled
+CPython 3.13.14 on the Windows `where.exe`. The engine reported `User`, which
+does not identify the license edition. The `decompile`, `function`, `analyze`,
+`search` and `trace` results passed Evidence and tool output parsing in that
+revision. One-shot runs took about 5.8 s each, including about 2.6 s for
+load and analysis. No token, CPU or memory measurements were recorded.
+That run does not verify this revision, MCP, real cancellation and cleanup,
+ELF or Mach-O targets, other operating systems, releases or editions.
+
 ## Kuna lane
 
 `npm run verify:kuna` requires a caller-supplied `kuna` in `REA_KUNA_COMMAND`

@@ -676,7 +676,8 @@ export class AnalysisProviderRegistry {
             throw new TypeError(
               "Registered provider is absent from discovery output",
             );
-          return status.availability.status === "available" &&
+          return !provider.requiresExplicitSelection &&
+            status.availability.status === "available" &&
             status.targetSupport.status === "supported"
             ? evaluateAnalysisProviderCandidate(provider, status, target, {
                 signal,

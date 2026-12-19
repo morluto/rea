@@ -128,6 +128,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/acceptance/kernelBuildConfigCli.test.ts"],
   },
   kernelModule: { cases: ["tests/acceptance/kernelModuleCli.test.ts"] },
+  binaryNinjaHeadless: {
+    cases: ["tests/boundary/cli/binaryNinjaHeadlessCli.test.ts"],
+  },
   kuna: { cases: ["tests/boundary/mcp/kunaCloseRetryMcp.test.ts"] },
   labviewArtifact: { cases: ["tests/boundary/cli/labviewRsrcCli.test.ts"] },
   managedStatic: { cases: ["tests/acceptance/managedCliOutput.test.ts"] },
