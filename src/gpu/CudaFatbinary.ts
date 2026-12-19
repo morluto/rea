@@ -12,6 +12,7 @@ import { gpuObject, recordDeclaredGpuDecodedSize } from "./GpuObject.js";
 const CUDA_FATBINARY = "cuda-fatbinary";
 const CUDA_FATBIN_FORMAT = "cuda-fatbin";
 export const CUDA_FATBINARY_MAGIC = Buffer.from([0x50, 0xed, 0x55, 0xba]);
+export const CUDA_FATBINARY_HEADER_BYTES = 16;
 export async function* readCudaFatbinary(
   source: GpuSource,
   signal?: AbortSignal,
@@ -20,16 +21,16 @@ export async function* readCudaFatbinary(
   while (base < source.size) {
     const headerBytes = await source.read(
       base,
-      Math.min(16, source.size - base),
+      Math.min(CUDA_FATBINARY_HEADER_BYTES, source.size - base),
     );
     if (!matchesMagic(headerBytes, CUDA_FATBINARY_MAGIC))
       rejectGpu("Unexpected bytes between CUDA fatbinary records");
-    if (headerBytes.length < 16)
+    if (headerBytes.length < CUDA_FATBINARY_HEADER_BYTES)
       rejectGpuTruncatedHeader("CUDA fatbinary header is truncated", {
         format: CUDA_FATBIN_FORMAT,
         offset: base,
         availableBytes: headerBytes.length,
-        requiredBytes: 16,
+        requiredBytes: CUDA_FATBINARY_HEADER_BYTES,
       });
     const header = new BinaryReader(headerBytes, true, CUDA_FATBINARY);
     if (header.u16(4) !== 1 || header.u16(6) < 16)
