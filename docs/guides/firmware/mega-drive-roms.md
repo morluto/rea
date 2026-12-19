@@ -60,7 +60,8 @@ when it also contains `SEGA` at `0x100`.
   field is only spaces; otherwise `other`. Spaces anywhere in the field are
   skipped before it is classified, because some headers pad the start or
   middle (`" U"`, `"J U"`) as well as the end. `region_characters` lists the
-  remaining characters and `region.text` keeps the field as written.
+  remaining characters. `region.text` keeps leading and inner spaces but removes
+  trailing spaces; `region.raw_hex` keeps every byte.
 
 ## Members
 
