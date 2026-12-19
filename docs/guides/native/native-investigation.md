@@ -1160,6 +1160,26 @@ complete observation.
   retains the complete Evidence; page rows with `inspect_analysis_view`
   `view: {kind: "interface-builder", collection: "nodes", document:
   "Contents/Resources/Base.lproj/MainMenu.nib", offset: 0, limit: 64}`.
+  With `detail` omitted over MCP, `decode_interface_builder` is an
+  [agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+  A retaining session that offers `inspect_analysis_view` returns the
+  complete decoded graph inline when it fits the agent result budget and
+  otherwise returns the retained summary. The summary's
+  `normalized_result.parent_evidence_id` names the retained graph for the
+  views above. For an explicit summary request, reuse that ID in later
+  `inspect_analysis_view` calls as `source: {"kind": "retained-evidence",
+  "evidence_id": "<parent_evidence_id>"}`; those pages read the retained
+  graph without decoding the app bundle again, and `coverage.next_offset`
+  continues a shortened page. If the summary and its delivery facts exceed the budget or
+  the summary cannot be retained, the call returns `resource_constraint`;
+  follow `details.reported_limits.agent_budget.next` to page the complete
+  record. The complete record remains retained for that paging call; no rows
+  are truncated to fit the summary. Other MCP sessions return complete
+  Evidence within the transport
+  limit. `detail: "complete"` requests inline Evidence, and
+  `detail: "summary"` retains the graph and returns that summary. The
+  one-shot CLI command returns complete Evidence inline and has no
+  `--detail` option, so the agent result budget does not reduce its output.
   `document` selects rows whose evidence names that exact
   `documents[].relative_path` (nodes and edges only); `source_truncated` keeps
   graph incompleteness visible on every page. `verify:interface-builder` compiles
