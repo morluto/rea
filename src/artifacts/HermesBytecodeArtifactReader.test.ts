@@ -16,6 +16,7 @@ it("reports a Hermes header cut after its magic as truncated", async () => {
       format: "hermes-bytecode",
       field: "header",
       offset: 0,
+      extent: { availableBytes: 8, requiredBytes: 12 },
     },
   });
 });
