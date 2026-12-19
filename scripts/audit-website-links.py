@@ -88,16 +88,21 @@ def github_contents(repo, parts, file_route=None):
 def github_target(url):
     """Identify the endpoint and the target kind the authored route requires."""
     parts = [unquote(part) for part in url.path.strip("/").split("/")]
-    raw_file = url.hostname == "raw.githubusercontent.com"
-    if raw_file and (len(parts) < 4 or url.path.endswith("/")):
+    raw_host = url.hostname == "raw.githubusercontent.com"
+    raw_parts = None
+    if raw_host:
+        raw_parts = parts[2:]
+    elif parts[2:3] == ["raw"]:
+        raw_parts = parts[3:]
+    if raw_parts is not None and (len(raw_parts) < 2 or url.path.endswith("/")):
         raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
     if len(parts) < 2:
         return None
-    if not raw_file and len(parts) == 2 and parts[0] == "apps":
+    if not raw_host and len(parts) == 2 and parts[0] == "apps":
         return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
-    if raw_file:
-        return github_contents(repo, parts[2:], file_route="raw")
+    if raw_parts is not None:
+        return github_contents(repo, raw_parts, file_route="raw")
     if len(parts) == 2:
         return GitHubTarget(repo)
     kind = parts[2]
