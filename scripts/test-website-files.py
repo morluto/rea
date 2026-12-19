@@ -548,6 +548,26 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
                 "app.css: missing local target: icon.png",
             ])
 
+    def test_css_condition_queries_do_not_request_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "site.css").write_text(
+                '@media (background: url("media-probe.png")) {'
+                ' .hero { background: url(declared.png) } }\n'
+                '@container style(--cover: url("container-probe.png")) {'
+                ' .card { background: url(missing.png) } }\n',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: declared.png",
+                "site.css: missing local target: missing.png",
+            ],
+        )
+        self.assertEqual(references, 2)
+
 class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
     def test_svg_inline_styles_check_local_urls_in_declarations(self):
         with tempfile.TemporaryDirectory() as directory:
