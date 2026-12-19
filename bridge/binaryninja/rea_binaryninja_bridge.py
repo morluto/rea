@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 MAX_REQUEST_BYTES = 1024 * 1024
 DIGEST_CHUNK_BYTES = 1024 * 1024
+JSON_CHUNK_CHARS = 4096
 PROVENANCE = "binaryninja-function"
 DEFAULT_NAME_PATTERN = re.compile(r"sub_[0-9a-f]+")
 HEX_ADDRESS_PATTERN = re.compile(r"0[xX][0-9a-fA-F]+")
@@ -90,10 +91,19 @@ class ReplyBudget:
 
     def take(self, value: Any) -> None:
         if isinstance(value, str):
+            if len(value) <= JSON_CHUNK_CHARS and len(value) + 2 <= self.remaining:
+                self.charge(len(json.encoder.encode_basestring_ascii(value)))
+                return
             self.charge(2 + len(value))
-            for start in range(0, len(value), 4096):
-                part = value[start : start + 4096]
+            for start in range(0, len(value), JSON_CHUNK_CHARS):
+                part = value[start : start + JSON_CHUNK_CHARS]
                 self.charge(len(json.encoder.encode_basestring_ascii(part)) - 2 - len(part))
+        elif value is None or value is True:
+            self.charge(4)
+        elif value is False:
+            self.charge(5)
+        elif isinstance(value, int):
+            self.charge(len(int.__repr__(value)))
         elif isinstance(value, dict):
             self.charge(2 + max(0, 2 * len(value) - 1))
             for key, item in value.items():
