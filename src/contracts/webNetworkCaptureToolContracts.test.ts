@@ -1,11 +1,13 @@
 import { expect, it } from "vitest";
 
 import { AGENT_BUDGET_OPERATIONS } from "../domain/analysisView/retainedViewOperations.js";
-import { toolContract } from "./toolContracts.js";
+import { WEB_NETWORK_CAPTURE_TOOL_CONTRACTS } from "./webNetworkCaptureToolContracts.js";
 
 it("describes budgeted delivery and withheld-summary recovery for web network capture", () => {
   expect(AGENT_BUDGET_OPERATIONS).toContain("inspect_web_network_capture");
-  const description = toolContract("inspect_web_network_capture").description;
+  const description = WEB_NETWORK_CAPTURE_TOOL_CONTRACTS.find(
+    ({ name }) => name === "inspect_web_network_capture",
+  )?.description;
   expect(description).toContain(
     "Omitted detail is complete inline within the agent result budget, else the retained summary",
   );
