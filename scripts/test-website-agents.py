@@ -583,11 +583,12 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
-                            '<h2>Examples</h2><p>404. Missing</p><p>500. Error</p><p>+ Added</p>'
+                            '<h2>2. Examples</h2><p>404. Missing</p><p>500. Error</p><p>+ Added</p>'
                             '<p>- Removed</p><ol><li>Actual step</li></ol></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                self.assertIn("## 2. Examples\n", content)
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
                 self.assertEqual([item.text for item in rendered.select("li")], ["Actual step"])
                 self.assertIn("500. Error", [p.text for p in rendered.select("p")])
