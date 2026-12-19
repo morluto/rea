@@ -409,12 +409,18 @@ await test("contents use a visible heading after a hidden heading in the same se
     "third",
     "Visible heading",
   ]);
-  assert.equal(await page.locator("#variants h2[hidden] .anchor-btn").count(), 0);
+  assert.equal(
+    await page.locator("#variants h2[hidden] .anchor-btn").count(),
+    0,
+  );
   assert.equal(
     await page.locator("#variants h2[hidden]").getAttribute("aria-label"),
     null,
   );
-  assert.equal(await page.locator("#variants h2:not([hidden]) .anchor-btn").count(), 1);
+  assert.equal(
+    await page.locator("#variants h2:not([hidden]) .anchor-btn").count(),
+    1,
+  );
   assert.equal(
     await page.locator("#variants h2:not([hidden])").getAttribute("aria-label"),
     "Visible heading",
