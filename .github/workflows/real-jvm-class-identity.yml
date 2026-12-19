@@ -57,18 +57,34 @@ jobs:
             jdk="$(cygpath -u "$jdk")"
             root="$(cygpath -u "$root")"
           fi
-          "$jdk/bin/java" -XshowSettings:properties -version 2>&1 | tee "$RUNNER_TEMP/jvm-host.txt"
-          grep -E 'java\.specification\.version = 21[[:space:]]*$' "$RUNNER_TEMP/jvm-host.txt"
           case "$EXPECTED_ARCH" in
             x64) arch='(amd64|x86_64)' ;;
             arm64) arch='(aarch64|arm64)' ;;
           esac
-          grep -E "os\\.arch = ${arch}[[:space:]]*$" "$RUNNER_TEMP/jvm-host.txt"
-          for release in 8 11 17 21; do
+          for release in 8 11 17 21 23 25; do
+            variable="${JDK_VARIABLE/_21_/_${release}_}"
+            home="${!variable:-}"
+            if [[ -n "$home" ]]; then
+              if [[ "$RUNNER_OS" == Windows ]]; then home="$(cygpath -u "$home")"; fi
+              "$home/bin/java" -XshowSettings:properties -version 2>&1 | tee "$RUNNER_TEMP/jvm-host.txt"
+              version="$release"
+              if [[ "$release" == 8 ]]; then version='1\.8'; fi
+              grep -E "java\\.specification\\.version = ${version}[[:space:]]*$" "$RUNNER_TEMP/jvm-host.txt"
+              grep -E "os\\.arch = ${arch}[[:space:]]*$" "$RUNNER_TEMP/jvm-host.txt"
+              compiler=("$home/bin/javac")
+              echo "Java $release fixture with native $variable"
+            elif (( release <= 21 )); then
+              home="$jdk"
+              compiler=("$jdk/bin/javac" --release "$release")
+              echo "Java $release fixture with JDK 21 --release"
+            else
+              echo "Skipping optional Java $release fixture without $variable"
+              continue
+            fi
             mkdir -p "$root/$release"
-            "$jdk/bin/javac" -proc:none -J-Xmx256m -J-XX:ActiveProcessorCount=2 --release "$release" \
+            "${compiler[@]}" -proc:none -J-Xmx256m -J-XX:ActiveProcessorCount=2 \
               -d "$root/$release" tests/fixtures/jvm/Probe.java
-            "$jdk/bin/javap" -verbose "$root/$release/fixtures/Probe.class" |
+            "$home/bin/javap" -verbose "$root/$release/fixtures/Probe.class" |
               grep -F "major version: $((release + 44))"
           done
           (
