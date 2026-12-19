@@ -188,12 +188,12 @@ export const readArMember = async (
         ? "thin"
         : name.length > header.size
           ? "length"
-          : undefined;
+          : name.length > fileSize - dataOffset
+            ? "truncated"
+            : undefined;
     if (reason !== undefined) return err({ kind: "inline-name", reason });
     if (name.length > options.maxNameBytes)
       return err({ kind: "name-limit", required: name.length });
-    if (name.length > fileSize - dataOffset)
-      return err({ kind: "inline-name", reason: "truncated" });
     const raw = arInlineName(await read(dataOffset, name.length));
     return member(decodedArName(raw), name.length);
   }
