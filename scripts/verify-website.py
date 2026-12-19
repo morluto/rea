@@ -458,7 +458,11 @@ def check_site(site):
     def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
         nonlocal references
         for reference, url, requires_directory in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
-            target = local_target(path, label, reference, url)
+            try:
+                target = local_target(path, label, reference, url)
+            except (OSError, RuntimeError) as error:
+                errors.append(f"{label}: cannot resolve local target: {reference} ({error})")
+                continue
             if target is None:
                 continue
             references += 1

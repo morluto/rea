@@ -578,6 +578,24 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
+    def test_unresolvable_asset_keeps_other_page_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "index.html").write_text('<img src="bad.png"><img src="missing.png">')
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "bad.png":
+                    raise OSError("path too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_site(site)[3]
+            self.assertIn("index.html: cannot resolve local target: bad.png (path too long)", errors)
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
