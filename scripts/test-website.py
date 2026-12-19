@@ -3400,6 +3400,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "<table><caption>Légende</caption><tr><td>Suivant</td></tr></table></main>",
         )
 
+    def test_spoken_control_text_translates_without_changing_machine_values(self):
+        source = ('<div role="slider" aria-valuenow="2" aria-valuetext="Two minutes" '
+                  'aria-roledescription="Playback position" aria-labelledby="player"></div>'
+                  '<span translate="no" aria-valuetext="Original"></span>')
+        messages = {("page:guide", "Two minutes"): "Deux minutes",
+                    ("page:guide", "Playback position"): "Position de lecture"}
+        units = website_i18n.attribute_units(source, "guide")
+        self.assertEqual({unit[:2] for unit in units}, set(messages))
+        self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
+                         source.replace("Two minutes", "Deux minutes")
+                         .replace("Playback position", "Position de lecture"))
+
     def test_visible_choice_and_track_labels_translate_without_changing_values(self):
         source = (
             '<select><optgroup label="Languages"><option label="French" value="fr">FR</option>'
