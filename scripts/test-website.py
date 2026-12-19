@@ -3037,6 +3037,28 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<table><tr><td><em>One<td>Two</table>")
 
+    def test_table_captions_keep_inline_markup_in_one_translation_unit(self):
+        source = (
+            "<main><table><caption>Read <em>this</em> and <code>keep</code> it</caption>"
+            "<tr><td>Cell</td></tr></table>"
+            "<table><caption>Plain caption</caption><tr><td>Next</td></tr></table></main>"
+        )
+        units = ["Read {ph0}this{ph1} and {ph2} it", "Cell", "Plain caption", "Next"]
+        translations = {
+            "Read {ph0}this{ph1} and {ph2} it": "Lire {ph2} puis {ph0}this{ph1}",
+            "Cell": "Cellule", "Plain caption": "Légende", "Next": "Suivant",
+        }
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")], units,
+        )
+        messages = {("page:guide", text): translations[text] for text in units}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><table><caption>Lire <code>keep</code> puis <em>this</em></caption>"
+            "<tr><td>Cellule</td></tr></table>"
+            "<table><caption>Légende</caption><tr><td>Suivant</td></tr></table></main>",
+        )
+
     def test_omitted_paragraphs_close_with_implicit_list_items(self):
         source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
         self.assertEqual(
