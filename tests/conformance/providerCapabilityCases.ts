@@ -49,6 +49,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
   dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
+  visualBasic: {
+    cases: [
+      "tests/acceptance/visualBasicCli.test.ts",
+      "tests/boundary/mcp/visualBasicMcp.test.ts",
+    ],
+  },
   nativeToolchain: {
     cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
