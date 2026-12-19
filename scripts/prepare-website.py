@@ -3,7 +3,6 @@
 from io import BytesIO
 from pathlib import Path
 import json
-import re
 import sys
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
@@ -113,64 +112,28 @@ def site_identity(description):
     ]
 
 
-class SelfClosingHtmlScanner(HeadTitleParser):
-    def __init__(self):
-        super().__init__()
-        self.positions = []
-
-    def handle_startendtag(self, tag, attrs):
-        context = self._templates[-1] if self._templates else self._elements
-        if (
-            tag not in context.HTML_VOID_ELEMENTS
-            and context.namespace_for(tag, attrs) == "html"
-        ):
-            line, column = self.getpos()
-            self.positions.append((line, column + self.get_starttag_text().rindex("/")))
-        super().handle_startendtag(tag, attrs)
-
-
-def expand_self_closing_html(source):
-    """Ignore the self-closing flag on non-void HTML start tags, as browsers do."""
-    if "/>" not in source:
-        return source
-    scanner = SelfClosingHtmlScanner()
-    scanner.feed(source)
-    scanner.close()
-    if not scanner.positions:
-        return source
-    line_offsets = [0, *(match.end() for match in re.finditer("\n", source))]
-    parts = []
-    start = 0
-    for line, column in scanner.positions:
-        slash = line_offsets[line - 1] + column
-        parts.append(source[start:slash])
-        start = slash + 1
-    parts.append(source[start:])
-    return "".join(parts)
-
-
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
-    from bs4 import BeautifulSoup, Comment, SoupStrainer
-    source = expand_self_closing_html(source)
-    def inactive(name, attrs):
-        return name in ("template", "script", "style") or (
-            attrs is not None and (
-                "hidden" in attrs or (attrs.get("aria-hidden") or "").lower() == "true"
-            )
+    from bs4 import BeautifulSoup, Comment
+
+    def inactive(node):
+        return (
+            node.name in ("template", "script", "style")
+            or node.has_attr("hidden")
+            or (node.get("aria-hidden") or "").lower() == "true"
         )
 
-    class BreadcrumbRoots(SoupStrainer):
-        def allow_tag_creation(self, nsprefix, name, attrs):
-            return inactive(name, attrs) or super().allow_tag_creation(nsprefix, name, attrs)
-
-    candidates = BreadcrumbRoots("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())
-    trails = BeautifulSoup(source, "html.parser", parse_only=candidates)
-    trail = next((node for node in trails.find_all("p", class_="breadcrumb", recursive=False)
-                  if not inactive(node.name, node.attrs)), None)
+    document = BeautifulSoup(source, "html5lib")
+    trail = next(
+        (
+            node for node in document.find_all("p", class_="breadcrumb")
+            if not inactive(node) and not any(inactive(parent) for parent in node.parents)
+        ),
+        None,
+    )
     if trail is None:
         return None
-    for hidden in trail.find_all(lambda node: inactive(node.name, node.attrs)):
+    for hidden in trail.find_all(inactive):
         if hidden.parent is not None:
             hidden.decompose()
     for line_break in trail.find_all("br"):

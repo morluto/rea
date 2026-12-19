@@ -80,6 +80,8 @@ class SelfClosingStructureChecks(unittest.TestCase):
             with self.subTest(trail=trail):
                 data = PREPARE.breadcrumb_list(f"<html><body><main>{trail}</main></body></html>", url)
                 self.assertEqual(data["itemListElement"], expected)
+        visible = '<p hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
+        self.assertEqual(PREPARE.breadcrumb_list(visible, url)["itemListElement"], expected)
         hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
 
