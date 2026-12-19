@@ -162,12 +162,16 @@ execution. A 1 MiB projection allowance, also used by other bounded analysis vie
 shorten a requested page; `byte_limited: true` and `coverage.next_offset` identify the
 continuation. A single row or summary that cannot fit returns a resource error;
 retrieve or export the complete parent Evidence. This allowance has no runtime
-override. With `detail` omitted, `procedure_references` returns complete Evidence
-inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and can return a retained summary for larger results. If MCP withholds
-that summary, follow `details.reported_limits.agent_budget.next` to page
-the complete record. Reducing the row count of a references view addresses
+override. With `detail` omitted, `procedure_references` is an
+[agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+In an MCP session that retains Evidence and offers `inspect_analysis_view`, it
+returns complete Evidence inline when it fits the agent result budget and
+otherwise a retained summary. If MCP withholds that summary, follow
+`details.reported_limits.agent_budget.next` to page the complete record.
+Sessions without retention deliver the complete Evidence within the transport
+limit, as does explicit `detail: "complete"`. Explicit `detail: "summary"`
+retains the complete observation and returns selected facts; page it as
+described above. Reducing the row count of a references view addresses
 the separate projection allowance, not the initial tool reply.
 
 `procedure_address`, `procedure_callees`, `procedure_callers` and
