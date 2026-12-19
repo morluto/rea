@@ -382,7 +382,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     truncatedSwfSignature(prefix, fileSize) !== undefined
       ? { state: "recognized", format: "swf" }
       : undefined,
-  when("ntfs-mft", hasMftFileRecordHeader),
+  ({ prefix, fileSize }) =>
+    hasMftFileRecordHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ntfs-mft" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasSystemdJournalHeader(prefix, fileSize)
       ? { state: "recognized", format: "systemd-journal" }
