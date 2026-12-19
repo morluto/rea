@@ -36,6 +36,8 @@
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
+- Report SWF files ending before the final signature byte as truncated with the fixed header’s required byte count. [#21580](https://github.com/morluto/rea/pull/21580). Thanks @XiaoBinGan.
+
 - Report truncated NSO segments with their file offset and available and required byte counts. [#21392](https://github.com/morluto/rea/pull/21392). Thanks @XiaoBinGan.
 
 - Report Android DTBO files cut before the final signature byte as truncated. [#21577](https://github.com/morluto/rea/pull/21577). Thanks @XiaoBinGan.

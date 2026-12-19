@@ -104,7 +104,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
-import { swfSignature } from "./swfSignature.js";
+import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 export const STANDALONE_ARTIFACT_FORMATS = [
@@ -345,7 +345,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     "windows-prefetch",
     (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
   ),
-  when("swf", (prefix) => swfSignature(prefix) !== undefined),
+  ({ prefix, fileSize }) =>
+    swfSignature(prefix) !== undefined ||
+    truncatedSwfSignature(prefix, fileSize) !== undefined
+      ? { state: "recognized", format: "swf" }
+      : undefined,
   when("ntfs-mft", hasMftFileRecordHeader),
   when("systemd-journal", hasSystemdJournalHeader),
   ({ prefix, fileSize }) =>
