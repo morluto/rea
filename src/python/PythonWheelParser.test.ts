@@ -615,6 +615,19 @@ it.each(["P", "PK", "PK\x03", "PK\x07"])(
   },
 );
 
+it("keeps a short retained prefix of a longer file unrecognized", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parsePythonWheel(
+    bufferByteSource(bytes, 2),
+    fixtureArtifact(defaults.path, bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "python-wheel" },
+  });
+});
+
 it("keeps a non-ZIP short prefix unrecognized", async () => {
   for (const bytes of [Buffer.from("PKX"), Buffer.from("XY")]) {
     const failure: unknown = await parse(bytes).catch(
