@@ -5,7 +5,13 @@
 `capture-browser-scenario INPUT_JSON` CLI command. The request is declarative:
 it admits a fixed action vocabulary, explicit HTTP(S) targets, deterministic
 browser settings, explicit storage seeds, and provider-owned
-liveness deadlines. `INPUT_JSON` may be inline JSON or a JSON file path.
+liveness deadlines. Both `capture-browser-scenario` and
+`validate-browser-scenario` accept inline JSON, a JSON file path, or `-`
+to read the scenario from standard input.
+
+In launch mode, the CLI resolves a relative `browser.executable_path` from
+the working directory where you run REA, even when the scenario file lives
+elsewhere. For MCP, supply an absolute executable path.
 
 The minimal request contains only browser launch/connect selection, `start_url`,
 and at least one `actions` entry. Launch `headless` defaults to `true` and can
@@ -58,8 +64,7 @@ budgets; it does not change those liveness deadlines.
 
 `validate-browser-scenario INPUT_JSON` checks one scenario against the same
 `browserScenarioSchema` refinement that `capture_browser_scenario` admits, and
-stops there. `INPUT_JSON` may be inline JSON, a JSON file path, or `-` for
-standard input.
+stops there.
 
 ```bash
 rea validate-browser-scenario ./browser-scenario.json --json
