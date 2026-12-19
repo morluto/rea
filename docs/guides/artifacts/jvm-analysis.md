@@ -115,8 +115,13 @@ byte limit. To raise it, start REA with a larger heap using
 
 REA retries failed cleanup before accepting more work from the provider.
 If publication succeeded, keep the source files and manifest even when
-cleanup reports an error. In MCP, use the Evidence reference from the error
-to recover the publication record from the session bundle.
+cleanup reports an error. Check `details.partial_observation` first. If the
+CLI cannot save a completed export during interruption or cleanup failure,
+it returns the full observation there, even when it exceeds the inline
+budget. Keep that record. Repeating the command with the same destination
+will fail because the directory already exists. In MCP, use the Evidence
+reference from the error to recover the publication record from the session
+bundle.
 
 See the [real provider checks](../../testing-lanes.md#jvm-source-export)
 for the tested workflows and host requirements.
