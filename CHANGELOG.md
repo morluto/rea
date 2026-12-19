@@ -34,6 +34,8 @@
 
 - Resolve responsive image sources and their figure translations on localized website pages. [#21281](https://github.com/morluto/rea/pull/21281). Thanks @XiaoBinGan.
 
+- Keep relative meta refresh URLs reachable on localized website pages.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Reuse verified scheduled qualification receipts from later artifact pages. [#21150](https://github.com/morluto/rea/pull/21150). Thanks @XiaoBinGan.
