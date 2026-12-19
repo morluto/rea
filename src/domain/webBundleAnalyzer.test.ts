@@ -1915,6 +1915,45 @@ it("retains each literal importScripts argument in source order", () => {
   ).toEqual(["first.js", "second.js"]);
 });
 
+it("removes URL userinfo from chunk edge specifiers", () => {
+  const written = [
+    "https://fixture-user:fixture-value@cdn.example.test:8443/a/../static.js?v=1@x#top",
+    "//fixture-user:fixture-value@cdn.example.test/dynamic.js",
+    "https://fixture-user:fixture-value@cdn.example.test/worker.js",
+    "/\t/fixture-user:fixture-value@cdn.example.test/tab.js",
+    "https://fixture-\tuser:fixture-value@cdn.example.test/a/../parsed.js",
+  ];
+  for (const value of written)
+    expect(URL.parse(value, origin)?.password).toBe("fixture-value");
+  const result = analyzeWebBundleFixture(
+    inspection(
+      [
+        `import ${JSON.stringify(written[0])};`,
+        `import(${JSON.stringify(written[1])});`,
+        `importScripts(${JSON.stringify(written[2])}, "./sounds@studio/local.js");`,
+        `import(${JSON.stringify(written[3])});`,
+        `import(${JSON.stringify(written[4])});`,
+      ].join("\n"),
+    ),
+  );
+  expect(
+    result.observations.chunks.edges.map(({ kind, specifier }) => ({
+      kind,
+      specifier,
+    })),
+  ).toEqual([
+    {
+      kind: "static_import",
+      specifier: "https://cdn.example.test:8443/a/../static.js?v=1@x#top",
+    },
+    { kind: "dynamic_import", specifier: "//cdn.example.test/dynamic.js" },
+    { kind: "worker_import", specifier: "https://cdn.example.test/worker.js" },
+    { kind: "worker_import", specifier: "./sounds@studio/local.js" },
+    { kind: "dynamic_import", specifier: "https://cdn.example.test/parsed.js" },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("fixture-value");
+});
+
 it("requires an ambient worker importScripts call for worker chunk edges", () => {
   const result = analyzeWebBundleFixture(
     inspection(`
