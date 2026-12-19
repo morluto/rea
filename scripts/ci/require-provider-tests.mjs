@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const resources = [
@@ -41,12 +41,24 @@ if (!Object.hasOwn(requirements, lane ?? "") || !reportPath)
   );
 const root = resolve(process.cwd());
 const rootPrefix = `${root}${sep}`;
-const reportFile = resolve(root, reportPath);
-if (!reportFile.startsWith(rootPrefix)) {
+const rejectOutsideReport = () => {
   const failure = { code: "report_path_outside_checkout" };
   throw Object.assign(new Error(JSON.stringify(failure)), failure);
+};
+const reportFile = resolve(root, reportPath);
+if (!reportFile.startsWith(rootPrefix)) rejectOutsideReport();
+let resolvedReport;
+try {
+  resolvedReport = await realpath(reportFile);
+} catch (error) {
+  if (error?.code !== "ENOENT") throw error;
 }
-const report = JSON.parse(await readFile(reportFile, "utf8"));
+if (
+  resolvedReport !== undefined &&
+  !resolvedReport.startsWith(`${await realpath(root)}${sep}`)
+)
+  rejectOutsideReport();
+const report = JSON.parse(await readFile(resolvedReport ?? reportFile, "utf8"));
 if (report?.success !== true || !Array.isArray(report.testResults))
   throw new Error(
     "Provider test report is missing a successful test inventory",

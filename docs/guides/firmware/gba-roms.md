@@ -1,12 +1,13 @@
 # Game Boy Advance ROMs
 
 `inspect-artifact` and `extract-artifact` read a Game Boy Advance cartridge
-ROM (`.gba`) offline. The file name does not matter. Recognition needs the
-192-byte header: an ARM `B` at `0x00`, the fixed value `0x96` at `0xB2`, and
-either the boot logo at `0x04..0xA0` or a matching complement check. REA
-compares the logo by SHA-256 digest and does not carry the logo bytes. A
-prefix shorter than the header does not claim the format; a file cut short
-inside the header is refused as truncated with the offset where it ends.
+ROM (`.gba`) offline. The file name does not matter. A complete 192-byte
+header is recognized by an ARM `B` at `0x00`, the fixed value `0x96` at
+`0xB2`, and either the boot logo at `0x04..0xA0` or a matching complement
+check. REA compares the logo by SHA-256 digest and does not carry the logo
+bytes. For a short header, a matching logo or the combination of the ARM
+branch and fixed value is enough to report truncation at the file's end
+offset.
 
 Nothing is executed, decompressed or patched. A logo or complement mismatch
 is reported and left unchanged.
@@ -31,11 +32,19 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
 - `multiboot_layout` and `multiboot`. A multiboot image is sent over the link
   cable into 256 KiB of work RAM at `0x02000000` and repeats this header with
   extra fields at `0xC0..0xE4`. The layout is `possible` when the file fits
-  in 256 KiB and the word at `0xC0` is an ARM `B`; `multiboot` then holds
-  `ram_entry`, `boot_mode`, `slave_id` and `joybus_entry`. A field the file
+  in 256 KiB and the ARM `B` at `0xC0` has a nonnegative target offset.
+  A branch before offset zero leaves `multiboot_layout` at `not-applicable`.
+  When the layout is possible, `multiboot` holds `ram_entry`, `boot_mode`,
+  `slave_id` and `joybus_entry`. A field the file
   ends before is null, not zero. Nothing in the
   header states how an image is booted, so `possible` is not a claim that it
   is a multiboot image.
+
+Check each `target_offset` against `rom_bytes` before trying to read the
+target instruction. REA calculates the branch destination even when the
+file ends before it. For example, a 196-byte file can contain the branch
+at `0xC0` and report `multiboot_layout: "possible"` with a `ram_entry`
+target of `0xE0`. The instruction at that destination is outside the file.
 
 ## Members
 
@@ -73,6 +82,19 @@ reads the stored members, including `program.bin`, to hash them.
 rea inspect-artifact ./game.gba --detail summary --evidence_output gba-evidence.json --json
 rea extract-artifact ./game.gba --json
 ```
+
+## Recover a short cartridge header
+
+If `inspect-artifact` returns `unsupported_target`, check
+`details.failure_kind` and `details.format` before changing tools. For
+`truncated` and `gba-rom`, the reader recognized the cartridge but could
+not finish the header. For example, a capture ending just after the fixed
+byte at `0xB2` reports `offset: 179`, `available_bytes: 179` and
+`required_bytes: 192`. The last value is the full header length. The
+remaining 13 bytes would complete only the header.
+
+Reacquire the full ROM and retry the same command. Padding the capture
+would invent fields such as the complement byte at `0xBD`.
 
 ## Opening the program image
 

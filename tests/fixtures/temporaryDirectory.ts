@@ -10,13 +10,14 @@ import { removeTestWorkspace } from "../support/workspace/workspaceFixture.js";
 
 export const createTestTempDirectory = async (
   prefix: string,
+  registerCleanup: typeof onTestFinished = onTestFinished,
 ): Promise<string> => {
   const canonicalDirectory = await realpath(
     await mkdtemp(
       join(await realpath(tmpdir()), normalizeTestTemporaryPrefix(prefix)),
     ),
   );
-  onTestFinished(async () => {
+  registerCleanup(async () => {
     await removeTestWorkspace(canonicalDirectory);
   });
   return canonicalDirectory;

@@ -45,10 +45,15 @@ sections decompress in turn, the refusal reports no `required_value`. Mach-O sec
 `omissions` gives one row per section name and reason, with a count when
 several sections share it.
 
-`units` lists the requested page. `offset` and `limit` select that page, and
-`page.next_offset` names the next page's `offset`, or is null when the page
-reaches `total_units`. `total_units` counts every framed unit in this file. Each unit
-row gives its offset inside decompressed `.debug_info`, DWARF version, unit
+The request `offset` counts units from zero. For example, in a file with
+three units, `--offset 1 --limit 1` selects the second. If that unit starts
+29 bytes into decompressed `.debug_info`, `units[0].offset` is 29. To read
+the third unit, pass `--offset 2` using `page.next_offset`. This works even
+when compression leaves `units[0].file_offset` null.
+
+`total_units` counts every framed unit in this file. `page.next_offset` is
+null when the page reaches that total. Each unit row gives its byte offset
+inside decompressed `.debug_info`, DWARF version, unit
 type when the header has one, address size, name, `comp_dir`, producer,
 language code and DWARF 5 language name, `dwo_name`, `stmt_list`, and whether
 `DW_AT_low_pc` is present. `file_offset` is null when `.debug_info` is
