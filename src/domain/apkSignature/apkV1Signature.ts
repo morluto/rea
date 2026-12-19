@@ -36,7 +36,7 @@ export type ApkCentralDirectoryError =
     }
   | ParseFailureError<"limit">;
 
-const MAX_V1_SIGNATURE_ENTRIES = 4096;
+export const MAX_V1_SIGNATURE_ENTRIES = 4096;
 
 export const MAX_V1_SIGNERS = 32;
 
@@ -188,6 +188,7 @@ export const centralDirectoryV1SignatureEntries = (
   totalEntries: number,
   apksigRecords: number = totalEntries,
   baseOffset = 0,
+  maxEntries = MAX_V1_SIGNATURE_ENTRIES,
 ): Result<ApkCentralDirectoryScan, ApkCentralDirectoryError> => {
   const end = centralDirectoryOffset + centralDirectorySize;
   if (
@@ -238,14 +239,14 @@ export const centralDirectoryV1SignatureEntries = (
       const rawName = bytes.subarray(nameStart, nameStart + nameLength);
       const name = decodeZipName(rawName);
       if (isV1SignatureMetadataName(name)) {
-        if (entries.length >= MAX_V1_SIGNATURE_ENTRIES)
+        if (entries.length >= maxEntries)
           return err(
             decodeLimit(
               "apk-v1-central-directory",
-              `The central directory holds more than ${String(MAX_V1_SIGNATURE_ENTRIES)} META-INF v1 signing entries.`,
+              `The central directory holds more than ${String(maxEntries)} META-INF v1 signing entries.`,
               {
                 name: "max_v1_signature_entries",
-                maximum: MAX_V1_SIGNATURE_ENTRIES,
+                maximum: maxEntries,
               },
               { offset: baseOffset + at },
             ),

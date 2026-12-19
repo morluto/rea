@@ -144,6 +144,18 @@ describe("APK v1 (JAR) signature detection", () => {
         },
       },
     });
+    const raised = centralDirectoryV1SignatureEntries(
+      bytes,
+      0,
+      bytes.length,
+      many.length,
+      many.length,
+      0,
+      MAX_V1_SIGNATURE_ENTRIES + 1,
+    );
+    expect(raised.ok).toBe(true);
+    if (raised.ok)
+      expect(raised.value.entries).toHaveLength(MAX_V1_SIGNATURE_ENTRIES + 1);
   });
 
   it("detects a v1-signed APK from its META-INF files", () => {

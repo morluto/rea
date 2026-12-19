@@ -162,6 +162,8 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
 
+`inspect_apk_signature` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_output_bytes`, `max_signing_block_pairs`, `max_v1_signature_entries`, `max_v1_signers`, `max_signers`, `max_lineage_nodes` and `max_scheme_elements`). Exact checks (`max_file_bytes`, `max_v1_signers` and the exact serialized `max_output_bytes` check) include `required_value`; early-stop scans and the conservative pre-materialization output estimate omit it. Omitted budget parameters stay omitted from Evidence `parameters`. See [APK signature schemes](../apk-signature.md#bounds-and-errors).
+
 ### Native table structure budget
 
 `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`, `inspect_kernel_module`, `inspect_elf_debug_link`,
