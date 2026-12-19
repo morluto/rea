@@ -2829,6 +2829,16 @@ class WebsiteTranslationChecks(unittest.TestCase):
             ]
             self.assertEqual(len(set(outputs)), 1)
 
+    def test_table_header_abbr_is_localized_without_changing_other_attributes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = ('<table><tr><th abbr="Amount">Total</th></tr></table>'
+                      '<div abbr="Amount"></div><th translate="no" abbr="Amount">Fixed</th>')
+            messages = {("page:guide", "Amount"): "Montant"}
+            units = website_i18n.attribute_units(source, "guide")
+            self.assertEqual([unit[1] for unit in units], ["Amount"])
+            self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
+                             source.replace("Amount", "Montant", 1))
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
