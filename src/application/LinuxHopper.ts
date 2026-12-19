@@ -4,11 +4,26 @@ import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscov
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
 import type { HopperInstallFailureReason } from "./SetupInstallFailure.js";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
-import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
+import {
+  boundedStopLiveness,
+  execFileBoundedOutput,
+  restoreTerminalMode,
+  type BoundedStopTransaction,
+  type BoundedTerminalClose,
+} from "../process/ExecFileBoundedOutput.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -43,6 +58,8 @@ import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLaunch
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
+const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
+const PACKAGE_STOP_GRACE_SECONDS = 5;
 const SUPPORTED_RELEASE_ARCHITECTURE: NodeJS.Architecture = "x64";
 
 export const LINUX_HOPPER_SETUP_HOSTS =
@@ -130,12 +147,14 @@ export const linuxHopperInstallDisclosure = (
         family,
         `<verified-hopper.${family}>`,
         isRoot,
+        true,
       ),
       ...(family === "deb"
         ? [
             debianPythonLibraryCommand(
               "<libpython matching /usr/bin/python3, if not loadable>",
               isRoot,
+              true,
             ),
           ]
         : []),
@@ -171,22 +190,41 @@ export interface LinuxPackageInstallFailure {
   readonly stdout: string;
   readonly stderr: string;
   readonly outputTruncated: boolean;
+  readonly completionWindow?: {
+    readonly timeoutMs: number;
+    readonly signalDelivered: boolean;
+  };
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  readonly censusIncomplete?: true;
+}
+
+interface PackageArchiveHold {
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  readonly censusIncomplete?: true;
+  readonly terminalCloses?: readonly BoundedTerminalClose[];
+  readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
 }
 
 type LinuxPackageCommandOutcome =
-  | { readonly status: "installed" }
-  | {
+  | ({ readonly status: "installed" } & PackageArchiveHold)
+  | ({
       readonly status: "failed";
       readonly failure: LinuxPackageInstallFailure;
-    };
+    } & PackageArchiveHold);
 
 export type LinuxPackageInstallOutcome =
   | LinuxPackageCommandOutcome
-  | { readonly status: "cancelled"; readonly cause: unknown }
-  | {
+  | ({
+      readonly status: "cancelled";
+      readonly cause: unknown;
+      readonly failure?: LinuxPackageInstallFailure;
+    } & PackageArchiveHold)
+  | ({
       readonly status: "runtime_unavailable";
       readonly failure: LinuxHopperPythonError;
-    };
+    } & PackageArchiveHold);
 
 export interface LinuxHopperInstallHost {
   distribution(): Promise<LinuxDistribution | undefined>;
@@ -253,6 +291,8 @@ const operationFailure = (
 export type LinuxHopperInstallResult =
   | ({ readonly status: "installed"; readonly launcherPath: string } & {
       readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
+      readonly terminalCloses?: readonly BoundedTerminalClose[];
+      readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
     })
   | ({
       readonly status: "failed";
@@ -279,11 +319,19 @@ export type LinuxHopperInstallResult =
       readonly download?: HopperRequestFailure;
       readonly cancellationReason?: unknown;
       readonly distribution?: LinuxDistribution;
-    } & { readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure });
+    } & {
+      readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
+      readonly terminalCloses?: readonly BoundedTerminalClose[];
+      readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
+    });
 
 export interface LinuxHopperTemporaryCleanupFailure {
   readonly path: string;
   readonly reason: string;
+  readonly retainUntil?: "transaction-exit";
+  readonly transaction?: BoundedStopTransaction;
+  readonly descendants?: readonly BoundedStopTransaction[];
+  readonly censusIncomplete?: true;
 }
 
 export class LinuxHopperTemporaryCleanupOwner {
@@ -298,9 +346,25 @@ export class LinuxHopperTemporaryCleanupOwner {
 
   async retry(
     cleanup: (path: string) => Promise<void>,
+    liveness: (
+      transaction: BoundedStopTransaction,
+    ) => "running" | "exited" | "unreadable" = boundedStopLiveness,
   ): Promise<AnalysisCleanupObservation | undefined> {
     const failures: string[] = [];
-    for (const path of this.pending.keys()) {
+    for (const [path, failure] of this.pending) {
+      const identities = [
+        ...(failure.transaction === undefined ? [] : [failure.transaction]),
+        ...(failure.descendants ?? []),
+      ];
+      if (
+        failure.retainUntil === "transaction-exit" &&
+        (failure.censusIncomplete === true ||
+          identities.length === 0 ||
+          identities.some((identity) => liveness(identity) !== "exited"))
+      ) {
+        failures.push(`${path} remains: ${failure.reason}`);
+        continue;
+      }
       try {
         await cleanup(path);
         this.pending.delete(path);
@@ -319,6 +383,51 @@ export class LinuxHopperTemporaryCleanupOwner {
         };
   }
 }
+
+export class LinuxHopperTerminalCloseOwner {
+  readonly #pending: BoundedTerminalClose[] = [];
+
+  retain(closes: readonly BoundedTerminalClose[]): void {
+    this.#pending.push(...closes);
+  }
+
+  async retry(): Promise<AnalysisCleanupObservation | undefined> {
+    const retained: BoundedTerminalClose[] = [];
+    const reasons: string[] = [];
+    for (const close of this.#pending) {
+      try {
+        if (close.restore !== undefined)
+          await restoreTerminalMode(close.handle.handle.fd, close.restore);
+        await close.handle.close();
+      } catch (cause: unknown) {
+        retained.push({
+          handle: close.handle,
+          cause,
+          ...(close.restore === undefined ? {} : { restore: close.restore }),
+        });
+        reasons.push(errorMessage(cause));
+      }
+    }
+    this.#pending.length = 0;
+    this.#pending.push(...retained);
+    return retained.length === 0
+      ? undefined
+      : {
+          reason: `The caller terminal stayed open: ${reasons.join("; ")}`,
+          resources: retained.map(() => "/dev/tty"),
+        };
+  }
+}
+
+export const retainLinuxHopperTerminalCloses = (
+  owner: LinuxHopperTerminalCloseOwner,
+  result: { readonly terminalCloses?: readonly BoundedTerminalClose[] },
+): boolean => {
+  const closes = result.terminalCloses;
+  if (closes === undefined || closes.length === 0) return false;
+  owner.retain(closes);
+  return true;
+};
 
 export type LinuxHopperLauncherStatus =
   | "ready"
@@ -390,6 +499,85 @@ export const readLinuxDistribution = async (
   }
 };
 
+const archiveHoldCleanup = (
+  path: string,
+  hold: PackageArchiveHold | undefined,
+): LinuxHopperTemporaryCleanupFailure | undefined => {
+  if (hold === undefined) return undefined;
+  const transaction = hold.unfinishedTransaction;
+  const descendants = hold.unfinishedDescendants;
+  const identified =
+    transaction !== undefined ||
+    (descendants !== undefined && descendants.length > 0);
+  if (!identified && hold.censusIncomplete !== true) return undefined;
+  return {
+    path,
+    reason:
+      "The package transaction may still be running and can still read this directory.",
+    retainUntil: "transaction-exit",
+    ...(transaction === undefined ? {} : { transaction }),
+    ...(descendants === undefined || descendants.length === 0
+      ? {}
+      : { descendants }),
+    ...(hold.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
+  };
+};
+
+const attachTerminalCloses = (
+  result: LinuxHopperInstallResult,
+  hold: PackageArchiveHold | undefined,
+): LinuxHopperInstallResult => {
+  const terminalCloses = hold?.terminalCloses;
+  const directoryCleanups = hold?.directoryCleanups;
+  return {
+    ...result,
+    ...(terminalCloses === undefined || terminalCloses.length === 0
+      ? {}
+      : { terminalCloses }),
+    ...(directoryCleanups === undefined || directoryCleanups.length === 0
+      ? {}
+      : { directoryCleanups }),
+  };
+};
+
+const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
+  ...(hold.unfinishedTransaction === undefined
+    ? {}
+    : { unfinishedTransaction: hold.unfinishedTransaction }),
+  ...(hold.unfinishedDescendants === undefined ||
+  hold.unfinishedDescendants.length === 0
+    ? {}
+    : { unfinishedDescendants: hold.unfinishedDescendants }),
+  ...(hold.censusIncomplete === true
+    ? { censusIncomplete: true as const }
+    : {}),
+  ...(hold.terminalCloses === undefined || hold.terminalCloses.length === 0
+    ? {}
+    : { terminalCloses: hold.terminalCloses }),
+  ...(hold.directoryCleanups === undefined ||
+  hold.directoryCleanups.length === 0
+    ? {}
+    : { directoryCleanups: hold.directoryCleanups }),
+});
+
+const retainedStagingCleanup = (
+  result: LinuxHopperInstallResult,
+  path: string,
+  installedHold: PackageArchiveHold | undefined,
+): LinuxHopperTemporaryCleanupFailure | undefined => {
+  if (result.status !== "installed" && result.status !== "failed")
+    return undefined;
+  const failure =
+    result.status === "failed" ? result.packageFailure : undefined;
+  const current = failure === undefined ? {} : holdSpread(failure);
+  return archiveHoldCleanup(
+    path,
+    mergeArchiveHold(installedHold ?? {}, current),
+  );
+};
+
 export const installLinuxHopper = async (
   host: LinuxHopperInstallHost,
   options: {
@@ -406,6 +594,7 @@ export const installLinuxHopper = async (
       ...(distribution === undefined ? {} : { distribution }),
     };
   let temporary: string | undefined;
+  let installedHold: PackageArchiveHold | undefined;
   let result: LinuxHopperInstallResult;
   let stage: Extract<LinuxHopperInstallResult, { status: "failed" }>["reason"] =
     "release_metadata";
@@ -474,8 +663,9 @@ export const installLinuxHopper = async (
         archive,
         options,
       );
+      installedHold = holdSpread(install);
       if (install.status === "cancelled")
-        return cancelledInstall(install.cause);
+        return cancelledInstall(install.cause, install.failure);
       if (install.status === "failed")
         return {
           status: "failed",
@@ -507,7 +697,10 @@ export const installLinuxHopper = async (
           reason:
             launcherStatus === "missing" ? "launcher_missing" : launcherStatus,
         };
-      return { status: "installed", launcherPath };
+      return {
+        status: "installed",
+        launcherPath,
+      };
     })();
   } catch (cause: unknown) {
     const cancelled = isAbortOf(cause, options.signal);
@@ -518,7 +711,10 @@ export const installLinuxHopper = async (
       ...(cancelled ? { cancellationReason: options.signal?.reason } : {}),
     };
   }
+  result = attachTerminalCloses(result, installedHold);
   if (temporary === undefined) return result;
+  const retained = retainedStagingCleanup(result, temporary, installedHold);
+  if (retained !== undefined) return { ...result, cleanupFailure: retained };
   try {
     await host.cleanup(temporary);
     return result;
@@ -648,36 +844,127 @@ const closePublisherAndRetainedScopes = async (
 export const linuxSharedLibrariesAvailable = (output: string): boolean =>
   !/(?:=>\s+not found|error while loading shared libraries)/iu.test(output);
 
+const mergeArchiveHold = (
+  left: PackageArchiveHold,
+  right: PackageArchiveHold,
+): PackageArchiveHold => {
+  const descendants = [
+    ...(left.unfinishedTransaction !== undefined &&
+    right.unfinishedTransaction !== undefined
+      ? [left.unfinishedTransaction]
+      : []),
+    ...(left.unfinishedDescendants ?? []),
+    ...(right.unfinishedDescendants ?? []),
+  ];
+  const transaction = right.unfinishedTransaction ?? left.unfinishedTransaction;
+  return {
+    ...(transaction === undefined
+      ? {}
+      : { unfinishedTransaction: transaction }),
+    ...(descendants.length === 0 ? {} : { unfinishedDescendants: descendants }),
+    ...(left.censusIncomplete === true || right.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
+    ...terminalClosesSpread(left, right),
+    ...directoryCleanupsSpread(left, right),
+  };
+};
+
+const directoryCleanupsSpread = (
+  ...holds: readonly PackageArchiveHold[]
+): {
+  readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
+} => {
+  const directoryCleanups = holds.flatMap(
+    (hold) => hold.directoryCleanups ?? [],
+  );
+  return directoryCleanups.length === 0 ? {} : { directoryCleanups };
+};
+
+const terminalClosesSpread = (
+  ...holds: readonly PackageArchiveHold[]
+): { readonly terminalCloses?: readonly BoundedTerminalClose[] } => {
+  const terminalCloses = holds.flatMap((hold) => hold.terminalCloses ?? []);
+  return terminalCloses.length === 0 ? {} : { terminalCloses };
+};
+
+const installedPackage = (
+  hold: PackageArchiveHold,
+): LinuxPackageInstallOutcome => ({
+  status: "installed",
+  ...holdSpread(hold),
+});
+
+const withPriorHold = (
+  outcome: Exclude<LinuxPackageInstallOutcome, { status: "installed" }>,
+  prior: PackageArchiveHold,
+): LinuxPackageInstallOutcome => ({
+  ...outcome,
+  ...holdSpread(prior),
+  ...terminalClosesSpread(prior, outcome),
+  ...directoryCleanupsSpread(prior, outcome),
+});
+
 const installSystemPackage = async (
   family: LinuxPackageFamily,
   archive: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<LinuxPackageInstallOutcome> => {
-  const cancelled = (): LinuxPackageInstallOutcome => ({
+  const cancelled = (): Extract<
+    LinuxPackageInstallOutcome,
+    { status: "cancelled" }
+  > => ({
     status: "cancelled",
     cause: signal?.reason,
   });
   const isRoot = process.getuid?.() === 0;
-  for (const command of linuxPackageManagerCommands(family, archive, isRoot)) {
-    if (isAborted(signal)) return cancelled();
-    const result = await runPackageManagerCommand(command, environment);
-    if (result.status === "failed") return result;
+  const probe = isRoot
+    ? ({ available: false } as const)
+    : await callerTerminalAvailable();
+  const interactive = probe.available;
+  let hold: PackageArchiveHold =
+    probe.available && probe.terminalClose !== undefined
+      ? { terminalCloses: [probe.terminalClose] }
+      : {};
+  for (const command of linuxPackageManagerCommands(
+    family,
+    archive,
+    isRoot,
+    interactive,
+  )) {
+    if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+    let result;
+    try {
+      result = await runPackageManagerCommand(command, environment, signal);
+    } catch (cause) {
+      return withPriorHold(commandPreparationFailure(command, cause), hold);
+    }
+    if (result.status !== "installed") return withPriorHold(result, hold);
+    hold = mergeArchiveHold(hold, result);
   }
-  if (isAborted(signal)) return cancelled();
-  if (family !== "deb") return { status: "installed" };
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (family !== "deb") return installedPackage(hold);
 
   const python = await inspectLinuxHopperPythonRuntime(environment, signal);
-  if (isAborted(signal)) return cancelled();
-  if (!python.ok) return pythonInspectionFailure(python.error);
-  if (python.value.library.status === "loadable")
-    return { status: "installed" };
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (!python.ok)
+    return withPriorHold(pythonInspectionFailure(python.error), hold);
+  if (python.value.library.status === "loadable") return installedPackage(hold);
   if (python.value.library.status === "unknown")
-    return {
-      status: "runtime_unavailable",
-      failure: linuxHopperPythonUnavailable(python.value.library),
-    };
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: linuxHopperPythonUnavailable(python.value.library),
+      },
+      hold,
+    );
   const packageName = "libpython" + python.value.version.join(".");
+  const libraryCommand = debianPythonLibraryCommand(
+    packageName,
+    isRoot,
+    interactive,
+  );
   const libraryPath = python.value.library.path;
   if (
     posix.basename(libraryPath) !== packageName + ".so.1.0" ||
@@ -685,31 +972,48 @@ const installSystemPackage = async (
       posix.dirname(libraryPath),
     )
   )
-    return {
-      status: "runtime_unavailable",
-      failure: new LinuxHopperPythonError(
-        "configuration_unknown",
-        "Cannot determine the matching APT runtime package for " +
-          libraryPath +
-          ". Repair this interpreter's shared runtime before retrying.",
-      ),
-    };
-  if (isAborted(signal)) return cancelled();
-  const installed = await runPackageManagerCommand(
-    debianPythonLibraryCommand(packageName, isRoot),
-    environment,
-  );
-  if (installed.status === "failed") return installed;
-  if (isAborted(signal)) return cancelled();
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: new LinuxHopperPythonError(
+          "configuration_unknown",
+          "Cannot determine the matching APT runtime package for " +
+            libraryPath +
+            ". Repair this interpreter's shared runtime before retrying.",
+        ),
+      },
+      hold,
+    );
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  let installed;
+  try {
+    installed = await runPackageManagerCommand(
+      libraryCommand,
+      environment,
+      signal,
+    );
+  } catch (cause) {
+    return withPriorHold(
+      commandPreparationFailure(libraryCommand, cause),
+      hold,
+    );
+  }
+  if (installed.status !== "installed") return withPriorHold(installed, hold);
+  hold = mergeArchiveHold(hold, installed);
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   const verified = await inspectLinuxHopperPythonRuntime(environment, signal);
-  if (isAborted(signal)) return cancelled();
-  if (!verified.ok) return pythonInspectionFailure(verified.error);
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (!verified.ok)
+    return withPriorHold(pythonInspectionFailure(verified.error), hold);
   if (verified.value.library.status !== "loadable")
-    return {
-      status: "runtime_unavailable",
-      failure: linuxHopperPythonUnavailable(verified.value.library),
-    };
-  return { status: "installed" };
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: linuxHopperPythonUnavailable(verified.value.library),
+      },
+      hold,
+    );
+  return installedPackage(hold);
 };
 
 const publisherFailure = (
@@ -723,15 +1027,19 @@ const publisherFailure = (
   ...(error.download === undefined ? {} : { download: error.download }),
 });
 
-const cancelledInstall = (cause: unknown): LinuxHopperInstallResult => ({
+const cancelledInstall = (
+  cause: unknown,
+  packageFailure?: LinuxPackageInstallFailure,
+): LinuxHopperInstallResult => ({
   status: "failed",
   reason: "cancelled",
   cancellationReason: cause,
+  ...(packageFailure === undefined ? {} : { packageFailure }),
 });
 
 const pythonInspectionFailure = (
   failure: LinuxHopperPythonError,
-): LinuxPackageInstallOutcome =>
+): Exclude<LinuxPackageInstallOutcome, { status: "installed" }> =>
   failure.reason === "cancelled"
     ? { status: "cancelled", cause: failure.cause }
     : { status: "runtime_unavailable", failure };
@@ -739,44 +1047,255 @@ const pythonInspectionFailure = (
 interface PackageCommand {
   readonly executable: string;
   readonly args: readonly string[];
+  readonly completionBounded: boolean;
+  readonly privilegedStop: boolean;
+  readonly relayTerminal?: boolean;
 }
+
+const timeoutCommand = (
+  executable: string,
+  args: readonly string[],
+  foreground = false,
+): PackageCommand => ({
+  executable: "/usr/bin/timeout",
+  args: [
+    ...(foreground ? ["--foreground"] : []),
+    "--signal=TERM",
+    `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
+    `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
+    executable,
+    ...args,
+  ],
+  completionBounded: true,
+  privilegedStop: true,
+});
+
+const posixShellQuote = (value: string): string =>
+  `'${value.replaceAll("'", `'\\''`)}'`;
+
+export const linuxPackageTerminalShell = [
+  'trap "" INT QUIT',
+  "tty=/dev/tty",
+  "cleanup() {",
+  "  trap - EXIT TERM HUP",
+  '  if [ -n "${reader-}" ]; then',
+  '    parent=$(ps -o ppid= -p "$reader" 2>/dev/null | tr -d " ")',
+  '    if [ "$parent" = "$$" ]; then',
+  '      kill "$reader" 2>/dev/null',
+  "    fi",
+  '    wait "$reader" 2>/dev/null',
+  "  fi",
+  "}",
+  "finish() { cleanup; exit 143; }",
+  "trap cleanup EXIT",
+  "trap finish TERM HUP",
+  "status=0",
+  'if [ -z "${2-}" ]; then exit 125; fi',
+  "dir=$2",
+  'mkdir -p "$dir" || exit 125',
+  'if [ "$status" -eq 0 ]; then',
+  "  fifo=$dir/in",
+  '  mkfifo "$fifo" || status=125',
+  "fi",
+  'if [ "$status" -eq 0 ]; then',
+  '  cat "$tty" > "$fifo" &',
+  "  reader=$!",
+  '  setsid -w script -q -e -c "$1" /dev/null < "$fifo"',
+  "  status=$?",
+  "fi",
+  "cleanup",
+  'exit "$status"',
+].join("\n");
+
+const terminalAuthorizedCommand = (
+  executable: string,
+  args: readonly string[],
+): PackageCommand => {
+  const bounded = timeoutCommand("pkexec", [executable, ...args], true);
+  const inner = [bounded.executable, ...bounded.args]
+    .map(posixShellQuote)
+    .join(" ");
+  return {
+    executable: "/bin/sh",
+    args: ["-c", linuxPackageTerminalShell, "sh", inner],
+    completionBounded: true,
+    privilegedStop: false,
+    relayTerminal: true,
+  };
+};
+
+export const callerTerminalAvailable = async (): Promise<
+  | { readonly available: false }
+  | { readonly available: true; readonly terminalClose?: BoundedTerminalClose }
+> => {
+  let terminal: OwnedFileHandle<FileHandle> | undefined;
+  try {
+    terminal = new OwnedFileHandle(await open("/dev/tty", "r+"));
+  } catch {
+    return { available: false };
+  }
+  try {
+    await terminal.close();
+    return { available: true };
+  } catch (cause) {
+    return { available: true, terminalClose: { handle: terminal, cause } };
+  }
+};
+
+const unprivilegedPackageCommand = (
+  executable: string,
+  args: readonly string[],
+): PackageCommand => ({
+  ...timeoutCommand("pkexec", [executable, ...args]),
+  privilegedStop: false,
+});
 
 const withPackagePrivilege = (
   executable: string,
   args: readonly string[],
   isRoot: boolean,
-): PackageCommand =>
-  isRoot
-    ? { executable, args }
-    : { executable: "pkexec", args: [executable, ...args] };
+  interactive: boolean,
+): PackageCommand => {
+  if (isRoot) return timeoutCommand(executable, args);
+  if (!interactive) return unprivilegedPackageCommand(executable, args);
+  return terminalAuthorizedCommand(executable, args);
+};
 
 const debianPythonLibraryCommand = (
   packageName: string,
   isRoot: boolean,
+  interactive: boolean,
 ): PackageCommand =>
-  withPackagePrivilege("apt-get", ["install", "-y", packageName], isRoot);
+  withPackagePrivilege(
+    "apt-get",
+    ["install", "-y", packageName],
+    isRoot,
+    interactive,
+  );
+
+const commandPreparationFailure = (
+  command: PackageCommand,
+  cause: unknown,
+): Extract<LinuxPackageInstallOutcome, { status: "failed" }> => ({
+  status: "failed",
+  failure: {
+    command: formatCommandForDisplay(command),
+    exitCode: null,
+    stdout: "",
+    stderr: errorMessage(cause),
+    outputTruncated: false,
+  },
+});
 
 const runPackageManagerCommand = async (
   command: PackageCommand,
   environment: Readonly<NodeJS.ProcessEnv>,
-): Promise<LinuxPackageCommandOutcome> => {
-  const output = await execFileBoundedOutput(command.executable, command.args, {
-    env: environment,
-    limit: PACKAGE_MANAGER_OUTPUT_BYTES,
+  signal?: AbortSignal,
+): Promise<
+  | LinuxPackageCommandOutcome
+  | Extract<LinuxPackageInstallOutcome, { status: "cancelled" }>
+> => {
+  if (isAborted(signal)) return { status: "cancelled", cause: signal.reason };
+  const relayDirectory =
+    command.relayTerminal === true
+      ? await mkdtemp(join(tmpdir(), "rea-hopper-tty-"))
+      : undefined;
+  let relayDirectoryFailure: LinuxHopperTemporaryCleanupFailure | undefined;
+  let output;
+  try {
+    output = await execFileBoundedOutput(
+      command.executable,
+      relayDirectory === undefined
+        ? command.args
+        : [...command.args, relayDirectory],
+      {
+        env: environment,
+        limit: PACKAGE_MANAGER_OUTPUT_BYTES,
+        timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+        ...(command.relayTerminal === true
+          ? { session: "inherit" as const, relayTerminal: true }
+          : {}),
+      },
+    );
+  } finally {
+    if (relayDirectory !== undefined) {
+      try {
+        await rm(relayDirectory, { recursive: true, force: true });
+      } catch (cause: unknown) {
+        relayDirectoryFailure = {
+          path: relayDirectory,
+          reason: errorMessage(cause),
+        };
+      }
+    }
+  }
+  const unconfirmedWrappedStop =
+    command.completionBounded &&
+    output.stopped === undefined &&
+    (output.exitCode === 124 ||
+      output.exitCode === "SIGKILL" ||
+      output.exitCode === 137);
+  const archiveHold: PackageArchiveHold = holdSpread({
+    ...(output.unfinishedTransaction === undefined
+      ? {}
+      : { unfinishedTransaction: output.unfinishedTransaction }),
+    ...(output.unfinishedDescendants === undefined ||
+    output.unfinishedDescendants.length === 0
+      ? {}
+      : { unfinishedDescendants: output.unfinishedDescendants }),
+    ...(output.censusIncomplete === true || unconfirmedWrappedStop
+      ? { censusIncomplete: true as const }
+      : {}),
+    ...(output.terminalClose === undefined
+      ? {}
+      : { terminalCloses: [output.terminalClose] }),
+    ...(relayDirectoryFailure === undefined
+      ? {}
+      : { directoryCleanups: [relayDirectoryFailure] }),
   });
-  return output.exitCode === 0
-    ? { status: "installed" }
-    : {
-        status: "failed",
-        failure: {
-          command: formatCommandForDisplay(command),
-          exitCode: output.exitCode,
-          stdout: output.stdout,
-          stderr: output.stderr,
-          outputTruncated: output.outputTruncated,
-        },
-      };
+  if (output.exitCode === 0) return { status: "installed", ...archiveHold };
+  const windowElapsed =
+    output.stopped === "timeout" ||
+    (command.completionBounded && output.exitCode === 124);
+  const ownStatus =
+    typeof output.exitCode === "number" &&
+    !(command.completionBounded && output.exitCode === 124);
+  const stopConfirmed =
+    output.stopped === "timeout"
+      ? output.signalDelivered === true
+      : command.privilegedStop;
+  const stopUndelivered = windowElapsed && !stopConfirmed;
+  const failure: LinuxPackageInstallFailure = {
+    command: formatCommandForDisplay(command),
+    exitCode: output.exitCode,
+    stdout: output.stdout,
+    stderr: output.stderr,
+    outputTruncated: output.outputTruncated,
+    ...(windowElapsed
+      ? {
+          completionWindow: {
+            timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+            signalDelivered: stopConfirmed,
+          },
+        }
+      : {}),
+    ...processHold(archiveHold),
+  };
+  if (windowElapsed && isAborted(signal) && !ownStatus && !stopUndelivered)
+    return {
+      status: "cancelled",
+      cause: signal.reason,
+      failure,
+      ...archiveHold,
+    };
+  return { status: "failed", failure, ...archiveHold };
 };
+
+const processHold = ({
+  terminalCloses: _terminalCloses,
+  directoryCleanups: _directoryCleanups,
+  ...process
+}: PackageArchiveHold): PackageArchiveHold => process;
 
 const formatCommandForDisplay = (command: PackageCommand): string =>
   [command.executable, ...command.args]
@@ -789,6 +1308,7 @@ const linuxPackageManagerCommands = (
   family: LinuxPackageFamily,
   archive: string,
   isRoot: boolean,
+  interactive: boolean,
 ): readonly PackageCommand[] => {
   const runtimeDependencies =
     family === "deb"
@@ -817,7 +1337,12 @@ const linuxPackageManagerCommands = (
   return commands.map((command) => {
     const executable = command[0];
     if (executable === undefined) throw new Error("package command is empty");
-    return withPackagePrivilege(executable, command.slice(1), isRoot);
+    return withPackagePrivilege(
+      executable,
+      command.slice(1),
+      isRoot,
+      interactive,
+    );
   });
 };
 

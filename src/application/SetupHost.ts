@@ -31,6 +31,8 @@ import {
 import {
   installLinuxHopper,
   LinuxHopperTemporaryCleanupOwner,
+  LinuxHopperTerminalCloseOwner,
+  retainLinuxHopperTerminalCloses,
   systemLinuxHopperInstallHost,
 } from "./LinuxHopper.js";
 import { installMacHopper, systemMacHopperInstallHost } from "./MacHopper.js";
@@ -146,6 +148,7 @@ export const systemSetupHost = (
     linuxDistribution,
   );
   const pendingLinuxHopperCleanup = new LinuxHopperTemporaryCleanupOwner();
+  const pendingTerminalCloses = new LinuxHopperTerminalCloseOwner();
   const macCleanup = {
     rejectedPrefix: "Hopper host cleanup failed",
     close: async () => macHopperHost?.close?.(),
@@ -153,6 +156,10 @@ export const systemSetupHost = (
   const temporaryCleanup = {
     rejectedPrefix: "Linux Hopper cleanup retry failed",
     close: () => pendingLinuxHopperCleanup.retry(linuxHopperHost.cleanup),
+  };
+  const terminalCleanup = {
+    rejectedPrefix: "Linux Hopper terminal cleanup failed",
+    close: () => pendingTerminalCloses.retry(),
   };
   const publisherCleanup = {
     rejectedPrefix: "Linux Hopper publisher cleanup failed",
@@ -168,6 +175,7 @@ export const systemSetupHost = (
       close: async () => doctorHost.close?.(),
     },
     temporaryCleanup,
+    terminalCleanup,
     publisherCleanup,
     { close: () => resources.close() },
   ]);
@@ -247,10 +255,17 @@ export const systemSetupHost = (
               linuxHopperHost,
               cancellation,
             );
-            if (result.cleanupFailure !== undefined) {
+            if (retainLinuxHopperTerminalCloses(pendingTerminalCloses, result))
+              cleanup.admit(terminalCleanup);
+            if (result.cleanupFailure !== undefined)
               pendingLinuxHopperCleanup.retain(result.cleanupFailure);
+            for (const failure of result.directoryCleanups ?? [])
+              pendingLinuxHopperCleanup.retain(failure);
+            if (
+              result.cleanupFailure !== undefined ||
+              (result.directoryCleanups?.length ?? 0) > 0
+            )
               cleanup.admit(temporaryCleanup);
-            }
             if (result.status === "installed")
               return { status: "installed", launcherPath: result.launcherPath };
             const failure = setupInstallFailure(result.reason, {
