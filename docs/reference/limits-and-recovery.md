@@ -101,6 +101,13 @@ page runs a fresh discovery on that device.
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
+`inspect_cargo_manifest` accepts per-call `max_file_bytes` and `max_fact_bytes`
+(each default 32 MiB, range `1..268435456` bytes). Exceeding either budget
+returns `details.limit` (`control_kind: "parameter"`, `applies_at: "next_call"`)
+instead of a `fixed_ceiling` refusal. File-size refusals include the observed
+file length as `required_value` when it is a safe integer; `max_fact_bytes`
+stops at the first excess inventory step and omits `required_value`.
+
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
 payload input, decoded output, native-section reads, and AMDGPU note/structure

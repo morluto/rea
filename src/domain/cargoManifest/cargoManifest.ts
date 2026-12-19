@@ -1,9 +1,31 @@
 import { z } from "zod";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetLimitFor,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 export const CARGO_MANIFEST_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const CARGO_MANIFEST_FACT_BYTES = 32 * 1024 * 1024;
+export const CARGO_MANIFEST_BUDGETS = {
+  max_file_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: CARGO_MANIFEST_MAX_FILE_BYTES,
+    unit: "bytes",
+  },
+  max_fact_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: CARGO_MANIFEST_FACT_BYTES,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+export type CargoManifestBudget = keyof typeof CARGO_MANIFEST_BUDGETS;
+
+export const cargoManifestBudgetLimit =
+  parameterBudgetLimitFor<CargoManifestBudget>(CARGO_MANIFEST_BUDGETS);
 export const CARGO_MANIFEST_OPERATION = "inspect_cargo_manifest" as const;
 export const CARGO_MANIFEST_PROVIDER = {
   id: "rea-cargo-manifest",
