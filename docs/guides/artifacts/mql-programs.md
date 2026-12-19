@@ -82,10 +82,18 @@ is unknown. Use the `.stored` file to examine the payload as stored.
 
 ## Failures and limitations
 
-A file shorter than the 0x2E8-byte header, or a resource table that starts
-inside the header, ends past the file, or whose declared section does not end
-at the end of the file, is refused with its offset and field. A payload range
-that ends past the file is omitted and reported as a limitation, and coverage
+Check `resource_count` before interpreting a resource table offset. With a
+zero count, REA reports `resource_section: null` and treats all bytes after
+the header as the body. A nonzero table offset or section size in this case
+adds a limitation. For example, an offset of 0x20 with zero resources leaves
+the body available, while the same offset with one resource fails because
+the table would start inside the header.
+
+REA refuses a file shorter than the 0x2E8-byte header. For a nonempty table,
+it also refuses a table that ends past the file or a declared section that
+does not end at the file boundary. These failures identify the offset and
+field. A payload range that ends past the file is omitted and reported as
+a limitation, and coverage
 becomes `unknown`. A program declaring more than 65,536 resources is refused at
 the fixed MQL program resource record allowance; see
 [analysis settings, limits, and recovery](../../reference/limits-and-recovery.md).
