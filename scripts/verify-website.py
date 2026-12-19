@@ -169,6 +169,8 @@ def check_repository_links(root):
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
             raw_prefix = RAW_REPOSITORY_ROUTES.get(url.hostname)
+            if raw_prefix is not None:
+                url = url._replace(path=re.sub(r"^/(?ai:morluto/rea)/", "/morluto/rea/", url.path))
             if raw_prefix is not None and url.path.startswith(raw_prefix):
                 match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
                 if match:
