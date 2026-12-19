@@ -95,20 +95,20 @@ establish the CPU state, memory map or entry point.
 
 Root `format_metadata` (`uf2`) records:
 
-| Field                                                      | Meaning                                                                                                                |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `block_count`, `trailing_bytes`                            | Complete 512-byte blocks, and bytes after the last complete block                                                      |
-| `invalid_block_count`                                      | Blocks with a wrong magic number, a payload over 476 bytes, or a payload that wraps past 4 GiB                         |
-| `flash_block_count`                                        | Valid main-flash blocks, the only source of region bytes                                                               |
-| `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1`, and blocks with flag `0x1000`                                                                  |
-| `md5_block_count`, `extension_tag_block_count`             | Blocks that declare an MD5 flash region (`0x4000`) or extension tags (`0x8000`)                                        |
-| `family_count`, `family_name_registry`                     | Distinct familyIDs among main-flash blocks, and the registry revision of `family_name`                                 |
-| `numbering_group_count`                                    | Groups of valid blocks that share a familyID (or none) and a declared block count                                      |
-| `missing_block_count`                                      | Block numbers below a group's block count that no valid block carries                                                  |
-| `ambiguous_numbering_group_count`                          | Groups whose numbers appear at unequal counts of target addresses                                                      |
-| `repeated_block_count`, `out_of_order_block_count`         | Blocks whose number already appeared in their group, and blocks numbered at or below the previous block of their group |
-| `block_number_out_of_range_count`                          | Blocks numbered at or above their block count, or with a block count of 0                                              |
-| `region_count`, `data_bytes`, `duplicate_bytes`            | Regions, unique decoded bytes, and bytes rewritten with identical values                                               |
+| Field                                                      | Meaning                                                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `block_count`, `trailing_bytes`                            | Complete 512-byte blocks, and bytes after the last complete block                                                                     |
+| `invalid_block_count`                                      | Blocks with a wrong magic number, a payload over 476 bytes, an MD5-flagged payload over 452 bytes, or a payload that wraps past 4 GiB |
+| `flash_block_count`                                        | Valid main-flash blocks, the only source of region bytes                                                                              |
+| `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1`, and blocks with flag `0x1000`                                                                                 |
+| `md5_block_count`, `extension_tag_block_count`             | Blocks that declare an MD5 flash region (`0x4000`) or extension tags (`0x8000`)                                                       |
+| `family_count`, `family_name_registry`                     | Distinct familyIDs among main-flash blocks, and the registry revision of `family_name`                                                |
+| `numbering_group_count`                                    | Groups of valid blocks that share a familyID (or none) and a declared block count                                                     |
+| `missing_block_count`                                      | Block numbers below a group's block count that no valid block carries                                                                 |
+| `ambiguous_numbering_group_count`                          | Groups whose numbers appear at unequal counts of target addresses                                                                     |
+| `repeated_block_count`, `out_of_order_block_count`         | Blocks whose number already appeared in their group, and blocks numbered at or below the previous block of their group                |
+| `block_number_out_of_range_count`                          | Blocks numbered at or above their block count, or with a block count of 0                                                             |
+| `region_count`, `data_bytes`, `duplicate_bytes`            | Regions, unique decoded bytes, and bytes rewritten with identical values                                                              |
 
 Numbering is grouped by familyID because a bootloader ignores every field of
 another family's block, including its numbering. For example, esptool numbers
@@ -161,7 +161,10 @@ absolute block still needs its declared block numbers.
 
 After recognition, REA excludes and reports individual blocks with invalid
 framing. Each block carries its own framing and address, so its neighbours
-stay readable.
+stay readable. An MD5-flagged (`0x4000`) block whose payload exceeds 452 bytes
+overlaps the reserved 24-byte MD5 metadata and is excluded as invalid. A block
+excluded as invalid is not counted in `md5_block_count` or
+`extension_tag_block_count`; those count only blocks that pass framing.
 
 The MD5 structure is not checked because it is not a checksum of the block's
 bytes in the file. It names a region of device flash, usually aligned to erase
