@@ -6,6 +6,10 @@ on:
       - .github/workflows/real-jvm-class-identity.yml
       - tests/fixtures/jvm/Probe.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - src/artifacts/JvmMemberReader.ts
+      - src/domain/formatMetadata/jvmClassMetadata.ts
+      - src/domain/java/jvm*.ts
+      - tests/acceptance/applications/jvmMemberInspection.test.ts
   workflow_dispatch:
 
 permissions:
@@ -37,6 +41,7 @@ jobs:
       EXPECTED_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
       HUSKY: "0"
+      TURBO_TOKEN: ""
       TURBO_CACHE: local:rw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
