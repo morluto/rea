@@ -57,6 +57,7 @@ import { compareStaticAndObservedEndpointsEvidence } from "../application/javasc
 import { inspectEvtxArchiveEvidence } from "../application/evtxArchive/EvtxArchiveService.js";
 import { inspectNtfsJournalEvidence } from "../application/ntfs/NtfsJournalService.js";
 import { inspectCargoManifestEvidence } from "../application/cargoManifest/CargoManifestService.js";
+import { inspectPerfDataEvidence } from "../application/perfData/PerfDataService.js";
 import { evaluateReconstructionCoverage } from "../application/ReconstructionCoverageService.js";
 import { exportEnvironmentBundleTool } from "../application/environment/environmentBundleTool.js";
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
@@ -383,6 +384,17 @@ export const bindApplicationWorkflowTools = (
         return inspectionExecution(
           inspected.ok ? ok(inspected.value.evidence) : inspected,
         );
+      },
+    },
+    inspect_perf_data: {
+      admission: "sdk",
+      workflow: async (input, { signal }) => {
+        const inspected = await inspectPerfDataEvidence(input, resources, {
+          signal,
+        });
+        return inspected.ok
+          ? inspectionExecution(ok(inspected.value.evidence))
+          : inspected;
       },
     },
     inspect_evtx_archive: {

@@ -722,6 +722,7 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
+  "perf-data": described("perf-data", plain),
   "python-pyc": described("python-pyc", plain),
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),

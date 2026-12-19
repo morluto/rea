@@ -194,6 +194,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Databases and recorded packets
 
 - [SQLite database snapshots](guides/data/sqlite-databases.md)
+- [Linux perf recordings](guides/data/perf-recordings.md)
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
 - [Offline Cargo manifests](guides/data/cargo-manifests.md)
