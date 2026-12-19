@@ -8,7 +8,7 @@ let t = (message, values = {}) =>
 function initializeDinoDemo(demo) {
   const canvas = demo.querySelector("canvas");
   const context = canvas.getContext("2d");
-  if (context === null) return;
+  if (context === null || typeof Path2D !== "function") return;
   const start = demo.querySelector("[data-dino-start]");
   const slider = demo.querySelector("[data-dino-slider]");
   const auto = demo.querySelector("[data-dino-auto]");
