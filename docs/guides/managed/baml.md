@@ -21,12 +21,16 @@ when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 A larger result returns a summary with the artifact identity, format,
 `class_name`, coverage and counts of assemblies, types, elements, bindings and
-resource references. On MCP, the complete report stays retained for
-`inspect_analysis_view` kind `evidence-json`, using
-`normalized_result.parent_evidence_id`. If the CLI retains a file in its local
-Evidence cache, use `evidence_bundle.path` as the path for an `evidence-file`
-source. To save the full report to a path you choose, combine `--detail summary`
-with `--evidence_output`.
+resource references when that summary fits and can be retained. If the summary
+is over the budget or cannot be retained, a retaining MCP session returns
+`resource_constraint` and keeps the complete report; follow
+`details.reported_limits.agent_budget.next` to page it. Sessions without
+retention return complete Evidence within the transport limit. On MCP, the
+complete report stays retained for `inspect_analysis_view` kind `evidence-json`,
+using `normalized_result.parent_evidence_id`. If the CLI retains a file in its
+local Evidence cache, use `evidence_bundle.path` as the path for an
+`evidence-file` source. To save the full report to a path you choose, combine
+`--detail summary` with `--evidence_output`.
 
 `--detail complete` / `detail: "complete"` requests the full report inline
 even when it exceeds the budget. `detail: "summary"` retains the complete
