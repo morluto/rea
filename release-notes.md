@@ -991,6 +991,7 @@
 * **test:** mark Ghidra cleanup failures in verifier reports ([#19507](https://github.com/morluto/rea/issues/19507)) ([101a66d](https://github.com/morluto/rea/commit/101a66d442af719fa30e92287f427380e21f98dd))
 * **test:** preserve unrelated conformance fixture files ([#19699](https://github.com/morluto/rea/issues/19699)) ([ad834ad](https://github.com/morluto/rea/commit/ad834adb1fbe94aebaa96dfcd89b3def62f41534))
 * **test:** run the Ghidra compact verifier in the built project ([#18477](https://github.com/morluto/rea/issues/18477)) ([f3977a2](https://github.com/morluto/rea/commit/f3977a213ea55a634df50bb59ab871cdf889c334))
+* **ubi:** reject volume table copies with NUL-bearing or duplicate volume names ([#22016](https://github.com/morluto/rea/issues/22016)) ([3459585](https://github.com/morluto/rea/commit/345958556bfbad714b1e3872f16c944893443144))
 * **ubi:** report a short erase-counter header as truncated ([#20964](https://github.com/morluto/rea/issues/20964)) ([ff3018c](https://github.com/morluto/rea/commit/ff3018c25b36eea61a221b7fd49e152575637739))
 * **uefi:** abort pending LZMA worker frame writes when propagation stops ([#19769](https://github.com/morluto/rea/issues/19769)) ([190f79b](https://github.com/morluto/rea/commit/190f79b869d962d85cc1247d052db523511ddcdc))
 * **uefi:** bound retained extraction pages by bytes ([#19080](https://github.com/morluto/rea/issues/19080)) ([0e66b9d](https://github.com/morluto/rea/commit/0e66b9d0a41764ff990f98577deece22e9b158b4))
