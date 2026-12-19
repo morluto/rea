@@ -234,6 +234,7 @@ class HtmlReferences(PageMetadata):
         self.text = []
         self.copy_targets = []
         self.aria_targets = []
+        self.form_targets = []
         self.empty_asset_attributes = []
         self.style_references = []
 
@@ -278,6 +279,10 @@ class HtmlReferences(PageMetadata):
         self.references.extend(refresh_references(tag, attrs))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
+        if tag == "label" and attributes.get("for"):
+            self.form_targets.append(("label[for]", attributes["for"]))
+        if tag == "input" and attributes.get("list"):
+            self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         for attribute in ("aria-labelledby", "aria-describedby"):
@@ -568,6 +573,9 @@ def check_site(site):
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
+        for attribute, target in page.form_targets:
+            if target not in page.ids:
+                errors.append(f"{label}: missing form association {attribute}: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")

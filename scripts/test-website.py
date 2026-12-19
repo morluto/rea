@@ -1726,6 +1726,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(errors.count("index.html: empty poster on <video>"), 3)
             self.assertIn("index.html: missing local target: missing.png", errors)
 
+    def test_form_associations_resolve_after_later_controls_are_parsed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<label for="query">Search</label><input id="query" list="cities">'
+                '<label for="gone">Missing</label><input list="missing">'
+                '<template><label for="inactive">Hidden</label></template>'
+                '<output for="query other"></output><datalist id="cities"></datalist>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "form association" in e], [
+                "index.html: missing form association label[for]: gone",
+                "index.html: missing form association input[list]: missing",
+            ])
+
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
