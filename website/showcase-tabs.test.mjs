@@ -448,7 +448,7 @@ const aegisBody = (messages = {}) =>
 
 async function openAegis(browser, messages = {}, translations = true) {
   const page = await browser.newPage();
-  await page.route("**/*", (route) => {
+  await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/")
@@ -458,13 +458,21 @@ async function openAegis(browser, messages = {}, translations = true) {
       });
     const name = url.pathname.split("/").pop();
     const assets = ["aegis-demo.js", "aegis-otp.js", "i18n.js"];
+    if (url.pathname === "/showcase/aegis/test-vectors.json") {
+      return route.fulfill({
+        path: fileURLToPath(
+          new URL("public/showcase/aegis/test-vectors.json", import.meta.url),
+        ),
+      });
+    }
     if (!assets.includes(name) || (name === "i18n.js" && !translations))
       return route.abort();
+    if (name === "i18n.js") await translations;
     return route.fulfill({
       path: fileURLToPath(new URL(`public/assets/${name}`, import.meta.url)),
     });
   });
-  await page.goto(`${origin}/`);
+  await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
   return page;
 }
 
@@ -491,14 +499,41 @@ await test("aegis demo keeps working without translations and applies them when 
     await page.locator("[data-aegis-window]").textContent(),
     "60–89 seconds",
   );
-  const localized = await openAegis(browser, {
-    "{start}–{end} seconds": "{start}–{end} 秒",
-  });
-  t.after(() => localized.close());
-  await localized.waitForFunction(
-    () =>
-      document.querySelector("[data-aegis-window]").textContent === "30–59 秒",
-    null,
-    { timeout: 5000 },
-  );
+  const { promise: labels, resolve: releaseLabels } = Promise.withResolvers();
+  try {
+    const localized = await openAegis(
+      browser,
+      {
+        "{start}–{end} seconds": "{start}–{end} 秒",
+        "{passed} / {total} checks passed (six reference cases, at six and eight digits).":
+          "Reference checks: {passed}/{total}",
+      },
+      labels,
+    );
+    t.after(() => localized.close());
+    const selectedTime = localized.locator("input[type=range]");
+    const windowLabel = localized.locator("[data-aegis-window]");
+    const result = localized.locator("[data-aegis-check-result]");
+    await windowLabel
+      .filter({ hasText: "30–59 seconds" })
+      .waitFor({ timeout: 5000 });
+    await selectedTime.fill("60");
+    await windowLabel
+      .filter({ hasText: "60–89 seconds" })
+      .waitFor({ timeout: 5000 });
+    await localized.locator("[data-aegis-check]").click();
+    await result
+      .filter({ hasText: "12 / 12 checks passed" })
+      .waitFor({ timeout: 5000 });
+    releaseLabels();
+    await windowLabel
+      .filter({ hasText: "60–89 秒" })
+      .waitFor({ timeout: 5000 });
+    await result
+      .filter({ hasText: "Reference checks: 12/12" })
+      .waitFor({ timeout: 1500 });
+    assert.equal(await selectedTime.inputValue(), "60");
+  } finally {
+    releaseLabels();
+  }
 });
