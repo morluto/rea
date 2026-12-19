@@ -203,6 +203,8 @@ function initializeShowcaseTabs() {
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
       const target = {
         ArrowRight: current + rightStep,
