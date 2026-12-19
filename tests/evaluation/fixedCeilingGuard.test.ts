@@ -117,6 +117,22 @@ it("requires every declaration to be registered with a class and reason", () => 
   ]);
 });
 
+it("requires a positive issue number for a pending ceiling", () => {
+  const allowance = '"The probe table allowance"';
+  const declarations = new Map([[PATH, new Map([[allowance, 3]])]]);
+  const compare = (issue: unknown) =>
+    compareFixedCeilings(declarations, {
+      [PATH]: {
+        [allowance]: { class: "pending", reason: "Policy.", issue },
+      },
+    });
+  for (const issue of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1])
+    expect(compare(issue)).toEqual([
+      expect.stringContaining("names no tracking issue"),
+    ]);
+  expect(compare(1)).toEqual([]);
+});
+
 it("lets the authored-only refusal count shrink but never grow", () => {
   const grown = compareAuthoredOnlyRefusals(
     new Map([[PATH, 2]]),

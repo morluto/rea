@@ -58,7 +58,12 @@ export const compareFixedCeilings = (declarations, registry) => {
         );
       if (typeof entry.reason !== "string" || entry.reason.trim() === "")
         failures.push(`${path}: ${allowance} states no reason.`);
-      if (entry.class === "pending" && !Number.isSafeInteger(entry.issue))
+      if (
+        entry.class === "pending" &&
+        (typeof entry.issue !== "number" ||
+          !Number.isSafeInteger(entry.issue) ||
+          entry.issue < 1)
+      )
         failures.push(
           `${path}: pending ceiling ${allowance} names no tracking issue.`,
         );
