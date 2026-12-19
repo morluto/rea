@@ -240,7 +240,7 @@ class HtmlReferences(PageMetadata):
         self.text = []
         self.copy_targets = []
         self.aria_targets = []
-        self.owned_ids = set()
+        self.owner_by_id = {}
         self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
@@ -353,10 +353,10 @@ class HtmlReferences(PageMetadata):
             for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
                 if target == identifier:
                     self.ownership_errors.append(f"aria-owns references its own element: {target}")
-                elif target in self.owned_ids:
+                elif target in self.owner_by_id:
                     self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
                 else:
-                    self.owned_ids.add(target)
+                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -366,6 +366,18 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def ownership_cycles(self):
+        visited = set()
+        for start in self.owner_by_id:
+            current = start
+            chain = set()
+            while current in self.owner_by_id and current not in visited:
+                chain.add(current)
+                visited.add(current)
+                current = self.owner_by_id[current]
+            if current in chain:
+                yield current
 
     def handle_stylesheet(self, text):
         self.style_references.extend(css_references(text))
@@ -679,6 +691,8 @@ def check_site(site):
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
         errors.extend(f"{label}: {error}" for error in page.ownership_errors)
+        for identifier in page.ownership_cycles():
+            errors.append(f"{label}: aria-owns cycle involving {identifier}")
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
