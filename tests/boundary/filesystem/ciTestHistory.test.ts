@@ -731,3 +731,26 @@ it("reuses a same-repository timing artifact after a case-only name change", asy
     artifact_name: "test-timings-full",
   });
 });
+
+it("verifies a first-page fallback before requesting more timing artifacts", async () => {
+  const ids = [107, 106, 105, 104, 103];
+  const first = Array.from({ length: 100 }, (_, i) =>
+    artifact(107 - i, { name: "test-timings-fast" }),
+  );
+  const { result, calls } = await invoke(
+    [],
+    Object.fromEntries(
+      ids.map((id) => [id, run(id, { conclusion: "failure" })]),
+    ),
+    {
+      tier: "fast",
+      artifactPages: [first, "rate-limited"],
+      successfulRuns: [run(102)],
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["102"],
+    artifact_name: "test-timings-fast",
+  });
+  expect(calls).not.toContain("page=2");
+});
