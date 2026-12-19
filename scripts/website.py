@@ -22,6 +22,7 @@ from zipfile import ZIP_DEFLATED, ZipInfo
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
+REDIRECT_RULES_PATH = "_redirects"
 REDIRECT_ROUTES = {
     "showcases": ("showcase", "REA showcases"),
     "environments": ("guides/rl-environments", "Build RL environments"),
@@ -673,6 +674,8 @@ def new_page(root, route, title, description):
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
     alias = parts.parts[0].casefold() if parts.parts else ""
+    if alias == REDIRECT_RULES_PATH:
+        raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")

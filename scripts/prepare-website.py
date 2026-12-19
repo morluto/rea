@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from website import (
-    PageMetadata, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
+    PageMetadata, REDIRECT_ROUTES, REDIRECT_RULES_PATH, SOCIAL_FIGURES, SITE_ORIGIN,
     head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
 )
 from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
@@ -259,7 +259,7 @@ def prepare_redirects(site):
     """Publish permanent Cloudflare redirects and equivalent static Pages links."""
     from bs4 import BeautifulSoup
 
-    redirects = site / "_redirects"
+    redirects = site / REDIRECT_RULES_PATH
     if redirects.exists() or redirects.is_symlink():
         raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
     rules = []

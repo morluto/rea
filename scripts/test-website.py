@@ -1811,19 +1811,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
-    def test_new_pages_cannot_occupy_generated_redirect_directories(self):
+    def test_new_pages_cannot_occupy_generated_redirect_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             templates = root / "website/templates"
             templates.mkdir(parents=True)
             (templates / "page.html").write_text("<main>$title</main>")
             with patch.object(WEBSITE, "shared_blocks", return_value={}):
-                for route in ("showcases", "environments/demo", "ShowCases", "Environments/demo"):
+                for route in (
+                    "showcases", "environments/demo", "ShowCases", "Environments/demo",
+                    "_redirects", "_Redirects/demo",
+                ):
                     with self.subTest(route=route), self.assertRaisesRegex(ValueError, "redirect"):
                         WEBSITE.new_page(root, route, "Guide", "Example")
                 self.assertFalse((root / "website/public").exists())
-                page = WEBSITE.new_page(root, "guides/showcases", "Guide", "Example")
-                self.assertTrue(page.is_file())
+                for route in ("guides/showcases", "guides/_redirects"):
+                    page = WEBSITE.new_page(root, route, "Guide", "Example")
+                    self.assertTrue(page.is_file())
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
