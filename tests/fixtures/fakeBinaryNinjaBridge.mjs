@@ -43,7 +43,15 @@ const symbol = (name, auto = false, type = "FunctionSymbol") => ({
 const main = {
   address: "0x140001000",
   name: "main",
-  symbol: symbol("main"),
+  symbol:
+    mode === "aliases"
+      ? {
+          ...symbol("main"),
+          short_name: "Run",
+          full_name: "App::Run()",
+          raw_name: "_ZN3App3RunEv",
+        }
+      : symbol("main"),
   thunk: false,
   thunk_target: null,
   external: false,
