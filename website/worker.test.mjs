@@ -290,8 +290,34 @@ await test("quoted Accept parameters do not split media ranges", async () => {
   for (const [accept, markdown] of [
     ['text/html; note="a,b"; q=0.1, text/markdown; q=0.5', true],
     ['text/markdown; note="a,b"; q=0.1, text/html; q=0.5', false],
-    ['text/html; note="a;q=0.9"; q=0.6, text/markdown; q=0.5', false],
+    ['text/html; note="a;q=0.9"; q=0.6, text/markdown; q=0.5', true],
     ['text/html; note="a\\"b,c"; q=0.1, text/markdown; q=0.5', true],
+    [
+      'text/markdown; q=0.9; note="x;charset=iso-8859-1;", text/html; q=0.5',
+      true,
+    ],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
+});
+
+await test("Accept media parameters must match the selected representation", async () => {
+  for (const [accept, markdown] of [
+    ["text/html;level=1;q=0.9, text/markdown;q=0.5", true],
+    ["text/markdown;level=1;q=0.9, text/html;q=0.5", false],
+    ["text/*;level=1;q=0.9, text/html;q=0.1", false],
   ]) {
     const response = await fetchAsset("/guide/", {
       headers: { Accept: accept },

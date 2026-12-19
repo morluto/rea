@@ -31,6 +31,7 @@ function prefersMarkdown(accept) {
       const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
       let quality;
       let charset;
+      let parametersMatch = true;
       for (const parameter of parameters) {
         const separator = parameter.indexOf("=");
         const name = (
@@ -48,12 +49,15 @@ function prefersMarkdown(accept) {
             value.startsWith('"') && value.endsWith('"')
               ? value.slice(1, -1).replace(/\\(.)/gu, "$1")
               : value;
+        } else if (quality === undefined && separator >= 0) {
+          parametersMatch = false;
         }
       }
       return {
         type: type.trim(),
         charset,
         q: quality === undefined ? 1 : quality,
+        parametersMatch,
       };
     })
     .filter((range) => range !== null);
@@ -62,6 +66,7 @@ function prefersMarkdown(accept) {
       const matches = ranges.filter(
         (range) =>
           range.type === match &&
+          range.parametersMatch &&
           (range.charset === undefined || range.charset === "utf-8"),
       );
       if (matches.length) {
