@@ -275,6 +275,26 @@ class WebsiteSrcsetChecks(unittest.TestCase):
 
 
 class WebsiteObjectReferenceChecks(unittest.TestCase):
+    def test_blank_object_data_is_not_a_current_page_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head><body><h1>Guide</h1>'
+                '<object data></object><object data=""></object><object data=" &#9;"></object>'
+                '<object type="image/svg+xml"></object><object data="present.svg"></object>'
+                '<template><object data=""></object></template>'
+                '<div data=""></div><a href="">Here</a></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("index.html:")],
+            ["index.html: empty data on <object>"] * 3,
+        )
+        self.assertEqual(references, 2)
+
     def test_object_data_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
