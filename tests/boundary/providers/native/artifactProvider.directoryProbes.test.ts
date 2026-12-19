@@ -14,7 +14,6 @@ import { parseEvidence } from "../../../../src/domain/evidence.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
-// mach_header_64 for an arm64 MH_EXECUTE image with no load commands.
 const MACH_O_64 = Buffer.alloc(32);
 MACH_O_64.writeUInt32LE(0xfeedfacf, 0);
 MACH_O_64.writeUInt32LE(0x0100000c, 4);
@@ -23,7 +22,6 @@ const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>
 `;
 
-// Execution-free readers for the bundle's Mach-O precede the deep provider.
 const MACH_O_STATIC_READERS = [
   "inspect_macho",
   "inspect_signature",

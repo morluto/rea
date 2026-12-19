@@ -37,8 +37,6 @@ it("keeps structural Mach-O slice inventory across short descriptor reads", asyn
             toolVersion: null,
             versionReason: "fixture",
             arguments: ["-detailed_info", fat],
-            // Omitting ranges requires successful structural parsing rather
-            // than the fallback that accepts independently reported ranges.
             stdout:
               "architecture arm64\n cputype 16777228\n cpusubtype 0\n align 2^12 (4096)\n",
             stderr: "",

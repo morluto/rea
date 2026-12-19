@@ -274,7 +274,6 @@ it("continues a byte-limited page of retained printable strings without rescanni
 it("refuses a window over the string cap and names a length that fits", async () => {
   const root = await createTestTempDirectory("rea-file-strings-cap-");
   const path = join(root, "dense.bin");
-  // Five bytes per string: one more string than the cap.
   await writeFile(
     path,
     Buffer.from("abcd\0".repeat(MAX_FILE_STRINGS + 1), "latin1"),

@@ -104,7 +104,6 @@ it("classifies elapsed time before a delayed timer callback and a later abort", 
   const controller = new AbortController();
   const deadline = new ProviderStartupDeadline(1000, controller.signal);
   try {
-    // Model an event-loop stall: elapsed time advanced, but timers have not run.
     vi.spyOn(performance, "now").mockReturnValue(1001);
     vi.setSystemTime(Date.now() - 3_600_000);
     expect(deadline.interruption).toBe("timeout");
@@ -132,7 +131,6 @@ it.each([true, false])(
     const interrupt = vi.fn(async () => interrupted);
     try {
       const result = await deadline.finishStartup(async () => {
-        // The handshake settles before the timer callback can observe expiry.
         now.mockReturnValue(1001);
         return succeeded ? ok("ready") : refusal;
       }, interrupt);
@@ -234,15 +232,12 @@ it("keeps a full-budget wait pending until the absolute deadline when clocks are
   const caller = new AbortController();
   const deadline = new ProviderStartupDeadline(40, caller.signal);
   let outcome: string | undefined;
-  // Startup polling can be interrupted between sampling its start and
-  // checking the remaining budget. This must not shorten the deadline.
   now.mockReturnValueOnce(0).mockReturnValue(5);
   const pending = deadline.wait(500).then((result) => {
     outcome = result;
     return result;
   });
   try {
-    // An early timer callback may arrive before the absolute monotonic limit.
     now.mockReturnValue(39);
     await vi.advanceTimersByTimeAsync(40);
     expect(deadline.signal.aborted).toBe(false);
@@ -268,16 +263,12 @@ it("releases the timer and listener on dispose with a pending wait", async () =>
   try {
     const pending = deadline.wait(500);
     deadline.dispose();
-    // The external abort listener is removed: caller cancellation after
-    // dispose must not abort the deadline or classify it as cancelled.
     caller.abort(new Error("caller stopped startup"));
     expect(deadline.signal.aborted).toBe(false);
     expect(deadline.interruption).toBeUndefined();
     monotonic = 100;
     await vi.advanceTimersByTimeAsync(100);
     expect(deadline.signal.aborted).toBe(false);
-    // The deadline expired while disposed, so the clamped wait resolves
-    // "aborted" from the monotonic clock instead of polling past expiry.
     await expect(pending).resolves.toBe("aborted");
   } finally {
     deadline.dispose();
@@ -285,8 +276,6 @@ it("releases the timer and listener on dispose with a pending wait", async () =>
   }
 });
 
-// Retain the authored terminal-budget regression under the newer monotonic
-// expiry policy and re-arm contract for an early native timer callback.
 it("reports no remaining time after terminal expiry near the monotonic boundary", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
@@ -301,8 +290,6 @@ it("reports no remaining time after terminal expiry near the monotonic boundary"
     await vi.advanceTimersByTimeAsync(1);
     expect(deadline.signal.aborted).toBe(true);
     expect(deadline.interruption).toBe("timeout");
-    // A terminal timeout stays terminal even if the monotonic source is
-    // observed below its deadline after the abort timer has fired.
     now.mockReturnValue(1_039);
     expect(deadline.remainingMs()).toBe(0);
   } finally {
@@ -322,7 +309,6 @@ it("finalizes an expired startup under its own budget and the caller's signal", 
     expect(deadline.interruption).toBe("timeout");
 
     const finalization = deadline.finalize();
-    // Startup expiry does not interrupt finalization; only the caller does.
     expect(finalization.signal).toBe(caller.signal);
     expect(finalization.signal?.aborted).toBe(false);
     expect(finalization.deadline.remainingMs()).toBe(1_000);

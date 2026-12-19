@@ -15,7 +15,6 @@ export interface ArtifactCarrierRange {
   readonly length: number;
 }
 
-/** Keep the first declaration of each byte range, including its format-specific metadata. */
 export const uniqueArtifactRanges = <Range extends ArtifactCarrierRange>(
   ranges: readonly Range[],
 ): Range[] => {
@@ -30,12 +29,6 @@ export const uniqueArtifactRanges = <Range extends ArtifactCarrierRange>(
   return unique;
 };
 
-/**
- * Read exactly one bounded carrier range. A range outside the measured file
- * returns undefined: the format declared bytes the file does not have, so the
- * caller reports a truncated target. A short read inside it means the file
- * changed during the read, a read-coverage integrity failure.
- */
 export const readArtifactRange = async (
   carrier: ArtifactRangeCarrier,
   offset: number,
@@ -51,8 +44,6 @@ export const readArtifactRange = async (
   const bytes = await readFileHandleRange(carrier.handle, offset, length, () =>
     abortIfNeeded(carrier.signal),
   );
-  // The shared reader reports EOF before a late cancellation. These carrier
-  // readers have always observed cancellation after every read, including EOF.
   abortIfNeeded(carrier.signal);
   if (bytes.length !== length)
     throw new ArtifactReaderFailure(
@@ -63,7 +54,6 @@ export const readArtifactRange = async (
   return bytes;
 };
 
-/** Hash one carrier range in bounded chunks; undefined means it lies outside the file. */
 export const hashArtifactRange = async (
   carrier: ArtifactRangeCarrier,
   offset: number,

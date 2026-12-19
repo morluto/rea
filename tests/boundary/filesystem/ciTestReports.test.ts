@@ -31,8 +31,6 @@ const expectNoTimingHistory = (root: string) =>
     code: "ENOENT",
   });
 
-// Each report invocation owns its CI state and summary destination. Inherited
-// workflow flags must not change fixture outcomes or append to the real job.
 const executeTimingReport = async (
   root: string,
   environment: NodeJS.ProcessEnv = {},
@@ -73,6 +71,8 @@ const workflow = async () =>
           steps: stepsSchema,
           env: z.object({ SHARD_RESULT: z.string() }),
         }),
+        "test-source": z.object({ steps: stepsSchema }),
+        "test-shard": z.object({ steps: stepsSchema }),
         build: z.object({ steps: stepsSchema }),
         docs: z.object({ steps: stepsSchema }),
         python: pythonProducerJob,
@@ -88,6 +88,9 @@ const workflow = async () =>
         ),
       ),
     ).jobs;
+
+const isTestReport = ({ run }: z.infer<typeof stepsSchema>[number]) =>
+  run?.includes("scripts/ci/test-report.mjs");
 
 it("gates portable tests on the selected results after uploading diagnostics", async () => {
   const { steps, env } = (await workflow()).test;
@@ -114,18 +117,8 @@ it("gates portable tests on the selected results after uploading diagnostics", a
   }
   expect(steps[upload]?.with?.path).toContain("test-timings.json");
   expect(steps[upload]?.with).toMatchObject({ "include-hidden-files": true });
-  const summary = steps.find((step) =>
-    step.run?.includes("scripts/ci/test-report.mjs"),
-  );
-  expect(summary?.env?.CI_TEST_SELECTION).toBe(
-    "${{ needs.changes.outputs.test_selection }}",
-  );
-  expect(summary?.env?.CI_APPLE_SELECTED).toBe(
-    "${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}",
-  );
-  expect(summary?.env?.CI_WINDOWS_SELECTED).toBe(
-    "${{ needs.changes.outputs.package == 'true' }}",
-  );
+  const summary = steps.find(isTestReport);
+  expect(summary?.["continue-on-error"] ?? false).toBe(false);
   expect(gate["continue-on-error"] ?? false).toBe(false);
   for (const [success, cancelled] of [
     [true, false],
@@ -147,20 +140,19 @@ it("gates portable tests on the selected results after uploading diagnostics", a
   );
 });
 
-// The selected PR matrix runs source tests itself. Only a complete fast
-// suite needs a separate source result, on both PRs and scheduled runs.
+const needsValue = (
+  expression: string | undefined,
+  needs: Record<string, unknown>,
+) =>
+  expression?.startsWith("${{")
+    ? String(conditionValue(expression, { needs }))
+    : expression;
+
 async function expectShardResults(
   command: string,
   gate: Record<string, string>,
   report: Record<string, string>,
 ) {
-  const value = (
-    expression: string | undefined,
-    needs: Record<string, unknown>,
-  ) =>
-    expression?.startsWith("${{")
-      ? String(conditionValue(expression, { needs }))
-      : expression;
   const results = ["success", "failure", "cancelled", "skipped", ""];
   for (const [tier, test_mode, test_shard_job, requireSource] of [
     ["fast", "full", "test-shard-broad", true],
@@ -181,35 +173,53 @@ async function expectShardResults(
           [test_shard_job]: { result: shard },
         };
         const scenario = `${tier}/${test_mode} ${test_shard_job}=${shard} source=${source}`;
-        expect(value(report.SOURCE_REQUIRED, needs), scenario).toBe(
+        expect(needsValue(report.SOURCE_REQUIRED, needs), scenario).toBe(
           String(requireSource),
         );
-        expect(value(report.SHARD_RESULT, needs), scenario).toBe(shard);
-        expect(value(report.SOURCE_RESULT, needs), scenario).toBe(source);
+        expect(needsValue(report.SHARD_RESULT, needs), scenario).toBe(shard);
+        expect(needsValue(report.SOURCE_RESULT, needs), scenario).toBe(source);
         const check = execute("bash", ["-c", command], {
           env: {
-            CODE_REQUIRED: value(gate.CODE_REQUIRED, needs),
-            SHARD_RESULT: value(gate.SHARD_RESULT, needs),
-            SOURCE_REQUIRED: value(gate.SOURCE_REQUIRED, needs),
-            SOURCE_RESULT: value(gate.SOURCE_RESULT, needs),
+            CODE_REQUIRED: needsValue(gate.CODE_REQUIRED, needs),
+            SHARD_RESULT: needsValue(gate.SHARD_RESULT, needs),
+            SOURCE_REQUIRED: needsValue(gate.SOURCE_REQUIRED, needs),
+            SOURCE_RESULT: needsValue(gate.SOURCE_RESULT, needs),
           },
         });
-        if (shard === "success" && (!requireSource || source === "success"))
-          await expect(check, scenario).resolves.toMatchObject({ stderr: "" });
-        else await expect(check, scenario).rejects.toMatchObject({ code: 1 });
+        const annotations = [];
+        if (shard !== "success")
+          annotations.push(
+            `::error::Selected portable test shards ended with ${shard || "missing"}.\n`,
+          );
+        if (requireSource && source !== "success")
+          annotations.push(
+            `::error::Required source tests ended with ${source || "missing"}.\n`,
+          );
+        if (annotations.length === 0) {
+          await expect(check, scenario).resolves.toMatchObject({
+            stdout: "",
+            stderr: "",
+          });
+        } else {
+          await expect(check, scenario).rejects.toMatchObject({
+            code: 1,
+            stdout: annotations.join(""),
+            stderr: "",
+          });
+        }
       }
     }
   }
   await expect(
     execute("bash", ["-c", command], {
       env: {
-        CODE_REQUIRED: value(gate.CODE_REQUIRED, {
+        CODE_REQUIRED: needsValue(gate.CODE_REQUIRED, {
           changes: { outputs: { code: "false" } },
         }),
         SHARD_RESULT: "skipped",
       },
     }),
-  ).resolves.toMatchObject({ stderr: "" });
+  ).resolves.toMatchObject({ stdout: "", stderr: "" });
 }
 
 it("applies default success to step conditions without changing environment values", () => {
@@ -280,7 +290,6 @@ it("collects either fast test group while keeping full reports tied to full shar
           const reportContext = {
             ...context,
             success: () => hasReports,
-            steps: { inputs: { outcome: hasReports ? "success" : "failure" } },
           };
           expect(stepConditionValue(download?.if, reportContext)).toBe(
             expected.download,
@@ -293,6 +302,55 @@ it("collects either fast test group while keeping full reports tied to full shar
           );
         }
       }
+    }
+  }
+});
+
+it("skips report downloads and merges when portable report setup fails", async () => {
+  const steps = (await workflow()).test.steps;
+  const reports = steps.filter(
+    (step) =>
+      step.with?.pattern === "vitest-report-*" ||
+      step.run?.includes("--merge-reports") ||
+      step.run?.includes("test:ci:merge"),
+  );
+  expect(reports).toHaveLength(3);
+  for (const tier of ["fast", "full"]) {
+    for (const step of reports) {
+      expect(
+        stepConditionValue(step.if, {
+          needs: { changes: { outputs: { tier } } },
+          success: () => false,
+          cancelled: () => false,
+          steps: { inputs: { outcome: "success" } },
+        }),
+      ).toBe(false);
+    }
+  }
+});
+
+it("uploads reports from failed tests when the test command ran", async () => {
+  const jobs = await workflow();
+  for (const [job, names] of [
+    ["test-source", ["source"]],
+    ["test-shard", ["full", "built", "selected"]],
+  ] as const) {
+    const upload = jobs[job].steps.find((step) =>
+      String(step.with?.name).startsWith("vitest-report-"),
+    );
+    for (const failed of [undefined, ...names]) {
+      expect(
+        stepConditionValue(upload?.if, {
+          success: () => false,
+          cancelled: () => false,
+          steps: Object.fromEntries(
+            names.map((name) => [
+              name,
+              { outcome: name === failed ? "failure" : "skipped" },
+            ]),
+          ),
+        }),
+      ).toBe(failed !== undefined);
     }
   }
 });
@@ -317,16 +375,14 @@ it("fails before setup when classification fails or no portable test group ran",
 });
 
 it("requires portable report validation even when the timing report is missing", async () => {
-  const summary = (await workflow()).test.steps.find((step) =>
-    step.run?.includes("scripts/ci/test-report.mjs"),
-  );
+  const summary = (await workflow()).test.steps.find(isTestReport);
   for (const outcome of ["success", "failure"]) {
     for (const timingReportExists of [false, true]) {
       for (const canceled of [false, true]) {
         expect(
           stepConditionValue(summary?.if, {
             success: () => outcome === "success",
-            steps: { inputs: { outcome } },
+            steps: { report_blobs: { outcome } },
             cancelled: () => canceled,
             hashFiles: () => (timingReportExists ? "timing-report" : ""),
           }),
@@ -363,7 +419,7 @@ it("keeps diagnostics available after a failed merge when results exist", async 
 });
 
 it("publishes timing history only for complete runs on the default branch", async () => {
-  const { test, build } = await workflow();
+  const { test } = await workflow();
   const uploads = test.steps.filter(
     (step) =>
       step.with?.name === "test-timings-${{ needs.changes.outputs.tier }}",
@@ -377,9 +433,7 @@ it("publishes timing history only for complete runs on the default branch", asyn
     "include-hidden-files": true,
     "if-no-files-found": "error",
   });
-  const report = test.steps.findIndex((step) =>
-    step.run?.includes("scripts/ci/test-report.mjs"),
-  );
+  const report = test.steps.findIndex(isTestReport);
   expect(report).toBeGreaterThanOrEqual(0);
   expect(test.steps.indexOf(history)).toBeGreaterThan(report);
 
@@ -390,7 +444,6 @@ it("publishes timing history only for complete runs on the default branch", asyn
     ["workflow_dispatch", "stable", "refs/heads/feature", false],
     ["push", "stable", "refs/heads/main", false],
     ["push", "stable", "refs/tags/stable", false],
-    // Isolate event restrictions even when the ref matches.
     ["pull_request", "main", "refs/heads/main", false],
     ["pull_request_target", "main", "refs/heads/main", false],
     ["workflow_call", "main", "refs/heads/main", false],
@@ -440,8 +493,10 @@ it("publishes timing history only for complete runs on the default branch", asyn
     for (const tier of ["warm", "reused"])
       expect(publishes(tier), scenario).toBe(false);
   }
+});
 
-  const buildSteps = build.steps;
+it("downloads trusted reports into distinct paths and carries them to test shards", async () => {
+  const buildSteps = (await workflow()).build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
   );
@@ -451,14 +506,31 @@ it("publishes timing history only for complete runs on the default branch", asyn
     CI_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     CI_TIMING_TIER: "${{ needs.changes.outputs.tier }}",
   });
-  const download = buildSteps.find(
-    (step) => step.name === "Download previous timing report",
+  const downloads = buildSteps.filter(
+    (step) => step.with?.name === "${{ steps.history.outputs.artifact-name }}",
   );
-  expect(download?.with?.name).toBe(
-    "${{ steps.history.outputs.artifact-name }}",
+  expect(downloads).toHaveLength(3);
+  for (const [index, download] of downloads.entries()) {
+    const directory =
+      index === 0
+        ? ".cache/ci-test-history"
+        : `.cache/ci-test-history/previous-${index + 1}`;
+    expect(download.if).toBe(
+      `fromJSON(steps.history.outputs.run-ids || '[]')[${index}] != null`,
+    );
+    expect(download.with?.["run-id"]).toBe(
+      `\${{ fromJSON(steps.history.outputs.run-ids)[${index}] }}`,
+    );
+    expect(download.with?.path).toBe(directory);
+  }
+  const runtime = buildSteps.find(
+    (step) => step.with?.name === "rea-test-runtime",
   );
-  expect(download?.with?.["run-id"]).toBe(
-    "${{ steps.history.outputs.run-id }}",
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/test-results.json",
+  );
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/previous-*/test-results.json",
   );
 });
 
@@ -473,7 +545,7 @@ it("rejects successful shard reports with missing or duplicate portable files", 
     await writeTimingReport(root, {
       version: 1,
       success: true,
-      files: names.map((name) => ({ name, durationMs: 1 })),
+      files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
     });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
@@ -518,7 +590,7 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   for (const name of ["required", "platform"])
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
-  const run = async (requiredState: string) => {
+  const run = async (requiredState: string | undefined) => {
     await writeTimingReport(root, {
       version: 1,
       success: true,
@@ -537,11 +609,41 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   const mixed = await run("passed");
   expect(mixed.summary).toContain("Skipped test modules: 1");
   expect(mixed.summary).toContain("- tests/platform.test.ts");
+  await expect(run(undefined)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Merged test report does not confirm successful tests",
+    ),
+  });
+  await expectNoTimingHistory(root);
   await expect(run("skipped")).rejects.toMatchObject({
     stderr: expect.stringContaining("Every portable test module was skipped"),
   });
   await expectNoTimingHistory(root);
 });
+
+async function inventoryReport(root: string) {
+  const env = (await workflow()).test.steps.find(isTestReport)?.env;
+  if (!env) throw new Error("Missing portable test report environment");
+  return (
+    selection: string,
+    { apple = "false", appleGate = "", windows = "false" } = {},
+  ) => {
+    const needs = {
+      changes: {
+        outputs: { test_selection: selection, apple },
+      },
+      build: {
+        outputs: { apple_test_gate: appleGate, windows_curated: windows },
+      },
+    };
+    return executeTimingReport(root, {
+      CI_VERIFY_TEST_INVENTORY: needsValue(env.CI_VERIFY_TEST_INVENTORY, needs),
+      CI_TEST_SELECTION: needsValue(env.CI_TEST_SELECTION, needs),
+      CI_APPLE_SELECTED: needsValue(env.CI_APPLE_SELECTED, needs),
+      CI_WINDOWS_SELECTED: needsValue(env.CI_WINDOWS_SELECTED, needs),
+    });
+  };
+}
 
 it("accepts an entirely skipped selection only when the macOS lane runs every module", async () => {
   const root = await createTestTempDirectory("rea-ci-report-macos-only-");
@@ -553,36 +655,283 @@ it("accepts an entirely skipped selection only when the macOS lane runs every mo
   );
   await writeFile(join(root, "tests/portable.test.ts"), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
-  const run = async (names: readonly string[], apple: string) => {
+  const report = await inventoryReport(root);
+  const run = async (
+    names: readonly string[],
+    apple: string,
+    appleGate: string,
+  ) => {
     await writeTimingReport(root, {
       version: 1,
       success: true,
       files: names.map((name) => ({ name, durationMs: 1, state: "skipped" })),
     });
-    return executeTimingReport(root, {
-      CI_VERIFY_TEST_INVENTORY: "true",
-      CI_APPLE_SELECTED: apple,
-      CI_TEST_SELECTION: JSON.stringify({
+    return report(
+      JSON.stringify({
         version: 3,
         mode: "selected",
         reason: "Affected tests: 1 changed",
         files: names,
         shards: 1,
       }),
-    });
+      { apple, appleGate },
+    );
   };
 
-  const covered = await run(["tests/macos.test.ts"], "true");
-  expect(covered.summary).toContain(
-    "Every selected module is gated to macOS; the selected macOS lane runs them.",
-  );
-  for (const [names, apple] of [
-    [["tests/macos.test.ts"], "false"],
-    [["tests/macos.test.ts", "tests/portable.test.ts"], "true"],
+  for (const gate of ["", "true"]) {
+    const covered = await run(["tests/macos.test.ts"], "true", gate);
+    expect(covered.summary).toContain(
+      "Every selected module is gated to macOS; the selected macOS lane runs them.",
+    );
+  }
+  for (const [names, apple, gate] of [
+    [["tests/macos.test.ts"], "false", ""],
+    [["tests/macos.test.ts"], "true", "false"],
+    [["tests/macos.test.ts", "tests/portable.test.ts"], "true", "true"],
   ] as const)
-    await expect(run(names, apple)).rejects.toMatchObject({
+    await expect(run(names, apple, gate)).rejects.toMatchObject({
       stderr: expect.stringContaining("Every portable test module was skipped"),
     });
+});
+
+it("requires Windows coverage for Windows-only modules in a mixed selection", async () => {
+  const root = await createTestTempDirectory("rea-ci-report-mixed-windows-");
+  const portable = "tests/portable.test.ts";
+  const windows = "tests/windows.test.ts";
+  const windowsConditional = "tests/windows-conditional.test.ts";
+  const windowsTable = "tests/windows-table.test.ts";
+  const macos = "tests/macos.test.ts";
+  const optional = "tests/optional.test.ts";
+  const optionalGroup = "tests/optional-group.test.ts";
+  const optionalTable = "tests/optional-table.test.ts";
+  await mkdir(join(root, "tests"));
+  for (const [path, source] of [
+    [
+      windows,
+      'it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+    ],
+    [
+      windowsTable,
+      'const empty = [] as const; const windows = ["windows"] as const; const rows = process.platform === "win32" ? windows : empty; it.for(rows)("%s", () => {});',
+    ],
+    [
+      windowsConditional,
+      'it.skipIf(process.platform === "win32" ? process.arch !== "x64" : true)("Windows", () => {});',
+    ],
+    [macos, 'it.runIf(process.platform === "darwin")("Mac only", () => {});'],
+    [
+      optional,
+      'it.runIf(process.platform === "win32" && process.env.OPTIONAL === "true")("optional", () => {});',
+    ],
+    [
+      optionalGroup,
+      'describe.runIf(process.env.OPTIONAL)("optional", () => { it.runIf(process.platform === "win32")("Windows", () => {}); });',
+    ],
+    [
+      optionalTable,
+      'it.for(process.platform === "win32" ? optionalCases : [])("%s", () => {});',
+    ],
+  ] as const)
+    await writeFile(join(root, path), source);
+  const inspect = await inventoryReport(root);
+  const plan = async (files: readonly string[]) => {
+    await writeTimingReport(root, {
+      version: 1,
+      success: true,
+      files: files.map((name) => ({
+        name,
+        durationMs: 1,
+        state: name === portable ? "passed" : "skipped",
+      })),
+    });
+    return JSON.stringify({
+      version: 3,
+      mode: "selected",
+      reason: "Affected test modules",
+      files,
+      shards: 1,
+    });
+  };
+  const output = join(root, ".cache/ci-windows-test-files.json");
+  const optionalFiles = [macos, optional, optionalGroup, optionalTable];
+  const selection = await plan([
+    portable,
+    windows,
+    windowsConditional,
+    windowsTable,
+    ...optionalFiles,
+  ]);
+  await expect(inspect(selection)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Selected Windows tests require a Windows lane",
+    ),
+  });
+  await inspect(selection, { windows: "true" });
+  expect(JSON.parse(await readFile(output, "utf8"))).toEqual([
+    windows,
+    windowsConditional,
+    windowsTable,
+  ]);
+  await inspect(await plan([portable, ...optionalFiles]));
+  await expect(readFile(output, "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("requires Windows coverage for Windows-only modules inside an unconditional suite", async () => {
+  const root = await createTestTempDirectory("rea-ci-report-nested-windows-");
+  const portable = "tests/portable.test.ts";
+  const windows = "tests/windows-suite.test.ts";
+  const consequent = "tests/windows-consequent.test.ts";
+  const alternate = "tests/windows-alternate.test.ts";
+  const shortCircuit = "tests/windows-short-circuit.test.ts";
+  const windowsEach = "tests/windows-each.test.ts";
+  const windowsFor = "tests/windows-for.test.ts";
+  const windowsNamed = "tests/windows-named-table.test.ts";
+  const optionalTables = [
+    "tests/windows-empty-table.test.ts",
+    "tests/windows-unknown-table.test.ts",
+    "tests/windows-emptied-table.test.ts",
+  ] as const;
+  const windowsFiles = [
+    windows,
+    consequent,
+    alternate,
+    shortCircuit,
+    windowsEach,
+    windowsFor,
+    windowsNamed,
+  ];
+  const optional = "tests/optional-suite.test.ts";
+  const conditional = "tests/conditional-registration.test.ts";
+  const disabled = "tests/disabled-by-option.test.ts";
+  const todo = "tests/todo-by-option.test.ts";
+  await mkdir(join(root, "tests"));
+  await writeFile(
+    join(root, windows),
+    [
+      'describe("Windows host", () => {',
+      '  suite("nested Windows tests", { timeout: 1500, skip: false }, () => {',
+      '    it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+      "  });",
+      "});",
+      "",
+    ].join("\n"),
+  );
+  const windowsTest =
+    'it.runIf(process.platform === "win32")("Windows", () => {});';
+  for (const [file, registration] of [
+    [consequent, 'if (process.platform === "win32") { ' + windowsTest + " }"],
+    [
+      alternate,
+      'if (process.platform !== "win32") {} else { ' + windowsTest + " }",
+    ],
+    [shortCircuit, 'process.platform === "win32" && ' + windowsTest],
+  ] as const)
+    await writeFile(
+      join(root, file),
+      'describe("Windows", () => { ' + registration + " });",
+    );
+  for (const [file, suite] of [
+    [windowsEach, 'describe.each(["attached", "headless"] as const)'],
+    [
+      windowsFor,
+      'suite.for((process.platform === "win32" ? ["attached"] : ["portable"]) as readonly string[])',
+    ],
+    [
+      optionalTables[0],
+      'describe.each(process.platform === "win32" ? [] : ["optional"])',
+    ],
+    [optionalTables[1], 'suite.for(process.env.OPTIONAL ? ["attached"] : [])'],
+    [
+      windowsNamed,
+      'const cases = ["attached"] as const; const alias = cases; describe.each(alias)',
+    ],
+    [
+      optionalTables[2],
+      'const cases = ["attached"]; cases.length = 0; describe.each(cases)',
+    ],
+  ] as const)
+    await writeFile(
+      join(root, file),
+      suite + '("Windows %s", () => { ' + windowsTest + " });",
+    );
+  await writeFile(
+    join(root, optional),
+    [
+      'describe.runIf(process.env.OPTIONAL)("optional", () => {',
+      '  it.runIf(process.platform === "win32")("optional Windows", () => {});',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  await writeFile(
+    join(root, conditional),
+    [
+      'describe("conditional registration", () => {',
+      '  if (process.env.OPTIONAL) it.runIf(process.platform === "win32")("if branch", () => {});',
+      '  process.env.OPTIONAL && it.runIf(process.platform === "win32")("logical branch", () => {});',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  for (const [file, option] of [
+    [disabled, "skip"],
+    [todo, "todo"],
+  ] as const) {
+    await writeFile(
+      join(root, file),
+      `describe("disabled", { ${option}: true }, () => { it.runIf(process.platform === "win32")("disabled", () => {}); });`,
+    );
+  }
+  const selection = JSON.stringify({
+    version: 3,
+    mode: "selected",
+    reason: "Affected tests: 1 changed",
+    files: [
+      portable,
+      ...windowsFiles,
+      optional,
+      conditional,
+      disabled,
+      todo,
+      ...optionalTables,
+    ],
+    shards: 1,
+  });
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    files: [
+      { name: portable, durationMs: 1, state: "passed" },
+      ...windowsFiles.map((name) => ({
+        name,
+        durationMs: 1,
+        state: "skipped" as const,
+      })),
+      { name: optional, durationMs: 1, state: "skipped" },
+      { name: conditional, durationMs: 1, state: "skipped" },
+      { name: disabled, durationMs: 1, state: "skipped" },
+      { name: todo, durationMs: 1, state: "skipped" },
+      ...optionalTables.map((name) => ({
+        name,
+        durationMs: 1,
+        state: "skipped" as const,
+      })),
+    ],
+  });
+  const inspect = await inventoryReport(root);
+  await expect(inspect(selection)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Selected Windows tests require a Windows lane",
+    ),
+  });
+  await inspect(selection, { windows: "true" });
+  expect(
+    JSON.parse(
+      await readFile(join(root, ".cache/ci-windows-test-files.json"), "utf8"),
+    ),
+  ).toEqual(windowsFiles);
 });
 
 it("requires Windows execution evidence for an entirely skipped portable PR selection", async () => {
@@ -606,17 +955,11 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
     success: true,
     files: [{ name: file, durationMs: 1, state: "skipped" }],
   });
-  const args = {
-    CI_VERIFY_TEST_INVENTORY: "true",
-    CI_TEST_SELECTION: selection,
-  };
-  await expect(executeTimingReport(root, args)).rejects.toMatchObject({
+  const inspect = await inventoryReport(root);
+  await expect(inspect(selection)).rejects.toMatchObject({
     stderr: expect.stringContaining("Every portable test module was skipped"),
   });
-  const reported = await executeTimingReport(root, {
-    ...args,
-    CI_WINDOWS_SELECTED: "true",
-  });
+  const reported = await inspect(selection, { windows: "true" });
   expect(reported.summary).toContain("verify Windows execution");
   const pending = await readFile(output, "utf8");
   expect(JSON.parse(pending)).toEqual([file]);
@@ -635,20 +978,30 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
         test_mode: "selected",
       },
     },
-    build: successful,
+    build: { ...successful, outputs: { windows_curated: "true" } },
     static: successful,
     "test-shard": successful,
     test: { ...successful, outputs: { windows_test_files: pending } },
     "windows-curated": successful,
   };
-  const verify = () =>
+  const verify = (packageLane = "true", windowsCurated = "true") =>
     execute(process.execPath, [fileURLToPath(required)], {
       cwd: root,
       env: {
         ...process.env,
         GITHUB_EVENT_NAME: "pull_request",
         CI_QUALIFICATION_DIRECTORY: "",
-        CI_JOBS: JSON.stringify(jobs),
+        CI_JOBS: JSON.stringify({
+          ...jobs,
+          changes: {
+            ...jobs.changes,
+            outputs: { ...jobs.changes.outputs, package: packageLane },
+          },
+          build: {
+            ...jobs.build,
+            outputs: { windows_curated: windowsCurated },
+          },
+        }),
       },
     });
   const directory = join(root, ".cache/ci-windows-test-report");
@@ -658,6 +1011,47 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
     stderr: expect.stringContaining("ENOENT"),
   });
   const windowsRoot = "D:\\a\\rea\\rea";
+  for (const conflict of [
+    { reason: "interrupted" },
+    { unhandledErrors: 1 },
+    {
+      files: [
+        { name: file, state: "passed" },
+        { name: file, state: "failed" },
+      ],
+    },
+  ]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [{ name: file, state: "passed" }],
+        ...conflict,
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Invalid Windows test coverage report"),
+    });
+  }
+  for (const alias of [file, file.toUpperCase()]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [
+          { name: alias, state: "skipped" },
+          { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
+        ],
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Duplicate Windows test coverage"),
+    });
+  }
   for (const state of ["skipped", "passed"]) {
     await writeFile(
       report,
@@ -679,6 +1073,14 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
         ),
       });
   }
+  await expect(verify("false", "false")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Windows test coverage requires a successful selected lane",
+    ),
+  });
+  await expect(verify("false")).resolves.toMatchObject({
+    stdout: expect.stringContaining("Every selected CI lane passed"),
+  });
   await expectNoTimingHistory(root);
 });
 
@@ -703,7 +1105,6 @@ it("selects the Python producer job from the CI tier and scope outputs", async (
       ["full", "false", "false", null],
       ["warm", "true", "false", null],
       ["reused", "false", "false", null],
-      // Vary each scope separately to isolate the job guards from the planner.
       ["fast", "false", "true", "python"],
       ["full", "false", "true", null],
       ["full", "true", "false", "static-deep"],
@@ -891,6 +1292,12 @@ it.each([
     unhandledErrors: 0,
   },
   {
+    label: "unrecognized module outcome",
+    success: true,
+    state: "cancelled",
+    unhandledErrors: 0,
+  },
+  {
     label: "queued module",
     success: true,
     state: "queued",
@@ -934,6 +1341,48 @@ it.each([
     await expectNoTimingHistory(root);
   },
 );
+
+it("renders test paths with line breaks on one summary line", async () => {
+  const root = await createTestTempDirectory("rea-ci-multiline-report-");
+  const name = "tests/skipped |\r\n## Injected heading.test.ts";
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    unhandledErrors: 0,
+    files: [
+      { name: "tests/sample.test.ts", durationMs: 5, state: "passed" },
+      { name, durationMs: 7, state: "skipped" },
+    ],
+  });
+  const { summary } = await executeTimingReport(root);
+  expect(summary.split("\n")).not.toContain("## Injected heading.test.ts");
+  expect(summary).toContain("- tests/skipped \\| ## Injected heading.test.ts");
+  expect(summary).toContain(
+    "| tests/skipped \\| ## Injected heading.test.ts | 7 |",
+  );
+});
+
+it("renders selection reasons with line breaks on one summary line", async () => {
+  const root = await createTestTempDirectory("rea-ci-multiline-selection-");
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    unhandledErrors: 0,
+    files: [{ name: "tests/sample.test.ts", durationMs: 5, state: "passed" }],
+  });
+  const { summary } = await executeTimingReport(root, {
+    CI_TEST_SELECTION: JSON.stringify({
+      version: 3,
+      mode: "full",
+      reason:
+        "Input is not traced to tests: src/notes\n## Injected heading.txt",
+    }),
+  });
+  expect(summary.split("\n")).not.toContain("## Injected heading.txt.");
+  expect(summary).toContain(
+    "Portable tests: complete suite. Input is not traced to tests: src/notes ## Injected heading.txt.",
+  );
+});
 
 it("recovers complete module costs from real blob reports without executing tests again", async () => {
   const root = await createTestTempDirectory("rea-ci-module-timing-");
@@ -1057,7 +1506,6 @@ it("recovers complete module costs from real blob reports without executing test
   expect(failedRun.summary).toContain('- "sample.test.js"');
   expect(failedRun.stdout).toContain("Failed test modules reported: 1.");
   expect(failedRun.stdout).toContain('- "sample.test.js"');
-  // A successful workflow status cannot override the failed blob merge report.
   await expect(executeTimingReport(root)).rejects.toMatchObject({ code: 1 });
   const rejectedSummary = await readFile(join(root, "summary.md"), "utf8");
   expect(rejectedSummary).toContain("## Merged test diagnostics");
@@ -1177,24 +1625,20 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     files: ["src/a.test.ts", "tests/b.test.ts"],
     shards: 2,
   };
+  const report = await inventoryReport(root);
   const run = async (names: readonly string[], plan: unknown = selection) => {
     await writeTimingReport(root, {
       version: 1,
       success: true,
       files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
     });
-    return executeTimingReport(root, {
-      CI_VERIFY_TEST_INVENTORY: "true",
-      CI_TEST_SELECTION: JSON.stringify(plan),
-    });
+    return report(JSON.stringify(plan));
   };
   const passed = await run(["src/a.test.ts", "tests/b.test.ts"]);
   expect(passed.summary).toContain("Portable tests: 2 selected files.");
   expect(passed.summary).toContain("is not a successful timing baseline");
   expect(passed.summary).not.toContain("Successful timing history");
-  // A subset is not a complete-suite timing baseline.
   await expectNoTimingHistory(root);
-  // Missing, unplanned (even if tracked) and duplicate files fail.
   for (const names of [
     ["src/a.test.ts"],
     ["src/a.test.ts", "tests/b.test.ts", "tests/unselected.test.ts"],
@@ -1203,7 +1647,6 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     await expect(run(names)).rejects.toMatchObject({
       stderr: expect.stringContaining("Incomplete selected test inventory"),
     });
-  // A full plan keeps the complete tracked inventory and its history.
   const full = { version: 3, mode: "full", reason: "Shared" };
   await expect(
     run(["src/a.test.ts", "tests/b.test.ts"], full),
@@ -1214,7 +1657,6 @@ it("verifies exactly the selected subset and never publishes it as timing histor
   await expect(readFile(timingHistoryPath(root), "utf8")).resolves.toContain(
     "tests/unselected.test.ts",
   );
-  // An unreadable plan fails closed.
   for (const plan of [
     { ...selection, version: 2 },
     { ...selection, files: [] },

@@ -58,7 +58,6 @@ import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js"
 const OPERATION = "inspect_rust_binary";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** Stable in-process dependency inspection without subprocesses, temporary files, or a Rust toolchain. */
 export class RustBinaryProvider implements RustBinaryPort {
   readonly identity = RUST_BINARY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -71,7 +70,6 @@ export class RustBinaryProvider implements RustBinaryPort {
     );
   }
 
-  /** Read one dependency section and any inferred rustc commit from the selected file. */
   async inspect(
     input: InspectRustBinaryInput,
     options?: ExecutionOptions,
@@ -186,7 +184,6 @@ export class RustBinaryProvider implements RustBinaryPort {
   }
 }
 
-/** Locate image-relative section and rustc-path offsets in the selected file. */
 const inFile = (image: RustBinaryImage, fileOffset: number): RustBinaryImage =>
   fileOffset === 0
     ? image
@@ -227,7 +224,6 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
     },
   );
 
-/** Resource-guard guidance delivered with every Rust inspection report. */
 const resourceGuardLimitation = (
   budgets: ReturnType<typeof resolveRustDependencyBudgets>,
 ): string =>
@@ -284,7 +280,6 @@ const unknownFormatLimitation = (
   ];
 };
 
-/** rustc keeps constant path strings in native read-only data or WebAssembly data segments. */
 const compilerPathSource = (format: RustBinary["format"]): string =>
   format === "wasm" ? "the WebAssembly data section" : "read-only data";
 
@@ -314,15 +309,6 @@ const rustcLimitation = (
   ];
 };
 
-/**
- * Optional inferred paths never displace independently observed dependency
- * facts. The compiler guidance describes the retained result: the reader's
- * guidance when it fits; the reader's record and control without that
- * guidance (which restates rustc_commit.coverage) when only the guidance
- * does not fit; otherwise the trimming guidance, which names its control
- * directly because no compiler record may survive. Byte trimming is reported
- * only when it removes a path.
- */
 const fitCompilerPathsWithinReport = (
   report: RustBinary,
   maxOutputBytes: number,
@@ -353,8 +339,6 @@ const fitCompilerPathsWithinReport = (
     Buffer.byteLength(JSON.stringify({ ...baseline, rustc_commit: empty }));
   let retainedBytes = 0;
   let count = 0;
-  // The complete record does not fit, so trimming removes at least one path
-  // and the byte coverage it records stays true.
   for (const hash of commit.hashes.slice(0, -1)) {
     const bytes =
       Buffer.byteLength(JSON.stringify(hash)) + (count === 0 ? 0 : 1);
@@ -363,7 +347,6 @@ const fitCompilerPathsWithinReport = (
     count++;
   }
   if (count === 0) {
-    // The control stays recorded although no compiler record survives.
     report.rustc_commit = null;
     if (empty.coverage.limit !== undefined)
       report.rustc_commit_omission = {

@@ -15,7 +15,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class MavenGradleMetadataService extends ArtifactProviderService<MavenGradleMetadataPort> {
   inspect(
     rawInput: unknown,

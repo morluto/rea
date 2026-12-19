@@ -7,11 +7,6 @@ import type {
 import { err, type Result } from "./result.js";
 import type { SavedAnalysisSnapshot } from "./savedAnalysisSnapshot.js";
 
-/**
- * Engine state a successful close released without persisting it. A Ghidra
- * checkpoint session whose save another session superseded keeps its Program
- * edits until the next close, which releases them unsaved.
- */
 export const discardedCheckpointEditsSchema = z
   .strictObject({
     status: z.literal("discarded"),
@@ -33,30 +28,18 @@ export type DiscardedCheckpointEdits = z.infer<
   typeof discardedCheckpointEditsSchema
 >;
 
-/**
- * What a successful engine close reports beyond releasing its resources. A
- * type alias, not an interface, so the JSON result contract accepts it.
- */
 export type EngineCloseReport = {
   readonly checkpoint: DiscardedCheckpointEdits;
 };
 
-/** A snapshot saved before the close, with what that close released unsaved. */
 export type ClosedWithSnapshot = SavedAnalysisSnapshot &
   Partial<EngineCloseReport>;
 
-/** Every value a successful close returns. */
 export type CloseValue = EngineCloseReport | ClosedWithSnapshot | null;
 
-/**
- * Facts a close completed before a later step of it failed: a published
- * snapshot and engine state released unsaved. Both stay true after the
- * failure, so the failure carries them as its partial observation.
- */
 export type CloseOutcomePartialObservation = {
   readonly saved_snapshot?: SavedAnalysisSnapshot;
   readonly checkpoint?: DiscardedCheckpointEdits;
-  /** The failing cleanup producer's own observation, kept beside them. */
   readonly cleanup_observation?: AnalysisPartialObservation;
 };
 
@@ -93,14 +76,6 @@ const observationOf = (
     : { cleanup_observation: observation };
 };
 
-/**
- * Attach completed close facts to the failure that ends that close. This is
- * the one composition point for them: every owner that turns a released
- * engine or a published snapshot into a failure calls it on its outermost
- * error, with the outcomes it composed, so composing errors cannot drop
- * them. A failed outcome also contributes its producer's own observation.
- * Facts already attached win.
- */
 export const retainCloseOutcome = <Failure extends AnalysisError>(
   error: Failure,
   ...sources: readonly (CloseFacts | null | Result<CloseValue, AnalysisError>)[]
@@ -129,7 +104,6 @@ export const retainCloseOutcome = <Failure extends AnalysisError>(
   return error;
 };
 
-/** The engine report among close outcomes; one close releases at most one engine's edits. */
 export const engineCloseReportOf = (
   ...outcomes: readonly Result<CloseValue, AnalysisError>[]
 ): EngineCloseReport | null => {

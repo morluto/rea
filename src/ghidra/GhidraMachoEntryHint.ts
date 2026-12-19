@@ -15,13 +15,11 @@ const MH_EXECUTE = 2;
 const MACHO_HEADER_BYTES = 32;
 const MAX_HINT_RECORDS = 65_536;
 
-/** Positional read that may return fewer bytes at the end of the file. */
 export type GhidraSnapshotRangeReader = (
   position: number,
   length: number,
 ) => Promise<Uint8Array>;
 
-/** Whether a procedure selector asks for the C `main` symbol. */
 export const isGhidraMainSelector = (procedure: unknown): boolean => {
   if (typeof procedure !== "string") return false;
   const name = procedure.trim().toLowerCase();
@@ -37,10 +35,6 @@ const readExactly = async (
   return bytes.byteLength === length ? bytes : undefined;
 };
 
-/**
- * Artifact-derived candidate for Ghidra's LC_MAIN lookup. The caller must
- * confirm the exact procedure in the loaded program before advising a retry.
- */
 export const ghidraMachoMainEntryCandidate = async (
   read: GhidraSnapshotRangeReader,
   fileSize: number,
@@ -115,7 +109,6 @@ export const ghidraMachoMainEntryCandidate = async (
     parsed.header.wide ? 64 : 32,
     fileSize,
   );
-  // Ghidra uses __TEXT.vmaddr + entryoff. Require the file mapping to agree.
   if (
     !admitted.ok ||
     admitted.value.unmapped ||

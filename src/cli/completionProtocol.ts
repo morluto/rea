@@ -7,34 +7,19 @@ import {
   optionKeysByFlag,
 } from "./optionFields.js";
 
-/**
- * REA's shell completion protocol: the hook script each shell sources, the
- * candidates for the words before the cursor, and their per-shell encoding.
- * A hook calls back into the binary as `COMPLETE=<shell> rea -- <words>`.
- * Function names keep the `_incur_complete_` prefix so hooks that users
- * already installed keep working.
- */
-
-/** Shells with a completion hook. */
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
-/** One node of the command tree that completion walks. */
 export interface CompletionCommand {
   readonly description?: string | undefined;
   readonly options?: z.ZodObject | undefined;
-  /** Short alias by option key, such as `{ yes: "y" }`. */
   readonly alias?: Readonly<Record<string, string>> | undefined;
-  /** A group selects a nested command map instead of running. */
   readonly _group?: true | undefined;
   readonly commands?: ReadonlyMap<string, CompletionCommand> | undefined;
-  /** A group's own options, used while the group is the active scope. */
   readonly root?: CompletionCommand | undefined;
-  /** An alias entry names its canonical sibling in `target`. */
   readonly _alias?: true | undefined;
   readonly target?: string | undefined;
 }
 
-/** Options that apply to every command in the active scope. */
 export interface CompletionGlobals {
   readonly schema: z.ZodObject;
   readonly alias?: Readonly<Record<string, string>> | undefined;
@@ -43,14 +28,11 @@ export interface CompletionGlobals {
 export interface CompletionCandidate {
   readonly value: string;
   readonly description?: string | undefined;
-  /** A group keeps the cursor on the word so a subcommand can follow. */
   readonly noSpace?: true | undefined;
 }
 
-// Bash can place operators next to words without a space.
 const BASH_OPERATOR = /^[&();<>|]/u;
 
-/** Reassemble Bash completion fragments at their boundaries in the raw line. */
 export const bashCompletionInput = (
   words: readonly string[],
   index: number,
@@ -70,7 +52,6 @@ export const bashCompletionInput = (
       : line.indexOf(word, end);
     if (start < end) return undefined;
     const previous = assembled.at(-1);
-    // At a word break, the Readline fragment can still precede COMP_CWORD.
     const cursorBeforeWordBreak = atCursor && word === "" && fragment !== "";
     if (
       start === end &&
@@ -81,11 +62,9 @@ export const bashCompletionInput = (
     ) {
       const joined = previous + word;
       assembled[assembled.length - 1] = joined;
-      // Readline keeps the portion of the shell word outside its fragment.
       if (atCursor && joined.endsWith(fragment))
         replacementPrefix = joined.slice(0, joined.length - fragment.length);
     } else {
-      // For an unsplit word, Bash includes any text beyond the cursor.
       assembled.push(atCursor ? (words[position] ?? word) : word);
     }
     end = start + word.length;
@@ -101,7 +80,6 @@ export const bashCompletionInput = (
 const identifier = (name: string): string =>
   name.replace(/[^a-zA-Z0-9_]/gu, "_");
 
-/** Register the dynamic Bash protocol, including macOS system Bash 3.2. */
 export const bashCompletionScript = (name: string): string => {
   const id = identifier(name);
   const command = `'${name.replaceAll("'", "'\\''")}'`;
@@ -172,7 +150,6 @@ let _incur_complete_${id} = {|spans|
 }`;
 };
 
-/** The hook script a shell evaluates to register completion for `name`. */
 export const completionScript = (
   shell: CompletionShell,
   name: string,
@@ -199,7 +176,6 @@ const enumValues = (field: z.ZodType): readonly string[] | undefined => {
     : undefined;
 };
 
-/** Resolve `--foo-bar` or a short alias to its option key. */
 const optionKey = (
   token: string,
   options: z.ZodObject,
@@ -230,11 +206,6 @@ const flagCandidates = (
   for (const [key, short] of Object.entries(alias ?? {})) add(`-${short}`, key);
 };
 
-/**
- * Value candidates for a separate or inline option. `undefined` means the
- * option does not take a value in this scope; an empty list means it takes a
- * free-form value or its enum has no matching values.
- */
 const valueCandidates = (
   option: string,
   current: string,
@@ -271,11 +242,6 @@ const expectsCommandValue = (
   return pending;
 };
 
-/**
- * Candidates for `words[index]`. Earlier words select the command scope;
- * a separated or inline value lists enum values, a dash-prefixed word lists
- * options, and otherwise subcommands are listed in registration order.
- */
 export const completeWords = (
   commands: ReadonlyMap<string, CompletionCommand>,
   words: readonly string[],
@@ -342,11 +308,6 @@ export const completeWords = (
   return candidates;
 };
 
-/**
- * Encode candidates for one shell: bash `\v`-separated values (a group ends
- * with `\x01`), zsh `value:description` lines (`:` escaped in values), fish
- * `value\tdescription` lines, nushell a JSON array of records.
- */
 export const formatCompletions = (
   shell: CompletionShell,
   candidates: readonly CompletionCandidate[],

@@ -118,11 +118,6 @@ describe("member-path cycles and captured aliases", () => {
 });
 
 describe("member-path cycles through self stores", () => {
-  /**
-   * Analyze a source while counting member-object reads. An unclosed cycle
-   * grows its path on every revisit; failing at a fixed count keeps that
-   * regression fast instead of exhausting the test worker's heap.
-   */
   const analyzeWithBoundedMemberReads = (
     source: string,
     limit: number,
@@ -169,8 +164,6 @@ describe("member-path cycles through self stores", () => {
   ])(
     "closes a parameter slot that stores a value read from itself through %s",
     (_shape, body) => {
-      // Each call can see the previous call's store, so the written receiver
-      // may be any number of segments below the slot's original value.
       const { ir, reads } = analyzeWithBoundedMemberReads(
         `function Context(prev) { this.prev = prev; this.line = {}; }
          function update(s, k) { ${body} }

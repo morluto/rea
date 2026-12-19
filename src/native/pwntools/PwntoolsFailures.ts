@@ -30,7 +30,6 @@ import {
 import { PWNTOOLS_PROVIDER_IDENTITY } from "./PwntoolsProviderIdentity.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** Operation identity supplied by each adapter sharing the pwntools boundary. */
 export interface PwntoolsFailureContext {
   readonly operation: string;
   readonly providerId: string;
@@ -44,10 +43,6 @@ export interface PwntoolsFailureContext {
     | "runtime"
     | "request"
     | undefined;
-  /**
-   * Input ceiling that applies when producer_limits.input_bytes is omitted;
-   * undefined when omitting it would fail configuration.
-   */
   readonly omittedInputBytes?: number | undefined;
 }
 
@@ -81,16 +76,11 @@ const pwntoolsInputLimitRecovery = (
   return `pwntools.max_input_bytes is the launch default of ${effective} bytes and can be changed with update_analysis_settings. The launch seed is REA_PWNTOOLS_MAX_INPUT_BYTES. producer_limits.input_bytes overrides that default on the next call. ${shared}`;
 };
 
-/** Recovery identifies the selected controls rather than unrelated wall deadlines. */
 export const pwntoolsBudgetRecovery = (
   limits: PwntoolsProducerLimits = resolvePwntoolsLimits(),
 ): string =>
   `Selected producer_limits: cpu_seconds=${String(limits.cpu_seconds)} seconds, output_bytes=${String(limits.output_bytes)}, diagnostic_bytes=${String(limits.diagnostic_bytes)}, address_space_bytes=${String(limits.address_space_bytes)}, file_bytes=${String(limits.file_bytes)}, input_bytes=${String(limits.input_bytes)} bytes. Increase the exhausted producer_limits field on the next call; no REA restart is required. Tighter inherited OS limits remain enforced and are not raised by this request. pwntools_timeout_ms changes only the wall deadline.`;
 
-/**
- * Recovery for a bridge reply larger than `producer_limits.output_bytes`: the
- * reply file's own budget, shared by the decoder and the core-only debugger.
- */
 export const pwntoolsReplyOutputLimit = (
   limits: PwntoolsProducerLimits,
 ): {
@@ -105,7 +95,6 @@ export const pwntoolsReplyOutputLimit = (
   ),
 });
 
-/** Name the file-size cap and any reported effective limit, not address space. */
 const fileSizeAllowance = (
   reportedBytes: number | undefined,
   selectedBytes: number,
@@ -123,7 +112,6 @@ const DEFAULT_CONTEXT = {
   providerId: PWNTOOLS_PROVIDER_IDENTITY.id,
 };
 
-/** One pwntools phase, with the evidence its owned reports left. */
 interface PwntoolsPhase {
   readonly phase: string;
   readonly path: string;
@@ -132,11 +120,6 @@ interface PwntoolsPhase {
   readonly context: PwntoolsFailureContext;
 }
 
-/**
- * pwntools' failure dialect for one phase of a decoder or debugger operation;
- * `classifyProviderFailure` keeps read, engine, output and owned-lifecycle
- * failure reasons distinct.
- */
 export const pwntoolsFailureDialect = (
   phase: string,
   path: string,
@@ -156,7 +139,6 @@ export const pwntoolsFailureDialect = (
     providerId: context.providerId,
     operation: context.operation,
     command: () => pwntoolsCommandContext(state, limits),
-    // Only the configuration phase checks the selected Python by path.
     recognise: (cause) =>
       phase === "configuration" && cause instanceof Error && "code" in cause
         ? pwntoolsUnavailable(
@@ -183,11 +165,6 @@ export const pwntoolsFailureDialect = (
                     limits.input_bytes,
                     context.inputBytesSource,
                   ),
-                  // Report the control that stopped the read: a per-call
-                  // producer_limits.input_bytes, or the registered setting. A
-                  // parameter limit needs a usable default; when omitting the
-                  // parameter would fail configuration there is none, so the
-                  // setting-shaped limit (which carries no default) stays.
                   limit:
                     context.inputBytesSource === "request" &&
                     context.omittedInputBytes !== undefined
@@ -226,7 +203,6 @@ export const pwntoolsFailureDialect = (
   };
 };
 
-/** The owned Python bridge's dialect: its reserved exits and selected budgets. */
 const pwntoolsCommandContext = (
   state: PwntoolsPhase,
   limits: PwntoolsProducerLimits,
@@ -258,7 +234,6 @@ const pwntoolsCommandContext = (
       combinedPwntoolsOutput(snapshot, context) ??
       capturedProviderOutput(snapshot),
     details: {
-      // A failure before any output still reports the earlier stage's output.
       ...(context.precedingOutput === undefined
         ? {}
         : { capturedOutput: context.precedingOutput }),
@@ -277,10 +252,6 @@ const pwntoolsCommandContext = (
       remediationAction: deadline.remediationAction,
       limit: deadline.limit,
     },
-    // The command retains stdout and stderr under one aggregate
-    // diagnostic_bytes budget; output_bytes bounds the reply file, which
-    // reports its own refusal. Exceeding the command budget therefore names
-    // diagnostic_bytes whichever stream overflowed it.
     outputLimit: {
       reason: `Owned pwntools stdout and stderr exceeded the selected ${String(limits.diagnostic_bytes)}-byte producer_limits.diagnostic_bytes budget.`,
       limits: { diagnostic_bytes: limits.diagnostic_bytes },
@@ -320,8 +291,6 @@ const pwntoolsCommandContext = (
         { cause: details.cause, diagnostics: details.diagnostics },
       ),
     dialect: (outcome, details, unclassified) => {
-      // A reserved exit means a resource failure only when the bridge's
-      // marker names that resource.
       const reservedExit =
         outcome.kind === "exited" && outcome.signal === null
           ? outcome.exitCode
@@ -362,8 +331,6 @@ const pwntoolsCommandContext = (
           },
         );
       }
-      // The shared owner already carries the command's output as
-      // `details.capturedOutput` and reports the examined exit facts.
       return unclassified({
         diagnostics: pwntoolsPhaseDiagnostics(state),
       });
@@ -371,7 +338,6 @@ const pwntoolsCommandContext = (
   };
 };
 
-/** Diagnostics every unrecognised pwntools failure reports. */
 const pwntoolsPhaseDiagnostics = ({
   phase,
   path,
@@ -391,7 +357,6 @@ const pwntoolsPhaseDiagnostics = ({
     : { resource_failure_marker: { ...failureEvidence.marker } }),
 });
 
-/** The debugger's output follows the core decoder's when both ran. */
 const combinedPwntoolsOutput = (
   snapshot: ProviderProcessSnapshot | null,
   context: PwntoolsFailureContext,
@@ -408,14 +373,12 @@ const combinedPwntoolsOutput = (
   };
 };
 
-/** Report caller-selected engine absence with its actual configuration and host constraint. */
 export const pwntoolsUnavailable = (
   reason: string,
   path: string,
   systemCode?: string,
   capturedOutput?: AnalysisCapturedOutput,
   context: PwntoolsFailureContext = DEFAULT_CONTEXT,
-  /** The shared launch owner's cause and parsed facts, for a launch failure. */
   launch?: Pick<AnalysisErrorOptions, "cause" | "diagnostics">,
 ): ProviderSelectionError =>
   new ProviderSelectionError({

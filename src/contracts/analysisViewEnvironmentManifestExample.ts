@@ -1,4 +1,3 @@
-/** Generated from three environmentManifestHar records (dashboard read, folder create, avatar asset) through the HAR decoder and view service. */
 export const ENVIRONMENT_MANIFEST_EXAMPLE = {
   input: {
     source: {
@@ -8,7 +7,6 @@ export const ENVIRONMENT_MANIFEST_EXAMPLE = {
     },
     view: {
       kind: "environment-manifest",
-      // Contract examples carry mutable JSON values; the tuple stays literal-typed.
       template_rules: ["after-uid-literal"] as ["after-uid-literal"],
     },
   },

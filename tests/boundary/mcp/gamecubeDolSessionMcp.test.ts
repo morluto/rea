@@ -26,7 +26,6 @@ it("opens a GameCube DOL and reports its target through the advertised lifecycle
       environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
     },
   });
-  // The SDK validates successful replies against the listed output schemas.
   const { tools } = await client.listTools();
   for (const name of ["open_binary", "binary_session"]) {
     expect(
@@ -82,7 +81,6 @@ it("saves a GameCube DOL snapshot and replays it after reopening", async () => {
     arguments: { path, format: "gamecube-dol" },
   });
   expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-  // A document selector makes this read replayable from a snapshot.
   const query = {
     name: "address_name",
     arguments: { address: "0x80003100", document: "game.dol" },

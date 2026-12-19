@@ -14,7 +14,6 @@ export interface GodotPckLocation {
   readonly embedded: boolean;
 }
 
-/** Located pack facts borrowed with the descriptor that produced them. */
 export interface GodotPckAdmission {
   readonly kind: "godot-pck";
   readonly source: StableRegularFileDescriptor;
@@ -26,7 +25,6 @@ type DeclaredGodotPckTrailer = Extract<
   { readonly state: "declared" }
 >;
 
-/** A malformed declaration remains distinct from an examined missing marker. */
 export type EmbeddedGodotPckObservation =
   | { readonly state: "absent" }
   | {
@@ -40,10 +38,6 @@ export type EmbeddedGodotPckObservation =
       readonly header: Buffer;
     };
 
-/**
- * Observe an admitted source of at least 12 bytes. Caller-owned exact reads retain
- * admission, cancellation, budgets and range evidence; read failures propagate.
- */
 export const observeEmbeddedGodotPck = async (
   size: number,
   headerBytes: 4 | 20,
@@ -61,7 +55,6 @@ export const observeEmbeddedGodotPck = async (
   return { state: "located", declaration, start, header };
 };
 
-/** Recognize a standalone header or the exact engine trailer; never scan payloads. */
 export const locateGodotPck = async (
   source: ByteSource,
   signal?: AbortSignal,

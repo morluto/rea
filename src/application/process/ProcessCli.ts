@@ -46,7 +46,6 @@ import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import { unsupportedEvidenceFormatError } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 
-/** Preserve the owning reader's facts when retaining a different cause. */
 const artifactFailureFacts = (failure: ArtifactReaderFailure) => ({
   ...failure.primaryFacts(),
   ...(failure.cleanup === undefined ? {} : { cleanup: failure.cleanup }),
@@ -58,7 +57,6 @@ const artifactFailureFacts = (failure: ArtifactReaderFailure) => ({
     : { cancellation: failure.cancellation }),
 });
 
-/** Keep the completed capture or primary failure while its exact owner retries. */
 class RetainedProcessCaptureFailure extends ArtifactReaderFailure {
   constructor(
     failure: ArtifactReaderFailure,
@@ -81,12 +79,10 @@ class RetainedProcessCaptureFailure extends ArtifactReaderFailure {
   }
 }
 
-/** Safe process-command failure returned to the CLI adapter. */
 export interface ProcessCliErrorOutput extends AnalysisErrorProjection {
   readonly error: "Process command failed";
 }
 
-/** Capture one JSON scenario through the shared process harness and Evidence contract. */
 export const captureProcessScenarioFile = async (
   path: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
@@ -202,10 +198,6 @@ export const captureProcessScenarioFile = async (
     },
   );
 
-/**
- * Report a capture read from a CLI file as that file's document: its own
- * validation issues, or the side it was given for.
- */
 export const projectCaptureFileFailure = (
   failure: ProcessCaptureEvidenceFailure,
   side: "left" | "right",
@@ -283,7 +275,6 @@ const readJson = async (
         : `Process input file could not be read: ${path} (${detail}). Check the reported filesystem constraint and retry.`,
     ["input_file"],
     "invalid_value",
-    // Read and parse failures share one issue reason; name which one occurred.
     { observed: { file_reason: loaded.error.reason } },
   );
 };
@@ -304,7 +295,6 @@ const cliAnalysisError = (error: AnalysisError): ProcessCliErrorOutput => ({
   ...projectAnalysisError(error),
 });
 
-/** Project retained input cleanup only when the CLI delivers the error. */
 export const projectProcessCliInputCleanupError = (
   cause: unknown,
 ): ProcessCliErrorOutput => {
@@ -317,14 +307,9 @@ export const projectProcessCliInputCleanupError = (
   return cliAnalysisError(cause);
 };
 
-/**
- * This catch includes target execution, and the projection stays non-retryable.
- * Tell the user what happened; do not ask them to run the command again.
- */
 export const PROCESS_UNEXPECTED_FAILURE_REMEDIATION =
   "Do not repeat this command. Tell the user the process command could not complete, give them the reported reason, and ask them to check the scenario or capture files it read. If those files are valid, report the failure with its diagnostics.";
 
-/** Preserve typed failures and local diagnostics at the process CLI boundary. */
 const projectProcessCliError = (
   cause: unknown,
   operation: "capture_process_scenario",
@@ -346,7 +331,6 @@ const projectProcessCliError = (
   );
 };
 
-/** Retain a reader failure's exact cleanup proof while recording later cancellation. */
 const artifactFailureWithCancellation = (
   failure: ArtifactReaderFailure,
   cancellation: AnalysisCancelledError,
@@ -368,7 +352,6 @@ const artifactFailureWithCancellation = (
     failure.details,
   );
 
-/** One invocation owns every input descriptor through final cleanup and retry. */
 const withProcessInputResources = async (
   operation: "capture_process_scenario",
   signal: AbortSignal | undefined,
@@ -418,8 +401,6 @@ const withProcessInputResources = async (
                 "Process input failed and was cancelled",
                 { cause: outcome.error },
               );
-    // JSON input owns the exact artifact failure used to bind this error's
-    // cleanup group. Other AnalysisErrors may own independent resources.
     const inherited =
       primary instanceof EvidenceFileError
         ? (jsonFileReadCleanupLeases(primary) ??
@@ -438,7 +419,6 @@ const withProcessInputResources = async (
       leases,
     );
     if (leases === undefined && cause instanceof ArtifactReaderFailure) {
-      // Keep local retry authority reachable when coverage of the primary is unknown.
       failure = new ArtifactReaderFailure(
         failure.reason,
         failure.message,

@@ -37,6 +37,8 @@ const packageJsonSchema = z.object({
   name: z.string(),
   version: z.string(),
   packageManager: z.string(),
+  dependencies: z.record(z.string(), z.string()),
+  devDependencies: z.record(z.string(), z.string()),
   scripts: z.record(z.string(), z.string()),
 });
 const turboConfigSchema = z.object({
@@ -161,7 +163,6 @@ describe("non-Turborepo direct source build", () => {
     expect(buildDirect).toContain("scripts/run-exclusive.mjs artifacts");
     expect(buildDirect).toContain("npm run build:direct:run");
 
-    // Walk turbo.json's dependsOn graph for artifacts:skills in topological order.
     const chain: string[] = [];
     const visit = (task: string) => {
       for (const dependency of turboConfig.tasks[task]?.dependsOn ?? [])
@@ -181,7 +182,6 @@ describe("non-Turborepo direct source build", () => {
     async ({ processes }) => {
       const directRoot = await createDirectBuildFixture({ poisonTurbo: true });
 
-      // Stale installed dependency lockfile must fail before compiling.
       const rootLock = z
         .object({
           packages: z.object({
@@ -226,7 +226,6 @@ describe("non-Turborepo direct source build", () => {
       );
       await writeFile(lockPath, originalLock);
 
-      // Stale generated package metadata must fail before compiling.
       const metadataPath = join(directRoot, "src/generatedPackageMetadata.ts");
       const originalMetadata = await readFile(metadataPath, "utf8");
       await writeFile(
@@ -243,7 +242,6 @@ describe("non-Turborepo direct source build", () => {
       );
       await writeFile(metadataPath, originalMetadata);
 
-      // Direct build succeeds even with turbo poisoned, and passes skill verification.
       const directResult = await runNpm(processes, directRoot, [
         "run",
         "build:direct",
@@ -373,7 +371,7 @@ await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENT
       join(turboDir, "package.json"),
       JSON.stringify({
         name: "turbo",
-        version: "0.0.0",
+        version: pinnedTurboPackage.version,
         optionalDependencies: {},
       }),
     );

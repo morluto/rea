@@ -34,7 +34,6 @@ describe("SQLite draft row boundaries", () => {
           (check) => "table" in check && check.table === "notes",
         ),
       ).toBe(false);
-      // The complete inventory can still establish that another table is new.
       expect(
         file?.suggested.some(
           (check) => "table" in check && check.table === "other",
@@ -145,4 +144,50 @@ describe("SQLite draft row boundaries", () => {
         ).map((result) => result.passed),
       ).toEqual([passed]);
   });
+});
+
+it("compares wide reordered rows with a newly added field", () => {
+  const names = Array.from({ length: 512 }, (_, i) => "field" + String(i));
+  const values = names.map((_, i) => i);
+  const before = database({
+    notes: { ...table(""), columns: ["id", ...names], rows: [[1, ...values]] },
+  });
+  const after = database({
+    notes: {
+      ...table(""),
+      columns: [...names.toReversed(), "id", "extra"],
+      rows: [[...values.toReversed(), 1, "new"]],
+    },
+  });
+  expect(draft(before, after)?.suggested).toEqual([
+    {
+      kind: "row_present",
+      file: FILE,
+      table: "notes",
+      where: { id: 1, extra: "new" },
+    },
+  ]);
+});
+
+it("distinguishes full keyless row counts from projected matches", () => {
+  const notes = (rows: JsonValue[][]) =>
+    database({
+      notes: {
+        columns: ["body", "saved"],
+        primary_key: [],
+        rows,
+        truncated: false,
+      },
+    });
+  const repeated = ["alpha", null];
+  const stamp = ["alpha", "2026-11-04 09:00:00"];
+  const before = notes([repeated, ["alpha", 0]]);
+  const after = notes([repeated, repeated]);
+  expect(draft(before, after)?.suggested).toMatchObject([
+    { kind: "row_count", where: { body: "alpha", saved: null }, equals: 2 },
+    { kind: "row_absent", where: { body: "alpha", saved: 0 } },
+  ]);
+  expect(draft(before, notes([repeated, stamp]))?.suggested).toMatchObject([
+    { kind: "row_absent", where: { body: "alpha", saved: 0 } },
+  ]);
 });

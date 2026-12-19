@@ -61,18 +61,11 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 const START = "start_build_capture";
 const MARK = "mark_build_checkpoint";
 
-/** The computer routes a capture uses: REA's controller, and the screenshot it keeps of each checkpoint. */
 type CaptureComputer = ControlledComputer &
   Pick<AgentEnvComputer, "callTool" | "addHomeFiles">;
 
-/** A checkpoint's screenshot as the export takes a screen judge's examples: JPEG, small enough for a judge's prompt. */
 const CHECKPOINT_SHOT = { format: "jpeg", quality: 70 } as const;
 
-/**
- * Keep a screenshot of the checkpoint just taken in the capture's screens
- * folder, where the export finds a screen judge's examples. A screenshot
- * that fails leaves the acknowledged checkpoint available.
- */
 const keepScreenshot = async (
   computer: CaptureComputer,
   folder: string,
@@ -97,14 +90,12 @@ const keepScreenshot = async (
 };
 const STOP = "stop_build_capture";
 const EXPORT = "export_build_environment";
-/** The start's step, for a capture that ended before the app's window opened. */
 const STARTING: CaptureStep = {
   operation: START,
   when: "before the app's window opened",
   afterAppExit:
     "The app does not run as installed: check what it needs, such as a runtime its stderr names, and name that package in an archive install's extra_packages, or install the app from another source, on a new build computer; close this one.",
 };
-/** A checkpoint's step, for a capture that ended before acknowledging it. */
 const marking = (name: string): CaptureStep => ({
   operation: MARK,
   when: `before checkpoint ${name}`,
@@ -116,7 +107,6 @@ const NOT_RUNNING = [
   "Start one with start_build_capture.",
 ] as const;
 
-/** What the agent asks of a capture's launch: arguments for the app, and files or folders in the home that are its state. */
 export interface CaptureInput {
   readonly arguments?: readonly string[] | undefined;
   readonly state_paths?: readonly string[] | undefined;
@@ -133,13 +123,11 @@ const schemaCommandError = (exitCode: number | null, detail: string) =>
     remediationAction: `Inspect the command error. If the runtime is outdated, ${repackRuntime}`,
   });
 
-/** Export options a build passes, as the runtime's schema names them, with what each supports. */
 const BUILD_EXPORT_OPTIONS = {
   syntheticSeed: "synthetic seeds",
   taskEnd: "task ends",
 } as const;
 
-/** Check the installed runtime's advertised export contract before capturing the user's work. */
 const checkExportRuntime = async (
   computer: ControlledComputer,
   signal: AbortSignal,
@@ -224,7 +212,6 @@ const checkExportRuntime = async (
   }
 };
 
-/** A taken checkpoint as the tool reports it: changed files null when the REA in the computer predates them. */
 type CheckpointTaken = Omit<
   Extract<DesktopCaptureEvent, { kind: "checkpoint" }>,
   "kind" | "changed_files" | "more_changed_files"
@@ -233,27 +220,17 @@ type CheckpointTaken = Omit<
   readonly more_changed_files: number | null;
 };
 
-/**
- * One capture in the computer. `unreleased` is a capture that may be
- * running although its start failed, kept until a stop is confirmed;
- * `stopped` keeps the stop's result once it was read, so a retried stop
- * resumes or repeats it.
- */
 interface CaptureRun {
   readonly folder: string;
   status: "running" | "unreleased" | "stopped" | "released";
-  /** Checkpoints the capture acknowledged, then those its own Evidence records. */
   checkpoints: Set<string>;
-  /** Remote acknowledgements whose caller cancelled before receiving them. */
   readonly unreportedCheckpoints: Map<string, CheckpointTaken>;
-  /** The capture's package installs only from its file, so the export takes the request's URL. */
   packageFile?: boolean;
   outputBytes?: number;
   stopped?: StoppedCapture;
   exports: number;
 }
 
-/** The capture of a failed start may still run; REA still owns it. */
 const unreleasedError = (
   operation: string,
   run: CaptureRun,
@@ -270,28 +247,17 @@ const unreleasedError = (
     ...(cause === undefined ? {} : { cause }),
   });
 
-/**
- * REA's capture of a build computer's app, run inside the computer by REA's
- * controller: start it, take named checkpoints with their acknowledgements,
- * stop it and draft the task between `seed` and `end`, then export the
- * bundle with the agent's task and bring it back to this host. Every step
- * can be asked again after a lost answer.
- */
 export class DesktopBuildCapture {
   readonly longRuns: BuildComputerLongRuns;
   #count = 0;
   #run: CaptureRun | undefined;
   readonly #entry: string | undefined;
   readonly #packageFile: { readonly url: string } | undefined;
-  /** The AppImage or tarball the request unpacked the app from, which the export downloads too. */
   readonly #download: DownloadInstall | undefined;
-  /** What the request named beside the app, which the export installs too, so a package file's dependencies outlive an install by name. */
   readonly #extraPackages: readonly string[];
 
-  /** The person's consents, in their words, which the export writes into consent.json. */
   readonly #consents: BuildConsent[] = [];
 
-  /** `secrets` lists the secrets no exported bundle may hold, keeps the withheld files' bytes as secrets, and redacts a quote of the app's output before it is cut. */
   constructor(
     private readonly computer: CaptureComputer,
     request: BuildRequest | undefined,
@@ -367,7 +333,6 @@ export class DesktopBuildCapture {
     this.#run = run;
     const started = await this.#launch(run, entry, input, signal);
     if (started.ok) return started;
-    // An answer naming no live capture means none runs; anything else may have left one running.
     const released =
       started.error.answer !== undefined &&
       started.error.answer.timed_out !== true;
@@ -377,10 +342,6 @@ export class DesktopBuildCapture {
     return err(started.error.failure);
   }
 
-  /**
-   * The capture launched, then the caller cancelled before the start was
-   * reported. The next start stops it; until then it is not a second capture.
-   */
   abandon(): void {
     const run = this.#run;
     if (run?.status === "running" && run.stopped === undefined)
@@ -462,15 +423,12 @@ export class DesktopBuildCapture {
     });
   }
 
-  /** Stop a capture whose start failed; true once the computer confirms it ended or never launched. */
   async #release(run: CaptureRun, signal?: AbortSignal): Promise<boolean> {
     try {
       const answer = await controller(
         this.computer,
         "stop",
         { capture: run.folder, timeout_s: 120 },
-        // Rollback after a cancelled start must still reach the computer; its
-        // own timeout bounds it when the caller's signal no longer applies.
         { timeoutS: 120, signal: signal ?? new AbortController().signal },
       );
       const confirmed =
@@ -504,7 +462,6 @@ export class DesktopBuildCapture {
         ),
       );
     try {
-      // A checkpoint the capture already took, whose answer was lost, comes back from its log.
       const answer = await controller(
         this.computer,
         "mark",
@@ -557,7 +514,6 @@ export class DesktopBuildCapture {
     }
   }
 
-  /** Stop the capture, read what it recorded and draft the task; asked again, it resumes or repeats the result. */
   async stop(
     signal: AbortSignal,
   ): Promise<Result<StoppedCapture, AnalysisError>> {
@@ -617,7 +573,6 @@ export class DesktopBuildCapture {
     }
   }
 
-  /** Record a consent the person gave, in their own words, relayed by the agent; the export ships every one. */
   recordConsent({
     url,
     ...consent
@@ -635,7 +590,6 @@ export class DesktopBuildCapture {
     return { consent: recorded, consents: this.#consents.length };
   }
 
-  /** Export the bundle with the agent's task inside the computer and write it to a folder on this host. */
   async export(
     input: BuildExportRequest,
     signal: AbortSignal,

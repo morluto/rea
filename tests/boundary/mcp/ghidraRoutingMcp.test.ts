@@ -119,7 +119,6 @@ describe("Ghidra MCP capability routing", () => {
           batch.structuredContent,
         ).normalized_result,
       );
-      // The successful item keeps its own observation's caveats (#8350).
       const answered = parseEvidence(
         (
           await harness.mcp.callTool({

@@ -22,7 +22,6 @@ import {
   type ListedIds,
 } from "./environmentStateRules.js";
 
-/** The latest recordings that list their whole collection in state order, and the counters that equal the item count on each of them, or on every line when none does. */
 export const listFacts = (
   context: StateGateContext,
   plan: StatePlan,
@@ -49,7 +48,6 @@ export const listFacts = (
         minted.add(name);
       items.forEach((item) => union.add(item));
       const parent = plan.pointer === "" || !isObject(body) ? {} : body;
-      // A member listing the ids of two or more items does so by design, not by chance.
       if (items.length >= 2)
         for (const [name, value] of Object.entries(parent))
           if (name !== root && listsIds(value, items, field)) listing.add(name);
@@ -61,8 +59,6 @@ export const listFacts = (
         else if (value !== undefined) partialTotal = true;
       }
       counting.set(record.ordinal, matchingCounters);
-      // Only a line that pages at most can hold its whole collection; a total that differs from
-      // the number listed, or a next page, shows it is partial.
       if (
         !startsAtBeginning(record.query) ||
         partialTotal ||
@@ -75,8 +71,6 @@ export const listFacts = (
         .map((entity) => entity.id);
       if (same(ids, expected)) whole.add(record.ordinal);
     });
-  // Counter presence is per envelope. Keep every observed page counter;
-  // renderStateList updates only one the selected base actually counted.
   const counters = [...new Set([...counting.values()].flat())].sort(compare);
   return {
     whole,
@@ -86,11 +80,6 @@ export const listFacts = (
   };
 };
 
-/**
- * A list envelope's item totals, each by its counter: a top-level member's name, or the pointer to one in a
- * top-level object beside the list, such as `/pageInfo/totalRows`; a top-level name starting with `/` is named by
- * its pointer, so a counter starting with `/` is always one.
- */
 export const itemTotals = (
   parent: JsonObject,
   listPointer: string,
@@ -109,7 +98,6 @@ export const itemTotals = (
 
 const LISTED_NOUNS = new Set(["elements", "entries", "items", "results"]);
 
-/** Item totals, including compact `totalcount`/`itemcount` and `numberOfElements`; page counts and account IDs are excluded. */
 export const isItemTotal = (name: string): boolean => {
   const tokens = identifierWords(name);
   return (
@@ -137,7 +125,6 @@ const CONTINUATION_NAMES = new Set([
   "nexttoken",
 ]);
 
-/** A top-level `has_more`, `next` or next-page token member that says more items follow. */
 const continues = (name: string, value: JsonValue | undefined): boolean =>
   CONTINUATION_NAMES.has(identifierWords(name).join("")) &&
   value !== undefined &&
@@ -145,7 +132,6 @@ const continues = (name: string, value: JsonValue | undefined): boolean =>
   value !== false &&
   value !== "";
 
-/** Continuation facts in the envelope or its sibling paging objects, never inside the list payload. */
 const hasContinuation = (
   parent: JsonObject,
   root: string | undefined,

@@ -53,10 +53,8 @@ interface ScreenshotContext {
 
 const screenshotOperation = "capture_web_screenshot";
 
-/** Capture the current viewport without navigation, evaluation, or page mutation. */
 export const captureCdpScreenshot = async (
   context: ScreenshotContext,
-  /** Receives the owner of a page file whose close failed after hashing. */
   retainFailedClose?: (owner: OwnedFileHandle, path: string) => void,
 ): Promise<WebScreenshot> => {
   const origins = new Set(context.input.allowed_origins);
@@ -84,7 +82,16 @@ export const captureCdpScreenshot = async (
     beforeFacts.scope === "outside_policy" ||
     beforeFacts.scope === "unsupported"
   )
-    throw cdpOriginScopeRefusal(screenshotOperation);
+    throw cdpOriginScopeRefusal(screenshotOperation, {
+      frame: {
+        allowedOrigins: origins,
+        observedUrl:
+          beforeObservation.kind === "missing"
+            ? undefined
+            : beforeObservation.scopeUrl,
+        unreachableUrl: before.root.unreachableUrl,
+      },
+    });
   if (beforeObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   const beforeUrl = beforeFacts.url;
@@ -99,18 +106,23 @@ export const captureCdpScreenshot = async (
     document: CdpTargetDocument.watch(context, selected),
     urlChanged: false,
     leftScope: false,
+    leftScopeUrl: undefined,
     invalidIdentity: false,
     completeness: new CdpCaptureCompleteness(),
   };
   navigation.document.onNavigation((root) =>
     observeScreenshotNavigation(root, origins, navigation),
   );
-  // A changed document comes first; scope applies to an unchanged one. The
-  // visible URL moving within the document still invalidates the image.
   const assertCurrentDocument = () => {
     if (navigation.document.changed)
       throw new BrowserObservationError(screenshotOperation, "target_changed");
-    if (navigation.leftScope) throw cdpOriginScopeRefusal(screenshotOperation);
+    if (navigation.leftScope)
+      throw cdpOriginScopeRefusal(screenshotOperation, {
+        frame: {
+          allowedOrigins: origins,
+          observedUrl: navigation.leftScopeUrl,
+        },
+      });
     if (navigation.invalidIdentity)
       throw new BrowserObservationError(screenshotOperation, "protocol_error");
     if (navigation.urlChanged)
@@ -127,8 +139,6 @@ export const captureCdpScreenshot = async (
     assertCurrentDocument();
     assertSameViewport(viewport, currentViewport);
     if (!coversViewport(screenshot, currentViewport)) {
-      // Refresh geometry before clipping, and reject a moving viewport rather
-      // than capture a region that is no longer visible.
       screenshot = await captureScreenshotImage(context, currentViewport.clip);
       assertCurrentDocument();
       const recoveredViewport = await readScreenshotViewport(context);
@@ -151,9 +161,6 @@ export const captureCdpScreenshot = async (
       context.signal,
     );
   } catch (cause: unknown) {
-    // A navigation can fail an in-flight screenshot or metrics read. Report
-    // the proven document change first, keeping the command failure as its
-    // cause, while preserving caller cancellation.
     if (
       navigation.document.changed &&
       context.signal?.aborted !== true &&
@@ -180,7 +187,16 @@ export const captureCdpScreenshot = async (
     afterFacts.scope === "outside_policy" ||
     afterFacts.scope === "unsupported"
   )
-    throw cdpOriginScopeRefusal(screenshotOperation);
+    throw cdpOriginScopeRefusal(screenshotOperation, {
+      frame: {
+        allowedOrigins: origins,
+        observedUrl:
+          afterObservation.kind === "missing"
+            ? undefined
+            : afterObservation.scopeUrl,
+        unreachableUrl: after.root.unreachableUrl,
+      },
+    });
   if (afterObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   if (afterFacts.url === undefined || final.url !== selected.url)
@@ -241,13 +257,11 @@ interface DocumentFile {
   readonly path: string;
   readonly sha256: string | null;
   readonly bytes: number | null;
-  /** Why the digest is null; never part of the result. */
   readonly missing?:
     | "unreadable"
     | "not_regular_file"
     | "changed"
     | "cancelled";
-  /** The file's close failed and its owner was handed to the caller. */
   readonly closeFailed?: boolean;
 }
 
@@ -267,15 +281,6 @@ const documentFileLimitation = (file: DocumentFile): string => {
   }
 };
 
-/**
- * Hash the REA-local companion file named by a `file:` page URL. The capture has already
- * succeeded, so a file REA cannot read, or cancellation while hashing, leaves
- * the digest null instead of discarding the screenshot. The file is opened
- * without blocking and read only if it is a regular file: a named pipe or
- * device would otherwise wait for a writer forever. A file that changes or
- * is replaced while it is read has no digest. A failed close keeps the
- * digest and hands the open owner to `retainFailedClose`.
- */
 const hashDocumentFile = async (
   url: string,
   signal: AbortSignal | undefined,
@@ -296,20 +301,16 @@ const hashDocumentFile = async (
     missing: reason,
     ...(closeFailed ? { closeFailed } : {}),
   });
-  // A call, so each check reads the signal again.
   const cancelled = () => signal?.aborted === true;
   if (cancelled()) return missing("cancelled");
   const hash = (
     source: Parameters<typeof hashStableRegularFileDescriptor>[0],
   ) =>
-    // Reads to the admitted size, then checks that the descriptor and the
-    // path still match what was opened.
     hashStableRegularFileDescriptor(source, path, {
       symlinks: "follow",
       ...(signal === undefined ? {} : { signal }),
     });
   try {
-    // Admission opens without blocking and accepts only a regular file.
     const { sha256, bytes } = await withOwnedRegularFile(
       path,
       {
@@ -356,7 +357,6 @@ const hasCause = (
   return false;
 };
 
-/** Parse CSS clip geometry and device-pixel coverage at their owning boundary. */
 const readScreenshotViewport = async (context: ScreenshotContext) => {
   const { visualViewport, cssVisualViewport } = await context.connection.send(
     "Page.getLayoutMetrics",
@@ -372,12 +372,8 @@ const readScreenshotViewport = async (context: ScreenshotContext) => {
     scale,
   } = cssVisualViewport;
   const { clientWidth: pixelWidth, clientHeight: pixelHeight } = visualViewport;
-  // Both viewports describe one page zoom; disagreement is incoherent geometry.
   if (visualViewport.scale !== scale)
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
-  // Keep ordinary surface captures, including their scrollbars and pixel
-  // density. The visual viewport excludes scrollbars and supplies only a
-  // lower bound on the expected image size, allowing subpixel rounding.
   const minimumWidth = Math.max(1, Math.floor(pixelWidth * scale));
   const minimumHeight = Math.max(1, Math.floor(pixelHeight * scale));
   if (
@@ -429,7 +425,6 @@ interface ScreenshotClip {
   readonly scale: number;
 }
 
-/** Decode every capture at the same boundary, including a clipped recovery. */
 const captureScreenshotImage = async (
   context: ScreenshotContext,
   clip?: ScreenshotClip,
@@ -469,15 +464,11 @@ interface ScreenshotNavigation {
   readonly document: CdpTargetDocument;
   urlChanged: boolean;
   leftScope: boolean;
+  leftScopeUrl: string | undefined;
   invalidIdentity: boolean;
   readonly completeness: CdpCaptureCompleteness;
 }
 
-/**
- * Any committed root navigation away from the selected document or URL
- * invalidates the image. The target session's document owner has already
- * classified the event and compared the document.
- */
 const observeScreenshotNavigation = (
   navigation: CdpRootNavigation,
   origins: ReadonlySet<string>,
@@ -496,7 +487,10 @@ const observeScreenshotNavigation = (
   state.urlChanged = true;
   const observed = navigation.frame.url;
   const facts = classifyCdpFrameUrl(observed, origins);
-  if (facts.scope === "outside_policy" || facts.scope === "unsupported")
+  if (facts.scope === "outside_policy" || facts.scope === "unsupported") {
     state.leftScope = true;
+    state.leftScopeUrl =
+      observed.kind === "missing" ? undefined : observed.scopeUrl;
+  }
   if (observed.kind !== "observed") state.invalidIdentity = true;
 };

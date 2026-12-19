@@ -131,8 +131,7 @@ const protocolWorkerProgram = (
     const request = JSON.parse(line);
     ${
       failure === "heap-exit" || failure === "heap-exit-after-noise"
-        ? // The 256 KiB retention budget keeps only the head of stderr.
-          `process.stderr.write(${failure === "heap-exit" ? '""' : '"x".repeat(300 * 1024) + "\\n"'} + "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7));`
+        ? `process.stderr.write(${failure === "heap-exit" ? '""' : '"x".repeat(300 * 1024) + "\\n"'} + "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7));`
         : failure === "zero-exit-held-pipe"
           ? `const program = "setTimeout(() => process.exit(0), 300);";
            spawn(process.execPath, ["-e", program], { stdio: ["ignore", "inherit", "inherit"] });
@@ -455,8 +454,6 @@ it.each([false, true])(
 );
 
 it("keeps a refused script's syntax facts and states the allowance the host sent", async () => {
-  // Four conditional self-selections before one member write (#8294); the
-  // Map lookup makes the analyzer index member mutations.
   const source = [
     "/* __webpack_require__ */ function probe(input, env) { var m; if (env.first) m = env.first.info;",
     ...Array.from(
@@ -639,8 +636,6 @@ it("keeps cancellation when abort is observed before a later child exit", async 
     return {
       ...spawned,
       cleanup: async () => {
-        // Cancellation is already observed. Explicitly release the fixture's
-        // later exit before invoking the real process-group cleanup owner.
         spawned.process.stdin?.write("{}\n");
         await waitForExit(spawned.process);
         return spawned.cleanup === undefined
@@ -1013,8 +1008,6 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
           worker_process_memory_limit_bytes:
             javaScriptWorkerMemoryLimitBytes(heapMb),
         },
-        // The runtime's own report survives even when it lies past the
-        // retained stderr.
         diagnostics: {
           runtime_exhaustion_report: {
             runtime: "v8",

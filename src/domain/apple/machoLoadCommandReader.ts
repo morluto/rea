@@ -48,46 +48,25 @@ import {
 } from "./machoContainer.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 
-/** Read `length` bytes at `offset`; shorter results mean end of file. */
 export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 
 export { MAX_LOAD_COMMAND_BYTES };
 
-/** A 32-bit FAT architecture row, including Apple's hidden ARM64 row. */
 const FAT_ARCH_ROW_BYTES = 20;
 
-/**
- * Identical `LC_LAZY_LOAD_DYLIB_INFO` commands are 16 bytes, so the load-command
- * byte cap alone would retain about a million dependency results. Stop before
- * those results are kept or traced.
- */
 const MAX_LAZY_INFO_DEPENDENCIES = 1024;
-/**
- * Symbol names are validated and then discarded. Distinct one-byte strings
- * stay under the 16 MiB byte budgets while retaining one cache entry per
- * offset, so stop before that map and those decodes grow.
- */
 const MAX_LAZY_INFO_SYMBOL_REFERENCES = 64 * 1024;
 
 const CPU_TYPE_ARM64 = 0x0100000c;
 
 const LAZY_INFO_HEADER_BYTES = 24;
-/** ld64 may-be-missing bit: the lazy image is allowed to be absent. */
 const LAZY_INFO_MAY_BE_MISSING = 0x1;
-/**
- * dyld's linkedit image-offset checks start at one page, then grow to the
- * runtime end of every segment except `__LINKEDIT`.
- */
 const LAZY_INFO_MIN_VM_OFFSET = 0x4000n;
 const DYLIB_USE_WEAK_LINK = 0x1;
 const DYLIB_USE_REEXPORT = 0x2;
 const DYLIB_USE_UPWARD = 0x4;
 const DYLIB_USE_DELAYED_INIT = 0x8;
 
-/**
- * The failure this reader raised while decoding one image. It never leaves
- * this module: {@link readMachoImage} returns it as the image's facts.
- */
 class MachoReadError extends Error {
   constructor(readonly failure: MachoReadFailure) {
     super(failure.detail);
@@ -95,16 +74,11 @@ class MachoReadError extends Error {
   }
 }
 
-/** A structure this reader could not read, with the owner's failure. */
 export interface MachoReadFailed {
   readonly status: "failed";
   readonly failure: MachoReadFailure;
 }
 
-/**
- * File-level identity. FAT range issues stay per slice so a tolerant reader
- * can still report the slices whose ranges are valid.
- */
 export type MachoContainer =
   | { readonly kind: "not-mach-o" }
   | { readonly kind: "issue"; readonly failure: MachoReadFailure }
@@ -115,10 +89,6 @@ export type MachoContainer =
       readonly hidden: HiddenFatRow | null;
     };
 
-/**
- * Apple's hidden ARM64 row with its own range defect, or why its slot could
- * not be decoded. It stays outside the raw `nfat_arch` declarations.
- */
 export type HiddenFatRow =
   | {
       readonly status: "declared";
@@ -132,15 +102,12 @@ type ParsedFatContainerHeader = Extract<
   { readonly state: "parsed" }
 >;
 
-/** Classify a file as thin, FAT or not Mach-O without decoding any slice. */
 export const readMachoContainer = async (
   readAt: ReadAt,
   size: number,
 ): Promise<MachoContainer> => {
   const head = await readAt(0, Math.min(size, 8));
   if (head.byteLength < 8)
-    // A recognized magic with no room for a header is a truncated image,
-    // unless the file is longer and the read came up short.
     return hasMachoMagic(head)
       ? {
           kind: "issue",
@@ -167,9 +134,6 @@ export const readMachoContainer = async (
     if (header.state === "needs-data") {
       const { requiredBytes } = header;
       const table = await readAt(0, requiredBytes);
-      // The measured size admits the table, so a short re-read means the file
-      // changed while it was read. Parsing the short bytes could call the
-      // file not FAT, so the length is checked first.
       if (table.byteLength < requiredBytes)
         return {
           kind: "issue",
@@ -180,7 +144,6 @@ export const readMachoContainer = async (
       header = readFatContainerHeader(table, size);
     }
     if (header.state === "not-fat") return { kind: "not-mach-o" };
-    // A FAT header or table past the file's measured end is cut short.
     if (header.state === "truncated")
       return {
         kind: "issue",
@@ -188,8 +151,6 @@ export const readMachoContainer = async (
           extent: header.extent,
         }),
       };
-    // The complete re-read declares a larger table than the first read did,
-    // so the header bytes changed between the two reads.
     if (header.state === "needs-data")
       return {
         kind: "issue",
@@ -209,8 +170,6 @@ export const readMachoContainer = async (
       );
     }
     if (identity.state === "not-mach-o") return { kind: "not-mach-o" };
-    // Every slice still missing its first word lies inside the measured file
-    // and was read, so a short slice-header read means the file changed.
     if (identity.state === "needs-slice-header")
       return {
         kind: "issue",
@@ -227,17 +186,12 @@ export const readMachoContainer = async (
       if (limitIssue !== null)
         return { kind: "issue", failure: machoFailure.unsupported(limitIssue) };
     }
-    // Aliased declarations are rejected at the declaration owner before any
-    // slice payload is parsed. A declaration whose own range is already
-    // defective keeps that fault; it does not turn its neighbours into aliases.
     const overlap = findOverlappingFatSlices(rangeValidSlices(header));
     if (overlap !== null)
       return {
         kind: "issue",
         failure: machoFailure.malformed(fatSliceOverlapReason(overlap)),
       };
-    // Identity is only malformed through a slice range issue, which the
-    // returned rangeIssues retain.
     return {
       kind: "fat",
       header,
@@ -256,7 +210,6 @@ export const readMachoContainer = async (
   return { kind: "not-mach-o" };
 };
 
-/** A slice's first word read big-endian, or null when it is truncated. */
 const readSliceMagic = async (
   readAt: ReadAt,
   offset: number,
@@ -265,7 +218,6 @@ const readSliceMagic = async (
   return readMachoHeaderPrefixFacts(bytes).magic;
 };
 
-/** Decode every slice's dylib-loading load commands without reading code. */
 export const readMachoImage = async (
   readAt: ReadAt,
   size: number,
@@ -306,11 +258,6 @@ const rangeValidSlices = (
 ): FatSliceDeclaration[] =>
   header.slices.filter((_, index) => header.rangeIssues[index] === null);
 
-/**
- * Apple lipo stores one hidden ARM64 row after the declared 32-bit FAT table.
- * It is only admitted from the single table-to-first-slice slot cctools
- * recognizes.
- */
 const readAppleHiddenArm64Row = async (
   readAt: ReadAt,
   fileSize: number,
@@ -321,7 +268,6 @@ const readAppleHiddenArm64Row = async (
   const end = header.tableEnd + FAT_ARCH_ROW_BYTES;
   if (end > fileSize || end > firstOffset) return null;
   const bytes = await readAt(header.tableEnd, FAT_ARCH_ROW_BYTES);
-  // `end` lies inside the measured file, so a short read means it changed.
   if (bytes.byteLength < FAT_ARCH_ROW_BYTES)
     return {
       status: "failed",
@@ -374,8 +320,6 @@ const readFatSlices = async (
   declarations: readonly FatSliceDeclaration[],
 ): Promise<MachoSlice[]> => {
   const slices: MachoSlice[] = [];
-  // Keep validating after an unsupported slice so a later malformed slice is
-  // reported as malformed whatever the slice order.
   let unsupported: MachoReadFailure | undefined;
   for (const declaration of declarations) {
     const { offset, size } = declaration;
@@ -397,9 +341,7 @@ const readFatSlices = async (
   return slices;
 };
 
-/** Little-endian `mach_header(_64)` fields that frame one slice's commands. */
 export interface MachoSliceHeader {
-  /** True for `MH_MAGIC_64`; the magic, not the CPU type, sets the width. */
   readonly wide: boolean;
   readonly headerSize: number;
   readonly cpuType: number;
@@ -410,7 +352,6 @@ export interface MachoSliceHeader {
   readonly commandBytes: number;
 }
 
-/** One framed load command; `offset` is relative to the end of the header. */
 export interface MachoLoadCommand {
   readonly index: number;
   readonly command: number;
@@ -418,7 +359,6 @@ export interface MachoLoadCommand {
   readonly body: Uint8Array;
 }
 
-/** One slice's header and raw load-command table, or why it was not read. */
 export type MachoSliceCommandTable =
   | {
       readonly status: "read";
@@ -427,7 +367,6 @@ export type MachoSliceCommandTable =
     }
   | (MachoReadFailed & { readonly header: MachoSliceHeader | null });
 
-/** Read one slice's header and load-command bytes without framing them. */
 export const readSliceCommandTable = async (
   readAt: ReadAt,
   base: number,
@@ -445,7 +384,6 @@ export const readSliceCommandTable = async (
       null,
     );
   const headerBytes = await readAt(base, MACHO_COMMON_HEADER_BYTES);
-  // The slice holds the whole header, so a short read means a changed file.
   if (headerBytes.byteLength < MACHO_COMMON_HEADER_BYTES)
     return failed(
       machoFailure.changed(
@@ -513,8 +451,6 @@ export const readSliceCommandTable = async (
       header,
     );
   const bytes = await readAt(base + header.headerSize, header.commandBytes);
-  // The commands were admitted inside the slice, so a short read means the
-  // file changed while it was read.
   if (bytes.byteLength < header.commandBytes)
     return failed(
       machoFailure.changed(
@@ -531,10 +467,6 @@ const failed = (
   header: MachoSliceHeader | null,
 ): MachoSliceCommandTable => ({ status: "failed", failure, header });
 
-/**
- * Hand each load command to `visit` in order without retaining it. A framing
- * failure is returned after every command before the failing one was visited.
- */
 export const frameLoadCommands = (
   {
     header,
@@ -605,8 +537,6 @@ const readSlice = async (
   > = [];
   const segments: SegmentCommandRange[] = [];
   let lazyInfoCount = 0;
-  // Each command decodes as it is framed, so a defect in an earlier command
-  // keeps precedence over a later framing defect. Only lazy info needs VM facts.
   const framed = frameLoadCommands(
     table,
     ({ command, body, index, offset }) => {
@@ -666,7 +596,6 @@ type SegmentCommandRange = Omit<MachoLoadCommand, "body"> & {
   readonly size: number;
 };
 
-/** Runtime end of the mapped image, excluding `__LINKEDIT`, floored at one page. */
 const maximumVmOffset = (
   commands: Uint8Array,
   segments: readonly SegmentCommandRange[],
@@ -707,7 +636,6 @@ const readSegmentSpan = (
   const { nameBytes, address: vmaddr, memorySize: vmsize } = parsed.value;
   const end = nameBytes.indexOf(0);
   return {
-    // Segment names are fixed-width Mach-O data; a leading BOM is literal name bytes.
     name: SEGMENT_NAME_DECODER.decode(
       end < 0 ? nameBytes : nameBytes.subarray(0, end),
     ),
@@ -718,7 +646,6 @@ const readSegmentSpan = (
 
 interface CachedLazyString {
   readonly text: string;
-  /** Absolute file offset of the terminating NUL. */
   readonly end: number;
 }
 
@@ -727,9 +654,7 @@ interface LazyPayloadWork {
   readonly reads: { fileOffset: number; bytes: Uint8Array }[];
   readonly strings: Map<number, CachedLazyString>;
   payloadBytes: number;
-  /** Scanned string bytes. Repeats and overlaps each count in full. */
   stringBytes: number;
-  /** Symbol-string references. Repeats each count. */
   symbolReferences: number;
 }
 
@@ -738,7 +663,6 @@ const containedPayload = (
   fileOffset: number,
   size: number,
 ): Uint8Array | undefined => {
-  // The per-slice dependency limit bounds both stored ranges and lookups.
   for (const read of reads) {
     const start = fileOffset - read.fileOffset;
     if (
@@ -870,10 +794,6 @@ const decodeCommand = (
   return undefined;
 };
 
-/**
- * `LC_LAZY_LOAD_DYLIB_INFO` is a linkedit-data command. The install name is
- * not in the command; it is a NUL-terminated string in the payload.
- */
 const decodeLazyLoadDylibInfoCommand = (
   body: Uint8Array,
   index: number,
@@ -1065,11 +985,6 @@ const chargeLazyString = (work: LazyPayloadWork, examined: number): void => {
   work.stringBytes = occupied;
 };
 
-/**
- * NUL-terminated UTF-8 string after the fixed payload header.
- * dyld's load-path scan stops before the payload's final byte, so a NUL
- * in that byte does not terminate the path.
- */
 const payloadString = (
   payload: Uint8Array,
   offset: number,
@@ -1182,7 +1097,6 @@ const decodeDependency = (
   };
 };
 
-/** NUL-terminated UTF-8 string at a `lc_str` offset inside one command. */
 const commandString = (
   body: Uint8Array,
   minimumOffset: number,
@@ -1208,7 +1122,6 @@ const throwCommandStringIssue = (
 
 const decodeCommandString = (bytes: Uint8Array, index: number): string => {
   try {
-    // lc_str contains name/path data, so a leading U+FEFF is part of its identity.
     return decodeStrictUtf8(bytes, "preserve");
   } catch {
     throw new MachoReadError(
@@ -1226,8 +1139,6 @@ const readExact = async (
   label: string,
 ): Promise<Uint8Array> => {
   const bytes = await readAt(offset, length);
-  // Every caller has already placed this range inside the measured slice, so
-  // missing bytes mean the file changed after it was measured.
   if (bytes.byteLength < length)
     throw new MachoReadError(
       machoFailure.changed(

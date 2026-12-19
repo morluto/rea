@@ -38,17 +38,14 @@ const RELOCATIONS_UNAPPLIED =
 
 export interface DwarfInfoInput {
   readonly info: Buffer;
-  /** Null when `.debug_abbrev` is absent or could not be decoded. */
   readonly abbrev: Buffer | null;
   readonly str: Buffer | null;
   readonly lineStr: Buffer | null;
   readonly strOffsets: Buffer | null;
   readonly little: boolean;
-  /** Artifact file offset of `.debug_info`, or null when that section is compressed. */
   readonly infoFileOffset: number | null;
   readonly pageOffset: number;
   readonly pageLimit: number;
-  /** ET_REL debug relocations were observed and not applied. */
   readonly debugRelocationsUnapplied?: boolean;
 }
 
@@ -91,10 +88,8 @@ const FORM_FLAG_TRUE: FormValue = Object.freeze({
   value: 1n,
 });
 
-/** Aggregate form-decoding work shared by every unit DIE in one walk. */
 interface FormWorkBudget {
   remaining: number;
-  /** Set only when a step was refused, so an exactly spent allowance stays complete. */
   refused: boolean;
 }
 
@@ -118,7 +113,6 @@ type FixedUnitFields =
 type UnitDraft = Omit<DwarfCompileUnit, FixedUnitFields> &
   Readonly<Pick<DwarfCompileUnit, FixedUnitFields>>;
 
-/** Walk `.debug_info` unit headers and the first DIE of each framed unit. */
 export const parseDwarfCompileUnits = (
   input: DwarfInfoInput,
 ): DwarfInfoWalk => {
@@ -134,8 +128,6 @@ export const parseDwarfCompileUnits = (
   const units: DwarfCompileUnit[] = [];
   let total = 0;
   let reason: string | null = null;
-  // Only the requested page is retained, and each framed unit advances by at
-  // least its initial length, so the walk is bounded by the decoded section.
   while (cursor.remaining() > 0) {
     const start = cursor.offset;
     const framed = readInitialLength(cursor);
@@ -321,8 +313,6 @@ const parseUnit = (
     issue("abbrev_unavailable", ".debug_abbrev was not available");
     return draft;
   }
-  // The stored field is a relocation placeholder. It selects a table only
-  // when the section leaves one choice.
   if (
     input.debugRelocationsUnapplied === true &&
     (draft.abbrev_offset !== 0 || !abbrev.holdsOneTable())
@@ -484,7 +474,6 @@ const readDie = (
   let base: number | null = null;
   let baseAvailability: "absent" | "unknown" | "present" | "invalid" = "absent";
   const baseFact = facts[SLOT_STR_OFFSETS_BASE]!;
-  // ET_REL leaves this sec_offset and .debug_str_offsets unrelocated.
   if (baseFact === "unknown") baseAvailability = "unknown";
   else if (baseFact === "absent" || input.debugRelocationsUnapplied === true)
     baseAvailability = "absent";
@@ -705,8 +694,6 @@ const indexedDebugStrOffset = (
   if (section === null) return "missing";
   let end = section.length;
   if (!headerless) {
-    // DW_AT_str_offsets_base selects the first entry after this contribution's
-    // initial length, version and padding, not an arbitrary section offset.
     const headerSize = offsetSize === 4 ? 8 : 16;
     if (base < headerSize || base > section.length) return "out-of-range";
     const start = base - headerSize;
@@ -737,7 +724,6 @@ const indexedDebugStrOffset = (
   return Number(value);
 };
 
-/** A `sec_offset` holds a relocation placeholder until ET_REL relocations apply. */
 const unappliedSectionOffset = (
   fact: FormValue | "absent" | "unknown",
   issue: (code: DwarfUnitIssueCode, detail: string) => void,
@@ -824,8 +810,6 @@ const readForm = (
   unit: FormContext,
   work: FormWorkBudget,
 ): FormValue | FormFailureResult => {
-  // Each read and each indirection is charged to the walk's shared allowance, so
-  // a long chain inside an admitted decompressed section cannot stall the caller.
   if (!chargeFormWork(work)) return { failure: "budget", form };
   while (form === FORM_INDIRECT) {
     if (!chargeFormWork(work)) return { failure: "budget", form };

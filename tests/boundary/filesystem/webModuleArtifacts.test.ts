@@ -329,7 +329,6 @@ describe("selected captured script index", () => {
         details: { issues: [{ path: [field], ...issue }] },
       });
     }
-    // Malformed manifest bytes are the selected file's fault, not the request's.
     await writeFile(f.manifestPath, "{");
     const malformed = await artifacts.load(input);
     if (malformed.ok)

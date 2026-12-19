@@ -1,0 +1,82 @@
+# Windows Prefetch files
+
+REA inventories Windows Prefetch (`.pf`) files through `inspect-artifact` /
+`inspect_artifact`. Parsing is static, needs no Windows host, and never touches a
+live endpoint.
+
+```sh
+rea inspect-artifact ./GOOGLE.EXE-1A2B3C4D.pf --json
+```
+
+For MCP, open the file with `open_binary`, then call `inspect_artifact`.
+
+## Delivery budget
+
+`inspect_artifact` is an agent-budget operation. With `detail` omitted, the
+CLI returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results include `delivery` information and a summary when the summary
+fits. The summary keeps the Prefetch header fields in `root_format_metadata`;
+check `delivery.retained` to see whether the complete Evidence was saved. When
+`delivery.next` is present, follow it to page the saved result with
+`rea inspect-analysis-view`. To save the complete result in a bundle, pass
+`--detail summary --evidence_output PATH`. `--detail complete` returns every
+recorded field inline.
+
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+returns the summary above the budget; other sessions receive complete Evidence
+within the transport limit. If the summary is withheld, the
+`resource_constraint` error carries the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
+complete Evidence and returns its summary; `detail: "complete"` requests
+inline Evidence. Use `parent_evidence_id` with `inspect_analysis_view` kind
+`inventory` for occurrences and artifacts, or kind `evidence-json` for the
+complete record.
+
+## Recognition
+
+An uncompressed Prefetch file starts with a little-endian version DWORD and the
+four-byte `SCCA` signature. Recognition reads that prefix only, so the file name
+does not matter. A compressed container replaces the whole header with `MAM` at
+offset 0. If a fourth byte is present, it must be `0x04` (8-byte header)
+or `0x84` (12-byte header including a checksum).
+
+For example, an 8-byte file starting with `MAM` and `0x84` returns
+`details.failure_kind: "truncated"` with `details.field: "mam_header"` and
+`details.required_bytes: 12`. The same length with `0x04` gives a complete
+header. Both forms of complete header return `unsupported` because REA
+does not decode compressed Prefetch files. Use an uncompressed capture
+to inspect the Prefetch fields.
+
+## What the header reports
+
+For the v17 and v23 generations this reader reports:
+
+- the recorded executable name and the four-byte name-hash, as lowercase
+  hexadecimal;
+- the recorded run count, which sits at the generation's own offset (0x90 for
+  v17, 0x98 for v23), and whether a last-run timestamp is present, which
+  requires the eight FILETIME bytes at the generation's own offset (0x78 for
+  v17, 0x80 for v23);
+- the declared file size, kept beside the observed size so a truncated or padded
+  capture is visible.
+
+## What stays unknown
+
+The last-run timestamp value, the volumes and the read-ahead file list are not
+decoded, and the inventory says so in its limitation instead of reporting empty
+values. A run count records how often the system prefetched the program; it does
+not establish that a user intended to run it or that the program completed.
+Windows 8/8.1 v26 files keep the uncompressed generation DWORD plus `SCCA`
+layout; MAM wrapping was introduced with v30/31 on Windows 10+, so those
+generations arrive as MAM containers rather than as this prefix. Generations the
+reader does not parse are identified from the prefix and then refused, without
+being decoded.
+
+## Limits
+
+- The header reader requests at most 156 bytes. The observed file size comes
+  from the verified source, and inventory provenance still covers the whole
+  file.
+- One occurrence is reported: the root. The references this reader does not
+  decode are not materialized as inventory entries.

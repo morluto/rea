@@ -17,8 +17,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const DECODE_TIMEOUT_MS = 2_500;
 
-// Windows Job Object cleanup is a separate owned-command lane. This observes
-// the POSIX process group the apktool decode launcher actually uses.
 it.skipIf(process.platform === "win32")(
   "stops a hanging launcher and its pipe-holding child when the decode deadline elapses",
   async () => {
@@ -71,7 +69,6 @@ it.skipIf(process.platform === "win32")(
           },
         },
       });
-      // Settlement includes the owned-command deadline, so the timer elapsed.
       expect(elapsed).toBeGreaterThanOrEqual(DECODE_TIMEOUT_MS - 50);
       expect(elapsed).toBeLessThan(15_000);
       await waitForPosixObservation(

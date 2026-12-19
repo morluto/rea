@@ -8,7 +8,6 @@ import type {
   WebBundleCallSite,
 } from "./webBundleAnalysis.js";
 
-/** One deferred SDK call captured during per-script web bundle analysis. */
 export interface WebBundleDeferredSdkCall {
   readonly profile: string;
   readonly value: string;
@@ -30,17 +29,14 @@ type BundleObservations = WebBundleAnalysis["observations"];
 type BrowserScript = WebPageInspection["scripts"]["items"][number];
 type IncludedSource = Extract<BrowserScript["source"], { included: true }>;
 
-/** Captured script whose source bytes are available for inert analysis. */
 export type IncludedScript = Omit<BrowserScript, "source"> & {
   readonly source: IncludedSource;
 };
 
-/** Mutable facts shared by per-script inspection and bundle result assembly. */
 export interface AnalysisAccumulator {
   readonly edges: BundleObservations["chunks"]["edges"];
   readonly routes: BundleObservations["routes"];
   readonly endpoints: BundleObservations["endpoints"];
-  /** Browser requests whose URL argument could not be resolved statically. */
   readonly unresolvedEndpoints: WebBundleCallSite[];
   readonly sdkClients: JavaScriptSdkClientSummary[];
   readonly deferredSdkCalls: WebBundleDeferredSdkCall[];

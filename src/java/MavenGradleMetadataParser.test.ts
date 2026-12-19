@@ -315,6 +315,42 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.limitations.join(" ")).toMatch(/available-at coordinates/u);
 });
 
+it("keeps a dependency's requested category separate from its containing variant", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "org.junit.jupiter",
+        module: "junit-jupiter-api",
+        version: "5.11.0",
+      },
+      variants: ["apiElements", "runtimeElements"].map((name) => ({
+        name,
+        attributes: { "org.gradle.category": "library" },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+          { group: "org.junit.platform", module: "junit-platform-commons" },
+        ],
+      })),
+    }),
+  );
+  for (const variant of ["apiElements", "runtimeElements"]) {
+    const rows = report.dependencies.filter((row) => row.variant === variant);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      artifact_id: "junit-bom",
+      platform: false,
+      requested_category: "platform",
+    });
+    expect(rows[1]).not.toHaveProperty("requested_category");
+  }
+});
+
 it("lists every property in a compound CI-friendly version", () => {
   const report = parse(`<project>
   <groupId>com.example</groupId>
@@ -842,7 +878,6 @@ it("refuses unreadable Gradle version, available-at and artifact selector values
   expectFailure(selected("linux-x86_64"), "malformed");
   expectFailure(selected({ artifactSelector: [] }), "malformed");
   expectFailure(selected({ artifactSelector: "lib" }), "malformed");
-  // A classifier REA cannot read is not the absence of one.
   expectFailure(
     selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
     "malformed",
@@ -926,8 +961,6 @@ it("does not present a partial repeated-name count as the full required budget",
   }
 });
 
-// A 1,000-character variant name on 5,000 dependency rows repeats 5,000,000
-// characters, past the fixed allowance, from about 300 KB of input.
 const repeatedVariantModule = () =>
   JSON.stringify({
     formatVersion: "1.1",
@@ -1013,7 +1046,6 @@ it.each([
           action: expect.stringContaining(`report_limits.${boundary}`),
         },
       });
-      // The same document is reported once the caller raises the control.
       const raised = await provider.inspect({
         path,
         max_file_bytes: 1024 * 1024,
@@ -1308,6 +1340,12 @@ it("rejects malformed decoded Gradle text without restricting unrelated variant 
   for (const value of [null, 42, false, {}, []]) {
     expectFailure(moduleText({}, { version: value }), "malformed");
     expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    expectFailure(
+      moduleText({
+        dependencies: [{ attributes: { "org.gradle.category": value } }],
+      }),
+      "malformed",
+    );
     for (const key of ["org.gradle.category", "org.gradle.usage"])
       expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
   }

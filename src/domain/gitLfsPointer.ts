@@ -1,6 +1,5 @@
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-/** Git LFS pointer files occupy fewer than 1024 bytes. */
 const POINTER_LIMIT = 1024;
 const MAX_INT64 = "9223372036854775807";
 const VERSIONS = new Set([
@@ -17,11 +16,9 @@ const fitsInt64 = (value: string): boolean =>
 
 interface GitLfsPointer {
   readonly oid: string;
-  /** Decimal text preserves the exact byte count beyond JSON's safe integers. */
   readonly sizeBytes: string;
 }
 
-/** Recognize an entire v1 pointer. The caller may supply a larger file prefix. */
 export const parseGitLfsPointer = (
   prefix: Uint8Array,
   fileSize: number,

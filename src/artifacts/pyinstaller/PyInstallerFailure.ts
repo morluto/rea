@@ -7,7 +7,6 @@ import {
 
 const FORMAT = "pyinstaller";
 
-/** Typed failure from a pure PyInstaller parser before the reader adapts it. */
 export type PyInstallerFailure =
   | {
       readonly reason: "malformed" | "truncated" | "limit";
@@ -19,7 +18,6 @@ export type PyInstallerFailure =
       readonly integrityCheck: ArtifactIntegrityCheck;
     };
 
-/** Adapt a parser failure, keeping the integrity check it names. */
 export const pyInstallerReaderFailure = (
   error: PyInstallerFailure,
 ): ArtifactReaderFailure => {
@@ -42,7 +40,6 @@ export const pyInstallerFailure = (
   message: string,
 ): PyInstallerFailure => ({ reason, message });
 
-/** Table entries that disagree with each other or place a member outside its archive. */
 export const pyInstallerLayoutFailure = (
   message: string,
 ): PyInstallerFailure => ({

@@ -14,7 +14,6 @@ const selectedSession = (options: { signal?: AbortSignal } = {}) => ({
   options,
 });
 
-/** Deliver one event as the collection does: document owner first, then the window. */
 const deliver = (
   session: ReturnType<typeof selectedSession>,
   window: CdpExecutionWindow,
@@ -79,8 +78,6 @@ it("settles caller cancellation and removes its local timer", async () => {
   }
 });
 
-// The target session's document owner decides whether a main-frame commit is
-// another document; a re-fired commit of the selected one keeps the window.
 it.each([
   ["the selected loader again", "loader-selected", "window_elapsed"],
   ["a new loader", "loader-next", "document_changed"],
@@ -118,8 +115,6 @@ it.each([
   },
 );
 
-// Another root frame proves a change even when its loader is malformed, so
-// the window keeps what it collected instead of failing.
 it.each([
   ["another root frame", "document_changed", "new-main"],
   ["the selected frame", "protocol_error", "selected-main"],

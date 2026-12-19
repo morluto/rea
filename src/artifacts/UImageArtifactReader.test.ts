@@ -3,6 +3,8 @@ import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { buildMultiPayload, buildUImage } from "../../tests/fixtures/uimage.js";
 import {
   parseMultiImageTable,
@@ -98,6 +100,19 @@ it("rejects a bad magic and a bad header CRC", () => {
   expect(parsed.ok).toBe(false);
   if (!parsed.ok)
     expect(parsed.error.message).toContain("header CRC32 mismatch");
+});
+
+it("reports a short uImage header as truncated with its extent", () => {
+  const parsed = parseUImageHeaderFields(buildUImage().subarray(0, 12));
+  expect(parsed).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "UImageTruncatedFailure",
+      availableBytes: 12,
+      requiredBytes: UIMAGE_HEADER_SIZE,
+      message: "uImage header is truncated: 12 bytes, expected 64",
+    },
+  });
 });
 
 it("splits a multi-image size table and rejects malformed tables", () => {
@@ -288,8 +303,6 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
 });
 
 it("splits a script image's size table like a multi image", async () => {
-  // mkimage writes the multi-file size table for scripts too, and U-Boot's
-  // `source` skips it: "scripts are just multi-image files with one component".
   const script = Buffer.from("setenv bootargs console=ttyS0\nbootz\n");
   const payload = buildMultiPayload([script]);
   const path = await writeCarrier(
@@ -333,8 +346,6 @@ it("fails closed on corrupt header CRC, truncation, and default-policy data CRC 
     [
       "truncated payload",
       buildUImage({ payload: Buffer.from("twelve-bytes") }).subarray(0, 70),
-      // The sentence names the reason the reader established: a payload that runs
-      // past the file is short, not structurally wrong.
       /^uImage is truncated:/u,
     ],
   ];
@@ -437,3 +448,55 @@ it("rejects an entry that does not match its owning inventory", async () => {
     await reader.close();
   }
 });
+
+it("reports a uImage cut before the last signature byte as a truncated header", async () => {
+  const bytes = buildUImage().subarray(0, 3);
+  expect(classifyArtifactBytesAtPath("firmware.bin", bytes)).toEqual({
+    kind: "container",
+    format: "uimage",
+  });
+  const path = await writeCarrier("uimage-cut-signature", bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "uimage" },
+  });
+  const reader = new UImageArtifactReader(path);
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "uimage",
+        detail: "uImage header is truncated: 3 bytes, expected 64",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 3, requiredBytes: UIMAGE_HEADER_SIZE },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps shorter and different uImage signature prefixes unrecognized", () => {
+  const image = buildUImage();
+  const otherLastByte = Buffer.from(image.subarray(0, 8));
+  otherLastByte[3] = 0x57;
+  for (const bytes of [image.subarray(0, 2), otherLastByte])
+    expect(classifyArtifactBytesAtPath("firmware.bin", bytes).format).toBe(
+      "file",
+    );
+});
+
+it.each([1, 2, 3])(
+  "keeps a %i-byte uImage signature prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: buildUImage().subarray(0, length),
+        fileSize: UIMAGE_HEADER_SIZE,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("uimage");
+  },
+);

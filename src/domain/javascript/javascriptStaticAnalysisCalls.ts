@@ -1,5 +1,6 @@
 import {
   isBrowserNetworkRequest,
+  isNetworkRequestSpelling,
   isFetchCall,
   literalRequestConstructorUrl,
 } from "./javascriptNetworkRequests.js";
@@ -86,7 +87,6 @@ import {
   semanticModuleRequireReceiver,
 } from "./javascriptSemanticRequireOrigin.js";
 
-/** Inspect one call or new expression for references, endpoints, storage, and roles. */
 export const inspectCall = (
   source: string,
   node: JavaScriptCallLike,
@@ -167,11 +167,6 @@ export const inspectCall = (
     name === "Worker" ||
     name.endsWith(".Worker")
   ) {
-    // A string path is relative to the document base URL in a browser and
-    // to the process cwd in Node; the analyzed source's artifact location
-    // establishes neither. Only `new URL(path, import.meta.url)` names a
-    // location relative to this module, as does a Node filename built from
-    // the module's own directory.
     const script =
       workerConstructor === "browser" ||
       (workerConstructor === "node" &&
@@ -194,8 +189,6 @@ export const inspectCall = (
       ...(anchoredPath === undefined ? {} : { pathBase: "source-directory" }),
     });
   }
-  // Service worker strings also use the document base URL. The complete called
-  // path must retain its platform identity, including the register method.
   if (
     !t.isNewExpression(node) &&
     isUnmodifiedGlobalReference(node.callee, bindings, [
@@ -209,6 +202,31 @@ export const inspectCall = (
       kind: "service-worker",
       specifier: moduleUrlSpecifier(node, bindings),
     });
+  if (context.workletModuleLoad?.(node) === true) {
+    const argument = argumentNode(node.arguments[0]);
+    const script =
+      argument === undefined
+        ? undefined
+        : unwrapJavaScriptExpression(argument).node;
+    const url =
+      t.isNewExpression(script) &&
+      isUnmodifiedGlobalReference(
+        unwrapJavaScriptExpression(script.callee).node,
+        bindings,
+        "URL",
+      )
+        ? argumentNode(script.arguments[0])
+        : script;
+    addReference(
+      context,
+      {
+        node,
+        kind: "worklet",
+        specifier: moduleUrlSpecifier(node, bindings),
+      },
+      url ?? node,
+    );
+  }
   inspectEndpointCall(node, name, first, context, bindings);
   inspectStorageCall(node, name, first, context, bindings);
   const renderer =
@@ -253,8 +271,6 @@ export const inspectCall = (
     (name === "loadURL" || name.endsWith(".loadURL")) &&
     renderer !== undefined
   ) {
-    // The same URL is also the call's network endpoint: omit its userinfo
-    // here too, and keep a target with no safe exact spelling unknown.
     const url = first === undefined ? null : sanitizeEndpointCandidate(first);
     if (url === null) accumulator.unknownFindings += 1;
     else
@@ -292,12 +308,6 @@ const moduleUrlSpecifier = (
   const specifier = stringValue(node.arguments[0]);
   if (specifier === undefined) return undefined;
   const pathname = stripQueryAndFragment(specifier);
-  // The module URL's scheme and filesystem/origin root are unavailable. Only
-  // relative pathnames can establish a location within the artifact; retain
-  // rooted paths and paths requiring URL text normalization as expressions.
-  // Malformed percent escapes survive HTTP URL parsing but cannot be converted
-  // from a file URL to a Node Worker path. Without the base scheme, keep that
-  // ambiguity unknown; query and fragment bytes do not affect pathname lookup.
   return pathname.length > 0 &&
     !pathname.startsWith("/") &&
     !/%(?![0-9a-f]{2})/iu.test(pathname) &&
@@ -306,7 +316,6 @@ const moduleUrlSpecifier = (
     : undefined;
 };
 
-/** Node runs a Worker filename as its main entrypoint. */
 const sourceDirectoryWorkerPath = (
   worker: t.NewExpression,
   context: FindingContext,
@@ -319,11 +328,6 @@ const sourceDirectoryWorkerPath = (
   return path?.base === "source-directory" ? path.path : undefined;
 };
 
-/**
- * Node reads `options.eval` as a truthiness test. A truthy value makes a
- * Worker string code and rejects a URL, so the options must prove it absent
- * or falsy before either names a script.
- */
 const nodeWorkerEvalIsOff = (
   worker: t.NewExpression,
   context: FindingContext,
@@ -361,9 +365,6 @@ const workerConstructorKind = (
     return "browser";
   const binding = resolveSemanticBindingState(bindings, root, root.name);
   const [origin] = binding?.directOrigins ?? [];
-  // Named ESM exports and module namespace exports are read-only. Default
-  // imports and CommonJS objects can replace Worker, so they need the shared
-  // built-in proof that no same-file write or escape changed it.
   return (binding?.runtimeImport === true &&
     binding.definitions.length === 1 &&
     binding.directOrigins.length === 1 &&
@@ -419,8 +420,6 @@ const requireCallSpecifier = (
     ...(call.sourceRelativePath === undefined
       ? {}
       : { resolutionBasePath: call.sourceRelativePath }),
-    // `factory-loader` names a bundle factory require, so its specifier is a
-    // recovered module key rather than a package specifier.
     ...(call.loader === "commonjs-loader" ||
     call.loader === "factory-loader" ||
     call.loader === "create-require"
@@ -429,7 +428,6 @@ const requireCallSpecifier = (
   };
 };
 
-/** Examine member-loader receivers only after shared alias mutation facts settle. */
 export const finishModuleRequireCalls = (
   context: FindingContext,
   index: JavaScriptBindingIndex,
@@ -445,9 +443,6 @@ export const finishModuleRequireCalls = (
         ...(call.resolutionBasePath === undefined
           ? {}
           : { resolutionBasePath: call.resolutionBasePath }),
-        // A factory or `createRequire` loader saved under a member named `require`
-        // still names a bundle module key, not a package. Dropping the loader here
-        // would read that key as an external specifier.
         ...(call.loader === undefined ? {} : { loader: call.loader }),
         ...(call.loaderAuthority === undefined
           ? {}
@@ -502,16 +497,11 @@ const vitePreloadDependencySpecifiers = (
   if (lookup.kind !== "binding" && lookup.kind !== "uncertain-binding")
     return [];
   const projected = semanticBindingAtRead(lookup.binding, callee, bindings);
-  // An ordered read drops assignments that have not happened yet. An
-  // unresolved read keeps the single stable initializer, which is how a
-  // captured call still names the helper when nothing else writes it.
   const visible =
     projected.status === "ordered" ? projected.binding : lookup.binding;
   if (semanticStableInitializer(visible, bindings)?.node !== table.helper)
     return [];
   const indexes = node.arguments[0].elements;
-  // Explicit cache overrides change which table the helper reads. Retain the
-  // call slots as unknown unless every override is statically undefined.
   if (
     lookup.kind !== "binding" ||
     !node.arguments
@@ -528,9 +518,6 @@ const vitePreloadDependencySpecifiers = (
   });
 };
 
-// A relative base writes importer-relative `./` paths, which remain module
-// URLs. Without a scheme or leading dot or slash, the entry names a file under
-// the build output directory.
 const viteDependencySpecifier = (
   dependency: string | undefined,
 ): string | undefined =>
@@ -560,7 +547,6 @@ type ViteMapDepsFunction =
   | t.FunctionExpression
   | t.ArrowFunctionExpression;
 
-/** Index the canonical Vite helper's cache initializer from parsed syntax. */
 export const indexVitePreloadDependencyTable = (
   program: t.Program,
   bindings: JavaScriptSemanticAnalysisState,
@@ -609,8 +595,6 @@ export const indexVitePreloadDependencyTable = (
   if (tables.length !== 1) return { helper, dependencies: [] };
   const table = tables[0];
   if (table === undefined) return { helper, dependencies: [] };
-  // A spread contributes an unknown number of entries, so every later slot
-  // has an unknown index; leave those out instead of shifting them.
   const spread = table.elements.findIndex((element) =>
     t.isSpreadElement(element),
   );
@@ -634,8 +618,6 @@ export const indexVitePreloadDependencyTable = (
       const lookup = semanticBindingLookupAt(bindings, node, node.name);
       if (lookup.kind === "ambient" || lookup.kind === "captured") return;
       if (lookup.kind === "binding" || lookup.kind === "uncertain-binding") {
-        // A later reassignment removes the whole-binding initializer. The
-        // mutation is still the helper when the ordered read at this site is.
         const projected = semanticBindingAtRead(lookup.binding, node, bindings);
         const visible =
           projected.status === "ordered" ? projected.binding : lookup.binding;
@@ -699,12 +681,8 @@ const inspectEndpointCall = (
     addPartialNetworkEndpoint(context, node, name, target, networkAuthority);
     return;
   }
-  // A local or shadowed function with a familiar network name is not a known
-  // browser request API. Do not let the literal fallback turn it into one.
   if (isNetworkRequestSpelling(name)) return;
   if (first !== undefined && /(?:^|\.)(?:get|delete)$/u.test(name)) {
-    // Apply existing literal exclusions before requesting whole-source alias
-    // mutation facts. Inline receivers and unbound names need no such index.
     if (
       endpointArgumentHelper(
         name,
@@ -749,17 +727,6 @@ const inspectLiteralEndpointCall = (
     });
 };
 
-const isNetworkRequestSpelling = (name: string): boolean =>
-  name === "fetch" ||
-  name === "WebSocket" ||
-  name === "EventSource" ||
-  name === "sendBeacon" ||
-  name === "window.fetch" ||
-  name === "globalThis.fetch" ||
-  name === "self.fetch" ||
-  name === "navigator.sendBeacon";
-
-/** Confirm that the call resolves to a built-in network API at this source site. */
 const networkRequestAuthority = (
   node: JavaScriptCallLike,
   bindings: JavaScriptSemanticAnalysisState,
@@ -784,13 +751,6 @@ const networkRequestAuthority = (
   return undefined;
 };
 
-/**
- * Electron's `net.fetch(input)` and `net.request(options)` take their target
- * first. The shared Electron identity facts must name the direct callee:
- * forwarding through `call` or `apply` moves that argument, and the same
- * method on another receiver remains a candidate. A `require` whose loader is
- * not established leaves the identity a candidate, and the endpoint keeps it.
- */
 const electronNetRequest = (
   node: JavaScriptCallLike,
   context: FindingContext,
@@ -813,14 +773,6 @@ const electronNetRequest = (
   };
 };
 
-/**
- * Objects that can name a known request's target besides a string. `fetch`
- * and Electron's `net.fetch` construct a `Request` from a `Request` or a URL
- * object; other recognized APIs resolve URL objects only. Electron's
- * `ClientRequest` reads a shallow copy of a non-string argument as options,
- * and a URL object has no own `url` or `href`, so only a string names a
- * `net.request` target.
- */
 type RequestTargetObjects = "request" | "url" | "none";
 
 const requestTargetObjects = (
@@ -835,7 +787,6 @@ const requestTargetObjects = (
     : "url";
 };
 
-/** Finish queued targets after shared member-mutation facts are indexed. */
 export const finishPartialNetworkEndpoints = (
   context: FindingContext,
   bindings: JavaScriptSemanticAnalysisState,
@@ -883,7 +834,7 @@ const addPartialNetworkEndpoint = (
   addEndpoint(context, {
     node,
     kind: "network",
-    value: partialEndpointValue(context.source, target),
+    value: sourceWithoutTransportCredentials(context.source, target),
     mechanism: `call:${name}`,
     ...(authority === "candidate" ? { interpretation: "candidate" } : {}),
     resolution: "partial",
@@ -895,12 +846,11 @@ interface SourceEdit {
   readonly text: string;
 }
 
-/**
- * Partial values preserve the original expression text, byte for byte, except
- * URL userinfo in its literals. That is a transport credential, which exact
- * endpoint values already omit, so no analyzer output echoes it.
- */
-const partialEndpointValue = (source: string, target: t.Node): string => {
+const sourceWithoutTransportCredentials = (
+  source: string,
+  target: t.Node,
+  joinedUrl: t.Node = target,
+): string => {
   const texts = new Map<t.StringLiteral | t.TemplateElement, string>();
   traverseJavaScriptAst(target, {
     enter: (node) => {
@@ -909,11 +859,10 @@ const partialEndpointValue = (source: string, target: t.Node): string => {
       if (cooked !== undefined) texts.set(node, cooked);
     },
   });
-  // Userinfo inside one literal goes as in an exact value.
   const redacted = new Map(
     [...texts].map(([node, text]) => [node, removeTransportCredentials(text)]),
   );
-  for (const pieces of urlTextSequences(target))
+  for (const pieces of urlTextSequences(joinedUrl))
     removeSplitUserinfo(pieces, redacted);
   const edits = [...redacted].flatMap(([node, text]): SourceEdit[] => {
     const cooked = texts.get(node)!;
@@ -923,7 +872,6 @@ const partialEndpointValue = (source: string, target: t.Node): string => {
   });
   let value = sourceSlice(source, target);
   const base = target.start ?? 0;
-  // Apply the last edit first so earlier offsets stay valid.
   for (const edit of edits.sort((left, right) => right.start - left.start))
     value = `${value.slice(0, edit.start - base)}${edit.text}${value.slice(edit.end - base)}`;
   return value;
@@ -936,15 +884,8 @@ const cookedLiteral = (
   return typeof cooked === "string" ? cooked : undefined;
 };
 
-/** A literal piece of a string's text, or null for a dynamic piece. */
 type UrlTextPiece = t.StringLiteral | t.TemplateElement | null;
 
-/**
- * The pieces that join into each string a request target spells: the
- * target, or each property value of an options object. Only `+` operands
- * and template parts join; a literal inside another expression, such as a
- * computed key, is not part of the text.
- */
 const urlTextSequences = (target: t.Node): UrlTextPiece[][] => {
   const node = unwrapJavaScriptExpression(target).node;
   if (t.isObjectExpression(node))
@@ -964,7 +905,6 @@ const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
     } else if (t.isBinaryExpression(node, { operator: "+" })) {
       pending.push(node.right, node.left);
     } else if (t.isTemplateLiteral(node)) {
-      // Stack order is reversed so the emitted pieces retain source order.
       for (let index = node.quasis.length - 1; index >= 0; index--) {
         const expression = node.expressions[index];
         if (expression !== undefined) pending.push(expression);
@@ -977,16 +917,8 @@ const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
   return pieces;
 };
 
-/** A literal that ends inside a URL authority, before any `@`. */
 const OPEN_AUTHORITY = /^((?:[a-z][a-z\d+.-]*:)?\/\/|[/\\]{2,})[^/?#\\@]*$/iu;
 
-/**
- * A literal that ends inside a URL authority, such as `"https://user:"`,
- * leaves its userinfo open: the following pieces belong to it up to the `@`
- * that ends it, as in `"https://user:" + "secret@" + host`. A path, query or
- * fragment delimiter before any `@` closes the authority without userinfo,
- * and so does a dynamic piece, whose text may hold one.
- */
 const removeSplitUserinfo = (
   pieces: readonly UrlTextPiece[],
   redacted: Map<t.StringLiteral | t.TemplateElement, string>,
@@ -994,8 +926,6 @@ const removeSplitUserinfo = (
   let open: { readonly index: number; readonly from: number } | undefined;
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index];
-    // A dynamic piece may end the authority itself, so the text after it
-    // can be a path: keep it as written.
     const text = piece === null ? undefined : redacted.get(piece!);
     if (text === undefined) {
       open = undefined;
@@ -1021,7 +951,6 @@ const removeSplitUserinfo = (
   }
 };
 
-/** Write one literal with new text; keep its quotes and every other byte. */
 const literalEdit = (
   source: string,
   node: t.StringLiteral | t.TemplateElement,
@@ -1033,9 +962,7 @@ const literalEdit = (
   const quoted = t.isStringLiteral(node);
   const start = quoted ? node.start + 1 : node.start;
   const end = quoted ? node.end - 1 : node.end;
-  // An unescaped body keeps its quotes and every other byte.
   if (source.slice(start, end) === cooked) return { start, end, text };
-  // An escape moves the offsets, so write the literal again from its value.
   return quoted
     ? { start: node.start, end: node.end, text: JSON.stringify(text) }
     : { start, end, text: text.replace(/[\\`]|\$\{/gu, "\\$&") };
@@ -1049,7 +976,6 @@ const resolvedRequestTarget = (
   objects: RequestTargetObjects,
 ): string | undefined => {
   const reference = requestReferenceNode(node);
-  // A toString result is selected before the enclosing request invocation.
   const expression = unwrapJavaScriptExpression(node).node;
   const capture = reference === expression ? site : expression;
   if (index.mayObserve(capture, reference)) return undefined;
@@ -1058,8 +984,6 @@ const resolvedRequestTarget = (
   const evaluated = evaluateSemanticExpression(node, bindings);
   if (evaluated.status === "literal" && typeof evaluated.value === "string")
     return evaluated.value;
-  // When no object names the target, a URL object passed directly stays
-  // partial, but the string its toString() returns still names it.
   return objects === "none" && reference === expression
     ? undefined
     : urlObjectRequestTarget(
@@ -1110,7 +1034,6 @@ const requestReferenceNode = (node: t.Node): t.Node => {
   return requestToStringReceiver(target) ?? target;
 };
 
-/** Resolve an immutable URL object or alias only while shared effects say it is unchanged. */
 const urlObjectRequestTarget = (
   node: t.Node,
   site: t.Node,
@@ -1184,14 +1107,12 @@ const urlObjectRequestTarget = (
   }
 };
 
-/** Record tRPC procedures, tRPC link URLs and named GraphQL operations. */
 export const inspectRpcNode = (node: t.Node, context: FindingContext): void => {
   const rpc = context.rpcScan.inspect(node);
   if (rpc !== undefined)
     addEndpoint(context, { node, kind: "network", ...rpc });
 };
 
-/** Resolve deferred Source bodies after their document owners have been seen. */
 export function* finishRpcScanSteps(
   context: FindingContext,
 ): Generator<void, void> {
@@ -1201,7 +1122,6 @@ export function* finishRpcScanSteps(
   }
 }
 
-/** Feed one AST node into the provider-neutral client SDK call-shape scanner. */
 export const inspectClientSdkNode = (
   node: t.Node,
   context: FindingContext,
@@ -1209,7 +1129,6 @@ export const inspectClientSdkNode = (
   context.clientSdkScan?.inspect(node);
 };
 
-/** Finalize client SDK endpoints, summaries, and deferred calls for one source. */
 export function* finishClientSdkScanSteps(
   context: FindingContext,
 ): Generator<void, void> {
@@ -1311,7 +1230,6 @@ const browserStorageKind = (
   return undefined;
 };
 
-/** Constructor spelling selects a candidate; source provenance owns certainty. */
 export const finishSqliteStorageCalls = (
   context: FindingContext,
   bindings: JavaScriptSemanticAnalysisState,
@@ -1361,13 +1279,26 @@ export const finishSqliteStorageCalls = (
 export const addReference = (
   context: FindingContext,
   input: ReferenceInput,
+  urlExpression?: t.Node,
 ): void => {
-  const specifier = input.specifier ?? null;
+  const specifier =
+    input.specifier === undefined
+      ? null
+      : urlExpression === undefined
+        ? input.specifier
+        : removeTransportCredentials(input.specifier);
   const reference =
     specifier === null
       ? {
           specifier: null,
-          expression: sourceSlice(context.source, input.node),
+          expression:
+            urlExpression === undefined
+              ? sourceSlice(context.source, input.node)
+              : sourceWithoutTransportCredentials(
+                  context.source,
+                  input.node,
+                  urlExpression,
+                ),
         }
       : { specifier, expression: null };
   addLocatedFinding(context, {
@@ -1449,8 +1380,6 @@ export const addSourceMapDirectives = (
   comments: readonly t.Comment[],
   accumulator: AnalysisAccumulator,
 ): void => {
-  // Read real comment tokens only; quoted text can contain identical markers.
-  // Keep both current/legacy line annotations and minifier block annotations.
   for (const comment of comments) {
     const start = comment.start;
     const end = comment.end;
@@ -1461,8 +1390,6 @@ export const addSourceMapDirectives = (
       end === null
     )
       continue;
-    // The parser owns comment boundaries. Exclude only the closing block
-    // delimiter; an asterisk elsewhere remains part of the declared URL.
     const commentSource = source.slice(
       start,
       comment.type === "CommentBlock" ? end - 2 : end,
@@ -1472,8 +1399,6 @@ export const addSourceMapDirectives = (
       !(commentSource[2] === "#" || commentSource[2] === "@")
     )
       continue;
-    // Single-class searches avoid regex backtracking over unbounded whitespace
-    // or inline URLs, which can exhaust the engine stack on two-byte strings.
     const nameOffset = commentSource.slice(3).search(/\S/u);
     if (nameOffset === -1) continue;
     const nameStart = 3 + nameOffset;
@@ -1490,7 +1415,9 @@ export const addSourceMapDirectives = (
     const declaredEnd =
       terminator === -1 ? commentSource.length : declaredStart + terminator;
     if (declaredEnd === declaredStart) continue;
-    const declared = commentSource.slice(declaredStart, declaredEnd);
+    const declared = removeTransportCredentials(
+      commentSource.slice(declaredStart, declaredEnd),
+    );
     const location = rangeForOffsets(source, start, start + declaredEnd);
     addFindingOnce(accumulator, `source-map\0${declared}`, () =>
       accumulator.sourceMaps.push({ declared_url: declared, location }),

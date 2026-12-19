@@ -7,7 +7,6 @@ import { callSegments } from "./environmentStateCallLines.js";
 import type { ReplayArguments } from "./environmentReplay.js";
 import type { EnvironmentManifestTool } from "./environmentSource.js";
 
-/** The collections a create may go to: those the store knows, held ones first, then those the type's checked list lines read, so an empty one keeps its spelling. */
 const creatableCollectionsOf = (
   serving: StateServing,
   type: string,
@@ -23,7 +22,6 @@ const creatableCollectionsOf = (
   return [...new Set([...serving.store.knownCollectionsOf(type), ...listed])];
 };
 
-/** The collection a create writes to: a known collection the call's path matches, else the path as supplied. */
 export const createdCollection = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
@@ -31,13 +29,10 @@ export const createdCollection = (
   type: string,
 ): string | undefined => {
   const segments = callSegments(tool, args);
-  // A supplied path argument may not be empty; an empty literal segment, from a
-  // repeated separator in the route, is part of the collection's spelling.
   if (
     segments === undefined ||
     segments.some(({ text, supplied }) => supplied && text.length === 0)
   )
     return undefined;
-  // The spelling the call supplies verbatim wins, as item calls choose their entity, then the first known: held ones lead.
   return selectedCollection(segments, creatableCollectionsOf(serving, type));
 };

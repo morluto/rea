@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-/**
- * Print a ready-to-paste MCP server config with absolute paths filled in.
- *
- * Usage:
- *   node scripts/print-mcp-config.mjs /path/to/binary
- *   node scripts/print-mcp-config.mjs /path/to/binary --kind database
- *   node scripts/print-mcp-config.mjs /path/to/binary --loader-args '["-l","Mach-O","--aarch64"]'
- */
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";

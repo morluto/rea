@@ -28,7 +28,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_evm_interface";
 
-/** Both a structured worker refusal and reply-file admission name this allowance. */
 export const evmReplyBudgetFailure = (
   reason: string,
   options: Omit<AnalysisErrorOptions, "limit">,
@@ -56,13 +55,11 @@ const evmTimeoutRecovery = (timeoutMs: number): string =>
       : `timeout_ms is already at the maximum supported ${String(MAX_NODE_TIMER_DELAY_MS)} ms; no higher worker deadline is supported. Report this blocker or select another suitable complete carrier with caller approval.`
   } This is a per-call setting; no server restart is needed. It covers the owned EVMole worker command, not carrier acquisition or final reply reads. Allow the MCP client deadline to cover acquisition, the worker, reply reads, cleanup and delivery; increasing only that client deadline does not change this budget. Separate producer_limits control carrier/reply/diagnostic bytes, address-space/file bytes and CPU seconds; timeout_ms does not raise them. The 256 MiB worker heap stays independent. Resolve any incomplete cleanup before retrying; do not repeat the unchanged failed call.`;
 
-/** Correlate a reserved exit with the owned worker's actual failure branch. */
 export interface EvmFileSizeFailureEvidence {
   readonly verified: boolean;
   readonly failure: string | null;
 }
 
-/** Keep carrier read, engine and owned lifecycle failures distinct. */
 interface EvmFailureContext {
   readonly phase: "configuration" | "artifact-read" | "worker";
   readonly path: string;
@@ -82,7 +79,6 @@ type ResolvedEvmFailureContext = Omit<
   readonly producerLimits: EvmProducerLimits;
 };
 
-/** EVMole's failure dialect for one phase of `inspect_evm_interface`. */
 export const evmFailureDialect = (
   context: EvmFailureContext,
 ): ProviderFailureDialect => {
@@ -137,7 +133,6 @@ export const evmFailureDialect = (
   };
 };
 
-/** The EVMole worker's dialect: its prlimit launcher and its reserved EFBIG exit. */
 const evmCommandContext = (
   context: ResolvedEvmFailureContext,
 ): Omit<ProviderOutcomeContext, "providerId"> => {
@@ -196,7 +191,6 @@ const evmCommandContext = (
       );
     },
     dialect: (outcome, details, unclassified) => {
-      // The reserved exit means EFBIG only when the worker's marker says so.
       if (
         outcome.kind === "exited" &&
         fileFailure?.verified === true &&
@@ -248,7 +242,6 @@ const evmWorkerDiagnostics = ({
     : { file_size_failure_marker: { ...fileFailure } }),
 });
 
-/** Configured soft limits; the effective limits the worker ran under are unknown. */
 const configuredWorkerLimits = (
   workerLimits: LinuxResourceLimits | undefined,
 ) =>

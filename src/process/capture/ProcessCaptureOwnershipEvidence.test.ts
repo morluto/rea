@@ -174,8 +174,6 @@ it.each([
       );
     });
     if (child.pid === undefined) throw new Error("Missing inert child PID");
-    // The child exited for real; the host supplies a stale table row and
-    // controlled native facts. This qualifies settlement, not the native reader.
     const row = {
       pid: child.pid,
       parentPid: process.pid,

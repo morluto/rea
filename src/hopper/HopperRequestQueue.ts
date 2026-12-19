@@ -19,9 +19,9 @@ import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProviderRequestCallerState } from "../domain/providerOperationHealth.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { err, type Result } from "../domain/result.js";
 
-/** A request oversize refusal is reported before the request reaches Hopper. */
 export type HopperRequestFailure =
   | HopperError
   | AnalysisResourceConstraintError;
@@ -29,30 +29,14 @@ type HopperRequestResult = Result<JsonValue, HopperRequestFailure>;
 
 interface HopperRequestQueueOptions {
   readonly signal?: AbortSignal;
-  /** Caller deadline from admission, including time waiting in the FIFO. */
   readonly timeoutMs?: number;
   readonly progress?: ProgressReporter;
-  /**
-   * Ceilings admitted with this request in the caller's context. They are
-   * handed to the sender only when the request reaches the wire, so queued
-   * work cannot change the ceiling of the request Hopper is answering, and a
-   * write outside the caller's context never reads the settings again.
-   */
   readonly requestLimit?: BridgeMaxRequestBytes;
   readonly replyLimit?: BridgeMaxReplyBytes;
 }
 
-/**
- * How far one request got toward Hopper. Only this queue moves it forward:
- * `queued` never left REA, `sent` reached Hopper's serial bridge, and
- * `replied` means Hopper answered.
- */
 type HopperWireStage = "queued" | "sent" | "replied";
 
-/**
- * Why the caller stopped waiting before Hopper answered. `settled` means the
- * caller received Hopper's reply or a transport failure.
- */
 type HopperCallerState = "waiting" | "settled" | HopperAbandonment["kind"];
 type HopperAbandonment =
   | { readonly kind: "cancelled" }
@@ -96,7 +80,6 @@ interface QueuedRequest {
   readonly timeoutMs: number | undefined;
 }
 
-/** FIFO that keeps the wire serialized until Hopper actually replies. */
 export class HopperRequestQueue {
   readonly #queue: QueuedRequest[] = [];
   #draining = false;
@@ -104,14 +87,13 @@ export class HopperRequestQueue {
 
   constructor(private readonly send: RequestSender) {}
 
-  /** Settle the caller on reply, cancellation, or deadline; retain active wire work. */
   run(
     id: number,
     method: string,
     params: JsonValue,
     options: HopperRequestQueueOptions,
   ): Promise<HopperRequestResult> {
-    if (options.signal?.aborted === true)
+    if (isAborted(options.signal))
       return Promise.resolve(err(hopperCancelledBySignal(options.signal)));
     const timeoutMs = options.timeoutMs;
     if (
@@ -166,7 +148,6 @@ export class HopperRequestQueue {
     });
   }
 
-  /** Settle the active wire request. False identifies an unexpected response id. */
   accept(id: number, result: HopperRequestResult): boolean {
     const entry = this.#active;
     if (entry === undefined || entry.id !== id) return false;
@@ -183,7 +164,6 @@ export class HopperRequestQueue {
     return true;
   }
 
-  /** Forward one correlated bridge event without releasing the wire request. */
   acceptEvent(event: HopperBridgeEvent): boolean {
     const entry = this.#active;
     if (entry === undefined || entry.id !== event.id) return false;
@@ -205,17 +185,12 @@ export class HopperRequestQueue {
     return true;
   }
 
-  /**
-   * Fail the request on the wire with a rejection the bridge could not
-   * attribute by id. False when no request is on the wire.
-   */
   failActive(error: HopperRequestFailure): boolean {
     const active = this.#active;
     if (active === undefined || active.stage !== "sent") return false;
     return this.accept(active.id, err(error));
   }
 
-  /** Fail the active wire request and every request still waiting in the FIFO. */
   failAll(error: HopperRequestFailure): void {
     const active = this.#active;
     this.#active = undefined;
@@ -235,13 +210,11 @@ export class HopperRequestQueue {
       );
   }
 
-  /** Snapshot the one request still occupying Hopper's serial Python thread. */
   activity(): HopperRequestActivity | null {
     const active = this.#active;
     if (
       active === undefined ||
       active.startedAt === undefined ||
-      // The caller settles and the wire releases in one synchronous step.
       active.callerState === "settled"
     )
       return null;
@@ -254,7 +227,6 @@ export class HopperRequestQueue {
     };
   }
 
-  /** Return whether an id belongs to a request that has not crossed the wire. */
   hasQueued(id: number): boolean {
     return this.#queue.some((entry) => entry.id === id);
   }
@@ -267,7 +239,6 @@ export class HopperRequestQueue {
     if (this.#draining || this.#active !== undefined) return;
     this.#draining = true;
     try {
-      // A synchronous send failure can release the wire before send returns.
       while (this.#active === undefined && this.#queue.length > 0)
         this.#startNext();
     } finally {
@@ -279,7 +250,7 @@ export class HopperRequestQueue {
     const entry = this.#queue.shift();
     if (entry === undefined) return;
     if (this.#expireIfElapsed(entry)) return;
-    if (entry.signal?.aborted === true) {
+    if (isAborted(entry.signal)) {
       this.#abandon(entry, { kind: "cancelled" });
       return;
     }
@@ -287,8 +258,6 @@ export class HopperRequestQueue {
     entry.startedAt = performance.now();
     this.#report(entry, `${entry.method} started on Hopper's serial bridge`);
     this.#expireIfElapsed(entry);
-    // A progress observer may cancel or tear down synchronously before send.
-    // No native work exists yet, so it is safe to release this reserved slot.
     if (this.#active !== entry || entry.callerState !== "waiting") {
       if (this.#active === entry) {
         this.#active = undefined;
@@ -346,12 +315,6 @@ export class HopperRequestQueue {
     return entry.callerState !== "waiting";
   }
 
-  /**
-   * Settle a caller that stops waiting before Hopper answers. The stage the
-   * request reached decides the outcome for cancellation and deadline alike:
-   * a queued request never reached Hopper, while a sent one keeps the wire
-   * until Hopper replies and its effect is unknown.
-   */
   #abandon(entry: QueuedRequest, reason: HopperAbandonment): void {
     if (entry.callerState !== "waiting") return;
     const requestSent = entry.stage === "sent";
@@ -415,12 +378,10 @@ export class HopperRequestQueue {
     try {
       void Promise.resolve(entry.progress?.report(update)).catch(
         (cause: unknown) => {
-          // best-effort cleanup: progress rejection bookkeeping only.
           void cause;
         },
       );
     } catch (cause: unknown) {
-      // Progress observation cannot change the request outcome.
       void cause;
     }
   }

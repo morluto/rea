@@ -202,12 +202,9 @@ it.skipIf(process.platform !== "darwin")(
       (error: unknown) => ({ ok: false as const, error }),
     );
     await ownershipPreparation.reached(pending, "native ownership preparation");
-    // Observe before release; assert after the command is joined so a failed
-    // check never leaves it running past the test.
     const armedWhilePreparing = commandDeadlines();
     ownershipPreparation.release();
     const result = await pending;
-    // The command deadline is armed only once preparation has finished.
     expect(armedWhilePreparing).toEqual([]);
     if (!result.ok) throw result.error;
     expect(result.value.stdout.trim()).toBe(process.version);
@@ -306,10 +303,6 @@ it.each([
 posixIt(
   "names the selected tool on a launch refusal Node throws synchronously",
   async () => {
-    // Node throws ENOTDIR synchronously with a bare `spawn` syscall rather
-    // than emitting `spawn <path>`. A path through a regular file refuses
-    // the same way on every POSIX host; ENOEXEC does not, because Linux
-    // libc may retry a headerless file through /bin/sh.
     const directory = await createTestTempDirectory("rea-pcap-enotdir-");
     const file = join(directory, "not-a-directory");
     await writeFile(file, "");
@@ -346,8 +339,6 @@ it("reports the Windows native launcher's refusal of the selected tool as an una
     environment: {},
     signal: undefined,
     launcher: async () => {
-      // The native addon names the refused executable without Node's
-      // `syscall` and `path` fields.
       throw Object.assign(new Error("refused"), {
         code: "ENOENT",
         constraint: "Create process atomically inside owned Job Object failed",
@@ -397,10 +388,6 @@ it("attributes a refused limiter spawn to the limiter, not Wireshark", async () 
   });
 });
 
-/**
- * A stand-in for util-linux prlimit: it either refuses with prlimit's own
- * err(3) diagnostics or replaces itself with the selected tool.
- */
 const prlimitStandIn = async () => {
   const root = await createTestTempDirectory("rea-pcap-prlimit-");
   const prlimit = join(root, "prlimit");

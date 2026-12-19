@@ -248,8 +248,6 @@ it("distinguishes protocol identity from protocol member contexts", () => {
     count: 3,
     protocols: symbols.slice(0, 3),
   });
-  // Function/requirement categorization still describes the enclosing nominal
-  // context; it does not turn that member into a protocol inventory identity.
   expect(
     categorizeSwiftTypes([
       { address: "0x3", name: "_$s4main7ScoringP5scoreSiyFTq" },

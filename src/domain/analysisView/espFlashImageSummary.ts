@@ -17,19 +17,11 @@ import { summarizeUbiImage } from "./ubiImageSummary.js";
 
 type EspFlashImageFacts = z.infer<typeof espFlashImageFactsSchema>;
 
-/**
- * One ESP image in a flash layout's summary view: what tells two app slots
- * apart, where its segments go and its integrity. The complete Evidence
- * keeps its full facts, segments and signature blocks included.
- */
 const espImageSummarySchema = z.strictObject({
   status: espFlashImageFactsSchema.shape.status,
-  /** The chip target, from the header's `chip_id`; null when unknown. */
   chip: espImageMetadataSchema.shape.chip.unwrap().shape.target.nullable(),
   entry_addr: uint32.nullable(),
-  /** The header's segment count. */
   segment_count: uint8.nullable(),
-  /** Where each segment that is mapped, loaded or unclassified goes. */
   load_ranges: z.array(
     z.strictObject({
       address: uint32,
@@ -41,7 +33,6 @@ const espImageSummarySchema = z.strictObject({
     }),
   ),
   signature_block_count: uint8,
-  /** The descriptor's identifying fields; null without one. */
   descriptor: z
     .discriminatedUnion("kind", [
       espAppDescriptorSchema.pick({
@@ -67,10 +58,6 @@ const espImageSummarySchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/**
- * An ESP flash layout's root facts in the summary view, under their own
- * kind: each nested image is a `summary` instead of its full `facts`.
- */
 export const espFlashImageSummaryMetadataSchema =
   espFlashImageMetadataSchema.extend({
     kind: z.literal("esp-flash-image-summary"),
@@ -132,10 +119,6 @@ const summarizeSlot = <Slot extends { facts: EspFlashImageFacts }>({
   ...slot
 }: Slot) => ({ ...slot, summary: summarizeImage(facts) });
 
-/**
- * Root facts for the summary view: compact for an ESP flash layout, an
- * Android OTA payload, an Android vbmeta image, and a UBI image.
- */
 export const summaryRootMetadata = (
   metadata: ArtifactFormatMetadata,
 ):

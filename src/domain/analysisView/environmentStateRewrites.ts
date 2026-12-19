@@ -4,18 +4,12 @@ import type {
   StateRecordFacts,
 } from "../environment/StateRecordChronology.js";
 
-/** Two recordings of a type that disagree across a write. */
 export interface RewriteSpan {
   readonly type: string;
   readonly earlier: number;
   readonly later: number;
 }
 
-/**
- * Per type whose reads disagree, the earliest write that may intersect the span.
- * Unknown interval bounds cannot establish that the observations were independent
- * of a write; choosing a conservative cutoff does not prove the write caused a change.
- */
 export const rewriteCuts = (
   spans: readonly RewriteSpan[],
   writes: readonly StateRecordFacts[],

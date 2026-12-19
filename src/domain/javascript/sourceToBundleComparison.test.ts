@@ -698,3 +698,23 @@ const item = (
   if (value === undefined) throw new TypeError(`Missing item: ${sourcePath}`);
   return value;
 };
+
+it("accounts for every duplicated module without claiming unrelated nodes", () => {
+  const copies = Array.from({ length: 512 }, (_, index) =>
+    moduleNode(String(index), {
+      path: `bundle-${index}.js`,
+      source_sha256: HASH.duplicated,
+    }),
+  );
+  const other = moduleNode("other", {
+    path: "other.js",
+    source_sha256: HASH.modified,
+  });
+  const comparison = comparePathsToNodes(
+    ["src/duplicated.ts"],
+    [...copies, other],
+  );
+  expect(comparison.items[0]?.status).toBe("duplicated");
+  expect(comparison.items[0]?.current_node_ids).toHaveLength(copies.length);
+  expect(comparison.unmapped_current_node_ids).toEqual([other.node_id]);
+});

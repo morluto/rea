@@ -160,7 +160,6 @@ describe("environment comparison of bulk writes", () => {
         ...RECORDED,
       ]),
     );
-    // The probe reuses id 100 for the project and for the first book.
     const live = (id: number) => ({ ...FIRST_BOOK, id });
     const report = await compareRecordedProbe(fixture, {
       label: "shared-id",

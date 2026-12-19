@@ -20,8 +20,6 @@ const examples = async (path: string, languages: readonly string[]) =>
 
 const shellExamples = (path: string) => examples(path, ["bash", "sh"]);
 
-// GitHub's heading anchors: lowercase, drop punctuation, keep letters, marks,
-// numbers, connectors and zero-width joiners, and hyphenate spaces.
 const headingSlug = (text: string): string =>
   text
     .toLowerCase()
@@ -97,16 +95,12 @@ describe("onboarding documentation product facts", () => {
         fragments.filter((fragment) => !anchors.has(fragment)),
         readme,
       ).toEqual([]);
-      // Headings prove the file was parsed; a README may have no in-page links.
       checked += repeats.size;
     }
     expect(checked).toBeGreaterThan(0);
   });
 
   it("keeps the zero-width non-joiners that GitHub retains in heading anchors", () => {
-    // Confirmed against GitHub's rendered Persian and Malayalam READMEs, which
-    // retain U+200C, so dropping it from only the heading or only the link
-    // breaks that link.
     expect(headingSlug("REA چگونه کار می\u200cکند")).toBe(
       "rea-چگونه-کار-می\u200cکند",
     );

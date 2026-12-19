@@ -23,7 +23,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
 const UPDATE_PROBE_TIMEOUT_MS = 10_000;
 
-/** The runner owns whether the process started; callers need not infer it from text. */
 export interface UpdateCommandFailure {
   readonly kind: "launch" | "execution";
   readonly detail: string;
@@ -34,7 +33,6 @@ const commandFailure = (
   kind: UpdateCommandFailure["kind"] = "execution",
 ) => err({ kind, detail });
 
-/** Own metadata subprocesses through cancellation, final collection and cleanup retry. */
 export class UpdateCommandRunner {
   readonly #resources = new ArtifactResourceScope();
   readonly #controller = new AbortController();
@@ -117,7 +115,6 @@ const runUpdateProcess = async (
   const [executable, ...args] = command;
   if (executable === undefined)
     return commandFailure("No executable supplied.", "launch");
-  // Spawning is host-bound: the child runs on this host's platform.
   const { platform } = HOST_PLATFORM;
   const environment = snapshotEnvironment(
     withoutPackageRunnerIdentity(selectedEnvironment, platform),
@@ -294,7 +291,6 @@ const runUpdateProcess = async (
       );
     return ok(retention === "diagnostics" ? "" : snapshot.stdout.text.trim());
   } finally {
-    // Failed stop ownership stays on the runner for a later cleanup attempt.
     if (!retained) supervisor.dispose();
     await progress?.close();
   }

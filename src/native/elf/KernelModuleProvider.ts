@@ -20,7 +20,6 @@ import { parseKernelModuleFromHandle } from "./KernelModuleParser.js";
 
 const OPERATION = "inspect_kernel_module";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class KernelModuleProvider implements KernelModulePort {
   readonly identity = KERNEL_MODULE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -73,8 +72,6 @@ const kernelModuleFailure = (
           failure instanceof ArtifactReaderFailure &&
           failure.reason === "limit"
         ) {
-          // Caller-selected read and entry budgets name the bound to raise; a
-          // memory limit keeps only a ceiling its reader named.
           const textBudget = failure.boundary === "memory";
           return new AnalysisResourceConstraintError(
             OPERATION,

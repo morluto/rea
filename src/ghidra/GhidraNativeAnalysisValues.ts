@@ -32,10 +32,6 @@ const ghidraJumpTable = jumpTable.extend({
   ),
 });
 
-/**
- * Ghidra API facts carry canonical coordinates and HighFunction provenance.
- * The packaged bridge always reports the HighFunction's parameter-list basis.
- */
 export const ghidraNativeApiBoundary = z.discriminatedUnion("available", [
   unavailableNativeApiBoundarySchema,
   availableNativeApiBoundarySchema.extend({
@@ -54,7 +50,6 @@ const ghidraPcodeOperation = nativePcodeOperationSchema.extend({
   output: ghidraVarnode.nullable(),
 });
 
-/** Validate relationships only after each p-code observation has been admitted. */
 export const ghidraNativeValueFlow = z.discriminatedUnion("available", [
   unavailableNativeValueFlowSchema,
   availableNativeValueFlowSchema

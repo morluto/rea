@@ -11,7 +11,6 @@ it("keeps text within the budget unchanged", () => {
 });
 
 it("keeps the end and never splits a character", () => {
-  // "é" is 2 bytes and "€" is 3; a 4-byte budget would cut "€" in half.
   expect(utf8TailExcerpt("aé€z", 5)).toEqual({
     text: "€z",
     bytes: 4,

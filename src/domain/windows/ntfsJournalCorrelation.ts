@@ -30,14 +30,11 @@ export interface UsnMftMatches {
   readonly parent: MftJournalMatch;
 }
 
-/** Build one lookup for a selected MFT, then reuse it for each journal entry. */
 export const createUsnMftCorrelator = (
   records: Iterable<CorrelatableRecord>,
 ): ((entry: JournalReferences) => UsnMftMatches) => {
   const byReference = new Map<bigint, RecordIdentity | null>();
   for (const record of records) {
-    // The stream ordinal is the segment number in an acquisition of the
-    // logical MFT stream. Extension records do not identify separate files.
     if (
       record.baseRecordReference !== null ||
       !hasVerifiedMftRecordIdentity(record)

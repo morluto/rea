@@ -16,7 +16,6 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Simulated Linux admission, real descriptors; no producer, limiter or target runs.
 const fixture = async (
   kind: "signal" | "capture",
   readArtifact = readStableArtifact,

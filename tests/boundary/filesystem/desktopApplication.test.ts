@@ -96,10 +96,8 @@ it.each(["oversized-header", "prefix-only-section"] as const)(
     expect(readManagedPeLayout(original).cli).not.toBeNull();
     let image = Buffer.from(original);
     if (mode === "oversized-header") {
-      // The directory declares 72 bytes; desktop needs only cb >= 72.
       image.writeUInt32LE(73, 0x200);
     } else {
-      // Metadata remains in .text; a second section backs only the CLI prefix.
       image = Buffer.concat([original, original.subarray(0x200, 0x210)]);
       const coff = image.readUInt32LE(0x3c) + 4;
       const optional = coff + 20;
@@ -584,7 +582,6 @@ it("orders member probes for Unity predefined script assemblies before every man
     "inspect_managed_members",
     "inspect_managed_members",
   ]);
-  // UnityEngine.CoreModule is a runtime facade: counted, not probed one by one.
   expect(
     rows.filter(([operation]) => operation === "inspect_managed_artifact"),
   ).toHaveLength(6);
@@ -651,8 +648,6 @@ it("offers no member probes when no managed directory has a Unity reference witn
   await put(root, "Contents/Resources/Data/Managed/Assembly-CSharp.dll", plain);
   const { report } = await inspect(root);
   expect(report.candidates.map((row) => row.family)).toEqual(["dotnet"]);
-  // The fixture embeds a manifest resource, so each assembly is also
-  // proposed for resource inventory.
   expect(report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
     "inspect_artifact",
@@ -952,7 +947,6 @@ it.skipIf(process.platform === "win32").each(["path", "kind"] as const)(
 it("bounds omitted-entry retention before allocating rows or serializing identities", async () => {
   const root = await createTestTempDirectory("rea-desktop-omission-capacity-");
   let examined = 0;
-  // Simulate bounded parsed paths without creating hundreds of deep FIFO trees.
   const prefix = Array.from({ length: 15 }, () => "d".repeat(255)).join("/");
   const service = new DesktopApplicationService(
     new DesktopApplicationReader((path) => {
@@ -987,7 +981,6 @@ it("bounds omitted-entry retention before allocating rows or serializing identit
   );
 });
 
-/** Inspect simulated directory rows without creating their filesystem tree. */
 const inspectSimulatedRows = async (
   count: number,
   path: (index: number) => string,
@@ -1031,7 +1024,6 @@ const inspectSimulatedRows = async (
 };
 
 it("admits bundle-sized rows up to max_entries within the representation budget", async () => {
-  // Localized resources dominate large macOS bundles such as iWork apps.
   const { report } = await inspectSimulatedRows(
     20_000,
     (index) =>
@@ -1061,7 +1053,6 @@ it("charges escaped JSON expansion before retaining control-character paths", as
   expect(report.limitations).toContainEqual(
     expect.stringContaining("representation budget"),
   );
-  // Escaping makes each path six times longer in JSON than in memory.
   expect(Buffer.byteLength(JSON.stringify(report.files))).toBeLessThan(
     32 * 1024 * 1024,
   );
@@ -1080,7 +1071,6 @@ it.each([
     );
     expect(report.files.length).toBeLessThan(3000);
     expect(report.files).toHaveLength(yielded - 1);
-    // The fact value and each next probe repeat the escaped path.
     expect(report.files[0]?.facts).toHaveLength(1);
     expect(report.next_probes).toHaveLength(probes * report.files.length);
     expect(report.coverage.status).toBe("partial");
@@ -1097,7 +1087,6 @@ it("charges the next probes a header fact offers before retaining the fact", asy
   const root = await createTestTempDirectory("rea-desktop-fact-probes-");
   const bytes = buildManagedPeFixture();
   await put(root, "Managed.dll", bytes);
-  // Each managed fact offers a probe that repeats this escaped local path.
   const localPath = "\u0001".repeat(100_000);
   const inspectWithin = async (maximumRetainedBytes: number) => {
     const row = {
@@ -1592,7 +1581,6 @@ it("compares exact signature bytes without masking high bits in engine headers o
   badHeader[0] = badHeader[0]! | 0x80;
   await put(root, "bad-header.exe", Buffer.concat([elf, badHeader, trailer]));
   const { report } = await inspect(root);
-  // Only the native fallback remains: no engine header was recognised.
   expect(report.candidates.filter(({ family }) => family !== "native")).toEqual(
     [],
   );
@@ -1642,7 +1630,6 @@ it("yields between reference-name batches so accepted cancellation precedes insp
                     buffer.subarray(0, 4).equals(Buffer.from("BSJB"))
                   ) {
                     scheduled = true;
-                    // Let the first batch start, then cancel on the following turn.
                     setImmediate(() =>
                       setImmediate(() => {
                         completedWhenCancelled = completed;
@@ -1721,8 +1708,6 @@ it.each([
       metadata,
     );
     const { report } = await inspect(root);
-    // Native probes read a fixed prefix and, where present, the existing PCK
-    // trailer; the FAT architecture table and slice payload are not traversed.
     expect(report.coverage.bytes_read).toBeLessThanOrEqual(
       64 + 12 + metadata.length,
     );
@@ -2080,7 +2065,6 @@ it("points resource, protobuf and UniFFI artifacts at the tools that read them",
       ({ operation }) => operation === "inspect_uniffi_library",
     )?.rationale,
   ).toContain("namespace engine");
-  // Satellites get no probe of either kind, only the counted group.
   expect(
     report.next_probes.filter(({ path }) => path.endsWith(".resources.dll")),
   ).toEqual([]);
@@ -2097,7 +2081,6 @@ it("leaves libraries without UniFFI exports, or with malformed export directorie
   const root = await createTestTempDirectory("rea-desktop-no-uniffi-");
   const engine = engineLibrary();
   await put(root, "plain.dll", buildNativePeFixture());
-  // Repeated prefixes without the contract suffix cost one linear pass.
   const decoy = Buffer.from(engine);
   const at = decoy.indexOf("ffi_engine_uniffi_contract_version");
   decoy.write("ffi_ffi_ffi_ffi_ffi_ffi_ffi_ffi_ff", at, "latin1");
@@ -2108,7 +2091,6 @@ it("leaves libraries without UniFFI exports, or with malformed export directorie
   )
     decoy.write("ffi_ffi_ffi_", index, "latin1");
   await put(root, "decoy.dll", decoy);
-  // An export directory whose name table lies outside the file.
   const broken = Buffer.from(engine);
   const optional = broken.readUInt32LE(0x3c) + 24;
   broken.writeUInt32LE(0x7fff0000, optional + 112);

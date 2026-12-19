@@ -6,7 +6,6 @@ import {
   type ArtifactReaderFailure,
 } from "../resources/index.js";
 
-/** Report source-read descriptor cleanup that a provider client still owns. */
 export const providerSourceCleanupError = (
   providerId: string,
   cause: ArtifactReaderFailure,
@@ -25,12 +24,6 @@ export const providerSourceCleanupError = (
   return failure;
 };
 
-/**
- * A source read whose descriptor cleanup failed: what the read reports apart
- * from that cleanup, such as the caller's cancellation, composed with the
- * cleanup the client still owns. Without a primary the cleanup is the report.
- * This is a `readCleanup` for `classifyProviderFailure`.
- */
 export const sourceReadCleanupFailure = (
   providerId: string,
   read: ArtifactReaderFailure,

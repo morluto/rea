@@ -1,17 +1,13 @@
 import { isUtf8 } from "node:buffer";
 
-/** One confirmed token with bounded context from its raw output stream. */
 export interface ProviderProcessOutputToken {
-  /** Byte offset since construction or reset of the owning supervisor. */
   readonly offset: number;
   readonly line: string;
   readonly truncated: boolean;
   readonly invalidUtf8?: true;
-  /** True when the line's right edge is cut or its end has not been observed. */
   readonly trailingContextIncomplete?: true;
 }
 
-/** Immutable raw byte snapshot of a confirmed token before UTF-8 decoding. */
 export interface RawProcessOutputToken {
   readonly offset: number;
   readonly prefix: Buffer | undefined;
@@ -20,7 +16,6 @@ export interface RawProcessOutputToken {
   readonly trailingContextIncomplete: boolean;
 }
 
-/** Decode an immutable raw token snapshot into its UTF-8 projection. */
 export const materializeProcessOutputToken = (
   raw: RawProcessOutputToken,
 ): ProviderProcessOutputToken => {
@@ -55,7 +50,6 @@ interface Match {
 }
 const EMPTY_BUFFER = Buffer.alloc(0);
 
-/** Bounded literal token capture, delimited on the right by a non-ASCII-word byte or actual EOF. */
 export class ProcessOutputTokenScanner {
   readonly #marker: Buffer;
   #lineTail: Buffer = EMPTY_BUFFER;
@@ -73,8 +67,6 @@ export class ProcessOutputTokenScanner {
 
   scan(chunk: Buffer, start: number): void {
     if (chunk.length === 0) return;
-    // The next byte can invalidate a pending prefix without erasing the last
-    // confirmed token from an earlier line.
 
     if (this.#pending !== undefined) {
       if (!isWordByte(chunk[0]!)) this.#latest = this.#pending;
@@ -84,7 +76,6 @@ export class ProcessOutputTokenScanner {
     const carried = this.#lineTail.byteLength;
     const markerLen = this.#marker.byteLength;
     let foundConfirmed = false;
-    // Fast path: scan `chunk` directly without concatenating `#lineTail`.
     let index = chunk.lastIndexOf(this.#marker);
     while (index >= 0) {
       const end = index + markerLen;
@@ -95,8 +86,6 @@ export class ProcessOutputTokenScanner {
           carried > 0 &&
           index <= PROCESS_OUTPUT_TOKEN_CONTEXT_BYTES &&
           (index === 0 || chunk.lastIndexOf(NEWLINE, index - 1) < 0);
-        // Keep one byte beyond the suffix allowance so #record can tell a
-        // newline at the limit from an omitted byte on the same line.
         const match = needsCarriedPrefix
           ? this.#record(
               Buffer.concat([
@@ -123,7 +112,6 @@ export class ProcessOutputTokenScanner {
       index = index === 0 ? -1 : chunk.lastIndexOf(this.#marker, index - 1);
     }
     if (!foundConfirmed && carried > 0 && this.#canSpanBoundary(chunk)) {
-      // Only a match straddling the `#lineTail` / `chunk` seam remains possible.
       const seamEnd = Math.min(
         chunk.byteLength,
         markerLen + PROCESS_OUTPUT_TOKEN_CONTEXT_BYTES,
@@ -144,13 +132,11 @@ export class ProcessOutputTokenScanner {
     }
     this.#retainLineTail(chunk);
   }
-  /** Only a true stream end proves the boundary of a trailing bare token. */
   finish(): void {
     if (this.#pending !== undefined) this.#latest = this.#pending;
     this.#pending = undefined;
     if (this.#latest !== undefined) this.#latest.open = false;
   }
-  /** Capture event-time bytes and truncation flags without UTF-8 decoding. */
   snapshotLatestWithin(
     start: number,
     end: number,
@@ -158,8 +144,6 @@ export class ProcessOutputTokenScanner {
     const latest = this.#latest;
     if (latest === undefined || latest.offset < start || latest.offset >= end)
       return undefined;
-    // Omit a prefix crossing the checkpoint in full: neither its old cause
-    // text nor a credential fragment cut on the left belongs to this scope.
     const prefixInRange = latest.offset - latest.prefix.length >= start;
     return {
       offset: latest.offset,
@@ -216,8 +200,6 @@ export class ProcessOutputTokenScanner {
     latest.open = lineEnd < 0 && taken === available;
   }
   #canSpanBoundary(chunk: Buffer): boolean {
-    // A split marker needs at most length - 1 bytes on either side.
-    // Only join the larger diagnostic context when the literal is present.
     const width = this.#marker.length - 1;
     const left = Math.min(width, this.#lineTail.length);
     const right = Math.min(width, chunk.length);

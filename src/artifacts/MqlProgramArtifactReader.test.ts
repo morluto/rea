@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { openRegularFile } from "../filesystem/RegularFile.js";
 
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -11,9 +12,229 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  readArtifactEntries,
+} from "../../tests/fixtures/artifactEntries.js";
 import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
 import { MQL_PROGRAM_RESOURCE_RECORD_BYTES } from "../domain/mqlProgram.js";
+
+const inspectProgram = async (bytes: Buffer, expandedBytes?: number) =>
+  readArtifactEntries(
+    new MqlProgramArtifactReader(
+      await createTestTempFile("rea-mql-gaps-", "Program.ex5", bytes),
+      undefined,
+      expandedBytes,
+    ),
+  );
+
+const withResourceTail = (tail: Buffer, container: "ex4" | "ex5" = "ex5") => {
+  const original = mqlProgram({
+    container,
+    body: Buffer.from("BODY"),
+    resources: [{ name: "a", payload: Buffer.from("RESOURCE") }],
+  });
+  const bytes = Buffer.concat([original, tail]);
+  bytes.writeUInt32LE(bytes.length - bytes.readUInt32LE(0x18), 0x1c);
+  return { bytes, tailOffset: original.length };
+};
+
+it.each(["ex4", "ex5"] as const)(
+  "reports only nonzero bytes beyond %s resource slots",
+  async (container) => {
+    const { bytes, tailOffset } = withResourceTail(
+      Buffer.concat([Buffer.alloc(3), Buffer.from("HIDDEN"), Buffer.alloc(5)]),
+      container,
+    );
+    const result = await inspectProgram(bytes);
+    expect(result.contents.get("resources/0000.stored")?.toString()).toBe(
+      "RESOURCE",
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 3)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  },
+);
+
+it("keeps resource-slot alignment and an all-NUL suffix complete", async () => {
+  const { bytes } = withResourceTail(Buffer.alloc(18));
+  const result = await inspectProgram(bytes);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
+it("finds nonzero gap bytes beyond the first scan chunk", async () => {
+  const { bytes, tailOffset } = withResourceTail(
+    Buffer.concat([Buffer.alloc(64 * 1024 + 3), Buffer.from("HIDDEN")]),
+  );
+  const result = await inspectProgram(bytes);
+  expect(result.coverage[0]?.limitations).toEqual([
+    `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 64 * 1024 + 3)}, were not exposed as entries.`,
+  ]);
+});
+
+it.each([12, 18])(
+  "distinguishes unchecked from observed bytes with scan allowance %i",
+  async (allowance) => {
+    const { bytes, tailOffset } = withResourceTail(
+      Buffer.concat([Buffer.alloc(12), Buffer.from("HIDDEN")]),
+    );
+    const result = await inspectProgram(bytes, allowance);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          allowance === 12
+            ? `6 byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 12)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`
+            : `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 12)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  },
+);
+
+it("checks an interior gap while preserving resources in reversed table order", async () => {
+  const original = mqlProgram({
+    body: Buffer.from("BODY"),
+    resources: [
+      { name: "a", payload: Buffer.alloc(16, 0x41) },
+      { name: "b", payload: Buffer.alloc(16, 0x42) },
+    ],
+  });
+  const table = original.readUInt32LE(0x18);
+  const payload = table + 2 * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+  const bytes = Buffer.concat([
+    original.subarray(0, payload + 16),
+    Buffer.alloc(16, 0x78),
+    original.subarray(payload + 16),
+  ]);
+  bytes.writeUInt32LE(32, table);
+  bytes.writeUInt32LE(0, table + MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  bytes.writeUInt32LE(bytes.length - table, 0x1c);
+  const result = await inspectProgram(bytes);
+  expect(
+    result.contents
+      .get("resources/0000.stored")
+      ?.equals(Buffer.alloc(16, 0x42)),
+  ).toBe(true);
+  expect(
+    result.contents
+      .get("resources/0001.stored")
+      ?.equals(Buffer.alloc(16, 0x41)),
+  ).toBe(true);
+  expect(result.coverage[0]?.limitations).toEqual([
+    `16 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(payload + 16)}, were not exposed as entries.`,
+  ]);
+});
+
+it("keeps aliased resource slots complete", async () => {
+  const original = mqlProgram({
+    resources: [
+      { name: "a", payload: Buffer.alloc(8, 0x41) },
+      { name: "b", payload: Buffer.alloc(8, 0x42) },
+    ],
+  });
+  const table = original.readUInt32LE(0x18);
+  const bytes = original.subarray(0, original.length - 16);
+  bytes.writeUInt32LE(0, table + MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  bytes.writeUInt32LE(bytes.length - table, 0x1c);
+  const result = await inspectProgram(bytes);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(
+    result.contents.get("resources/0001.stored")?.equals(Buffer.alloc(8, 0x41)),
+  ).toBe(true);
+});
+
+it("keeps a shorter alias from shrinking a resource slot", async () => {
+  const original = mqlProgram({
+    resources: [
+      { name: "long", payload: Buffer.alloc(32, 0x41) },
+      { name: "short", payload: Buffer.alloc(8, 0x42) },
+    ],
+  });
+  const table = original.readUInt32LE(0x18);
+  const bytes = original.subarray(0, original.length - 16);
+  bytes.writeUInt32LE(0, table + MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  bytes.writeUInt32LE(bytes.length - table, 0x1c);
+  const result = await inspectProgram(bytes);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(
+    result.contents
+      .get("resources/0000.stored")
+      ?.equals(Buffer.alloc(32, 0x41)),
+  ).toBe(true);
+  expect(
+    result.contents.get("resources/0001.stored")?.equals(Buffer.alloc(8, 0x41)),
+  ).toBe(true);
+});
+
+it("shares the scan allowance across gaps and reports the first unchecked offset", async () => {
+  const original = mqlProgram({
+    body: Buffer.from("BODY"),
+    resources: [
+      { name: "a", payload: Buffer.alloc(8, 0x41) },
+      { name: "b", payload: Buffer.alloc(8, 0x42) },
+    ],
+  });
+  const table = original.readUInt32LE(0x18);
+  const payload = table + 2 * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+  const bytes = Buffer.concat([
+    original.subarray(0, payload),
+    Buffer.alloc(16),
+    original.subarray(payload, payload + 16),
+    Buffer.alloc(4),
+    Buffer.from("HIDDEN"),
+    Buffer.alloc(6),
+    original.subarray(payload + 16),
+  ]);
+  bytes.writeUInt32LE(16, table);
+  bytes.writeUInt32LE(48, table + MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  bytes.writeUInt32LE(bytes.length - table, 0x1c);
+  const result = await inspectProgram(bytes, 20);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `12 byte(s) outside the MQL resource slots, the first at offset ${String(payload + 36)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+      ],
+    },
+  ]);
+});
+
+it("stops optional gap reads after the reader is closed", async () => {
+  const { bytes, tailOffset } = withResourceTail(Buffer.alloc(2 * 64 * 1024));
+  const path = await createTestTempFile("rea-mql-close-", "Program.ex5", bytes);
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new MqlProgramArtifactReader(path, admitted);
+  const nativeRead = admitted.handle.read.bind(admitted.handle);
+  let closing: Promise<void> | undefined;
+  const offsets: number[] = [];
+  const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
+    ...args: unknown[]
+  ) => {
+    const result = await Reflect.apply(nativeRead, admitted.handle, args);
+    if (typeof args[3] === "number" && args[3] >= tailOffset) {
+      offsets.push(args[3]);
+      closing ??= reader.close();
+    }
+    return result;
+  }) as typeof admitted.handle.read);
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    expect(offsets).toEqual([tailOffset]);
+  } finally {
+    reads.mockRestore();
+    await closing;
+    await reader.close();
+    await admitted.handle.close();
+  }
+});
 
 it("inventories an EX5 program and extracts its stored ranges unchanged", async () => {
   const body = Buffer.from("opaque-code-body");
@@ -97,9 +318,24 @@ it("refuses a truncated header with the format and extent", async () => {
   });
 });
 
+it("reports a resource payload cut before the declared section end as truncated", async () => {
+  const bytes = mqlProgram({
+    resources: [{ name: "a", payload: Buffer.alloc(16, 1) }],
+  });
+  const cut = bytes.subarray(0, bytes.length - 8);
+  await expect(inspectProgram(cut)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "mql-program",
+      offset: 0x1c,
+      field: "resource_section",
+      extent: { availableBytes: cut.length, requiredBytes: bytes.length },
+    },
+  });
+});
+
 it("charges every resource record that shares one payload against expanded_bytes", async () => {
-  // Three records name the first 16-byte payload; with the 17-byte body the
-  // entries declare 65 readable bytes although the file stores fewer.
   const bytes = mqlProgram({
     resources: ["a", "b", "c"].map((name) => ({
       name,

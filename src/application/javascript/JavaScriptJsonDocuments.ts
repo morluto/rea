@@ -58,10 +58,6 @@ const PACKAGE_PROPERTIES = [
   "type",
 ] as const;
 
-/**
- * Lazy JSON facts shared by one analysis and its graph projection. Entries follow
- * the admitted source files' lifetime; changed identity, format or text replaces them.
- */
 export class JavaScriptJsonDocuments {
   readonly #byFile = new Map<JavaScriptArtifactFile, CachedFacts>();
 
@@ -130,7 +126,6 @@ const parseDocument = (
   const topLevelKeys = Object.freeze(
     object === null ? [] : Object.keys(object).sort(compareUnicodeCodePoints),
   );
-  // Absent source fields must stay absent when consumers read named properties.
   let packageFields: JavaScriptJsonDocumentFacts["packageFields"] = null;
   let nextDeclared = false;
   if (object !== null && snapshot.kind === "package-json") {

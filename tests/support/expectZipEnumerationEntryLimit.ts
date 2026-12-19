@@ -7,7 +7,6 @@ export const expectZipEnumerationEntryLimit = async (
   parse: (maxEntries: number) => Promise<unknown>,
 ): Promise<void> => {
   const maximum = 2;
-  // The end-of-central-directory record declares the archive's entry total.
   const packed = Buffer.from(bytes);
   const declared = packed.readUInt16LE(
     packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,

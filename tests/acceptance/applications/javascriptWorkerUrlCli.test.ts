@@ -40,8 +40,6 @@ it.each(typeOnlyWorkerImports)(
   },
 );
 
-// Mutable module objects resolve only after the shared built-in proof finds
-// no same-file write or escape of Worker.
 const mutableWorkerModules: readonly (readonly [string, string])[] = [
   ['const { Worker } = require("node:worker_threads");', "new Worker"],
   ['const threads = require("worker_threads");', "new threads.Worker"],
@@ -166,8 +164,6 @@ cliTest(
         resolves: false,
       })),
     ].map(({ prefix, constructor, suffix, resolves }, index) => ({
-      // `require` names a Node built-in only in a file proven to be CommonJS,
-      // which the `.cts` suffix establishes.
       source: `identity-${index}.${/^const .*\brequire\(/u.test(prefix ?? "") ? "cts" : "ts"}`,
       prefix,
       expression: `${constructor}(new URL("./worker.js", import.meta.url))`,
@@ -504,8 +500,6 @@ cliTest(
   "keeps string Worker paths unresolved because the document base is unknown",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-worker-document-base-");
-    // A browser resolves these strings against the document base URL, not the
-    // calling script; Node resolves them against the working directory.
     const expressions = {
       "scripts/main.js": 'new Worker("./worker.js")',
       "scripts/service.js": 'navigator.serviceWorker.register("./sw.js")',
@@ -716,7 +710,6 @@ cliTest(
     ];
     await writeFixtureFiles(root, {
       ...sources,
-      // Root copies are cwd and application-root decoys.
       ...Object.fromEntries(
         workerFiles.flatMap((file) => [
           [`src/${file}`, `self.postMessage(${JSON.stringify(file)});`],
@@ -773,7 +766,6 @@ cliTest(
       anchored("src/main.cjs", "joined.js", "src/joined.js"),
       anchored("src/main.cjs", "resolved.js", "src/resolved.js"),
       anchored("src/main.cjs", "concat.js", "src/concat.js"),
-      // Node probes extensions for a Worker filename, as for a main script.
       anchored("src/main.cjs", "entry", "src/entry.js"),
       anchored("src/main.mjs", "./file-url.js", "src/file-url.js"),
       anchored("src/main.mjs", "dirname.js", "src/dirname.js"),
@@ -812,9 +804,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-node-worker-url-eval-");
     const url = 'new URL("./worker.js", import.meta.url)';
     const named = 'import { Worker } from "node:worker_threads";';
-    // With `eval`, Node rejects a URL filename, so no script loads. Browser
-    // Workers have no `eval` option. The `-data` rows are valid-URL controls
-    // for the rows whose options may set `eval`.
     const byDefault = 'import threads from "node:worker_threads";';
     const sources: Readonly<Record<string, readonly [string, string]>> = {
       "default-data.mjs": [
@@ -863,7 +852,6 @@ cliTest(
   "keeps URL and source-directory Worker paths with one spelling distinct through the compiled CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-node-worker-path-base-");
-    // URL resolution decodes `%6F`; a filesystem filename keeps it literally.
     await writeFixtureFiles(root, {
       "src/main.mjs": [
         'import { Worker } from "node:worker_threads";',
@@ -897,7 +885,6 @@ cliTest(
   },
 );
 
-// Windows cannot materialize the pipe-named directory needed for this decoy.
 cliTest.skipIf(process.platform === "win32")(
   "keeps file-URL drive letters distinct from encoded POSIX paths through the compiled CLI",
   async ({ cli }) => {

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
 
-/** Report the first duplicate or out-of-order item at its array index. */
 export const addSortedUniqueIssue = (
   values: readonly string[],
   path: readonly PropertyKey[],
@@ -24,16 +23,10 @@ export const addSortedUniqueIssue = (
     });
 };
 
-/**
- * An array schema's own constraints, such as a minimum length, without its
- * element schema. Pair it with {@link parseElementSteps} to validate a large
- * collection in cooperative steps.
- */
 export const arrayContainerSchema = (
   array: z.ZodArray<z.ZodType>,
 ): z.ZodType<unknown[]> => array.clone({ ...array.def, element: z.unknown() });
 
-/** Elements validated between yields, in the issues and paths a whole-array parse reports. */
 export function* parseElementSteps<Element extends z.ZodType>(
   element: Element,
   values: readonly unknown[],

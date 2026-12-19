@@ -4,10 +4,6 @@ import type {
   ProviderProcessSupervisor,
 } from "../../../src/process/ProviderProcess.js";
 
-/**
- * Force-stop a synthetic test child process when production cleanup fails or
- * throws, re-referencing the handle until its `exit` event confirms reaping.
- */
 export const stopTestChild = async (
   child: ProviderProcessHandle,
 ): Promise<void> => {
@@ -27,10 +23,6 @@ export const stopTestChild = async (
   });
 };
 
-/**
- * Stop a retained test process supervisor while guaranteeing its underlying
- * synthetic child is reaped if production cleanup reports incomplete or throws.
- */
 export const stopTestOwner = async (
   owner: ProviderProcessSupervisor,
 ): Promise<ProviderProcessStopResult> => {

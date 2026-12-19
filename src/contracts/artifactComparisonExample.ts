@@ -22,7 +22,6 @@ const inventoryEvidence = (path: string, digit: string) => {
   });
 };
 
-/** Canonical complete inputs used to advertise artifact comparison. */
 export const ARTIFACT_COMPARISON_EXAMPLE = {
   left: inventoryEvidence("fixture-left", "0"),
   right: inventoryEvidence("fixture-right", "1"),

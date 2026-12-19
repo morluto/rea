@@ -6,7 +6,6 @@ import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static Maven POM and Gradle module metadata inspection is independent of active native-analysis providers. */
 export const MAVEN_GRADLE_METADATA_TOOL_CONTRACTS = [
   {
     name: "inspect_maven_gradle_metadata",

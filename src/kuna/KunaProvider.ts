@@ -74,10 +74,6 @@ const kunaArchitectureLabels = new Intl.ListFormat("en-GB").format(
   Object.values(KUNA_ARCHITECTURE_LABELS).filter((label) => label !== null),
 );
 
-/**
- * Bring-your-own Kuna candidate. Discovery reads configuration and the
- * executable's metadata only; the version probe runs when a target is opened.
- */
 export class KunaProvider implements AnalysisProviderCandidate {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #deadline: RegexMatchingDeadline;
@@ -93,17 +89,8 @@ export class KunaProvider implements AnalysisProviderCandidate {
     options: {
       readonly platform?: NodeJS.Platform;
       readonly launcher?: KunaProcessLauncher;
-      /** Test seam for foreground native runs; production derives it from the host. */
       readonly singleFunctionRuns?: number;
-      /**
-       * Deadline already resolved at startup. Omitted means resolve the
-       * selected environment; an invalid setting is refused.
-       */
       readonly regexMatchingDeadline?: RegexMatchingDeadline;
-      /**
-       * Heap request already resolved at startup. Omitted means resolve the
-       * selected environment; an invalid setting is refused.
-       */
       readonly regexWorkerHeapRequest?: RegexWorkerHeapRequest;
     } = {},
   ) {
@@ -167,10 +154,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
         reason: "Kuna decompiles executable images, not databases or archives.",
         diagnostics,
       };
-    // PE/COFF is admitted for x86-64: kuna loads it (sections, relocations,
-    // imports) and its `.pdata` is a better boundary source than discovery.
-    // The Xbox/GDK x64 class has no other decompiler that runs at all.
-    // Other PE architectures are not part of that verification.
     if (target.format === "pe" && target.architecture !== "x86_64")
       return {
         status: "unsupported",
@@ -235,8 +218,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
             "kuna:profile",
             kunaResources,
             (unrecognised) => {
-              // The inspection reports expected failures in its Result; any
-              // other rejection is not a Kuna outcome and stays the caller's.
               throw unrecognised;
             },
           ),
@@ -314,7 +295,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
     });
   }
 
-  /** Shared cache cleanup belongs to the candidate, not a retired client. */
   closeOwnedResources() {
     return this.#cache?.close() ?? Promise.resolve(ok(null));
   }
@@ -352,7 +332,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
     });
   }
 
-  /** One cache per provider, so sessions of one server share exports in flight. */
   #projectCache(configuration: KunaConfiguration): KunaProjectCache {
     this.#cache ??= new KunaProjectCache(configuration.cacheRoot, {
       maxBytes: configuration.cacheMaxBytes,
@@ -361,7 +340,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
     return this.#cache;
   }
 
-  /** One admission pool per provider, so concurrent sessions share the host's cores. */
   #foregroundSlots(configuration: KunaConfiguration): KunaRunSlots {
     this.#runSlots ??=
       this.#singleFunctionRuns === undefined

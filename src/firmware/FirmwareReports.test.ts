@@ -636,8 +636,6 @@ describe("firmware producer boundaries", () => {
         parent_file_range: null,
       },
     ]);
-    // Reference the escaped child from the root so absence of confinement
-    // cannot be masked by a later disconnected-task rejection.
     const connectedOutside = { ...record, subtasks: [outside.task] };
     expect(() =>
       normalizeUnblobReport([connectedOutside, outside], context),

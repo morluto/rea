@@ -1,4 +1,3 @@
-/** Hold one diagnostic provider and forward its optional cleanup. */
 export abstract class BinaryDiagnosticService<
   Provider extends { close?(): Promise<void> },
 > {

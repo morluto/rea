@@ -263,7 +263,6 @@ it("counts fixed context and escaped UTF-8 text in sealed metadata pages", () =>
     { index: 2, value: "" },
   ];
   const rowBytes = Buffer.byteLength(JSON.stringify(emptyRows));
-  // Each pair adds 12 JSON bytes; the remaining 256 cannot fit the fixed context.
   const value = 'é"\n'.repeat(
     Math.floor((ANALYSIS_VIEW_PAGE_BYTES - 256 - rowBytes) / 12),
   );

@@ -47,7 +47,6 @@ workspaceCliTest(
       await run("inspect-devicetree", "--schema", "--token-limit", "1"),
     ).toMatch(/\[truncated: showing tokens 0–1 of \d+\]\n$/);
 
-    // Schema does not outrank help or plain version in CLI dispatch.
     expect(
       await run("inspect-devicetree", "--schema", "--help", "--token-count"),
     ).toBe(await run("inspect-devicetree", "--help"));

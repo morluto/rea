@@ -130,7 +130,6 @@ const verifyProjection = async ({
   const viewOutputSchema: Record<string, unknown> = canonicalOutputSchema(
     viewDefinition.name,
   );
-  // The type selection leaves no exported type rows to project.
   for (const collection of COLLECTIONS.filter(
     (name) => name !== "exported_types",
   )) {
@@ -211,7 +210,6 @@ const verifyProjection = async ({
   });
 };
 
-// ldarg.0; ldfld field; call member ref; ldstr "ok"; pop; ret
 const SUMMARY_METHOD_BODY = Buffer.from([
   (18 << 2) | 2,
   0x02,
@@ -327,8 +325,6 @@ it("summarizes selected members and pages every original collection after the fi
         ? report.user_strings?.literals
         : report[collection];
     if (rows == null) throw new Error(`${collection} was not examined`);
-    // Empty collections would compare equal even if a row schema dropped facts.
-    // The selection narrows exported types to selected names; none is exported.
     if (collection !== "exported_types")
       expect(rows.length, collection).toBeGreaterThan(0);
     expect(view.summary.reported_counts[collection]).toBe(rows.length);
@@ -358,7 +354,6 @@ it("summarizes selected members and pages every original collection after the fi
       paged.push(...page.page.rows);
       offset = page.coverage.next_offset;
     }
-    // Method rows carry body facts that a looser row schema would strip.
     expect(paged).toEqual(rows);
   }
   await verifyProjection({ client, parent, report, advertised });

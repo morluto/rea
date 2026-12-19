@@ -4,7 +4,11 @@
 an existing recording. It uses caller-supplied **sigrok-cli 0.7.2** with
 libsigrokdecode on **Linux**. util-linux `prlimit` is required (default
 `/usr/bin/prlimit`, overridable with absolute `REA_SIGROK_PRLIMIT_COMMAND`).
-The limiter sets soft and hard address-space limits before the decoder starts.
+Each call admits the selected limiter only when it is an absolute regular
+executable whose `--version` reports `<name> from util-linux <version>` and
+whose `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the request
+is refused as a capability gap. The limiter sets soft and hard address-space
+limits before the decoder starts.
 macOS and Windows are refused because this adapter cannot enforce that limit on
 those hosts. `REA_SIGROK_COMMAND` must name sigrok-cli by absolute path; REA
 does not search `PATH`. REA does not acquire samples or communicate with hardware.

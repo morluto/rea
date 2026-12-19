@@ -1,4 +1,3 @@
-/** Find the first false index after a true prefix in [0, length). */
 export const partitionPoint = (
   length: number,
   before: (index: number) => boolean,

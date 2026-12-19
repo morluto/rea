@@ -95,7 +95,6 @@ describe("packaged Windows native compatibility", () => {
       available: true,
       authority: { inspection: { jobMemoryLimit: true } },
     });
-    // Earlier artifacts omit the control; callers must refuse a limit then.
     const earlier = loadWindowsNativeAuthority(fixture().host);
     if (!earlier.available) throw new Error(earlier.reason);
     expect(earlier.authority.inspection.jobMemoryLimit).toBeUndefined();
@@ -499,7 +498,6 @@ describe("packaged Windows native artifact validation", () => {
 });
 
 describe("system authority cache", () => {
-  // Each case starts from an empty module-level cache.
   beforeEach(() => {
     vi.resetModules();
   });

@@ -16,7 +16,6 @@ type RuntimeObservationOperation =
   | "list_javascript_runtime_targets"
   | "observe_javascript_runtime";
 
-/** Create deterministic Evidence for one passive Inspector operation. */
 export const createJavaScriptRuntimeObservationEvidence = (
   operation: RuntimeObservationOperation,
   input: ListJavaScriptRuntimeTargetsInput | ObserveJavaScriptRuntimeInput,

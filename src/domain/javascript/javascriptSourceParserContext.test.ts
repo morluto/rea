@@ -421,10 +421,6 @@ it("detects JavaScript module syntax within an observed unspecified package", ()
   expect(javaScriptRuntimeContext(file.program)).toBe("module");
 });
 
-// The loader and the origin of one unbound require call answer one question,
-// with activation timing: may an assignment to `require` run before the call?
-// Each "after" row states why the call is proven to run before every
-// assignment; each "may precede" row states why that proof is missing.
 const unboundRequireCases = [
   {
     source: 'const fs = require("fs"); for (const x of [1]) require = custom;',

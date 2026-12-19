@@ -9,7 +9,6 @@ import { parseMipsReadelfSectionTypes } from "./mips-checks.mjs";
 const execute = promisify(execFile);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Build the maintained, non-PRX PSPSDK fixture, without executing the target. */
 export async function buildPspFixture(directory, globalValue = 7) {
   assert.ok(globalValue === 7 || globalValue === 11);
   const options = {
@@ -107,7 +106,6 @@ export async function buildPspFixture(directory, globalValue = 7) {
   };
 }
 
-/** Complete independent fields for the pinned PSPSDK fixture, not REA's parser. */
 export function parsePspReadelfMips(text) {
   const field = (expression, label) => {
     const matches = [...text.matchAll(expression)];
@@ -187,9 +185,6 @@ export function parsePspReadelfMips(text) {
   };
 }
 
-// The maintained PSP fixture is single-float. Retain that independently decoded
-// GNU declaration when present, and refuse other tags/vendors/scopes rather
-// than confusing an uninspected or unsupported declaration with absence.
 function parsePspGnuAttributes(text) {
   const count = parseMipsReadelfSectionTypes(text).filter(
     (type) => type === "GNU_ATTRIBUTES",
@@ -208,7 +203,6 @@ function parsePspGnuAttributes(text) {
   const header = headers[0];
   assert.equal(header[1].trim(), "gnu", "Unsupported GNU attributes vendor");
   const tail = text.slice(header.index + header[0].length);
-  // GNU attributes may precede or follow the architecture-specific ABI dump.
   const end = tail.search(/^MIPS ABI Flags Version:/mu);
   const lines = (end < 0 ? tail : tail.slice(0, end))
     .split(/\r?\n/u)
@@ -222,7 +216,6 @@ function parsePspGnuAttributes(text) {
   return { fpAbi: 2, msa: null };
 }
 
-/** Observations from Ghidra, not an echo of the requested profile. */
 export function assertPspLoadedImage(image, targetSha256) {
   assert.equal(image.executable_format, "PSP Executable (ELF)");
   assert.equal(image.language_id, "Allegrex:LE:32:default");
@@ -232,7 +225,6 @@ export function assertPspLoadedImage(image, targetSha256) {
   assert.equal(image.source_files[0].modified_sha256, targetSha256);
 }
 
-/** Static decode coverage only: neither opaque CALLOTHER nor generated C proves vector math. */
 export const PSP_VFPU_DECODE_CASES = [
   { index: 2, word: 0xdc0000e4, mnemonic: "vpfxs" },
   { index: 3, word: 0xdd0000e4, mnemonic: "vpfxt" },
@@ -243,7 +235,6 @@ export const PSP_VFPU_DECODE_CASES = [
   { index: 10, word: 0x60048090, mnemonic: "vadd.q" },
 ];
 
-/** Compare actual Ghidra listing instructions against source-owned PSP words. */
 export function assertPspVfpuProbe(observations) {
   assert.equal(observations.length, PSP_VFPU_DECODE_CASES.length);
   for (let i = 0; i < observations.length; i++) {
@@ -262,7 +253,6 @@ export function assertPspVfpuProbe(observations) {
   }
 }
 
-/** Fixed source encodings and independently chosen immediate, not pseudocode. */
 export function assertPspProbe(move, bitrev) {
   assert.equal(move.status, "decoded");
   assert.equal(move.length, 4);

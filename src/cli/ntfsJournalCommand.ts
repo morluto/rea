@@ -33,7 +33,6 @@ export const registerNtfsJournalCommand = (
         },
       },
     },
-    // The journal is the inspected input; the MFT is its caller-paired companion.
     inspectWithService(
       createNtfsJournalService,
       NTFS_JOURNAL_PROVIDER.id,
@@ -41,7 +40,6 @@ export const registerNtfsJournalCommand = (
     ),
   );
 
-/** One-shot journal inspection that owns the acquisition files it opens. */
 const createNtfsJournalService = () =>
   createArtifactInspectionService(
     NTFS_JOURNAL_PROVIDER,

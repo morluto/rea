@@ -42,7 +42,6 @@ it("selects exactly the linearly matching effects, in record order", () => {
   const effects: JavaScriptSemanticMemberEffect[] = [];
   let compared = 0;
   for (let round = 0; round < 400; round++) {
-    // Records are append-only; the index must extend across queries.
     for (let added = next(4); added > 0; added--)
       effects.push({
         path: Array.from({ length: next(5) }, () => effectKeys[next(9)]!),

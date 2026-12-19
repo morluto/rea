@@ -30,8 +30,6 @@ const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 let receivedSignal;
 for (const signal of Object.keys(signalExitCodes))
   process.on(signal, () => {
-    // Forward even when wrapped: run-exclusive can only forward signals it
-    // receives itself, not ones delivered solely to this launcher PID.
     receivedSignal ??= signal;
     child.kill(signal);
   });

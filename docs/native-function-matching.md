@@ -3,14 +3,17 @@
 `match_native_functions` pairs two existing `list_procedures` Evidence inventories. Select `list_procedures` `detail: "summary"` to retain
 complete source rows without transferring the entire inventory. Its
 `parent_evidence_id` is the reference matching consumes.
-Targets may be opened sequentially; matching never opens a target, rereads its
-file, executes it or starts a provider. Preserve each inventory before closing its
-target, or import its Evidence bundle later. `close_binary` clears session
-records. Export each bundle before closing; after collecting both sides and
-closing the last target, import both bundles, then use their references. Keeping
-only an Evidence ID across close is insufficient. Complete inline Evidence and
-CLI `source_bundle` inputs are portable alternatives. Pass Evidence or exact
-session references as `left` and `right`:
+
+Open the two targets in sequence on one MCP connection. Keep the first
+inventory's parent ID when you call `close_binary`. It remains usable after
+you open the second target. Matching uses the inventories without opening,
+reading or executing either target or starting a provider.
+
+To [reuse the records](reference/mcp-contracts.md#retained-application-evidence-inputs)
+after a successful `reset_investigation` or on a new connection, save a bundle
+containing both inventories beforehand and import it there.
+Complete inline Evidence and CLI `source_bundle` inputs are portable alternatives.
+For retained records, replace the placeholders below with the two parent IDs.
 
 ```json
 {
@@ -38,13 +41,32 @@ For unmatched candidates, optionally supply `left_observations` and
 give exact inclusive body ranges; `read_bytes` supplies memory bytes. An MCP
 `analyze_function` summary reply is not a dossier: pass its
 `parent_evidence_id` as a `retained-evidence` reference instead. Observations
-must belong to the side's exact target/provider/profile and document context.
+must match the target identity, provider, analysis profile and document context
+of the inventory on that side. Observations from a renamed or relocated copy
+can still match when the file digest and target selection agree.
 Adjacent, consistent overlapping and partially returned reads compose by their
 observed extent; conflicting intervals remain gaps. A byte match requires every
 body byte, equal total size, equal ordered range lengths, a unique SHA-256
 fingerprint and the same known architecture. Extents are never guessed from the
 next entry, and relocations are not normalized. A larger mapped read can serve
 several observed bodies; only needed ranges need to be captured.
+
+If a selected read returns `evidence_integrity_mismatch` with `details.reason`
+set to `requested_address_unverified` or `address_space_unverified`, use
+`details.side` and `details.evidence_id` to locate the observation. Compare
+`details.requested_address` and `details.reported_address` before choosing a
+replacement:
+
+- `requested_address_unverified` means the request cannot be parsed as a
+  coordinate. For example, a request for `30` does not establish that the
+  caller meant the reported `0x30`.
+- `address_space_unverified` can occur when the offsets agree but only one
+  address names a space, as with `CODE:0x30` and `0x30`.
+
+For these two reasons, verify the intended offset and address space, then
+select a consistent read or omit it if you can compare without the bytes.
+Two different offsets or two conflicting explicit spaces contradict the
+request. REA marks that failure with `retry_class: "never"`.
 
 For a matched function, its `evidence_links` include the selected byte reads
 that covered its body. Request the `function-matches` view with
@@ -144,9 +166,28 @@ rea match-native-functions request.json \
 ```
 
 Each summary's `normalized_result.parent_evidence_id` names the complete
-inventory in its bundle. Without `--detail summary`, `list-procedures --json`
-prints the complete Evidence, which the request can carry inline as `left` or
+inventory in its bundle. The `list_procedures` inventory is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget):
+with `detail` omitted, `list-procedures --json` prints the complete Evidence
+when it fits the default 32,768-byte agent result budget. A larger inventory
+prints a retained summary with `delivery` metadata instead of the complete
+rows, so the default output is not always a matchable inventory.
+
+For a budgeted CLI result with `delivery.next`, use `delivery.evidence_id`
+as the `retained-evidence` reference and pass the bundle at
+`delivery.next.arguments.source.path` with `--source-bundle`. Follow
+`delivery.next` with `rea inspect-analysis-view` to page that record. If the
+summary also exceeds the budget, the CLI keeps the delivery facts and omits the
+summary. If the CLI could not save the bundle, rerun with
+`--detail summary --evidence_output FILE` for a portable bundle or with
+`--detail complete` to supply the complete Evidence inline as `left` or
 `right`.
+
+MCP applies the same budget when `detail` is omitted and the session can retain
+and page the result. Use `delivery.evidence_id` as a retained reference in that
+session, or request `detail: "complete"` for the full rows. When MCP withholds
+an over-budget summary, the complete inventory stays in the session and the
+error includes its paging request.
 
 `source_bundle` resolves exact references from authenticated local bundles.
 Default summary requires `evidence_output`, retaining full matching Evidence and

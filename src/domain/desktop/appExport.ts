@@ -50,56 +50,35 @@ import { posix } from "node:path";
 import { relativeHomePath, roleFacts, stateDirectoryOf } from "./stateRoles.js";
 import { shellQuote } from "./shellQuote.js";
 
-/** agentenv-framework release targeted by the exported class. */
 export const DESKTOP_EXPORT_FRAMEWORK_VERSION = "0.9.1485";
 
-/** Everything the export renders, decided from a capture and its state view. */
 export interface DesktopAppExportPlan {
   readonly viewPolicy?: DesktopViewPolicyInput | undefined;
-  /** Environment and folder name. */
   readonly name: string;
   readonly className: string;
   readonly title: string;
   readonly aptPackage: string;
-  /** The vendor release the package is taken from; null to install it by name. */
   readonly aptRelease: string | null;
   readonly packageVersion: string | null;
-  /** Packages of the libraries the executable loads, installed after the app's own. */
   readonly libraryPackages: readonly string[];
-  /** Vendor repositories to install from; empty for the Ubuntu archive. */
   readonly aptSources: readonly ExportAptSource[];
-  /** The Debian architectures the app supports. */
   readonly architectures: readonly string[];
-  /** The package file downloaded and installed in place of the app's apt package; null when apt installs it. */
   readonly packageFile: ExportPackageFile | null;
-  /** The AppImage or tarball downloaded and unpacked in place of a package; absent for a package. */
   readonly download?: DownloadInstall;
-  /** The package of the program the desktop entry runs, installed by name after the app's; absent when the app's package owns it. */
   readonly executablePackage?: string;
-  /** Packages installed beside the app because the export was asked for them; absent when none. */
   readonly extraPackages?: readonly string[];
-  /** Whether the app is Electron, whose launch then runs without Chromium's sandbox. */
   readonly electron: boolean;
   readonly command: readonly string[];
-  /** What the launch opens: the seed's one document, a file the captured command names, or nothing. */
   readonly opens: LaunchDocument;
   readonly windowClass: string;
-  /** Home-relative paths the app owns for data add, get and reset. */
   readonly paths: readonly string[];
-  /** Relaunch an ownless app for a screen-judged task. */
   readonly relaunchOnReset?: boolean;
   readonly capturedHome: string;
-  /** The checkpoint whose state the seed holds. */
   readonly seedCheckpoint: string;
-  /** Whether the seed was made for the task, as in a build computer, rather than taken from the user's own data. */
   readonly syntheticSeed: boolean;
-  /** Home-relative files copied into the computer's home before the first launch. */
   readonly seedFiles: readonly string[];
-  /** Seed files read as text, which get the seed's home path respelled. */
   readonly textSeeds: readonly string[];
-  /** Seed files' permission bits at the seed where the capture recorded them and they are not the 0644 a written file gets. */
   readonly seedModes: Readonly<Record<string, number>>;
-  /** Home-relative selected aliases that resolve to an app state path. */
   readonly stateAliases?: readonly {
     readonly alias: string;
     readonly target: string;
@@ -109,33 +88,20 @@ export interface DesktopAppExportPlan {
      */
     readonly kind: "file" | "directory" | "unknown";
   }[];
-  /** Files under the owned paths that existed before the capture but whose bytes were not retained. */
   readonly unseededFiles: readonly string[];
-  /** Lock files under the owned paths at the seed, left out of it so a stale one cannot keep the app from starting. */
   readonly leftOutLocks: readonly string[];
-  /** Folders under the home where files changed during the capture that the bundle neither owns nor seeds. */
   readonly unownedFolders: readonly string[];
-  /** Seed files the app keeps for its own running: web engine storage and caches. */
   readonly runtimeSeeds: readonly RuntimeSeeds[];
-  /** `dconf dump` key file of the application's groups at the seed, or empty. */
   readonly dconf: string;
   readonly captureEvidenceId: string;
   /** Files withheld from the seed as sign-in or licence state, each a secret setting a deploy takes from the environment. */
   readonly withheld?: readonly WithheldFile[];
-  /** Withheld files seeded all the same, with the person's consent. */
   readonly consentedFiles?: readonly string[];
 }
 
-/** A reverse-DNS id, such as `org.xfce.mousepad`, whose last part names the app. */
 const REVERSE_DNS = /^[a-z][\w-]*(?:\.[a-z][\w-]*)+\.([^.]+)$/iu;
-/** A version at the end of another id, such as `-3.0` in `glabels-3.0`. */
 const TRAILING_VERSION = /(?<=.)[-_]\d+(?:\.\d+)*$/u;
 
-/**
- * A lowercase environment name from a desktop entry id or program: a
- * reverse-DNS id's last part, or else the whole id without a trailing
- * version; prefixed `app-` when the name check refuses it.
- */
 export const environmentName = (
   source: string,
   accepted: (name: string) => boolean,
@@ -150,10 +116,8 @@ export const environmentName = (
   return accepted(name) ? name : `app-${name}`;
 };
 
-/** Names a class cannot take: Python's capitalized keywords and the module's own names. */
 const TAKEN_NAMES = new Set(["None", "True", "False", ...PYTHON_MODULE_NAMES]);
 
-/** A Python class name for the environment. */
 export const className = (name: string): string => {
   const candidate =
     name
@@ -170,7 +134,6 @@ export const className = (name: string): string => {
 export const appModuleFile = (name: string): string =>
   `${name.replaceAll("-", "_")}_app.py`;
 
-/** Home folders other applications keep files in too, so an app never owns one whole. */
 const SHARED_FOLDERS = new Set([
   "",
   ".config",
@@ -180,12 +143,6 @@ const SHARED_FOLDERS = new Set([
   ".cache",
 ]);
 
-/**
- * The paths the app owns: the state directory holding each state file, in
- * the file's letter case, or a document's folder; a file directly in the home
- * or a shared folder is owned as itself. Nested paths collapse into the
- * outermost one.
- */
 export const ownedPaths = (
   stateFiles: readonly string[],
   documents: readonly string[],
@@ -200,13 +157,23 @@ export const ownedPaths = (
     );
   for (const file of documents) folders.add(owner(file, parentPath(file)));
   const sorted = [...folders].filter((folder) => folder.length > 0).sort();
-  return sorted.filter(
-    (folder) =>
-      !sorted.some((other) => other !== folder && isWithinAny(folder, [other])),
-  );
+  // Only slash boundaries can end an owning ancestor. Keep lexical output
+  // order even when an unrelated sibling sorts before the first descendant.
+  return sorted.filter((folder) => {
+    for (
+      let at = folder.indexOf("/");
+      at !== -1;
+      at = folder.indexOf("/", at + 1)
+    ) {
+      if (at > 0 && folder[at - 1] !== "/" && folders.has(folder.slice(0, at)))
+        return false;
+      if (at + 1 < folder.length && folders.has(folder.slice(0, at + 1)))
+        return false;
+    }
+    return true;
+  });
 };
 
-/** Omit portable no-op components without interpreting traversal through links. */
 const replaySegments = (path: string): string[] =>
   path.split("/").filter((part) => part !== "" && part !== ".");
 
@@ -215,7 +182,6 @@ const portableRelative = (path: string): string | null => {
   return parts.includes("..") ? null : parts.join("/");
 };
 
-/** Keep source spellings and projected replay names separate. */
 export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   const { home } = capture.host;
   const relative = (path: string) =>
@@ -229,7 +195,6 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
     (relative(logical) === null ? null : portable(physical));
   const logical = capture.application.state_directories;
   const walked = capture.state.state_directories ?? [];
-  // The capture records one walked spelling per state directory, in order; lists of other lengths cannot be paired.
   const renamed = (walked.length === logical.length ? walked : []).flatMap(
     (physical, index) => {
       const path = logical[index]?.path;
@@ -244,15 +209,15 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
     if (target !== null && !stateTargets.has(physical))
       stateTargets.set(physical, target);
   const stateAliases = capturedStateAliases(selections, stateTargets, portable);
-  const aliasPaths = [...stateAliases].sort(
-    (left, right) => right.alias.length - left.alias.length,
-  );
+  const aliasPaths = new Map<string, CapturedStateAlias>();
+  // Stable longest-first lookup used the first mapping for identical aliases.
+  for (const entry of stateAliases)
+    if (!aliasPaths.has(entry.alias)) aliasPaths.set(entry.alias, entry);
   const selectedSpelling = (path: string) => {
-    for (const { alias, target } of aliasPaths) {
-      if (isWithinAny(path, [alias]))
-        return `${target}${path.slice(alias.length)}`;
-    }
-    return path;
+    const match = aliasPaths.get(path) ?? parentAlias(aliasPaths, path);
+    return match === undefined
+      ? path
+      : match.target + path.slice(match.alias.length);
   };
   const recorded = [
     ...(capture.state.content_roots ?? []),
@@ -311,16 +276,10 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   };
   const homePath = (path: string) => {
     const own = spell(path);
-    // A database log follows the database only when that database's mapping is
-    // more specific than the log file's own. A selected file whose name ends
-    // in -wal or -journal keeps its own spelling.
     for (const { suffix } of SQLITE_SIDECARS) {
       if (!path.endsWith(suffix)) continue;
       const database = path.slice(0, -suffix.length);
       const base = spell(database);
-      // A directory selected under a renamed folder is not a database. A file
-      // with an explicit mapping is, even when that mapping keeps its name or
-      // the file sits outside the home.
       if (
         isDirectory(database) ||
         base === undefined ||
@@ -334,15 +293,10 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   };
   const traversed = spellings.flatMap(({ logical, physical, target }) => {
     const parts = replaySegments(logical);
-    // An unresolved walk retains its parent traversal in the recorded path.
-    // It contributes no evidence about a replay destination.
     return parts.includes("..") && portableRelative(physical) !== null
       ? [{ logical: parts.join("/"), physical, portable: target !== null }]
       : [];
   });
-  // A directory keeps the relative names the application will look up below
-  // it. The retained layout can include more-specific selections than this
-  // state root, so verify those names against the same map that seeds them.
   const replayTree = (
     physical: string,
     retained: ReadonlyMap<string, string>,
@@ -368,12 +322,6 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
       : paths.size === 1
         ? (paths.values().next().value ?? null)
         : null;
-  /**
-   * Replay a path with parent traversal only when the capture establishes a
-   * portable destination. Inferred arguments must name observed state before
-   * its replay can fail. Undefined means no traversal match, while null means
-   * the matched paths cannot share a replay location.
-   */
   const launchPath = (
     absolute: string,
     retained: ReadonlyMap<string, string>,
@@ -401,8 +349,6 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
           continue;
         direct.add(portable ? replayTree(file, retained) : null);
       } else if (isWithinAny(logical, [source])) {
-        // For a launch root above the observed state files, retain their
-        // relative names. Every paired path must imply the same replay base.
         const suffix = logical.slice(source.length + 1);
         const target = portable ? replayTree(physical, retained) : null;
         parents.add(
@@ -425,7 +371,22 @@ type CapturedStateAlias = NonNullable<
   DesktopAppExportPlan["stateAliases"]
 >[number];
 
-/** Selected links to an app state root must keep both the app's name and the selected name. */
+/** Portable alias names contain no empty components or trailing slashes. */
+const parentAlias = (
+  aliases: ReadonlyMap<string, CapturedStateAlias>,
+  path: string,
+): CapturedStateAlias | undefined => {
+  for (
+    let end = path.lastIndexOf("/");
+    end > 0;
+    end = path.lastIndexOf("/", end - 1)
+  ) {
+    const parent = aliases.get(path.slice(0, end));
+    if (parent !== undefined) return parent;
+  }
+  return undefined;
+};
+
 const capturedStateAliases = (
   selections: NonNullable<DesktopApplicationCapture["state"]["selected_paths"]>,
   stateTargets: ReadonlyMap<string, string>,
@@ -445,12 +406,11 @@ const capturedStateAliases = (
       : [{ alias, target, kind: recorded }];
   });
   const retained: CapturedStateAlias[] = [];
+  const byAlias = new Map<string, CapturedStateAlias>();
   for (const entry of aliases.toSorted(
     (left, right) => left.alias.length - right.alias.length,
   )) {
-    const parent = retained.findLast(
-      ({ alias }) => alias !== entry.alias && isWithinAny(entry.alias, [alias]),
-    );
+    const parent = parentAlias(byAlias, entry.alias);
     if (
       parent !== undefined &&
       `${parent.target}${entry.alias.slice(parent.alias.length)}` ===
@@ -458,24 +418,19 @@ const capturedStateAliases = (
     )
       continue;
     retained.push(entry);
+    byAlias.set(entry.alias, entry);
   }
   return retained;
 };
 
 type StatePath = DesktopApplicationState["paths"][number];
 
-/** A state view file left out because another has the same home path. */
 export interface HomePathCollision {
   readonly home: string;
   readonly kept: string;
   readonly dropped: string;
 }
 
-/**
- * The state view's files by home path, and its dconf databases apart, which
- * no file of the bundle holds; of files sharing one, the first present before
- * the capture is kept.
- */
 export const stateFilesByHomePath = (
   paths: readonly StatePath[],
   homePath: (path: string) => string | null,
@@ -505,13 +460,6 @@ export const stateFilesByHomePath = (
   return { files, dconf, collisions };
 };
 
-/**
- * The state view's files and dconf databases by home path, the paths the app
- * owns, and which home files the seed leaves out as locks the app holds, as
- * the export decides them. A document or a file under a selected path is
- * seeded, except a lock beside its file, which stays out unless that lock
- * was the selected path.
- */
 export const exportedStateFiles = (
   capture: DesktopApplicationCapture,
   state: DesktopApplicationState,
@@ -552,19 +500,8 @@ export const exportedStateFiles = (
   };
 };
 
-/** Text safe inside a Python triple-quoted docstring. */
 const docText = (value: string): string => value.replace(/["\\]/gu, "'");
 
-/**
- * The launch command for the computer, through `sh -c` since the declared
- * command is not expanded by a shell. It starts in the captured working
- * directory, which the framework would otherwise replace with the app's own
- * folder, where an open or save dialog would show build files. That
- * directory, arguments that are or start with a path under the captured home,
- * and `<option>=<path>` values that do, are respelled under the computer
- * user's `$HOME`. An explicit env working directory inside that home must
- * exist even when it has no seed files.
- */
 export const launchCommand = (
   argv: readonly string[],
   capturedHome: string,
@@ -588,8 +525,6 @@ export const launchCommand = (
       (segments.length > count + 1 ? `/${encodedSuffix}` : "") +
       url.search +
       url.hash;
-    // The framework executes this command in a Python environment. Encode the
-    // runtime home as a URL path; shell quoting alone does not escape # or spaces.
     const encodedHome = `"$(python3 -I -c 'import os,urllib.parse;print(urllib.parse.quote(os.environ["HOME"],safe="/"),end="")')"`;
     const prefix =
       /^file:\/\/(?:localhost)?(?=\/)/iu.exec(value)?.[0] ?? "file://";
@@ -625,16 +560,13 @@ export const launchCommand = (
     requiredDirectory === undefined
       ? ""
       : `mkdir -p -- ${requiredDirectory} && `;
-  // The desktop entry's initial directory is best-effort.
   return ["sh", "-c", `cd ${directory} 2>/dev/null; ${prepare}${command}`];
 };
 
-/** A Python string literal; JSON escapes are valid Python escapes. */
 export const py = (value: string): string => JSON.stringify(value);
 export const pyList = (values: readonly string[]): string =>
   `[${values.map(py).join(", ")}]`;
 
-/** The bundle's env.toml: a computer app deployed alone on the X11 base, each withheld file's setting a reference to its environment variable. */
 export const renderEnvToml = (
   plan: Pick<DesktopAppExportPlan, "name" | "className" | "withheld">,
 ): string =>
@@ -647,7 +579,6 @@ export const renderEnvToml = (
     "",
   ].join("\n");
 
-/** The class body: data hooks only for owned paths, and captured settings either way. */
 const classBody = (plan: DesktopAppExportPlan): string => {
   const title = docText(plan.title);
   const withheld = plan.withheld ?? [];
@@ -675,7 +606,6 @@ ${withheld.length === 0 ? PYTHON_DATA_HOOKS : PYTHON_WITHHELD_DATA_HOOKS}${PYTHO
   );
 };
 
-/** The app's package, or a package file's dependencies, then the extra packages, its program's package, its library packages and dconf-cli when settings are loaded. */
 const aptPackages = (plan: DesktopAppExportPlan): readonly string[] => [
   ...new Set([
     ...(plan.packageFile?.dependencies ??
@@ -687,7 +617,6 @@ const aptPackages = (plan: DesktopAppExportPlan): readonly string[] => [
   ]),
 ];
 
-/** The decorator's `sources=` line for vendor repositories, or nothing for the archive. */
 export const aptSources = (
   plan: Pick<DesktopAppExportPlan, "aptSources">,
 ): string =>
@@ -700,13 +629,11 @@ export const aptSources = (
         )
         .join(", ")}],`;
 
-/** A package file is downloaded when the bundle is put and installed by the run script once the apt packages are in. */
 const packageFileInstall = ({ packageFile: file }: DesktopAppExportPlan) =>
   file === null
     ? ""
     : `\n    downloads=[Download(url=${py(file.url)}, sha256=${py(file.sha256)}, to=${py(file.path)}, arch=${py(file.architecture)})],\n    run=[RunScript(script=${py(INSTALL_SCRIPT)})],`;
 
-/** The run script: agentenv runs it as root from the app's folder, with the network off, after the apt packages and the download are in. */
 export const renderInstallScript = (file: ExportPackageFile): string =>
   [
     "#!/bin/sh",
@@ -716,7 +643,6 @@ export const renderInstallScript = (file: ExportPackageFile): string =>
     "",
   ].join("\n");
 
-/** How the class and README say where the seed came from: made for the task, or the user's own data, kept local. */
 const seedWording = ({
   name,
   seedCheckpoint,
@@ -735,7 +661,6 @@ const seedWording = ({
           "The seed is the user's real data. Keep this bundle local; do not publish it.",
       };
 
-/** The computer app class: install, launch, owned paths, seed and data hooks. */
 export const renderAppClass = (plan: DesktopAppExportPlan): string => {
   const hooks = classBody(plan);
   return `"""${docText(plan.title)} as an agentenv computer app, exported by REA from a desktop application capture.
@@ -769,7 +694,6 @@ class ${plan.className}(ComputerAppEnvironment):
 ${hooks}`;
 };
 
-/** The skill an agent reads before using the app. */
 export const renderSkill = (plan: DesktopAppExportPlan): string =>
   `---
 description: Use ${plan.title} on this Linux desktop; its window has class ${plan.windowClass}.
@@ -787,10 +711,8 @@ window and dialogs; the result is read from those files.
 `
 }`;
 
-/** The start of the limitation of a launch that opens no document; its reason follows. */
 const NO_LAUNCH_DOCUMENT = "The app opens no document at launch";
 
-/** The limitation of a launch that opens no document; none when it opens one. */
 export const launchDocumentLimitation = (
   opens: LaunchDocument,
 ): string | undefined =>
@@ -798,7 +720,6 @@ export const launchDocumentLimitation = (
     ? `${NO_LAUNCH_DOCUMENT}, since ${opens.reason}.`
     : undefined;
 
-/** The README line on what the launch opens; none when the captured command names its own file. */
 const launchDocumentNote = ({
   opens,
 }: Pick<DesktopAppExportPlan, "opens">): string =>
@@ -808,17 +729,10 @@ const launchDocumentNote = ({
       ? `\n- ${launchDocumentLimitation(opens)}`
       : "";
 
-/**
- * Bundle files: seeds the export rewrote to remove the capture host's
- * identity, gzip seeds it compressed again only to clear their headers,
- * files that still hold the identity, and seeds it left LibreOffice's
- * recovery list out of.
- */
 export interface SeedScrubReport {
   readonly scrubbed: readonly string[];
   readonly recompressed: readonly string[];
   readonly unscrubbed: readonly string[];
-  /** Seeds whose LibreOffice recovery list was left out, as `~/<path>`. */
   readonly recovered?: readonly string[];
 }
 
@@ -848,7 +762,6 @@ const scrubNotes = ({
   ${markdownPathList(unscrubbed)}. Read them before sharing the bundle.`,
   ].join("");
 
-/** The bundle README: what was exported, how to run it, and what to keep in mind; a task's section follows. */
 export const renderReadme = (
   plan: DesktopAppExportPlan,
   taskSection = "",
@@ -881,7 +794,6 @@ ${taskSection.length === 0 ? "Run it with `agent-env run <this folder>`." : "Run
 ${seedWording(plan).notice}
 ${plan.dconf.length === 0 ? "" : "dconf keys are compiled into the user's dconf database, with `dconf-cli`, once when the app first starts; `data/reset` does not restore them.\n"}${taskSection}`;
 
-/** A smoke task that deploys the app. */
 export const renderSmokeTask = (
   plan: Pick<DesktopAppExportPlan, "name">,
 ): string =>

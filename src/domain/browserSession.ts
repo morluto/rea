@@ -16,7 +16,6 @@ import {
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 
-/** Input for a navigation-aware browser observation window. */
 export const observeWebSessionInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
@@ -90,7 +89,6 @@ const timelineEventSchema = z
     },
   );
 
-/** Navigation-aware session result for external user actions. */
 export const webObservationSessionSchema = z.object({
   browser: browserVersionSchema,
   target: z.object({

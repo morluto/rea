@@ -13,7 +13,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_uniffi_library";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
 export class UniffiLibraryService extends ArtifactProviderService<UniffiLibraryPort> {
   inspect(
     rawInput: unknown,

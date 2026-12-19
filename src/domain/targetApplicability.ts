@@ -1,13 +1,11 @@
 import type { BinaryTarget } from "./binaryTargetTypes.js";
 
-/** Target facts required by an individual provider operation. */
 export interface TargetApplicability {
   readonly kinds: readonly BinaryTarget["kind"][];
   readonly formats: readonly BinaryTarget["format"][];
   readonly reason: string;
 }
 
-/** Evaluate provider-owned requirements against the admitted target. */
 export const targetApplicabilityRefusal = (
   applicability: TargetApplicability,
   target: BinaryTarget,

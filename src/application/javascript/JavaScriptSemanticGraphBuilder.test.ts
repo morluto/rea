@@ -893,7 +893,6 @@ it("labels exact empty method names without inventing computed names", () => {
   const functions = graph.nodes
     .filter(({ kind }) => kind === "function")
     .map(({ label, properties }) => ({ label, name: properties.name }));
-  // Both exact names display as `""`; only `properties.name` tells them apart.
   expect(functions).toEqual(
     expect.arrayContaining([
       { label: '""', name: "" },
@@ -943,10 +942,6 @@ it.each([
 });
 
 it("bounds semantic node projection and reports the ceiling in coverage", () => {
-  // A bundled vendor library can emit tens of thousands of semantic nodes on its
-  // own (measured: 135,286 from one minified editor bundle). Without a ceiling the
-  // projection exhausts the heap and the result cannot be serialized. The bound
-  // must be reported through coverage rather than dropping data silently.
   const statements = Array.from(
     { length: 4_000 },
     (_, index) =>

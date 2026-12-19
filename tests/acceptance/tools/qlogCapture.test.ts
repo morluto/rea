@@ -407,7 +407,6 @@ it("runs built CLI and real stdio SDK with exact evidence parity, selection, ret
     covered_ranges: [{ start: "10", end: "15" }],
   });
   expect(decoded.qlog.traces[0]?.incomplete_fact_records).toEqual([]);
-  // An unsupported view over an existing retained parent proves lookup without pretending qlog is HAR.
   for (const kind of [
     "api-surface",
     "environment-manifest",

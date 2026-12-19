@@ -1,12 +1,19 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  executeWorkflowFixture,
+  workflowFixtureEnvironment,
+} from "../../support/workflowGit.js";
 import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
 
 import {
   classifyFailure,
+  isEligibleMainRun,
+  pullRequestBaseSha,
   readStaticCheckArtifact,
   selectStaticCheckArtifact,
   type CiRun,
@@ -58,6 +65,39 @@ const run = (overrides: Partial<CiRun> = {}) =>
     ],
     ...overrides,
   });
+it("requires string commit identities for main and pull request attribution", () => {
+  const main = { ...run({ event: "push", head_branch: "main" }) };
+  expect(isEligibleMainRun(main, "main", "owner/rea")).toBe(true);
+  expect(
+    isEligibleMainRun({ ...main, head_sha: [sha("a")] }, "main", "owner/rea"),
+  ).toBe(false);
+  const pull = { ...run() };
+  expect(pullRequestBaseSha(pull, "owner/rea")).toBe(sha("b"));
+  const base = { repo: { full_name: "owner/rea" }, sha: [sha("b")] };
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [{ base }] }, "owner/rea"),
+  ).toBeNull();
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [null] }, "owner/rea"),
+  ).toBeNull();
+});
+
+it("requires consistent identity for a workflow run's compact base repository", () => {
+  const base = (repo: { id?: number; full_name?: string }) =>
+    pullRequestBaseSha(
+      run({
+        repository: { id: 42, full_name: "owner/rea" },
+        pull_requests: [{ base: { sha: sha("b"), repo } }],
+      }),
+      "owner/rea",
+    );
+  expect(base({ id: 42 })).toBe(sha("b"));
+  expect(base({ id: 41 })).toBeNull();
+  expect(base({})).toBeNull();
+  expect(base({ id: 42, full_name: "other/rea" })).toBeNull();
+  expect(base({ id: 41, full_name: "owner/rea" })).toBeNull();
+});
+
 const job = (overrides: Partial<CiJob> = {}) => ({
   name: "Static checks",
   status: "completed",
@@ -257,19 +297,31 @@ it("reuses complete collector pages for the requested attempt and falls back to 
   const path = join(runDirectory, "jobs.json");
   await writeFile(path, JSON.stringify([{ total_count: 1, jobs: [job] }]));
   await expect(api.getJobs("owner/rea", 10, 2)).resolves.toEqual([job]);
+  const full = Array.from({ length: 100 }, (_, index) => ({
+    ...job,
+    id: index + 1,
+  }));
+  await writeFile(
+    path,
+    JSON.stringify([
+      { total_count: 101, jobs: full },
+      { total_count: 101, jobs: [{ ...job, id: 101 }] },
+    ]),
+  );
+  await expect(api.getJobs("owner/rea", 10, 2)).resolves.toHaveLength(101);
   expect(requests).toEqual([]);
 
   for (const page of [
+    { total_count: 0, jobs: [] },
+    { total_count: 1, jobs: [{ ...job, conclusion: "success" }] },
+    { total_count: 1, jobs: [{ ...job, conclusion: null }] },
     { jobs: [job] },
     { total_count: 2, jobs: [job] },
     { total_count: 1, jobs: [{ ...job, run_attempt: 1 }] },
     { total_count: 1, jobs: [{ ...job, run_id: 11 }] },
     { total_count: 1, jobs: [{ ...job, status: "in_progress" }] },
     { total_count: 2, jobs: [job, job] },
-    {
-      total_count: 100,
-      jobs: Array.from({ length: 100 }, (_, id) => ({ ...job, id: id + 1 })),
-    },
+    { total_count: 1, jobs: [{ ...job, id: null }] },
   ]) {
     await writeFile(path, JSON.stringify([page]));
     await expect(api.getJobs("owner/rea", 10, 2)).resolves.toEqual([remote]);
@@ -277,10 +329,178 @@ it("reuses complete collector pages for the requested attempt and falls back to 
       "repos/owner/rea/actions/runs/10/attempts/2/jobs?per_page=100&page=1",
     );
   }
-  await api.getJobs("owner/rea", 10, 3);
+  await expect(api.getJobs("owner/rea", 10, 3)).rejects.toThrow(/attempt/u);
   expect(requests).toEqual([
     "repos/owner/rea/actions/runs/10/attempts/3/jobs?per_page=100&page=1",
   ]);
+});
+
+it("shares immutable blob reads within a failure report without spending the request budget twice", async () => {
+  const calls: string[] = [];
+  const client = () =>
+    createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        calls.push(endpoint);
+        return {
+          type: "file",
+          sha: endpoint.includes(sha("c")) ? sha("e") : sha("d"),
+        };
+      },
+    });
+  const api = client();
+  const paths = Array.from({ length: 50 }, (_, i) => `src/file-${i}.ts`);
+  for (let i = 0; i < 3; i++) {
+    const result = await api.getBlobIdentity(
+      "owner/rea",
+      sha("a"),
+      sha("b"),
+      paths,
+    );
+    expect(Object.values(result)).toEqual(paths.map(() => true));
+  }
+  expect(calls).toHaveLength(100);
+  const path = "src/file-0.ts";
+  expect(
+    await api.getBlobIdentity("owner/rea", sha("a"), sha("c"), [path]),
+  ).toEqual({ [path]: false });
+  expect(calls).toHaveLength(101);
+  await api.getBlobIdentity("other/rea", sha("a"), sha("b"), [path]);
+  await client().getBlobIdentity("owner/rea", sha("a"), sha("b"), [path]);
+  expect(calls).toHaveLength(105);
+});
+
+it("keeps the request budget for later failures after a decisive source mismatch", async () => {
+  let requests = 0;
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      requests++;
+      const differs =
+        endpoint.includes("/changed-") && endpoint.endsWith(sha("b"));
+      return { type: "file", sha: differs ? sha("e") : sha("f") };
+    },
+  });
+  const paths = Array.from({ length: 50 }, (_, i) => `src/matched-${i}.ts`);
+  for (let group = 0; group < 3; group++) {
+    const files = paths.map((_, i) => `src/changed-${group}-${i}.ts`);
+    const diagnostics = files.map((path) => ({ ...diagnostic, path }));
+    const blobs = await api.getBlobIdentity(
+      "owner/rea",
+      sha("c"),
+      sha("b"),
+      files,
+    );
+    expect(
+      classifyFailure({
+        ...comparison(),
+        diagnostics,
+        mainDiagnostics: diagnostics,
+        blobs,
+      }),
+    ).toMatchObject({
+      classification: "unknown",
+      reason: "diagnostic_source_content_not_identical_at_main_and_tested_base",
+    });
+  }
+  const matched = await api.getBlobIdentity(
+    "owner/rea",
+    sha("c"),
+    sha("b"),
+    paths,
+  );
+  expect(Object.values(matched)).toEqual(paths.map(() => true));
+  expect(requests).toBe(106);
+});
+
+it("retries failed blob reads and never caches mutable refs", async () => {
+  let calls = 0;
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest() {
+      calls++;
+      if (calls === 1) throw new Error("temporary failure");
+      return { type: "file", sha: sha("a") };
+    },
+  });
+  const compare = (ref: string) =>
+    api.getBlobIdentity("owner/rea", ref, ref, ["src/example.ts"]);
+  await expect(compare(sha("a"))).rejects.toThrow("temporary failure");
+  await expect(compare(sha("a"))).resolves.toEqual({ "src/example.ts": true });
+  expect(calls).toBe(2);
+  await compare("main");
+  await compare("main");
+  expect(calls).toBe(6);
+});
+
+it("reserves blob requests for failures that fit the comparison path limit", async () => {
+  const directory = await createTestTempDirectory("rea-ci-path-budget-");
+  const { run: pr, mainRun } = comparison();
+  const groups = [51, 51, 51, 50].map((count, index) =>
+    Array.from({ length: count }, (_, file) => ({
+      ...diagnostic,
+      path: `src/group-${index}/file-${file}.ts`,
+    })),
+  );
+  const last = groups[3]!;
+  last.push(last[0]!);
+  let requests = 0;
+  const { getBlobIdentity } = createGitHubApi({
+    token: "fixture",
+    async apiRequest() {
+      requests++;
+      return { type: "file", sha: sha("f") };
+    },
+  });
+  const api: FailureReportApi = {
+    async getRun(_repo, id) {
+      return id === 20 ? mainRun : { ...pr, id };
+    },
+    async getJobs(_repo, id) {
+      return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+    },
+    async getStaticEvidence(_repo, selected) {
+      return {
+        context: context(selected.head_sha!),
+        diagnostics:
+          selected.id === 20
+            ? groups.flat()
+            : groups[Number(selected.id) - 10]!,
+      };
+    },
+    async getAncestry() {
+      return { status: "ahead", mergeBaseSha: sha("c") };
+    },
+    async verifyExecutionSource() {
+      return true;
+    },
+    getBlobIdentity,
+  };
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    api,
+    outputDirectory: directory,
+    batchManifest: {
+      repository: "owner/rea",
+      runs: [10, 11, 12, 13, 20].map((id) => ({
+        id,
+        runAttempt: 1,
+        workflow: "CI",
+        event: id === 20 ? "push" : "pull_request",
+        headBranch: id === 20 ? "main" : "feature",
+        conclusion: "failure",
+        status: "collected",
+      })),
+    },
+  });
+  expect(report.failures[3]?.classification).toBe("matching-main-diagnostics");
+  expect(requests).toBe(100);
+  for (const failure of report.failures.slice(0, 3))
+    expect(failure).toMatchObject({
+      classification: "unknown",
+      reason: "diagnostic_path_limit_exceeded",
+    });
 });
 
 it("writes informational JSON and Markdown from the supplied manifest using only read API calls", async () => {
@@ -356,6 +576,256 @@ it("writes informational JSON and Markdown from the supplied manifest using only
   });
   expect(markdown).toContain("Informational only");
   expect(markdown).toContain("Unknown means evidence was incomplete");
+});
+
+it.each(["failure", "timed_out"])(
+  "recovers displaced default-branch evidence from a full %s page",
+  async (conclusion) => {
+    const createdAt = "2026-12-16T11:00:00.000Z";
+    const branch = "release/current";
+    const calls: URLSearchParams[] = [];
+    const main = {
+      ...run({ id: 900, event: "push", head_branch: branch, conclusion }),
+      created_at: createdAt,
+    };
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+        calls.push(query);
+        if (query.get("status") !== conclusion)
+          return { total_count: 0, workflow_runs: [] };
+        if (query.has("branch"))
+          return {
+            total_count: 4,
+            workflow_runs: [
+              main,
+              { ...main, id: 901, head_branch: "other" },
+              { ...main, id: 902, event: "pull_request" },
+              main,
+            ],
+          };
+        return {
+          total_count: 105,
+          workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+            ...run({ id: i + 1, conclusion }),
+            created_at: createdAt,
+          })),
+        };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", createdAt, branch);
+    expect(index.truncated).toBe(true);
+    expect(
+      index.runs.filter((item) => item.event === "push").map((item) => item.id),
+    ).toEqual([900]);
+    expect(index.runs).toHaveLength(101);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.get("branch")).toBe(branch);
+    expect(calls[2]?.get("created")).toBe(`>=${createdAt}`);
+    expect(calls[2]?.get("status")).toBe(conclusion);
+  },
+);
+
+it("recovers the default branch when unrelated pushes fill the live index", async () => {
+  const created = "2026-12-16T11:00:00.000Z";
+  const calls: URLSearchParams[] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+      calls.push(query);
+      if (query.get("status") !== "failure")
+        return { total_count: 0, workflow_runs: [] };
+      if (query.get("branch") === "main")
+        return {
+          total_count: 1,
+          workflow_runs: [
+            {
+              ...run({ id: 900, event: "push", head_branch: "main" }),
+              created_at: created,
+            },
+          ],
+        };
+      expect(query.get("exclude_pull_requests")).toBe("true");
+      return {
+        total_count: 101,
+        workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+          ...run({
+            id: i + 1,
+            event: "push",
+            head_branch: `release/${i}`,
+          }),
+          created_at: created,
+        })),
+      };
+    },
+  });
+  const index = await api.listRecentFailures("owner/rea", created, "main");
+  expect(index.truncated).toBe(true);
+  expect(index.runs.some((item) => item.headBranch === "main")).toBe(true);
+  expect(calls).toHaveLength(3);
+  expect(calls[2]?.get("branch")).toBe("main");
+});
+
+it.each(["already covered", "unrelated pushes", "lookup failed"])(
+  "bounds supplementary failure reads when %s",
+  async (scenario) => {
+    const created = "2026-12-16T11:00:00.000Z";
+    let requests = 0;
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        requests++;
+        if (endpoint.includes("branch=")) throw new Error("branch unavailable");
+        if (endpoint.includes("status=timed_out"))
+          return { total_count: 0, workflow_runs: [] };
+        return {
+          total_count: 101,
+          workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+            ...run({
+              id: i + 1,
+              event:
+                scenario === "unrelated pushes" ||
+                (scenario === "already covered" && i === 0)
+                  ? "push"
+                  : "pull_request",
+              head_branch:
+                scenario === "already covered" && i === 0 ? "main" : "feature",
+            }),
+            created_at: created,
+          })),
+        };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", created, "main");
+    expect(index.runs).toHaveLength(100);
+    expect(requests).toBe(scenario === "already covered" ? 2 : 3);
+    expect(index.errors).toEqual(
+      scenario === "already covered"
+        ? []
+        : [{ conclusion: "failure", reason: "branch unavailable" }],
+    );
+  },
+);
+
+it("reports live CI failures that fall outside the timing sample once per attempt", async () => {
+  const directory = await createTestTempDirectory("rea-ci-failure-index-");
+  const createdAfter = "2026-12-15T12:00:00.000Z";
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const indexCalls: string[] = [];
+  const attemptCalls: [number, number][] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(method, endpoint) {
+      expect(method).toBe("GET");
+      const url = new URL(`https://api.github.com/${endpoint}`);
+      const attempt =
+        /^\/repos\/owner\/rea\/actions\/runs\/(\d+)\/attempts\/(\d+)$/u.exec(
+          url.pathname,
+        );
+      if (attempt) {
+        attemptCalls.push([Number(attempt[1]), Number(attempt[2])]);
+        return run({ id: Number(attempt[1]), run_attempt: Number(attempt[2]) });
+      }
+      expect(url.pathname).toBe(
+        "/repos/owner/rea/actions/workflows/ci.yml/runs",
+      );
+      indexCalls.push(endpoint);
+      const query = url.searchParams;
+      expect(query.get("created")).toBe(`>=${createdAfter}`);
+      expect(query.get("per_page")).toBe("100");
+      if (query.get("status") === "timed_out")
+        throw new Error("timed out\r\n- listing unavailable");
+      const failure = { ...run(), created_at: createdAt };
+      return {
+        total_count: 7,
+        workflow_runs: [
+          failure,
+          { ...failure, id: 51, created_at: "2027-02-30T00:00:00Z" },
+          { ...failure, id: 52, created_at: { toString: null, valueOf: null } },
+          { ...failure, id: 21, run_attempt: 2 },
+          { ...failure, id: 30, repository: { full_name: "another/rea" } },
+          { ...failure, id: 31, created_at: "2026-12-15T11:59:59.000Z" },
+          { ...failure, id: 32, path: ".github/workflows/release.yml" },
+        ],
+      };
+    },
+  });
+  const failureIndex = await api.listRecentFailures("owner/rea", createdAfter);
+  expect(indexCalls).toHaveLength(2);
+  expect(failureIndex.runs.map(({ id }) => id)).toEqual([10, 21]);
+  const jobCalls: [number, number][] = [];
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    batchManifest: {
+      repository: "owner/rea",
+      runs: [
+        {
+          id: 10,
+          runAttempt: 1,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "collected",
+          createdAt,
+        },
+        {
+          id: 21,
+          runAttempt: 1,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "collected",
+          createdAt,
+        },
+      ],
+    },
+    failureIndex,
+    api: {
+      ...api,
+      async getJobs(_repository, id, attempt) {
+        jobCalls.push([Number(id), attempt]);
+        return [
+          {
+            ...job({ name: "Test shard\n(1/12)" }),
+            run_id: Number(id),
+            run_attempt: attempt,
+          },
+        ];
+      },
+    },
+    outputDirectory: directory,
+    summaryPath: join(directory, "summary.md"),
+  });
+  const expectedAttempts = [
+    [10, 1],
+    [21, 1],
+    [21, 2],
+  ];
+  expect(attemptCalls).toEqual(expectedAttempts);
+  expect(jobCalls).toEqual(expectedAttempts);
+  expect(
+    report.failures.map(({ runId, runAttempt }) => [runId, runAttempt]),
+  ).toEqual(expectedAttempts);
+  expect(report.boundedInput.failureIndex).toEqual({
+    indexedRuns: 2,
+    truncated: true,
+    errors: [
+      { conclusion: "timed_out", reason: "timed out\r\n- listing unavailable" },
+    ],
+  });
+  const markdown = await readFile(join(directory, "report.md"), "utf8");
+  expect(markdown).toContain(
+    "- Failure listing (timed_out): timed out - listing unavailable.",
+  );
+  expect(markdown).toContain("attempt 1, Test shard (1/12):");
+  expect(await readFile(join(directory, "summary.md"), "utf8")).toBe(markdown);
+  const json = JSON.parse(
+    await readFile(join(directory, "report.json"), "utf8"),
+  );
+  expect(json.failures[0].job).toBe("Test shard\n(1/12)");
 });
 
 it.each([
@@ -470,25 +940,151 @@ it.each([
   },
 );
 
+it("keeps all twenty PR comparisons within budget across five main commits", async () => {
+  const outputDirectory = await createTestTempDirectory("rea-ci-proof-budget-");
+  const repository = "owner/rea";
+  const commit = (id: number) => id.toString(16).padStart(40, "0");
+  const calls: string[] = [];
+  const client = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      calls.push(endpoint);
+      if (endpoint.includes("/commits/"))
+        return { sha: endpoint.split("/").at(-1) };
+      if (endpoint.includes("/compare/")) {
+        const ancestor = endpoint.split("/").at(-1)?.split("...")[0];
+        return { status: "ahead", merge_base_commit: { sha: ancestor } };
+      }
+      if (endpoint.includes("/contents/"))
+        return {
+          type: "file",
+          sha:
+            endpoint.includes(sha("b")) || endpoint.includes(commit(5))
+              ? sha("e")
+              : sha("f"),
+        };
+      throw new Error("Unexpected endpoint");
+    },
+  });
+  const report = await reportCiFailures({
+    repository,
+    defaultBranch: "main",
+    outputDirectory,
+    batchManifest: {
+      repository,
+      runs: Array.from({ length: 25 }, (_, i) => ({
+        id: i + 1,
+        runAttempt: 1,
+        workflow: "CI",
+        status: "collected",
+        conclusion: "failure",
+        event: i < 5 ? "push" : "pull_request",
+        headBranch: i < 5 ? "main" : "feature",
+      })),
+    },
+    api: {
+      ...client,
+      async getRun(_repository, id) {
+        return run({
+          id,
+          head_sha: commit(Number(id)),
+          ...(Number(id) <= 5
+            ? { event: "push", head_branch: "main", pull_requests: [] }
+            : {}),
+        });
+      },
+      async getJobs(_repository, id) {
+        return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+      },
+      async getStaticEvidence(_repository, selected) {
+        const source = commit(Number(selected.id));
+        return {
+          context: context(
+            source,
+            undefined,
+            selected.event === "pull_request" ? source : undefined,
+          ),
+          diagnostics: [diagnostic],
+        };
+      },
+    },
+  });
+  expect(report.counts["matching-main-diagnostics"]).toBe(20);
+  expect(calls.filter((path) => path.includes("/compare/"))).toHaveLength(5);
+  expect(calls.filter((path) => path.includes("/commits/"))).toHaveLength(25);
+  expect(calls.filter((path) => path.includes("/contents/"))).toHaveLength(6);
+});
+
+it("retries failed comparisons and separates repositories and ancestry direction", async () => {
+  const calls: string[] = [];
+  const client = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      calls.push(endpoint);
+      if (calls.length === 1) throw new Error("temporary failure");
+      return { status: "ahead", merge_base_commit: { sha: sha("a") } };
+    },
+  });
+  const a = sha("a"),
+    b = sha("b");
+  await expect(client.getAncestry("owner/rea", a, b)).rejects.toThrow(
+    "temporary failure",
+  );
+  await client.getAncestry("owner/rea", a, b);
+  await client.getAncestry("owner/rea", a, b);
+  await client.getAncestry("other/rea", a, b);
+  await client.getAncestry("owner/rea", b, a);
+  expect(calls).toHaveLength(4);
+});
+
+it("retries failed commit reads and isolates the same SHA by repository", async () => {
+  const calls: string[] = [];
+  const client = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      calls.push(endpoint);
+      if (calls.length === 1) throw new Error("temporary failure");
+      return { sha: endpoint.startsWith("repos/owner/") ? sha("a") : sha("b") };
+    },
+  });
+  const verify = (repository: string) =>
+    client.verifyExecutionSource(
+      repository,
+      run({ event: "push", repository: { full_name: repository } }),
+      context(sha("a")),
+    );
+  await expect(verify("owner/rea")).rejects.toThrow("temporary failure");
+  await expect(verify("owner/rea")).resolves.toBe(true);
+  await expect(verify("owner/rea")).resolves.toBe(true);
+  await expect(verify("other/rea")).resolves.toBe(false);
+  expect(calls).toEqual(
+    ["owner", "owner", "other"].map(
+      (owner) => `repos/${owner}/rea/commits/${sha("a")}`,
+    ),
+  );
+});
+
 it("proves checkout merge parents in base-then-PR-head order and rejects false identities", async () => {
   const baseSha = sha("b");
   const headSha = sha("a");
   const mergeSha = sha("c");
   const prRun = run({
     head_sha: headSha,
-    pull_requests: [
-      { base: { sha: baseSha, repo: { full_name: "owner/rea" } } },
-    ],
+    repository: { id: 42, full_name: "owner/rea" },
+    pull_requests: [{ base: { sha: baseSha, repo: { id: 42 } } }],
   });
-  let parents = [baseSha, headSha];
+  const reversed = sha("d");
   const calls: string[] = [];
   const api = createGitHubApi({
     token: "fixture-token",
     apiRequest: async (_method, endpoint) => {
       calls.push(endpoint);
       return {
-        sha: mergeSha,
-        parents: parents.map((parentSha) => ({ sha: parentSha })),
+        sha: endpoint.endsWith(reversed) ? reversed : mergeSha,
+        parents: (endpoint.endsWith(reversed)
+          ? [headSha, baseSha]
+          : [baseSha, headSha]
+        ).map((parentSha) => ({ sha: parentSha })),
       };
     },
   });
@@ -496,11 +1092,22 @@ it("proves checkout merge parents in base-then-PR-head order and rejects false i
   expect(
     await api.verifyExecutionSource("owner/rea", prRun, mergeContext),
   ).toBe(true);
+  const otherBase = run({
+    head_sha: headSha,
+    pull_requests: [
+      { base: { sha: sha("f"), repo: { full_name: "owner/rea" } } },
+    ],
+  });
+  expect(
+    await api.verifyExecutionSource("owner/rea", otherBase, mergeContext),
+  ).toBe(false);
   expect(calls).toEqual([`repos/owner/rea/commits/${mergeSha}`]);
 
-  parents = [headSha, baseSha];
   expect(
-    await api.verifyExecutionSource("owner/rea", prRun, mergeContext),
+    await api.verifyExecutionSource("owner/rea", prRun, {
+      ...mergeContext,
+      sourceSha: reversed,
+    }),
   ).toBe(false);
   expect(
     await api.verifyExecutionSource("owner/rea", prRun, {
@@ -522,6 +1129,21 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
     artifacts,
   });
   const runRecord = { id: 10, head_sha: sha("a") };
+  const select = (runId: unknown, recordedId: unknown) => {
+    const candidate = {
+      ...artifact,
+      workflow_run: { ...artifact.workflow_run, id: recordedId },
+    };
+    return selectStaticCheckArtifact(
+      { total_count: 1, artifacts: [candidate] },
+      { ...runRecord, id: runId as NonNullable<CiRun["id"]> },
+      1,
+    );
+  };
+  expect(select([10], 10)).toBeNull();
+  expect(select(10, [10])).toBeNull();
+  expect(select(10, "10")).toMatchObject({ id: 12 });
+  expect(select("10", 10)).toMatchObject({ id: 12 });
   expect(selectStaticCheckArtifact(listing(1, artifact), runRecord, 1)).toBe(
     artifact,
   );
@@ -673,4 +1295,427 @@ it("keeps verified static failure attribution across repository casing", () => {
     mainRun: { ...input.mainRun, repository: owner },
   });
   expect(result.classification).toBe("matching-main-diagnostics");
+});
+
+it("reads a full attempt through its final failed job and rejects inconsistent pages", async () => {
+  const failed = {
+    id: 101,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  const first = Array.from({ length: 100 }, (_, index) => ({
+    ...failed,
+    id: index + 1,
+    name: `Shard ${index}`,
+    conclusion: "success",
+  }));
+  const requests: string[] = [];
+  const read = (total: number, last: unknown) =>
+    createGitHubApi({
+      token: "fixture-token",
+      apiRequest: async (_method, endpoint) => {
+        requests.push(endpoint);
+        return endpoint.endsWith("page=1")
+          ? { total_count: total, jobs: first }
+          : last;
+      },
+    }).getJobs("owner/rea", 10, 2);
+  await expect(read(100, null)).resolves.toEqual(first);
+  expect(requests).toHaveLength(1);
+  await expect(
+    read(101, { total_count: 101, jobs: [failed] }),
+  ).resolves.toEqual([...first, failed]);
+  expect(requests.at(-1)).toBe(
+    "repos/owner/rea/actions/runs/10/attempts/2/jobs?per_page=100&page=2",
+  );
+  await expect(
+    read(101, {
+      total_count: 101,
+      jobs: [{ ...failed, name: "x".repeat(8 * 1024 * 1024 - 1024) }],
+    }),
+  ).rejects.toThrow(/job_list_too_large/u);
+  for (const { last, problem } of [
+    {
+      last: { total_count: 101, jobs: [first[0]] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      last: { total_count: 101, jobs: [{ ...failed, run_attempt: 3 }] },
+      problem: /different workflow run or attempt/u,
+    },
+    { last: { total_count: 102, jobs: [failed] }, problem: /total_count/u },
+    { last: { total_count: 101, jobs: [] }, problem: /total_count/u },
+  ])
+    await expect(read(101, last)).rejects.toThrow(problem);
+});
+
+it("rejects incomplete live job evidence after a collector miss", async () => {
+  const item = {
+    id: 7,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  for (const { page, problem } of [
+    { page: null, problem: /job_list_incomplete_or_malformed/u },
+    { page: { jobs: [item] }, problem: /total_count/u },
+    { page: { total_count: 2, jobs: [item] }, problem: /total_count/u },
+    {
+      page: { total_count: 2, jobs: [item, item] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      page: { total_count: 1, jobs: [{ ...item, run_attempt: 1 }] },
+      problem: /different workflow run or attempt/u,
+    },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture-token",
+      apiRequest: async () => page,
+    });
+    await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(problem);
+  }
+});
+
+it("does not fetch a different run or attempt by coercing malformed IDs", async () => {
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture-token",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      return {};
+    },
+  });
+  for (const invalid of ["1e2", "0x10", " 1", "1.0", "01"]) {
+    await expect(api.getRun("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(api.getJobs("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(
+      api.getJobs("owner/rea", 10, invalid as unknown as number),
+    ).rejects.toThrow(/positive safe integers/u);
+  }
+  expect(calls).toEqual([]);
+});
+
+it.each(["run", "job"] as const)(
+  "rejects a noncanonical attempt in %s response evidence",
+  async (response) => {
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-failure-report-identity-",
+    );
+    const calls: string[] = [];
+    const malformedAttempt = "01" as unknown as number;
+    const unexpected = async () => {
+      calls.push("unexpected");
+      throw new Error("Malformed evidence reached attribution");
+    };
+    const api: FailureReportApi = {
+      async getRun() {
+        calls.push("run");
+        return run({ run_attempt: response === "run" ? malformedAttempt : 1 });
+      },
+      async getJobs() {
+        calls.push("jobs");
+        return [
+          {
+            ...job(),
+            run_id: 10,
+            run_attempt: response === "job" ? malformedAttempt : 1,
+          },
+        ];
+      },
+      getStaticEvidence: unexpected,
+      getAncestry: unexpected,
+      verifyExecutionSource: unexpected,
+      getBlobIdentity: unexpected,
+    };
+    const result = await reportCiFailures({
+      repository: "owner/rea",
+      defaultBranch: "main",
+      batchManifest: {
+        repository: "owner/rea",
+        runs: [
+          {
+            id: 10,
+            runAttempt: 1,
+            workflow: "CI",
+            event: "pull_request",
+            conclusion: "failure",
+            status: "collected",
+          },
+        ],
+      },
+      outputDirectory,
+      api,
+    });
+    expect(result.failures).toEqual([
+      {
+        runId: 10,
+        runAttempt: 1,
+        classification: "unknown",
+        reason: `workflow_${response}_identity_mismatch`,
+      },
+    ]);
+    expect(calls).toEqual(response === "run" ? ["run"] : ["run", "jobs"]);
+  },
+);
+
+it("requires a distinct main occurrence for every repeated diagnostic", () => {
+  const repeated = { ...comparison(), diagnostics: [diagnostic, diagnostic] };
+  expect(classifyFailure(repeated)).toEqual({
+    classification: "unknown",
+    reason: "main_run_does_not_contain_the_same_structured_diagnostic",
+  });
+  expect(
+    classifyFailure({ ...repeated, mainDiagnostics: [diagnostic, diagnostic] })
+      .classification,
+  ).toBe("matching-main-diagnostics");
+});
+
+it("rejects coerced artifact IDs before attempting a download", async () => {
+  for (const artifactId of ["1e2", "0x10", " 4 ", true, [5]]) {
+    let requested = false;
+    await expect(
+      readStaticCheckArtifact({
+        repository: "owner/rea",
+        artifactId: artifactId as unknown as number,
+        token: "fixture-token",
+        fetchImpl: (async () => {
+          requested = true;
+          throw new Error("unexpected download");
+        }) as typeof fetch,
+      }),
+    ).rejects.toThrow("artifact ID must be a positive integer");
+    expect(requested).toBe(false);
+  }
+});
+
+it("marks inconsistent live failure inventories partial without losing usable runs", async () => {
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const failure = { ...run(), created_at: createdAt };
+  for (const page of [
+    { total_count: 0, workflow_runs: [failure] },
+    { total_count: "1", workflow_runs: [failure] },
+    { total_count: 2, workflow_runs: [failure, failure] },
+    { total_count: 1, workflow_runs: [failure] },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        return endpoint.includes("status=failure")
+          ? page
+          : { total_count: 0, workflow_runs: [] };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", createdAt);
+    expect(index.runs.map(({ id }) => id)).toEqual([10]);
+    expect(index.truncated).toBe(page.total_count !== 1);
+  }
+});
+
+it("keeps a complete live failure inventory complete at the 100-run page limit", async () => {
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const failure = {
+    ...run({ event: "push", head_branch: "main" }),
+    created_at: createdAt,
+  };
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      return endpoint.includes("status=failure")
+        ? {
+            total_count: 100,
+            workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+              ...failure,
+              id: i + 1,
+            })),
+          }
+        : { total_count: 0, workflow_runs: [] };
+    },
+  });
+  const index = await api.listRecentFailures("owner/rea", createdAt);
+  expect(index.runs).toHaveLength(100);
+  expect(index.truncated).toBe(false);
+});
+
+it.each([true, false])(
+  "preserves blob checks after unrelated failures (same content: %s)",
+  async (sameContent) => {
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-blob-budget-",
+    );
+    const repository = "owner/rea";
+    const calls: string[] = [];
+    const client = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        calls.push(endpoint);
+        return {
+          type: "file",
+          sha:
+            !sameContent && endpoint.includes(sha("c")) ? sha("f") : sha("e"),
+        };
+      },
+    });
+    const main = comparison().mainRun;
+    const report = await reportCiFailures({
+      repository,
+      defaultBranch: "main",
+      outputDirectory,
+      batchManifest: {
+        repository,
+        runs: [10, 11, 12, 13, 20].map((id) => ({
+          id,
+          runAttempt: 1,
+          workflow: "CI",
+          conclusion: "failure",
+          status: "collected",
+          event: id === 20 ? "push" : "pull_request",
+          headBranch: id === 20 ? "main" : "feature",
+        })),
+      },
+      api: {
+        ...client,
+        async getRun(_repository, id) {
+          return id === 20 ? main : run({ id: Number(id) });
+        },
+        async getJobs(_repository, id) {
+          return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+        },
+        async getStaticEvidence(_repository, selected) {
+          const id = Number(selected.id);
+          return {
+            context: context(id === 20 ? sha("c") : sha("a")),
+            diagnostics:
+              id === 20 || id === 13
+                ? [diagnostic]
+                : Array.from({ length: 50 }, (_, index) => ({
+                    ...diagnostic,
+                    path: `src/run-${id}-${index}.ts`,
+                  })),
+          };
+        },
+        async getAncestry() {
+          return { status: "ahead", mergeBaseSha: sha("c") };
+        },
+        async verifyExecutionSource() {
+          return true;
+        },
+      },
+    });
+    expect(report.failures.find(({ runId }) => runId === 13)).toMatchObject({
+      classification: sameContent ? "matching-main-diagnostics" : "unknown",
+      reason: sameContent
+        ? "supported_diagnostics_match_failed_task_and_source_on_verified_main_ancestor"
+        : "diagnostic_source_content_not_identical_at_main_and_tested_base",
+    });
+    expect(report.counts.unknown).toBe(sameContent ? 3 : 4);
+    expect(calls).toHaveLength(2);
+    expect(
+      calls.every((endpoint) => endpoint.includes("/contents/src/example.ts?")),
+    ).toBe(true);
+  },
+);
+
+it("skips the failure index when the manifest cutoff is not a GitHub timestamp", async () => {
+  const root = await createTestTempDirectory("rea-ci-cutoff-");
+  const manifest = join(root, "batch-manifest.json");
+  const output = join(root, "out");
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      repository: "owner/rea",
+      selection: { createdAfter: "2026-12-16" },
+      runs: [],
+    }),
+  );
+  await executeWorkflowFixture(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/failure-report.mjs", import.meta.url),
+      ),
+    ],
+    {
+      cwd: root,
+      env: workflowFixtureEnvironment({
+        GH_TOKEN: "fixture",
+        PATH: root,
+        CI_REPOSITORY: "owner/rea",
+        CI_DEFAULT_BRANCH: "main",
+        CI_TIMING_MANIFEST: manifest,
+        CI_FAILURES_DIRECTORY: output,
+      }),
+    },
+  );
+  const report = JSON.parse(
+    await readFile(join(output, "report.json"), "utf8"),
+  );
+  expect(report.boundedInput.failureIndex).toBeNull();
+  expect(report.failures).toEqual([]);
+});
+
+it("skips main verification when there are no PR failures to compare", async () => {
+  const directory = await createTestTempDirectory("rea-ci-main-only-");
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      throw new Error("unexpected main lookup");
+    },
+  });
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    api,
+    outputDirectory: directory,
+    batchManifest: {
+      repository: "owner/rea",
+      runs: Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1,
+        runAttempt: 1,
+        workflow: "CI",
+        event: "push",
+        headBranch: "main",
+        conclusion: "failure",
+        status: "collected",
+      })),
+    },
+  });
+  expect(calls).toHaveLength(0);
+  expect(report.failures).toEqual([]);
+  expect(report.boundedInput.mainCandidateRuns).toBe(0);
+});
+
+it("releases redirect and error streams even when cancellation rejects", async () => {
+  const cancelled: number[] = [];
+  const response = (status: number) =>
+    new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled.push(status);
+          if (status === 503) throw new Error("close failed");
+        },
+      }),
+      { status, headers: { location: "https://example.invalid/file.zip" } },
+    );
+  await expect(
+    readStaticCheckArtifact({
+      repository: "owner/rea",
+      artifactId: 12,
+      token: "fixture-token",
+      fetchImpl: async (url) =>
+        String(url).endsWith("/zip") ? response(302) : response(503),
+    }),
+  ).rejects.toThrow("github_http_503");
+  expect(cancelled).toEqual([302, 503]);
 });

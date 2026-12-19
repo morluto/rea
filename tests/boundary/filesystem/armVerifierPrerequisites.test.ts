@@ -9,7 +9,6 @@ import {
 } from "../../../scripts/lib/arm-objcopy.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** A valid section table with one SHT_ARM_ATTRIBUTES section. */
 const armAttributesElf = (
   sectionType = 0x70000003,
   { extended = false, wide = false, big = false } = {},
@@ -35,12 +34,11 @@ const armAttributesElf = (
   bytes[4] = wide ? 2 : 1;
   bytes[5] = big ? 2 : 1;
   bytes[6] = 1;
-  u32(1, 20); // e_version
-  u16(wide ? 64 : 52, wide ? 52 : 40); // e_ehsize
-  u16(stride, wide ? 58 : 46); // e_shentsize
-  u16(extended ? 0 : count, wide ? 60 : 48); // e_shnum
-  word(64, wide ? 40 : 32); // e_shoff
-  // Extended numbering stores the count in the inactive section zero.
+  u32(1, 20);
+  u16(wide ? 64 : 52, wide ? 52 : 40);
+  u16(stride, wide ? 58 : 46);
+  u16(extended ? 0 : count, wide ? 60 : 48);
+  word(64, wide ? 40 : 32);
   if (extended) word(count, 64 + (wide ? 32 : 20));
   u32(sectionType, 64 + stride + 4);
   return bytes;
@@ -63,7 +61,6 @@ describe("ARM verifier objcopy prerequisite", () => {
         attempts.push(command);
         if (command === "missing-objcopy") throw new Error("not found");
         if (command === "silent-objcopy") return undefined;
-        // A working strip neutralizes the section header in place.
         const bytes = armAttributesElf();
         bytes.writeUInt32LE(0, 64 + 40 + 4);
         await writeFile(args.at(-1) ?? "", bytes);
@@ -71,7 +68,6 @@ describe("ARM verifier objcopy prerequisite", () => {
       path,
     );
 
-    // A tool that answers but leaves the section in place is not selected.
     expect(selected.tool).toBe("working-objcopy");
     expect(attempts).toEqual([
       "missing-objcopy",

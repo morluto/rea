@@ -13,16 +13,13 @@ export const dotnetResourcesMetadataSchema = z.strictObject({
   set_version: z.int().min(1).max(2),
   resource_count: z.int().nonnegative(),
   type_names: z.array(z.string()),
-  /** Names whose stored hash differs from ResourceReader's hash of the name. */
   name_hash_mismatches: z.int().nonnegative(),
-  /** ResourceReader binary-searches the hash table; unsorted tables miss lookups. */
   name_hashes_sorted: z.boolean(),
 });
 
 export const dotnetResourcesEntryMetadataSchema = z.strictObject({
   kind: z.literal("dotnet-resources-entry"),
   resource_name: z.string(),
-  /** Absolute offset of the entry's data. */
   data_offset: z.int().nonnegative(),
   value_kind: z.enum(DOTNET_RESOURCE_VALUE_KINDS),
   type_code: z.int().nonnegative().nullable(),

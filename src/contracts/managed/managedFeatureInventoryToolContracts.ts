@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** A static feature-surface inventory, independent of .NET. */
 export const MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS = [
   {
     name: "inventory_managed_features",

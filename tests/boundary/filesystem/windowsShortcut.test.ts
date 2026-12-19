@@ -17,7 +17,6 @@ import { expectFileSelectionErrors } from "../../support/expectFileSelectionErro
 const { realpathCalls, lstatCalls, lstatGate } = vi.hoisted(() => ({
   realpathCalls: vi.fn(),
   lstatCalls: vi.fn(),
-  // When set, the next lstat reports its path and waits for the gate.
   lstatGate: {} as {
     hold?: ((path: string) => Promise<void>) | undefined;
   },
@@ -43,8 +42,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-// The input schema admits Windows path forms only on a Windows host, so these
-// reach the provider directly to run on every host.
 const providerInput = (path: string) => ({
   path,
   max_file_bytes: 1048576,
@@ -69,7 +66,6 @@ describe("Windows shortcut stable filesystem boundary", () => {
       { root, alias, path },
       ".lnk",
     );
-    // Malformed bytes are a target refusal, not a request-field error.
     const malformedResult = await service.inspect({ path: malformed });
     if (malformedResult.ok) throw new Error("Expected a malformed target");
     expect(malformedResult.error).toMatchObject({
@@ -164,7 +160,6 @@ describe("Windows shortcut stable filesystem boundary", () => {
     const root = await createTestTempDirectory("rea-windows-shortcut-offset-");
     const path = join(root, "shortcut.lnk");
     const bytes = windowsShortcutBytes({ idList: null });
-    // LocalBasePathOffset sits 16 bytes into LinkInfo, which follows the header.
     bytes.writeUInt32LE(0xffffffff, 76 + 16);
     await writeFile(path, bytes);
     const result = await createWindowsShortcutService().inspect({ path });
@@ -316,7 +311,6 @@ it.each([
       name: "Paper record",
       extraData: [],
     });
-    // Vary only the declared size so the ANSI path fields retain valid offsets.
     bytes.writeUInt32LE(headerSize, 76 + 4);
     await writeFile(path, bytes);
 
@@ -560,8 +554,6 @@ describe("Windows shortcut parent directory links", () => {
         join(real, "shortcut.lnk"),
         powershellHiddenIconSpoofShortcut(),
       );
-      // A sibling link, so the POSIX host's own `..` lands where Windows would.
-      // The paths are spelled out, since `join` would remove the dots itself.
       await symlink(real, join(root, "alias"));
       const provider = new WindowsShortcutProvider("win32");
 

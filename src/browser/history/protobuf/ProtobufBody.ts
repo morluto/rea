@@ -14,7 +14,6 @@ import {
   type WireSchema,
 } from "./ProtobufWire.js";
 
-/** Framing is protocol-specific: native gRPC has no in-body trailer frames. */
 export const PROTOBUF_FRAMING = {
   "application/grpc": "grpc",
   "application/grpc+proto": "grpc",
@@ -59,8 +58,6 @@ export const decodeProtobufBody = async (
     result.error = { offset, reason: redact(reason) };
     return result;
   };
-  // The production source pass already decoded text. Charge representation expansion
-  // here only after that pass made the retained source safe on failure.
   if (framing === "grpc-web-text") budget.charge(body.length * 6);
   const data =
     prepared === undefined

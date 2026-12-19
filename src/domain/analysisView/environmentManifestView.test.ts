@@ -74,7 +74,6 @@ const manifest = (
 const line = (entry: { method: string; path_template: string }): string =>
   `${entry.method} ${entry.path_template}`;
 
-/** Replace the fixture's records with synthetic request lines on one or more origins. */
 const syntheticCapture = (
   samples: readonly (readonly [
     method: string,
@@ -282,8 +281,6 @@ it.each([
     [
       "/api/dashboards/uid/acb4v6",
       "/api/datasources/uid/dg1jo96tern5sb/health",
-      // `general` is not identifier-like, so on its own the rule leaves both folder literals alone;
-      // with opaque-token selected the token's parameter absorbs it instead.
       "/api/folders/fg1jo91e57e2ob",
       "/api/folders/general",
     ],
@@ -1039,7 +1036,6 @@ it("keeps a write answered with no body as a tool whatever its content type, but
   };
   answer(2, 204);
   answer(3, 200, "");
-  // A redirect is no answer, and a missing text may be a body the capture did not keep.
   answer(4, 302, "");
   answer(5, 200);
   const projected = manifest([], capture);
@@ -1406,7 +1402,6 @@ it("shares a literal with the parameter that observed it when parameters of diff
       ["PATCH", "https://i.test/api/items/b2", null, "{}"],
     ]),
   );
-  // The token parameter is earlier, but only the sibling parameter observed b2.
   expect(projected.tools.map(line)).toEqual([
     "GET /api/items/{item_id}",
     "PATCH /api/items/{item_id}",

@@ -111,7 +111,6 @@ cliTest(
         const expected = expectedProtobufDescriptorRefusal(
           "Duplicate fully qualified type name",
         );
-        // Keep CLI refusal parity on one collision and both orders in MCP.
         if (scope === "same-file" && !reverse) {
           const output = await cli.run({
             arguments: protobufHarRecordCliArguments(

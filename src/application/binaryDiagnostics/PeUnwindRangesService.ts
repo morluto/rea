@@ -16,7 +16,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_unwind_ranges";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class PeUnwindRangesService extends BinaryDiagnosticService<PeUnwindRangesPort> {
   inspect(
     rawInput: unknown,
@@ -52,7 +51,6 @@ export class PeUnwindRangesService extends BinaryDiagnosticService<PeUnwindRange
   }
 }
 
-/** The counts, page and chain links the reader reports must agree with each other. */
 const validReport = (
   report: PeUnwindRanges,
   input: InspectPeUnwindRangesInput,

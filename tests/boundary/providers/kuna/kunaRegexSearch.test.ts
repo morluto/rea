@@ -30,8 +30,6 @@ it.each([
         ],
       },
     );
-    // A parent watchdog bounds this regression even if matching freezes the
-    // child's event loop. All Kuna commands finish before adversarial matching.
     const script = `
 import assert from "node:assert/strict";
 import { analysisErrorRemediationAction } from ${JSON.stringify(pathToFileURL(resolve("dist/domain/analysisErrorPresentation.js")).href)};

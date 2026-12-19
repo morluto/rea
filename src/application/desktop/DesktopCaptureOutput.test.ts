@@ -76,7 +76,6 @@ describe("CaptureFile", () => {
   });
 });
 
-/** The prototype every `open` handle shares, so a test can fail its writes. */
 const fileHandlePrototype = async (directory: string): Promise<FileHandle> => {
   const probe = await open(join(directory, "probe"), "w");
   await probe.close();

@@ -5,7 +5,6 @@ import {
 } from "../domain/android/androidNativeDeclarations.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 
-/** Validate the native-only batch at its producing boundary, preserving raw facts. */
 export const readAndroidNativeInventory = async (
   tools: JadxToolPort,
   snapshot: string,

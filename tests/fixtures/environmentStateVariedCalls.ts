@@ -10,7 +10,6 @@ const bundle = (id: number, name: string, order: number | string): Entity => ({
   order,
 });
 
-/** Two contact updates, the second sending only the email the first sent with a name and a city. */
 export const FEWER_MEMBERS_ROWS: readonly TimedCaptureRow[] = (() => {
   const contact = (
     id: number,
@@ -51,7 +50,6 @@ export const FEWER_MEMBERS_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Bundle creates: the first sends its order, the second leaves it to the application, which numbers it next. */
 export const NUMBERED_UNLESS_SENT_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [bundle(1, "Alpha", 0), bundle(2, "Bravo", 1)];
   const [charlie, delta] = [bundle(3, "Charlie", 5), bundle(4, "Delta", 6)];
@@ -108,14 +106,12 @@ const completedTaskRows = (
   ];
 };
 
-/** Tasks marked done: each answer stamps `done_at` to the nanosecond, the read after it to the second. */
 export const DONE_CLOCK_ROWS = completedTaskRows(
   ".001234567Z",
   ".002345678Z",
   "Z",
 );
 
-/** Tasks marked done, each answer to the nanosecond: the first read spells `done_at` to the millisecond, the second to the second. */
 export const DONE_MIXED_ROWS: readonly TimedCaptureRow[] = DONE_CLOCK_ROWS.map(
   (row, index) =>
     index === 4 && row[0] === "GET"
@@ -133,7 +129,6 @@ export const DONE_MIXED_ROWS: readonly TimedCaptureRow[] = DONE_CLOCK_ROWS.map(
       : row,
 );
 
-/** Bundles numbered unless an order is sent: 2 left out, 9 and 4 sent, the 9 deleted, then one left out the application numbers 5. */
 export const SENT_THEN_DELETED_ROWS: readonly TimedCaptureRow[] = (() => {
   const seeds = [bundle(1, "Alpha", 0), bundle(2, "Bravo", 1)];
   const [charlie, delta, echo, foxtrot] = [
@@ -162,10 +157,8 @@ export const SENT_THEN_DELETED_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Tasks marked done: each answer stamps `done_at` to the millisecond in `Z`, the read after it to the second in `+00:00`. */
 export const DONE_ZONE_ROWS = completedTaskRows(".123Z", ".234Z", "+00:00");
 
-/** Tag PUTs: one leaves the owner out and the application clears it, the other sends it and keeps it. */
 export const PUT_CLEARS_ROWS: readonly TimedCaptureRow[] = (() => {
   const tag = (id: number, name: string, owner: number | null): Entity => ({
     id,
@@ -186,7 +179,6 @@ export const PUT_CLEARS_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Bundle creates the other way round: the first leaves its order to the application, the second sends one. */
 export const NUMBERED_THEN_SENT_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [bundle(1, "Alpha", 0), bundle(2, "Bravo", 1)];
   const [charlie, delta] = [bundle(3, "Charlie", 2), bundle(4, "Delta", 9)];
@@ -203,7 +195,6 @@ export const NUMBERED_THEN_SENT_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Two name-only tag PUTs, one keeping the owner and one clearing it, in the given order. */
 const ownerPuts = (clearsFirst: boolean): readonly TimedCaptureRow[] => {
   const tag = (id: number, name: string, owner: number | null): Entity => ({
     id,
@@ -227,10 +218,8 @@ const ownerPuts = (clearsFirst: boolean): readonly TimedCaptureRow[] => {
   ];
 };
 
-/** A name-only PUT that keeps the owner, then one that clears it. */
 export const KEPT_THEN_CLEARED_ROWS = ownerPuts(false);
 
-/** Two name-only tag PUTs where one answers only `id` and `name` and its read shows the owner kept, and the other clears it. */
 const omittedOwnerPuts = (omitsFirst: boolean): readonly TimedCaptureRow[] => {
   const tag = (id: number, name: string, owner: number | null): Entity => ({
     id,
@@ -260,16 +249,12 @@ const omittedOwnerPuts = (omitsFirst: boolean): readonly TimedCaptureRow[] => {
   ];
 };
 
-/** A name-only PUT answered without the owner its read shows kept, then one that clears it. */
 export const OMITTED_KEPT_THEN_CLEARED_ROWS = omittedOwnerPuts(true);
 
-/** A name-only PUT that clears the owner, then one answered without the owner its read shows kept. */
 export const CLEARED_THEN_OMITTED_KEPT_ROWS = omittedOwnerPuts(false);
 
-/** A name-only PUT that clears the owner, then one that keeps it. */
 export const CLEARED_THEN_KEPT_ROWS = ownerPuts(true);
 
-/** Bundle creates: the first sends order 5, the second leaves it out and the application stores 5, the third leaves it out and gets 6. */
 export const DEFAULT_THEN_NUMBERED_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [bundle(1, "Alpha", 0), bundle(2, "Bravo", 1)];
   const [charlie, delta, echo] = [
@@ -293,7 +278,6 @@ export const DEFAULT_THEN_NUMBERED_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Tasks marked done, each answer to the nanosecond and each read after it to the microsecond. */
 export const DONE_MICRO_ROWS: readonly TimedCaptureRow[] = DONE_CLOCK_ROWS.map(
   (row, index) => {
     const answer = DONE_CLOCK_ROWS[index - 1]?.[2] as Entity | undefined;
@@ -313,7 +297,6 @@ export const DONE_MICRO_ROWS: readonly TimedCaptureRow[] = DONE_CLOCK_ROWS.map(
   },
 );
 
-/** Tag PUTs whose owner is a user object, in the given order: one names the owner by `ownerId`, the other leaves it out and the application clears it. */
 const ownerReferencePuts = (
   clearsFirst: boolean,
 ): readonly TimedCaptureRow[] => {
@@ -363,13 +346,10 @@ const ownerReferencePuts = (
   ];
 };
 
-/** A PUT naming the owner by `ownerId`, then one that leaves it out and clears it. */
 export const OWNER_NAMED_THEN_CLEARED_ROWS = ownerReferencePuts(false);
 
-/** A PUT that leaves the owner out and clears it, then one naming it by `ownerId`. */
 export const OWNER_CLEARED_THEN_NAMED_ROWS = ownerReferencePuts(true);
 
-/** Bundle creates with a string order: the first leaves it out and the application numbers it "2", the second sends "" and stores it. */
 export const NUMBERED_THEN_BLANK_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [bundle(1, "Alpha", "0"), bundle(2, "Bravo", "1")];
   const [charlie, delta] = [bundle(3, "Charlie", "2"), bundle(4, "Delta", "")];
@@ -386,7 +366,6 @@ export const NUMBERED_THEN_BLANK_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Bundle creates: the first sends order 9 and is deleted, the second leaves it out and the application numbers it 2. */
 export const SENT_DELETED_THEN_NUMBERED_ROWS: readonly TimedCaptureRow[] =
   (() => {
     const [alpha, bravo] = [bundle(1, "Alpha", 0), bundle(2, "Bravo", 1)];
@@ -406,7 +385,6 @@ export const SENT_DELETED_THEN_NUMBERED_ROWS: readonly TimedCaptureRow[] =
     ];
   })();
 
-/** Bundles numbered per project: a create in project 1 sends order 9, one in project 2 leaves it out and gets 1. */
 export const SENT_IN_ANOTHER_PROJECT_ROWS: readonly TimedCaptureRow[] = (() => {
   const [alpha, bravo] = [bundle(1, "Alpha", 0), bundle(2, "Bravo", 0)];
   const [charlie, delta] = [bundle(3, "Charlie", 9), bundle(4, "Delta", 1)];

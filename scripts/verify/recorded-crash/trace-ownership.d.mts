@@ -5,7 +5,6 @@ export interface OwnershipTraceExecution {
   readonly succeeded: boolean;
   readonly ownershipInventory: boolean;
 }
-/** Parsed topology and execution facts for one complete strace observation. */
 export function collectOwnershipTraceFacts(options: {
   readonly traces: readonly { readonly pid: number; readonly text: string }[];
   readonly nodeExecutable: string;

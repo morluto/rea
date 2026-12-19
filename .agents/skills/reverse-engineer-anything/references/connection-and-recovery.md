@@ -73,8 +73,8 @@ the task permits. Omit `source_paths` for all sources; `[]` is invalid.
 does not bound the elapsed time for an entire multi-source application.
 Partial-Evidence inspection can avoid recomputation; an unavailable reader is
 not itself a reason to block a corrected static-analysis retry.
-The shorthand `rea analyze <path>` does not expose this timeout flag; use the
-explicit JavaScript command when changing that budget.
+The `rea analyze <path>` shorthand accepts `--analysis-timeout-ms` for a static
+JavaScript ASAR or directory target too.
 
 For invalid arguments, use the connected tool's current input schema, or the
 installed CLI's command help. Refresh the catalog if stale; do not guess fields
@@ -177,7 +177,8 @@ Use the current supported client's ID: `claude_code`, `claude_desktop`, `codex`,
 `workbuddy`, `lm_studio`, `grok_build`, `omp`, `pi`, `hermes`, `qoder`, `droid`,
 `zcode`, `dsh`, `freebuff`, `cline_vscode`, `cline_vscode_insiders`, `cline_vscodium`,
 `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`, `amp`, `mcporter`, `fx`, `junie`, `goose`,
-`kilo`, `vibe`, or `grok_bot`. If unknown, inspect `doctor --json` before choosing a
+`kilo`, `muse`, `vibe`, or `grok_bot`. If unknown, inspect `doctor --json` before
+choosing a
 scope. `grok_bot` uses a chat registration step rather than local `mcp.json`.
 For VS Code's current Copilot harness, select `copilot_cli` or `github-copilot`.
 The `vscode` and `vscode_local` spellings select the deprecated Local harness.

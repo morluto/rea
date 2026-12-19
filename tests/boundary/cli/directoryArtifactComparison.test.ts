@@ -15,17 +15,11 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** A minimal PE-looking executable; only its bytes and name matter here. */
 const executable = (marker: number) =>
   Buffer.from([0x4d, 0x5a, 0x90, 0x00, marker, 0x00, 0x00, 0x00]);
 const spirv = (marker: number) =>
   Buffer.from([0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, marker]);
 
-/**
- * The issue's scenario as two small CI build outputs. B drops one
- * executable, adds another, flips one byte of a SPIR-V module and adds a
- * data file.
- */
 const BUILD_A: Readonly<Record<string, Buffer>> = {
   "game.exe": executable(1),
   "tool.exe": executable(2),
@@ -49,14 +43,12 @@ const writeZip = async (
   files: Readonly<Record<string, Buffer>>,
 ): Promise<void> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
-  // `zip -r` records each directory as an entry, as the issue's workaround did.
   await writer.add("shaders/", undefined, { directory: true });
   for (const [name, bytes] of Object.entries(files))
     await writer.add(name, new Uint8ArrayReader(bytes));
   await writeFile(path, await writer.close());
 };
 
-/** Each path's classification, the facts the comparison is judged by. */
 const classifications = (result: ArtifactComparisonResult) =>
   Object.fromEntries(
     result.changes.map(({ logical_path, classification }) => [
@@ -153,7 +145,6 @@ cliTest(
     for (const sourceId of comparedEvidence.evidence_links)
       expect(bundledIds.has(sourceId)).toBe(true);
 
-    // The zipped workaround classifies every member path the same way.
     await writeZip(join(root, "buildA.zip"), BUILD_A);
     await writeZip(join(root, "buildB.zip"), BUILD_B);
     const zipped = await cli.run({
@@ -276,7 +267,6 @@ cliTest(
     });
     expect(one.subject.identity).not.toEqual(two.subject.identity);
 
-    // The CLI names the same directory with the same identity.
     const fromCli = await cli.run({
       arguments: ["inspect-artifact", left, "--json"],
     });
@@ -299,7 +289,6 @@ cliTest(
       right: { kind: "retained-evidence", evidence_id: two.evidence_id },
     });
     expect(byEvidence.isError, JSON.stringify(byEvidence)).not.toBe(true);
-    // Path sources cite their inventories; retained inspections cite theirs.
     const withoutCitations = ({
       changes,
       ...rest

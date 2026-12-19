@@ -18,14 +18,12 @@ import { probeGhidraJava } from "./GhidraJavaProbe.js";
 
 const OPERATION = "ghidra:java-candidates";
 
-/** An installed JDK that passes every Java-side Ghidra admission check. */
 export interface GhidraJavaCandidate {
   readonly home: string;
   readonly version: string;
   readonly major: number;
 }
 
-/** The installation host's discovery seams, plus realpath for deduplication. */
 export type GhidraJavaCandidateHost = Required<
   Pick<GhidraJavaSelectionHost, "directoryEntries" | "executable" | "probeJava">
 > & { readonly realpath: (path: string) => string };
@@ -43,11 +41,6 @@ const systemGhidraJavaCandidateHost = (): GhidraJavaCandidateHost => ({
   probeJava: probeGhidraJava,
 });
 
-/**
- * Launchers worth probing, in preference order: PATH entries, then the JVM
- * roots each platform's installers use. Every listing is complete; the count
- * of distinct JDKs, after realpath deduplication, bounds the probes.
- */
 const candidateCommands = (
   installation: GhidraInstallationInspection,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -79,11 +72,6 @@ const candidateCommands = (
   return onPath;
 };
 
-/**
- * Discover installed JDKs that installation admission would accept, without
- * changing the environment or Ghidra state. Each candidate is probed under
- * the same bounded environment as the installation's own Java check.
- */
 export const discoverCompatibleGhidraJavaCandidates = async (
   installation: GhidraInstallationInspection,
   options: {
@@ -97,7 +85,6 @@ export const discoverCompatibleGhidraJavaCandidates = async (
   if (javaRequirement.unresolved !== null) return [];
   const path = platform === "win32" ? win32 : posix;
   const identity = (command: string) => path.normalize(host.realpath(command));
-  // Commands the installation already probed are not candidates.
   const seen = new Set(
     [
       installation.javaCommand,

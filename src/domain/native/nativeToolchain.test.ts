@@ -33,7 +33,6 @@ describe("toolchain marker matching", () => {
     expect(ids("_NimMain")).toEqual(["nim.NimMain"]);
     expect(ids("__NimMain")).toEqual([]);
     expect(ids("_hs_init")).toEqual(["haskell.hs_init"]);
-    // Mach-O spells the D symbol _Dmain as __Dmain.
     expect(ids("__Dmain")).toEqual(["d._Dmain"]);
     expect(ids("__D4core6thread5Fiber6__ctorMFZv")).toEqual([
       "d.druntime_symbol",
@@ -46,7 +45,6 @@ describe("toolchain marker matching", () => {
   });
 
   it("counts one string once per language, preferring the strong marker", () => {
-    // caml_main is also a caml_* name; it counts only as the strong marker.
     expect(ids("caml_main")).toEqual(["ocaml.caml_main"]);
     expect(ids("caml_alloc_shr")).toEqual(["ocaml.caml_symbol"]);
     expect(ids("std.builtin.default_panic")).toEqual(["zig.std_builtin"]);
@@ -70,7 +68,6 @@ describe("toolchain marker matching", () => {
   });
 
   it("does not match exact or end-anchored markers on an unterminated run", () => {
-    // A run cut by the scan budget is only a prefix: GHCRTSX begins GHCRTS.
     expect(
       matchToolchainMarkers("GHCRTS", false).map((hit) => hit.marker.id),
     ).toEqual([]);
@@ -80,7 +77,6 @@ describe("toolchain marker matching", () => {
       ),
     ).toEqual([]);
     expect(ids("GHCRTS")).toEqual(["haskell.GHCRTS"]);
-    // gfortran check messages are prefixes: a cut run and its stored string agree.
     for (const terminated of [true, false])
       expect(
         matchToolchainMarkers(
@@ -89,7 +85,6 @@ describe("toolchain marker matching", () => {
         ).map((hit) => hit.marker.id),
         String(terminated),
       ).toEqual(["fortran.gfortran_check_message"]);
-    // A source path may itself contain an apostrophe.
     for (const terminated of [true, false])
       expect(
         matchToolchainMarkers(
@@ -101,8 +96,6 @@ describe("toolchain marker matching", () => {
     expect(ids("In file '../src/hello.f90', around line 36 (x)")).toEqual([
       "fortran.gfortran_check_message",
     ]);
-    // Both Intel module forms need the whole name: the scan can stop inside
-    // geometry_mp_circle_area_x at a trailing underscore.
     for (const value of ["geometry_mp_circle_area_", "GEOMETRY_mp_CIRCLE_AREA"])
       expect(
         matchToolchainMarkers(value, false).map((hit) => hit.marker.id),
@@ -147,7 +140,6 @@ describe("toolchain marker matching", () => {
 describe("Fortran marker matching", () => {
   it("matches gfortran runtime and module names as ELF and Mach-O spell them", () => {
     expect(ids("_gfortran_st_write")).toEqual(["fortran.gfortran_runtime"]);
-    // Mach-O adds one underscore to every C name.
     expect(ids("__gfortran_st_write")).toEqual(["fortran.gfortran_runtime"]);
     expect(ids("__geometry_MOD_circle_area")).toEqual([
       "fortran.gfortran_module",
@@ -218,16 +210,12 @@ describe("Fortran marker matching", () => {
   });
 
   it("keeps no version a scan may have cut off inside an unterminated run", () => {
-    // A scan stopping inside each producer's version leaves a shorter number
-    // that still matches; only a version followed by text already read stands.
     for (const value of [
       "GNU Fortran2008 15.2",
-      // The cut can also fall just after a separator inside the version.
       "GNU Fortran2008 15.2.",
       "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10.",
       "Digital Mars D v2.106.0-",
       "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10",
-      // 19.1.7 may be the start of 19.1.70 or 19.1.7-rc1.
       "flang version 19.1.7",
       "Digital Mars D v2.106.0-bet",
       "The Glorious Glasgow Haskell Compilation System, version 9.4",
@@ -252,7 +240,6 @@ describe("Fortran marker matching", () => {
   });
 
   it("rejects long repeated-separator near misses", () => {
-    // Each string fills the match cap and fails only at its last character.
     const nearMiss = (unit: string, lead = "") =>
       `${lead}${unit.repeat(Math.ceil(4096 / unit.length))}`.slice(0, 4095) +
       "!";
@@ -282,7 +269,6 @@ describe("Fortran marker matching", () => {
       "_QQmainx",
       "printf %.f",
       "x.f",
-      // Bare short-extension names that real C and Rust images held by chance.
       "Ra.f",
       "f4f9f.f",
       "legacy.F",
@@ -384,7 +370,6 @@ describe("toolchain verdicts", () => {
       confidence: "high",
       version: null,
     });
-    // A Fortran source name and MAIN__ alone are not enough.
     expect(
       classifyToolchainMarkers([
         marker("fortran.main_program"),

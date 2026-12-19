@@ -47,7 +47,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 
-/** Inventory operations that write analyst names into the session database. */
 export const GHIDRA_NAMING_OPERATIONS = [
   "set_address_name",
   "set_addresses_names",
@@ -55,13 +54,11 @@ export const GHIDRA_NAMING_OPERATIONS = [
 
 type GhidraNamingOperation = (typeof GHIDRA_NAMING_OPERATIONS)[number];
 
-/** One direct inventory operation implemented by the packaged Java bridge. */
 export type GhidraInventoryOperation =
   (typeof GHIDRA_INVENTORY_OPERATIONS)[number];
 
 const operationSet: ReadonlySet<string> = new Set(GHIDRA_INVENTORY_OPERATIONS);
 
-/** Narrow an application operation to the Ghidra inventory surface. */
 export const isGhidraInventoryOperation = (
   operation: string,
 ): operation is GhidraInventoryOperation => operationSet.has(operation);
@@ -69,7 +66,6 @@ export const isGhidraInventoryOperation = (
 export const ghidraIdentifierSchema = z.string().min(1);
 const identifier = ghidraIdentifierSchema;
 const document = identifier.nullable().default(null);
-/** Caller address spelling; the bridge resolves its space and emits canonical output. */
 export const ghidraInputAddressSchema = z
   .string()
   .regex(
@@ -143,7 +139,6 @@ const inputSchemas = {
     ),
 } satisfies Readonly<Record<GhidraInventoryOperation, z.ZodType>>;
 
-/** Parsed naming identity accompanies wire parameters without crossing the socket. */
 type GhidraInventoryInputAdmission =
   | {
       readonly ok: true;
@@ -152,7 +147,6 @@ type GhidraInventoryInputAdmission =
     }
   | { readonly ok: false; readonly error: AnalysisInputError };
 
-/** Validate and default one provider request before it crosses the socket. */
 export const parseGhidraInventoryInput = (
   operation: GhidraInventoryOperation,
   value: Readonly<Record<string, JsonValue>>,
@@ -207,11 +201,9 @@ const procedureFacts = z
     thunk_target: nativeAddressObservationSchema.nullable(),
   })
   .strict();
-/** Ghidra FunctionManager classification, independent of body ownership inference. */
 export const ghidraFunctionClassificationSchema = procedureFacts
   .extend({ provenance: z.literal("ghidra-function-manager") })
   .strict();
-/** Require complete canonical AddressSet evidence on every Ghidra function identity. */
 export const ghidraFunctionBodySchema = availableFunctionBodySchema.safeExtend({
   provenance: z.literal("ghidra-function-body-address-set"),
   ranges: z.array(
@@ -222,7 +214,6 @@ export const ghidraFunctionBodySchema = availableFunctionBodySchema.safeExtend({
   ),
 });
 
-/** A reported local function body must cover its own entry point. */
 export const ghidraProcedureBodyEntryAgrees = (
   body: z.infer<typeof functionBodySchema>,
   entry: string,
@@ -231,7 +222,6 @@ export const ghidraProcedureBodyEntryAgrees = (
   functionBodyEntryAgrees(body, entry) &&
   (!body.available || external || body.contains_entry);
 
-/** Canonical Ghidra identity, retaining the generic dossier's name and symbol admission. */
 export const ghidraFunctionIdentitySchema = procedureIdentitySchema
   .safeExtend({
     address: nativeAddressObservationSchema,
@@ -246,7 +236,6 @@ export const ghidraFunctionIdentitySchema = procedureIdentitySchema
       });
   });
 
-/** Inventory identities require a nonempty name and an explicit symbol observation. */
 export const ghidraProcedureIdentitySchema =
   ghidraFunctionIdentitySchema.safeExtend({
     name: z.string().min(1),
@@ -269,7 +258,6 @@ const addressedItem = z
   .object({ ...baseItem, symbol: symbolFacts.exactOptional() })
   .strict();
 const procedureItem = addressedItem.extend({ procedure: procedureFacts });
-/** Other symbols at the exact entry that matched; value stays the primary name. */
 const procedureMatchItem = procedureItem.extend({
   matched_aliases: z.array(z.string().min(1)).min(1).exactOptional(),
 });
@@ -431,13 +419,11 @@ const resultSchemas = {
   Record<Exclude<GhidraInventoryOperation, GhidraNamingOperation>, z.ZodType>
 >;
 
-/** The format owner retains raw output only when projection omits reported facts. */
 export interface ParsedGhidraInventoryResult<Value = JsonValue> {
   readonly value: Value;
   readonly rawResult?: JsonValue;
 }
 
-/** Validate exact Java-bridge output and own its Evidence representation. */
 export function parseGhidraInventoryResult(
   operation: "inspect_native_load_image",
   value: JsonValue,
@@ -471,11 +457,7 @@ export function parseGhidraInventoryResult(
   const parsed = resultSchemas[operation].safeParse(value);
   return parsed.success
     ? ok({
-        // `value` was already admitted as JsonValue and `resultSchemas[operation]`
-        // outputs fresh plain objects/arrays whose fields are all JSON-safe.
         value: parsed.data as JsonValue,
-        // The overview omits detailed segment permissions, sections and provenance.
-        // Load-image observations above undergo separate local attestation.
         ...(operation === "read_binary_inventory_summary"
           ? { rawResult: value }
           : {}),

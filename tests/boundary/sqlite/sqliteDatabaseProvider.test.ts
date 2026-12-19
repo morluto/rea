@@ -540,7 +540,6 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       if (root === undefined) throw new Error("Missing acquired root");
       await expectPrivateRootRemoved(root.path);
     } else {
-      // Incomplete cleanup stays primary over a cancellation observed during it.
       expect(controller.signal.aborted).toBe(
         scenario === "cancelled cleanup-failure",
       );
@@ -1233,9 +1232,6 @@ it("attributes a refused row offset to row_offset across the worker round trip",
     row_offset: 1,
   });
   if (result.ok) throw new Error("Expected a rejected row offset");
-  // The worker refuses this offset itself, so the refusal has to survive the
-  // reply schema and arrive as an input error naming the caller's argument
-  // rather than as an unparsable reply.
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "invalid_request",
     details: {

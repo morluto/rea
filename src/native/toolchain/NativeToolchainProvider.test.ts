@@ -16,7 +16,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { elfImage, macho64, peImage } from "../dwarf/DwarfUnits.fixture.js";
 import { NativeToolchainProvider } from "./NativeToolchainProvider.js";
 
-/** NUL-separated strings, as compilers store literals and symbol names. */
 const strings = (...values: readonly string[]): Buffer =>
   Buffer.from(`\0${values.join("\0")}\0`, "latin1");
 
@@ -91,7 +90,6 @@ it("identifies a stripped Nim ELF from runtime text alone", async () => {
     "nim.stdlib_path",
   ]);
   const [first] = value.markers;
-  // The ELF64 fixture places section data after its header and three section headers.
   const rodataStart = 64 + 3 * 64;
   expect(first?.locations).toEqual([
     {
@@ -222,8 +220,6 @@ it("identifies D from druntime names and options", async () => {
 });
 
 it("identifies a stripped gfortran Mach-O from imports and check messages", async () => {
-  // gfortran on macOS: imports in __LINKEDIT-style symbol strings, compile-time
-  // bounds-check text in __cstring, no DWARF.
   const value = await report(
     macho64({
       cpuType: CPU_X86_64,
@@ -407,7 +403,6 @@ it("keeps one marker insufficient", async () => {
 });
 
 it("reports partial coverage when max_scan_bytes stops before a marker", async () => {
-  // SHF_ALLOC | SHF_EXECINSTR: an instruction section is searched last.
   const image = elfImage({
     sections: [
       { name: ".text", flags: 6n, body: strings("GHCRTS", "hs_init") },
@@ -446,8 +441,6 @@ it("searches data sections before instruction sections", async () => {
 
 it("matches a string that straddles a read chunk", async () => {
   const chunk = 1024 * 1024;
-  // .rodata is the only data section, so its reads start at its file offset
-  // and the first chunk boundary falls five bytes into OCAMLRUNPARAM.
   const lead = Buffer.alloc(chunk - 6);
   const image = elfImage({
     sections: [
@@ -457,7 +450,6 @@ it("matches a string that straddles a read chunk", async () => {
       },
     ],
   });
-  // The ELF64 fixture places section data after its header and three section headers.
   const rodataStart = 64 + 3 * 64;
   const value = await report(image);
   expect(value.verdict.language).toBe("ocaml");
@@ -603,7 +595,6 @@ it("stops before a string that would take stated versions past their byte bound"
     "Retry with a larger max_version_bytes",
   );
 
-  // Raising the control searches the whole image and keeps every version.
   const { result: raised } = await inspect(bytes, {
     max_version_bytes: NATIVE_TOOLCHAIN_VERSION_BYTES.default_value * 4,
   });

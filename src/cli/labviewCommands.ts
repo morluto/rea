@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** CLI and MCP share inspection; the reader never starts a process. */
 export const registerLabviewCommands = (
   cli: CliInstance,
   logger: Logger,

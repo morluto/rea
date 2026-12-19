@@ -9,7 +9,6 @@ import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 
 it("resolves descriptor uncertainty after an immediate owned hash close retry", async () => {
   const { apk, provider, launches } = await createJadxProtocolFixture();
-  // Resolve admission before injecting the provider-owned hash close failure.
   const target = await parseBinaryTarget(apk);
   if (!target.ok) throw target.error;
   const cause = new Error("controlled hash close failure");
@@ -48,7 +47,6 @@ it("resolves descriptor uncertainty after an immediate owned hash close retry", 
 
 it("keeps hash cleanup live until the exact retained descriptor closes", async () => {
   const { apk, provider, launches } = await createJadxProtocolFixture();
-  // Resolve admission before injecting the provider-owned hash close failure.
   const target = await parseBinaryTarget(apk);
   if (!target.ok) throw target.error;
   const cause = new Error("controlled persistent hash close failure");

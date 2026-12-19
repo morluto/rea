@@ -79,7 +79,6 @@ describe("kernel module stable filesystem boundary", () => {
   it("reads module metadata and signature beyond the retained prefix", async () => {
     const root = await createTestTempDirectory("rea-kernel-module-positional-");
     const path = join(root, "demo.ko");
-    // Enough section headers to place .modinfo and the signature beyond 4 KiB.
     const pkcs7 = Buffer.from("module signature outside prefix");
     const trailer = moduleSignatureTrailer(pkcs7);
     const bytes = kernelModuleFixture({

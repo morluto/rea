@@ -51,7 +51,6 @@ it("logs completed modules and the oldest active files on each progress interval
 
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-test-group-cancellation-");
-  // The group spawns the exclusive-lock scripts.
   await copyScriptsWithImports(
     [
       "scripts/ci/test-group.mjs",
@@ -67,9 +66,6 @@ const fixture = async () => {
     process.platform === "win32" ? "junction" : undefined,
   );
   await writeFile(join(root, "package.json"), '{"type":"module"}');
-  // Disable Vitest's disk module cache in nested fixture configs; root/node_modules
-  // symlinks the parent workspace's node_modules, so a lockfile mismatch would
-  // otherwise clear the parent runner's node_modules/.vitest-cache mid-run.
   await writeFile(
     join(root, "vitest.config.mjs"),
     'export default { test: { fsModuleCache: false, projects: ["domain", "boundary"].map(name => ({ test: { name, fsModuleCache: false, include: ["value.test.ts"], pool: "forks" } })) } };',
@@ -148,7 +144,6 @@ it("records module transitions before the next progress interval", async () => {
     { event: "queued", file: "value.test.ts", ms: expect.any(Number) },
     { event: "ended", file: "value.test.ts", ms: expect.any(Number) },
   ]);
-  // A diagnostic write failure must not change a passing verdict.
   expect((await run(root)).stderr).toContain("Progress journal disabled");
 });
 
@@ -262,3 +257,32 @@ function release() { clearInterval(timer); clearTimeout(deadline); socket.end();
     }
   },
 );
+
+it("does not pass the built shard deadline to selected test children", async () => {
+  const root = await fixture();
+  await writeFile(
+    join(root, "scripts/run-exact-tests.mjs"),
+    "console.log(JSON.stringify({ deadline: process.env.REA_SHARD_DEADLINE_SECONDS ?? null }));\n",
+  );
+  const { stdout } = await execFileOutput(
+    process.execPath,
+    ["scripts/ci/test-group.mjs", "selected", "1/1"],
+    {
+      cwd: root,
+      timeout: 10_000,
+      maxBuffer: 1024 * 1024,
+      env: {
+        ...process.env,
+        CI_TEST_SELECTION: JSON.stringify({
+          version: 3,
+          reason: "selected deadline fixture",
+          mode: "selected",
+          files: ["src/a.test.ts"],
+          shards: 1,
+        }),
+        REA_SHARD_DEADLINE_SECONDS: "1234567890",
+      },
+    },
+  );
+  expect(JSON.parse(stdout.trim())).toEqual({ deadline: null });
+});

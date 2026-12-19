@@ -24,7 +24,6 @@ import {
 } from "./analysisViewText.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 
-/** Source forms and text from completed WASM Evidence; this never executes a VM. */
 export const wasmViewRequestSchema = z.strictObject({
   kind: z.literal("wasm"),
   facet: z.enum([
@@ -51,7 +50,6 @@ export const wasmViewItemSchema = z.union([
   analysisTextPageItemSchema,
 ]);
 
-/** Counts are observations of the completed producer, independent of runtime semantics. */
 export const wasmSummarySchema = z.strictObject({
   bytes: wasmArtifactSchema.shape.artifact.shape.bytes,
   validation: wasmArtifactSchema.shape.validation,
@@ -73,7 +71,6 @@ export const wasmSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-/** Read the exact retained WABT forms with source identity and explicit uncertainty. */
 export const projectWasmArtifactView = createReportProjector(
   wasmArtifactSchema,
   ["summary", "wasm"],
@@ -164,7 +161,6 @@ export const projectWasmArtifactView = createReportProjector(
       context,
       `WASM ${view.facet}`,
     );
-    // The selector returns a subset of one homogeneous facet.
     return result(page.items as typeof rows, page.coverage);
   },
 );

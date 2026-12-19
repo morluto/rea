@@ -7,13 +7,6 @@ import type { AnalysisRefusal } from "./analysisRefusal.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import { BrowserObservationError } from "./browserObservationError.js";
 
-/**
- * The typed refusal an error carries, attributed to the error's operation so
- * a re-attributed error names the request that was refused. A registered
- * setting and a per-call parameter are adjustable budgets; an environment
- * control is not. Occupied capacity keeps its wait-and-retry recovery even
- * when a setting bounds it.
- */
 export const analysisErrorRefusal = (
   error: AnalysisError,
 ): AnalysisRefusal | undefined => {
@@ -50,8 +43,6 @@ export const analysisErrorRefusal = (
       };
     return undefined;
   }
-  // Artifact reader admissions and browser observation limits can use a
-  // registered setting without being resource-constraint errors.
   if (
     ((error instanceof ArtifactOperationError &&
       (error.reason === "limit" || error.readerLimit !== undefined)) ||

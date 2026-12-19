@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
-/** Wait for a fixture's PID bytes, not merely the creation of its file. */
 export const waitForTestPidFile = async (
   path: string,
   timeoutMs: number,

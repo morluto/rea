@@ -10,18 +10,12 @@ import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { ContractDocumentContext } from "./contractDocumentCommand.js";
 
-/** Explicit portable lookup context for CLI workflows accepting retained IDs. */
 export const evidenceBundleOption = localPathStringSchema
   .optional()
   .describe(
     "Resolve exact retained Evidence IDs from this local Evidence bundle without reopening an analysis target",
   );
 
-/**
- * Own one selected bundle read through workflow execution and final cleanup.
- * The document is admitted by its transport frame first, so a malformed
- * document is refused before the Evidence bundle is read.
- */
 export const runEvidenceInputCommand = (
   document: unknown,
   context: Pick<ContractDocumentContext, "operation" | "signal" | "frame"> & {

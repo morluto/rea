@@ -130,13 +130,11 @@ const witnessRecord = z.strictObject({
   ]),
 });
 
-/** Session tools that keep an agentenv computer up and forward computer-use actions to it while an environment is built. */
 export const DESKTOP_BUILD_TOOL_CONTRACTS = [
   {
     name: "start_build_computer",
     ...toolContractMetadata(
       "start_build_computer",
-      // Builds and boots a container that installs and runs the requested app.
       toolEffects({
         mutatesSession: true,
         writesFilesystem: true,
@@ -187,7 +185,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "act_on_build_computer",
     ...toolContractMetadata(
       "act_on_build_computer",
-      // Drives the app through the computer's driver on a loopback port.
       toolEffects({
         mutatesSession: true,
         accessesNetwork: true,
@@ -238,7 +235,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "start_build_capture",
     ...toolContractMetadata(
       "start_build_capture",
-      // Downloads package lists and launches the app inside the computer.
       toolEffects({
         mutatesSession: true,
         launchesProcess: true,
@@ -349,7 +345,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "stop_build_capture",
     ...toolContractMetadata(
       "stop_build_capture",
-      // Closes the app and drafts the task with REA inside the computer.
       toolEffects({
         mutatesSession: true,
         launchesProcess: true,
@@ -401,7 +396,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "export_build_environment",
     ...toolContractMetadata(
       "export_build_environment",
-      // Runs the task's readers, commands the task names, on the captured files.
       toolEffects({
         mutatesSession: true,
         writesFilesystem: true,
@@ -454,7 +448,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
         ),
       seed_files: strings,
       scrubbed_files: strings,
-      // gzip seeds compressed again only to clear their headers, their documents as captured.
       recompressed_files: strings,
       unscrubbed_files: strings,
       limitations: strings,
@@ -483,7 +476,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "check_build_task",
     ...toolContractMetadata(
       "check_build_task",
-      // A witness stage records the display, runs the task's readers or the bundle's judge, and writes its record here.
       toolEffects({
         mutatesSession: true,
         writesFilesystem: true,

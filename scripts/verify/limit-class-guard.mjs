@@ -1,12 +1,41 @@
-// Counts local limit classes: a class whose name has Limit, Budget, Exhausted
-// or Exceeded and that extends plain Error, or that extends
-// BinaryResourceFailure, which already names its allowance in its LimitRef
-// (a subclass would keep a second, parallel limit field). Type parameters and
-// line breaks between tokens are allowed, as a formatter or a generic
-// declaration may write them.
-const localLimitClass =
-  /\bclass\s+\w*(?:Limit|Budget|Exhausted|Exceeded)\w*\s*(?:<[^{]*?>)?\s*extends\s+(?:Error|BinaryResourceFailure)\b/gu;
+import { parse } from "@babel/parser";
+import { traverseFast } from "@babel/types";
 
-/** @param {string} content */
-export const localLimitErrorClassCount = (content) =>
-  content.match(localLimitClass)?.length ?? 0;
+const limitName = /Limit|Budget|Exhausted|Exceeded/u;
+
+/** @param {import("@babel/types").Expression | null | undefined} node */
+const isLimitBase = (node) =>
+  node?.type === "Identifier" &&
+  (node.name === "Error" || node.name === "BinaryResourceFailure");
+
+/** @param {string} source */
+export const localLimitErrorClassCount = (source) => {
+  if (!source.includes("class")) return 0;
+
+  const classes = new Set();
+  const tree = parse(source, {
+    sourceType: "unambiguous",
+    plugins: ["typescript"],
+    attachComment: false,
+  });
+  traverseFast(tree, (node) => {
+    if (
+      (node.type === "ClassDeclaration" || node.type === "ClassExpression") &&
+      node.id &&
+      limitName.test(node.id.name) &&
+      isLimitBase(node.superClass)
+    ) {
+      classes.add(node);
+    }
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id.type === "Identifier" &&
+      limitName.test(node.id.name) &&
+      node.init?.type === "ClassExpression" &&
+      isLimitBase(node.init.superClass)
+    ) {
+      classes.add(node.init);
+    }
+  });
+  return classes.size;
+};

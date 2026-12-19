@@ -36,7 +36,6 @@ const getTool = (
   record_ordinals: readonly number[],
 ) => ({ name, method: "GET" as const, path_template, record_ordinals });
 
-/** The creation limit of `/api/projects` over list reads and a POST returning `created`, in ordinal order. */
 const projectsLimit = (
   reads: readonly StateRecordFacts[],
   post: StateRecordFacts,
@@ -109,8 +108,35 @@ describe("short-id creation limits", () => {
 });
 
 describe("creation limits", () => {
+  it("keeps later matches after excluding returned ids found in out-of-order prior reads", () => {
+    const prior = record(0, "GET", "/api/projects", [0, 5]);
+    const post = record(1, "POST", "/api/imports", [10, 11]);
+    const later = record(2, "GET", "/api/projects", [20, 21]);
+    const [existing, missing, alsoMissing, made] = [
+      "proj-001",
+      "proj-002",
+      "proj-003",
+      "proj-004",
+    ];
+    const bodies = new Map<number, JsonValue>([
+      [0, [{ id: existing }]],
+      [2, [{ id: existing }, { id: made }]],
+    ]);
+    const reads = [later, prior];
+
+    expect(
+      projectsLimit(reads, post, bodies, {
+        created: [existing, missing, alsoMissing, made, made],
+      }),
+    ).toBe(post);
+    expect(
+      projectsLimit(reads, post, bodies, {
+        created: [existing, missing, alsoMissing],
+      }),
+    ).toBeUndefined();
+  });
+
   it("reads the ids of a list body longer than a call's arguments can spread", () => {
-    // A million elements overflow the argument limit of a spread, here and in the test workers' larger stack.
     const [list, post, later] = [
       record(0, "GET", "/api/metrics"),
       record(1, "POST", "/api/imports"),
@@ -146,7 +172,6 @@ describe("creation limits", () => {
       [0, [{ id: "proj-0001" }]],
       [1, [{ id: "proj-0001" }, { id: "proj-0002" }]],
     ]);
-    // The second list began before the POST but ended after it began, so it may show the import.
     const overlapping = record(1, "GET", "/api/projects", [10, 40]);
     expect(
       projectsLimit([earlier, overlapping], post, bodies, {
@@ -201,7 +226,6 @@ describe("the entity identities creation limits use", () => {
         [project("proj-0001", "user-0003"), project("proj-0002", "user-0002")],
       ],
     ]);
-    // The owner the user call returned is no project the call made.
     expect(
       projectsLimit([list, later], post, bodies, { created: ["user-0003"] }),
     ).toBeUndefined();

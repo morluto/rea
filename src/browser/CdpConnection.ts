@@ -10,9 +10,11 @@ import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import {
   admitCdpReply,
   assertCdpCommand,
+  cdpDomainDisableFor,
   type CdpCommand,
   type CdpCommandParams,
   type CdpCommandResult,
+  type CdpDomainDisableCommand,
 } from "./protocol/CdpCommands.js";
 import {
   assertCdpEvent,
@@ -34,33 +36,20 @@ import { safeParseJson } from "../domain/safeJson.js";
 import { WEB_RUNTIME_LIMITS } from "../domain/webRuntime.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-// ws currently stores maxPayload as a signed 32-bit integer. Larger values can
-// wrap to a negative number, which disables its limit check.
 const MAX_WEBSOCKET_PAYLOAD_BYTES = 0x7fff_ffff;
 
-/** One event message as the producer sent it. */
 export interface CdpEvent {
   readonly method: string;
   readonly params: unknown;
   readonly sessionId?: string | undefined;
 }
 
-/**
- * An event as subscribers receive it. Neither the raw payload nor the wire
- * method name is part of this type or object: subscribers select events by
- * `registered.method`, whose type is the registered event names, so a
- * misspelt or unregistered name does not compile, and malformed members
- * cannot be reinterpreted, dropped or defaulted by each subscriber.
- */
 export interface CdpReceivedEvent {
-  /** The protocol domain of the wire method (`"Network"` for `Network.dataReceived`), registered or not. */
   readonly domain: string;
   readonly sessionId?: string | undefined;
-  /** The payload parsed once by its registered schema; undefined for an unregistered event. */
   readonly registered: CdpRegisteredEvent | undefined;
 }
 
-/** Admit one event message: parse its payload once by its registered schema. */
 export const receiveCdpEvent = ({
   method,
   params,
@@ -72,7 +61,6 @@ export const receiveCdpEvent = ({
 });
 
 export interface CdpTransportEvent extends CdpReceivedEvent {
-  /** Original WebSocket message payload size, before JSON parsing. */
   readonly wireBytes: number;
 }
 
@@ -96,14 +84,8 @@ class CdpTransportCore {
   #nextId = 1;
   #closed = false;
   #closePromise: Promise<void> | undefined;
-  /** The wire itself broke its protocol; no later message is trusted. */
   #protocolFailed = false;
-  /**
-   * A subscriber threw while handling an event. The wire is still sound, so
-   * only cleanup-grace commands (owners restoring what they changed) may run.
-   */
   #listenerFailed = false;
-  /** What that subscriber threw; the protocol failure's cause. */
   #listenerFailure: unknown;
   #transportFailure: "disconnected" | "payload_limit" = "disconnected";
   root!: CdpConnection;
@@ -351,8 +333,6 @@ class CdpTransportCore {
   #receive(data: RawData): void {
     if (this.#closed || this.#protocolFailed) return;
     const bytes = rawBytes(data);
-    // Binary WebSocket messages bypass ws's text-frame UTF-8 validation.
-    // Never replacement-decode protocol facts into a different accepted value.
     if (!isUtf8(bytes)) {
       this.#failPending("protocol_error");
       return;
@@ -403,19 +383,12 @@ class CdpTransportCore {
       try {
         listener(event);
       } catch (cause: unknown) {
-        // A subscriber that cannot consume an event leaves its session's view
-        // of the target incomplete. Fail the connection's sessions with that
-        // cause instead of letting it escape the socket callback.
         this.#failListener(cause);
         return;
       }
     }
   }
 
-  /**
-   * Reject pending commands and notify protocol-failure subscribers, but keep
-   * reading replies: owners still restore what they changed in cleanup grace.
-   */
   #failListener(cause: unknown): void {
     this.#listenerFailed = true;
     this.#listenerFailure = cause;
@@ -437,9 +410,6 @@ class CdpTransportCore {
     if (pending === undefined) return;
     const hasResult = "result" in message;
     const hasError = "error" in message;
-    // Chromium cannot route a rejection through a flat session after that
-    // session disappears. Its browser-level reply omits sessionId, but the
-    // connection-global command id still binds this exact terminal error.
     const detachedSessionError =
       pending.sessionId !== undefined &&
       !("sessionId" in message) &&
@@ -533,11 +503,16 @@ class CdpTransportCore {
   }
 }
 
-/** Correlated JSON-RPC transport for one CDP target operation. */
 export class CdpConnection {
   readonly #scopedPendingIds = new Set<number>();
   #commandTimeoutMs: number;
   #deadlineKind: "command" | "cleanup" = "command";
+  #targetDomains:
+    | {
+        readonly sessionId: string | undefined;
+        readonly disable: Set<CdpDomainDisableCommand>;
+      }
+    | undefined;
 
   private constructor(
     private readonly core: CdpTransportCore,
@@ -547,17 +522,14 @@ export class CdpConnection {
     this.#commandTimeoutMs = commandTimeoutMs;
   }
 
-  /** Canonical connection identity registered with `CdpTargetSessionOwner`. */
   get transportRoot(): CdpConnection {
     return this.core.root;
   }
 
-  /** True while the underlying WebSocket remains open, unpoisoned, and outside cleanup grace. */
   isReusable(): boolean {
     return this.#deadlineKind === "command" && this.core.isReusable();
   }
 
-  /** Bind an isolated operation and command-deadline view over this shared WebSocket. */
   withOperation(
     operation: BrowserObservationOperation,
     commandTimeoutMs: number,
@@ -565,7 +537,6 @@ export class CdpConnection {
     return new CdpConnection(this.core, operation, commandTimeoutMs);
   }
 
-  /** Connect to one already-validated loopback CDP WebSocket. */
   static async connect(
     url: string,
     operation: BrowserObservationOperation,
@@ -573,7 +544,6 @@ export class CdpConnection {
     limits?: {
       readonly maxPayloadBytes?: number;
       readonly commandTimeoutMs?: number;
-      /** Handshake budget. Discovery passes its own deadline so a short command budget cannot start first. */
       readonly handshakeTimeoutMs?: number;
     },
     onConnected?: (connection: CdpConnection) => void,
@@ -593,8 +563,6 @@ export class CdpConnection {
         `CDP maxPayloadBytes must be a positive safe integer no greater than ${String(MAX_WEBSOCKET_PAYLOAD_BYTES)}.`,
       );
     const socket = new WebSocket(url, {
-      // waitForOpen owns the deadline and typed handshake failures; the
-      // connection owner registers this socket before waiting for open.
       handshakeTimeout: 0,
       maxPayload: maxPayloadBytes,
       perMessageDeflate: false,
@@ -627,16 +595,10 @@ export class CdpConnection {
     return connection;
   }
 
-  /** Subscribe to validated CDP event envelopes. */
   onEvent(listener: (event: CdpTransportEvent) => void): () => void {
     return this.core.onEvent(listener);
   }
 
-  /**
-   * Subscribe to one registered event. An unregistered name is refused here,
-   * before subscribing, because no event of that name could reach the
-   * listener: JavaScript verifiers name events the compiler cannot check.
-   */
   onRegisteredEvent<E extends CdpEventName>(
     method: E,
     listener: (
@@ -651,39 +613,35 @@ export class CdpConnection {
     });
   }
 
-  /** Subscribe to an unexpected transport loss while an operation is active. */
   onDisconnect(listener: (error: BrowserObservationError) => void): () => void {
     return this.core.onDisconnect(this.operation, listener);
   }
 
-  /** Notify fatal wire parsing failure even when no command is outstanding. */
   onProtocolFailure(
     listener: (error: BrowserObservationError) => void,
   ): () => void {
     return this.core.onProtocolFailure(this.operation, listener);
   }
 
-  /** Apply the post-discovery command deadline to commands that have not started. */
+  trackTargetDomains(
+    sessionId: string | undefined,
+  ): ReadonlySet<CdpDomainDisableCommand> {
+    const disable = new Set<CdpDomainDisableCommand>();
+    this.#targetDomains = { sessionId, disable };
+    return disable;
+  }
+
   selectCommandTimeout(timeoutMs: number): void {
     if (this.#deadlineKind === "cleanup") return;
     this.#commandTimeoutMs = timeoutMs;
   }
 
-  /**
-   * Restoration uses the fixed cleanup grace. Commands already waiting are
-   * rescheduled from now so a raised command deadline cannot extend them.
-   */
   beginCleanupGrace(timeoutMs: number): void {
     this.#deadlineKind = "cleanup";
     this.#commandTimeoutMs = timeoutMs;
     this.core.reschedulePending(this.#scopedPendingIds, timeoutMs);
   }
 
-  /**
-   * Bound each response separately from the caller-selected observation
-   * window. A registered command's reply is parsed by its result schema; a
-   * mismatch rejects that command with `CdpMalformedReply`.
-   */
   async send<M extends CdpCommand>(
     method: M,
     params?: CdpCommandParams<M>,
@@ -691,6 +649,11 @@ export class CdpConnection {
     signal?: AbortSignal,
   ): Promise<CdpCommandResult<M>> {
     assertCdpCommand(method, this.operation);
+    const targetDomains = this.#targetDomains;
+    if (targetDomains !== undefined && targetDomains.sessionId === sessionId) {
+      const disable = cdpDomainDisableFor(method);
+      if (disable !== undefined) targetDomains.disable.add(disable);
+    }
     const reply = await this.core.send(
       method,
       params ?? {},

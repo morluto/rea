@@ -28,7 +28,6 @@ import { parseV8CodeCacheFromHandle } from "./V8CodeCacheParser.js";
 const OPERATION = "inspect_v8_code_cache";
 const HEADER_PREFIX_BYTES = 65_536;
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class V8CodeCacheProvider implements V8CodeCachePort {
   readonly identity = V8_CODE_CACHE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();

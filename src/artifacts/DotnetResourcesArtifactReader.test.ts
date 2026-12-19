@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { readArtifactEntriesWithFailure } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -137,6 +138,160 @@ it("lists serialized objects by type name without deserializing them", async () 
   ]);
 });
 
+it.each([
+  ["Int32", resourceInt32(42)],
+  ["string", resourceString("value")],
+  ["null", resourceNull()],
+  ["bytes", resourceBytes(Buffer.from("DATA"))],
+  ["stream", resourceStream(Buffer.from("DATA"))],
+] as const)(
+  "reports bytes after a %s encoding as unknown",
+  async (_name, value) => {
+    const original = dotnetResourcesFile({ a: value });
+    const control = await inspect(original);
+    expect(control.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    for (const tail of [Buffer.from("HIDDEN"), Buffer.alloc(6)]) {
+      const result = await inspect(Buffer.concat([original, tail]));
+      expect(result.failure).toBeUndefined();
+      expect(result.contents.size).toBe(control.contents.size);
+      for (const [path, bytes] of control.contents)
+        expect(result.contents.get(path)?.equals(bytes)).toBe(true);
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `6 byte(s) in 1 range(s), the first at offset ${String(original.length)}, lie outside every resource value encoding and were not exposed as entries.`,
+          ],
+        },
+      ]);
+    }
+  },
+);
+
+it.each([0, 5])(
+  "reports a data-section gap at relative offset %i",
+  async (at) => {
+    const original = dotnetResourcesFile({
+      a: resourceInt32(42),
+      b: resourceInt32(7),
+    });
+    const start = original.length - 10;
+    const bytes = Buffer.concat([
+      original.subarray(0, start + at),
+      Buffer.from("HIDDEN"),
+      original.subarray(start + at),
+    ]);
+    for (const [name, offset] of [
+      ["a", 0],
+      ["b", 5],
+    ] as const) {
+      const field =
+        bytes.indexOf(
+          Buffer.concat([Buffer.of(2), Buffer.from(name, "utf16le")]),
+        ) + 3;
+      bytes.writeInt32LE(offset + (offset >= at ? 6 : 0), field);
+    }
+    const result = await inspect(bytes);
+    const control = await inspect(original);
+    expect(result.contents.size).toBe(control.contents.size);
+    for (const [path, bytes] of control.contents)
+      expect(result.contents.get(path)?.equals(bytes)).toBe(true);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `6 byte(s) in 1 range(s), the first at offset ${String(start + at)}, lie outside every resource value encoding and were not exposed as entries.`,
+        ],
+      },
+    ]);
+  },
+);
+
+it("keeps shared data offsets complete without counting their bytes twice", async () => {
+  const bytes = dotnetResourcesFile({
+    a: resourceInt32(42),
+    b: resourceInt32(7),
+  });
+  const field = bytes.indexOf(Buffer.of(2, 0x62, 0)) + 3;
+  bytes.writeInt32LE(0, field);
+  const result = await inspect(bytes.subarray(0, bytes.length - 5));
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(result.contents.get("a")?.equals(Buffer.of(42, 0, 0, 0))).toBe(true);
+  expect(result.contents.get("b")?.equals(result.contents.get("a")!)).toBe(
+    true,
+  );
+});
+
+it("counts separate data gaps once and reports the first absolute offset", async () => {
+  const original = dotnetResourcesFile({
+    a: resourceInt32(1),
+    b: resourceInt32(2),
+  });
+  const start = original.length - 10;
+  const bytes = Buffer.concat([
+    original.subarray(0, start),
+    Buffer.from("XX"),
+    original.subarray(start, start + 5),
+    Buffer.from("YYY"),
+    original.subarray(start + 5),
+    Buffer.from("ZZZZ"),
+  ]);
+  for (const [name, offset] of [
+    ["a", 2],
+    ["b", 10],
+  ] as const) {
+    const field =
+      bytes.indexOf(
+        Buffer.concat([Buffer.of(2), Buffer.from(name, "utf16le")]),
+      ) + 3;
+    bytes.writeInt32LE(offset, field);
+  }
+  const result = await inspect(bytes);
+  expect(result.contents.get("a")?.equals(Buffer.of(1, 0, 0, 0))).toBe(true);
+  expect(result.contents.get("b")?.equals(Buffer.of(2, 0, 0, 0))).toBe(true);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `9 byte(s) in 3 range(s), the first at offset ${String(start)}, lie outside every resource value encoding and were not exposed as entries.`,
+      ],
+    },
+  ]);
+});
+
+it.each([
+  resourceSerialized("Contoso.Point", Buffer.from("DATA")),
+  { type: 0x22, payload: Buffer.from("DATA") },
+])(
+  "retains an opaque value through EOF with complete coverage",
+  async (value) => {
+    const result = await inspect(
+      Buffer.concat([dotnetResourcesFile({ a: value }), Buffer.from("HIDDEN")]),
+    );
+    expect(result.failure).toBeUndefined();
+    expect(result.coverage[0]?.status).toBe("complete");
+    expect(result.contents.get("a")?.toString("utf8")).toBe("DATAHIDDEN");
+    expect(result.coverage[0]?.limitations.join(" ")).not.toContain(
+      "outside every resource",
+    );
+  },
+);
+
+it("reports data after an empty resource set", async () => {
+  const original = dotnetResourcesFile({});
+  expect((await inspect(original)).coverage[0]?.status).toBe("complete");
+  const result = await inspect(
+    Buffer.concat([original, Buffer.from("HIDDEN")]),
+  );
+  expect(result.entries).toEqual([]);
+  expect(result.coverage[0]).toEqual({
+    status: "unknown",
+    limitations: [
+      `6 byte(s) in 1 range(s), the first at offset ${String(original.length)}, lie outside every resource value encoding and were not exposed as entries.`,
+    ],
+  });
+});
+
 it("omits names that are not safe paths and leaves coverage unknown", async () => {
   const resources: Record<string, DotnetResourceFixtureValue> = {
     "../escape": resourceInt32(1),
@@ -158,7 +313,6 @@ it("reports names whose stored hash ResourceReader would not find", async () => 
     alpha: resourceInt32(1),
     beta: resourceInt32(2),
   });
-  // Swap the two hashes: both now mismatch and the table is unsorted.
   const tableStart = bytes.indexOf(Buffer.from("PAD"));
   const aligned = tableStart + ((8 - (tableStart % 8)) % 8);
   const first = bytes.readInt32LE(aligned);
@@ -189,7 +343,6 @@ it("skips a value that overruns its data and keeps the others", async () => {
     a: resourceBytes(Buffer.of(1, 2, 3)),
     b: resourceInt32(7),
   });
-  // "a" is first in the data section: claim more bytes than it holds.
   const payloadLength = bytes.indexOf(Buffer.of(0x20, 3, 0, 0, 0)) + 1;
   bytes.writeInt32LE(100, payloadLength);
   const result = await inspect(bytes);
@@ -249,25 +402,44 @@ it("bounds names that several table entries share and keeps the prefix", async (
     xc: resourceInt32(3),
     xd: resourceInt32(4),
   });
-  // Point every name position at the first record, as a crafted set can.
   const dataField = bytes.indexOf(Buffer.of(0x04, 0x78, 0x00)) - 4;
   const positions = dataField - 4 * 4;
   for (let index = 0; index < 4; index += 1)
     bytes.writeInt32LE(0, positions + index * 4);
   const result = await inspect(bytes, { retained_name_bytes: 8 });
-  // Each shared name retains its own 4 UTF-16 bytes.
   expect(result.entries).toHaveLength(2);
   expect(result.failure).toMatchObject({
     reason: "limit",
     readerLimit: {
       parameter: "artifact_limits.dotnet_resources.retained_name_bytes",
       effective_value: 8,
-      // Every reference counts: four 4-byte names need 16 bytes.
       required_value: 16,
       unit: "bytes",
     },
   });
   expect(result.coverage[0]?.status).toBe("unknown");
+});
+
+it("does not classify unchecked values as gaps after the name budget runs out", async () => {
+  const bytes = Buffer.concat([
+    dotnetResourcesFile({ a: resourceInt32(1), b: resourceInt32(2) }),
+    Buffer.from("TAIL"),
+  ]);
+  const result = await inspect(bytes, { retained_name_bytes: 2 });
+  expect(result.entries.map(({ path }) => path)).toEqual(["a"]);
+  expect(result.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_resources.retained_name_bytes",
+      effective_value: 2,
+      required_value: 4,
+    },
+  });
+  expect(result.coverage[0]?.status).toBe("unknown");
+  expect(result.coverage[0]?.limitations).toHaveLength(1);
+  expect(result.coverage[0]?.limitations.join(" ")).not.toContain(
+    "outside every resource value",
+  );
 });
 
 it("keeps each entry's data range when a neighbor's name does not decode", async () => {
@@ -288,4 +460,65 @@ it("keeps each entry's data range when a neighbor's name does not decode", async
       "1 resource name(s) are not well-formed UTF-16.",
     ]),
   });
+});
+
+it("auto-detects a magic-only resource set and reports its short header as truncated", async () => {
+  const bytes = Buffer.from([0xce, 0xca, 0xef, 0xbe, 1, 0, 0, 0]);
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-short-",
+    "resources.bin",
+    bytes,
+  );
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { format: "dotnet-resources" },
+  });
+  const result = await inspect(bytes);
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", format: "dotnet-resources" },
+  });
+});
+
+it.each([2, 3])(
+  "auto-detects a resource set cut after %i magic bytes and reports it as truncated",
+  async (length) => {
+    const bytes = Buffer.from([0xce, 0xca, 0xef, 0xbe]).subarray(0, length);
+    const path = await createTestTempFile(
+      "rea-dotnet-resources-cut-magic-",
+      "resources.bin",
+      bytes,
+    );
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "dotnet-resources" },
+    });
+    const result = await inspect(bytes);
+    expect(result.entries).toEqual([]);
+    expect(result.failure).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "dotnet-resources",
+        detail: "magic extends past the end of the resource set",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it.each([
+  ["a lone first magic byte", [0xce]],
+  ["a longer file that leaves the magic", [0xce, 0xca, 0xef, 0x00, 1, 0, 0, 0]],
+])("does not auto-detect %s as a resource set", async (_, values) => {
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-near-magic-",
+    "resources.bin",
+    Buffer.from(values),
+  );
+  const target = await parseBinaryTarget(path);
+  expect(target.ok && target.value.format === "dotnet-resources").toBe(false);
 });

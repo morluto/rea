@@ -1,4 +1,14 @@
-import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisError,
+  type AnalysisCapturedOutput,
+} from "../domain/analysisErrorBase.js";
+import type { HostPlatform } from "../platform/HostPlatform.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+import { javaScriptWorkerNeedsJobMemoryLimit } from "../process/JavaScriptWorkerMemoryLimit.js";
+import { windowsProcessControlFailure } from "../windows/WindowsOwnedProcess.js";
+import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
+import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
+import { windowsRuntimeWriteTransientFailure } from "../windows/WindowsPrivateRuntime.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
@@ -12,11 +22,15 @@ import {
   DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
   LINUX_PROCESS_OWNERSHIP_REMEDIATION,
   LinuxOwnedProcessPrerequisiteError,
+  prepareProcessOwnershipInspection,
 } from "../process/ProcessOwnershipObservation.js";
 import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
-import { processInspectionFailure } from "./OwnedCommandCleanup.js";
+import {
+  processInspectionCancellationError,
+  processInspectionFailure,
+  retainProcessInspectionCleanup,
+} from "./OwnedCommandCleanup.js";
 
-// Provider adapters re-attribute capability errors and keep the original as cause.
 const prerequisiteRefusal = (
   cause: unknown,
 ): LinuxOwnedProcessPrerequisiteError | undefined => {
@@ -34,10 +48,6 @@ const prerequisiteRefusal = (
   return undefined;
 };
 
-/**
- * The provider's command never started because owned-process preparation
- * failed first. `ownedProcessPrerequisiteAvailability` recognizes this shape.
- */
 export const ownershipPreparationError = (
   providerId: string,
   operation: string,
@@ -66,8 +76,6 @@ const preparationDiagnostics = (
     : { compiler_outcome: jsonValueSchema.parse(darwin.compilerOutcome) }),
 });
 
-// Recognize only failures attributed to owned-process preparation. Cancellation
-// and failed cleanup remain errors so their owner and completion are not lost.
 const darwinPrerequisiteRefusal = (
   cause: unknown,
 ):
@@ -104,7 +112,6 @@ const darwinPrerequisiteRefusal = (
     : undefined;
 };
 
-/** Keep package repair separate from compiler recovery and evidence. */
 export const darwinOwnershipPrerequisite = (cause: unknown) => {
   const refusal = darwinPrerequisiteRefusal(cause);
   if (refusal === undefined) return undefined;
@@ -128,10 +135,6 @@ export const darwinOwnershipPrerequisite = (cause: unknown) => {
   };
 };
 
-/**
- * Refusal facts a provider's availability keeps: why admission failed and
- * which `ps` ran (see `LinuxOwnedProcessPrerequisiteError`).
- */
 const PREREQUISITE_DIAGNOSTIC_KEYS = [
   "admission_code",
   "system_code",
@@ -139,7 +142,6 @@ const PREREQUISITE_DIAGNOSTIC_KEYS = [
   "ps_source",
 ] as const;
 
-/** A host prerequisite gap is the probed provider's unavailability, not a probe failure. */
 export const ownedProcessPrerequisiteAvailability = (
   cause: unknown,
 ): ProviderAvailability | undefined => {
@@ -174,4 +176,66 @@ export const ownedProcessPrerequisiteAvailability = (
     remediation: darwin.details.remediationAction,
     diagnostics: darwin.details.diagnostics,
   };
+};
+
+export const inspectOwnedProcessPrerequisites = async (
+  host: HostPlatform,
+  resources: ArtifactResourceScope,
+  signal: AbortSignal,
+  operation: string,
+): Promise<ProviderAvailability | undefined> => {
+  if (host.platform === "win32") {
+    const loaded = systemWindowsNativeAuthority(host);
+    if (loaded.available) {
+      const failure =
+        windowsProcessControlFailure(loaded.authority, {
+          protocolStdin: true,
+          jobMemoryLimit: javaScriptWorkerNeedsJobMemoryLimit(),
+        }) ?? windowsRuntimeWriteTransientFailure(loaded.authority);
+      if (failure === undefined) return undefined;
+      return {
+        status: "unavailable",
+        code: "runtime_missing",
+        reason: failure.message,
+        remediation: failure.remediationAction ?? failure.message,
+        diagnostics: {
+          stage: "ownership_preparation",
+          missing_control: failure.control,
+        },
+      };
+    }
+    const readiness = inspectWindowsNativeReadiness(host.platform, loaded);
+    if (readiness.available) return undefined;
+    return {
+      status: "unavailable",
+      code: readiness.code,
+      reason: readiness.reason,
+      remediation: readiness.remediation,
+      diagnostics: {
+        stage: "ownership_preparation",
+        failure_stage: readiness.failureStage,
+      },
+    };
+  }
+  if (host.platform !== "darwin" && host.platform !== "linux") return undefined;
+  return resources.track(async () => {
+    try {
+      await prepareProcessOwnershipInspection(signal, "discovery");
+      return undefined;
+    } catch (cause: unknown) {
+      const refusal = ownedProcessPrerequisiteAvailability(cause);
+      if (refusal !== undefined) return refusal;
+      const primary =
+        processInspectionCancellationError(cause, operation) ??
+        (cause instanceof AnalysisError
+          ? cause
+          : ownershipPreparationError("process-ownership", operation, cause));
+      throw retainProcessInspectionCleanup(
+        cause,
+        primary,
+        resources,
+        operation,
+      );
+    }
+  });
 };

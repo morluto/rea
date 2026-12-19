@@ -8,7 +8,6 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 
-/** Warm the real protocol fixture, then fail only the selected mapping owner. */
 const mappingCloseFailure = async (cleanupFailure?: () => boolean) => {
   const fixture = await createJadxProtocolFixture("normal", cleanupFailure);
   const mapping = join(dirname(fixture.apk), "mapping.txt");
@@ -55,7 +54,6 @@ const mappingCloseFailure = async (cleanupFailure?: () => boolean) => {
 it("retries a retained mapping descriptor before a request without mapping can reuse the warm engine", async () => {
   const fixture = await mappingCloseFailure();
   const { apk, provider, target, mapping, launches } = fixture;
-  // Observe the actual session boundary without replacing its implementation.
   const execute = vi.spyOn(JadxSession.prototype, "execute");
   try {
     const first = await provider.execute(target, {
@@ -118,8 +116,6 @@ it.each([false, true])(
     let engineCleanupFails = mixed;
     let engineCleanupAttempts = 0;
     let fixture: Awaited<ReturnType<typeof mappingCloseFailure>> | undefined;
-    // Only control the provider's idle clock; restore real timers before polling
-    // the actual subprocess, filesystem and retained cleanup lease completion.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       fixture = await mappingCloseFailure(() => {

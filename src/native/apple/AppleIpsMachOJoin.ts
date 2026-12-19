@@ -23,15 +23,8 @@ import {
 } from "../../domain/apple/machoCpuIdentity.js";
 import type { AppleIps, AppleIpsJoin } from "../../domain/native/appleIps.js";
 
-/**
- * Slice identity join between a recorded Apple .ips report and one
- * caller-selected Mach-O or dSYM. Only UUID and CPU identity are read from the
- * join artifact; the report stays the owner of its own recorded rows.
- */
-
 const MAX_SLICES = 64;
 
-/** Canonical uppercase UUID text, or the source spelling when not 16 bytes. */
 const canonicalUuidBytes = (bytes: Uint8Array): string | null => {
   if (bytes.byteLength !== 16) return null;
   const hex = Buffer.from(bytes).toString("hex").toUpperCase();
@@ -204,12 +197,6 @@ const sliceAt = async (
 const comparableArch = (value: string): string =>
   value.trim().toLowerCase().replaceAll("-", "");
 
-/**
- * Report spellings the join accepts, including the exact subtype names a
- * crash producer may record. An exact subtype name only agrees with the same
- * subtype; a family name also agrees with its known subtypes, because the
- * report cannot tell them apart.
- */
 const REPORTED_FAMILIES: ReadonlyMap<string, string> = new Map([
   ["arm64", "arm64"],
   ["arm64e", "arm64e"],
@@ -237,8 +224,6 @@ const architectureRelation = (
     const arm32 = ["arm", "armv7", "armv7s"].includes(left);
     if (!arm32) return "mismatch";
     if (right === undefined) return "unknown";
-    // A generic ARM report keeps its family meaning; explicit subtypes must
-    // agree with byte-header identity rather than the shared "arm" display.
     return left === "arm" || left === right ? "match" : "mismatch";
   }
   const leftFamily = machoArchitectureFamily(left);
@@ -266,7 +251,6 @@ const architectureRelation = (
       : "mismatch";
 };
 
-/** Resolve every report image and frame against the selected artifact handle. */
 export const resolveAppleIpsJoin = async (
   report: AppleIps,
   artifact: Pick<StableArtifactHandle, "sha256" | "size" | "readRange"> & {

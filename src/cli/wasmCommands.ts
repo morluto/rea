@@ -12,7 +12,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Resolve all caller-selected artifact paths through the shared workflow. */
 export const registerWasmCommands = (
   cli: CliInstance,
   logger: Logger,

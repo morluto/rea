@@ -13,7 +13,6 @@ import {
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
@@ -186,7 +185,6 @@ cliTest(
             "capture_browser_scenario",
           );
         else {
-          // The SDK validates the canonical schema before invoking the handler.
           expect(mcpError).toMatchObject({
             code: "invalid_request",
             message:

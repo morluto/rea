@@ -19,10 +19,8 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Leading returned bytes shown inline in a `read_bytes` summary. */
 export const NATIVE_BYTE_READ_PREVIEW_BYTES = 128;
 
-/** Bounded summary of one memory read; complete bytes stay in the retained parent. */
 export const nativeByteReadSummarySchema = z.strictObject({
   address: z.string(),
   requested_bytes: nativeByteReadSchema.shape.requested_bytes,
@@ -35,7 +33,6 @@ export const nativeByteReadSummarySchema = z.strictObject({
 
 const readNativeBytes = createAnalysisViewResultReader(nativeByteReadSchema);
 
-/** Summarize retained `read_bytes` Evidence without rereading provider memory. */
 export const projectNativeByteReadView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

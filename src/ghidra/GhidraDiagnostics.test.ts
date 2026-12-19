@@ -298,7 +298,6 @@ describe("Ghidra launcher failure lines", () => {
   });
 
   it("records the setting a pre-analysis script refused", () => {
-    // Ghidra 12.2's headless report line for a refusal thrown by a pre-script.
     const line =
       'ERROR REPORT SCRIPT ERROR:  (HeadlessAnalyzer) java.lang.IllegalArgumentException: REA setting rejected: {"setting":"REA_GHIDRA_DISABLED_ANALYZERS","constraint":"names No Such Analyzer, which is not an analyzer in this Ghidra installation"}';
     expect(ghidraLauncherFailure("stdout", line)).toEqual({

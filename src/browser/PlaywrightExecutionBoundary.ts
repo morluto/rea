@@ -4,13 +4,13 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 
 export const PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS = 5_000;
 
 const OPERATION = "capture_browser_scenario" as const;
 
-// Chrome shutdown can take several seconds; expiry bounds the response, not ownership.
 export const PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS = 30_000;
 
 export const withPlaywrightExecutionBoundary = <Value>(
@@ -22,8 +22,7 @@ export const withPlaywrightExecutionBoundary = <Value>(
 ): Promise<Value> => {
   if (timeoutMs !== undefined && timeoutMs <= 0)
     return Promise.reject(timeoutError());
-  if (signal?.aborted === true)
-    return Promise.reject(cancelledBy(OPERATION, signal));
+  if (isAborted(signal)) return Promise.reject(cancelledBy(OPERATION, signal));
 
   return new Promise<Value>((resolve, reject) => {
     let settled = false;
@@ -50,7 +49,6 @@ export const withPlaywrightExecutionBoundary = <Value>(
     };
     const succeed = (value: Value): void => {
       if (settled) return;
-      // A promise continuation can run before an overdue timer callback.
       if (deadline !== undefined && performance.now() >= deadline) {
         fail(timeoutError());
         return;
@@ -72,7 +70,7 @@ export const withPlaywrightExecutionBoundary = <Value>(
     if (settled) return;
     listener =
       signal === undefined ? undefined : addAbortListener(signal, onAbort);
-    if (signal?.aborted === true) {
+    if (isAborted(signal)) {
       onAbort();
       return;
     }

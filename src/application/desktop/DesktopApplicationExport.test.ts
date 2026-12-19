@@ -60,7 +60,6 @@ import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 const freshBundlePath = async () =>
   join(await createTestTempDirectory("desktop-export-"), "bundle");
 
-/** Export a capture into a new directory under a fresh temporary folder. */
 const exportCapture = async (
   local: DesktopApplicationCapture,
   signal?: AbortSignal,
@@ -75,7 +74,6 @@ const exportCapture = async (
   return { result, directory };
 };
 
-/** Export the fixture capture walked under other spellings, with its baseline files and files created later. */
 const exportWalked = (walk: {
   readonly home?: string;
   readonly stateDirectories: readonly string[];
@@ -106,14 +104,12 @@ const exportWalked = (walk: {
   });
 };
 
-/** A SafeOutputTree method as it is before a spy replaces it. */
 const unspied = <Name extends "write" | "commit">(name: Name) =>
   Object.getOwnPropertyDescriptor(SafeOutputTree.prototype, name)
     ?.value as SafeOutputTree[Name];
 
 const execute = promisify(execFile);
 
-/** Read the exported module's literal alias metadata without importing the desktop SDK. */
 const exportedAliases = async (directory: string) => {
   const { stdout } = await execute(
     process.platform === "win32" ? "python" : "python3",
@@ -850,13 +846,11 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
     if (baseline === undefined || edited === undefined)
       throw new Error("the fixture has two checkpoints");
     const text = "x\n";
-    // In the state directories from the start, so seeded.
     const kept = [
       `${HOME}/.local/share/notes/storage/salt`,
       `${HOME}/.local/share/notes/hsts-storage.sqlite`,
       `${HOME}/.config/notes/GPUCache/data_0`,
     ];
-    // Written during the capture outside them; the font cache is the desktop's.
     const written = [
       `${HOME}/.config/MuseScore/MuseScore3.ini`,
       `${HOME}/.local/share/MuseScore/MuseScore3/session`,
@@ -918,7 +912,6 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
       "~/.config/notes/GPUCache",
     ])
       expect(runtime).toContain(path);
-    // Desktop caches are left out, and paths collapse to the folder that holds them.
     const listed = result.limitations.join("\n");
     for (const path of ["fontconfig", "MuseScore3/session", "storage/salt"])
       expect(listed).not.toContain(path);
@@ -934,7 +927,6 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
   });
 });
 
-/** The fixture with a profile lock and a document lock written by `edited`, and its notes folder held open. */
 const lockedCapture = (): DesktopApplicationCapture => {
   const local = capture();
   const [baseline, edited] = local.state.checkpoints;
@@ -1022,7 +1014,6 @@ describe("exportDesktopApplication of lock files and folders the app held files 
     expect(leftOut[0]).toContain(
       "~/.config/notes/.lock, ~/Documents/.~lock.today.txt#.",
     );
-    // Nothing else calls them seeded.
     expect(
       result.limitations.filter((limitation) => limitation.includes(".lock")),
     ).toEqual(leftOut);
@@ -1046,7 +1037,6 @@ describe("exportDesktopApplication of lock files and folders the app held files 
     if (baseline === undefined || edited === undefined)
       throw new Error("the fixture has two checkpoints");
     const text = "x\n";
-    // Under folders whose names start with a dot, which made them look like an app's locks.
     const projects = [
       `${HOME}/Projects/.repo/Cargo.lock`,
       `${HOME}/.dotfiles/web/yarn.lock`,
@@ -1126,7 +1116,6 @@ describe("exportDesktopApplication of a lock named for the file beside it", () =
       [`${documents}/household.gnucash`, "<gnc-v2/>\n"],
       [`${documents}/household.gnucash.LCK`, "x\n"],
       [`${documents}/household.gsb`, "<Grisbi/>\n"],
-      // Grisbi's lock is empty.
       [`${documents}/.household.gsb.lock`, ""],
       [`${documents}/notes.lck`, "x\n"],
       [`${documents}/.notes.lock`, "x\n"],
@@ -1186,14 +1175,12 @@ describe("exportDesktopApplication of a lock named for the file beside it", () =
       expect(await exists(join(directory, "envs/notes/seed", lock))).toBe(
         false,
       );
-      // The text seeds the app respells at boot do not name it either.
       expect(module).not.toContain(lock);
       expect(leftOut).toContain(`~/${lock}`);
     }
   });
 });
 
-/** The locked capture with `written` files added at `edited`, each a state file, held open, or neither, with its mode. */
 const withWritten = (
   written: readonly (readonly [
     string,
@@ -1243,7 +1230,6 @@ it("keeps captured seed modes and omits Poedit and Lucene runtime locks", async 
   const index = `${HOME}/.local/share/notes/TranslationMemory`;
   const { result, directory } = await exportLocked(
     withWritten([
-      // wxWidgets' single-instance lock, which holds a PID and must stay 0600.
       [`${HOME}/poedit.lock`, "4242\n", "opened", 0o600],
       [`${index}/write.lock`, "", "state", 0o644],
       [`${index}/segments_2`, "seg\n", "state", 0o644],
@@ -1269,7 +1255,6 @@ it("keeps captured seed modes and omits Poedit and Lucene runtime locks", async 
       limitation.startsWith("Left out of the seed: lock files"),
     ),
   ).toContain("~/.local/share/notes/TranslationMemory/write.lock");
-  // Nothing tells the agent to own the home's lock.
   expect(
     result.limitations.filter((limitation) =>
       limitation.includes("~/poedit.lock"),
@@ -1291,7 +1276,6 @@ describe("exportDesktopApplication of the app's logs", () => {
     const logLine = "os_version = 7.0.0-1014-aws\n";
     const history = "Ada: Hello\nLin: Welcome\n";
     const freeplane = `${HOME}/.config/notes/1.7.x/logs/log.0`;
-    // QElectroTech's log in its own folder, which it holds open as it does its settings.
     const qet = `${HOME}/.qet`;
     const selected = `${HOME}/.config/notes/notes.log`;
     const document = `${HOME}/Documents/build.log`;
@@ -1303,7 +1287,6 @@ describe("exportDesktopApplication of the app's logs", () => {
       [`${qet}/qelectrotech.conf`, "[ui]\n", "opened"],
       [selected, logLine, "state"],
       [document, logLine, "neither"],
-      // LevelDB's write-ahead logs hold saved writes, in browser storage or not.
       [
         `${HOME}/.config/notes/Local Storage/leveldb/000003.log`,
         logLine,
@@ -1414,7 +1397,6 @@ describe("exportDesktopApplication of the app's logs", () => {
 
 describe("exportDesktopApplication of LibreOffice's recovery list", () => {
   it("leaves the documents to recover out of a seeded registrymodifications.xcu, and says so", async () => {
-    // LibreOffice lists the documents it has open while it runs; seeded, it starts into recovery instead of its window.
     const registry = `${HOME}/.config/notes/registrymodifications.xcu`;
     const kept =
       '<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="FirstRun" oor:op="fuse"><value>false</value></prop></item>';
@@ -1470,7 +1452,6 @@ describe("exportDesktopApplication of LibreOffice's recovery list", () => {
     expect(await readFile(join(directory, "README.md"), "utf8")).toContain(
       `\`${named}\``,
     );
-    // The recovery item held the home; with it gone nothing was rewritten for the identity.
     expect(result.normalized_result).toMatchObject({ scrubbed_files: [] });
   });
 });
@@ -1484,7 +1465,6 @@ const VERIFIED_KEY: AptRepository["signing_key"] = {
   fingerprint: "4AC441BE68B4ADAB7439FBF9BA300B7755AFCFAE",
 };
 
-/** The fixture app installed as Typora is: Electron, from its flat vendor repository. */
 const vendorCapture = (
   signingKey: AptRepository["signing_key"],
 ): DesktopApplicationCapture => {
@@ -1789,7 +1769,6 @@ describe("exportDesktopApplication from a vendor repository", () => {
   });
 });
 
-/** The fixture app as VariCAD is installed: from its downloaded .deb, which no apt source lists. */
 const packageFileCapture = (): DesktopApplicationCapture => {
   const local = capture();
   return {
@@ -1901,7 +1880,6 @@ const APPIMAGE_INSTALL = {
   architecture: "arm64",
 } as const;
 
-/** The fixture capture of an app a build computer extracted from an AppImage and launched by its entry. */
 const downloadCapture = (program = APP_RUN): DesktopApplicationCapture => {
   const local = capture();
   return {
@@ -2057,7 +2035,6 @@ describe("exportDesktopApplication from a download", () => {
       ].join("\n"),
       join(directory, "envs/notes/notes_app.py"),
     ]);
-    // The docstring is the module's one expression; the URL is data only in Download's literal.
     expect(JSON.parse(stdout)).toEqual({ urls: [url], expressions: 1 });
   });
 
@@ -2128,7 +2105,6 @@ describe("exportDesktopApplication home paths", () => {
       throw new Error("the fixture has two checkpoints");
     const rc = `${HOME}/.config/notesrc`;
     const text = "[General]\nShowTipOfDay=false\n";
-    // The inventory names it before it exists, as it names the app's folders.
     const folder = await writeCaptureFolder(
       {
         ...local,
@@ -2258,7 +2234,6 @@ describe("exportDesktopApplication home paths", () => {
   });
 });
 
-/** Export the seed-then-end capture, or `recorded` with the retained `content` beside the note's, launched from a desktop entry with `exec`, seeded at `seed`. */
 const exportSeeded = async (
   exec: string | null,
   {
@@ -2318,17 +2293,11 @@ const exportSeeded = async (
   };
 };
 
-/** The limitations on what the launch opens, found by the lead their formatter gives them. */
 const launchLimitations = (limitations: readonly string[]) =>
   limitations.filter((line) =>
     line.includes("The app opens no document at launch"),
   );
 
-/**
- * The seed-then-end capture of an app whose titles name no file, given the
- * note and `~/.config/MuseScore`, a link to `target`, as state paths, with
- * MuseScore's settings there from the start.
- */
 const linkedSettingsCapture = (target: string): DesktopApplicationCapture => {
   const base = seedEndCapture();
   const [baseline, ...later] = base.state.checkpoints;
@@ -2365,7 +2334,6 @@ const linkedSettingsCapture = (target: string): DesktopApplicationCapture => {
 
 describe("exportDesktopApplication launch document by a title", () => {
   it("opens the one document when a title shows its folder's path, which names no dconf file", async () => {
-    // CherryTree's title shows the document's folder, whose path holds the segment "user".
     const base = seedEndCapture();
     const [baseline, seed, ...later] = base.state.checkpoints;
     if (baseline === undefined || seed === undefined)
@@ -2471,8 +2439,6 @@ describe("exportDesktopApplication launch document", () => {
         recorded: linkedSettingsCapture(`${HOME}/${target}`),
       });
 
-      // The selected link is ~/.config/MuseScore, so the settings keep that
-      // spelling and the note stays the one document.
       expect(result.normalized_result).toMatchObject({
         seed_files: expect.arrayContaining([
           "Documents/today.txt",

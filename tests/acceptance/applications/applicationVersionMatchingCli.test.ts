@@ -484,7 +484,6 @@ cliTest(
           ),
         );
     const base = await analyze("base", "1.0.0", util.v1);
-    // Only package.json differs: both JavaScript files are byte-identical.
     const bumped = await analyze("bumped", "1.0.1", util.v1);
     const edited = await analyze("edited", "1.0.1", util.v2);
     const baseExports = exportsOf(base);
@@ -509,7 +508,6 @@ cliTest(
       ),
     ).toEqual([]);
 
-    // An edited file's export is not paired by name alone.
     const changed = await compare(base, edited);
     const utilExport = baseExports.find(({ observations }) =>
       observations.some(
@@ -630,14 +628,12 @@ ipcMain.handle("new", () => 1);
           match: expect.objectContaining({ basis: "semantic-key" }),
         }),
       ]);
-    // A window receiver has no identity across versions.
     for (const channel of ["moved", "scoped"])
       for (const kind of ["ipc-handler", "ipc-channel"])
         expect(literal.statuses(channel, kind), `${kind} ${channel}`).toEqual([
           "unknown matched",
         ]);
     expect(literal.statuses("edited")).toEqual(["changed matched"]);
-    // The registration is the same, but the function it names was not compared.
     expect(literal.statuses("referenced")).toEqual(["unknown matched"]);
     expect(literal.statuses("repeated")).toEqual(
       Array.from({ length: 4 }, () => "unknown ambiguous"),
@@ -661,7 +657,6 @@ ipcMain.handle(process.env.CHANNEL, () => 1);
       expect(dynamic.statuses("wrapped", kind), kind).toEqual([
         "unknown matched",
       ]);
-    // Two versions each of the wrapper's own site and the dynamic channel.
     expect(dynamic.statuses(null)).toEqual(
       Array.from({ length: 4 }, () => "unknown unmatched"),
     );

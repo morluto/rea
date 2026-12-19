@@ -55,7 +55,6 @@ import {
   type PickleNode,
 } from "./PickleWalker.js";
 
-/** Facts and read accounting for a PyTorch checkpoint or standalone pickle. */
 export interface PickleArtifact {
   readonly format: "pytorch-zip" | "pytorch-legacy" | "pickle";
   readonly version: number | null;
@@ -64,7 +63,6 @@ export interface PickleArtifact {
   readonly tensor_data_offset: number | null;
   readonly metadata: [];
   readonly tensors: ModelTensor[];
-  /** False when a tensor rebuild call could not be read, so rows omit tensors. */
   readonly tensors_complete: boolean;
   readonly limitations: string[];
   readonly pickle: PickleFacts;
@@ -75,21 +73,18 @@ export interface PickleArtifact {
   readonly bytes_read: number;
 }
 
-/** torch.save's legacy (non-ZIP) format begins with this pickled integer. */
 const LEGACY_MAGIC = 0x1950a86a20f9469cfc6cn;
 const LEGACY_PROTOCOL = 1001n;
 const FEED_SLICE = 4 * 1024 * 1024;
 const RECORD_TEXT_BYTES = 4096;
 const MODEL_OPERATION = "inspect_model_artifact";
 
-/** Feed one complete or growing stream in bounded slices so cancellation is observed. */
 const feedSlices = async (
   walker: PickleWalker,
   bytes: Buffer,
   final: boolean,
   signal: AbortSignal | undefined,
 ): Promise<boolean> => {
-  // The slice grows monotonically so one operand larger than a slice still completes.
   let end = walker.position;
   for (;;) {
     assertArtifactReadActive(signal);
@@ -101,10 +96,8 @@ const feedSlices = async (
   }
 };
 
-/** A contiguous, hashed-on-demand file prefix bounded by the model header allowance. */
 class FilePrefix {
   buffer = Buffer.alloc(0);
-  /** Bytes read outside the contiguous prefix, such as legacy storage counts. */
   extraBytes = 0;
 
   constructor(
@@ -175,7 +168,6 @@ const readExactly = async (
   }
 };
 
-/** Stream the file from `from` into `hash`; bytes before it were hashed by the caller. */
 const hashRemainder = async (
   file: FileHandle,
   size: number,
@@ -192,7 +184,6 @@ const hashRemainder = async (
   }
 };
 
-/** Storage references in first-appearance order; later conflicting declarations keep the first. */
 const storageReferences = (
   walker: PickleWalker,
 ): Map<string, StorageReference> => {
@@ -205,14 +196,12 @@ const storageReferences = (
   return byKey;
 };
 
-/** Shared tensor and storage interpretation of a walked data stream. */
 const interpret = (
   data: PickleWalker,
   record: (key: string) => StorageRecord | undefined,
   budget: ModelReportBudget,
   references: ReadonlyMap<string, StorageReference> = storageReferences(data),
 ) => {
-  // Every storage persistent ID is inventoried and checked, whether or not a tensor uses it.
   const storages = storageRows([...references.values()], record, budget);
   const {
     tensors: placed,
@@ -246,10 +235,8 @@ const interpret = (
   };
 };
 
-/** Facts a reader has completed, offered before full-file hashing can fail or be cancelled. */
 export type RetainPickleFacts = (facts: PickleArtifact) => void;
 
-/** Standalone pickle or legacy torch.save file, read as a sequential prefix. */
 export const readPickleFile = async (
   file: FileHandle,
   size: number,
@@ -275,9 +262,7 @@ export const readPickleFile = async (
         ))
       )
         break;
-      if (prefix.complete)
-        // An empty remainder: the stream has no opcode at all.
-        walker.feed(Buffer.alloc(0), true);
+      if (prefix.complete) walker.feed(Buffer.alloc(0), true);
       await prefix.grow();
     }
     streams.push({ walker, role, length: walker.position });
@@ -359,11 +344,10 @@ export const readPickleFile = async (
           { offset: position },
         );
       const countBytes = await prefix.readAt(position, 8);
-      const elements = new BinaryReader(
-        countBytes,
-        byteOrder !== "big",
-        MODEL_FORMAT,
-      ).word(0, 64);
+      const elements = new BinaryReader(countBytes, true, MODEL_FORMAT).word(
+        0,
+        64,
+      );
       if (
         reference.elementCount !== null &&
         elements !== reference.elementCount
@@ -505,7 +489,6 @@ const readMember = async (
   return Buffer.concat(chunks, length);
 };
 
-/** PyTorch's ZIP checkpoint layout: `<prefix>/data.pkl` plus `<prefix>/data/<key>` records. */
 export const readPytorchZip = async (
   path: string,
   source: StableRegularFileDescriptor,
@@ -516,7 +499,6 @@ export const readPytorchZip = async (
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
   const memberCount = operationZipMemberCount(process.env);
-  // No directory read may exceed what a report could retain.
   const reader = new ZipArtifactReader(
     path,
     "zip",
@@ -541,7 +523,6 @@ export const readPytorchZip = async (
         ? zipMemberCountConstraint(MODEL_OPERATION, cause, memberCount)
         : undefined;
     if (count !== undefined) throw count;
-    // An encrypted or otherwise unsupported archive feature is outside this reader's coverage.
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable"
@@ -569,7 +550,6 @@ const readPytorchArchive = async (
   const budget = new ModelReportBudget();
   const files: ArtifactEntry[] = [];
   const dataEntries: ArtifactEntry[] = [];
-  // Each listed name may become a record row; charge it as it is enumerated.
   for await (const entry of reader.entries(signal))
     if (entry.kind === "file") {
       budget.charge(128 + 2 * entry.path.length);
@@ -617,17 +597,17 @@ const readPytorchArchive = async (
         );
         bytesRead += entry.compressedSize ?? bytes.length;
         try {
-          value = decodeStrictUtf8(bytes, "preserve").trim();
+          value = decodeStrictUtf8(bytes, "preserve");
         } catch {
           rejectModel(`PyTorch archive record ${entry.path} is not UTF-8 text`);
         }
+        if (role !== "byteorder") value = value.trim();
       } else
         limitations.push(
           `PyTorch archive record ${entry.path} exceeds ${String(RECORD_TEXT_BYTES)} bytes; its value was not read.`,
         );
       values.set(role, value);
     }
-    // The row and its name were charged at enumeration.
     budget.charge(2 * (value?.length ?? 0));
     addRecord(entry, role, value);
   }
@@ -688,6 +668,13 @@ const readPytorchArchive = async (
     limitations.push(
       "Archive records with role other were listed but not interpreted.",
     );
+  const constantsEntry = files.find(
+    (entry) => entry.path === `${prefix}/constants.pkl`,
+  );
+  if (constantsEntry !== undefined)
+    limitations.push(
+      `REA skipped ${constantsEntry.path}. Tensor and storage coverage excludes that stream.`,
+    );
   limitations.push(
     "Storage bytes are ZIP records, so tensor file_offset is null; data_offset is relative to the storage record and source_offset is relative to data.pkl.",
   );
@@ -707,7 +694,7 @@ const readPytorchArchive = async (
     tensor_data_offset: null,
     metadata: [],
     tensors: interpreted.rows,
-    tensors_complete: interpreted.complete,
+    tensors_complete: interpreted.complete && constantsEntry === undefined,
     limitations: [
       ...facts.limitations,
       ...limitations,
