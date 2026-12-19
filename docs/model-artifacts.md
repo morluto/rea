@@ -304,12 +304,25 @@ link to complete parent Evidence when messages are omitted. Page offsets count f
 matches, while row indices retain their original scope. Each page carries source
 identity, header coverage, array omissions, unknowns and parent Evidence links.
 
-Pages read historical retained facts without reopening the model. Complete
-Evidence can also be supplied inline or as a single authenticated Evidence JSON
-record through `source: {"kind": "evidence-file", "path": "/absolute/path/model-record.json"}`.
-CLI Evidence bundles contain a `records` array; import the bundle with
-`import_evidence_bundle` before using retained queries, or save one complete
-record as a standalone Evidence file. A bundle is not a single Evidence record.
+Pages read historical facts without reopening the model. You can supply
+complete Evidence inline or use an `evidence-file` source for a saved record
+or bundle. For example, read a tensor directly from the single-record bundle
+created by the CLI summary command above:
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind": "evidence-file", "path": "/absolute/path/model-evidence.json"},
+  "view": {"kind": "model-artifact", "collection": "tensors",
+           "names": ["output.weight"], "fields": ["name", "shape"]}
+}' --json
+```
+
+For a bundle with multiple records, set `source.evidence_id` to the complete
+model record's ID. In the CLI summary reply, use
+`summary.normalized_result.parent_evidence_id`. The summary's own ID identifies
+a different record. To use a `retained-evidence` source in a new MCP session,
+import the bundle with `import_evidence_bundle` first.
+
 The session owns validated indexes until that Evidence is released; there is no
 live-file result cache or automatic freshness claim.
 Imported reports must retain positional indices and unique names, keys and
