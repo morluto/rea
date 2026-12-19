@@ -311,6 +311,27 @@ class WebsiteObjectReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 2)
 
+    def test_blank_link_hrefs_are_not_current_page_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.css").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex">'
+                '<link rel="stylesheet" href=""><link rel="icon" href="  ">'
+                '<link rel="preload" href><link rel="stylesheet" href="present.css">'
+                '</head><body><h1>Guide</h1><a href="">Here</a>'
+                '<template><link rel="stylesheet" href=""></template>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("index.html:")],
+            ["index.html: empty href on <link>"] * 3,
+        )
+        self.assertEqual(references, 2)
+
     def test_object_data_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
