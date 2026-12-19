@@ -681,6 +681,17 @@ def source_catalog(root):
     return catalog
 
 
+def unique_catalog_entries(catalog, path):
+    """Yield authored entries with unique context and message identifiers."""
+    seen = set()
+    for entry in catalog:
+        key = entry.msgctxt, entry.msgid
+        if key in seen:
+            raise ValueError(f"{path}: Duplicate message: {key!r}")
+        seen.add(key)
+        yield key, entry
+
+
 def extract_catalogs(root, check=False, *, inspect_catalog=None):
     """Refresh standard catalogs, preserving translations/comments and archiving removed text."""
     inventory = languages(root)
@@ -698,15 +709,7 @@ def extract_catalogs(root, check=False, *, inspect_catalog=None):
     for language in inventory[1:]:
         path = directory / language["code"] / "messages.po"
         catalog = polib.pofile(path, encoding="utf-8") if path.exists() else polib.POFile(wrapwidth=88)
-        active = set()
-        seen = set()
-        for entry in catalog:
-            key = entry.msgctxt, entry.msgid
-            if key in seen:
-                raise ValueError(f"{path}: Duplicate message: {key!r}")
-            seen.add(key)
-            if not entry.obsolete:
-                active.add(key)
+        active = {key for key, entry in unique_catalog_entries(catalog, path) if not entry.obsolete}
         if active != expected:
             changed.append(path)
         if check and not changed and inspect_catalog is not None:
@@ -755,18 +758,15 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
     path = root / "website/locales" / language["code"] / "messages.po"
     if catalog is None:
         catalog = polib.pofile(path, encoding="utf-8")
-    active_by_key = {}
+    active_keys = set()
     if catalog.metadata.get("Language") != language["code"]:
         raise ValueError(f"{path}: wrong Language header")
     messages, missing = {}, []
     source = {(entry.msgctxt, entry.msgid): entry for entry in template}
-    for entry in catalog:
-        key = entry.msgctxt, entry.msgid
-        if key in active_by_key:
-            raise ValueError(f"{path}: Duplicate message: {key!r}")
-        active_by_key[key] = not entry.obsolete
+    for key, entry in unique_catalog_entries(catalog, path):
         if entry.obsolete:
             continue
+        active_keys.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
         if entry.msgid_plural or entry.msgstr_plural:
@@ -784,7 +784,7 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
             except ValueError as error:
                 raise ValueError(f"{path}: {entry.msgctxt}: invalid inline markup in {entry.msgid[:100]!r}: {error}") from error
         messages[key] = entry.msgstr.strip()
-    missing.extend(key for key in source if not active_by_key.get(key))
+    missing.extend(key for key in source if key not in active_keys)
     if strict and missing:
         raise ValueError(f"{path}: {len(missing)} untranslated/fuzzy messages; first: {missing[0][1][:100]}")
     return messages, missing
