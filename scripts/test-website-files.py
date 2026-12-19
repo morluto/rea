@@ -39,6 +39,25 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-describedby target: named",
         ])
 
+    def test_remaining_aria_reference_attributes_require_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<input aria-invalid="true" aria-errormessage="error&#9;missing-error">'
+                '<button aria-details="missing-details&#10;details">Details</button>'
+                '<span id="error">Required</span><span id="details">More</span>'
+                '<span id="route&nbsp;hint">Route hint</span>'
+                '<nav aria-flowto="missing-next details&#13;route&nbsp;hint"></nav>'
+                '<template><a aria-details="inert-details">Inert</a></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "aria-" in error], [
+            "index.html: missing aria-errormessage target: missing-error",
+            "index.html: missing aria-details target: missing-details",
+            "index.html: missing aria-flowto target: missing-next",
+        ])
+
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
