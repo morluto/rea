@@ -61,6 +61,7 @@
 * **javascript:** resolve package exports and imports wildcard patterns ([#2018](https://github.com/morluto/rea/issues/2018)) ([770ff69](https://github.com/morluto/rea/commit/770ff6979f71df5ec93276ff2fe5543e1d6d5b3a))
 * **jvm:** export Vineflower sources with explicit dependencies ([#3753](https://github.com/morluto/rea/issues/3753)) ([5a742f1](https://github.com/morluto/rea/commit/5a742f13f622360f8f63159d77b582d6174b67ee))
 * **jvm:** identify class files in artifact inspection ([#20812](https://github.com/morluto/rea/issues/20812)) ([ca2428d](https://github.com/morluto/rea/commit/ca2428d12b91cb6f892c8b21a59aedddca242a05))
+* **jvm:** inspect field and method declarations in bounded pages ([#20846](https://github.com/morluto/rea/issues/20846)) ([affefa4](https://github.com/morluto/rea/commit/affefa41872dc82f4f0a618915caa176541f0f33))
 * **jvm:** inventory JAR, WAR and EAR with ZIP readers ([#20813](https://github.com/morluto/rea/issues/20813)) ([c4cbed6](https://github.com/morluto/rea/commit/c4cbed6f8614eca614e72ecc9a07c958a9d98842))
 * **jvm:** report JAR multi-release manifest evidence ([#20822](https://github.com/morluto/rea/issues/20822)) ([f7ea907](https://github.com/morluto/rea/commit/f7ea9072c0d897e8d6928860c9a7921fa66ead7f))
 * **jvm:** report observed standalone class structure ([#20821](https://github.com/morluto/rea/issues/20821)) ([9283788](https://github.com/morluto/rea/commit/92837882f289538c7443e230d06eabca139e675b))
