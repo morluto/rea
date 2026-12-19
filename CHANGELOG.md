@@ -460,6 +460,8 @@
 
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
 
+- During website verification, report missing IDs referenced by accessible names and descriptions. [#21540](https://github.com/morluto/rea/pull/21540). Thanks @2SinceJuly.
+
 - Report Ogg files cut before a compatible Opus header as truncated using the measured file extent. [#21168](https://github.com/morluto/rea/pull/21168). Thanks @XiaoBinGan.
 
 - Check links and IDs inside inline SVG text elements while excluding script and style source from visible page links. [#21219](https://github.com/morluto/rea/pull/21219). Thanks @XiaoBinGan.
