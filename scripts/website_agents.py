@@ -195,7 +195,8 @@ def prepare_markdown(site):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
             elif node.name == "img" and node.has_attr("alt"):
-                node["alt"] = escape_markdown_label(node["alt"])
+                label = escape_entity_prefixes(escape_markdown_label(node["alt"]))
+                node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     destination = urljoin(canonical, node[attribute]).replace(" ", "%20")

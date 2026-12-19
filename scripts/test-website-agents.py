@@ -1,6 +1,7 @@
 """Check the public build artifacts and Markdown content contract."""
 
 import hashlib
+from html import escape
 import json
 from pathlib import Path
 import tempfile
@@ -325,13 +326,14 @@ class AgentPublishingChecks(unittest.TestCase):
         parser = MarkdownIt("commonmark")
         url = "https://rea.tools/guides/demo/trace.png"
         labels = ("array[0] and ](other.png) or [", r"existing \](other.png)", "trailing \\")
+        labels += ("Use &copy; or &#65; with <file> and *literal*",)
         for label in labels:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
                 page = site / "guides/demo/index.html"
                 page.parent.mkdir(parents=True)
                 page.write_text('<html><head></head><body><main><section class="article-section" id="fig">'
-                                f'<h2>Figure</h2><img src="trace.png" alt="{label}">'
+                                f'<h2>Figure</h2><img src="trace.png" alt="{escape(label)}">'
                                 '</section></main></body></html>')
                 prepare_markdown(site)
                 payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
