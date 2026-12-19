@@ -147,11 +147,12 @@ const fields = (bytes: Uint8Array): BinaryReader =>
 const hexBytes = (bytes: Uint8Array): string =>
   Buffer.from(bytes.subarray(0, UNDECODED_HEX_BYTES)).toString("hex");
 
-const ANDROID_SPARSE_SIGNATURE = Buffer.from([0x3a, 0xff, 0x26, 0xed]);
+const ANDROID_SPARSE_SIGNATURE = Buffer.alloc(4);
+ANDROID_SPARSE_SIGNATURE.writeUInt32LE(ANDROID_SPARSE_MAGIC);
 const CUT_ANDROID_SPARSE_SIGNATURE = ANDROID_SPARSE_SIGNATURE.subarray(0, -1);
 
 export const hasAndroidSparseImageMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 4 && fields(prefix).u32(0) === ANDROID_SPARSE_MAGIC;
+  matchesMagic(prefix, ANDROID_SPARSE_SIGNATURE);
 
 export const hasTruncatedAndroidSparseImageMagic = (
   prefix: Uint8Array,
