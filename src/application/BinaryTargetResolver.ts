@@ -117,8 +117,7 @@ import {
 } from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
-  isZipJvmArchiveFormat,
-  zipRootPackageFormat,
+  zipRootPackageSelection,
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
@@ -764,13 +763,11 @@ const zipRootFormatByContent = async (
   size: number,
   read: (position: number, length: number) => Promise<Uint8Array>,
 ) => {
-  const named = zipRootPackageFormat(path);
-  if (
-    (named !== "zip" && !isZipJvmArchiveFormat(named)) ||
-    path.toLowerCase().endsWith(".aab")
-  )
-    return named;
-  return (await zipDeclaresAndroidPackage(size, read)) === true ? "apk" : named;
+  const { format, androidProbe } = zipRootPackageSelection(path);
+  if (androidProbe === null) return format;
+  return (await zipDeclaresAndroidPackage(size, read, androidProbe)) === true
+    ? "apk"
+    : format;
 };
 
 const detectArtifactFormat = async (
