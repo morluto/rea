@@ -235,6 +235,8 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.aria_targets = []
         self.form_targets = []
+        self.form_ids = set()
+        self.datalist_ids = set()
         self.empty_asset_attributes = []
         self.style_references = []
 
@@ -279,6 +281,12 @@ class HtmlReferences(PageMetadata):
         self.references.extend(refresh_references(tag, attrs))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
+        if tag == "form" and identifier:
+            self.form_ids.add(identifier)
+        if tag == "datalist" and identifier:
+            self.datalist_ids.add(identifier)
+        if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and attributes.get("form"):
+            self.form_targets.append((f"{tag}[form]", attributes["form"]))
         if tag == "label" and attributes.get("for"):
             self.form_targets.append(("label[for]", attributes["for"]))
         if tag == "input" and attributes.get("list"):
@@ -581,6 +589,10 @@ def check_site(site):
         for attribute, target in page.form_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing form association {attribute}: {target}")
+            elif attribute.endswith("[form]") and target not in page.form_ids:
+                errors.append(f"{label}: form association {attribute} requires a form: {target}")
+            elif attribute == "input[list]" and target not in page.datalist_ids:
+                errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")

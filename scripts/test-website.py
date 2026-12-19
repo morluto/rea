@@ -1781,6 +1781,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(errors.count("index.html: empty poster on <video>"), 3)
             self.assertIn("index.html: missing local target: missing.png", errors)
 
+    def test_form_owners_and_suggestion_lists_require_the_right_element(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button form="panel">Save</button><input list="panel"><div id="panel"></div>'
+                '<input form="editor" list="choices"><form id="editor"></form><datalist id="choices"></datalist>'
+                '<textarea form="gone"></textarea><div form="ignored"></div>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if "form association" in error], [
+                "index.html: form association button[form] requires a form: panel",
+                "index.html: form association input[list] requires a datalist: panel",
+                "index.html: missing form association textarea[form]: gone",
+            ])
+
     def test_form_associations_resolve_after_later_controls_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
