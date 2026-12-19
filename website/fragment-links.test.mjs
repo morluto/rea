@@ -660,6 +660,7 @@ await test("opening a suggested language by keyboard in a new tab keeps focus on
   const page = await openFragmentPage(
     browser,
     `<!doctype html><base target="_blank"><link rel="alternate" hreflang="en" href="/en/">
+     <style>body { min-height: 300vh } .language-suggestion { position: fixed; bottom: 0 }</style>
      <details class="language-picker">
        <summary>Language</summary>
        <a href="/" data-language="hi" aria-current="true">Hindi</a>
@@ -675,11 +676,22 @@ await test("opening a suggested language by keyboard in a new tab keeps focus on
     );
   const offer = page.locator(".language-suggestion a");
   await offer.focus({ timeout: 3000 });
+  const before = await page.evaluate(() => {
+    window.scrollTo(0, window.innerHeight);
+    return window.scrollY;
+  });
+  assert.ok(before > 0);
+  assert.ok(
+    await page
+      .locator("summary")
+      .evaluate((el) => el.getBoundingClientRect().bottom < 0),
+  );
   const [tab] = await Promise.all([
     page.waitForEvent("popup", { timeout: 3000 }),
     page.keyboard.press("Enter"),
   ]);
   assert.equal(tab.url(), "https://rea.tools/en/");
+  assert.equal(await page.evaluate(() => window.scrollY), before);
   assert.equal(await offer.count(), 0);
   assert.equal(
     await page.evaluate(() => document.activeElement.tagName),
