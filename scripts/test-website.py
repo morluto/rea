@@ -2705,6 +2705,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn("https://example.org/cover.png", AUDIT.external_links(root).links)
             self.assertIn("index.html: missing local target: assets/figures/start.svg?v=2#frame", VERIFY.check_site(site)[3])
 
+    def test_refresh_figure_labels_are_required_before_publishing_an_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<meta http-equiv="refresh" content="0; url=assets/figures/flow.svg#start">'
+                            '<meta http-equiv="refresh" content="0; url=https://example.org/other.svg">')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("flow.svg", "other.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:flow.svg", "Start"), keys)
+            self.assertNotIn(("figure:other.svg", "Start"), keys)
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -1030,6 +1030,9 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        refresh = refresh_target(node.tag, node.attrs)
+        if refresh is not None:
+            references.append(refresh[2])
         for value in references:
             reference = local_reference(value)
             if reference is not None:
