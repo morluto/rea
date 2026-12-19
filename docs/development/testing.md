@@ -199,6 +199,9 @@ no compiled-runtime prerequisite, not a fixed time budget.
 
 `npm run lint` prints errors and a warning summary; `npm run jscpd` prints
 duplication statistics. Complete reports remain in `.cache/static-checks/`.
+To check the installed version or see the available options without scanning,
+run `npm run jscpd -- --version` or `npm run lint:typed -- --help`. Neither
+command creates or refreshes a report; an existing report is from the last scan.
 The fast gate uploads them as `static-check-reports`. Full qualification
 uploads duplication diagnostics from the deep job as
 `static-deep-check-reports`, including after that gate fails. On reruns, both
