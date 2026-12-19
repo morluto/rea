@@ -747,6 +747,8 @@ def check_site(site):
             identifier = element.get("id")
             if identifier is None:
                 continue
+            if not HTML_IDREF_TOKENS.fullmatch(identifier):
+                errors.append(f"{label}: invalid SVG ID {identifier!r}")
             if identifier in identifiers:
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
