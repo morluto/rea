@@ -55,4 +55,24 @@ await test("copying a section link updates the current contents entry", async (t
     null,
     { timeout: 5000 },
   );
+  await page.evaluate(() => {
+    const heading = document.querySelector("#second h2");
+    window.scrollTo(
+      0,
+      heading.getBoundingClientRect().top + window.scrollY - 520,
+    );
+  });
+  await page.waitForFunction(
+    () => {
+      const heading = document.querySelector("#second h2");
+      const top = heading.getBoundingClientRect().top;
+      const current = document.querySelector(".toc a[aria-current]");
+      return (
+        Math.abs(top - 520) < 2 && current?.getAttribute("href") === "#first"
+      );
+    },
+    null,
+    { timeout: 5000 },
+  );
+  assert.equal(await page.evaluate(() => window.location.hash), "#second");
 });

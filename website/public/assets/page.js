@@ -82,7 +82,7 @@ function initializeSectionEnhancements(t) {
       const base = `${window.location.origin}${window.location.pathname}`;
       const url = `${base}${window.location.search}#${section.id}`;
       window.history.replaceState(null, "", `#${section.id}`);
-      syncCurrent();
+      syncCurrent(section.id);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(
           () => announce(t("Link copied")),
@@ -137,19 +137,20 @@ function initializeSectionEnhancements(t) {
     link: links.get(section.id),
   }));
   let scheduled = false;
-  const visibleHashEntry = () => {
-    const selected = entries.find(
-      (entry) => entry.link.hash === window.location.hash,
-    );
-    const selectedTop = selected?.section.getBoundingClientRect().top;
-    return selectedTop !== undefined &&
-      selectedTop >= 0 &&
-      selectedTop < window.innerHeight
-      ? selected
-      : undefined;
+  let copiedLink;
+  const markCurrent = (currentLink) => {
+    entries.forEach(({ link }) => {
+      if (link === currentLink) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    });
   };
   const updateCurrent = () => {
     scheduled = false;
+    if (copiedLink !== undefined) {
+      markCurrent(copiedLink);
+      copiedLink = undefined;
+      return;
+    }
     const offset = Math.max(88, Math.round(window.innerHeight * 0.2));
     let current = entries[0];
     entries.forEach((entry) => {
@@ -157,26 +158,32 @@ function initializeSectionEnhancements(t) {
         current = entry;
       }
     });
-    const selected = visibleHashEntry();
-    if (selected !== undefined) {
-      current = selected;
-    } else if (
+    if (
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      current = entries[entries.length - 1];
+      const selected = entries.find(
+        (entry) => entry.link.hash === window.location.hash,
+      );
+      const selectedTop = selected?.section.getBoundingClientRect().top;
+      current =
+        selectedTop !== undefined &&
+        selectedTop >= 0 &&
+        selectedTop < window.innerHeight
+          ? selected
+          : entries[entries.length - 1];
     }
-    entries.forEach(({ link }) => {
-      if (link === current.link) link.setAttribute("aria-current", "true");
-      else link.removeAttribute("aria-current");
-    });
+    markCurrent(current.link);
   };
   const scheduleUpdate = () => {
     if (scheduled) return;
     scheduled = true;
     window.requestAnimationFrame(updateCurrent);
   };
-  syncCurrent = scheduleUpdate;
+  syncCurrent = (id) => {
+    copiedLink = links.get(id);
+    scheduleUpdate();
+  };
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
