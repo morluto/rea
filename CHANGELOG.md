@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep incompleteness on changed `compare_web_captures` dimensions: a non-null `reason` now marks `total_changes` as a lower bound instead of an exact total.
+
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
