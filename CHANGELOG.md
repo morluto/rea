@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
+
 - Report a macOS package CPIO payload cut inside its odc magic as truncated.
 
 - Report an HFS+ or HFSX volume header cut before its version as truncated.

@@ -102,14 +102,13 @@ export const zipRecordShortfall = async (
     }
   | undefined
 > => {
-  const signatureBytes = ZIP_SIGNATURES[0].length;
   if (
     !Number.isSafeInteger(fileSize) ||
-    fileSize < signatureBytes ||
+    fileSize < ZIP_SIGNATURE_BYTES ||
     fileSize >= ZIP_MAX_FIXED_RECORD_BYTES
   )
     return undefined;
-  const prefix = await read(0, signatureBytes);
+  const prefix = await read(0, ZIP_SIGNATURE_BYTES);
   for (const [signature, requiredBytes, label] of ZIP_RECORD_HEADERS)
     if (signature.every((byte, index) => prefix[index] === byte))
       return fileSize < requiredBytes
