@@ -220,6 +220,8 @@ async function attributeToMain({
   if (baseSha === null || mainCandidates.length === 0) return result;
   const evidence = await api.getStaticEvidence(repository, run, job);
   if (evidence === null) return result;
+  if (evidence.diagnostics.length === 0)
+    return outcome("unknown", "structured_diagnostics_missing_or_invalid");
   const paths = [...new Set(evidence.diagnostics.flatMap(diagnosticPaths))];
   if (paths.length > MAX_PATHS_PER_COMPARISON)
     return outcome("unknown", "diagnostic_path_limit_exceeded");
