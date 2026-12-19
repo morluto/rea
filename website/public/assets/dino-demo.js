@@ -1,5 +1,14 @@
 import { advanceSpeed, simulateSpeed, SPEED_RULE } from "./dino-speed.js";
-import { t } from "./i18n.js";
+
+let t = (message, values = {}) =>
+  message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+    Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
+try {
+  ({ t } = await import("./i18n.js"));
+} catch (cause) {
+  console.error("Dino demo label translation failed", cause);
+}
 
 function initializeDinoDemo(demo) {
   const canvas = demo.querySelector("canvas");
