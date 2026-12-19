@@ -475,7 +475,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         "Installer package magic is not xar!",
         { field: "magic" },
       );
-    metadata.xar.magic = XAR_MAGIC_TEXT;
+    metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
     if (prefix.length < XAR_HEADER_MIN_BYTES) {
       metadata.refusals.push({
         code: "truncated-header",

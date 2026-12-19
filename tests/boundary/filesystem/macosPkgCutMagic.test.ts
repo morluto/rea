@@ -18,6 +18,10 @@ it.each(["x", "xa", "xar"])(
       occurrence_count: 1,
       edge_count: 0,
     });
+    expect(inventory.occurrences[0]?.format_metadata).toHaveProperty(
+      "xar.magic",
+      prefix,
+    );
     expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
       kind: "macos-pkg",
       refusals: [
