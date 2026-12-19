@@ -8,6 +8,8 @@ import { Worker } from "node:worker_threads";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import {
   buildUnityFs,
   encodeUnityLzmaWithEndMarker,
@@ -199,6 +201,30 @@ describe("UnityFS payloads and malformed declarations", () => {
 });
 
 describe("UnityFS unavailable and malformed directories", () => {
+  it("classifies and reports a signature cut before its terminator as truncated", async () => {
+    const bytes = Buffer.from("UnityFS", "latin1");
+    expect(classifyArtifactBytesAtPath("bundle.bin", bytes)).toEqual({
+      kind: "container",
+      format: "unityfs",
+    });
+    const path = await createTestTempFile(
+      "rea-unityfs-cut-",
+      "bundle.bin",
+      bytes,
+    );
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "unityfs",
+        detail: "UnityFS is truncated: header needs 8 bytes; the file has 7",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 7, requiredBytes: 8 },
+      },
+    });
+  });
+
   it("reports cancellation during unavailable-directory coverage", async () => {
     await withReader(
       buildUnityFs(members, { flags: 0x1400 | 0x43 }),

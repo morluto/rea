@@ -578,6 +578,21 @@ schema facts, not row-read targets. REA inspects private copies and leaves
 the source files untouched; obtain a coherent quiescent database/WAL snapshot
 before inspection. See [SQLite snapshots](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md).
 
+## JVM bytecode
+
+For a single class in an archive, select the exact member and keep its
+archive path, release and digest. Extract that member first. A prefix such
+as `org/example/Feature` can also select `FeatureTest` and nested classes.
+Use `inspect_jvm_decompiler` to diagnose the caller's local Vineflower
+launcher. Ask before installing anything.
+
+Use `decompile_jvm_artifact` with the absolute class, JAR or ZIP path, a
+new absolute `output_directory` and only the supplied `classpath` files.
+Keep the manifest and diagnostics. Check missing methods and surprising
+declarations against the original bytecode. Emitted Java can hide bridge
+methods or depend on missing classes, even after a successful exit.
+See [JVM source export](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/jvm-analysis.md).
+
 ## Recorded Linux crashes
 
 Use `inspect_recorded_crash` with an explicit Linux x86-64 ELF core path to
@@ -1131,9 +1146,11 @@ confirm each in the disassembly before citing it. Windows Ghidra P0 admits raw i
 
 Intel HEX, S-record, UF2 and DfuSe files are containers, not raw images:
 `inspect_artifact` lists address regions (UF2 per familyID, DfuSe per element
-with its alternate setting), and `extract_artifact` writes each region. Open an
-extracted region as `raw-binary` with its start address as `entry_point`. UF2
-numbering gaps leave coverage unknown; a DfuSe suffix CRC mismatch follows
+with its alternate setting), and `extract_artifact` writes each region. A
+region can hold data or a vector table. Use the default raw mapping only
+when file offset zero is a confirmed code entry. For Cortex-M, follow the
+[region analysis steps](https://github.com/morluto/rea/blob/main/docs/hex-records.md#analyzing-a-region).
+UF2 numbering gaps leave coverage unknown; a DfuSe suffix CRC mismatch follows
 `integrity_policy`. See [UF2 and DfuSe](https://github.com/morluto/rea/blob/main/docs/uf2-dfuse.md).
 
 ### Function annotations in Ghidra

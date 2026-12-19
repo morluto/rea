@@ -1095,3 +1095,37 @@ it("inherits xml:space for publisher text until the field resets it", async () =
     description: "    first\n    second\n",
   });
 });
+
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a NuGet package cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseFixture(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "nuget-nupkg",
+        detail: "NuGet package ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a short retained prefix of a longer NuGet file unrecognized", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseNugetNupkg(
+    bufferByteSource(bytes, 2),
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "nuget-nupkg" },
+  });
+});

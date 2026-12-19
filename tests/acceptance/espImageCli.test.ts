@@ -9,6 +9,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
+  appDescriptor,
   esp8266Image,
   espChecksum,
   espImage,
@@ -152,7 +153,15 @@ cliTest.for(cases)(
         .filter((row) => row.logical_path !== ".")
         .map((row) => row.logical_path),
     ).toEqual(segments);
-    expect(inspection.next_probes).toEqual([]);
+    if (role === "app") {
+      expect(inspection.next_probes).toMatchObject([
+        {
+          operation: "inspect_artifact",
+          authority: "artifact-bytes",
+          rationale: expect.stringMatching(/ELF.*path.*app_elf_sha256/u),
+        },
+      ]);
+    } else expect(inspection.next_probes).toEqual([]);
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
@@ -170,6 +179,23 @@ cliTest.for(cases)(
         bytes.subarray(first.offset, first.offset + first.length),
       ),
     ).toBe(0);
+  },
+);
+
+cliTest(
+  "skips the build comparison for incomplete or empty ESP identifiers",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-elf-");
+    const data = appDescriptor({ elfSha256: "00".repeat(32) });
+    const image = espImage({ segments: [{ address: 0x3c00_0020, data }] });
+    for (const bytes of [image.subarray(0, 32 + 175), image]) {
+      const path = join(directory, "app.bin");
+      await writeFile(path, bytes);
+      const { inspection } = readArtifactInspection(
+        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+      );
+      expect(inspection.next_probes).toEqual([]);
+    }
   },
 );
 
@@ -249,6 +275,9 @@ cliTest(
         signature_sector_offset: 4096,
         descriptor: { kind: "app", project_name: "rea_esp_fixture" },
       });
+      expect(summary.summary.inspection?.unexplored_branches).toMatchObject([
+        { detail: "This inspection covered only the selected input." },
+      ]);
       const mcpEspRoot = summary.summary.root_format_metadata;
       const view = await inspectRetainedOccurrences(
         call,
@@ -337,7 +366,13 @@ cliTest(
       const cliEspRun = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
-      const cliEspGraph = readArtifactInspection(cliEspRun).graph;
+      const { graph: cliEspGraph, inspection } =
+        readArtifactInspection(cliEspRun);
+      expect(
+        summary.summary.inspection?.unexplored_branches.map(
+          (branch) => branch.next_probe,
+        ),
+      ).toEqual(inspection.next_probes);
       expect(
         cliEspGraph.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,

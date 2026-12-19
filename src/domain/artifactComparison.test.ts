@@ -742,6 +742,49 @@ const recordObservation = (
   return commit(inventory);
 };
 
+it("keeps missing stored JAR names unknown when reading historical Evidence", () => {
+  const jar = (recorded: boolean) => {
+    const { inventory } = relationInventory();
+    const root = inventory.occurrences[0]!;
+    inventory.manifest.root_format = "jar";
+    inventory.nodes.find(
+      (node) => node.artifact_id === root.artifact_id,
+    )!.format = "zip";
+    root.artifact_format = "jar";
+    root.artifact_kind = "container";
+    root.format_metadata = {
+      kind: "jar-manifest",
+      status: "absent",
+      multi_release: false,
+      manifest_path: null,
+      limit_bytes: null,
+      ...(recorded ? { stored_name_overrides: "recorded" as const } : {}),
+    };
+    if (recorded)
+      inventory.occurrences[1]!.format_metadata = {
+        kind: "jar-entry",
+        stored_name: "other.js",
+      };
+    return commit(inventory);
+  };
+  const saved = jar(false);
+  const fresh = jar(true);
+  for (const [left, right] of [
+    [saved, fresh],
+    [fresh, saved],
+  ] as const) {
+    const result = compareArtifacts(left, right);
+    expect(result.status).toBe("unknown");
+    expect(result.changes).toContainEqual(
+      expectedPathChange("one.js", "unknown", "availability"),
+    );
+    expect(result.changes).toContainEqual(
+      expectedPathChange("two.js", "unknown", "availability"),
+    );
+  }
+  expect(compareArtifacts(fresh, fresh).status).toBe("unchanged");
+});
+
 it("compares MetaTrader resource declarations with identical payload bytes", () => {
   const resource = {
     kind: "mql-program-entry",

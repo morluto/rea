@@ -37,6 +37,9 @@ describe("artifactNameSelection", () => {
     expect(artifactNameForClassification("disk.DMG", "blob.bin")).toBe(
       "disk.DMG",
     );
+    expect(artifactNameForClassification("firmware.MBN", "blob.bin")).toBe(
+      "firmware.MBN",
+    );
   });
 
   it("falls back to canonicalPath when selectedPath has no recognized format suffix", () => {

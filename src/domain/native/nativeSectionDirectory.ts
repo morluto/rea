@@ -6,7 +6,10 @@ import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
-import { elfFixedHeaderWidth, requireElfMagic } from "../elfFixedHeader.js";
+import {
+  ELF_IDENTIFICATION_BYTES,
+  readElfHeaderLayout,
+} from "../elfFixedHeader.js";
 import { readElfSectionHeader } from "../elfSectionHeader.js";
 import { readElfProgramHeader } from "../elfProgramHeader.js";
 import { observePeCoffFrame, PE_COFF_FRAME_BYTES } from "../peCoffHeader.js";
@@ -19,7 +22,10 @@ import {
   readElfTableDeclarations,
   validateElfDeclaredRanges,
 } from "../elfDeclaredRanges.js";
-import { readPeOptionalHeaderStructure } from "../peOptionalHeader.js";
+import {
+  readPeOptionalHeaderStructure,
+  requirePeOptionalHeaderExtent,
+} from "../peOptionalHeader.js";
 import {
   BinaryFormatFailure,
   rejectMalformedBinary as reject,
@@ -156,10 +162,14 @@ export function* readElfSectionDirectory(
   const maximumSourceAndDecodedNamesBytes = budgets.sourceAndDecodedNamesBytes;
   const request = (fileSize: number, offset: bigint, size: bigint) =>
     directoryRequest(fileSize, offset, size, structureBytes);
-  const prefix = yield request(fileSize, 0n, BigInt(Math.min(fileSize, 16)));
-  requireElfMagic(prefix);
-  const headerSize = elfFixedHeaderWidth(prefix[4] === 1 ? 32 : 64);
-  const bytes = yield request(fileSize, 0n, BigInt(headerSize));
+  const prefix = yield request(
+    fileSize,
+    0n,
+    BigInt(Math.min(fileSize, ELF_IDENTIFICATION_BYTES)),
+  );
+  const layout = readElfHeaderLayout(prefix, fileSize);
+  if (!layout.ok) throw layout.error;
+  const bytes = yield request(fileSize, 0n, BigInt(layout.value.minimumSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);
   if (!parsed.ok) return reject(parsed.error);
   const { header, programs, sections: sectionTable } = parsed.value;
@@ -443,12 +453,10 @@ export function* readPeSectionDirectory(
     symbolTableOffset,
     symbolCount,
   } = parsedCoff.value;
+  const optionalOffset = pe + PE_COFF_FRAME_BYTES;
+  requirePeOptionalHeaderExtent(fileSize, optionalOffset, optionalSize);
   const optional = readPeOptionalHeaderStructure(
-    yield request(
-      fileSize,
-      BigInt(pe + PE_COFF_FRAME_BYTES),
-      BigInt(optionalSize),
-    ),
+    yield request(fileSize, BigInt(optionalOffset), BigInt(optionalSize)),
   );
   if (!optional.ok) {
     switch (optional.error.reason) {
@@ -466,7 +474,7 @@ export function* readPeSectionDirectory(
   }
   const { bits } = optional.value;
   const { sectionTableOffset, sectionTableBytes } = peSectionTableExtent(
-    pe + PE_COFF_FRAME_BYTES,
+    optionalOffset,
     optionalSize,
     count,
   );

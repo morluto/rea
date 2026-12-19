@@ -24,7 +24,6 @@ public actor ReaDeclFixtureActor {
 }
 
 
-// Distinct same-leaf protocols and conforming types exercise both parent chains.
 public enum ReaNestedA {
   public protocol Requirement { func nestedValue() -> Int }
   public struct Implementation: Requirement {
