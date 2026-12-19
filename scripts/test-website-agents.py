@@ -608,13 +608,15 @@ class AgentPublishingChecks(unittest.TestCase):
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Guide</h2><p>---</p><p>___</p><p>_ _ _</p>'
                             '<p>--<span>-</span></p><p>_<span>_</span> <span>_</span></p><hr>'
+                            '<ul><li>___</li></ul><div>---</div>'
                             '<pre>---</pre></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
                 self.assertEqual(len(rendered.select("hr")), 1)
-                self.assertEqual([p.text for p in rendered.select("p")][:5], ["---", "___", "_ _ _", "---", "__ _"])
+                self.assertEqual([p.text for p in rendered.select("p")][:6], ["---", "___", "_ _ _", "---", "__ _", "---"])
+                self.assertEqual([item.text for item in rendered.select("li")], ["___"])
                 self.assertEqual(rendered.select_one("pre code").text, "---\n")
 
     def test_literal_hash_lines_do_not_create_markdown_headings(self):
