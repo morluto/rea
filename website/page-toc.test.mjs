@@ -375,3 +375,58 @@ await test("reading progress adjusts when a disclosure adds content below the re
     { timeout: 2000 },
   );
 });
+
+await test("contents use a visible heading after a hidden heading in the same section", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const sections =
+    ["first", "second", "third"]
+      .map(
+        (id) =>
+          `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
+      )
+      .join("") +
+    '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><h2>Visible heading</h2></section>';
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html lang="en"><head><script src="/assets/page.js" defer></script></head><body><main id="main"><article class="article">${sections}</article></main></body></html>`,
+      });
+    if (url.pathname === "/assets/page.js" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.goto(`${origin}/`);
+  await page.locator(".toc a").first().waitFor();
+  assert.deepEqual(await page.locator(".toc a").allTextContents(), [
+    "first",
+    "second",
+    "third",
+    "Visible heading",
+  ]);
+  assert.equal(
+    await page.locator("#variants h2[hidden] .anchor-btn").count(),
+    0,
+  );
+  assert.equal(
+    await page.locator("#variants h2[hidden]").getAttribute("aria-label"),
+    null,
+  );
+  assert.equal(
+    await page.locator("#variants h2:not([hidden]) .anchor-btn").count(),
+    1,
+  );
+  assert.equal(
+    await page.locator("#variants h2:not([hidden])").getAttribute("aria-label"),
+    "Visible heading",
+  );
+});
