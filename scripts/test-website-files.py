@@ -378,6 +378,38 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         self.assertIn("index.html: missing HTML fragment: #missing", errors)
         self.assertEqual(references, 7)
 
+    def test_svg_stylesheet_content_reports_missing_local_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<style>/* url("commented.png") */'
+                '.present{background:url("present.png")}'
+                '.missing{background:url("missing.png")}'
+                '@import "missing.css";'
+                '.paint{fill:url("#paint")}</style>'
+                '<style><![CDATA[.cdata{background:url("missing-cdata.png")}]]></style>'
+                '<linearGradient id="paint"/></svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing.png",
+                "diagram.svg: missing local target: missing.css",
+                "diagram.svg: missing local target: missing-cdata.png",
+            ],
+        )
+        self.assertEqual(references, 5)
+
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unreadable_html_and_robots_keep_other_errors(self):
