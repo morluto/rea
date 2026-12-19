@@ -2224,7 +2224,11 @@ REA clears `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, and
 `GHIDRA_HEADLESS_JAVA_OPTIONS`. Custom flags injected through these variables
 are not supported configuration. On Windows, REA replaces `JDK_JAVA_OPTIONS`
 with its own isolated home/temp settings and `-XX:-UsePerfData`; on Linux and
-macOS it supplies isolated paths directly to Java. Use the supported heap
+macOS it supplies isolated paths directly to Java. For an identified HotSpot
+VM on Linux or macOS, REA also passes `-XX:-UsePerfData` to the launch helpers
+and the analysis JVM. This keeps Java from leaving shared performance files
+outside the temporary directory. JVM monitoring tools that rely on these
+files cannot use them for these processes. Use the supported heap
 settings above instead of adding a second `-Xmx` through an injection variable.
 
 The Linux/macOS launch sets `-XX:ParallelGCThreads=2` and

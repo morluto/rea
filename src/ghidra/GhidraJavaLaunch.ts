@@ -99,17 +99,18 @@ export const ghidraJavaLaunch = async (options: {
           `bin/${options.platform === "win32" ? "java.exe" : "java"}`,
           options.platform,
         );
-  const isolatedProperties = [
+  const hotSpot =
+    /^(?:OpenJDK|Java HotSpot\(TM\)) (?:64-Bit )?(?:Server|Client|Zero) VM$/u.test(
+      options.javaVmName ?? "",
+    );
+  const isolatedArguments = [
     `-Duser.home=${options.homeRoot}`,
     `-Djava.io.tmpdir=${options.tempRoot}`,
+    ...(hotSpot && options.platform !== "win32" ? ["-XX:-UsePerfData"] : []),
   ];
   const supportArguments = [
-    ...isolatedProperties,
-    ...(/^(?:OpenJDK|Java HotSpot\(TM\)) (?:64-Bit )?(?:Server|Client|Zero) VM$/u.test(
-      options.javaVmName ?? "",
-    )
-      ? ["-Xlog:disable", "-Xlog:all=warning:stderr"]
-      : []),
+    ...isolatedArguments,
+    ...(hotSpot ? ["-Xlog:disable", "-Xlog:all=warning:stderr"] : []),
     "-cp",
     appendCallerPath(supportRoot, "LaunchSupport.jar", options.platform),
     "LaunchSupport",
@@ -194,7 +195,7 @@ export const ghidraJavaLaunch = async (options: {
       "-XX:ParallelGCThreads=2",
       "-XX:CICompilerCount=2",
       "-Djava.awt.headless=true",
-      ...isolatedProperties,
+      ...isolatedArguments,
       "-showversion",
       "-cp",
       appendCallerPath(
