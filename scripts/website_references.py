@@ -121,7 +121,7 @@ def refresh_target(tag, attrs):
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
     if not separator or not re.fullmatch(delay_pattern, delay):
         return None
-    match = re.match(r"[ \t\n\f\r]*(?:url[ \t\n\f\r]*=?[ \t\n\f\r]*)?", target, re.IGNORECASE)
+    match = re.match(r"[ \t\n\f\r]*(?:url[ \t\n\f\r]*=[ \t\n\f\r]*)?", target, re.IGNORECASE)
     start = match.end()
     if start >= len(target):
         return None

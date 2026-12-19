@@ -198,6 +198,7 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             (site / "index.html").write_text(
                 '<meta http-equiv="refresh" content="0; present.html">'
                 '<meta http-equiv="refresh" content="0; missing.html">'
+                '<meta http-equiv="refresh" content="0; url-missing.html">'
                 '<meta http-equiv="refresh" content="5; \'missing-quoted.html\'">'
                 '<meta http-equiv="refresh" content="5">'
                 '<template><meta http-equiv="refresh" content="0; inert.html"></template>',
@@ -209,6 +210,7 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             ]
         self.assertEqual(errors, [
             "index.html: missing local target: missing.html",
+            "index.html: missing local target: url-missing.html",
             "index.html: missing local target: missing-quoted.html",
         ])
 
