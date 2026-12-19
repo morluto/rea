@@ -19,6 +19,8 @@ const BAML_SIGNATURE = Buffer.concat([
   Buffer.from("MSBAML", "utf16le"),
 ]);
 
+export const BAML_SIGNATURE_BYTES = BAML_SIGNATURE.length;
+
 const BAML_FEATURE_LENGTH_BYTES = 4;
 
 export const hasBamlHeader = (prefix: Uint8Array, fileSize: number): boolean =>

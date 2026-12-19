@@ -238,6 +238,8 @@ export interface ArtifactReader {
     | "tar"
     | "ar"
     | "dotnet-resources"
+    | "baml"
+    | "labview-rsrc"
     | "hermes-bytecode"
     | "windows-shortcut"
     | "dds"
