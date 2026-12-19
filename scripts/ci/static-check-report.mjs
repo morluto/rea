@@ -3,9 +3,11 @@ import { statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+
+import { duplicateReportPath } from "./duplicate-report-path.mjs";
 
 const require = createRequire(import.meta.url);
 const mode = process.argv[2];
@@ -261,7 +263,7 @@ try {
     );
     for (const clone of report.duplicates)
       for (const file of [clone.firstFile, clone.secondFile])
-        file.name = relative(process.cwd(), file.name).split(sep).join("/");
+        file.name = duplicateReportPath(process.cwd(), file.name);
     report.reaCheck = { exitCode: result.status };
     await writeFile(reportPath, JSON.stringify(report, null, 2));
     const { sources, clones, percentage } = report.statistics.total;

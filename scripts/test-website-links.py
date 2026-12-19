@@ -356,6 +356,19 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             with patch.object(AUDIT, "github_api", return_value=release):
                 self.assertEqual(AUDIT.probe_url(asset + "?download=1")["status"], "ok")
 
+    def test_empty_github_refs_do_not_fall_back_to_the_default_branch(self):
+        for url in (
+            "https://github.com/example/project/blob//README.md",
+            "https://github.com/example/project/tree//docs",
+            "https://github.com/example/project/raw/refs/heads//guide.md",
+            "https://raw.githubusercontent.com/example/project/refs/tags//guide.md",
+        ):
+            with self.subTest(url=url), patch.object(AUDIT, "github_api", return_value=[]) as lookup:
+                report = AUDIT.probe_url(url)
+                self.assertEqual(report["status"], "broken")
+                self.assertIn("empty ref", report["reason"])
+                lookup.assert_not_called()
+
     def test_github_tree_routes_require_a_directory(self):
         sha = "a" * 40
         base = f"https://github.com/example/project/tree/{sha}"
