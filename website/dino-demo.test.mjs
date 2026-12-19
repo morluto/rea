@@ -262,3 +262,22 @@ await test("modified primary clicks preserve focus and leave the demo idle", asy
   await canvas.click();
   assert.equal(await start.textContent(), "Pause");
 });
+
+await test("the speed check remains available without Path2D", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    delete window.Path2D;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/");
+  assert.deepEqual(errors, []);
+  assert.ok(await page.locator(".dino-fallback").isVisible());
+  assert.ok(await page.locator("canvas").isHidden());
+  assert.ok(await page.locator(".dino-controls").isHidden());
+  await page.locator("[data-speed-check]").click({ timeout: 3000 });
+  assert.equal(
+    await page.locator("[data-speed-updates]").textContent(),
+    "6.000",
+  );
+});
