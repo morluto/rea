@@ -341,8 +341,11 @@ class HeadTitleParser(HTMLParser):
         namespace = self._elements.start(tag, attrs, self_closing=False)
         if tag == "template" and namespace != "html":
             return
-        if tag == "head" or tag in self.HEAD_CONTENT:
+        if tag == "head":
             if not self.body_started and self.head_end_position is None:
+                self.in_head = True
+        elif tag in self.HEAD_CONTENT:
+            if not self.body_started:
                 self.in_head = True
         elif tag != "html" and not self.body_started:
             self._start_body()
