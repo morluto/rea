@@ -393,13 +393,18 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         const detail = `${role} ${memoryOffset === null ? "asset" : "segment"} is truncated: it declares ${String(size)} bytes at offset ${String(fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
         limitations.push(detail);
-        const failure = truncatedArtifactFor("nro", "NRO")(detail, {
+        const extent = {
           offset: fileOffset,
           field: role,
           availableBytes: Math.max(0, fileSize - fileOffset),
           requiredBytes: size,
-        });
-        this.#refusals.set(adapterKey, () => unavailable(detail, failure));
+        };
+        this.#refusals.set(adapterKey, () =>
+          unavailable(
+            detail,
+            truncatedArtifactFor("nro", "NRO")(detail, extent),
+          ),
+        );
       }
       entries.push({
         path,
