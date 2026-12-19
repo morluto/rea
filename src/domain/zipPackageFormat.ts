@@ -70,18 +70,29 @@ const ZIP_RECORD_HEADERS = [
   [ZIP_SIGNATURES[3], ZIP_DATA_DESCRIPTOR_BYTES, "ZIP data descriptor"],
 ] as const;
 
-export const zipRecordShortfall = (
-  prefix: Uint8Array,
+const ZIP_MAX_FIXED_RECORD_BYTES = Math.max(
+  ...ZIP_RECORD_HEADERS.map(([, requiredBytes]) => requiredBytes),
+);
+
+export const zipRecordShortfall = async (
   fileSize: number,
-):
+  read: PositionalRead,
+): Promise<
   | {
       readonly label: string;
       readonly availableBytes: number;
       readonly requiredBytes: number;
     }
-  | undefined => {
-  if (!Number.isSafeInteger(fileSize) || fileSize < 4 || prefix.length < 4)
+  | undefined
+> => {
+  const signatureBytes = ZIP_SIGNATURES[0].length;
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < signatureBytes ||
+    fileSize >= ZIP_MAX_FIXED_RECORD_BYTES
+  )
     return undefined;
+  const prefix = await read(0, signatureBytes);
   for (const [signature, requiredBytes, label] of ZIP_RECORD_HEADERS)
     if (signature.every((byte, index) => prefix[index] === byte))
       return fileSize < requiredBytes
