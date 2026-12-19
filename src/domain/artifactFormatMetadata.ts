@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
+import { jarManifestMetadataSchema } from "./formatMetadata/jarMetadata.js";
 import {
   applePefEntryMetadataSchema,
   applePefMetadataSchema,
@@ -144,6 +145,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  jarManifestMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -297,6 +299,8 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "jar-manifest":
+    "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "dotnet-resources":
     "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
   "dotnet-resources-entry": declaredFields(
