@@ -655,6 +655,23 @@ describe("GodotPckArtifactReader", () => {
     },
   );
 
+  it("reports a cut before the padded data and directory of an aligned pack", async () => {
+    const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
+    const header = pack.subarray(0, 104);
+    header.writeBigUInt64LE(112n, 24);
+    header.writeBigUInt64LE(128n, 32);
+    await withReader(header, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          field: "directory",
+          extent: { availableBytes: 104, requiredBytes: 128 },
+        },
+      });
+    });
+  });
+
   it("keeps an unrepresentable directory offset malformed", async () => {
     const pack = buildGodotPck(4, [{ path: "a.gd", data: "x" }]);
     pack.writeBigUInt64LE((1n << 63n) + 1n, 32);

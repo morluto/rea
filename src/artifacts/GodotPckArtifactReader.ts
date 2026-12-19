@@ -314,15 +314,6 @@ const readGodotPckHeader = async (
       "unavailable",
       `Godot PCK declares unknown pack flags 0x${flags.toString(16)}`,
     );
-  const fileBase =
-    version === 1
-      ? 0
-      : toSafeOffset(
-          fixedReader.word(24, 64),
-          version >= 3 || (flags & PACK_REL_FILEBASE) !== 0 ? start : 0,
-          end,
-          "file base",
-        );
   const directoryOffset = version >= 3 ? fixedReader.word(32, 64) : undefined;
   if (directoryOffset !== undefined && directoryOffset > BigInt(end - start)) {
     const availableBytes = end - start;
@@ -349,6 +340,15 @@ const readGodotPckHeader = async (
       : toSafeOffset(directoryOffset, start, end, "directory");
   if (!godotPckDataStartsAfterHeader(start, version, directory))
     throw formatFailure("directory overlaps the pack header");
+  const fileBase =
+    version === 1
+      ? 0
+      : toSafeOffset(
+          fixedReader.word(24, 64),
+          version >= 3 || (flags & PACK_REL_FILEBASE) !== 0 ? start : 0,
+          end,
+          "file base",
+        );
   const count = new BinaryReader(
     await readArtifactFileBytes("godot-pck", handle, directory, 4, end, signal),
     true,
