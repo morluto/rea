@@ -1041,6 +1041,7 @@
 * **website:** reject directory-style site links that resolve to regular files ([#20939](https://github.com/morluto/rea/issues/20939)) ([9ceb54e](https://github.com/morluto/rea/commit/9ceb54e1127a6733f0fc23ba6e4854ab26e11cee))
 * **website:** reject ignored translation options before rewriting catalogs ([#20979](https://github.com/morluto/rea/issues/20979)) ([3111708](https://github.com/morluto/rea/commit/3111708dbe307eec69614576c4cae797e584625d))
 * **website:** reject nested shared regions before sync discards content ([#21080](https://github.com/morluto/rea/issues/21080)) ([3eaa88f](https://github.com/morluto/rea/commit/3eaa88fa1f777d7da0ef7a5ec32ec4c4e61e1e5e))
+* **website:** reject new pages that collide with generated translation routes ([#21468](https://github.com/morluto/rea/issues/21468)) ([e6f7098](https://github.com/morluto/rea/commit/e6f7098462a09c3bcd42fd49e04446ced67e9a21))
 * **website:** reject trailing slashes on file targets in CSS and Markdown ([#21414](https://github.com/morluto/rea/issues/21414)) ([d1ccfef](https://github.com/morluto/rea/commit/d1ccfefd08ee4f5b8e917b2cf58ebe6c236756ae))
 * **website:** reject translation fields that the renderer cannot substitute ([#21014](https://github.com/morluto/rea/issues/21014)) ([fb476be](https://github.com/morluto/rea/commit/fb476be48342339e70a3378723f987ea068cd3ed))
 * **website:** reject truncated social cards with valid PNG dimensions ([#20954](https://github.com/morluto/rea/issues/20954)) ([0abe1aa](https://github.com/morluto/rea/commit/0abe1aa99e442042bbff8443511dc5b6ee0c2bd1))
