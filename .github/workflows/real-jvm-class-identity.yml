@@ -6,6 +6,7 @@ on:
       - .github/workflows/real-jvm-class-identity.yml
       - scripts/verify/jvm/fetch-vineflower.sh
       - docs/guides/artifacts/jvm-selected-class.md
+      - tests/fixtures/jvm/Document.java
       - tests/fixtures/jvm/Probe.java
       - tests/fixtures/jvm/Word.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
@@ -96,7 +97,9 @@ jobs:
               grep -F "major version: $((release + 44))"
             if [[ "$release" == 8 ]]; then
               "${compiler[@]}" -proc:none -g:none -J-Xmx256m -J-XX:ActiveProcessorCount=2 \
-                -d "$root/$release" tests/fixtures/jvm/Word.java
+                -d "$root/$release" tests/fixtures/jvm/Word.java tests/fixtures/jvm/Document.java
+              "$jdk/bin/jar" --create --file "$root/library.jar" -C "$root/8" sample/Library.class
+              rm "$root/8/sample/Library.class"
               "$home/bin/javap" -verbose "$root/$release/sample/Word.class" |
                 grep -F 'ACC_BRIDGE, ACC_SYNTHETIC'
             fi
@@ -157,21 +160,24 @@ jobs:
       - name: Compare external source views with the original class fixtures
         run: |
           jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
-          word="$REA_TEST_JVM_CLASSES/8/sample/Word.class"
+          classes="$REA_TEST_JVM_CLASSES"
           pair="$REA_TEST_JVM_LIBRARIES/kotlin/Pair.class"
           work="$RUNNER_TEMP/rea-jvm-source"
           if [[ "$RUNNER_OS" == Windows ]]; then
             jdk="$(cygpath -u "$jdk")"
-            word="$(cygpath -u "$word")"
+            classes="$(cygpath -u "$classes")"
             pair="$(cygpath -u "$pair")"
             work="$(cygpath -u "$work")"
           fi
           mkdir "$work"
           bash scripts/verify/jvm/fetch-vineflower.sh "$work/vineflower.jar"
           cd "$work"
+          word="$classes/8/sample/Word.class"
+          document="$classes/8/sample/Document.class"
+          cp "$classes/library.jar" "selected library.jar"
           digest=(sha256sum)
           if [[ "$RUNNER_OS" == macOS ]]; then digest=(shasum -a 256); fi
-          "${digest[@]}" "$word" "$pair" > inputs.sha256
+          "${digest[@]}" "$word" "$pair" "$document" "selected library.jar" > inputs.sha256
           source_view() {
             local output="$1" expected="$2" input="$3"
             shift 3
@@ -192,3 +198,15 @@ jobs:
           grep -F 'val first:' kotlin/Pair.kt
           source_view java Pair.java "$pair" --kt-enable=0
           grep -F ' A getFirst()' java/Pair.java
+          source_view omitted Document.java "$document"
+          source_view supplied Document.java "$document" "--add-external=selected library.jar"
+          source_view missing Document.java "$document" --add-external=absent.jar > missing.log 2>&1
+          grep -F "missing 'absent.jar'" missing.log
+          cmp omitted/Document.java missing/Document.java
+          for view in omitted supplied; do
+            grep -F 'String read(String ' "$view/Document.java"
+            grep -F 'int read(int ' "$view/Document.java"
+          done
+          test "$(grep -Fc '@Override' omitted/Document.java)" -eq 0
+          test "$(grep -Fc '@Override' supplied/Document.java)" -eq 1
+          grep -A1 -F '@Override' supplied/Document.java | grep -F 'String read(String '

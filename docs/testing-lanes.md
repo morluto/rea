@@ -303,9 +303,14 @@ This job and the [source export check](#jvm-source-export) verify the same
 SHA-256 digest of the upstream release. Each run reads one class from the
 fixtures and writes to a fresh directory. It checks when
 the Java 8 `Word` bridge appears and how Kotlin `Pair` displays its getter in
-Kotlin and Java. Both input digests must stay unchanged. The source checks
-compare selected text only. They do not establish that the output compiles or
-preserves behavior. REA uses a caller-supplied launcher for source export.
+Kotlin and Java. All class and dependency digests must stay unchanged.
+
+The Java 8 `Document` fixture declares two `read` overloads and no annotations.
+CLI and MCP check both code arrays without the interface JAR. With it supplied,
+Vineflower infers `@Override` on the string overload. Given a missing JAR, it
+warns and exits successfully with the same text as when no JAR was supplied.
+Keep the diagnostic with that view. The comparisons do not establish that the
+output compiles or preserves behavior. REA uses a caller-supplied launcher for source export.
 
 ## Android APK analysis
 
