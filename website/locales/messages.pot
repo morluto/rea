@@ -15426,7 +15426,7 @@ msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:89
+#: website/public/assets/guide-search.js:91
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
