@@ -8,7 +8,7 @@ const origin = "https://rea.tools";
 async function openShowcase(
   browser,
   route = "/",
-  { translations = true } = {},
+  { translations = true, translationsReady } = {},
 ) {
   const page = await browser.newPage({
     reducedMotion: "reduce",
@@ -21,9 +21,10 @@ async function openShowcase(
     ["/assets/styles.css", "assets/styles.css"],
   ]);
   if (!translations) files.delete("/assets/i18n.js");
-  await page.route("**/*", (request) => {
+  await page.route("**/*", async (request) => {
     const url = new URL(request.request().url());
     const file = url.origin === origin && files.get(url.pathname);
+    if (file === "assets/i18n.js") await translationsReady;
     return file
       ? request.fulfill({
           path: fileURLToPath(new URL("_site/" + file, import.meta.url)),
@@ -77,6 +78,30 @@ await test("showcase arrow keys move visually left and right in each edition", a
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
+      for (const [key, modifier] of [
+        ["ArrowLeft", "altKey"],
+        ["ArrowRight", "metaKey"],
+        ["Home", "ctrlKey"],
+        ["End", "shiftKey"],
+      ]) {
+        const allowed = await start.evaluate(
+          (tab, { key, modifier }) =>
+            tab.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key,
+                [modifier]: true,
+                bubbles: true,
+                cancelable: true,
+              }),
+            ),
+          { key, modifier },
+        );
+        assert.ok(
+          allowed,
+          `${modifier}+${key} remains available to the browser`,
+        );
+        assert.equal(await start.getAttribute("aria-selected"), "true");
+      }
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],
@@ -378,4 +403,42 @@ await test("showcase and percent controls work when translation loading fails", 
     await page.locator("[data-percent-status]").textContent(),
     "10% of 200 is 20. Press = to add it.",
   );
+});
+
+await test("late translations preserve the current percent calculation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const { promise, resolve } = Promise.withResolvers();
+  try {
+    const page = await openShowcase(browser, "/ar/", {
+      translationsReady: promise,
+    });
+    const percentStatus = page.locator("[data-percent-status]");
+    const display = page.locator("[data-percent-display]");
+    const fallback = "10% of 200 is 20. Press = to add it.";
+    const translated = await page.evaluate((key) => {
+      const messages = document.getElementById("website-messages");
+      return JSON.parse(messages.textContent)[key];
+    }, fallback);
+    assert.ok(translated && translated !== fallback);
+    await page.locator('[data-percent-key="percent"]').click();
+    assert.equal(await display.textContent(), "20");
+    assert.equal(await percentStatus.textContent(), fallback);
+    resolve();
+    await page.waitForFunction(
+      (label) =>
+        document.querySelector("[data-percent-status]").textContent === label,
+      translated,
+      { timeout: 5000 },
+    );
+    assert.equal(await display.textContent(), "20");
+    assert.equal(
+      await page.locator('[data-percent-key="equals"]').isEnabled(),
+      true,
+    );
+  } finally {
+    resolve();
+  }
 });
