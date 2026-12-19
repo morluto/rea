@@ -211,6 +211,9 @@ without the artifacts lock, so it can record hashes while `check:pr` or
 `check:test` already holds that lock. The CI jobs still run the locked
 `check:ci:fast` and `check:ci:deep:job` commands.
 Use `npm run lint:details` or `npm run jscpd:details` for all console diagnostics.
+Use `npm run jscpd -- --list` to list supported formats without replacing the
+last report. Use `--semantic-models` instead for the model list, or `--debug`
+for the merged configuration.
 Both duplicate commands scan production and test code using the limit in
 [`.jscpd.json`](https://github.com/morluto/rea/blob/main/.jscpd.json).
 The summary commands preserve checker failures and restore reports from cached

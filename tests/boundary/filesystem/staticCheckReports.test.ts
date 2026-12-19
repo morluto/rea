@@ -225,7 +225,15 @@ it("preserves the changed-file lint selection when passed --help", async () => {
   expect(ci.stdout.trim()).toBe("Typed lint: 0 changed files to check.");
 });
 
-it.each(["--help", "-h", "--version", "-V"])(
+it.each([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--list",
+  "--semantic-models",
+  "--debug",
+])(
   "leaves duplicate-check %s with jscpd without failing on a missing report",
   async (flag) => {
     const root = await fixture();
@@ -247,6 +255,22 @@ it.each(["--help", "-h", "--version", "-V"])(
     });
   },
 );
+
+it("keeps the last duplicate report when querying jscpd", async () => {
+  const root = await fixture();
+  const reportPath = join(root, ".cache/static-checks/jscpd/jscpd-report.json");
+  const scanned = invoke(root, "duplicates");
+  expect(scanned.error).toBeUndefined();
+  expect(scanned.status, scanned.stderr).toBe(0);
+  const before = await readFile(reportPath, "utf8");
+
+  for (const flag of ["--list", "--semantic-models", "--debug"]) {
+    const result = invoke(root, "duplicates", flag);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(reportPath, "utf8")).toBe(before);
+  }
+});
 
 it("summarizes warnings without losing their complete diagnostic records", async () => {
   const root = await fixture();
