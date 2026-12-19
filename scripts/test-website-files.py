@@ -33,13 +33,15 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
                 '<label for="query">Query</label><input id="query">'
                 '<label for="total">Total</label><output id="total"></output>'
                 '<label for="custom">Custom</label><custom-input id="custom"></custom-input>'
+                '<label for="first-invalid">First invalid</label><div id="first-invalid"></div><input id="first-invalid">'
+                '<label for="first-valid">First valid</label><input id="first-valid"><div id="first-valid"></div>'
                 '<template><label for="panel">Inert</label></template>',
                 encoding="utf-8",
             )
             errors = VERIFY.check_site(site)[3]
         self.assertEqual([error for error in errors if "form association" in error], [
             f"index.html: form association label[for] requires a labelable element: {target}"
-            for target in ("panel", "secret", "drawing")
+            for target in ("panel", "secret", "drawing", "first-invalid")
         ])
 
     def test_accessible_names_and_descriptions_require_live_element_ids(self):
