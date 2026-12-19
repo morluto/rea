@@ -150,6 +150,8 @@
 
 - Keep the current page’s disclosures closed when a fragment opens in a new tab through an inherited target. [#21598](https://github.com/morluto/rea/pull/21598). Thanks @2SinceJuly.
 
+- Keep canonical links, language links, and image preloads aligned with how browsers split HTML link relations. [#21673](https://github.com/morluto/rea/pull/21673). Thanks @2SinceJuly.
+
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
@@ -249,6 +251,8 @@
 - Keep relative meta refresh URLs reachable on localized website pages.
 
 - Match literal percent-encoded website fragment targets before decoding them. [#21382](https://github.com/morluto/rea/pull/21382). Thanks @2SinceJuly.
+
+- Keep the homepage section label and current navigation link in sync for encoded fragment IDs. [#21655](https://github.com/morluto/rea/pull/21655). Thanks @XiaoBinGan.
 
 - Report empty website copy-button targets during verification. [#21485](https://github.com/morluto/rea/pull/21485). Thanks @2SinceJuly.
 
@@ -563,6 +567,8 @@
 - Keep hidden and template-contained breadcrumb trails out of published search metadata. [#21079](https://github.com/morluto/rea/pull/21079). Thanks @ShuaixinHuang.
 
 - Use the first occurrence of repeated HTML attributes when publishing search images and evaluating page indexing. [#21541](https://github.com/morluto/rea/pull/21541). Thanks @XiaoBinGan.
+
+- Use the first occurrence of duplicate HTML attributes when extracting website translations. [#21669](https://github.com/morluto/rea/pull/21669). Thanks @XiaoBinGan.
 
 - Report sharing image tags without content before generating website search metadata. [#21630](https://github.com/morluto/rea/pull/21630). Thanks @ShuaixinHuang.
 

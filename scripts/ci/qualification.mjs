@@ -126,6 +126,7 @@ function admit() {
       : [ARTIFACT_NAME];
   try {
     for (const artifactName of acceptedArtifactNames) {
+      const seenArtifacts = new Set();
       const candidates = listQualificationArtifacts(
         api,
         repository,
@@ -145,6 +146,13 @@ function admit() {
             lineage?.head_branch === branch &&
             lineage?.head_sha === head
           );
+        })
+        .filter(({ id, workflow_run: lineage }) => {
+          if (!isGitHubId(id)) return true;
+          const key = `${String(lineage.id)}:${String(id)}`;
+          if (seenArtifacts.has(key)) return false;
+          seenArtifacts.add(key);
+          return true;
         })
         .take(3);
       for (const artifact of candidates) {

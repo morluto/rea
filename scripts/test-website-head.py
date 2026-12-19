@@ -204,6 +204,21 @@ class OmittedHeadStartChecks(unittest.TestCase):
 
 
 class DuplicateSharingAttributeChecks(unittest.TestCase):
+    def test_link_relations_split_only_on_html_ascii_whitespace(self):
+        verify = load_script("verify-website")
+        page = verify.HtmlReferences()
+        page.feed(
+            '<head><link rel="canonical&nbsp;alternate" hreflang="fr" href="ignored.html">'
+            '<link rel="preload&#x2003;icon" as="image" imagesrcset="ignored.png 2x">'
+            '<link rel="icon&#10;PRELOAD" as="image" imagesrcset="recognized.png 2x">'
+            '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
+            '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
+        )
+        self.assertNotIn(("ignored.png", False), page.references)
+        self.assertIn(("recognized.png", False), page.references)
+        self.assertEqual(page.canonicals, ["guide.html"])
+        self.assertEqual(page.alternates, {"de": "de.html"})
+
     def test_indexing_metadata_uses_the_first_duplicate_attribute(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -244,6 +259,41 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
         payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
         self.assertEqual(payload["inLanguage"], "en")
         self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
+
+
+class DuplicateTranslationAttributeChecks(unittest.TestCase):
+    def test_translation_units_use_the_first_duplicate_attribute(self):
+        source = (
+            '<meta name="description" name="robots" content="Guide description">'
+            '<p translate="no" translate="yes">Keep English</p>'
+            '<script src="first.js" src="second.js"></script>'
+        )
+        document = I18N.Document(source)
+        self.assertEqual(
+            next(node.attrs for node in document.nodes if node.tag == "meta"),
+            {"name": "description", "content": "Guide description"},
+        )
+        self.assertEqual(
+            next(node.attrs["src"] for node in document.nodes if node.tag == "script"),
+            "first.js",
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.attribute_units(source, "guide/index.html")],
+            ["Guide description"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            [],
+        )
+
+    def test_translation_rejects_writing_a_duplicate_attribute(self):
+        source = '<meta name="description" content="Guide description" content="Other description">'
+        messages = {
+            ("page:guide/index.html", "Guide description"): "Description du guide",
+            ("page:guide/index.html", "Other description"): "Autre description",
+        }
+        with self.assertRaisesRegex(ValueError, "Expected one explicit content attribute"):
+            I18N.render_attributes(source, "guide/index.html", messages)
 
 
 if __name__ == "__main__":

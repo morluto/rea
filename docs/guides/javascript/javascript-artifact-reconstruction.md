@@ -728,6 +728,16 @@ are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
 
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
+truncated before its line terminator. If a newline follows the prefix
+and the remaining text is just `{`, REA reports invalid JSON instead.
+Retrieve the complete map before drawing conclusions about original
+sources. Both cases leave the map unavailable in the application graph.
+
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions

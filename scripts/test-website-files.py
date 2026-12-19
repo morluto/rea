@@ -629,6 +629,22 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 7)
 
+    def test_standalone_svg_requires_an_svg_document_element(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "error.svg").write_text("<html><body>Not found</body></html>")
+            (site / "plain.svg").write_text("<svg/>")
+            (site / "group.svg").write_text('<g xmlns="http://www.w3.org/2000/svg"/>')
+            (site / "valid.svg").write_text(
+                '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:image href="missing.png"/></s:svg>')
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if ".svg:" in error], [
+            "error.svg: expected an svg root in the SVG namespace",
+            "group.svg: expected an svg root in the SVG namespace",
+            "plain.svg: expected an svg root in the SVG namespace",
+            "valid.svg: missing local target: missing.png",
+        ])
+
     def test_svg_use_requires_a_local_symbol_target(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
