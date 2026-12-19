@@ -575,10 +575,9 @@
     }
   },
   "src/native/elf/ElfDependenciesProvider.ts": {
-    "text ? \"The ELF dependency text budget fixed by the admitted image length\" : `The ELF dependency ${limit.name} allowance`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "ELF dependency entry allowances are resource policies; the text budget is derived from the admitted image length."
+    "\"The ELF dependency text budget fixed by the admitted image length\"": {
+      "class": "derived",
+      "reason": "The ELF dependency text scan and retained-text budget equals the admitted image length, so it scales with max_file_bytes and needs no control of its own."
     }
   },
   "src/native/elf/elfNoteLimitConstraint.ts": {
