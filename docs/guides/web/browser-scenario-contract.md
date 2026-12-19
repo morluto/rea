@@ -290,12 +290,14 @@ validation.
 
 Cookies are installed before the initial navigation. Local storage entries are
 seeded once per browser storage partition; session storage entries are seeded
-once per origin in each instrumented top-level browsing context. Seeding occurs
-before the first document scripts for the selected page and its instrumented
-frames. An origin first reached by a later action
-receives its seed on that first visit. Application updates, deletions, and
-empty values then persist across later navigations in the same area; a new
-scenario starts with its own seeds. Partitioned frames can receive separate
+once per origin in each instrumented top-level browsing context. In `launch`
+mode, seeding occurs before the first document scripts for the selected page,
+its instrumented frames, and browser-intercepted popups (including `target="_blank"`
+and `window.open` windows). An origin first reached by a later action
+receives its seed on that first visit. Application updates, deletions, `clear()`,
+`window.name`, and cloned `window.open` session state then behave naturally
+across later navigations in the same area without synthetic storage markers; a
+new scenario starts with its own seeds. Partitioned frames can receive separate
 local storage seeds even when they share an origin. The pre-script mechanism
 uses CDP debugger instrumentation. The observer resumes only pauses whose top
 frame belongs to its private seed script; page breakpoints and `debugger`
@@ -305,12 +307,16 @@ that exact frame's reported security origin before selecting a seed. It does
 not infer the origin from a frame URL or serialized storage key. Unresolved
 frame identity or security origin fails initialization rather than silently
 running with an unknown initial state.
-Popup discovery does not establish that its first script was paused by the
-selected page's storage instrumentation. When non-cookie seeds are declared
-and a popup is discovered, the capture retains completed observations and
-marks `storage` coverage missing, with equality ineligible. This applies even
-if popup lifecycle events were not selected. Popup first-script storage
-initialization is not currently guaranteed.
+In `connect` mode, REA does not install browser-wide target auto-attach on an
+external browser, so popup first-script storage initialization is not guaranteed.
+When non-cookie seeds are declared and an uninstrumented popup is discovered (all
+popups in `connect` mode, or any popup in `launch` mode that bypassed
+browser-level interception or was not instrumented before it resumed, for
+example because the scenario was closing), the capture retains completed
+observations and marks
+`storage` coverage missing, with equality ineligible. This applies even if popup
+lifecycle events were not selected. Use `launch` mode when popup pre-script
+seeding is required.
 
 The result is Evidence with an initial state followed by one record per
 declared action. Each step reports action status, elapsed time, sanitized URLs,

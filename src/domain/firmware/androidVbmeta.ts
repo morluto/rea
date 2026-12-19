@@ -179,8 +179,15 @@ export interface AndroidVbmetaImage {
   readonly imageSize: number;
 }
 
-export const hasAndroidVbmetaMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 && prefix.subarray(0, 4).equals(AVB_MAGIC_BYTES);
+export const hasAndroidVbmetaMagic = (
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  prefix.length >= AVB_MAGIC_BYTES.length
+    ? prefix.subarray(0, AVB_MAGIC_BYTES.length).equals(AVB_MAGIC_BYTES)
+    : prefix.length > 0 &&
+      prefix.length === fileSize &&
+      AVB_MAGIC_BYTES.subarray(0, prefix.length).equals(prefix);
 
 const caught = <T>(read: () => T): Result<T, AndroidVbmetaParseError> => {
   try {
@@ -380,7 +387,7 @@ export const androidVbmetaImageExtent = (
         bytes.length,
         AVB_HEADER_SIZE,
       );
-    if (!hasAndroidVbmetaMagic(bytes))
+    if (!hasAndroidVbmetaMagic(bytes, fileSize))
       malformed("magic is not AVB0", "magic", 0);
     const authenticationSize = u64Safe(bytes, 12, "authentication block");
     const auxiliarySize = u64Safe(bytes, 20, "auxiliary block");

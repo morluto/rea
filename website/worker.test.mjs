@@ -315,6 +315,10 @@ await test("quoted Accept parameters do not split media ranges", async () => {
 
 await test("Accept media parameters must match the selected representation", async () => {
   for (const [accept, markdown] of [
+    ["text/markdown;charset;q=0.9, text/html;q=0.5", false],
+    ["text/html;level;q=0.9, text/markdown;q=0.5", true],
+    ["text/markdown;;q=0.9, text/html;q=0.5", true],
+    ["text/markdown;q=0.9;extension, text/html;q=0.5", true],
     ["text/html;level=1;q=0.9, text/markdown;q=0.5", true],
     ["text/markdown;level=1;q=0.9, text/html;q=0.5", false],
     ["text/*;level=1;q=0.9, text/html;q=0.1", false],
@@ -419,6 +423,7 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
       const fetch = env.ASSETS.fetch;
       const [header, value] = Object.entries(condition)[0];
       const htmlConditions = [];
+      let metadataReleased = false;
       env.ASSETS.fetch = async (request) => {
         if (!request.url.endsWith(".md")) {
           htmlConditions.push(request.headers.get(header));
@@ -431,7 +436,14 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         }
         if (request.method === "HEAD") {
           assert.equal(request.headers.has(header), false);
-          return new Response(null, { headers: { "Content-Type": type } });
+          return new Response(
+            new ReadableStream({
+              cancel() {
+                metadataReleased = true;
+              },
+            }),
+            { headers: { "Content-Type": type } },
+          );
         }
         return new Response(null, { status });
       };
@@ -442,6 +454,7 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         env,
       );
       const fallback = type === "text/html";
+      assert.equal(metadataReleased, true);
       assert.deepEqual(htmlConditions, fallback ? [null, value] : [null]);
       assert.equal(
         response.status,
@@ -453,6 +466,30 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         !fallback,
       );
     }
+  }
+});
+
+await test("temporary sidecar failures keep HTML cache entries scoped to Accept", async () => {
+  for (const vary of ["Origin", "Origin, accept", "*"]) {
+    const env = assets({ markdownStatus: 503 });
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) => {
+      const response = await fetch(request);
+      if (!request.url.endsWith(".md")) response.headers.set("Vary", vary);
+      return response;
+    };
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", {
+        headers: { Accept: "text/html" },
+      }),
+      env,
+    );
+    assert.equal(
+      response.headers.get("Vary"),
+      vary === "Origin" ? "Origin, Accept" : vary,
+    );
+    assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
+    assert.equal(await response.text(), "<h1>Guide</h1>");
   }
 });
 
@@ -482,6 +519,7 @@ await test("a failed Markdown lookup preserves the page and its validators", asy
     ]);
     warn.mock.resetCalls();
     assert.equal(response.status, status);
+    assert.equal(response.headers.get("Vary"), "Accept");
     assert.equal(response.headers.get("ETag"), '"html"');
     assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
     assert.equal(
@@ -513,6 +551,7 @@ await test("a failed Markdown metadata probe releases the conditional response",
     env,
   );
   assert.equal(canceled, true);
+  assert.equal(response.headers.get("Vary"), "Accept");
   assert.equal(await response.text(), "<h1>Guide</h1>");
 });
 

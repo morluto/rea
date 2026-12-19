@@ -24,6 +24,9 @@ const element = (tag, onAttribute) => ({
     this.children.push(child);
     return child;
   },
+  closest(selector) {
+    return selector === ".article-section[id]" ? this.section : null;
+  },
   addEventListener() {},
 });
 
@@ -38,6 +41,7 @@ await test(
       heading.section = {
         id: text.toLowerCase(),
         querySelector: (selector) => (selector === "h2" ? heading : null),
+        querySelectorAll: (selector) => (selector === "h2" ? [heading] : []),
         getBoundingClientRect: () => ({ top: 0 }),
       };
       return heading;
@@ -109,7 +113,11 @@ await test(
     globalThis.gate = gate;
     const heads = ["A", "B"].map((text) => {
       const heading = Object.assign(element("h2"), { textContent: text });
-      heading.section = { id: text, querySelector: () => heading };
+      heading.section = {
+        id: text,
+        querySelector: () => heading,
+        querySelectorAll: () => [heading],
+      };
       return heading;
     });
     const sections = heads.map((heading) => heading.section);

@@ -6,7 +6,9 @@ and embeds it in its `<Assembly>.g.resources` set. Use
 document without loading WPF, .NET or the document's own assemblies.
 
 `inspect_artifact` recognises a file that starts with the MSBAML header as
-`baml` and proposes `inspect_baml`. To reach the BAML of an application:
+`baml` and proposes `inspect_baml`. A 5- to 15-byte file that holds the start
+of that header is recognised too, and `inspect_baml` reports it as truncated at
+`details.field: "header"`. To reach the BAML of an application:
 
 ```sh
 rea inspect-artifact App.exe --json
@@ -86,8 +88,18 @@ limitation and mark coverage `partial`. WPF system resource keys
 (`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
 limitation. An ID used before its
 declaration stays visible as `#type7` or similar, and coverage is then
-`partial`. Bytes after `DocumentEnd` and unbalanced or unclosed scopes also
-add a limitation and mark coverage `partial`.
+`partial`. Unbalanced scopes also make coverage `partial`.
+
+If a window lacks its closing record, check whether the decoder reached
+`DocumentEnd`. With `DocumentEnd` present, the report keeps the window in
+`elements`, marks `coverage.status` as `partial` and counts open scopes in
+`limitations`. Any bytes after `DocumentEnd`, including whitespace, are
+counted as unread and also make coverage partial.
+
+If the stream ends between records before `DocumentEnd`, inspection fails
+with `details.failure_kind: "truncated"` and `details.field: "DocumentEnd"`.
+The file hash in `details.partial_observation` identifies the input. Recover
+the complete BAML resource before retrying to get the element tree.
 
 The per-call budgets are:
 

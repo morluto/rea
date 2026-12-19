@@ -3,6 +3,7 @@ import { win32 } from "node:path";
 
 import { CI_FLAGS, CI_LANES, testShardJob } from "./scopes.mjs";
 import { recordQualification } from "./qualification.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 const jobs = JSON.parse(process.env.CI_JOBS);
 const outputs = jobs?.changes?.outputs;
@@ -32,10 +33,10 @@ if (
 if (
   reused &&
   (process.env.GITHUB_EVENT_NAME !== "schedule" ||
+    !isGitHubId(process.env.GITHUB_RUN_ID) ||
     typeof outputs.qualification_run_id !== "string" ||
     outputs.qualification_run_id === process.env.GITHUB_RUN_ID ||
-    !/^[1-9]\d*$/.test(outputs.qualification_run_id ?? "") ||
-    !Number.isSafeInteger(Number(outputs.qualification_run_id)) ||
+    !isGitHubId(outputs.qualification_run_id) ||
     selectedScopes.length !== 0)
 )
   throw new Error(
@@ -142,10 +143,12 @@ if (pendingWindowsTests) {
         "Duplicate Windows test coverage for " + JSON.stringify(path),
       );
     seenPaths.add(identity);
-    statesByPath.set(path, state);
+    statesByPath.set(identity, state);
   }
   const missing = expected.filter(
-    (file) => statesByPath.get(file) !== "passed",
+    (file) =>
+      typeof file !== "string" ||
+      statesByPath.get(file.toLowerCase()) !== "passed",
   );
   if (missing.length)
     throw new Error(

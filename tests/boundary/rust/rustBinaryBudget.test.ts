@@ -360,3 +360,26 @@ it("names max_wasm_sections when a module has more sections than it", async () =
     await provider.close();
   }
 });
+
+it("refuses a module cut inside the WebAssembly preamble as truncated", async () => {
+  const root = await createTestTempDirectory("rea-rust-cut-wasm-preamble-");
+  const path = join(root, "module.wasm");
+  await writeFile(path, Buffer.from("006173", "hex"));
+  const provider = new RustBinaryProvider();
+  try {
+    const result = await provider.inspect({ path });
+    if (result.ok) throw new Error("Expected a truncated WebAssembly header");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "truncated",
+        format: "wasm",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 3, requiredBytes: 8 },
+      },
+    });
+  } finally {
+    await provider.close();
+  }
+});

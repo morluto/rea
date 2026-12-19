@@ -109,8 +109,14 @@ from the payload is not proof it is absent from the program: V8 may encode a str
 form the run scan does not surface, and a string can be produced at runtime rather than
 retained.
 
-A run longer than 4096 bytes is reported with `truncated: true` and a `retained_bytes`
-prefix.
+A complete scan can return `truncated: true` on an individual run. For
+example, a 4,160-byte run has `bytes: 4160` and `retained_bytes: 4096`.
+The `text` field contains the first 4,096 bytes. To locate the entire run
+in the original file, start at `offset` and read `bytes` bytes.
+
+`--max-strings` controls the number of runs (default 4,096, maximum 65,536).
+Raise it if `resource_constraint` names `max_strings` in `details.limit.parameter`.
+Changing this option leaves the per-run text limit at 4,096 bytes.
 
 ## Limitations
 

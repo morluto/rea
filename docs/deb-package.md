@@ -85,6 +85,17 @@ already parsed stay on the refusal as partial diagnostics. A per-file pax
 header, GNU long name or long link with no following member also reports
 `malformed` and retains the preceding entries.
 
+For an early `truncated` failure, check `details.reason` to see whether the
+reader reached the first member. A file containing only `!<arch>` lacks
+the eighth byte, LF. The refusal keeps the file hash in
+`details.partial_observation` but has no partial ar inventory. A shorter
+prefix or a CR in place of LF yields `malformed`.
+
+If the file contains `!<arch>\n` followed by only the text `debian-binary`,
+the first member header is truncated. In that case
+`details.diagnostics.partial.ar` records the complete magic and an empty
+`members` list. Recover the complete package before interpreting that list.
+
 A bzip2 or lzma control or data member is `unsupported_target`. An xz member
 whose native decoder cannot load on this platform is the same refusal. Truncated
 or corrupt xz reports `unsupported_target`. Earlier ar members and a successfully
