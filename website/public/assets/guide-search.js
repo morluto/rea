@@ -1,5 +1,3 @@
-const { t } = await import("./i18n.js").catch(englishFallback);
-
 function initializeGuideSearch() {
   const index = document.querySelector('meta[name="guide-search"]');
   const breadcrumb = document.querySelector(".page-heading .breadcrumb");
@@ -10,13 +8,24 @@ function initializeGuideSearch() {
   search.className = "guide-search";
   const input = document.createElement("input");
   input.type = "search";
-  input.placeholder = t("Search guides");
-  input.setAttribute("aria-label", input.placeholder);
   const status = document.createElement("span");
   status.setAttribute("role", "status");
   const results = document.createElement("ul");
   search.append(input, status, results);
   breadcrumb.after(search);
+
+  let t = englishLabel;
+  let statusLabel = () => "";
+  const updateLabels = () => {
+    input.placeholder = t("Search guides");
+    input.setAttribute("aria-label", input.placeholder);
+    status.textContent = statusLabel();
+  };
+  const setStatus = (label) => {
+    statusLabel = label;
+    status.textContent = label();
+  };
+  updateLabels();
 
   const normalize = (text) =>
     text.normalize("NFC").toLocaleLowerCase(document.documentElement.lang);
@@ -32,7 +41,7 @@ function initializeGuideSearch() {
     revision++;
     results.replaceChildren();
     status.className = "";
-    status.textContent = "";
+    setStatus(() => "");
   }
 
   async function update() {
@@ -67,16 +76,17 @@ function initializeGuideSearch() {
       const count = results.childElementCount;
       if (count) {
         status.className = "sr-only";
-        status.textContent = t("Results ({count})", {
-          count: count.toLocaleString(document.documentElement.lang),
-        });
+        setStatus(() =>
+          t("Results ({count})", {
+            count: count.toLocaleString(document.documentElement.lang),
+          }),
+        );
       } else {
-        status.textContent = t("No matching guides");
+        setStatus(() => t("No matching guides"));
       }
     } catch {
       request = undefined;
-      if (current === revision)
-        status.textContent = t("Guide search unavailable");
+      if (current === revision) setStatus(() => t("Guide search unavailable"));
     }
   }
 
@@ -89,6 +99,13 @@ function initializeGuideSearch() {
     clearResults();
     input.focus();
   });
+  import("./i18n.js").then(
+    ({ t: translate }) => {
+      t = translate;
+      updateLabels();
+    },
+    (cause) => console.error("Guide search translation failed", cause),
+  );
 }
 
 initializeGuideSearch();
@@ -113,9 +130,6 @@ function guideMatcher(query, normalize) {
   };
 }
 
-function englishFallback(cause) {
-  console.error("Guide search translation failed", cause);
-  return {
-    t: (message, { count } = {}) => message.replace("{count}", () => count),
-  };
+function englishLabel(message, { count } = {}) {
+  return message.replace("{count}", () => count);
 }
