@@ -630,3 +630,23 @@ await test("home controls work with legacy media query listeners", async (t) => 
     "true",
   );
 });
+
+await test("showcase tabs stay manual without the Web Animations API", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.addInitScript(() => {
+    delete Element.prototype.animate;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await setMotion(page, "reduce");
+  await setMotion(page, "no-preference");
+  assert.deepEqual(errors, []);
+  await page.locator("#showcase-tab-hero").press("ArrowRight");
+  assert.ok(await page.locator("#showcase-panel-dino").isVisible());
+});
