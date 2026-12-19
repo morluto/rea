@@ -265,10 +265,6 @@ class HtmlReferences(PageMetadata):
             if applies and attribute in attributes and not (attributes[attribute] or "").strip(" \t\n\r\f"):
                 self.empty_asset_attributes.append((tag, attribute))
                 del attributes[attribute]
-        if tag == "use" and self._elements.elements and self._elements.elements[-1][1] == "svg":
-            selected = attributes.get("href", attributes.get("xlink:href"))
-            if selected and "#" in selected:
-                self.sprite_references.append(selected)
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
@@ -276,10 +272,15 @@ class HtmlReferences(PageMetadata):
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
             self.ids.add(identifier)
+        selected_use_href = None
+        elements = self._elements.elements
+        if tag == "use" and elements and elements[-1][:2] == ("use", "svg"):
+            selected_use_href = "href" if "href" in attributes else "xlink:href"
         for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
-                self.references.append(reference)
+                targets = self.sprite_references if attribute == selected_use_href else self.references
+                targets.append(reference)
         self.references.extend(srcset_references(tag, attributes))
         self.references.extend(refresh_references(tag, attrs))
         if style := attributes.get("style"):
@@ -522,6 +523,7 @@ def check_site(site):
     pages = {}
     unreadable = set()
     references = 0
+    sprite_links = []
 
     def check_local_reference(path, label, reference, url, requires_directory, *, document_links=False):
         nonlocal references
@@ -589,6 +591,11 @@ def check_site(site):
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         check_local_references(path, label, page.references + text_urls, document_links=True, obsolete_hint="; use rea.tools")
         check_local_references(path, label, page.style_references)
+        for checked in checked_references(page.sprite_references, label, errors, obsolete_hint="; use rea.tools"):
+            target = check_local_reference(path, label, *checked, document_links=True)
+            reference, url, _ = checked
+            if target is not None and url.path and url.fragment:
+                sprite_links.append((label, reference, target, unquote(url.fragment)))
 
     for path in sorted(site.rglob("*.css")):
         label = path.relative_to(site).as_posix()
@@ -597,7 +604,6 @@ def check_site(site):
             check_local_references(path, label, css_references(source))
 
     svg_ids = {}
-    sprite_links = []
     for path in sorted(site.rglob("*.svg")):
         label = path.relative_to(site).as_posix()
         try:
@@ -617,16 +623,6 @@ def check_site(site):
             if is_use_target and target is not None and url.fragment and (url.path or not url.query):
                 sprite_links.append((label, reference, target, unquote(url.fragment)))
         check_local_references(path, label, svg_css_references(root_element))
-    for path, page in pages.items():
-        for reference in page.sprite_references:
-            try:
-                url = split_reference(reference)
-            except ValueError:
-                continue  # Already reported by the page reference check.
-            if url.path and url.fragment:
-                label = path.relative_to(site).as_posix()
-                target = local_target(path, label, reference, url)
-                sprite_links.append((label, reference, target, unquote(url.fragment)))
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
