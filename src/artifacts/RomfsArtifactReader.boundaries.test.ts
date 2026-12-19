@@ -6,6 +6,7 @@ import {
   buildRomfsImage,
   type RomfsFixtureNode,
 } from "../domain/firmware/romfs.fixture.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -228,6 +229,35 @@ describe("RomfsArtifactReader boundaries", () => {
     );
     await expect(readBoundary(shortSuperblockPath)).rejects.toMatchObject({
       reason: "truncated",
+    });
+  });
+
+  it("claims a superblock cut after its magic and reports it as truncated", async () => {
+    const shortSuperblock = Buffer.from("-rom1fs-\x00\x00");
+    const recognition = (prefix: Buffer) =>
+      recognizeArtifactFormat({
+        prefix,
+        fileSize: prefix.length,
+        espFlashLayout: false,
+      });
+    expect(recognition(shortSuperblock)).toMatchObject({
+      state: "recognized",
+      format: "romfs",
+    });
+    expect(recognition(Buffer.from("-rom1fs-"))).toMatchObject({
+      state: "recognized",
+      format: "romfs",
+    });
+    expect(recognition(Buffer.from("-rom2fs"))).toBeUndefined();
+    const path = await writeBoundaryImage(shortSuperblock);
+    await expect(readBoundary(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "romfs",
+        field: "superblock",
+        extent: { availableBytes: 10, requiredBytes: 16 },
+      },
     });
   });
 });

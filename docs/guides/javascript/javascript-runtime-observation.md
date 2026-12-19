@@ -194,8 +194,51 @@ Closing REA's connection does not stop the caller-owned runtime.
 
 Pass the resulting observation Evidence and an
 `analyze_javascript_application` Evidence record to
-`reconcile_javascript_runtime`. The reconciliation accepts this provider
-alongside passive web and Electron page captures. Exact file or URL mappings
+`reconcile_javascript_runtime`. Both may be complete Evidence inline or
+`{ "kind": "retained-evidence", "evidence_id": "..." }` references resolved
+from the current session. For the static layer, a retained
+`inspect_analysis_view` summary of `analyze_javascript_application` also
+resolves to its complete parent.
+
+In an MCP session that retains Evidence and offers `inspect_analysis_view`,
+`analyze_javascript_application` with `detail` omitted returns the complete
+graph inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For a larger graph, use the summary's `normalized_result.parent_evidence_id`
+as the static layer's `analysis.evidence_id` below. Request `detail: "complete"`
+to send the graph inline, subject to the MCP transport limit.
+
+If the summary and delivery metadata exceed the budget or the summary cannot
+be retained, MCP returns `resource_constraint`. Use
+`details.reported_limits.agent_budget.evidence_id` when present. It identifies
+the retained complete graph, so you can reconcile it in the same session
+without running static analysis again. To inspect that graph first, pass
+`details.reported_limits.agent_budget.next.arguments` to `inspect_analysis_view`.
+
+Replace both example IDs below with the static and runtime IDs from your session.
+
+```json
+{
+  "static_layers": [
+    {
+      "role": "application",
+      "analysis": {
+        "kind": "retained-evidence",
+        "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000001"
+      }
+    }
+  ],
+  "runtime_observations": [
+    {
+      "kind": "retained-evidence",
+      "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002"
+    }
+  ]
+}
+```
+
+The reconciliation accepts this provider alongside passive web and Electron
+page captures. Exact file or URL mappings
 supplied with the request can correlate script presence with JavaScript Application Graph
 assets. Because this provider never reads source bytes, matches normally use a
 unique authorized location and remain weaker than captured-byte identity.

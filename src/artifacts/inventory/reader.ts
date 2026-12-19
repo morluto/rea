@@ -43,6 +43,9 @@ export const createReader = (
   });
 };
 
+const rootInventoryLimitation =
+  "Inventory covers root bytes only; child container entries were not examined.";
+
 export const inventoryCoverage = (
   format: ArtifactOccurrence["artifact_format"],
   reader: ArtifactReader | undefined,
@@ -51,21 +54,24 @@ export const inventoryCoverage = (
   readonly coverage: ArtifactInventoryCoverage;
   readonly limitations: string[];
 } => {
-  if (reader !== undefined)
+  const descriptor = artifactFormatDescriptor(reader?.format ?? format);
+  if (reader !== undefined) {
+    const scope = descriptor?.readerScope ?? "container-entries";
     return {
-      coverage: { scope: "container-entries", status: traversal.status },
+      coverage: { scope, status: traversal.status },
       limitations: [
+        ...(scope === "root" ? [rootInventoryLimitation] : []),
         ...(isZipPackageFormat(reader.format)
           ? [ZIP_NON_ENTRY_LIMITATION]
           : []),
-        ...(artifactFormatDescriptor(reader.format)?.readerLimitation ===
-        undefined
+        ...(descriptor?.readerLimitation === undefined
           ? []
-          : [artifactFormatDescriptor(reader.format)!.readerLimitation!]),
+          : [descriptor.readerLimitation]),
         ...traversal.limitations,
       ],
     };
-  const absent = artifactFormatDescriptor(format)?.absentInventory ?? "root";
+  }
+  const absent = descriptor?.absentInventory ?? "root";
   const limitation =
     absent === "platform"
       ? `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`
@@ -81,8 +87,6 @@ export const inventoryCoverage = (
     };
   return {
     coverage: { scope: "root", status: "complete" },
-    limitations: [
-      "Inventory covers root bytes only; child container entries were not examined.",
-    ],
+    limitations: [rootInventoryLimitation],
   };
 };
