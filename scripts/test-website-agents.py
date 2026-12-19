@@ -545,6 +545,27 @@ class AgentPublishingChecks(unittest.TestCase):
                     "https://rea.tools/guides/demo/notes%20",
                 ])
 
+    def test_empty_url_delimiters_survive_both_markdown_exports(self):
+        from website_references import markdown_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="links">'
+                            '<h2>Links</h2><a href="#">Top</a><a href="read?#part">Read</a>'
+                            '<img src="chart.png?" alt="Chart"><a href="more?q=1#">More</a>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["links"]):
+                self.assertEqual(list(markdown_references(content)), [
+                    "https://rea.tools/guides/demo/#",
+                    "https://rea.tools/guides/demo/read?#part",
+                    "https://rea.tools/guides/demo/chart.png?",
+                    "https://rea.tools/guides/demo/more?q=1#",
+                ])
+
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
 
