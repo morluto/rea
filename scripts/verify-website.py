@@ -240,8 +240,8 @@ class HtmlReferences(PageMetadata):
         self.references.extend(refresh_references(tag, attrs))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
-        if attributes.get("data-copy"):
-            self.copy_targets.append(attributes["data-copy"])
+        if "data-copy" in attributes:
+            self.copy_targets.append(attributes["data-copy"] or "")
 
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
@@ -507,7 +507,9 @@ def check_site(site):
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
         for identifier in page.copy_targets:
-            if identifier not in page.ids:
+            if not identifier:
+                errors.append(f"{label}: empty copy target")
+            elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         check_local_references(path, label, page.references + text_urls, document_links=True, obsolete_hint="; use rea.tools")

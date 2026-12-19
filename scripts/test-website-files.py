@@ -23,6 +23,22 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id=""></div><code id="command">rea setup</code>'
+                '<button data-copy>Copy</button><button data-copy="">Copy</button>'
+                '<button data-copy="command">Copy</button><button>Other</button>'
+                '<template><button data-copy="">Inert</button></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "copy target" in error],
+            ["index.html: empty copy target"] * 2,
+        )
+
     def test_template_descendants_do_not_supply_live_structure_or_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
