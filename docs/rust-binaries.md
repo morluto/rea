@@ -180,12 +180,23 @@ The report's `format` and `architecture` are `wasm` and its `byte_order` is
 memory address types are not inspected, and the CLI does not substitute a
 number. The Evidence subject format is `file`, as for `inspect_wasm_artifact`.
 
-A header, section or section size that ends past the file is truncated. A
-custom-section name or name length that extends past its section, a size that
-does not fit a 32-bit LEB128 integer, a custom-section name that is not UTF-8,
-a second `.dep-v0` section, or a second data section is malformed. Both are
-invalid input. WebAssembly
-components, such as `wasm32-wasip2` output, embed several core modules. They
+For damaged WebAssembly framing, `inspect-rust-binary --json` returns
+`unsupported_target` with `details.format` set to `wasm`. The boundary
+that the reader crossed determines `details.failure_kind`.
+
+- `truncated` means the file ends inside the header, a section or its size
+  field. Retrieve the complete module.
+- `malformed` applies when a custom section fits in the file but its name
+  or encoded name length exceeds the section, even at the end of the file.
+  For example, a one-byte custom section containing only `0x80` reports
+  `details.field` as `custom section name length`. Adding bytes after that
+  section cannot complete the length within it.
+
+A size that does not fit a 32-bit unsigned LEB128 integer, a non-UTF-8 custom
+section name, a second `.dep-v0` section or a second data section is also
+`malformed`.
+
+WebAssembly components, such as `wasm32-wasip2` output, embed several core modules. They
 are unsupported: no input selects one embedded module the way `architecture`
 selects a universal Mach-O slice.
 
