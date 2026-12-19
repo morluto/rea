@@ -467,9 +467,25 @@ def _address(document, value=None):
 
 def _segment(document, address):
     result = document.getSegmentAtAddress(address)
-    if result is None:
-        raise InvalidRequestError("Address is outside every segment")
-    return result
+    if result is not None:
+        return result
+    segments = document.getSegmentsList()
+    if not segments:
+        raise InvalidRequestError(
+            "Address %s is outside every segment. Hopper reports no mapped segments."
+            % _hex(address)
+        )
+    bounds = [
+        (_int_address(segment.getStartingAddress()), _int_address(segment.getLength()))
+        for segment in segments
+    ]
+    start = min(start for start, _ in bounds)
+    end = max(start + length for start, length in bounds)
+    raise InvalidRequestError(
+        "Address %s is outside every segment. Overall segment bounds are [%s, %s). "
+        "Choose a mapped Hopper analysis address."
+        % (_hex(address), _hex(start), _hex(end))
+    )
 
 
 def _procedure(document, value=None):
