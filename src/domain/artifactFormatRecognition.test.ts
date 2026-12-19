@@ -289,7 +289,16 @@ it("recognizes Android boot and vendor boot image prefixes", () => {
     );
 });
 
-it.each(["", "ANDROID", "VNDRBOO", "android!", " ANDROID!", " VNDRBOOT"])(
+it.each(["ANDROID", "VNDRBOO"])(
+  "recognizes a %s signature prefix cut before its last byte",
+  (magic) => {
+    expect(recognize(Buffer.from(magic))).toMatchObject(
+      recognizedFormat("android-boot-image"),
+    );
+  },
+);
+
+it.each(["", "ANDROI", "VNDRBO", "android!", " ANDROID!", " VNDRBOOT"])(
   "does not recognize non-matching Android boot image prefix %j",
   (prefix) => {
     expect(recognize(Buffer.from(prefix))).toBeUndefined();

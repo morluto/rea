@@ -1,7 +1,11 @@
 import { hasBamlHeader } from "./managed/baml.js";
 import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
-import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
+import {
+  ANDROID_BOOT_MAGIC,
+  hasAndroidBootImageMagic,
+  hasAndroidBootImageMagicPrefix,
+} from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
@@ -244,7 +248,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("nso", hasNsoMagic),
   when("nro", hasNroMagic),
-  when("android-boot-image", hasAndroidBootImageMagic),
+  ({ prefix, fileSize }) =>
+    hasAndroidBootImageMagic(prefix) ||
+    (fileSize < ANDROID_BOOT_MAGIC.length &&
+      hasAndroidBootImageMagicPrefix(prefix))
+      ? { state: "recognized", format: "android-boot-image" }
+      : undefined,
   when("android-dtbo", hasAndroidDtboMagic),
   when("android-vbmeta", hasAndroidVbmetaMagic),
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
