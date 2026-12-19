@@ -29,7 +29,13 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             (site / "index.html").write_text(
                 '<button popovertarget="missing">Open</button>'
                 '<input type="BUTTON" popovertarget="inert">'
+                '<input type="SUBMIT" popovertarget="missing-submit">'
+                '<input type="RESET" popovertarget="missing-reset">'
+                '<input type="IMAGE" popovertarget="missing-image">'
+                '<button popovertarget="ordinary">Ordinary</button><div id="ordinary"></div>'
+                '<button popovertarget>Empty</button>'
                 '<button popovertarget="menu">Menu</button><div popover id="menu"></div>'
+                '<input type="reset" popovertarget="menu">'
                 '<template><div popover id="inert"></div><button popovertarget="ignored"></button></template>'
                 '<input type="text" popovertarget="unused"><div popovertarget="unused"></div>',
                 encoding="utf-8",
@@ -38,6 +44,11 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
         self.assertEqual([error for error in errors if "popovertarget" in error], [
             "index.html: missing popovertarget target: missing",
             "index.html: missing popovertarget target: inert",
+            "index.html: missing popovertarget target: missing-submit",
+            "index.html: missing popovertarget target: missing-reset",
+            "index.html: missing popovertarget target: missing-image",
+            "index.html: popovertarget requires a popover element: ordinary",
+            "index.html: empty popovertarget",
         ])
 
     def test_explicit_labels_require_labelable_html_targets(self):
