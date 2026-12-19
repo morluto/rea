@@ -14,9 +14,13 @@
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
+- Report a UnityFS file cut just before its signature terminator as truncated with the required byte count. [#21553](https://github.com/morluto/rea/pull/21553). Thanks @XiaoBinGan.
+
 - Keep the full CI test fallback for fixture paths shown only in comments and for dynamic relative import arguments. [#21513](https://github.com/morluto/rea/pull/21513). Thanks @2SinceJuly.
 
 - Trace static Vitest template arguments when selecting affected tests. [#21519](https://github.com/morluto/rea/pull/21519). Thanks @XiaoBinGan.
+
+- Include tests affected by changed dependencies reached through static CommonJS `require()` calls. [#21556](https://github.com/morluto/rea/pull/21556). Thanks @2SinceJuly.
 
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
 
@@ -45,6 +49,8 @@
 - Flag GitHub blob links that lack a file path or point to a directory. [#21458](https://github.com/morluto/rea/pull/21458). Thanks @XiaoBinGan.
 
 - Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
+
+- Report Android boot and vendor boot images with a seven-byte signature cut at EOF as truncated. [#21548](https://github.com/morluto/rea/pull/21548). Thanks @XiaoBinGan.
 
 - Report a Bun standalone file with its trailer marker and an incomplete suffix as truncated. [#21424](https://github.com/morluto/rea/pull/21424). Thanks @XiaoBinGan.
 
@@ -142,11 +148,15 @@
 
 - Verify and localize responsive image preload candidates. [#21376](https://github.com/morluto/rea/pull/21376). Thanks @2SinceJuly.
 
+- Report blank responsive image candidate attributes during website verification. [#21563](https://github.com/morluto/rea/pull/21563). Thanks @2SinceJuly.
+
 - Preserve literal link and image examples in website Markdown exports. [#21471](https://github.com/morluto/rea/pull/21471). Thanks @ShuaixinHuang.
 
 - Use the active main region when building guide Markdown and search results. [#21498](https://github.com/morluto/rea/pull/21498). Thanks @ShuaixinHuang.
 
 - Include image alternative text in guide search titles and section labels. [#21545](https://github.com/morluto/rea/pull/21545). Thanks @ShuaixinHuang.
+
+- Keep guide search and copied sections when a language tag and its directory differ only in case. [#21560](https://github.com/morluto/rea/pull/21560). Thanks @ShuaixinHuang.
 
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
@@ -157,6 +167,8 @@
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
 
 - Count type-wrapped authored budget refusals in the fixed-ceiling CI guard. [#21504](https://github.com/morluto/rea/pull/21504). Thanks @XiaoBinGan.
+
+- Reject empty fixed-ceiling registry entries so removed declarations cannot leave stale paths. [#21554](https://github.com/morluto/rea/pull/21554). Thanks @XiaoBinGan.
 
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
 
@@ -219,6 +231,8 @@
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 
 - Use one fast CI shard when changes are confined to the PR CI health reporter and its type declaration.
+
+- Reject retired format failure reasons when compared in either operand order, including through indexed and call receivers. [#21538](https://github.com/morluto/rea/pull/21538). Thanks @XiaoBinGan.
 
 ### Features
 
@@ -331,6 +345,8 @@
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
 - Reuse authored page text and prose spans when preparing every website language edition.
+
+- Deduplicate website translation source references without rescanning earlier locations. [#21531](https://github.com/morluto/rea/pull/21531). Thanks @ShuaixinHuang.
 
 - Reduce repeated HTML tree scans when generating the website’s Markdown pages.
 
@@ -464,6 +480,8 @@
 
 - Preserve links when a website label contains an HTML attribute example. [#20919](https://github.com/morluto/rea/pull/20919). Thanks @ShuaixinHuang.
 
+- Keep source-line tracking linear when extracting website runtime messages. [#21529](https://github.com/morluto/rea/pull/21529). Thanks @ShuaixinHuang.
+
 - Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
 
 - Preserve committed guide search text when Escape cancels input-method composition. [#21201](https://github.com/morluto/rea/pull/21201). Thanks @2SinceJuly.
@@ -507,6 +525,8 @@
 - Check links and IDs inside inline SVG text elements while excluding script and style source from visible page links. [#21219](https://github.com/morluto/rea/pull/21219). Thanks @XiaoBinGan.
 
 - Verify links inside SVG and MathML template elements when checking authored website pages. [#21199](https://github.com/morluto/rea/pull/21199). Thanks @XiaoBinGan.
+
+- Reuse each parsed translation catalog for website validation and rendering. [#21535](https://github.com/morluto/rea/pull/21535). Thanks @ShuaixinHuang.
 
 - Keep quotation and edit citation URLs reachable from translated website pages. [#21500](https://github.com/morluto/rea/pull/21500). Thanks @ShuaixinHuang.
 

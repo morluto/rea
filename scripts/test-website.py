@@ -2466,6 +2466,39 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertNotIn("data-offer", links["bg"])
         self.assertNotIn("data-offer", links["de"])
 
+    @staticmethod
+    def inspect_empty_catalogs(root, *, check, inspect_catalog, inventory):
+        """Drive the build callback without extracting prose in rendering-only tests."""
+        for language in inventory[1:]:
+            inspect_catalog(language, [], polib.POFile())
+        return []
+
+    def test_build_reads_each_catalog_once_and_rejects_invalid_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            inventory = [{"code": code} for code in ("en", "de", "fr")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="runtime", msgid="Items: {count}"))
+            output = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+            ):
+                extract_catalogs(root)
+                with patch.object(polib, "pofile", wraps=polib.pofile) as read:
+                    build_translations(root, output)
+                self.assertEqual([call.args[0].parent.name for call in read.call_args_list], ["de", "fr"])
+                marker = output / "previous.txt"
+                marker.write_text("Previous")
+                path = root / "website/locales/fr/messages.po"
+                catalog = polib.pofile(path)
+                catalog[0].msgstr = "Articles"
+                catalog.save(path)
+                with self.assertRaisesRegex(ValueError, "changed placeholders"):
+                    build_translations(root, output)
+                self.assertEqual(marker.read_text(), "Previous")
+
     def test_edition_rendering_reuses_the_build_inventory_and_authored_prose(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2478,7 +2511,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "es", "fr")]
             output = root / "website/_site"
             with (
-                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
                 patch.object(website_i18n, "languages", return_value=inventory) as read,
                 patch.object(website_i18n, "checked_catalog", side_effect=[
                     ({("page:index.html", "Guide"): "Anleitung"}, []),
@@ -2586,6 +2619,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
             WEBSITE.sync_pages(root)
             extract_catalogs(root)
             yield root
+
+    def test_catalog_deduplicates_locations_per_message_in_first_seen_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<p>Next</p><p>Back</p><p>Next</p>\n' + '<p>Next</p>\n' * 12)
+            other = page.with_name("other.html")
+            other.write_text('<p>Next</p>')
+            catalog = website_i18n.source_catalog(root)
+            entry = catalog.find("Next", msgctxt="page:index.html")
+            self.assertEqual(entry.occurrences, [
+                ("website/public/index.html", str(line)) for line in range(1, 14)
+            ])
+            back = catalog.find("Back", msgctxt="page:index.html")
+            self.assertEqual(back.occurrences, [("website/public/index.html", "1")])
+            second = catalog.find("Next", msgctxt="page:other.html")
+            self.assertEqual(second.occurrences, [("website/public/other.html", "1")])
 
     def test_source_catalog_extracts_text_and_attributes_from_one_document(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2741,7 +2792,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             site = root / "website/_site"
             with (
                 patch.object(website_i18n, "languages", return_value=inventory),
-                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
                 patch.object(website_i18n, "checked_catalog", side_effect=[(translated, []), ({}, [])]),
                 patch.object(website_i18n, "figure_units", wraps=website_i18n.figure_units) as parse,
             ):
@@ -3010,7 +3061,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 destination.mkdir()
                 (destination / "index.html").write_text("Previous")
                 with (
-                    patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                    patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
                     patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
                     patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
                     patch.object(website_i18n, "replace_language_markup", return_value="Home"),
@@ -3612,6 +3663,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
             script.write_text('t  ("Pause " + label)')
             with self.assertRaisesRegex(ValueError, "one literal message"):
                 read_runtime(root)
+
+    def test_runtime_source_lines_do_not_rescan_previous_calls(self):
+        class Source(str):
+            scanned = 0
+
+            def count(self, sub, start=0, end=None):
+                if sub == "\n":
+                    self.scanned += (len(self) if end is None else end) - start
+                return super().count(sub, start, end)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/public/assets/player.js"
+            path.parent.mkdir(parents=True)
+            path.touch()
+            source = Source('t("One"); t("Two");\n\nt(\n  "Three");\nt("Four");')
+            with patch.object(Path, "read_text", return_value=source):
+                entries = [(text, line) for script, text, _, line in website_i18n.runtime_units(root)
+                           if script == "assets/player.js"]
+            self.assertEqual(entries, [("One", 1), ("Two", 1), ("Three", 3), ("Four", 5)])
+            self.assertLessEqual(source.scanned, len(source))
 
     def test_runtime_labels_require_a_complete_literal_argument(self):
         with tempfile.TemporaryDirectory() as directory:
