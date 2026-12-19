@@ -208,6 +208,8 @@
 
 - Keep the website theme switch usable when a page has no theme-color metadata. [#21501](https://github.com/morluto/rea/pull/21501). Thanks @XiaoBinGan.
 
+- Recognize an Android vbmeta image cut inside its four-byte `AVB0` magic and report its header as truncated with the available and required byte counts. Thanks @Plastic-time.
+
 - Dismiss the website's language suggestion when another tab saves a choice and restore focus when needed. [#21433](https://github.com/morluto/rea/pull/21433). Thanks @2SinceJuly.
 
 - Offer a browser-language suggestion only when the website declares a matching alternate link. [#21745](https://github.com/morluto/rea/pull/21745). Thanks @XiaoBinGan.

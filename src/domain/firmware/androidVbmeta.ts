@@ -180,7 +180,10 @@ export interface AndroidVbmetaImage {
 }
 
 export const hasAndroidVbmetaMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 && prefix.subarray(0, 4).equals(AVB_MAGIC_BYTES);
+  prefix.length > 0 &&
+  prefix
+    .subarray(0, AVB_MAGIC_BYTES.length)
+    .equals(AVB_MAGIC_BYTES.subarray(0, prefix.length));
 
 const caught = <T>(read: () => T): Result<T, AndroidVbmetaParseError> => {
   try {
