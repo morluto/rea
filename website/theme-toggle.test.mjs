@@ -179,9 +179,10 @@ await test("the theme switch initializes when the script loads after DOMContentL
   assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
 });
 
-
 await test("dark-theme homepage content stays readable when printed", async (t) => {
-  const browser = await chromium.launch({ executablePath: process.env.REA_BROWSER_EXECUTABLE });
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
   t.after(() => browser.close());
   const page = await browser.newPage();
   t.after(() => page.close());
@@ -194,15 +195,18 @@ await test("dark-theme homepage content stays readable when printed", async (t) 
     '<div class="home-announcement"><a href="/news">News</a></div>' +
     '<div class="home-setup">Install</div>' +
     '<div class="showcase-tablist"><button aria-selected="true">Game</button></div>' +
-    '</main></body></html>';
+    "</main></body></html>";
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
     if (url.pathname === "/assets/styles.css") {
       return route.fulfill({
         contentType: "text/css",
-        path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
       });
     }
     return route.abort();
@@ -223,10 +227,19 @@ await test("dark-theme homepage content stays readable when printed", async (t) 
       announcement: color(".home-announcement a"),
       setup: read(".home-setup", "backgroundColor")[0],
       tabs: read(".showcase-tablist", "backgroundColor")[0],
-      selected: read(".showcase-tablist button[aria-selected]", "backgroundColor", "color"),
+      selected: read(
+        ".showcase-tablist button[aria-selected]",
+        "backgroundColor",
+        "color",
+      ),
     };
   });
-  const black = ["rgb(0, 0, 0)", "rgba(0, 0, 0, 0)", "rgb(204, 204, 204)", "none"];
+  const black = [
+    "rgb(0, 0, 0)",
+    "rgba(0, 0, 0, 0)",
+    "rgb(204, 204, 204)",
+    "none",
+  ];
   assert.deepEqual(styles, {
     art: "none",
     lede: ["rgb(0, 0, 0)", "none"],
