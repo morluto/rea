@@ -1014,6 +1014,70 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
         self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
 
 
+class WebsiteLanguageTagChecks(unittest.TestCase):
+    def test_language_tags_compare_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (("index.html", "EN"), ("zh-CN/index.html", "zh-cn")):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Guide</title>'
+                    '<meta name="robots" content="noindex"></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "needs lang=" in error
+            ]
+        self.assertEqual(errors, [])
+
+    def test_duplicate_search_titles_group_case_variants_of_a_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (
+                ("index.html", "en"),
+                ("sections/index.html", "EN"),
+                ("fr/index.html", "fr"),
+            ):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Shared title</title></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            duplicates = [
+                error for error in VERIFY.check_site(site)[3]
+                if "duplicate search title" in error
+            ]
+        self.assertEqual(duplicates, ["sections/index.html: duplicate search title 'Shared title'"])
+
+    def test_mismatched_language_tags_still_report_the_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            page = site / "fr/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<html lang="de"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "needs lang=" in error
+            ]
+        self.assertEqual(errors, ["fr/index.html: needs lang=fr and exactly one h1"])
+
+
 class WebsiteHeadBoundaryChecks(unittest.TestCase):
     def test_published_metadata_uses_the_explicit_or_implicit_head_boundary(self):
         prepare = load_script("prepare-website")
