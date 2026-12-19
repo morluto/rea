@@ -172,8 +172,7 @@ const comparisonStart = (content, tokens, arrow) => {
   const open = arrow + 1;
   if (tokens[open]?.text !== "{") return arrow + 1;
   const statement = tokens[open + 1];
-  if (statement?.kind !== "id" || statement.text !== "return")
-    return undefined;
+  if (statement?.kind !== "id" || statement.text !== "return") return undefined;
   const expression = tokens[open + 2];
   if (expression === undefined) return undefined;
   return /[\n\r\u2028\u2029]/u.test(
@@ -225,8 +224,7 @@ export const countKeyedFirstMatches = (content) => {
     const predicate = lookupPredicate(tokens, index + 2, groups);
     if (predicate === undefined) continue;
     const start = comparisonStart(content, tokens, predicate.arrow);
-    if (start === undefined || !comparesKey(tokens, start, predicate))
-      continue;
+    if (start === undefined || !comparesKey(tokens, start, predicate)) continue;
     if (
       name.text !== "filter" ||
       indexesFirstResult(content, open.start, endOfGroup)
