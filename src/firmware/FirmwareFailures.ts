@@ -186,8 +186,8 @@ const deadlineTimeout = (
   phase: FirmwarePhase,
   details?: Omit<AnalysisErrorOptions, "cause">,
 ): AnalysisTimeoutError | undefined =>
-  phase.signal.aborted &&
-  phase.deadline.signal.aborted &&
+  isAborted(phase.signal) &&
+  isAborted(phase.deadline.signal) &&
   phase.signal.reason === phase.deadline.signal.reason
     ? timeoutFailure(
         operation,

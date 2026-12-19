@@ -104,7 +104,6 @@ const nonMember = (schema: unknown): number | undefined => {
   return value;
 };
 
-/** A literal set must not advertise or parse a decimal token outside it. */
 const nonMemberFailures = (
   label: string,
   property: unknown,

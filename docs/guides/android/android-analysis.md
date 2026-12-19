@@ -21,8 +21,15 @@ package. See [Android OTA update payloads](../firmware/android-ota-payload.md).
 An MCP `inspect_android_package` call that omits `detail` returns the complete
 package inline when its Evidence fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise; `detail: "complete"` always returns it
-inline. The summary carries package, SDK and permission declarations, engine
+and can return a summary for larger packages. Automatic summaries require
+a retaining session that offers `inspect_analysis_view`. If the summary and
+delivery facts together exceed the budget or the summary cannot be retained,
+MCP returns `resource_constraint`. Pass `details.reported_limits.agent_budget.next.arguments`
+to `inspect_analysis_view` to page the complete record without restarting JADX.
+Explicit `detail: "complete"` bypasses the agent budget but remains subject
+to the MCP transport limit.
+
+The summary carries package, SDK and permission declarations, engine
 identity, class/resource counts, the manifest's length and component counts by
 kind, exported declaration, exported default and declaration coverage. It omits
 the decoded manifest text, component rows and duplicate raw provider replies.
@@ -30,7 +37,7 @@ On VLC 3.7.2 it was 62,118 bytes before component rows moved to the view. A
 retaining session keeps the complete original Evidence and returns a distinct
 linked `inspect_analysis_view` summary. This changes delivery, not JADX analysis.
 
-Use the returned `normalized_result.parent_evidence_id` with
+Use the summary's `normalized_result.parent_evidence_id` with
 `inspect_analysis_view`, source kind `retained-evidence`, and
 `view: {kind: "android", facet: "manifest", offset: 0, limit: 4096}` to read the
 exact decoded manifest without reopening the APK. Offsets and limits count UTF-16
@@ -38,7 +45,10 @@ code units; follow `coverage.next_offset`. The page preserves `source_status` an
 `reported_total_bytes`: exhausting retained text does not make a partial decoded
 manifest complete. Complete source Evidence remains exportable under the existing
 session lifetime. Servers without retention reject summary before starting JADX.
-One-shot CLI output remains complete by default. Select `--detail summary` with
+One-shot CLI output returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` for the full result inline. Select `--detail summary` with
 `--evidence_output /local/capture.json` to retain complete Evidence before returning
 a linked view. Older servers require the existing complete request after schema discovery. APK authenticity and runtime behavior remain
 unverified.
@@ -297,7 +307,8 @@ A trace lists every using node, so it grows with the target's callers: on VLC's
 the retained raw provider reply. An MCP call that omits `detail` returns the
 trace inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-else the retained summary: the target, `total`, direct-invoke coverage and
+and can return a summary for larger traces. The summary includes the
+target, `total`, direct-invoke coverage and
 counts by kind, top class and package, with the 32 most referenced packages. On
 that class the summary was 5,987 bytes. Page the using nodes with
 `view: {kind: "android-references", facet: ...}`, in the call with
@@ -371,8 +382,9 @@ rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt
   --detail summary --evidence_output /tmp/class-evidence.json
 ```
 
-Class and method inspection follow the same budget: omitted `detail` returns
-the result inline when it fits, else the retained summary. A method summary is
+Class and method inspection follow the same budget. With `detail` omitted,
+REA returns the result inline when it fits and can return a summary for
+larger results. A method summary is
 the selected body with its normalized facts and mapping annotations. A class
 summary counts methods, constructors, overloaded method names, fields, encoded
 static values and inner classes, lists overloaded method names with their
@@ -526,8 +538,12 @@ Collections also include `declarations`, `candidates` and `libraries`, with
 exact filters and batch lookup by declaration/candidate/library IDs. `row_index`
 is the original parent collection index; DEX and
 ZIP source ordinals stay separate. Complete detail returns the full report.
-CLI uses the same selection and delivery contracts. Its common one-shot
-default remains complete; summary delivery requires an explicit Evidence path:
+CLI uses the same selection and delivery contracts. One-shot CLI output returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and delivery facts for larger results, with a summary if it fits. Select
+`--detail complete` for
+the full report inline. Explicit `--detail summary` requires an Evidence path:
 
 ```sh
 rea inspect-android-jni-bindings /absolute/Example.apk \
@@ -631,6 +647,12 @@ only when it is independently known to be a standalone Android package.
 The caller's path is kept when content classification succeeds; renaming the
 file to `.apk` is not required. A selected `.aab` path stays a ZIP even when
 it is an alias to an extensionless file.
+An [Android library](https://developer.android.com/studio/projects/android-library#aar-contents)
+uses an `.aar` archive. Its required manifest alone keeps it in ZIP inventory.
+If `classes.jar` is present, extract that occurrence and inspect the JAR
+separately. Those class files are JVM bytecode. A root `classes.dex` or
+numbered DEX entry still selects the Android workflow.
+
 Existing artifact inventory/extraction tools can supply archive evidence.
 Inventory records an APK root only for ZIP bytes whose name ends in `.apk`.
 The projection adds a limitation when no root `AndroidManifest.xml` was
@@ -638,18 +660,27 @@ observed, because such a ZIP may not be an APK. Nested members take a ZIP or
 ASAR family from their bytes; an unread member keeps an unknown format.
 Inventory keeps ZIP names that differ only in case and records that a
 case-insensitive destination cannot store both spellings. Extraction fails
-only when that destination directory cannot keep both names. Project that
-Evidence with the execution-free inventory tool:
+only when that destination directory cannot keep both names. Project the
+inspection with the CLI and `jq`. The `inventory_evidence` array takes complete
+Evidence objects:
 
 ```sh
-rea project-android-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.apk --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-android-application-graph projection-input.json --json
 ```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_android_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```

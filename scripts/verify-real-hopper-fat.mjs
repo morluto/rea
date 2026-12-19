@@ -33,8 +33,6 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const verifierRun = createVerifierRun();
-// xcrun resolves clang and lipo before a workspace exists. A failed probe must
-// not allocate a root, so it uses the same short-lived owner as requireLaneToolchain.
 const probeOwnedCommand = async (command, arguments_) => {
   const snapshot = await runOwnedCommand(
     {
@@ -89,8 +87,6 @@ const sdk = (
   })
 ).trim();
 
-// The command owner is created before the workspace. If allocation fails,
-// the owner is still closed and no root is left behind.
 const commands = await createVerifierCommands();
 const workspace = await VerifierFixture.open({
   prefix: "hopper-fat-",
@@ -419,10 +415,6 @@ try {
       name: "open_binary",
       arguments: { path },
     });
-    // Admission failures are BinaryTargetError file_format_rejected.
-    // Reserved and overlap survive admission and fail in resolveHopperMachOImage,
-    // which returns BinaryTargetError with no constraint. Both classify as
-    // target_unavailable and keep the producer reason on details.reason.
     const refused = requireMcpToolError(reply);
     assert.partialDeepStrictEqual(refused, {
       code: "target_unavailable",

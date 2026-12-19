@@ -1,4 +1,3 @@
-/** Open the large fixture and verify complete inline search results. */
 export async function openAndVerifyLargeFixture({
   client,
   options,
@@ -47,8 +46,6 @@ async function collectAllMatches({
   expectedCount,
   normalize,
 }) {
-  // An omitted detail returns a retained summary for Evidence above 32 KiB, so
-  // request every row inline.
   const matches = normalizedResult(
     await client.callTool(
       {

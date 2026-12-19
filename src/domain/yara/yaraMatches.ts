@@ -8,10 +8,6 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
 export const INSPECT_YARA_MATCHES_OPERATION = "inspect_yara_matches";
 
-/**
- * The YARA implementations REA can run: `yara` is YARA 4.x and `yara-x` is
- * YARA-X's `yr` command. Their command lines and output grammars differ.
- */
 export const YARA_IMPLEMENTATIONS = ["yara", "yara-x"] as const;
 export type YaraImplementation = (typeof YARA_IMPLEMENTATIONS)[number];
 

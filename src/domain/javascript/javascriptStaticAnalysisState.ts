@@ -126,6 +126,7 @@ export interface JavaScriptFindingContext {
       }
     | undefined;
   readonly xhrOpenRequest?: (node: t.Node) => boolean;
+  readonly workletModuleLoad?: (node: t.Node) => boolean;
   readonly rendererLoad?: (
     callee: t.Node,
     site: t.Node,

@@ -46,6 +46,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Windows Shell Link shortcuts](guides/native/windows-shortcut.md)
 - [UniFFI libraries](guides/native/uniffi-libraries.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
+- [Windows Prefetch files](guides/native/windows-prefetch.md)
 - [Binary hardening](binary-hardening.md)
 - [ELF note tables](elf-notes.md)
 - [ELF dependency tables](elf-dependencies.md)
@@ -103,6 +104,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
 
@@ -152,6 +154,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline API contract inventory](api-contracts.md)
 - [CycloneDX dependencies](guides/native/cyclonedx-view.md)
+- [Export Java source with Vineflower](guides/artifacts/jvm-analysis.md)
 - [Maven POM and Gradle module metadata](maven-gradle-metadata.md)
 - [OCI image layouts](guides/artifacts/oci-image-layout.md)
 - [Release exposure](release-exposure.md)
@@ -160,6 +163,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
+- [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
@@ -195,11 +199,13 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [SQLite database snapshots](guides/data/sqlite-databases.md)
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
+- [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
 
 ## Audit logs
 
 - [Kubernetes audit logs](guides/artifacts/kubernetes-audit-logs.md)
+- [Linux auditd logs](guides/artifacts/linux-auditd-logs.md)
 
 ## Process capture and instrumentation
 

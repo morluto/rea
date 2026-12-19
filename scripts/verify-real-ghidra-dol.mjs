@@ -41,7 +41,6 @@ import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
 
-// Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-dol.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -52,7 +51,6 @@ const installation = await requireVerifierGhidraInstallation(process.env);
 
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("dol");
 const {
   workspaceFixture,
@@ -63,13 +61,8 @@ const {
   installation,
   run.run_id,
 );
-// The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 
-/**
- * True when GhidraProvider would admit the language id as an override: the same
- * installation catalog reader it uses. User extensions are not in that catalog.
- */
 async function languageInstalled(languageId) {
   return withVerifierArtifactScope(async (scope) => {
     const catalog = await readGhidraLanguageCatalog(
@@ -86,7 +79,6 @@ async function languageInstalled(languageId) {
   });
 }
 
-/** One MCP session plus CLI check. `languageOverride` is set only for the Gekko pass. */
 async function runPass({ fixture, languageOverride, label, layout }) {
   const env = { ...baseEnv };
   if (languageOverride !== undefined)
@@ -203,7 +195,6 @@ async function runPass({ fixture, languageOverride, label, layout }) {
     );
   }
   if (languageOverride === undefined) {
-    // CLI path through the same stock lane, not a private injected provider.
     const cli = await commands.exec(
       process.execPath,
       [
@@ -257,7 +248,6 @@ try {
     if (!resolved.ok) throw resolved.error;
     assert.equal(resolved.value.format, "gamecube-dol");
     assert.equal(resolved.value.sha256, fixture.sha256);
-    // Addresses come from the independent readelf symbol table, not from constants.
     const symbols = independentElf.symbols;
     const layout = {
       entry: symbols.rea_ppc_entry,

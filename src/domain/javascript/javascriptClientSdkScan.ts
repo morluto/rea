@@ -1,3 +1,4 @@
+import { appendAll } from "../appendAll.js";
 import type { JavaScriptBindingIndex } from "./javascriptSemanticState.js";
 import type {
   JavaScriptClientSdkEndpoint,
@@ -24,9 +25,9 @@ export const createJavaScriptClientSdkScan = (
       const deferredCalls: JavaScriptSdkDeferredCall[] = [];
       for (const scan of scans) {
         const result = scan.finish();
-        endpoints.push(...result.endpoints);
-        clientSummaries.push(...result.clientSummaries);
-        deferredCalls.push(...result.deferredCalls);
+        appendAll(endpoints, result.endpoints);
+        appendAll(clientSummaries, result.clientSummaries);
+        appendAll(deferredCalls, result.deferredCalls);
       }
       return { endpoints, clientSummaries, deferredCalls };
     },

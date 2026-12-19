@@ -51,6 +51,7 @@ import {
   cancelledBy,
   OwnerCancellation,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   GDB_SESSION_TOOLS,
@@ -491,7 +492,7 @@ export class GdbSessionManager {
     signal: AbortSignal,
     options: GdbStartOptions = {},
   ): Promise<Result<GdbStarted, AnalysisError>> {
-    if (signal?.aborted) return err(cancelledBy("start_gdb_session", signal));
+    if (isAborted(signal)) return err(cancelledBy("start_gdb_session", signal));
     if (!persistentDebuggerHostSupported(this.#platform))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -550,7 +551,7 @@ export class GdbSessionManager {
         },
       };
     }
-    if (signal.aborted) return err(cancelledBy("start_gdb_session", signal));
+    if (isAborted(signal)) return err(cancelledBy("start_gdb_session", signal));
     const id = randomUUID();
     const mi3 = await this.#startProtocol(
       id,
@@ -561,7 +562,7 @@ export class GdbSessionManager {
       launchFile,
     );
     if (mi3.ok) return mi3;
-    if (signal.aborted || this.#sessions.has(id) || !mi3.error.retryDialect)
+    if (isAborted(signal) || this.#sessions.has(id) || !mi3.error.retryDialect)
       return err(mi3.error.error);
     const mi2 = await this.#startProtocol(
       id,
@@ -599,7 +600,7 @@ export class GdbSessionManager {
       launched = await this.#spawnProcess(spawnOptions);
     } catch (cause) {
       if (
-        (signal?.aborted && cause === signal.reason) ||
+        (isAborted(signal) && cause === signal.reason) ||
         cause instanceof AnalysisCancelledError
       )
         return failed(cancelledBy("start_gdb_session", carriedReason(cause)));
@@ -725,7 +726,7 @@ export class GdbSessionManager {
         session.startupReject = reject;
         const startupAbortListener = () =>
           reject(cancelledBy("start_gdb_session", signal));
-        if (signal.aborted) startupAbortListener();
+        if (isAborted(signal)) startupAbortListener();
         else
           startupSubscription = addAbortListener(signal, startupAbortListener);
         startupTimer = setTimeout(
@@ -749,7 +750,7 @@ export class GdbSessionManager {
         );
         startupTimer.unref();
       });
-      if (signal?.aborted) throw cancelledBy("start_gdb_session", signal);
+      if (isAborted(signal)) throw cancelledBy("start_gdb_session", signal);
       const reported = await this.#request(
         session,
         "-gdb-version",
@@ -837,9 +838,9 @@ export class GdbSessionManager {
             `GDB did not confirm loading the selected executable (${loaded.mi}). Check the selected file and GDB's load diagnostic before retrying start_gdb_session.`,
           );
       }
-      if (signal?.aborted) throw cancelledBy("start_gdb_session", signal);
+      if (isAborted(signal)) throw cancelledBy("start_gdb_session", signal);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (signal?.aborted) throw cancelledBy("start_gdb_session", signal);
+      if (isAborted(signal)) throw cancelledBy("start_gdb_session", signal);
       if (session.exited || session.protocolError !== undefined)
         throw new Error(
           session.protocolError?.reason ??
@@ -1053,7 +1054,7 @@ export class GdbSessionManager {
       return err(
         stoppedDebuggerSessionError(GDB_SESSION_TOOLS, "gdb_console", stopped),
       );
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledWithCallerReason("gdb_console", signal));
     try {
       const completed = await this.#serialize(
@@ -2107,7 +2108,7 @@ export class GdbSessionManager {
           );
         });
       };
-      if (signal?.aborted) {
+      if (isAborted(signal)) {
         abortListener();
         return;
       }

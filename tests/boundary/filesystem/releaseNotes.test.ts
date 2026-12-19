@@ -668,6 +668,13 @@ it("checks the live merged PR and exact Git snapshot before either publication r
       commits: 3,
     });
   }
+  for (const selector of ["1399e0", "0x577", " 1399 ", "01399"]) {
+    await expect(publication(source, "--pr", selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Expected a positive decimal release PR number",
+      ),
+    });
+  }
   const branchArgs = ["--pr", "1399", "--target-branch", "main"];
   await writeFile(prFile, JSON.stringify({ ...pr, number: 1400 }));
   await expect(publication(source, ...branchArgs)).rejects.toMatchObject({

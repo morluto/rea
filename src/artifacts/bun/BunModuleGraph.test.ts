@@ -14,6 +14,7 @@ import { decodeBunModuleGraph } from "./BunModuleGraphMembers.js";
 import {
   locateBunGraphFixture,
   BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
+  BUN_FIXTURE_TRAILER,
   bunModuleGraphPayload,
   bunPrefixedPayload,
   machoBunSection,
@@ -221,6 +222,28 @@ it("recognizes a truncated section as truncated", async () => {
         "Bun standalone module graph is truncated:",
       ),
     },
+  });
+});
+
+it.each([BUN_FIXTURE_TRAILER.length, 32, BUN_FIXTURE_GRAPH_SUFFIX_BYTES - 1])(
+  "reports a trailer-bearing %i-byte file as truncated before its fixed suffix",
+  async (length) => {
+    const bytes = Buffer.concat([
+      Buffer.alloc(length - BUN_FIXTURE_TRAILER.length, 0x61),
+      BUN_FIXTURE_TRAILER,
+    ]);
+    expect((await probe(bytes)).result).toMatchObject(
+      presentGraphFailure(
+        "truncated",
+        "Bun standalone module graph is truncated:",
+      ),
+    );
+  },
+);
+
+it("leaves a short file without the Bun trailer sentinel absent", async () => {
+  expect((await probe(Buffer.alloc(47, 0x61))).result).toEqual({
+    status: "absent",
   });
 });
 

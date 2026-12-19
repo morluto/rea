@@ -242,8 +242,6 @@ it("maps a flash image end to end through CLI inspection and MCP session invento
 it("never admits prose carrying a `_FVH` string as the flash image format", async () => {
   const root = await createTestTempDirectory("rea-uefi-probe-negative-");
   const path = join(root, "text-with-signature.txt");
-  // A plain text file carrying `_FVH` must not claim the flash image format;
-  // unrecognized files stay outside artifact admission entirely.
   await writeFile(
     path,
     Buffer.concat([

@@ -151,8 +151,6 @@ it.runIf(!unsupportedHost)(
     );
     const output = result.error.capturedOutput?.stdout;
     if (!output) throw new Error("Expected retained truncated worker output");
-    // Preserve the cleanup owner's separate snapshot, but not a redundant
-    // captured_output copy in generic primary history.
     expect(projected).toHaveProperty(
       "details.diagnostics.cleanup_error.details.diagnostics.captured_output.stdout",
       output,
@@ -687,12 +685,10 @@ it.runIf(unsupportedHost)(
       ok: false,
       error: { _tag: "AnalysisCapabilityUnavailableError" },
     });
-    // Another target cannot satisfy a host requirement, so name it.
     if (result.ok) throw new Error("Expected a host refusal");
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("Linux x64");
     expect(projected.remediation.action).toContain("Linux x64");
-    // The refusal names this host, not the target, which was never read.
     expect(projected.message).toContain(
       `this host is ${process.platform}/${process.arch}`,
     );

@@ -27,16 +27,6 @@ import {
   type ServedTool,
 } from "../../fixtures/servedToolCatalog.js";
 
-// What an agent's first, mistaken calls receive. Each served tool is called
-// with generated wrong arguments on a session with nothing open, and every
-// refusal must keep three promises:
-//   I1 every tool the refusal names as a next step is advertised, and a tool
-//      that needs an open target names open_binary, whatever the argument
-//      error;
-//   I2 arguments the served schema accepts never get schema remediation;
-//   I3 retryable:true means an identical replay may succeed, so a refusal
-//      that a deterministic replay repeats unchanged must not claim it.
-
 type JsonRecord = Record<string, unknown>;
 
 type MistakeKind =

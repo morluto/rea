@@ -379,7 +379,6 @@ it.runIf(process.platform === "linux").each([
           "Clean Linux runner retained a Hopper demo process",
         );
       else expect(refusal).toBeUndefined();
-      // Observation must not terminate the fixture, even though it resembles Xvfb.
       const { stdout: alive } = await execFileAsync("ps", [
         "-p",
         String(pid),

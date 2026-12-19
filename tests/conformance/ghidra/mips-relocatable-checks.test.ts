@@ -4,7 +4,6 @@ import {
   parseMipsRelocatableReadelf,
 } from "./mips-relocatable-checks.mjs";
 
-// GNU readelf excerpt for a tiny ET_REL object; tests the reader boundary.
 const readelf = `Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 0]                   NULL            00000000 000000 000000 00      0   0  0
@@ -33,12 +32,10 @@ Symbol table '.symtab' contains 4 entries:
      3: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND ext_data
 `;
 
-// Ghidra placement: .text 0x10000, .data 0x10010, EXTERNAL 0x19000. far_data
-// is at 0x18010, so its LO16 is 0x8010 and the HI16 must carry to 2.
 const fileBytes = Buffer.alloc(0x50 + 0x8010);
-fileBytes.writeUInt32LE(0x3c010000, 0x40); // lui $1, 0
-fileBytes.writeUInt32LE(0x8c220000, 0x44); // lw $2, 0($1)
-fileBytes.writeUInt32LE(0x0c000000, 0x48); // jal 0
+fileBytes.writeUInt32LE(0x3c010000, 0x40);
+fileBytes.writeUInt32LE(0x8c220000, 0x44);
+fileBytes.writeUInt32LE(0x0c000000, 0x48);
 const segments = [
   { name: ".text", start: "0x10000", end: "0x10010" },
   { name: ".data", start: "0x10010", end: "0x18020" },
@@ -195,7 +192,6 @@ describe("MIPS relocatable real-verifier expectations", () => {
 });
 
 describe("MIPS relocatable HI16 entries resolved by one LO16", () => {
-  // lui $1; lui $3; jal (unrelated R_MIPS_26); lw: both HI16s pair with the LO16.
   const multi = readelf.replace(
     /Relocation section '\.rel\.text'[^]*?\n\n/u,
     [
@@ -210,10 +206,10 @@ describe("MIPS relocatable HI16 entries resolved by one LO16", () => {
     ].join("\n"),
   );
   const bytes = Buffer.from(fileBytes);
-  bytes.writeUInt32LE(0x3c010000, 0x40); // lui $1, 0
-  bytes.writeUInt32LE(0x3c030000, 0x44); // lui $3, 0
-  bytes.writeUInt32LE(0x0c000000, 0x48); // jal 0
-  bytes.writeUInt32LE(0x8c220000, 0x4c); // lw $2, 0($1)
+  bytes.writeUInt32LE(0x3c010000, 0x40);
+  bytes.writeUInt32LE(0x3c030000, 0x44);
+  bytes.writeUInt32LE(0x0c000000, 0x48);
+  bytes.writeUInt32LE(0x8c220000, 0x4c);
   const ghidra = () => [
     { address: "0x10000", type: 5, status: "PARTIAL" },
     { address: "0x10004", type: 5, status: "PARTIAL" },

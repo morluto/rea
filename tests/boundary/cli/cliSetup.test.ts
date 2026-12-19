@@ -501,6 +501,9 @@ describe("TTY setup dry run", () => {
     expect(prompt, output).toBeGreaterThanOrEqual(0);
     const beforePrompt = output.slice(0, prompt);
     expect(beforePrompt.split("REA setup").length - 1, output).toBe(1);
+    expect(beforePrompt).toContain(
+      "REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
+    );
   });
 
   it("prints the applied result for a non-interactive TTY setup", async () => {

@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected V8 code caches through the same shared workflow as MCP. */
 export const registerV8CodeCacheCommands = (
   cli: CliInstance,
   logger: Logger,

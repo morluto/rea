@@ -161,6 +161,27 @@ it("checks the exact default and selected header limits before reading JSON", as
   ).resolves.toEqual(expected(raised));
 });
 
+it("reports an ASAR header cut inside its declared extent as truncated through inventory", async () => {
+  const { archive, original } = await createFixture();
+  const headerEnd = 8 + original.readUInt32LE(4);
+  for (const length of [headerEnd - 1, headerEnd - 8]) {
+    await writeFile(archive, original.subarray(0, length));
+    await expect(
+      inventoryArtifact(archive),
+      `header cut at byte ${length}`,
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "asar" },
+    });
+  }
+  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES + 4);
+  await truncate(archive, 18);
+  await expect(inventoryArtifact(archive)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", format: "asar" },
+  });
+});
+
 it("names the default header admission budget and its setting when source selection cannot bypass it", async () => {
   const recovery = asarHeaderAdmissionRecovery(DEFAULT_ASAR_HEADER_ADMISSION);
   const requiredHeaderBytes = DEFAULT_ASAR_MAX_HEADER_BYTES + 4;
@@ -284,8 +305,6 @@ it("applies the caller-selected environment, not the ambient one, to inventory a
     maximumBytes: headerBytes - 1,
     source: "setting",
   });
-  // An ambient value that would refuse the archive must not reach callers
-  // whose selected environment leaves the setting unset.
   vi.stubEnv("REA_ASAR_MAX_HEADER_BYTES", "1");
   for (const operation of ["inventory_artifact", "inspect_artifact"] as const) {
     await expect(

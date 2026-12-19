@@ -31,12 +31,8 @@ import {
   isolatedFixtureUrl,
 } from "./browser-runtime-world-e2e.mjs";
 
-// Arming, progress delivery, isolated-world proof and the page action cross
-// separate transports. Leave time for their round trips on shared CI runners;
-// coverage can include a late action even after request collection has ended.
 const executionObservationMs = 2_000;
 
-/** Exercise native browser runtime attribution through public CLI and stdio MCP, including arming. */
 export async function verifyBrowserRuntime(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
@@ -195,7 +191,6 @@ async function executionMcp(
   const response = await client.callTool(
     {
       name: "observe_web_execution",
-      // The assertions read the complete observation, whatever its size.
       arguments: {
         ...input,
         observation_ms: executionObservationMs,
@@ -237,7 +232,6 @@ async function executionCli(entrypoint, input, env, action, isolatedContext) {
       input.target_id,
       "--observation-ms",
       String(executionObservationMs),
-      // The assertions read the complete observation, whatever its size.
       "--detail",
       "complete",
       "--json",

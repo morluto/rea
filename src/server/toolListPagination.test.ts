@@ -16,6 +16,7 @@ import {
 } from "../config/mcpToolsListPageBudget.js";
 import { createToolResultDelivery } from "./toolResult.js";
 import { paginateToolsList } from "./toolListPagination.js";
+import * as toolResultEncoding from "./toolResultEncoding.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
 import { canonicalJson } from "../domain/comparisonSemantics.js";
 import * as canonicalDigest from "../domain/canonicalDigest.js";
@@ -125,6 +126,38 @@ const createPagedCatalogServer = () =>
   createCatalogServer(80, pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES));
 
 describe("tools/list pagination", () => {
+  it.each([
+    { label: "a single tool", following: [], measures: 1 },
+    {
+      label: "a following tool",
+      following: [{ name: "small_tool", inputSchema: { type: "object" } }],
+      measures: 2,
+    },
+  ])(
+    "measures each oversized page once with $label",
+    ({ following, measures }) => {
+      const message = toolsListMessage([
+        {
+          name: "oversized_tool",
+          description: "x".repeat(4096),
+          inputSchema: { type: "object" },
+        },
+        ...following,
+      ]);
+      const measure = vi.spyOn(
+        toolResultEncoding,
+        "measureMcpResultWithinBudget",
+      );
+      try {
+        const result = paginateToolsList(message, undefined, pageBudget(512));
+        expect("error" in result && result.error.code).toBe(-32000);
+        expect(measure).toHaveBeenCalledTimes(measures);
+      } finally {
+        measure.mockRestore();
+      }
+    },
+  );
+
   it("pages an oversized catalog into sub-limit events and returns the whole catalog", async () => {
     const { server } = createPagedCatalogServer();
     const { client, replies, close } = await connect(server);

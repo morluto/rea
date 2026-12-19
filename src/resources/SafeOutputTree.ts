@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   hasWindowsReservedFilenameCharacter,
@@ -857,7 +858,7 @@ const normalizeDestinationPath = (
 };
 
 const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "Artifact extraction cancelled",

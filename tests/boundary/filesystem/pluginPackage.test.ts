@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
+  packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
 } from "../../../scripts/lib/plugin-package.mjs";
@@ -212,6 +213,61 @@ it("bundles supported-host binaries of every runtime native dependency, not only
       integrity: "linux digest",
     },
   ]);
+});
+
+it("packs missing platform versions once and matches every lock path by identity", async () => {
+  const packages = pluginPlatformPackages(platformLock());
+  const archives = packages.map(({ name, version, integrity }) => ({
+    name,
+    version,
+    integrity,
+    filename: `${name}-${version}.tgz`,
+  }));
+  const execNpm = vi.fn(async () => ({
+    stdout: JSON.stringify(archives.toReversed()),
+    stderr: "",
+  }));
+  const duplicate = {
+    ...packages[0]!,
+    path: `node_modules/other/${packages[0]!.path}`,
+  };
+  const missing = [...packages, duplicate];
+  await expect(packPluginPlatforms([], "packs", { execNpm })).resolves.toEqual(
+    [],
+  );
+  expect(execNpm).not.toHaveBeenCalled();
+  await expect(
+    packPluginPlatforms(missing, "packs", { execNpm }),
+  ).resolves.toEqual(
+    missing.map(({ name, path, version }) => ({
+      path,
+      filename: `${name}-${version}.tgz`,
+    })),
+  );
+  expect(execNpm).toHaveBeenCalledExactlyOnceWith(
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      "packs",
+      ...packages.map(({ name, version }) => `${name}@${version}`),
+    ],
+    { cwd: "packs" },
+  );
+  await expect(
+    packPluginPlatforms(
+      [...packages, { ...duplicate, integrity: "different digest" }],
+      "packs",
+      { execNpm },
+    ),
+  ).rejects.toThrow("Plugin platform archive differs from the lock");
+  for (const filename of [archives[0]!.filename, ""]) {
+    archives[1]!.filename = filename;
+    await expect(
+      packPluginPlatforms(missing, "packs", { execNpm }),
+    ).rejects.toThrow("one distinct archive");
+  }
 });
 
 it("refuses a supported-host binary the lock cannot pin", () => {

@@ -40,6 +40,18 @@ Parse unknown boundary values and model expected failures with the tagged error 
 
 Validate advertised JSON Schemas after SDK conversion against their declared dialect and actual clients. Bind handlers to named contracts with exact types; catalog ordering must never select an operation or schema.
 
+### Source comments
+
+Use names, types, checks and tests to explain behavior. Do not add prose comments, including trailing notes, block comments or descriptive JSDoc. Keep task history in the PR. Preserve legal notices, generated provenance, machine-read directives, required JavaScript types and guard markers with their reasons. Treat comments inside fixtures or caller data as data.
+
+When removing a note, check its claim against the owner and callers. If it describes a required rule the code misses, demonstrate the gap with a failing regression and fix the owner. Drop stale claims. Preserve the evidence and flag unresolved claims for review before deleting them.
+
+Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaScript, TypeScript, YAML, TOML, Python, Ruby, Go, Solidity, C, C++, Objective-C, C#, Java, Swift, shell scripts, Husky hooks, PowerShell, Windows batch files and CSS. The guard also checks C-style comments in preprocessed assembly (`.S`) and linker scripts (`.ld`). Check plain assembly (`.s`) using the source dialect.
+
+Keep shebangs, version tags on pinned GitHub Actions, Ghidra script category headers, Ruby magic comments, Go build constraints and tool directives such as `# noqa`, `# shellcheck` and `#Requires`. Preserve literal data in strings, heredocs and YAML block scalars.
+
+`npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent.
+
 ## Performance
 
 Design analysis workflows and agent interfaces for efficiency from the first implementation. Correctness, useful answers, Evidence provenance, caller choices, compatibility and safe resource bounds remain required.

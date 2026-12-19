@@ -42,8 +42,10 @@ export const firstUnerased = (
   bytes: Uint8Array,
   offset: number,
 ): number | undefined => {
-  const index = bytes.findIndex((byte) => byte !== ERASED);
-  return index < 0 ? undefined : offset + index;
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] !== ERASED) return offset + index;
+  }
+  return undefined;
 };
 
 const allZero = (bytes: Uint8Array): boolean =>

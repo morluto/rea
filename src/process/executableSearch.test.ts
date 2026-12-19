@@ -44,9 +44,6 @@ describe("posixPathCandidates", () => {
   });
 
   it("resolves no entry after the one the caller stops at", () => {
-    // Resolving `.` without a working directory reads this process's
-    // directory, which may have been removed; an earlier match must not
-    // depend on it.
     const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
       throw new Error("ENOENT: uv_cwd");
     });

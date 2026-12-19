@@ -8,6 +8,7 @@ import { elfDependencyFixture } from "../../src/native/elf/ElfDependencies.fixtu
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { withElfExtendedNumbering } from "../fixtures/elfExtendedNumbering.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks relative ELF dependency inventory, DT_SONAME truncation diagnostics and caller-selected dependency budgets. MCP checks 32-bit big-endian images, stripped images from program headers, dependency-count budget naming and retained ELF dependency pages.
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,

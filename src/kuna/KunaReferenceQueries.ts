@@ -24,9 +24,7 @@ import {
 } from "./KunaQueryWork.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 
-/** Charge raw JSON bytes conservatively; retained projections are smaller. */
 const XREF_CACHE_BYTES = 16 * 1024 * 1024;
-/** Also bound metadata for empty results and queued native queries. */
 const XREF_CACHE_ENTRIES = 128;
 const PENDING_XREF_QUERIES = 8;
 
@@ -38,7 +36,6 @@ export interface KunaFunctionRelationships {
   readonly calleesCoverage: RelationshipCoverage;
 }
 
-/** Lazy session facts, shared producers and bounded exact-address xref reuse. */
 export class KunaReferenceQueries {
   readonly #graph: KunaSessionScan<KunaCallGraph>;
   readonly #xrefs = new Map<string, KunaIncomingReferences>();
@@ -67,7 +64,6 @@ export class KunaReferenceQueries {
       : graph;
   }
 
-  /** Only a validated graph can establish that an inventory-missing entry exists. */
   async functionAt(
     installation: KunaInstallation,
     address: string,
@@ -109,7 +105,7 @@ export class KunaReferenceQueries {
       addresses: readonly string[],
     ): readonly FunctionDossier["callers"][number][] =>
       addresses.map((entryAddress) => {
-        const entry = graph.nodes.get(entryAddress)!; // The parser proved both endpoints.
+        const entry = graph.nodes.get(entryAddress)!;
         return {
           address: entry.address,
           name: entry.name,
@@ -257,7 +253,6 @@ export class KunaReferenceQueries {
     }
   }
 
-  /** Release parsed facts after the session has drained all owned producers. */
   clear(): void {
     this.#graph.clear();
     this.#xrefs.clear();

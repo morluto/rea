@@ -135,7 +135,6 @@ cliTest(
             actual,
             `${descriptor.encoding} schema / ${sample.encoding} wire / ${expected.schema_name}`,
           ).toMatchObject(expected);
-          // Packed fields have no single raw integer; a schema must not invent one.
           expect(actual?.value).toBe(expected.value);
         }
       }

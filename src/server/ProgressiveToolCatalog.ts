@@ -40,11 +40,10 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
 
 export class ProgressiveToolCatalog {
   readonly identity: CatalogIdentity;
-  private readonly tools: ReadonlyMap<
-    string,
-    CatalogListing & SearchableCatalogTool
-  >;
+  private readonly tools: ReadonlyMap<string, CatalogListing>;
   private readonly inventory: ReadonlyMap<string, CatalogListing>;
+  private browseNames: readonly string[] | undefined;
+  private searchableTools: readonly SearchableCatalogTool[] | undefined;
   private readonly inputSchemas = new WeakMap<
     RegisteredTool,
     Record<string, unknown>
@@ -58,21 +57,13 @@ export class ProgressiveToolCatalog {
     private readonly delivery: () => ToolResultDelivery,
   ) {
     this.identity = progressiveCatalogIdentity(identity);
-    this.tools = new Map(
-      [...registrations]
-        .filter(([, tool]) => tool.enabled)
-        .map(([name, registered]) => [
-          name,
-          {
-            ...catalogListing(registered),
-            ...createSearchableCatalogTool(name, registered.description),
-          },
-        ]),
-    );
-    this.inventory = new Map<string, CatalogListing>([
-      ...this.tools,
-      [DISCOVER_TOOLS.name, catalogListing(adapter)],
-    ]);
+    const tools = new Map<string, CatalogListing>();
+    for (const [name, registered] of registrations)
+      if (registered.enabled) tools.set(name, catalogListing(registered));
+    this.tools = tools;
+    const inventory = new Map(tools);
+    inventory.set(DISCOVER_TOOLS.name, catalogListing(adapter));
+    this.inventory = inventory;
     this.reset();
   }
 
@@ -104,16 +95,16 @@ export class ProgressiveToolCatalog {
   }
 
   private rankMatches(query: string | undefined): readonly string[] {
-    const words = [
-      ...new Set(
-        (query ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean),
-      ),
-    ];
-    return rankCatalogToolMatches(
-      this.tools.values(),
-      words,
-      words.length === 0 ? "all" : "any",
+    const normalized = (query ?? "").trim().toLowerCase();
+    if (normalized === "")
+      return (this.browseNames ??= [...this.tools.keys()].sort());
+    const words = [...new Set(normalized.split(/\s+/u))];
+    this.searchableTools ??= Array.from(
+      this.tools,
+      ([name, { fullDescription }]) =>
+        createSearchableCatalogTool(name, fullDescription),
     );
+    return rankCatalogToolMatches(this.searchableTools, words, "any");
   }
 
   discover(input: z.infer<typeof DISCOVER_TOOLS.inputSchema>) {
@@ -151,7 +142,7 @@ export class ProgressiveToolCatalog {
       if (registered.enabled) loadedCount += 1;
     }
     for (let i = 0; i < selected.length; i++) {
-      if (!selected[i]!.registered.enabled) loadedCount += 1;
+      if (input.load && !selected[i]!.registered.enabled) loadedCount += 1;
     }
     const result: z.infer<typeof DISCOVER_TOOLS.outputSchema> = {
       profile: "hot-cold",
@@ -166,7 +157,9 @@ export class ProgressiveToolCatalog {
         ({ name, description, fullDescription, registered }) => ({
           name,
           description: names !== undefined ? fullDescription : description,
-          input_schema: this.inputSchemaFor(registered),
+          ...(input.load
+            ? { input_schema: this.inputSchemaFor(registered) }
+            : {}),
         }),
       ),
       next_step:
@@ -174,7 +167,9 @@ export class ProgressiveToolCatalog {
           ? matches.length === 0
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
-          : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
+          : !input.load
+            ? "Use discover_tools with the exact names of the tools you want to load."
+            : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
     };
     const payload = ownedJsonObjectSchema.parse(result);
     const delivery = this.delivery();
@@ -202,11 +197,12 @@ export class ProgressiveToolCatalog {
         ),
         false,
       );
-    this.batchChanges(() => {
-      for (const { registered } of selected) {
-        if (!registered.enabled) registered.enable();
-      }
-    });
+    if (input.load)
+      this.batchChanges(() => {
+        for (const { registered } of selected) {
+          if (!registered.enabled) registered.enable();
+        }
+      });
     return {
       content: [{ type: "text" as const, text: encoded.text }],
       structuredContent: payload,

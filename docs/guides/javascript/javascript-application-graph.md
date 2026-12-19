@@ -62,7 +62,7 @@ The node vocabulary covers:
 - source map and original source module;
 - BrowserWindow, frame, and target;
 - contextBridge API, IPC channel, and IPC handler;
-- worker and service worker;
+- worker, service worker, and worklet;
 - endpoint and storage;
 - native add-on and native export;
 - runtime script instance;
@@ -93,9 +93,10 @@ vocabularies.
 
 For a `maps_to` edge targeting a source-map node, the edge carries
 `resolved_path` and `declared_url_sha256`. The target node's reference
-observation carries that same digest and the exact `declared_url`; match the
-digest to select the URL belonging to that edge when several references share
-one physical source map. The full URL is kept out of node identity, display
+observation carries that same digest and the exact `declared_url`, with only
+URL username/password credentials removed; match the digest to select the URL
+belonging to that edge when several references share one physical source map.
+The full URL is kept out of node identity, display
 label, and edge properties, so large inline data URLs are stored once per
 source-map reference.
 

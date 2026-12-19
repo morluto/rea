@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 
 import { BinaryReader } from "../../domain/binaryContainer.js";
@@ -11,6 +12,8 @@ const TRAILER_MAGIC = Buffer.from("t8lr", "latin1");
 const TRAILER_VERSION = 1;
 const TRAILER_TERMINATOR = 1;
 const TRAILER_TICKET = 2;
+const TICKET_MAGIC = Buffer.from("s8ch", "latin1");
+const TICKET_HASH_CHUNK_BYTES = 64 * 1024;
 
 const trailerFacts = (
   bytes: Buffer,
@@ -56,13 +59,60 @@ const readStapledTicket = async (
   return { trailerStart, offset, length: ticket.length };
 };
 
+export type StapledTicketMagic = "s8ch" | "unknown";
+
 export interface XarHeapCoverage {
   readonly stapledTicket: {
     readonly offset: number;
     readonly length: number;
+    readonly sha256: string;
+    readonly magic: StapledTicketMagic;
   } | null;
   readonly limitations: readonly string[];
 }
+
+const inspectStapledTicket = async (
+  handle: Pick<FileHandle, "read">,
+  fileSize: number,
+  offset: number,
+  length: number,
+  signal?: AbortSignal,
+): Promise<{
+  readonly sha256: string;
+  readonly magic: StapledTicketMagic;
+}> => {
+  const hash = createHash("sha256");
+  let magic: StapledTicketMagic = "unknown";
+  if (length > 0) {
+    const scratch = Buffer.allocUnsafe(
+      Math.min(length, TICKET_HASH_CHUNK_BYTES),
+    );
+    let consumed = 0;
+    while (consumed < length) {
+      const size = Math.min(TICKET_HASH_CHUNK_BYTES, length - consumed);
+      const destination =
+        size === scratch.length ? scratch : scratch.subarray(0, size);
+      await readArtifactFileBytes(
+        MACOS_PKG_FORMAT,
+        handle,
+        offset + consumed,
+        size,
+        fileSize,
+        signal,
+        destination,
+      );
+      if (consumed === 0 && size >= TICKET_MAGIC.length)
+        magic = destination
+          .subarray(0, TICKET_MAGIC.length)
+          .equals(TICKET_MAGIC)
+          ? "s8ch"
+          : "unknown";
+      hash.update(destination);
+      consumed += size;
+    }
+  }
+  return { sha256: hash.digest("hex"), magic };
+};
 
 export const xarHeapCoverage = async ({
   handle,
@@ -95,14 +145,25 @@ export const xarHeapCoverage = async ({
     heapOffset + declaredEnd,
     signal,
   );
+  const ticketFacts =
+    ticket === undefined
+      ? null
+      : {
+          offset: ticket.offset,
+          length: ticket.length,
+          ...(await inspectStapledTicket(
+            handle,
+            fileSize,
+            ticket.offset,
+            ticket.length,
+            signal,
+          )),
+        };
   const heapEnd =
     ticket === undefined ? heapLength : ticket.trailerStart - heapOffset;
   const gap = unaccountedBytes(0, heapEnd, extents);
   return {
-    stapledTicket:
-      ticket === undefined
-        ? null
-        : { offset: ticket.offset, length: ticket.length },
+    stapledTicket: ticketFacts,
     limitations:
       gap.firstOffset === null
         ? []

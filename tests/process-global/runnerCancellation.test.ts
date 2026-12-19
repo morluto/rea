@@ -150,7 +150,6 @@ async function exerciseWindowsGrandchild(
       const gate = ${JSON.stringify(gatePath)};
       process.on("exit", (code) => fs.writeFileSync(${JSON.stringify(grandchildExitedPath)}, String(code)));
       process.on("uncaughtExceptionMonitor", (error) => fs.writeFileSync(${JSON.stringify(grandchildErrorPath)}, String(error)));
-      fs.writeFileSync(${JSON.stringify(readyPath)}, "ready");
       const write = () => fs.appendFileSync(activity, "active\\n");
       write();
       const timer = setInterval(() => {
@@ -160,6 +159,8 @@ async function exerciseWindowsGrandchild(
         }
         write();
       }, 20);
+      // The supervisor reads the activity log after observing readiness.
+      fs.writeFileSync(${JSON.stringify(readyPath)}, "ready");
     `;
   const child = `
       const fs = require("node:fs");

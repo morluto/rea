@@ -3,18 +3,12 @@ import { posix, win32 } from "node:path";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { YaraImplementation } from "../domain/yara/yaraMatches.js";
 
-/**
- * The selected YARA command. Settings, the tool catalog and errors name this
- * provider; Evidence names the implementation that ran, by name, under the
- * same id. Versions are not observed.
- */
 export const YARA_PROVIDER_IDENTITY = {
   id: "yara.command",
   name: "yara command",
   version: null,
 } as const;
 
-/** The Evidence provider of each implementation's scans. */
 export const YARA_IMPLEMENTATION_IDENTITIES = {
   yara: YARA_PROVIDER_IDENTITY,
   "yara-x": {
@@ -29,19 +23,8 @@ export const YARA_IMPLEMENTATION_IDENTITIES = {
 
 export const YARA_COMMAND_SETTING = "REA_YARA_COMMAND";
 
-/**
- * Bare command names searched on PATH when REA_YARA_COMMAND is unset, in
- * order: YARA 4.x keeps precedence where both are installed.
- */
 export const YARA_DEFAULT_COMMANDS = ["yara", "yr"] as const;
 
-/**
- * Which implementation a command runs, from its file name: `yr` (`yr.exe`,
- * or any PATHEXT extension, on Windows) is YARA-X and every other name is
- * YARA 4.x. The two take different arguments and write different output, so
- * a command misnamed for its implementation fails on its usage or output
- * rather than reporting matches.
- */
 export const yaraImplementationOf = (
   command: string,
   platform: NodeJS.Platform,

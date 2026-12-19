@@ -57,7 +57,6 @@ interface GroupState {
   readonly queryNames?: Map<string, number[]>;
   readonly headers?: HeaderNames;
 }
-/** One name surface's retained name-to-ordinal map. */
 type Names = Map<string, number[]>;
 interface HeaderNames {
   readonly request: Names;
@@ -66,7 +65,6 @@ interface HeaderNames {
 }
 const HEADER_NAME_SURFACES = ["request", "cookie", "setCookie"] as const;
 
-/** One ordinal per selected name, plus text storage only for new names in its surface. */
 const retainedNameBytes = (
   selected: ReadonlySet<string>,
   existing: Names | undefined,
@@ -81,7 +79,6 @@ const retainedNameBytes = (
 
 type Buckets = Map<string, Map<string, Map<string, Map<string, GroupState>>>>;
 
-/** Borrowed group facts; exact membership retains whole paths, never segment products. */
 export interface ApiSurfaceComparisonGroup {
   readonly method: string;
   readonly origin: string;
@@ -95,7 +92,6 @@ export interface ApiSurfaceComparisonGroup {
   readonly exactPathOrdinal: (path: string) => number | undefined;
 }
 
-/** Reported once per view when a selected name list cannot be complete. */
 export const UNREADABLE_HEADER_NAMES =
   "Some retained header, cookie or set-cookie members have no string name, so the selected name lists are incomplete.";
 
@@ -107,7 +103,6 @@ const sortedNames = (names: Names) =>
       record_ordinals: [...record_ordinals],
     }));
 
-/** Own group identity, deduplication and admission for the entire projection. */
 export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumulator {
   readonly #buckets: Buckets = new Map();
   readonly #groups: GroupState[] = [];
@@ -193,7 +188,7 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
       ?.get(origin)
       ?.get(route.template)
       ?.get(route.rules);
-    let bytes = ENTRY_BYTES; // One retained record ordinal, including page output.
+    let bytes = ENTRY_BYTES;
     if (this.comparison !== undefined && !group?.paths?.has(path))
       bytes += ENTRY_BYTES + textBytes(path.length);
     if (group === undefined) {
@@ -224,8 +219,6 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
       for (const surface of HEADER_NAME_SURFACES)
         bytes += retainedNameBytes(headers[surface], group?.headers?.[surface]);
     }
-    // Reserve the whole mutation while route scratch is still live. No sets,
-    // map entries, arrays or new observed values are retained before admission.
     if (!this.retain(bytes)) return this.overBudget();
     if (group === undefined) {
       group = {
@@ -286,7 +279,6 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
     return ok(undefined);
   }
 
-  /** Comparison-only inventory, borrowing admitted ordinals without page serialization. */
   *comparisonGroups(): IterableIterator<ApiSurfaceComparisonGroup> {
     if (this.comparison === undefined)
       throw new Error(
@@ -307,7 +299,6 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
       };
   }
 
-  /** Counts do not allocate the existing view's complete page or exclusion list. */
   comparisonCoverage() {
     return {
       groups: this.#groups.length,

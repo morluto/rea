@@ -1,3 +1,12 @@
+import {
+  isAborted,
+  AnalysisCapabilityUnavailableError,
+  AnalysisResourceConstraintError,
+  AnalysisTimeoutError,
+  cancelledBy,
+  carriedReason,
+  type AnalysisTimeoutRecovery,
+} from "../domain/analysisErrorCore.js";
 import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
@@ -22,14 +31,6 @@ import {
   nativeCallCaptureLimits,
 } from "../domain/native/nativeCallCaptureLimits.js";
 
-import {
-  AnalysisCapabilityUnavailableError,
-  AnalysisResourceConstraintError,
-  AnalysisTimeoutError,
-  cancelledBy,
-  carriedReason,
-  type AnalysisTimeoutRecovery,
-} from "../domain/analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import type {
   AnalysisError,
@@ -1402,7 +1403,7 @@ const runLldb = async (
     readonly files: LldbReadbackFiles;
   },
 ): Promise<LldbExit> => {
-  if (options.signal?.aborted === true)
+  if (isAborted(options.signal))
     return {
       kind: "cancelled",
       targetLaunched: false,

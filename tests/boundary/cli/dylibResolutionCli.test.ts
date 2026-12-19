@@ -21,6 +21,7 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks unrepresentable bundle entries, skipped executable-root symlink subtrees as partial discovery and U+FEFF-prefixed strings not becoming dyld path tokens. MCP boundary checks dylib resolution for an opened app bundle with changed-target rejection, universal Mach-O architecture slices and non-Mach-O target refusal.
 
 const ENVIRONMENT = { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" };
 
@@ -313,7 +314,6 @@ const loadedSiblingFixture = async (
           ? [dylibCommand(LC.ID_DYLIB, "@rpath/cached-B.dylib")]
           : []),
         dylibCommand(LC.LOAD_DYLIB, "@rpath/leaf.dylib"),
-        // The cycle must not expand B's dependencies a second time.
         dylibCommand(LC.LOAD_DYLIB, "@loader_path/A.dylib"),
         ...(uncertain
           ? [
@@ -427,8 +427,6 @@ for (const dependency of ["eager", "lazy", "none", "conditional"] as const) {
             "loads only conditionally",
           );
         }
-        // B itself was loaded definitively by App. Its uncertain expansion
-        // chain must not contaminate later install-name reuse from C.
         expect(trace.edges.at(-1)).toMatchObject({
           loader: "C.dylib",
           loader_conditional: false,
@@ -453,8 +451,6 @@ describe("trace-dylib-resolution CLI", () => {
       "Contents/Helpers/tool",
       "Contents/MacOS/App",
     ]);
-    // The normalized result is the provider's only representation; Evidence
-    // must not carry it a second time as raw_result.
     expect(result.json).toMatchObject({ raw_result: null });
     expect(
       trace.edges.map(({ loader, install_name: name, resolution }) => [
@@ -882,8 +878,6 @@ cliTest(
 cliTest(
   "names a universal image without the opened slice as the trace subject",
   async ({ cli }) => {
-    // Opening the file selects one host slice; a trace covers the slices its
-    // own parameters select, so its subject must not inherit that selection.
     const directory = await createTestTempDirectory(
       "rea-dylib-universal-subject-",
     );

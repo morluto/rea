@@ -24,16 +24,13 @@ export type ElfCompressedSectionResult =
       readonly bytes: Buffer;
       readonly compressed: boolean;
       readonly compression: "none" | "zlib" | "zstd";
-      /** Larger of decoded output and compressed input read; 0 when stored. */
       readonly inflatedBytes: number;
     }
   | { readonly state: "unsupported"; readonly compressionType: number }
   | {
       readonly state: "malformed";
       readonly message: string;
-      /** Larger of declared output and compressed input read; 0 when no attempt started. */
       readonly inflatedBytes: number;
-      /** Present when the shared Zstandard framer classified the payload. */
       readonly reason?: ZstandardFrameFailure["reason"];
       readonly offset?: number;
       readonly code?: string;
@@ -52,7 +49,6 @@ export type ElfCompressedSectionResult =
       readonly minimum: number;
       readonly maximum: number;
       readonly offset: number;
-      /** Larger of declared output and compressed input read. */
       readonly inflatedBytes: number;
     }
   | {
@@ -61,7 +57,6 @@ export type ElfCompressedSectionResult =
       readonly maximumBytes: number;
     };
 
-/** Compression framing, read without inflating or allocating the declared output. */
 type ElfCompressedSectionHeader =
   | { readonly state: "uncompressed" }
   | {
@@ -154,7 +149,6 @@ const prepareElfCompressedSection = (
 
 const zstdDecodeOptions = (expected: number) => ({
   maxOutputLength: Math.max(1, expected),
-  // Retain Zstandard's default maximum decoder window of 128 MiB.
   windowLogMax: ZSTANDARD_WINDOW_LOG_MAX,
 });
 
@@ -180,10 +174,6 @@ const finishInflated = (
   };
 };
 
-/**
- * Decode one ELF section payload. `subject` is the noun phrase used in
- * failure text so existing section-name messages stay stable.
- */
 export const decodeElfCompressedSection = (
   bytes: Buffer,
   flags: bigint,
@@ -209,10 +199,6 @@ export const decodeElfCompressedSection = (
   );
 };
 
-/**
- * Same admission as {@link decodeElfCompressedSection}. Zstandard frames use
- * the cooperative decoder so `pause` can observe the caller's abort signal.
- */
 export const decodeElfCompressedSectionCooperative = async (
   bytes: Buffer,
   flags: bigint,
@@ -249,11 +235,6 @@ export const decodeElfCompressedSectionCooperative = async (
   return finishInflated(result.bytes, expected, "zstd", subject, inflatedBytes);
 };
 
-/**
- * Decode a legacy GNU `.zdebug_*` payload: `ZLIB`, an 8-byte big-endian
- * uncompressed size, then a zlib stream. The declared size is admitted
- * before inflation.
- */
 export const decodeElfGnuZlibSection = (
   bytes: Buffer,
   maximumDecodedBytes: number,

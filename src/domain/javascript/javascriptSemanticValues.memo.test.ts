@@ -334,8 +334,6 @@ const root = ${balancedOr(aliases)};
       work: bindingMemberships + unionCalls,
     };
   };
-  // Balanced depths remain small; doubling both independent widths must not
-  // quadruple proof construction/work while all meaningful aliases survive.
   const small = measure(32);
   const large = measure(64);
   expect(small.storage).toBeGreaterThan(0);

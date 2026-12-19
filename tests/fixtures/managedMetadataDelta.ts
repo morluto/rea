@@ -3,13 +3,6 @@ import { readManagedPeLayout } from "../../src/domain/managed/managedPeReader.js
 
 const align4 = (size: number): number => Math.ceil(size / 4) * 4;
 
-/**
- * Authored minimal EnC metadata carried by an ordinary PE fixture shell.
- * Matches runtime v9.0.0 MetadataBuilder/MetadataSizes: #- and empty #JTD,
- * wide references despite small local tables, Module and EncMap rows.
- * MethodDef physical row 1 maps to baseline token 0x06000002. This does not
- * establish CLR loadability or execute an Edit-and-Continue operation.
- */
 export const managedMetadataDelta = () => {
   const bytes = buildManagedPeFixture({ targetFramework: null });
   const pe = readManagedPeLayout(bytes);
@@ -25,20 +18,20 @@ export const managedMetadataDelta = () => {
   tables[6] = 7;
   tables[7] = 1;
   tables.writeBigUInt64LE(1n | (1n << 6n) | (1n << 31n), 8);
-  tables.writeUInt32LE(1, 24); // Module
-  tables.writeUInt32LE(1, 28); // MethodDef
-  tables.writeUInt32LE(2, 32); // EncMap
-  tables.writeUInt16LE(1, 36); // Module.Generation
-  tables.writeUInt32LE(1, 38); // Module.Name
+  tables.writeUInt32LE(1, 24);
+  tables.writeUInt32LE(1, 28);
+  tables.writeUInt32LE(2, 32);
+  tables.writeUInt16LE(1, 36);
+  tables.writeUInt32LE(1, 38);
   tables.writeUInt32LE(1, 42); // MVID
-  tables.writeUInt32LE(2, 46); // EncId
-  tables.writeUInt32LE(3, 50); // EncBaseId
-  tables.writeUInt16LE(0x0086, 54 + 6); // MethodDef.Flags
+  tables.writeUInt32LE(2, 46);
+  tables.writeUInt32LE(3, 50);
+  tables.writeUInt16LE(0x0086, 54 + 6);
   tables.writeUInt32LE(strings.indexOf("Updated"), 54 + 8);
-  tables.writeUInt32LE(1, 54 + 12); // Signature
-  tables.writeUInt32LE(1, 54 + 16); // ParamList, four bytes even with no Param rows
-  tables.writeUInt32LE(0x0000_0001, 74); // EncMap: Module
-  tables.writeUInt32LE(0x0600_0002, 78); // EncMap: MethodDef in baseline coordinates
+  tables.writeUInt32LE(1, 54 + 12);
+  tables.writeUInt32LE(1, 54 + 16);
+  tables.writeUInt32LE(0x0000_0001, 74);
+  tables.writeUInt32LE(0x0600_0002, 78);
   const streams = [
     { name: "#-", data: tables },
     { name: "#Strings", data: strings },

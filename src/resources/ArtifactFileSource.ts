@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import { artifactIntegrityDetails } from "../domain/artifactIntegrity.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -213,7 +214,7 @@ export class ArtifactFileSource {
         if (
           this.#owner === undefined &&
           pending.signal !== signal &&
-          signal?.aborted !== true &&
+          !isAborted(signal) &&
           artifactReadCancelledBy(cause, pending.signal)
         )
           continue;

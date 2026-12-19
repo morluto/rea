@@ -86,7 +86,6 @@ import {
   type KunaProjectManifest,
 } from "./KunaCacheManifest.js";
 
-/** Publication succeeded; only its stopped staging still needs cleanup. */
 export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
   constructor(
     readonly project: KunaProject,
@@ -115,26 +114,20 @@ export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
   }
 }
 
-/** One request to produce or reuse the export for a target. */
 export interface KunaProjectRequest {
   readonly installation: KunaInstallation;
-  /** Caller-selected target path; REA decompiles a verified copy of it. */
   readonly targetPath: string;
   readonly targetSha256: string;
   readonly signal?: AbortSignal;
   readonly onStatus?: (status: KunaExportStatus) => void;
-  /** Deadline accepted by the operation that started this export. */
   readonly deadline: KunaDeadline;
 }
 
-/** One build whose process tree REA could not prove stopped. */
 interface RetainedProcess {
   readonly key: string;
   readonly error: ProviderCleanupError;
-  /** Retries stopping the process tree, when the launcher left one. */
   readonly owner: ProviderProcessSupervisor | undefined;
   readonly staging: string;
-  /** One exact owner's stop and staging retirement, shared by concurrent closes. */
   retry: Promise<void> | undefined;
 }
 
@@ -143,16 +136,10 @@ interface RetainedHashFile {
   readonly staging: string | null;
   readonly resource: string;
   readonly lease: AnalysisCleanupLease;
-  /** The first failure tied to this owner; kept stable across retry attempts. */
   originatingFailure?: AnalysisError;
-  /** Most recent close failure, reported without wrapping prior retry errors. */
   lastCloseFailure?: ProviderCleanupError;
 }
 
-/**
- * Release of one retained resource owner. When retirement moves the owner's
- * resources to another owner, it reads that successor's release instead.
- */
 class KunaOwnerRelease {
   #released = false;
   #successor: KunaOwnerRelease | undefined;
@@ -178,7 +165,6 @@ interface CleanupFailureOwner {
 interface StagedResult {
   readonly result: Result<KunaProject, AnalysisError>;
   readonly fileCleanupFailure?: RegularFileCleanupFailure;
-  /** Set when an owned process may still write into staging. */
   readonly retainStaging: boolean;
 }
 
@@ -187,12 +173,10 @@ interface InflightBuild {
   readonly promise: Promise<Result<KunaProject, AnalysisError>>;
   readonly controller: AbortController;
   readonly listeners: Set<(status: KunaExportStatus) => void>;
-  /** The latest status, replayed to requests that join after it was reported. */
   status: KunaExportStatus | undefined;
   waiters: number;
 }
 
-/** A file an entry's manifest names is gone, replaced or changed under it. */
 const isDamaged = (cause: unknown): boolean =>
   cause instanceof Error &&
   "code" in cause &&
@@ -205,31 +189,12 @@ const isPublishedByAnother = (cause: unknown): boolean =>
   "code" in cause &&
   (cause.code === "EEXIST" || cause.code === "ENOTEMPTY");
 
-/**
- * REA-owned on-disk cache of `kuna decompile-project` exports.
- *
- * Layout under the root: `projects/<key>/` holds published entries
- * (`manifest.json` plus the export and inventory in `project/`), `staging/`
- * holds builds whose processes may still be live, `trash/` holds retired
- * workspaces and evicted entries awaiting removal,
- * and `home/` is Kuna's own HOME so its spec cache stays inside REA's
- * ownership.
- *
- * Entries are content-addressed and immutable. A build runs in private
- * staging and is published by one directory rename, so a reader sees a
- * complete entry or none, and concurrent publishers of one key keep the first.
- * File digests are recorded once at publish and checked on every first read.
- * Recency is the entry directory's mtime; publishing evicts the least recently
- * used entries above the size cap, never an entry pinned by this process.
- */
 export class KunaProjectCache {
   readonly #selectedRoot: string;
   #canonicalRoot: string | undefined;
   readonly #maxBytes: number;
   readonly #launcher: KunaProcessLauncher | undefined;
-  /** Builds new requests may join, at most one per key. */
   readonly #inflight = new Map<string, InflightBuild>();
-  /** Every build not yet settled, including abandoned ones a retry replaced. */
   readonly #unfinished = new Set<InflightBuild>();
   readonly #verified = new Map<
     string,
@@ -239,14 +204,11 @@ export class KunaProjectCache {
     }
   >();
   readonly #pins = new Map<string, number>();
-  /** One eviction decision at a time; exports themselves remain concurrent. */
   #eviction: Promise<void> = Promise.resolve();
   #capacity: "within_limit" | "pinned" | "building" = "within_limit";
   #maintenance: Promise<void> | undefined;
   #maintenanceRequested = false;
-  /** Builds whose process tree could not be proven stopped; their staging stays. */
   readonly #retainedProcesses = new Set<RetainedProcess>();
-  /** Only resources whose process cleanup is proven may be retried as files. */
   readonly #retainedFiles = new Map<
     string,
     {
@@ -255,7 +217,6 @@ export class KunaProjectCache {
       readonly cleanupOwner: object;
     }
   >();
-  /** A staging root cannot retire before its copy descriptors have closed. */
   readonly #copyScopes = new Map<
     string,
     {
@@ -265,15 +226,10 @@ export class KunaProjectCache {
       retry?: Promise<ProviderCleanupError | undefined>;
     }
   >();
-  /** Hash descriptors whose close was not confirmed; staging stays until retry. */
   readonly #retainedHashFiles = new Map<KunaSpecCloseOwner, RetainedHashFile>();
-  /** Keep the exact close lease available for errors bound after a retry ends. */
   readonly #hashRecords = new WeakMap<KunaSpecCloseOwner, RetainedHashFile>();
-  /** Serialize owner release and staging retirement across concurrent lookups. */
   #hashRetry: Promise<void> = Promise.resolve();
-  /** Each resource owner's release, read by the errors reporting it. */
   readonly #ownerReleases = new WeakMap<object, KunaOwnerRelease>();
-  /** Owner releases each reported error reads; it completes once all confirm. */
   readonly #errorOwnerReleases = new WeakMap<
     AnalysisError,
     KunaOwnerRelease[]
@@ -292,12 +248,10 @@ export class KunaProjectCache {
     this.#launcher = options.launcher;
   }
 
-  /** Resolve native traversal once; all cache consumers use this filesystem identity. */
   async #resolveRoot(): Promise<string> {
     return (this.#canonicalRoot ??= await realpath(this.#selectedRoot));
   }
 
-  /** Report cleanup owners retained after failed process or file cleanup. */
   get hasPendingCleanup(): boolean {
     return (
       this.#retainedProcesses.size > 0 ||
@@ -307,7 +261,6 @@ export class KunaProjectCache {
     );
   }
 
-  /** Keep an entry from eviction while this process serves it. */
   pin(key: string): () => void {
     this.#pins.set(key, (this.#pins.get(key) ?? 0) + 1);
     let released = false;
@@ -322,10 +275,6 @@ export class KunaProjectCache {
     };
   }
 
-  /**
-   * Return the verified published entry for a key, or undefined when none is
-   * usable. A corrupt or tampered entry is removed and reported as absent.
-   */
   async lookup(
     key: string,
     signal?: AbortSignal,
@@ -454,11 +403,6 @@ export class KunaProjectCache {
     return project;
   }
 
-  /**
-   * Return the entry for a request, building and publishing it when absent.
-   * Concurrent requests for one key share one Kuna run; the run is cancelled
-   * only when every waiting request has been cancelled.
-   */
   async build(
     request: KunaProjectRequest,
   ): Promise<Result<KunaProject, AnalysisError>> {
@@ -476,7 +420,6 @@ export class KunaProjectCache {
       externalSpecs: installation.externalSpecIdentities,
     });
     const running = this.#inflight.get(key);
-    // A build whose waiters all left is winding down; a new request starts afresh.
     if (running !== undefined && !running.controller.signal.aborted)
       return this.#await(running, request);
     const controller = new AbortController();
@@ -505,11 +448,6 @@ export class KunaProjectCache {
     return this.#await(created, request);
   }
 
-  /**
-   * Wait until a build that every waiter abandoned has stopped its Kuna
-   * process and removed its staging. A build another request still waits for
-   * keeps running and is not awaited.
-   */
   async settled(key: string): Promise<Result<null, ProviderCleanupError>> {
     await Promise.allSettled(
       [...this.#unfinished]
@@ -521,7 +459,6 @@ export class KunaProjectCache {
     return this.#cleanupResult(this.#retainedCleanupFailures(key));
   }
 
-  /** Wait for builds, retry safe file removal, and report unresolved cleanup. */
   async close(): Promise<Result<null, ProviderCleanupError>> {
     await Promise.allSettled(
       [...this.#unfinished].map((entry) => entry.promise),
@@ -532,7 +469,6 @@ export class KunaProjectCache {
     return this.#cleanupResult(this.#retainedCleanupFailures());
   }
 
-  /** Retry stopping retained process trees; retire the staging of each one proven stopped. */
   async #retryProcesses(
     selected: (retained: RetainedProcess) => boolean,
   ): Promise<void> {
@@ -553,7 +489,6 @@ export class KunaProjectCache {
     this.#retainedProcesses.delete(retained);
   }
 
-  /** Retry only stopped file resources belonging to the closing task, or all. */
   async #retryFiles(key?: string): Promise<void> {
     await this.#retryHashFiles(key);
     for (const [staging, retained] of [...this.#copyScopes])
@@ -567,7 +502,6 @@ export class KunaProjectCache {
         await this.#removeRetired(path).catch(() => undefined);
   }
 
-  /** Retry retained hash descriptors before admitting another read for a key. */
   async #retryHashFiles(key?: string): Promise<void> {
     const previous = this.#hashRetry;
     let release!: () => void;
@@ -685,7 +619,6 @@ export class KunaProjectCache {
     return result;
   }
 
-  /** Let `error` read the release of every owner it reports. */
   #bindCleanupError(error: AnalysisError, owners: readonly object[]): void {
     if (owners.length === 0) return;
     let releases = this.#errorOwnerReleases.get(error);
@@ -735,10 +668,6 @@ export class KunaProjectCache {
     this.#ownerRelease(from).transferTo(this.#ownerRelease(to));
   }
 
-  /**
-   * Move proven-stopped staging into trash and remove it. A failed removal
-   * stays owned as a file cleanup that close retries.
-   */
   async #retireStaging(
     staging: string,
     key: string,
@@ -808,7 +737,6 @@ export class KunaProjectCache {
   ): Promise<Result<KunaProject, AnalysisError>> {
     entry.waiters += 1;
     const onStatus = request.onStatus;
-    // Each waiter owns its registration, even when callers reuse a callback.
     const listener =
       onStatus === undefined
         ? undefined
@@ -844,7 +772,6 @@ export class KunaProjectCache {
         leave();
         resolve(result);
       });
-      // Replay only once cancellation is registered, so a listener may abort.
       if (listener !== undefined && entry.status !== undefined)
         listener(entry.status);
     });
@@ -910,8 +837,6 @@ export class KunaProjectCache {
         );
       return built.result;
     }
-    // Only a proven-stopped build may enter trash. A failed write, crash or
-    // lost cleanup identity therefore never makes live staging reclaimable.
     const retired = await this.#retireStaging(staging, key);
     if (retired !== undefined)
       return err(
@@ -923,9 +848,7 @@ export class KunaProjectCache {
               KUNA_EXPORT_OPERATION,
             ),
       );
-    if (built.result.ok)
-      // The entry is published either way; a failed eviction retries on the next publish.
-      await this.#evict(key).catch(() => undefined);
+    if (built.result.ok) await this.#evict(key).catch(() => undefined);
     return built.result;
   }
 
@@ -984,7 +907,6 @@ export class KunaProjectCache {
     };
   }
 
-  /** Record the manifest and publish the staged export under its key. */
   async #publish(
     key: string,
     staging: string,
@@ -1062,10 +984,6 @@ export class KunaProjectCache {
     return ok(project);
   }
 
-  /**
-   * Remove retired resources only. Age and a missing marker cannot establish
-   * that a process stopped, so unresolved staging is never swept.
-   */
   async #sweep(signal: AbortSignal): Promise<void> {
     const root = await this.#resolveRoot();
     for (const name of await readdir(join(root, "trash"))) {
@@ -1076,14 +994,12 @@ export class KunaProjectCache {
     }
   }
 
-  /** Evict least recently used entries above the cap, keeping pinned ones. */
   #evict(keep: string | null): Promise<void> {
     const eviction = this.#eviction.then(() => this.#evictUnpinned(keep));
     this.#eviction = eviction.catch(() => undefined);
     return eviction;
   }
 
-  /** Coalesce deferred reclamation after callers have had a turn to pin results. */
   #scheduleEviction(): void {
     this.#maintenanceRequested = true;
     if (this.#maintenance !== undefined) return;
@@ -1108,8 +1024,6 @@ export class KunaProjectCache {
       this.#capacity = "within_limit";
       return;
     }
-    // A successful build must reach its callers before they can pin its entry.
-    // Protect every unfinished build while reading this eviction snapshot.
     const building = new Set([...this.#unfinished].map(({ key }) => key));
     const entries: { key: string; bytes: number; mtimeMs: number }[] = [];
     for (const name of await readdir(projects)) {
@@ -1125,7 +1039,6 @@ export class KunaProjectCache {
                 if (isMissingPathError(cause)) return undefined;
                 throw cause;
               });
-      // An owned entry without a valid manifest is unusable; evict it first.
       entries.push(
         manifest === undefined || status === undefined
           ? { key: name, bytes: 0, mtimeMs: -1 }
@@ -1156,7 +1069,6 @@ export class KunaProjectCache {
           : "pinned";
   }
 
-  /** Atomically retire one owned entry, then remove it. */
   async #discard(key: string): Promise<void> {
     this.#verified.delete(key);
     const root = await this.#resolveRoot();
@@ -1173,7 +1085,6 @@ export class KunaProjectCache {
     await this.#removeRetired(trash, key);
   }
 
-  /** Keep each failed removal owned until that path is successfully removed. */
   async #removeRetired(path: string, key?: string): Promise<void> {
     try {
       await rm(path, { recursive: true, force: true });
@@ -1186,19 +1097,16 @@ export class KunaProjectCache {
     }
   }
 
-  /** Mark an entry recently used; false when it is no longer published. */
   async #touch(key: string): Promise<boolean> {
     const now = new Date();
     try {
       await utimes(join(await this.#resolveRoot(), "projects", key), now, now);
       return true;
     } catch (cause: unknown) {
-      // Recency is advisory; only a missing entry changes the answer.
       return !isMissingPathError(cause);
     }
   }
 
-  /** A replaced projects parent does not confer ownership of its children. */
   async #admitProjects(root: string): Promise<string | undefined> {
     const projects = join(root, "projects");
     const parent = await lstat(projects).catch((cause: unknown) => {
@@ -1213,7 +1121,6 @@ export class KunaProjectCache {
     return projects;
   }
 
-  /** Admit the owned entry layout before reading any manifest or project bytes. */
   async #admitEntry(
     projects: string,
     key: string,
@@ -1304,7 +1211,6 @@ export class KunaProjectCache {
   }
 }
 
-/** One cleanup error aggregating what remains owned, or success when nothing does. */
 const cleanupResult = (
   remaining: readonly AnalysisError[],
 ): Result<null, ProviderCleanupError> => {

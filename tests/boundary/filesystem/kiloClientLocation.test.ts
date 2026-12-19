@@ -736,8 +736,6 @@ it("leaves a Kilo file whose own launcher REA does not own out of update mainten
   const scope = await kiloMaintenanceScope(home, {
     KILO_CONFIG_CONTENT: kiloConfig({ command }),
   });
-  // The effective entry is REA's, but setup refuses to replace the file's
-  // foreign launcher, so maintenance must not select Kilo.
   expect(scope.clients).not.toContain("kilo");
   expect(scope.unresolved).toEqual([
     expect.objectContaining({ client: "kilo" }),

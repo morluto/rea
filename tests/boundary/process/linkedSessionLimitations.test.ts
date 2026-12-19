@@ -56,7 +56,10 @@ const session = (records: readonly Evidence[]) => {
   const calls: unknown[] = [];
   const reply: Reply = async (name, args) => {
     calls.push([name, args]);
-    const selection = selectEvidenceRecords({ records }, args.filters);
+    const selection = selectEvidenceRecords(
+      { records, unknownRevisions: 0 },
+      args.filters,
+    );
     return {
       content: [{ type: "text", text: JSON.stringify({ result: selection }) }],
       structuredContent: { result: selection },
