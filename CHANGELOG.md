@@ -8,6 +8,8 @@
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
+- Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
+
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
