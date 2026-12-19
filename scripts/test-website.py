@@ -832,6 +832,20 @@ class WebsiteSearchChecks(unittest.TestCase):
             PREPARE.prepare_search_images(site)
             self.assertNotIn("application/ld+json", page.read_text())
 
+    def test_duplicate_sharing_url_does_not_publish_conflicting_json_ld(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            source = ('<html lang="en"><head><meta property="og:image" content="card.png">'
+                      '<meta property="og:url" content="https://rea.tools/first/">'
+                      '<meta property="OG:URL" content="https://rea.tools/second/">'
+                      '<meta property="og:title" content="Guide">'
+                      '<meta property="og:type" content="website"></head></html>')
+            page.write_text(source)
+            with self.assertRaisesRegex(ValueError, "index.html.*duplicate.*og:url"):
+                PREPARE.prepare_search_images(site)
+            self.assertEqual(page.read_text(), source)
+
     def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
         from bs4 import BeautifulSoup
 
