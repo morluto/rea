@@ -339,6 +339,37 @@ it("classifies region letters, one hex digit and other text", () => {
   expect(decodedRom({ regions: "Z" }).metadata.region_style).toBe("other");
 });
 
+it("reads region letters around leading and inner spaces", () => {
+  for (const [field, letters] of [
+    [" U", ["U"]],
+    ["J U", ["J", "U"]],
+    ["J UE", ["J", "U", "E"]],
+  ] as const) {
+    const decoded = decodedRom({ regions: field });
+    expect(decoded.metadata).toMatchObject({
+      region_style: "letters",
+      region_mask: null,
+      region_characters: letters,
+    });
+    expect(decoded.metadata.region.text).toBe(field);
+  }
+  const spacedHex = decodedRom({ regions: "  E" });
+  expect(spacedHex.metadata).toMatchObject({
+    region_style: "ambiguous",
+    region_mask: 0xe,
+    region_characters: ["E"],
+  });
+  expect(spacedHex.limitations.join("\n")).toContain(
+    "The region field E reads either as the classic region letter E",
+  );
+  expect(decodedRom({ regions: " 4" }).metadata).toMatchObject({
+    region_style: "hex",
+    region_mask: 4,
+    region_characters: ["4"],
+  });
+  expect(decodedRom({ regions: "J Z" }).metadata.region_style).toBe("other");
+});
+
 it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
   const highByte = decodedRom({ resetPc: 0xff00_0200 });
   expect(highByte.limitations.join("\n")).not.toContain(
