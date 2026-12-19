@@ -1256,6 +1256,23 @@ describe("Vulkan pipeline cache headers", () => {
   });
 });
 
+describe("Vulkan pipeline cache signature cuts", () => {
+  it("recognizes a header cut before its last signature byte as truncated", async () => {
+    const cut = Buffer.from([0x20, 0, 0, 0, 1, 0, 0]);
+    expect(
+      recognizeArtifactFormat({ prefix: cut, fileSize: cut.length }),
+    ).toMatchObject({ state: "recognized", format: "vulkan-pipeline-cache" });
+    await expect(read("vulkan-pipeline-cache", cut)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "vulkan-pipeline-cache",
+        offset: 0,
+        extent: { availableBytes: 7, requiredBytes: 32 },
+      },
+    });
+  });
+});
+
 describe("media asset region admission", () => {
   it("refuses an Ogg walk past region_count with a raisable limit", async () => {
     const bytes = oggOpusSpannedTagsFixture();

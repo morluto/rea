@@ -16,8 +16,12 @@ Detection reads the bytes, so the file name does not matter:
 | `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
-The shortest recognized prefix ends at the RIFF format tag (22 bytes), the
-Bink 2 magic (3 bytes), or the Vulkan size and version words (8 bytes).
+The shortest recognized prefix ends at the RIFF format tag (22 bytes) or
+the Bink 2 magic (3 bytes). Vulkan recognition reads the size and version
+words (8 bytes). A file of exactly 7 bytes that matches the first 7 bytes of
+the VersionOne signature is recognized as a truncated Vulkan pipeline cache
+with 7 available bytes and 32 required bytes. Longer files need both
+signature words for recognition.
 Inspection reports a file cut off after its signature as truncated with its
 available and required byte counts. A Bink 2 file containing only `KB2`, for
 example, needs 44 bytes for its fixed header. For a selected `.xma` or `.xma2`

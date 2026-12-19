@@ -101,6 +101,7 @@ import {
   hasBink2Header,
   hasOggOpusHeader,
   hasRiffXma2Header,
+  hasTruncatedVulkanPipelineCacheMagic,
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
@@ -261,7 +262,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
   when("riff-xma2", hasRiffXma2Header),
   when("bink2", hasBink2Header),
-  when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
+  ({ prefix, fileSize }) =>
+    hasVulkanPipelineCacheHeader(prefix) ||
+    hasTruncatedVulkanPipelineCacheMagic(prefix, fileSize)
+      ? { state: "recognized", format: "vulkan-pipeline-cache" }
+      : undefined,
   when("uimage", hasUImageMagic),
   ({ prefix }) => {
     const mcuboot = recognizeMcubootPrefix(prefix);
