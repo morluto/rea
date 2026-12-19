@@ -2781,6 +2781,36 @@ class WebsiteTranslationChecks(unittest.TestCase):
             source, "guide.html", {("page:guide.html", "Read {ph0} the {ph1}guide{ph2}."): "Read {ph0} the {ph1}guide{ph2}."},
         ))
 
+    def test_comment_slots_preserve_the_text_and_comments_after_declaration(self):
+        for first_comment in ("<!review note>", "<!-- previous > note -->"):
+            with self.subTest(first_comment=first_comment):
+                second_comment = "<!-- next > note -->"
+                source = f"<p>Read {first_comment} this {second_comment} text.</p>"
+                message = "Read {ph0} this {ph1} text."
+                units = prose_units(source, "guide.html")
+                self.assertEqual(
+                    [(context, text, slots) for context, text, slots, *_ in units],
+                    [("page:guide.html", message, {"ph0": first_comment, "ph1": second_comment})],
+                )
+                self.assertEqual(
+                    website_i18n.render_prose(
+                        source, "guide.html",
+                        {("page:guide.html", message): "Lisez {ph0} ce {ph1} texte."},
+                    ),
+                    f"<p>Lisez {first_comment} ce {second_comment} texte.</p>",
+                )
+
+    def test_comments_follow_the_browser_parent_after_leaving_foreign_content(self):
+        source = (
+            '<div><template><svg><g><b>Inert text</b>'
+            '<!-- keep --></g></svg></template></div>'
+        )
+        document = Document(source)
+        text_node = next(node for node in document.nodes if node.tag == "b")
+        comment = next(node for node in document.nodes if node.tag == "!--")
+        self.assertIs(comment.parent, text_node.parent)
+        self.assertTrue(comment.in_template)
+
     def test_inert_template_content_stays_out_of_translation_units(self):
         source = ('<p>Live text</p><template><p>Draft template</p>'
                   '<img alt="Template label" title="Template title">'

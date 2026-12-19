@@ -45,8 +45,6 @@ SUGGESTION_NOTES = {
 
 
 LANGUAGE_CODE = re.compile(r"[a-z]{2}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?")
-COMMENT_CLOSE = re.compile(r"--!?>")
-COMMENT_ABRUPT = re.compile(r"-?>")
 
 
 def is_language_code(value):
@@ -290,11 +288,12 @@ class Document(HTMLParser):
 
     def handle_comment(self, data):
         start = self.position()
-        closing = COMMENT_CLOSE.search(self.source, start + 4) or COMMENT_ABRUPT.match(self.source, start + 4)
-        end = closing.end()
-        node = Node("!--", [], start, end, self.getpos()[0])
+        # HTMLParser supplies the exact payload of both ordinary and bogus comments.
+        opener_length = 4 if self.source.startswith("<!--", start) else 2
+        closer = self.source.find(">", start + opener_length + len(data))
+        end = len(self.source) if closer == -1 else closer + 1
+        node = Node("!--", [], start, end, self.getpos()[0], parent=self.dom_stack[-1])
         node.end_start = start
-        node.parent = self.stack[-1]
         node.parent.children.append(node)
         self.nodes.append(node)
 
