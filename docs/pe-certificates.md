@@ -64,11 +64,33 @@ image is unsigned in every catalog or overlay sense.
 
 ## Limits and failures
 
+A file whose first two bytes are not `MZ` returns `unsupported_target` with
+`details.failure_kind` `unrecognized` and `details.format` `native-binary`.
+No reader signature matched, so there is nothing in the file to repair; select
+another reader or a different target.
+
+A file that starts with `MZ` but is damaged before its header can be admitted
+returns `unsupported_target` with `details.failure_kind` `malformed` and
+`details.format` `native-binary`. This covers a truncated DOS header, invalid
+DOS page counts, and a Windows header that cannot be resolved to one PE
+declaration. `details.partial_observation` carries the file size and SHA-256
+when it was hashed before refusal.
+
+The distinction is visible in the CLI result:
+
+```sh
+rea inspect-pe-certificates /artifacts/not-pe.bin --json
+rea inspect-pe-certificates /artifacts/truncated-mz.exe --json
+```
+
+The first reports `unrecognized`; the second reports `malformed`.
+
 Confirmed DOS-only MZ files and declared NE, LE, or LX signatures are outside
 this PE32/PE32+ workflow and return `unsupported_target` with target-selection
 recovery. A recognized non-PE signature does not need a PE COFF header to be
-classified. Unrecognized signatures and truncated PE headers remain malformed
-input. Every static PE reader uses the same
+classified.
+
+Every static PE reader uses the same
 [header admission](guides/native/binary-diagnostics.md#pe-header-admission);
 this reader does not need section bytes, so a section whose raw data leaves the
 file is not refused here.
