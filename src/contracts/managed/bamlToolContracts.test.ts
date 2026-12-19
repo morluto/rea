@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 
 import { AGENT_BUDGET_OPERATIONS } from "../../domain/analysisView/retainedViewOperations.js";
-import { BAML_TOOL_CONTRACTS } from "./bamlToolContracts.js";
+import { toolContract } from "../toolContracts.js";
+import { advertisedInputJsonSchema } from "../toolSchemaMetadata.js";
 
-const description = BAML_TOOL_CONTRACTS.find(
-  ({ name }) => name === "inspect_baml",
-)?.description;
+const contract = toolContract("inspect_baml");
+const { description } = contract;
 
 it("describes inspect_baml's budgeted delivery and withheld-summary recovery", () => {
   expect(AGENT_BUDGET_OPERATIONS).toContain("inspect_baml");
@@ -25,4 +25,17 @@ it("keeps inspect_baml's explicit detail choices and complete-record paging", ()
     "detail summary retains the complete record and returns the summary",
   );
   expect(description).toContain("inspect_analysis_view kind evidence-json");
+});
+
+it("advertises withheld-summary recovery on the detail field", () => {
+  const schema = advertisedInputJsonSchema(contract);
+  const properties = schema.properties as
+    | Record<string, { description?: string }>
+    | undefined;
+  expect(properties?.detail?.description).toContain(
+    "details.reported_limits.agent_budget.next",
+  );
+  expect(properties?.detail?.description).toContain(
+    "Other sessions return complete Evidence within the transport limit",
+  );
 });
