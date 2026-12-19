@@ -52,7 +52,8 @@ def css_references(source):
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
             if first is not None and first.type == "string" and first.value:
                 yield first.value
-        yield from _css_component_urls(rule.prelude)
+        if rule.type != "at-rule" or rule.lower_at_keyword != "supports":
+            yield from _css_component_urls(rule.prelude)
         if rule.content is not None:
             yield from _css_component_urls(rule.content)
 
