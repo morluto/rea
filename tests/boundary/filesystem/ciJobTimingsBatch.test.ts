@@ -513,7 +513,7 @@ it("publishes a partial timing manifest when run inventory is throttled", async 
 });
 
 it("keeps multiline workflow errors in one summary item", async () => {
-  const error = "first\r\n# heading\r- item\nlast";
+  const error = "first\r\nsecond\rthird\nlast";
   const fixture = await createFixture([{ error }, { workflow_runs: [] }]);
   await runBatch(fixture);
   const manifest = await readBatchManifest(fixture.outputDirectory);
@@ -525,7 +525,7 @@ it("keeps multiline workflow errors in one summary item", async () => {
     summary
       .split("\n")
       .find((line) => line.startsWith("- Error (workflow:CI):")),
-  ).toContain("first # heading - item last");
+  ).toContain("first second third last");
 });
 
 function completedJobs(

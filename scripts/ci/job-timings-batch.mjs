@@ -10,6 +10,7 @@ import {
   validateRepository,
 } from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
 
 const execFileAsync = promisify(execFile);
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
@@ -382,8 +383,7 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
     `Manifest: \`${manifestPath}\`.`,
     ...manifest.truncation.map((message) => `- Truncated: ${message}`),
     ...manifest.errors.map(
-      ({ scope, message }) =>
-        `- Error (${scope}): ${message.replace(/\r?\n|\r/gu, " ")}`,
+      ({ scope, message }) => `- Error (${scope}): ${summaryTextLine(message)}`,
     ),
     "",
   ];
