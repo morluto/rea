@@ -18,6 +18,8 @@
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
+
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.

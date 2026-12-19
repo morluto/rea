@@ -2920,6 +2920,49 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
 
+    def test_omitted_list_item_end_tags_keep_each_item_translatable(self):
+        source = (
+            "<main><ul><li>First<li>Second</ul>"
+            "<ul><li>Parent<ul><li>Child</ul><li>Next</ul>"
+            "<ol><li>Read <em>this</em><li>Next</ol></main>"
+        )
+        units = [
+            "First", "Second", "Parent", "Child", "Next",
+            "Read {ph0}this{ph1}", "Next",
+        ]
+        translations = {
+            "First": "Premier", "Second": "Deuxième", "Parent": "Parent",
+            "Child": "Enfant", "Next": "Suivant",
+            "Read {ph0}this{ph1}": "Lire {ph0}ceci{ph1}",
+        }
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")], units,
+        )
+        messages = {("page:guide", text): translations[text] for text in dict.fromkeys(units)}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<main><ul><li>Premier<li>Deuxième</ul>"
+            "<ul><li>Parent<ul><li>Enfant</ul><li>Suivant</ul>"
+            "<ol><li>Lire <em>ceci</em><li>Suivant</ol></main>",
+        )
+        with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
+            Document("<ul><li><em>One<li>Two</ul>")
+
+    def test_omitted_paragraphs_close_with_implicit_list_items(self):
+        source = "<ul><li><p>First paragraph<li><p>Second paragraph</ul>"
+        self.assertEqual(
+            [text for _, text, *_ in prose_units(source, "guide")],
+            ["First paragraph", "Second paragraph"],
+        )
+        messages = {
+            ("page:guide", "First paragraph"): "Premier paragraphe",
+            ("page:guide", "Second paragraph"): "Deuxième paragraphe",
+        }
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", messages),
+            "<ul><li><p>Premier paragraphe<li><p>Deuxième paragraphe</ul>",
+        )
+
     def test_foreign_self_closing_tags_keep_their_own_scope(self):
         source = "<main><p>Hello</p><svg><path/><title/></svg></main>"
         self.assertEqual(
