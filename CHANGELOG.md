@@ -16,6 +16,8 @@
 
 - Keep the full CI test fallback for fixture paths shown only in comments and for dynamic relative import arguments. [#21513](https://github.com/morluto/rea/pull/21513). Thanks @2SinceJuly.
 
+- Trace static Vitest template arguments when selecting affected tests. [#21519](https://github.com/morluto/rea/pull/21519). Thanks @XiaoBinGan.
+
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.

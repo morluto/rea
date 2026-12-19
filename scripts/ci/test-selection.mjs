@@ -348,8 +348,7 @@ const vitestSpecifiers = function* (source, tokens, literals) {
     const open = callOpenAfterTypeArguments(tokens, index + 3);
     if (open === undefined || !endsArgument(tokens, open + 1)) continue;
     const specifier = literals.get(open + 1);
-    if (specifier !== undefined && source[tokens[open + 1].start] !== "`")
-      yield specifier;
+    if (specifier !== undefined) yield specifier;
   }
 };
 

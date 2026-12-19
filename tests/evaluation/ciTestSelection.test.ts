@@ -100,6 +100,49 @@ it("selects tests that mock a changed module with vi.doMock", () => {
   ]);
 });
 
+it("traces static template literals in Vitest mock imports", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const mocked = "tests/evaluation/TemplateMocked.test.ts";
+  const actual = "tests/evaluation/TemplateActual.test.ts";
+  const result = plan([changed], {
+    [changed]: "",
+    [direct]: 'import "./Value.js";',
+    [mocked]: "vi.doMock(`../../src/domain/Value.js`, () => ({}));",
+    [actual]: "await vi.importActual(`../../src/domain/Value.js`);",
+    "tests/evaluation/DynamicTemplate.test.ts":
+      "vi.mock(`../../src/domain/${name}.js`, () => ({}));",
+  });
+  expect(result.mode).toBe("selected");
+  expect(selectedFiles(result)).toEqual([direct, actual, mocked]);
+});
+
+it("keeps the full plan for concatenated mock templates", () => {
+  const fixture = "tests/fixtures/card.json";
+  const test = "tests/evaluation/TemplateMocked.test.ts";
+  expectFullPlan(
+    plan([fixture], {
+      [fixture]: "{}",
+      [test]: "vi.doMock(`../fixtures/card.json` + suffix, () => ({}));",
+    }),
+    "Input is not traced to tests: " + fixture,
+  );
+});
+
+it("keeps the full plan for interpolated fixture paths that match raw template text", () => {
+  const fixture = "tests/fixtures/${name}.json";
+  const test = "tests/evaluation/TemplateMocked.test.ts";
+  const cases = [
+    "vi.doMock(`../fixtures/${name}.json`, () => ({}));",
+    "readFileSync(`tests/fixtures/${name}.json`);",
+  ];
+  for (const source of cases)
+    expectFullPlan(
+      plan([fixture], { [fixture]: "{}", [test]: source }),
+      "Input is not traced to tests: " + fixture,
+    );
+});
+
 it("traces relative Vitest imports through helpers and type arguments", () => {
   const changed = "src/domain/Value.ts";
   const direct = "src/domain/Value.test.ts";
