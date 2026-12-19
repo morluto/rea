@@ -22,7 +22,7 @@ from website_references import local_reference, reference_attributes, refresh_ta
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
-PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
+PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "caption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
 PROTECTED = {"code", "kbd", "pre", "script", "style", "svg", "math"}
 P_CLOSING_STARTS = frozenset((
     "address article aside blockquote details dialog div dl fieldset figcaption figure "
@@ -43,6 +43,10 @@ TABLE_ITEM_SCOPE_BOUNDARIES = frozenset(("html", "table", "template"))
 TABLE_CELLS = ("td", "th")
 TABLE_ROWS = ("tr",)
 TABLE_SECTIONS = ("tbody", "thead", "tfoot")
+OPTGROUP_SCOPE_BOUNDARIES = frozenset((
+    "applet", "caption", "datalist", "html", "marquee", "object", "select", "table", "td", "th", "template",
+))
+OPTION_SCOPE_BOUNDARIES = OPTGROUP_SCOPE_BOUNDARIES | {"optgroup"}
 ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
@@ -264,10 +268,10 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
-    def _close_implied_table_item(self, position, tags):
+    def _close_implied_item(self, position, tags, boundaries):
         for index in range(len(self.stack) - 1, 0, -1):
             open_node = self.stack[index]
-            if open_node.namespace != "html" or open_node.tag in TABLE_ITEM_SCOPE_BOUNDARIES:
+            if open_node.namespace != "html" or open_node.tag in boundaries:
                 return
             if open_node.tag not in tags:
                 continue
@@ -288,11 +292,15 @@ class Document(HTMLParser):
         if namespace == "html" and tag in P_CLOSING_STARTS:
             self._close_paragraph(start)
         if namespace == "html" and tag in (*TABLE_CELLS, *TABLE_ROWS, *TABLE_SECTIONS):
-            self._close_implied_table_item(start, TABLE_CELLS)
+            self._close_implied_item(start, TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in (*TABLE_ROWS, *TABLE_SECTIONS):
-            self._close_implied_table_item(start, TABLE_ROWS)
+            self._close_implied_item(start, TABLE_ROWS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in TABLE_SECTIONS:
-            self._close_implied_table_item(start, TABLE_SECTIONS)
+            self._close_implied_item(start, TABLE_SECTIONS, TABLE_ITEM_SCOPE_BOUNDARIES)
+        if namespace == "html" and tag in ("option", "optgroup", "hr"):
+            self._close_implied_item(start, ("option",), OPTION_SCOPE_BOUNDARIES)
+        if namespace == "html" and tag in ("optgroup", "hr"):
+            self._close_implied_item(start, ("optgroup",), OPTGROUP_SCOPE_BOUNDARIES)
         namespace = self.elements.start(tag, attrs, self_closing)
         tracked = (
             (namespace != "html" and not self_closing)
@@ -342,12 +350,16 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
+        if tag in ("optgroup", "datalist", "select"):
+            self._close_implied_item(self.position(), ("option",), OPTION_SCOPE_BOUNDARIES)
+        if tag in ("datalist", "select"):
+            self._close_implied_item(self.position(), ("optgroup",), OPTGROUP_SCOPE_BOUNDARIES)
         if tag in (*TABLE_ROWS, *TABLE_SECTIONS, "table"):
-            self._close_implied_table_item(self.position(), TABLE_CELLS)
+            self._close_implied_item(self.position(), TABLE_CELLS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in (*TABLE_SECTIONS, "table"):
-            self._close_implied_table_item(self.position(), TABLE_ROWS)
+            self._close_implied_item(self.position(), TABLE_ROWS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag == "table":
-            self._close_implied_table_item(self.position(), TABLE_SECTIONS)
+            self._close_implied_item(self.position(), TABLE_SECTIONS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag in ("dl", "div") and self.stack[-1].tag != tag:
             self._close_implied_definition_item(self.position(), parent_tag=tag)
         if tag in LIST_ITEM_PARENTS and (len(self.stack) < 2 or self.stack[-1].tag != tag):

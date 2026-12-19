@@ -57,7 +57,10 @@ import {
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
-import { hasAuditdLogRecord } from "./linux/auditdLog.js";
+import {
+  hasAuditdLogRecord,
+  isTruncatedAuditdRecordHeader,
+} from "./linux/auditdLog.js";
 import {
   hasKubernetesAuditEvent,
   kubernetesAuditNeedsMore,
@@ -311,7 +314,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("swf", (prefix) => swfSignature(prefix) !== undefined),
   when("ntfs-mft", hasMftFileRecordHeader),
   when("systemd-journal", hasSystemdJournalHeader),
-  when("auditd-log", hasAuditdLogRecord),
+  ({ prefix, fileSize }) =>
+    hasAuditdLogRecord(prefix) ||
+    (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
+      ? { state: "recognized", format: "auditd-log" }
+      : undefined,
   ({ prefix, fileSize, kubernetesAuditEvent }) => {
     if (
       kubernetesAuditEvent === undefined &&

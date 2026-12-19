@@ -49,6 +49,57 @@ class SelfClosingStructureChecks(unittest.TestCase):
             self.assertEqual(payload["name"], "Guide")
             self.assertLess(result.index(marker), result.rindex("</head>"))
 
+    def test_metadata_after_an_explicit_head_end_stays_head_metadata(self):
+        source = (
+            '<!doctype html><html lang="en"><head><title>Guide</title></head>'
+            '<meta name="description" content="Late description">'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta name="robots" content="noindex"><title>Guide copy</title>'
+            '<body><main><h1>Guide</h1></main></body></html>'
+        )
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.titles, ["Guide", "Guide copy"])
+        self.assertEqual(metadata.descriptions, ["Late description"])
+        self.assertEqual(metadata.properties["og:image"], ["https://rea.tools/assets/preview.png"])
+        self.assertTrue(metadata.noindex)
+        self.assertEqual(metadata.head_end_offset(source), source.index("</head>"))
+
+        for opener in ("<body>", "<noscript></noscript>"):
+            with self.subTest(opener=opener):
+                body = (
+                    '<html lang="en"><head><title>Guide</title></head>'
+                    f'{opener}<meta name="description" content="Body description">'
+                    '<meta name="robots" content="noindex"><title>Body title</title>'
+                    '<main><h1>Guide</h1></main></body></html>'
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(body)
+                self.assertEqual(metadata.titles, ["Guide"])
+                self.assertEqual(metadata.descriptions, [])
+                self.assertFalse(metadata.noindex)
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/late/index.html"
+            page.parent.mkdir(parents=True)
+            source = source.replace(
+                '<meta name="description" content="Late description">',
+                '<meta name="description" content="Late description">'
+                '<meta property="og:url" content="https://rea.tools/guides/late/">'
+                '<meta property="og:title" content="Late guide">'
+                '<meta property="og:type" content="website">',
+            )
+            page.write_text(source, encoding="utf-8")
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            marker = '<script type="application/ld+json">'
+            self.assertEqual(result.count(marker), 1)
+            payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
+            self.assertEqual(payload["url"], "https://rea.tools/guides/late/")
+            self.assertEqual(payload["name"], "Late guide")
+            self.assertLess(result.index(marker), result.index("</head>"))
+
     def test_self_closing_body_keeps_the_implicit_document_end(self):
         source = '<html lang="en"><head><title>Guide</title></head><body/><main>Body</main></html>'
         metadata = WEBSITE.PageMetadata()

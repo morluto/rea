@@ -11,7 +11,7 @@ async function openFragmentPage(browser, body) {
       body,
     }),
   );
-  for (const file of ["main.js", "i18n.js", "styles.css"]) {
+  for (const file of ["main.js", "home.js", "i18n.js", "styles.css"]) {
     await page.route("https://rea.tools/" + file, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
@@ -197,4 +197,43 @@ await test("modified home navigation clicks keep the menu and focus in place", a
       outcome.kind,
     );
   }
+});
+
+await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><link rel="stylesheet" href="styles.css">
+    <button>Before</button>
+    <details class="home-page-nav" data-home-nav>
+      <summary><span data-home-nav-current>Entry</span></summary>
+      <nav class="home-nav-links"><a href="#entry">Entry</a></nav>
+    </details>
+    <section id="entry"><button>After</button></section>
+    <script type="module" src="home.js"></script>`,
+  );
+  const menu = page.locator("[data-home-nav]");
+  const summary = menu.locator("summary");
+  const link = menu.getByRole("link");
+  const isOpen = () => menu.evaluate((node) => node.open);
+  await summary.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await link.evaluate((node) => node === document.activeElement));
+  assert.equal(await isOpen(), true);
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "After");
+  assert.equal(await isOpen(), false);
+  await summary.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await page.locator(":focus").textContent(), "Before");
+  assert.equal(await isOpen(), false);
+
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await link.waitFor();
+  await link.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "After");
+  assert.equal(await isOpen(), true);
 });
