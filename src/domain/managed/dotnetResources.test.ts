@@ -108,7 +108,10 @@ describe("hasDotnetResourcesHeader", () => {
     expect(hasDotnetResourcesHeader(set.subarray(0, 4))).toBe(true);
     expect(hasDotnetResourcesHeader(set.subarray(0, 8))).toBe(true);
     expect(hasDotnetResourcesHeader(set.subarray(0, 11))).toBe(true);
-    expect(hasDotnetResourcesHeader(set.subarray(0, 3))).toBe(false);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 3))).toBe(true);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 2))).toBe(true);
+    expect(hasDotnetResourcesHeader(set.subarray(0, 1))).toBe(false);
+    expect(hasDotnetResourcesHeader(Buffer.of(0xce, 0xfa))).toBe(false);
     const zeroVersion = Buffer.from(set);
     zeroVersion.writeInt32LE(0, 4);
     expect(hasDotnetResourcesHeader(zeroVersion)).toBe(false);

@@ -77,8 +77,18 @@ const FORMAT = "dotnet-resources";
 const littleEndian = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, FORMAT);
 
+const MAGIC_BYTES = 4;
+
+const CUT_MAGIC_MIN_BYTES = 2;
+
+const isCutMagic = (prefix: Uint8Array): boolean =>
+  prefix.length >= CUT_MAGIC_MIN_BYTES &&
+  prefix.every(
+    (byte, index) => byte === (DOTNET_RESOURCES_MAGIC >>> (index * 8)) % 0x100,
+  );
+
 export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < 4) return false;
+  if (prefix.length < MAGIC_BYTES) return isCutMagic(prefix);
   const reader = littleEndian(prefix);
   return (
     reader.u32(0) === DOTNET_RESOURCES_MAGIC &&

@@ -114,6 +114,8 @@
 
 - Discover indexable website pages once for both the sitemap and Markdown downloads.
 
+- Report a .NET resource set cut inside its four-byte magic as truncated. Thanks @Plastic-time.
+
 - Resolve each runtime script path once per page when collecting website translation messages. [#21559](https://github.com/morluto/rea/pull/21559). Thanks @ShuaixinHuang.
 
 - Translate definition lists with omitted item end tags, including grouped descriptions. [#21403](https://github.com/morluto/rea/pull/21403). Thanks @XiaoBinGan.
