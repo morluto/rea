@@ -177,17 +177,17 @@ function initializeSectionEnhancements(t) {
 }
 
 function initializePageEnhancements() {
-  let t = (message, values = {}) =>
+  let translate = (message, values = {}) =>
     message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
       Object.hasOwn(values, key) ? String(values[key]) : match,
     );
   initializeScrollProgress();
   const relabel = initializeSectionEnhancements((message, values) =>
-    t(message, values),
+    translate(message, values),
   );
   import("./i18n.js").then(
-    ({ t: translate }) => {
-      t = translate;
+    ({ t }) => {
+      translate = t;
       relabel();
     },
     (cause) => console.error("Page label translation failed", cause),

@@ -42,6 +42,8 @@
 
 - Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
+- Show reading-page controls immediately and update their labels when translations load.
+
 - Keep contributor search usable while translated result counts load or when translation fails.
 
 - Preserve contributor searches when Escape cancels text composition. [#21363](https://github.com/morluto/rea/pull/21363). Thanks @2SinceJuly.
