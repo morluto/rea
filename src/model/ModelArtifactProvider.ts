@@ -483,7 +483,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     retainProgress: (progress: ModelArtifactPartial) => void,
   ) {
     const reader = new ModelHeaderReader(file, size, signal);
-    const first = await reader.take(4);
     const format = container;
     const partial: ModelArtifactPartial = {
       kind: "model-artifact-partial",
@@ -537,7 +536,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             onLimitation: (message) => partial.limitations.push(message),
           })
         : {
-            ...(await readSafetensorsHeader(reader, first)),
+            ...(await readSafetensorsHeader(reader, await reader.take(4))),
             unindexed_bytes: 0,
           };
     partial.version = parsed.version;

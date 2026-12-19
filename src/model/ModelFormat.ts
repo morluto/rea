@@ -43,12 +43,17 @@ export type ModelContainer = "gguf" | "safetensors" | "pickle" | "zip";
 const GGUF_MAGIC = Buffer.from("GGUF");
 const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 3, 4]);
 
+const endsInsideGgufMagic = (head: Buffer, size: number): boolean =>
+  size > 0 &&
+  size < GGUF_MAGIC.length &&
+  head.equals(GGUF_MAGIC.subarray(0, size));
+
 export const classifyModelPrefix = (
   prefix: Buffer,
   size: number,
 ): ModelContainer => {
   const head = prefix.subarray(0, 4);
-  if (head.equals(GGUF_MAGIC)) return "gguf";
+  if (head.equals(GGUF_MAGIC) || endsInsideGgufMagic(head, size)) return "gguf";
   const protocol = prefix[1] ?? 0;
   const pickle =
     prefix[0] === 0x80 &&
