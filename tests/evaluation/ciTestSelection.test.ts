@@ -68,6 +68,35 @@ it("follows test and verifier imports and directory scans, not production import
   ]);
 });
 
+it("selects the policy tests for changes to the pull request title workflow", () => {
+  const workflow = ".github/workflows/pr-title.yml";
+  const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";
+  const sources = {
+    "tests/boundary/filesystem/ciChangeScope.test.ts": "",
+    [titles]: "",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts": "",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts": "",
+    "tests/boundary/filesystem/unrelated.test.ts": "",
+  };
+  const result = plan([workflow], sources);
+  expect(result).toMatchObject({ mode: "selected", shards: 1 });
+  expect(selectedFiles(result)).toEqual([
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    titles,
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ]);
+  const { [titles]: _missing, ...withoutTitleTest } = sources;
+  expectFullPlan(
+    plan([workflow], withoutTitleTest),
+    `Missing test owner ${titles} for ${workflow}`,
+  );
+  expectFullPlan(
+    plan([workflow, ".github/workflows/ci.yml"], sources),
+    "Input is not traced to tests: .github/workflows/ci.yml",
+  );
+});
+
 it("selects a registry guard when a named test changes or moves", () => {
   const registered =
     "tests/boundary/providers/sampleRegistryProviderCatalog.test.ts";
@@ -145,6 +174,8 @@ it("selects tests that start the built runtime beside a changed presentation own
     "src/server/recovery.ts": "",
     "src/domain/Value.ts": "",
     "tests/support/launch.ts": 'spawn("scripts/rea.mjs", ["mcp"]);',
+    "tests/fixtures/wrapper.ts": 'read("tests/fixtures/router.ts");',
+    "tests/fixtures/router.ts": 'read("tests/fixtures/client.ts");',
     "tests/fixtures/client.ts": 'import "../support/launch.js";',
     "tests/boundary/mcp/direct.test.ts":
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
@@ -152,6 +183,8 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "../../fixtures/client.js"; import "../../../src/server/recovery.js";',
     "tests/boundary/mcp/joined.test.ts":
       'import "../../../src/server/recovery.js"; join("scripts", "rea.mjs");',
+    "tests/boundary/mcp/named.test.ts":
+      'import "../../fixtures/wrapper.js"; import "../../../src/server/recovery.js";',
     "tests/boundary/mcp/unrelated.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/domain/Value.js";',
     "tests/boundary/mcp/inProcess.test.ts":
@@ -163,13 +196,14 @@ it("selects tests that start the built runtime beside a changed presentation own
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/helper.test.ts",
     "tests/boundary/mcp/joined.test.ts",
+    "tests/boundary/mcp/named.test.ts",
   ]);
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
     reason: "Affected tests: 1 imports",
   });
 });
 
-it("lets checker-only inputs and prose select nothing by themselves", () => {
+it("ignores checker-only inputs and selects tests that read documents and assets by path", () => {
   const sources = {
     "src/domain/Value.test.ts": "",
     "tests/boundary/filesystem/docs.test.ts": 'read("docs/guide.md");',
@@ -197,7 +231,6 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
       ),
     ),
   ).toEqual(["src/domain/Value.test.ts"]);
-  // …and prose, non-code docs assets, and license inventories select the tests that read them by path.
   expect(selectedFiles(plan(["docs/guide.md"], sources))).toEqual([
     "tests/boundary/filesystem/docs.test.ts",
   ]);
@@ -443,6 +476,25 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
     expect(selectedFiles(plan([bridgeFile], sources)), bridgeFile).toEqual(
       [...expected].toSorted(),
     );
+
+  const combined = plan(
+    [
+      "src/ghidra/First.ts",
+      "src/ghidra/Second.ts",
+      "bridge/ghidra/ReaGhidraBridge.java",
+      "src/adb/Other.ts",
+    ],
+    sources,
+  );
+  expect(selectedFiles(combined)).toEqual(
+    [
+      ...packagedTests,
+      "src/ghidra/GhidraRawProfileDigest.test.ts",
+      "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
+      "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+      "tests/boundary/providers/adb/adbBugreport.test.ts",
+    ].toSorted(),
+  );
 
   const omit = (target: string) =>
     Object.fromEntries(
@@ -729,7 +781,7 @@ it("parses only well-formed plans and derives the selected shard count", () => {
   const unknown = { ...overCapFiles, "tests/no-owner/extra.test.ts": "" };
   expect(plan(Object.keys(unknown), unknown)).not.toHaveProperty("shadowFiles");
   const full = { version: 3, mode: "full", reason: "Shared" };
-  expect(testShards("fast", parseTestSelection(full))).toHaveLength(12);
+  expect(testShards("fast", parseTestSelection(full))).toHaveLength(10);
   expect(testShards("full", parseTestSelection(full))).toHaveLength(12);
   for (const value of [
     "",

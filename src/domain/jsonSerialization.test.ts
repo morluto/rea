@@ -6,6 +6,7 @@ import {
   canonicalJsonParts,
   jsonParts,
   jsonByteLength,
+  jsonStringCodeUnits,
   jsonTextCodeUnits,
   equalJsonText,
 } from "./jsonSerialization.js";
@@ -30,6 +31,18 @@ const expectNativeJson = (value: unknown): void => {
   );
 };
 
+it.each([
+  "a".repeat(31),
+  "a".repeat(32),
+  "a".repeat(64),
+  "中文😀".repeat(16),
+  '"\\\t\u0000' + "a".repeat(64),
+  "a".repeat(32) + "😀\ud800X\udc00😀",
+  "a".repeat(64) + "\ud800",
+])("matches native JSON string size for %j", (value) => {
+  expect(jsonStringCodeUnits(value)).toBe(JSON.stringify(value).length);
+});
+
 describe("streamed JSON representation", () => {
   it.each([
     null,
@@ -47,6 +60,19 @@ describe("streamed JSON representation", () => {
     const bounded = jsonByteLength(value, 2);
     expect(bounded).toBeGreaterThan(2);
     expect(bounded).toBeLessThan(exact);
+  });
+
+  it("sizes scalars and bounded UTF-8 output across the string chunk boundary", () => {
+    for (const value of [null, true, -0, 1e21, "é😀\n", "\0".repeat(8192)]) {
+      const json = JSON.stringify(value);
+      expect(jsonByteLength(value, 0)).toBe(Buffer.byteLength(json));
+      expect(jsonTextCodeUnits(value)).toBe(json.length);
+    }
+    const long = "x".repeat(8191) + "😀";
+    const json = JSON.stringify(long);
+    expect(jsonByteLength(long, 0)).toBe(1);
+    expect(jsonByteLength(long)).toBe(Buffer.byteLength(json));
+    expect(jsonTextCodeUnits(long)).toBe(json.length);
   });
 
   it("preserves surrogate pairs across string and buffer boundaries", () => {
@@ -77,6 +103,18 @@ describe("streamed JSON representation", () => {
     ];
     expectNativeJson(rows);
     expect([...canonicalJsonParts(rows)].join("")).toBe(JSON.stringify(rows));
+  });
+
+  it("keeps canonical order when rows of equal width change keys", () => {
+    const rows = [
+      { z: 1, a: 2, "😀": 3 },
+      { z: 4, a: 5, "😀": 6 },
+      { z: 7, a: 8, "😀": 9 },
+      { z: 10, b: 11, "\ue000": 12 },
+      { a: 13, "😀": 14, z: 15 },
+    ];
+    expect([...canonicalJsonParts(rows)].join("")).toBe(canonicalize(rows));
+    expectNativeJson(rows);
   });
 
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {

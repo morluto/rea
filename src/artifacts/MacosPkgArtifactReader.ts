@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -228,6 +229,7 @@ const refusalFromParse = (
   else if (error.kind === "unsupported")
     code =
       field === "encoding" ? "unsupported-encoding" : "unsupported-compression";
+  else if (field === "gzip") code = "gzip-inflate";
   else if (error.kind === "truncated") {
     if (field === "header") code = "truncated-header";
     else if (field === "toc" || field === "toc_length_compressed")
@@ -235,7 +237,6 @@ const refusalFromParse = (
     else if (cpioField) code = "cpio-malformed";
     else code = "heap-out-of-bounds";
   } else if (field === "extracted-size") code = "extracted-size-mismatch";
-  else if (field === "gzip") code = "gzip-inflate";
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
@@ -1325,9 +1326,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         if (!validating && !output.destroyed)
           output.destroy(cancellationFailure(signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal.removeEventListener("abort", onAbort));
       if (isAborted(signal)) onAbort();
+      else {
+        const subscription = addAbortListener(signal, onAbort);
+        output.once("close", () => subscription[Symbol.dispose]());
+      }
     }
     return output;
   }

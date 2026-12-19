@@ -2,7 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
 import { recognizesArtifactPrefix } from "../domain/artifactFormatRecognition.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { imageRegion, type ScanRegion } from "./UefiBytes.js";
 import { scanFirmwareVolumes } from "./FirmwareVolume.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
@@ -13,13 +13,22 @@ const VOLUME_ALIGNMENT_BYTES = 16;
 export function admitUefiFlashImage(
   buffer: Buffer,
   signatureEnd = buffer.length,
+  observedToFileEnd = true,
 ): boolean {
   const region: ScanRegion = imageRegion(buffer, 0, buffer.length);
   const scan = scanFirmwareVolumes(region, PROBE_CANDIDATE_BUDGET, {
     signatureEnd,
   });
-  return scan.volumes.some(
-    ({ header }) => header.absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+  return (
+    scan.volumes.some(
+      ({ header }) => header.absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+    ) ||
+    (observedToFileEnd &&
+      scan.rejected.some(
+        ({ absoluteBase, truncation }) =>
+          truncation !== undefined &&
+          absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+      ))
   );
 }
 
@@ -61,8 +70,7 @@ export async function probeUefiFlashImage(
   known?: UefiFlashProbeKnownInput,
 ): Promise<boolean> {
   const throwIfCancelled = (): void => {
-    if (signal?.aborted === true)
-      throw cancelledBy("resolve_binary_target", signal);
+    if (isAborted(signal)) throw cancelledBy("resolve_binary_target", signal);
   };
   throwIfCancelled();
   const size = known?.fileSize ?? (await handle.stat()).size;
@@ -98,5 +106,5 @@ export async function probeUefiFlashImage(
       ? prefix
       : await extendPrefix(handle, prefix, readLimit, throwIfCancelled);
   throwIfCancelled();
-  return admitUefiFlashImage(observed, prefix.length);
+  return admitUefiFlashImage(observed, prefix.length, observed.length === size);
 }

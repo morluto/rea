@@ -141,6 +141,11 @@ export const documentationSections = [
         "/ntfs-metadata",
         "guides/native/",
       ),
+      guideAtRoute(
+        "Windows Prefetch files",
+        "/windows-prefetch",
+        "guides/native/",
+      ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
@@ -310,6 +315,11 @@ export const documentationSections = [
         "guides/apple/",
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {
@@ -546,6 +556,11 @@ export const documentationSections = [
       guideAtRoute(
         "Packet capture summaries",
         "/pcap-analysis",
+        "guides/data/",
+      ),
+      guideAtRoute(
+        "Offline Cargo manifests",
+        "/cargo-manifests",
         "guides/data/",
       ),
       guideAtRoute(

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
 
 import { im4p } from "./apple/image4.fixture.js";
+import { applePefContainer } from "./apple/pef.fixture.js";
 import { mqlProgram } from "./mqlProgram.fixture.js";
 
 import {
@@ -56,12 +57,26 @@ import {
   interleaveMegaDriveSmd,
   megaDriveRom,
 } from "./megaDriveRom.fixture.js";
+import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
+
+const prefetchRecognitionBytes = (mam = false): Buffer => {
+  const bytes = Buffer.alloc(512);
+  if (mam) {
+    Buffer.from("MAM", "ascii").copy(bytes, 0);
+    bytes[3] = 4;
+    return bytes;
+  }
+  bytes.writeUInt32LE(23, 0);
+  Buffer.from("SCCA", "ascii").copy(bytes, 4);
+  return bytes;
+};
 
 const headerOnlyInes = (): Buffer => {
   const bytes = Buffer.alloc(16);
@@ -159,6 +174,16 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
   }
 });
 
+it("recognizes a Prefetch header and its MAM container by signature", () => {
+  for (const bytes of [
+    prefetchRecognitionBytes(),
+    prefetchRecognitionBytes(true),
+  ])
+    expect(recognize(bytes)).toMatchObject(
+      recognizedFormat("windows-prefetch"),
+    );
+});
+
 it("refuses an odd or implausible Nintendo 64 image and still names an oversized one", () => {
   const encoded = n64RomImage().encoded;
   expect(recognize(Buffer.concat([encoded, Buffer.from([0])]))).toMatchObject(
@@ -186,7 +211,9 @@ it("refuses an odd or implausible Nintendo 64 image and still names an oversized
     format: "n64-rom",
     reason: expect.stringContaining("Boot address"),
   });
-  expect(recognize(encoded.subarray(0, 32))).toBeUndefined();
+  expect(recognize(encoded.subarray(0, 32))).toMatchObject(
+    recognizedFormat("n64-rom"),
+  );
   expect(
     recognizeArtifactFormat({
       prefix: encoded,
@@ -234,12 +261,15 @@ it("leaves bytes no recognizer claims to the native and named-format routes", ()
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
-  const dosMz = Buffer.alloc(1536);
+  const mbn = mbnLegacyImage({
+    code: Buffer.alloc(256),
+    signature: Buffer.alloc(0),
+    certificateChain: Buffer.alloc(0),
+  });
+  expect(recognize(mbn)).toMatchObject(recognizedFormat("qualcomm-mbn"));
+  const dosMz = Buffer.from(mbn);
   dosMz.set([0x4d, 0x5a], 0);
-  dosMz.writeUInt16LE(3, 4);
-  dosMz.writeUInt16LE(4, 8);
-  dosMz.writeUInt16LE(256, 16);
-  dosMz.writeUInt16LE(256, 20);
+  expect(hasQualcommMbnHeader(dosMz)).toBe(true);
   expect(recognize(dosMz)).toBeUndefined();
 });
 
@@ -459,6 +489,18 @@ it("leaves a native DOS MZ executable with interior super geometry alone", () =>
   expect(recognize(bytes)).toBeUndefined();
 });
 
+it("claims an Amiga Hunk header cut after its magic", () => {
+  for (const magic of [
+    [0x00, 0x00, 0x03, 0xf3],
+    [0x00, 0x00, 0x03, 0xe7],
+  ])
+    expect(recognize(Buffer.from(magic))).toMatchObject(
+      recognizedFormat("amiga-hunk"),
+    );
+  expect(recognize(Buffer.from([0x00, 0x00, 0x03]))).toBeUndefined();
+  expect(recognize(Buffer.from([0x00, 0x00, 0x03, 0xf2]))).toBeUndefined();
+});
+
 it.each([16, 17, 18])(
   "recognizes FIT from an FDT v%s structure in a bounded prefix",
   (version) => {
@@ -529,6 +571,22 @@ it("recognizes an Image4 IM4P container", () => {
   expect(
     recognize(im4p({ payload: Buffer.from("kernel-bytes") })),
   ).toMatchObject(recognizedFormat("apple-img4"));
+});
+
+it("recognizes Classic Mac OS PEF (Joy!peff) containers across architectures", () => {
+  expect(recognize(applePefContainer({ architecture: "pwpc" }))).toMatchObject(
+    recognizedFormat("apple-pef"),
+  );
+  expect(recognize(applePefContainer({ architecture: "m68k" }))).toMatchObject(
+    recognizedFormat("apple-pef"),
+  );
+  expect(
+    recognize(
+      applePefContainer({
+        architecture: Buffer.from([0x00, 0x01, 0x02, 0x03]),
+      }),
+    ),
+  ).toMatchObject(recognizedFormat("apple-pef"));
 });
 
 it.each(["ex4", "ex5"] as const)(
@@ -639,13 +697,17 @@ it("recognizes Amiga Hunk load and object files from header structure", () => {
   ).toMatchObject({ state: "recognized", format: "amiga-hunk" });
 });
 
-it("does not claim a bare Amiga Hunk magic without a plausible header", () => {
+it("does not claim Amiga Hunk words that fail header structure", () => {
   const words = (...values: number[]): Buffer => {
     const bytes = Buffer.alloc(values.length * 4);
     values.forEach((value, index) => bytes.writeUInt32BE(value, index * 4));
     return bytes;
   };
-  expect(recognize(words(0x3f3))).toBeUndefined();
+  expect(recognize(words(0x3f3, 0, 2, 0))).toMatchObject(
+    recognizedFormat("amiga-hunk"),
+  );
+  expect(recognize(words(0x3f3, 0, 0))).toBeUndefined();
+  expect(recognize(words(0x3f3, 0, 1, 1))).toBeUndefined();
   expect(recognize(words(0x3f3, 0, 1, 0, 1, 2, 2))).toBeUndefined();
   expect(recognize(words(0x3e7, 1, 0x41424344, 0xdeadbeef))).toBeUndefined();
 });
@@ -748,7 +810,13 @@ it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
   expect(recognizesArtifactPrefix(romfs.subarray(0, 16), romfs.length)).toBe(
     true,
   );
-  expect(recognize(romfs.subarray(0, 15))).toBeUndefined();
+  expect(recognize(romfs.subarray(0, 15))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
+  expect(recognize(romfs.subarray(0, 8))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
+  expect(recognize(romfs.subarray(0, 7))).toBeUndefined();
 });
 
 it("recognizes EVTX by its complete signature, independently of structural validity", () => {

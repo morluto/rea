@@ -169,6 +169,48 @@ describe("ESP image decoding", () => {
 });
 
 describe("ESP image segment classification", () => {
+  it("distinguishes overlapping declarations from padding, empty ranges and adjacent bytes", () => {
+    const first = { address: 0x3ffb_0200, data: pattern(12, 1) };
+    const padding = { address: 0, data: Buffer.alloc(8) };
+    const empty = { address: first.address + 4, data: Buffer.alloc(0) };
+    const tail = { address: first.address + 8, data: pattern(8, 2) };
+    const other = { ...first, address: first.address + 32 };
+    const multiple = image(
+      espImage({ chipId: 0, segments: [first, other, other, tail] }),
+    );
+    expect(multiple.limitations).toEqual([
+      ESP_IMAGE_LIMITATIONS.addressOverlap(0, 3, 0x3ffb_0208),
+    ]);
+    for (const [left, right] of [
+      [first, tail],
+      [tail, first],
+    ] as const) {
+      const segments = [left, padding, empty, padding, right];
+      const decoded = image(espImage({ chipId: 0, segments }));
+      expect(decoded.limitations).toEqual([
+        ESP_IMAGE_LIMITATIONS.addressOverlap(0, 4, 0x3ffb_0208),
+      ]);
+      expect(decoded.coverage).toBe("complete");
+      expect(
+        decoded.segments.map(({ metadata }) => metadata.load_addr),
+      ).toEqual(segments.map(({ address }) => address));
+    }
+    expect(
+      image(
+        espImage({
+          chipId: 0,
+          segments: [
+            first,
+            padding,
+            empty,
+            padding,
+            { ...tail, address: first.address + 12 },
+          ],
+        }),
+      ).limitations,
+    ).toEqual([]);
+  });
+
   it("classifies by the ESP32 memory map and keeps padding unloaded", () => {
     const bytes = espImage({
       chipId: 0,
@@ -858,6 +900,15 @@ const esp8266 = (bytes: Uint8Array, chunkBytes?: number) => {
 const ESP8266 = esp8266ImageOf({ segments: ESP8266_SEGMENTS });
 
 describe("ESP8266 image decoding", () => {
+  it("reports repeated addresses even if both segment payloads are identical", () => {
+    const segment = { address: 0x4010_0000, data: pattern(4, 1) };
+    const result = esp8266(esp8266ImageOf({ segments: [segment, segment] }));
+    expect(result.limitations).toEqual([
+      ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x4010_0000),
+    ]);
+    expect(result.segments.map((s) => s.dataOffset)).toEqual([16, 28]);
+  });
+
   it("reports header, segment, checksum and coverage facts", () => {
     const decoded = esp8266(ESP8266);
     expect(decoded.metadata).toEqual({
@@ -1045,7 +1096,7 @@ describe("ESP8266 image integrity and refusals", () => {
       esp8266ImageOf({ segments: [], segmentCount: 17 }),
       "malformed",
     ],
-    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "malformed"],
+    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "truncated"],
   ] as const)("refuses %s", (_name, bytes, kind) => {
     expect(decodeEsp8266(bytes)).toMatchObject({ ok: false, error: { kind } });
   });
@@ -1058,9 +1109,18 @@ describe("ESP8266 image integrity and refusals", () => {
     expect(admitEsp8266ImageHeader(ESP8266, 7)).toMatchObject({
       ok: false,
       error: {
-        kind: "malformed",
+        kind: "truncated",
         message: "ESP8266 image header needs 8 bytes; the file holds 7",
+        extent: { availableBytes: 7, requiredBytes: 8 },
       },
+    });
+    expect(admitEsp8266ImageHeader(ESP8266, 0)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(admitEsp8266ImageHeader(pattern(7, 0x5a), 7)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
     });
   });
 });

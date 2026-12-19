@@ -164,14 +164,26 @@ export const ANDROID_BOOT_FIXED_LIMITS: ReadonlyMap<
   [VENDOR_RAMDISK_ENTRY_SIZE_LIMIT.name, VENDOR_RAMDISK_ENTRY_SIZE_LIMIT],
 ]);
 
-const requireBytes = (buffer: Buffer, length: number, what: string): void => {
-  if (buffer.length < length)
+const requireExtent = (
+  availableBytes: number,
+  requiredBytes: number,
+  field: string,
+  offset?: number,
+): void => {
+  if (availableBytes < requiredBytes)
     throw truncatedInput(
       ANDROID_BOOT_FORMAT,
-      `${what} is truncated: ${buffer.length} bytes available, at least ${length} required`,
-      { offset: buffer.length, field: what },
+      `${field} is truncated: ${availableBytes} bytes available, at least ${requiredBytes} required`,
+      {
+        ...(offset === undefined ? {} : { offset }),
+        field,
+        extent: { availableBytes, requiredBytes },
+      },
     );
 };
+
+const requireBytes = (buffer: Buffer, length: number, field: string): void =>
+  requireExtent(buffer.length, length, field, 0);
 
 const littleEndianBootReader = createBinaryReaderCache(
   true,
@@ -249,9 +261,25 @@ const requireHeaderSize = (
   return value;
 };
 
+const componentTruncation = (
+  message: string,
+  start: number,
+  fileSize: number,
+  dataEnd: number,
+) =>
+  truncatedInput(ANDROID_BOOT_FORMAT, message, {
+    offset: start,
+    field: "components",
+    extent: {
+      availableBytes: Math.max(0, fileSize - start),
+      requiredBytes: dataEnd - start,
+    },
+  });
+
 const requireFileCovers = (
   fileSize: number,
   headerSize: number,
+  componentStart: number,
   ranges: readonly (BootImageRange | null)[],
 ): number => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
@@ -264,10 +292,11 @@ const requireFileCovers = (
     headerSize,
   );
   if (dataEnd > fileSize)
-    throw truncatedInput(
-      ANDROID_BOOT_FORMAT,
+    throw componentTruncation(
       `image is truncated: components end at byte ${dataEnd} but the file is ${fileSize} bytes`,
-      { offset: fileSize, field: "components" },
+      componentStart,
+      fileSize,
+      dataEnd,
     );
   return dataEnd;
 };
@@ -541,6 +570,7 @@ const parseLegacyBoot = (
           structSize,
           pageSize,
         );
+  requireExtent(fileSize, headerSize, "header", 0);
   const limitations = baseLimitations("boot");
   if (headerVersion > 0 && headerSize > structSize)
     limitations.push(
@@ -575,7 +605,7 @@ const parseLegacyBoot = (
     components,
     limitations,
   );
-  const dataEnd = requireFileCovers(fileSize, headerSize, components);
+  const dataEnd = requireFileCovers(fileSize, headerSize, pageSize, components);
   return bootParse({
     imageKind: "boot",
     magic: ANDROID_BOOT_MAGIC,
@@ -615,6 +645,7 @@ const parseModernBoot = (
     structSize,
     BOOT_V3_PAGE_SIZE,
   );
+  requireExtent(fileSize, headerSize, "header", 0);
   const limitations = baseLimitations("boot");
   if (headerSize > structSize)
     limitations.push(
@@ -638,7 +669,12 @@ const parseModernBoot = (
     ["ramdisk", ramdiskSize, null],
     ["signature", signatureSize, null],
   );
-  const dataEnd = requireFileCovers(fileSize, headerSize, components);
+  const dataEnd = requireFileCovers(
+    fileSize,
+    headerSize,
+    BOOT_V3_PAGE_SIZE,
+    components,
+  );
   return bootParse({
     imageKind: "boot",
     magic: ANDROID_BOOT_MAGIC,
@@ -730,8 +766,8 @@ const parseVendorHeader = (
   const tagsAddr = u32(prefix, 2076);
   const name = decodeField(prefix.subarray(2080, 2080 + NAME_SIZE));
   const headerSize = requireHeaderSize(u32(prefix, 2096), structSize);
+  requireExtent(fileSize, headerSize, "header", 0);
   if (headerSize > MAX_VENDOR_HEADER_SIZE) {
-    requireFileCovers(fileSize, headerSize, []);
     capacityError(
       `header_size ${headerSize} exceeds the ${MAX_VENDOR_HEADER_SIZE} byte header bound`,
       HEADER_SIZE_LIMIT,
@@ -783,7 +819,12 @@ const parseVendorHeader = (
     );
   const section = { offset: sectionOffset, size: vendorRamdiskSize };
   const declared = [...components, section, tableRange];
-  const dataEnd = requireFileCovers(fileSize, headerSize, declared);
+  const dataEnd = requireFileCovers(
+    fileSize,
+    headerSize,
+    headerOccupied,
+    declared,
+  );
   if (table !== null)
     requireVendorTableCapacity(table.entryCount, table.entrySize);
   return bootParse({
@@ -894,6 +935,7 @@ const sectionCovered = (
 interface VendorRamdiskTableLayout {
   readonly entryCount: number;
   readonly entrySize: number;
+  readonly tableOffset?: number | undefined;
   readonly sectionOffset: number;
   readonly sectionSize: number;
 }
@@ -903,7 +945,12 @@ const readVendorRamdiskTable = (
   input: VendorRamdiskTableLayout,
 ): VendorRamdiskTableParse => {
   const expected = vendorTableByteLength(input.entryCount, input.entrySize);
-  requireBytes(table, expected, "vendor ramdisk table");
+  requireExtent(
+    table.length,
+    expected,
+    "vendor ramdisk table",
+    input.tableOffset,
+  );
   if (table.length > expected)
     formatError(
       `vendor ramdisk table is ${table.length} bytes, expected ${expected}`,
@@ -1056,10 +1103,11 @@ interface AvbFooterInput {
 
 const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
   if (input.fileSize < input.dataEnd)
-    throw truncatedInput(
-      ANDROID_BOOT_FORMAT,
+    throw componentTruncation(
       `image is truncated: components end at byte ${input.dataEnd} but the file is ${input.fileSize} bytes`,
-      { offset: input.fileSize, field: "components" },
+      input.headerOccupied,
+      input.fileSize,
+      input.dataEnd,
     );
   const { tail } = input;
   const offset = avbFooterOffset(input.fileSize, input.dataEnd);

@@ -12,11 +12,25 @@ render one. Both paths use the same contracts and renderer as native prompts;
 rendering returns guidance only and does not inspect a target, start analysis,
 or change session state.
 
-The list contains workflow identifiers, descriptions, and argument requirements;
-render returns only the selected workflow's text. Unknown argument names and
-non-string values are rejected with field paths. `action: "list"` accepts no
-workflow identifier or arguments. The MCP adapter respects the same
-`REA_MCP_TOOL_FAMILIES` scope as native prompts, including render requests.
+For `guided_workflows` and CLI JSON output, `action: "list"` returns a
+`workflows` array with identifiers, descriptions and argument requirements.
+It accepts no workflow identifier or arguments. A render result contains
+`action: "render"`, `workflow_id` and `rendered_prompt`. To get just the
+prompt text from the CLI, select `rendered_prompt` and decode the JSON string:
+
+```bash
+rea guided-workflows --action render --workflow-id investigate_feature \
+  --arguments-json '{"feature":"offline search"}' --json | jq -r '.rendered_prompt'
+```
+
+Unknown argument names and non-string values are rejected with field paths.
+
+If you restrict [tool families](../reference/mcp-contracts.md#tool-family-advertising-scope),
+include `application` for the `guided_workflows` tool and keep the families
+required by the workflow. For example, `REA_MCP_TOOL_FAMILIES=session` exposes
+`audit_residual_unknowns` as a native prompt but disables `guided_workflows`.
+Use `session,application` to list and render that workflow through the tool.
+
 If a well-formed render request selects an unavailable workflow or needs
 workflow-specific argument corrections, the error directs you to list the
 available workflows and their argument requirements.
@@ -44,7 +58,14 @@ parent's own text also holds them all. `content_length`
 is the size of the section that read returns, so callers can decide before
 reading a broad parent.
 
-Search returns at most 20 matches per page with 500-code-unit context excerpts.
+Search defaults to 8 matches per page and accepts up to 20, with 500-code-unit
+context excerpts. When `has_more` is true, repeat the same query with
+`next_cursor` as the `cursor` argument. For example, after
+`rea guidance --query javascript --json`, pass the returned token to
+`rea guidance --query javascript --cursor TOKEN --json`. Changing the query
+while reusing the cursor gives `invalid_request`. If the installed guidance
+changes, `stale_continuation` means you need to restart without a cursor.
+
 Read retrieves the complete selected section, including its subsections. Admission permits 1 MiB per file,
 4 MiB per bundle, 4,096 sections, and 25,165,824 expanded UTF-16 code units before
 section text is materialized. Unreadable or oversized bundles return
@@ -191,12 +212,15 @@ unreachable when more than 100 matches share its normalized prefix.
 
 ## Lifecycle and safety
 
-Completion has no cache in REA. Opening or switching a target changes document
-and procedure suggestions on the next request. Closing the binary clears its
-Evidence ledger and residual-unknown registry, so identifiers from the closed
-session are no longer suggested. Provider errors, unsupported operations, and
-malformed provider output produce an empty completion list rather than an
-unverified identifier.
+Document and procedure suggestions reflect the active target on each request.
+Provider errors, unsupported operations, and malformed provider output produce
+an empty completion list.
+
+On the same MCP connection, `close_binary` preserves the investigation.
+Retained Evidence IDs and unresolved Unknown IDs can still appear in
+`audit_residual_unknowns` completions after the target closes. A successful
+`reset_investigation` clears those records and their suggestions. Use
+`save_path` with the reset to save a bundle before clearing them.
 
 Suggestions are starting points, not tool calls. A tool acts on the target,
 operation, and lifecycle fields in its own request; selecting a suggestion does

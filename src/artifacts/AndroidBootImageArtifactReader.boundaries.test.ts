@@ -196,7 +196,14 @@ it("reports a truncated vendor ramdisk table above the count allowance without r
       reason: "truncated",
       cause: {
         kind: "truncated",
-        failure: { field: "components", offset: tableEnd - 1 },
+        failure: {
+          field: "components",
+          offset: 4096,
+          extent: {
+            availableBytes: tableEnd - 1 - 4096,
+            requiredBytes: tableEnd - 4096,
+          },
+        },
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);

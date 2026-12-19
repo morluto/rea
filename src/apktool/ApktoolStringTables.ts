@@ -11,7 +11,7 @@ import {
   type ApktoolRequest,
   type StringTable,
 } from "../domain/apktool/apktoolResourceAnalysis.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import {
   parseDecodedStrings,
   type DecodedStringEntry,
@@ -187,7 +187,7 @@ export const projectApktoolStringTables = async (
   try {
     for (const [index, locale] of locales.entries()) {
       pendingIndex = index;
-      if (signal?.aborted)
+      if (isAborted(signal))
         throw cancelledBy("decode_android_resources", signal);
       const directory =
         locale === null

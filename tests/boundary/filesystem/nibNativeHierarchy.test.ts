@@ -59,8 +59,25 @@ const compileNestedViews = async (
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
+const expectPartialHierarchyAtObjectBudget = async (bundle: string) => {
+  const result = await analyzeInterfaceBuilderBundle({
+    bundlePath: bundle,
+    targetSha256: "b".repeat(64),
+    limits: { max_objects: 2 },
+  });
+  expect(result.documents[0]?.hierarchy_complete).toBe(false);
+  expect(result.graph.truncated).toBe(true);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "hierarchy:Contents/Resources/Main.nib",
+      status: "partial",
+    }),
+  );
+};
+
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
+  { concurrent: false },
   () => {
     it("includes the ibtool exit code and diagnostic plist when compilation fails", async () => {
       const root = await createTestTempDirectory("rea-nib-invalid-source-");
@@ -73,9 +90,12 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       );
     });
 
-    it.each([4, 40])(
-      "recovers every serialized superview link for %i nested views",
-      async (depth) => {
+    it.each([
+      { depth: 4, checkObjectBudget: true },
+      { depth: 40, checkObjectBudget: false },
+    ])(
+      "recovers every serialized superview link for $depth nested views",
+      async ({ depth, checkObjectBudget }) => {
         const { bundle, archive } = await compileNestedViews(depth);
         const result = await analyzeInterfaceBuilderBundle({
           bundlePath: bundle,
@@ -113,6 +133,8 @@ describe.skipIf(!xcodeIbtoolAvailable)(
         }
         expect(result.documents[0]?.hierarchy_complete).toBe(true);
         expect(result.graph.truncated).toBe(false);
+        if (checkObjectBudget)
+          await expectPartialHierarchyAtObjectBudget(bundle);
       },
     );
 
@@ -154,6 +176,7 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       ).toBe(true);
       expect(result.documents[0]?.hierarchy_complete).toBe(true);
       expect(result.graph.truncated).toBe(false);
+      await expectPartialHierarchyAtObjectBudget(bundle);
     });
 
     it("does not treat a compiled text field cell as an unplaced view", async () => {
@@ -204,51 +227,99 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       ).toBeGreaterThan(0);
     });
 
-    it.each([false, true])(
-      "reports partial hierarchy at the object budget (window=%s)",
-      async (withWindow) => {
-        const { bundle } = await compileNestedViews(4, withWindow);
-        const result = await analyzeInterfaceBuilderBundle({
-          bundlePath: bundle,
-          targetSha256: "b".repeat(64),
-          limits: { max_objects: 2 },
-        });
-        expect(result.documents[0]?.hierarchy_complete).toBe(false);
-        expect(result.graph.truncated).toBe(true);
-        expect(result.graph.coverage).toContainEqual(
-          expect.objectContaining({
-            facet: "hierarchy:Contents/Resources/Main.nib",
-            status: "partial",
-          }),
-        );
-      },
-    );
+    it("decodes an Xcode-compiled storyboard NIB and recovers its UI routes", async () => {
+      const root = await createTestTempDirectory("rea-ib-compiled-test-");
+      const bundle = join(root, "Example.app");
+      const resources = join(bundle, "Contents", "Resources");
+      const source = join(
+        process.cwd(),
+        "tests",
+        "fixtures",
+        "interface-builder",
+        "MacFixture.storyboard",
+      );
+      await mkdir(resources, { recursive: true });
+      await compileIbtoolFixture(
+        source,
+        join(resources, "MacFixture.storyboardc"),
+      );
+
+      const analysis = await analyzeInterfaceBuilderBundle({
+        bundlePath: bundle,
+        targetSha256: "d".repeat(64),
+      });
+      const names = analysis.graph.nodes.map(({ name }) => name);
+      expect(names).toContain("BuildViewController");
+      expect(names).toContain("Button");
+      expect(names).toContain("buildTapped:");
+      expect(
+        analysis.graph.edges.some(
+          ({ relation }) => relation === "target_action",
+        ),
+      ).toBe(true);
+      const action = analysis.graph.nodes.find(
+        ({ kind, name }) => kind === "action" && name === "buildTapped:",
+      );
+      expect(action).toBeDefined();
+      const actionSource = analysis.graph.edges.find(
+        ({ from, relation, to }) =>
+          relation === "target_action" &&
+          to === action?.id &&
+          analysis.graph.nodes.find(({ id }) => id === from)?.kind ===
+            "control",
+      );
+      const describeNode = (id: string | null) => {
+        const node = analysis.graph.nodes.find((item) => item.id === id);
+        return node === undefined ? String(id) : `${node.kind}:${node.name}`;
+      };
+      const actionRoutes = analysis.graph.edges
+        .filter(
+          ({ relation, from, to }) =>
+            relation === "target_action" &&
+            (from === action?.id || to === action?.id),
+        )
+        .map(({ from, to }) => `${describeNode(from)} -> ${describeNode(to)}`);
+      expect(actionSource, actionRoutes.join("; ")).toBeDefined();
+      expect(
+        analysis.graph.edges.some(
+          ({ from, relation, to }) =>
+            from === action?.id &&
+            relation === "target_action" &&
+            to !== null &&
+            analysis.graph.nodes.find(({ id }) => id === to)?.kind ===
+              "placeholder",
+        ),
+      ).toBe(true);
+      expect(
+        analysis.graph.edges.some(({ relation }) => relation === "contains"),
+      ).toBe(true);
+      expect(analysis.graph.coverage).toContainEqual(
+        expect.objectContaining({
+          facet: "archive_decode",
+          status: "complete",
+        }),
+      );
+    });
   },
 );
 
 describe.skipIf(process.platform !== "darwin")(
   "Foundation malformed hierarchy references",
   () => {
-    it.each(interfaceBuilderUidCases)(
-      "filesystem reports %s hierarchy coverage and original bytes",
-      async (selectedCase) => {
+    cliTest.for(interfaceBuilderUidCases)(
+      "filesystem and built CLI report $0 hierarchy coverage and original bytes",
+      async (selectedCase, { cli }) => {
         const fixture = await createInterfaceBuilderUidFixture(selectedCase);
-        const result = await analyzeInterfaceBuilderBundle({
+        const filesystem = await analyzeInterfaceBuilderBundle({
           bundlePath: fixture.app,
           targetSha256: "f".repeat(64),
         });
         expectInterfaceBuilderUidCase(
-          result,
+          filesystem,
           selectedCase,
           fixture.bytes,
           fixture.oracle,
         );
-      },
-    );
-    cliTest.for(interfaceBuilderUidCases)(
-      "built CLI reports $0 hierarchy coverage and original bytes",
-      async (selectedCase, { cli }) => {
-        const fixture = await createInterfaceBuilderUidFixture(selectedCase);
         const output = await cli.run({
           arguments: ["decode-interface-builder", fixture.app, "--json"],
           environment: {

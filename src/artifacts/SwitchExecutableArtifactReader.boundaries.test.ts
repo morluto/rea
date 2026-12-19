@@ -328,46 +328,58 @@ it("reports invalid LZ4 data as a segment limitation", async () => {
   }
 });
 
-it("lists a truncated NRO asset with a limitation", async () => {
-  const reader = new SwitchExecutableArtifactReader(
-    await fixture(
-      buildNro({
-        assets: { romfs: Buffer.from("romfs-bytes") },
-        truncateBy: 2,
-      }),
-    ),
-    "nro",
-  );
-  try {
-    const { entries, coverage } = await collect(reader);
-    const romfs = entries.find((entry) => entry.path === "assets/romfs.bin");
-    const text = entries.find((entry) => entry.path === "text.bin");
-    expect(romfs?.limitations.join(" ")).toContain("truncated");
-    expect(romfs?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
-    expect(text?.formatMetadata).toMatchObject({ hash_status: "not-checked" });
-    expect(coverage?.status).toBe("unknown");
-    await expect(reader.open(romfs!)).rejects.toThrow(/NRO is malformed/u);
-  } finally {
-    await reader.close();
-  }
-
-  const truncatedSegment = new SwitchExecutableArtifactReader(
-    await fixture(buildNro({ truncateBy: 2 })),
-    "nro",
-  );
-  try {
-    const { entries, coverage } = await collect(truncatedSegment);
-    const data = entries.find((entry) => entry.path === "data.bin");
-    expect(data?.limitations.join(" ")).toContain("truncated");
-    expect(data?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
-    expect(coverage?.status).toBe("unknown");
-    await expect(truncatedSegment.open(data!)).rejects.toThrow(
-      /NRO is malformed/u,
+it.each([
+  {
+    path: "assets/romfs.bin",
+    field: "romfs",
+    bytes: buildNro({
+      assets: { romfs: Buffer.from("romfs-bytes") },
+      truncateBy: 2,
+    }),
+  },
+  { path: "data.bin", field: "data", bytes: buildNro({ truncateBy: 2 }) },
+])(
+  "lists truncated NRO $field content with a typed refusal",
+  async ({ path, field, bytes }) => {
+    const reader = new SwitchExecutableArtifactReader(
+      await fixture(bytes),
+      "nro",
     );
-  } finally {
-    await truncatedSegment.close();
-  }
-});
+    try {
+      const { entries, coverage } = await collect(reader);
+      const entry = entries.find((candidate) => candidate.path === path);
+      const text = entries.find((candidate) => candidate.path === "text.bin");
+      expect(entry?.limitations.join(" ")).toContain("truncated");
+      expect(entry?.formatMetadata).toMatchObject({
+        hash_status: "unavailable",
+      });
+      expect(text?.formatMetadata).toMatchObject({
+        hash_status: "not-checked",
+      });
+      expect(coverage?.status).toBe("unknown");
+
+      const failure = await reader
+        .open(entry!)
+        .catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+      expect((failure as Error).cause).toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nro",
+          field,
+          offset: entry!.byteOffset,
+          extent: {
+            availableBytes: entry!.declaredSize! - 2,
+            requiredBytes: entry!.declaredSize,
+          },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("lists valid NRO assets and reports a skipped unsafe range", async () => {
   const bytes = buildNro({

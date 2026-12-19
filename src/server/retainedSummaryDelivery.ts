@@ -8,8 +8,6 @@ import { ok } from "../domain/result.js";
 
 type Parameters = Readonly<Record<string, JsonValue>>;
 
-export const RETAINED_SUMMARY_VIEW_TOOL = "inspect_analysis_view";
-
 export const retainedSummaryDelivery = (
   operation: string,
   options: {

@@ -4,6 +4,9 @@ import {
   type DefaultTreeAdapterTypes,
 } from "parse5";
 
+import { htmlUrlText } from "../artifactPathSyntax.js";
+import { removeTransportCredentials } from "../browserObservation.js";
+import { stripRecordedTransportUrlUserInfo } from "../recordedTransportUrl.js";
 import type {
   JavaScriptSourcePoint,
   JavaScriptSourceRange,
@@ -63,6 +66,10 @@ const javaScriptType = (
     return "classic";
   return asciiLowercase(typeString) === "module" ? "module" : null;
 };
+
+const withoutUserinfo = (url: string): string =>
+  stripRecordedTransportUrlUserInfo(url) ??
+  removeTransportCredentials(htmlUrlText(url));
 
 const asciiLowercase = (value: string): string =>
   value.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
@@ -145,14 +152,14 @@ export const htmlArtifactReferences = (
           startOffset !== undefined &&
           (earliest === undefined || startOffset < earliest.startOffset)
         )
-          bases.push({ href: href.value, startOffset });
+          bases.push({ href: withoutUserinfo(href.value), startOffset });
       }
       if (node.tagName === "script") {
         const { scriptType, source: src } = scriptAttributes(node);
         const location = node.sourceCodeLocation?.startTag;
         if (src !== undefined && src.value !== "" && location !== undefined) {
           scripts.push({
-            scriptPath: src.value,
+            scriptPath: withoutUserinfo(src.value),
             scriptType,
             location: {
               start: sourcePoint(location.startLine, location.startCol),

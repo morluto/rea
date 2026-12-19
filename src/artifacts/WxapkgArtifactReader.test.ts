@@ -11,8 +11,14 @@ import {
 } from "../../tests/fixtures/wxapkg.js";
 
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
-import { hasWxapkgHeader } from "../domain/wxapkgFormat.js";
+import {
+  hasWxapkgHeader,
+  WXAPKG_FIRST_MARK,
+  WXAPKG_HEADER_BYTES,
+  WXAPKG_LAST_MARK,
+} from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-", "package.wxapkg", bytes);
@@ -490,6 +496,55 @@ describe("WxapkgArtifactReader damaged packages", () => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
     });
   });
+
+  it("recognizes a wxapkg prefix cut after both magic marks", () => {
+    const bytes = Buffer.alloc(14);
+    bytes[0] = WXAPKG_FIRST_MARK;
+    bytes[13] = WXAPKG_LAST_MARK;
+    expect(
+      recognizeArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "wxapkg" });
+    for (const prefix of [
+      bytes.subarray(0, 13),
+      Buffer.from(bytes).fill(0, 13),
+      Buffer.from(bytes).fill(0, 0, 1),
+    ]) {
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: prefix.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("wxapkg");
+    }
+  });
+
+  it.each([14, 17])(
+    "reports a %i-byte header cut after both magic marks as truncated",
+    async (size) => {
+      const bytes = Buffer.alloc(size);
+      bytes[0] = WXAPKG_FIRST_MARK;
+      bytes[13] = WXAPKG_LAST_MARK;
+      await withReader(bytes, async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            format: "wxapkg",
+            field: "header",
+            extent: {
+              availableBytes: size,
+              requiredBytes: WXAPKG_HEADER_BYTES,
+            },
+          },
+        });
+      });
+    },
+  );
 
   it("rejects a truncated package before the declared table ends", async () => {
     const bytes = buildWxapkg(members);

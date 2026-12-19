@@ -16,6 +16,17 @@ describe("process capture capability diagnostics", () => {
       guidance: /optional dependencies enabled/i,
     },
     {
+      cause: new Error(
+        "The PTY loader could not find the binary package for this platform",
+        {
+          cause: Object.assign(new Error("native package absent"), {
+            code: "MODULE_NOT_FOUND",
+          }),
+        },
+      ),
+      guidance: /native PTY module is missing.*optional dependencies enabled/i,
+    },
+    {
       cause: Object.assign(
         new Error("compiled against a different Node.js version"),
         { code: "ERR_DLOPEN_FAILED" },

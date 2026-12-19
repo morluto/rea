@@ -105,16 +105,30 @@ the reader waits for active region streams to close.
 
 ## Analyzing a region
 
-Inventory does not establish the CPU, byte order or memory map, or that a
-declared start address is executable. To disassemble a region, extract it and
-open the region file with `open_binary` using format `raw-binary`, an
-architecture you choose, and `entry_point` set to the region start address;
-raw-binary maps file offset 0 at `entry_point`. Each region is opened
-separately, so references between regions are not resolved. A caller-selected
-Ghidra language and base address for raw-binary imports is tracked in
-[#4246](https://github.com/morluto/rea/issues/4246); Thumb-only Cortex-M images
-may be refused or decoded in ARM state until
-[#5744](https://github.com/morluto/rea/issues/5744) is resolved.
+Use `extract_artifact` to write the selected region. The region address locates
+its first byte, which may be data. A start record declares an execution
+address for the file. Check whether it falls in the selected region and
+whether it points to code. For suspected code, run
+[`inspect_firmware_architecture_candidates`](guides/firmware/firmware-architecture-candidates.md)
+on the extracted file. The scan can leave the CPU unknown. Confirm the CPU,
+byte order and runtime address against the device or build information
+before using `open_binary`.
+
+The default [raw-binary mapping](providers/raw-binary.md) places file offset
+zero at `entry_point` and starts analysis there. Use it only when code starts
+at that offset and you know its entry address. Each region opens separately,
+so references between regions remain unresolved.
+
+For [Cortex-M](providers/raw-binary.md#arm-m-profile-images), set
+`architecture` to `arm`, choose the matching `architecture_variant` and set
+`base_address` to the runtime address of the first byte. Omit `entry_point`
+to derive Reset from the vector table. Supply `vector_table_address` if the
+table starts after a header. For a known code entry, supply its even address
+as `entry_point` instead.
+
+The proposal for a caller-selected Ghidra language and a separate load base
+outside ARM M-profile images remains open in
+[#4246](https://github.com/morluto/rea/issues/4246).
 
 ## Verification
 

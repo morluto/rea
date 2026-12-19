@@ -432,19 +432,57 @@ it("reports a short unknown header before unsupported magic, and bad CR LF befor
   const unknown = pythonPycHeader(1).subarray(0, 4);
   expect(() => parse(unknown)).toThrow(
     expect.objectContaining({
-      kind: "malformed",
+      kind: "truncated",
       message: expect.stringMatching(/shorter than.*16.byte.*header/iu),
+      failure: expect.objectContaining({
+        format: "python-pyc",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 4, requiredBytes: 16 },
+      }),
     }),
   );
-  const badTrailer = Buffer.from(unknown);
-  badTrailer[3] = 0;
-  expect(() => parse(badTrailer)).toThrow(
-    expect.objectContaining({
-      kind: "malformed",
-      message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
-    }),
-  );
+  const badCarriageReturn = Buffer.from(unknown.subarray(0, 3));
+  badCarriageReturn[2] = 0;
+  const badLineFeed = Buffer.from(unknown);
+  badLineFeed[3] = 0;
+  for (const badTrailer of [badCarriageReturn, badLineFeed]) {
+    expect(() => parse(badTrailer)).toThrow(
+      expect.objectContaining({
+        kind: "malformed",
+        message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
+      }),
+    );
+  }
 });
+
+it.each([
+  { available: 0, field: "magic", required: 4 },
+  { available: 1, field: "magic", required: 4 },
+  { available: 2, field: "magic", required: 4 },
+  { available: 3, field: "magic", required: 4 },
+  { available: 4, field: "header", required: 16 },
+  { available: 8, field: "header", required: 16 },
+  { available: 12, field: "header", required: 16 },
+  { available: 15, field: "header", required: 16 },
+])(
+  "reports a pyc cut to $available bytes as a truncated $field",
+  ({ available, field, required }) => {
+    const bytes = pythonPycHeader(3531).subarray(0, available);
+    expect(() => parse(bytes)).toThrow(
+      expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "python-pyc",
+          offset: 0,
+          field,
+          extent: { availableBytes: available, requiredBytes: required },
+        }),
+      }),
+    );
+  },
+);
 
 it("classifies the 12-byte 3.7 alpha header as unsupported", () => {
   for (const magic of [3390, 3391]) {

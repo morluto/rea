@@ -38,7 +38,12 @@ export const notMachoImage = (): BinaryFormatFailure =>
 
 const requireMachoCommandTable = (bytes: Buffer, fileBytes: number) => {
   const parsed = readMachoLoadCommandDeclarations(bytes, fileBytes);
-  if (!parsed.ok) throw new BinaryFormatFailure("malformed", parsed.error);
+  if (!parsed.ok)
+    throw new BinaryFormatFailure("truncated", parsed.error, {
+      format: "macho",
+      field: "header",
+      offset: 0,
+    });
   if (parsed.value === null) throw notMachoImage();
   const table = parsed.value;
   const issue = machoCommandTableIssue(table, fileBytes);

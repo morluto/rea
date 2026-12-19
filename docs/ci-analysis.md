@@ -20,7 +20,7 @@ or an MCP client. It does not promise support for every REA provider.
    | `analysis.stderr` | Original diagnostics/progress; an empty file is normal when there are none.                        |
    | `exit-code.txt`   | Original analysis process exit code.                                                               |
 
-The example pins Node.js 24.22.1, the current REA release, and action commit revisions. It installs
+The example pins Node.js 24.24.0, the current REA release, and action commit revisions. It installs
 REA into the runner's temporary directory rather than changing the application's
 dependencies. This pins the tool version, not every transitive npm dependency;
 use a reviewed, committed package lock and `npm ci` if your integration requires
@@ -61,9 +61,15 @@ or the build failed before analysis began, it is empty and upload warns rather
 than publishing stale results or inventing a successful result. Runner loss or
 cancellation can still prevent upload.
 
-`--json --full-output` selects a machine-readable envelope; it does **not** mean
-that analysis was complete. A successful operation can retain partial analysis,
-unknowns, and limitations. Exit zero is not a security verdict, proof of complete
+Keep `--detail complete` when adapting the analysis step. It puts the complete
+Evidence record in `analysis.json` on success. `--json --full-output` selects
+the JSON envelope. With `--detail` omitted, a large result can leave the
+complete record in the runner's local cache and return a reference in
+`data`. The upload includes only the report directory, so downloading the
+artifact would leave you without that record.
+
+Even a complete Evidence record can describe partial analysis, unknowns,
+and limitations. Exit zero is not a security verdict, proof of complete
 coverage, or a policy gate for those findings. Inspect the saved Evidence and
 coverage before making such a decision. See [output and exit status](getting-started/cli.md#output-and-exit-status).
 

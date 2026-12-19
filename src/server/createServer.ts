@@ -37,6 +37,7 @@ import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIden
 import { parseMcpToolFamilies } from "../config/mcpToolFamilies.js";
 import { parseMcpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import { createToolResultDelivery } from "./toolResult.js";
+import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { parseMcpResponseBudget } from "../config/mcpResponseBudget.js";
 import { parseMcpOutputSchemaProfile } from "../config/mcpOutputSchemaProfile.js";
@@ -166,14 +167,27 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
+  const scopedDelivery =
+    advertisedToolFamilies === undefined
+      ? baseDelivery
+      : baseDelivery.withRetainedRecoveryTools({
+          page: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("inspect_analysis_view"),
+          ),
+          exportBundle: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("export_evidence_bundle"),
+          ),
+        });
   const noTargetRecovery = scopedNoTargetRecovery(
     session !== undefined,
     advertisedToolFamilies,
   );
   const delivery =
     noTargetRecovery === undefined
-      ? baseDelivery
-      : baseDelivery.withNoTargetRecovery(noTargetRecovery);
+      ? scopedDelivery
+      : scopedDelivery.withNoTargetRecovery(noTargetRecovery);
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,
@@ -624,7 +638,8 @@ const selectToolResultDelivery = (
   environment: Readonly<NodeJS.ProcessEnv>,
   selected: ToolResultDelivery | undefined,
 ): ToolResultDelivery => {
-  if (selected !== undefined) return selected;
+  if (selected !== undefined)
+    return selected.withDefaultEvidenceSummary(summarizeOverBudgetEvidence);
   const configured = parseMcpResponseBudget(
     environment.REA_MCP_MAX_RESPONSE_BYTES,
   );

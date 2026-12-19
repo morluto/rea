@@ -32,6 +32,12 @@ const godot = {
   owned: false,
 };
 
+const emptyGodot = {
+  ...godot,
+  label: "empty Godot",
+  fixture: () => buildGodotPck(4, [{ path: "empty.txt", data: "" }]),
+};
+
 const uimage = {
   label: "uImage",
   Reader: UImageArtifactReader,
@@ -73,6 +79,14 @@ it.for([
   { ...godot, stage: "read", fail: false, order: "close" },
   { ...godot, stage: "validation", fail: true, order: "close" },
   { ...godot, stage: "validation", fail: false, order: "close" },
+  ...["close", "caller-first", "close-first"].flatMap((order) =>
+    [true, false].map((fail) => ({
+      ...emptyGodot,
+      stage: "validation",
+      order,
+      fail,
+    })),
+  ),
   ...["read", "validation"].flatMap((stage) =>
     ["close", "caller-first", "close-first"].flatMap((order) =>
       [true, false].map((fail) => ({ ...uimage, stage, fail, order })),
@@ -192,6 +206,25 @@ it.for([
     }
   },
 );
+
+it("retires an empty member that the consumer destroys immediately", async () => {
+  const root = await createTestTempDirectory("rea-empty-member-close-");
+  const path = join(root, "carrier.pck");
+  await writeFile(path, emptyGodot.fixture());
+  const reader = new GodotPckArtifactReader(path);
+  try {
+    for await (const entry of reader.entries()) {
+      const output = await reader.open(entry);
+      output.destroy();
+      await reader.close();
+      expect(output.closed).toBe(true);
+      return;
+    }
+    throw new Error("Expected one empty carrier member");
+  } finally {
+    await reader.close();
+  }
+});
 
 it.for(standaloneReaders)(
   "rejects a $label selected-path replacement after member admission",

@@ -151,12 +151,15 @@ function initializeHomeNavigation() {
 function initializeShowcaseTabs() {
   const root = document.querySelector("[data-showcase-tabs]");
   if (root === null) return;
-  const tabs = [...root.querySelectorAll('[role="tab"]')];
+  const tablist = root.querySelector('[role="tablist"]');
+  if (tablist === null) return;
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   const progress = root.querySelector(".showcase-progress");
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   const duration = 7000;
   let current = 0;
   let animation = null;
+  let stoppedForInteraction = false;
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
@@ -175,9 +178,14 @@ function initializeShowcaseTabs() {
     animation = null;
   };
 
+  const stopForInteraction = () => {
+    stoppedForInteraction = true;
+    stop();
+  };
+
   const play = () => {
     stop();
-    if (still.matches) return;
+    if (still.matches || stoppedForInteraction || document.hidden) return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -186,33 +194,51 @@ function initializeShowcaseTabs() {
       select(current + 1, false);
       play();
     };
+    if (root.matches(":hover")) animation.pause();
   };
 
   tabs.forEach((tab, index) => {
     tab.addEventListener("click", () => {
-      stop();
+      stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
+      const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
       const target = {
-        ArrowRight: current + 1,
-        ArrowLeft: current - 1,
+        ArrowRight: current + rightStep,
+        ArrowLeft: current - rightStep,
         Home: 0,
         End: tabs.length - 1,
       }[event.key];
       if (target === undefined) return;
       event.preventDefault();
-      stop();
+      stopForInteraction();
       select(target, true);
     });
   });
-  root.addEventListener("pointerenter", () => animation?.pause());
-  root.addEventListener("pointerleave", () => animation?.play());
-  root.addEventListener("focusin", stop);
+  const pause = () => animation?.pause();
+  const resume = () => {
+    if (!document.hidden && !root.matches(":hover")) animation?.play();
+  };
+  const syncVisibility = () => {
+    if (document.hidden) {
+      pause();
+      return;
+    }
+    if (animation === null) play();
+    else resume();
+  };
+  root.addEventListener("pointerenter", pause);
+  root.addEventListener("pointerleave", resume);
+  root.addEventListener("focusin", stopForInteraction);
   still.addEventListener("change", () => {
     if (still.matches) stop();
+    else play();
   });
-  root.querySelector('[role="tablist"]').hidden = false;
+  document.addEventListener("visibilitychange", syncVisibility);
+  tablist.hidden = false;
   play();
 }
 
@@ -221,13 +247,22 @@ function initializeHeroArt() {
   if (art === null) return;
   const video = art.querySelector("video");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const play = () => {
-    if (reduced.matches || getComputedStyle(art).display === "none") return;
+  const syncPlayback = () => {
+    if (
+      reduced.matches ||
+      document.hidden ||
+      getComputedStyle(art).display === "none"
+    ) {
+      if (!video.paused) video.pause();
+      return;
+    }
     if (video.ended || !video.paused) return;
     video.play().catch(() => {});
   };
-  play();
-  window.addEventListener("website-theme-change", play);
+  syncPlayback();
+  reduced.addEventListener("change", syncPlayback);
+  window.addEventListener("website-theme-change", syncPlayback);
+  document.addEventListener("visibilitychange", syncPlayback);
 }
 
 initializeHeroArt();

@@ -75,6 +75,14 @@ omitted and a limitation records its length. An integer wider than 16 bytes
 is omitted the same way. The signature and certificate chain are not
 validated.
 
+In an IMG4, a manifest object whose name matches the payload type has its
+`DGST` compared with the digest of the whole encoded IM4P element: 20 bytes
+is SHA-1 and 48 bytes is SHA-384. The element is hashed as stored, so an
+encrypted or compressed payload is compared without decrypting or expanding
+it. A mismatch is a limitation. A `DGST` of any other length, one that is
+not an octet string, or one whose value was omitted is reported as not
+compared.
+
 ## Restore info (IM4R)
 
 An IMG4 may carry an `[1]` IM4R restore element. `restore_info.properties_present`
@@ -101,8 +109,16 @@ after a container whose end was found. When the root uses indefinite length
 and is not bounded within 256 KiB, that end was not found and
 `trailing_bytes` is null. Inventory coverage is `unknown`
 when any limitation is present and `complete` otherwise. A truncated value
-fails the read. Manifest and restore entries use PRIVATE-class tags whose
-high-tag number is the entry's four-character code, such as `MANB`, `MANP`
+fails the read with `failure_kind: "truncated"`, `format: "apple-img4"`,
+`offset`, `field`, `available_bytes` and `required_bytes`: a value whose
+declared length extends past its enclosing value or the file reports
+`offset` at that value's start, `field: "value"`, the bytes available from the
+start to the enclosing limit and the declared encoded length; a short
+element header reports `field: "header"` and the minimum bytes needed to
+complete the header; an indefinite value cut at its end-of-contents marker reports
+`field: "value"` and includes the missing marker bytes in its required length.
+Manifest and restore entries use PRIVATE-class tags whose high-tag number
+is the entry's four-character code, such as `MANB`, `MANP`
 or `BNCN`. A tag number whose code does not match the entry name is a
 limitation. A high-tag form that encodes a number below 31, has a leading
 zero octet, or needs more than five octets is malformed.

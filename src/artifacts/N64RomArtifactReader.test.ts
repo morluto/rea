@@ -1,4 +1,7 @@
-import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  readArtifactEntries,
+  readArtifactEntriesWithFailure,
+} from "../../tests/fixtures/artifactEntries.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -224,3 +227,24 @@ it.each(["v64", "n64"] as const)(
     }
   },
 );
+
+it("auto-detects a magic-only Nintendo 64 header and reports its short header as truncated", async () => {
+  const bytes = Buffer.from(n64RomImage().encoded.subarray(0, 4));
+  const path = await write(bytes, "game.bin");
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { format: "n64-rom" },
+  });
+  const result = await readArtifactEntriesWithFailure(
+    new N64RomArtifactReader(path),
+  );
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "n64-rom",
+      field: "header",
+      extent: { availableBytes: 4, requiredBytes: N64_HEADER_BYTES },
+    },
+  });
+});

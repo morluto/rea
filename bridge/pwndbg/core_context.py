@@ -40,8 +40,6 @@ def inspect(request):
     if architecture is None:
         raise ContextFailure("unsupported", "Unsupported recorded core architecture.")
     gdb.execute("exec-file /proc/self/exe", to_string=True)
-    # The placeholder must not select the core's architecture. Reuse the
-    # decoder's validated profile, including for cross-architecture GDB builds.
     gdb.execute("set architecture " + architecture, to_string=True)
     gdb.execute("core-file ../object.snapshot", to_string=True)
     gdb.execute("file", to_string=True)

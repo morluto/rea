@@ -33,12 +33,14 @@ import {
 } from "../ports/OptionalObservationProviders.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import type { SessionWorkflowRequest } from "../application/SessionWorkflowEvidence.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {
   type AnalysisWorkflow,
   type AnalysisWorkflowOutcome,
   type AnalysisWorkflowOptions,
+  type ApplicationWorkflow,
   type ApplicationWorkflowRequest,
   createAnalysisToolHandler,
   createApplicationToolHandler,
@@ -163,7 +165,8 @@ type ProviderBinding<Operation extends ProviderOperation> = {
 type DerivedBinding = {
   readonly admission: ContractInputAdmission;
   readonly session: BinarySessionPort;
-} & ExclusiveBinding<"derive" | "acquire"> &
+  readonly view?: ApplicationWorkflow["view"];
+} & ExclusiveBinding<"derive" | "acquire" | "view"> &
   (
     | {
         readonly derive: (
@@ -228,7 +231,7 @@ type AnalysisBinding<Input> = {
 type AnalysisOperation<Input> = (
   input: Input,
   analysis: AnalysisOperationPort,
-  request: ApplicationWorkflowRequest,
+  request: SessionWorkflowRequest,
 ) => Promise<Result<AnalysisWorkflowOutcome, AnalysisError>>;
 
 type ExternalMutationBinding<Input> = {
@@ -435,6 +438,7 @@ const createContractBindingHandler = (
       binding.session,
       derivedAcquisition(binding),
       logger,
+      binding.view,
     )(contract);
   if (binding.run !== undefined)
     return createEvidenceToolHandler(

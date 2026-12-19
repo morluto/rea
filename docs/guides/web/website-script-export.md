@@ -24,16 +24,24 @@ bytes or creating output.
 
 ```sh
 rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json
+```
+
+Check `analysis_input` in the export result before starting analysis. If no
+scripts were exported, the output contains only `manifest.json` and
+`analysis_input` is null. Read the recorded reasons for unavailable sources
+before deciding whether to capture again.
+
+When `analysis_input` is present, use its `input_path`:
+
+```sh
 rea analyze-javascript-application /analysis/exported-scripts/files --json
 ```
 
 MCP uses `export_web_scripts` with `capture` or an absolute `capture_path`, and
-an absolute `output_directory`; supply exactly one capture selector. Its inline result includes `analysis_input`, which can be
-passed directly to `analyze_javascript_application`. When no script bytes are
-exportable, `analysis_input` is null and the manifest retains the unavailable
-sources and their reasons. Capture again with the corresponding content option.
+an absolute `output_directory`. Supply exactly one capture selector. Pass a
+non-null `analysis_input` directly to `analyze_javascript_application`.
 
-The destination must not exist. Use a new directory for each capture; an
+The parent directory must exist. Use a new directory for each capture; an
 existing directory or symlink is rejected without overwriting its contents.
 REA creates private output, verifies every written file by digest and durable
 readback, and removes its own partial output on failure or cancellation.

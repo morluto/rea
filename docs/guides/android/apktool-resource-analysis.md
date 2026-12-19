@@ -121,12 +121,16 @@ and response transport capacity still apply.
 
 A decode carries the full manifest text and every returned string, so it grows
 with the app. On VLC 3.7.2 the default MCP result was 180,996 bytes: 1,531
-strings and 69,295 code units of manifest text. An MCP call that omits `detail`
-returns the decode inline when its Evidence fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Otherwise the decode is retained, and the call returns a summary with metadata,
-locales, the decoded file count, each selected table's counts and page, and the
-manifest length. `detail: "complete"` returns everything inline.
+strings and 69,295 code units of manifest text. `decode_android_resources` is
+an [agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+An MCP call that omits `detail` returns the decode inline when its Evidence fits
+the agent result budget. Otherwise the decode is retained, and the call returns
+a summary with metadata, locales, the decoded file count, each selected table's
+counts and page, and the manifest length. If that summary exceeds the budget or
+cannot be retained, MCP returns `resource_constraint`; follow
+`details.reported_limits.agent_budget.next` to page the retained decode.
+Sessions without retention return complete Evidence within the transport limit.
+`detail: "complete"` returns everything inline within that limit.
 
 With `detail: "summary"`, `view` returns one page instead of the summary, and
 `inspect_analysis_view` reads later pages of the retained decode:
@@ -134,12 +138,23 @@ With `detail: "summary"`, `view` returns one page instead of the summary, and
 - `{"kind":"android-resources","facet":"strings"}` lists `{locale, name, value}`
   rows across the decoded tables. `locales` selects tables (`null` is the
   default table), and `names` and `name_prefixes` match exactly.
-  `coverage.total` counts every match, so a prefix count needs one page.
+  `coverage.total` counts matches in the retained rows only. For example, a
+  prefix count over the first 2,000 decoded entries excludes matches later
+  in the source table.
 - `{"kind":"android-resources","facet":"manifest"}` pages the manifest text by
   `offset` and `limit` in UTF-16 code units.
 
-A view reads only the tables this decode returned; decode the locales first. On
-the CLI, `--detail summary` and `--view` require `--evidence_output`.
+To continue a strings view, keep the filters and set `view.offset` to
+`coverage.next_offset`. It counts matching rows across the selected tables.
+A page can hit its byte budget before reaching `view.limit`. A null continuation
+ends the retained matches even if a source table still has more entries.
+
+To read those entries, pass that table's `page.next_offset` as `string_offset`
+on a new decode and check the APK digest. Start the new view at offset 0.
+If the original decode omitted a locale or disabled strings, decode again
+with that locale and `include_strings: true`.
+
+On the CLI, `--detail summary` and `--view` require `--evidence_output`.
 
 ## Interpret the result
 
@@ -162,8 +177,10 @@ the CLI, `--detail summary` and `--view` require `--evidence_output`.
   The `version: 2.9.0`-or-later header that Apktool 2.9+ and 3 emit selects
   their single-line string dialect: literal hashes, single quotes, empty
   strings, and the text `null` stay part of the value; producer backslashes
-  and Unicode escapes decode once. Older/tagged documents retain YAML scalar
-  semantics; double-quoted values also retain YAML string semantics.
+  and Unicode escapes decode once. Apktool 2.9 through 2.11 write `null` for
+  a missing version name or code, so a bare `null` under `versionInfo` from
+  those versions is reported as absent. Older/tagged documents retain YAML
+  scalar semantics; double-quoted values also retain YAML string semantics.
   This distinction follows the released
   [2.9.0 metadata writer](https://github.com/iBotPeaches/Apktool/blob/b64e257c9b689eb9630ad0241f2fe4f4a749955b/brut.apktool/apktool-lib/src/main/java/brut/androlib/apk/VersionInfo.java#L38-L42),
   [3.0.3 metadata writer](https://github.com/iBotPeaches/Apktool/blob/18b5e99cb56ff9451e8aa55b065dcf5bbd616975/brut.apktool/apktool-lib/src/main/java/brut/androlib/meta/VersionInfo.java#L49-L55)

@@ -399,9 +399,9 @@ Three case-study previews lead to further investigations. The closing sections
 offer a guided first task and target-specific guides. FAQ, Discord and issue
 links each have their own line explaining their purpose.
 Every content page's header and footer link GitHub, Discord and X. The main
-navigation contains Get started, Showcases, Blog and Guides. FAQ and Contributors
-are in the footer. Utility controls use quiet borders with visible hover and
-keyboard focus states.
+navigation contains Get started, Showcases, Blog, Guides and Contributors. FAQ
+is in the footer, and Contributors is also linked there. Utility controls use
+quiet borders with visible hover and keyboard focus states.
 A right-side table of contents stays visible at widths of 1800px and above,
 with a 48px gap from the content. CSS owns this layout choice; the homepage
 script reads the displayed position when opening or closing the menu.
@@ -535,12 +535,16 @@ uses `ard.json` and `rel="ard"`; AI Catalog uses its separate `ai-catalog.json`
 envelope. Both entries point to the same ZIP with the registered
 `application/zip` media type.
 
-Cloudflare's Worker selects Markdown when an explicit `Accept: text/markdown`
-has higher quality than HTML. HTML wins ties and remains the default. Successful
-reading-page responses include `Vary: Accept` and an alternate Markdown Link;
-Markdown uses `Content-Type: text/markdown; charset=utf-8`. Static `_headers`
-advertises discovery resources, sets discovery CORS to `*`, and supplies MIME
-types. Build-generated HTML `<link>` elements also advertise these resources.
+Cloudflare's Worker compares the `Accept` quality for each representation using
+its most specific matching range: the exact media type, then `text/*`, then
+`*/*`. It serves Markdown when its quality is positive and higher than HTML's.
+HTML wins ties and remains the default. For example,
+`Accept: text/*, text/html;q=0` selects Markdown when the page has a Markdown
+file. Successful reading-page responses include `Vary: Accept` and an alternate
+Markdown Link. Markdown uses `Content-Type: text/markdown; charset=utf-8`.
+Static `_headers` advertises discovery resources, sets discovery CORS to `*`,
+and supplies MIME types. Build-generated HTML `<link>` elements also advertise
+these resources.
 
 GitHub Pages and the Python preview serve the same files and HTML links, with
 direct Markdown URLs such as `guides/javascript/index.md`. They do not execute

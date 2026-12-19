@@ -698,6 +698,111 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     ]);
   });
 
+  it.each([
+    ["ffcf", "0x7ffffe", 2, 1, 2, "0x7ffffe"],
+    ["ffcfffff0c940000", "0x7ffffe", 2, 1, 2, "0x7ffffe"],
+    ["ffcfffff0c940000", "0x7ffffc", null, 1, 4, "0x7ffffc"],
+    ["ffcfffff0c940000", "0x7ffff8", 4, 2, 8, "0x7ffff8"],
+    ["ffcfffff1234", "0x7fffff", null, 0, 0, null],
+  ] as const)(
+    "bounds AVR slot detection for %s at %s",
+    (hex, baseAddressHex, width, count, examined, reset) => {
+      const tableBytes = Buffer.from(hex, "hex");
+      const parsed = parseFirmwareVectorTable({
+        artifact: {
+          path: "/tmp/top.bin",
+          sha256: "e".repeat(64),
+          bytes: tableBytes.length + 2,
+        },
+        architecture: "avr",
+        baseAddressHex: "0x" + (Number(baseAddressHex) - 2).toString(16),
+        vectorTableOffset: 2,
+        maxEntries: 4,
+        tableBytes,
+        ...noSvdInput(),
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value).toMatchObject({
+        avr_slot_bytes: width,
+        examined_entries: count,
+        reset_code_address: reset,
+        table_file_range: { start: 2, end: 2 + examined },
+        coverage: {
+          status: examined === tableBytes.length ? "complete" : "partial",
+          examined_bytes: examined,
+          available_from_offset_bytes: tableBytes.length,
+        },
+      });
+    },
+  );
+
+  it.each([
+    ["0xffffffe0", 32, "0x1000"],
+    ["0xffffffe2", 28, null],
+  ] as const)(
+    "bounds ARM A/R vector literal reads at %s",
+    (baseAddressHex, examined, target) => {
+      const tableBytes = Buffer.alloc(32);
+      tableBytes.writeUInt32LE(0xe59f_f014, 0);
+      tableBytes.writeUInt32LE(0x1000, 28);
+      const parsed = parseFirmwareVectorTable({
+        artifact: {
+          path: "/tmp/literal.bin",
+          sha256: "a".repeat(64),
+          bytes: tableBytes.length,
+        },
+        architecture: "arm-a-r",
+        baseAddressHex,
+        vectorTableOffset: 0,
+        maxEntries: 16,
+        tableBytes,
+        ...noSvdInput(),
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value.reset_code_address).toBe(target);
+      expect(parsed.value.arm_ar_slots[0]?.literal_word).toBe(target);
+      expect(parsed.value.coverage.examined_bytes).toBe(examined);
+    },
+  );
+
+  it.each([
+    ["01c00000", 4, "0x4"],
+    ["01c01124", 4, "0x4"],
+    ["01c0000011241fbe", 6, "0x4"],
+    ["01c00000112400c0", 6, "0x4"],
+    ["01c0000001c01fbe", 8, "0x4"],
+    ["01c0000001c000c0", 8, "0x4"],
+    ["01c0ffff01c001c0", 8, "0x4"],
+    ["03c0000001c0000011241fbe", 10, "0x8"],
+  ] as const)("keeps AVR slot width ambiguous with %s", (hex, end, reset) => {
+    const tableBytes = Buffer.from(hex, "hex");
+    const parsed = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/padded.bin",
+        sha256: "e".repeat(64),
+        bytes: tableBytes.length,
+      },
+      architecture: "avr",
+      baseAddressHex: "0x0",
+      vectorTableOffset: 0,
+      maxEntries: 4,
+      tableBytes,
+      ...noSvdInput(),
+    });
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value).toMatchObject({
+      avr_slot_bytes: null,
+      examined_entries: 1,
+      reset_code_address: reset,
+      coverage: { status: "partial", examined_bytes: end },
+    });
+    for (const messages of [parsed.value.anomalies, parsed.value.limitations]) {
+      expect(messages).toContainEqual(
+        expect.stringMatching(/avr_slot_bytes.*max_entries/),
+      );
+    }
+  });
+
   it("disassembles AVR 4-byte JMP and 2-byte RJMP/RETI flash interrupt vectors", () => {
     const svd = parseSvdInterruptMap(
       "<device><peripherals><peripheral><name>EXT</name><interrupt><name>INT0</name><value>0</value></interrupt></peripheral></peripherals></device>",
@@ -958,8 +1063,11 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     });
     expect(ambRes.ok).toBe(true);
     if (ambRes.ok) {
-      expect(ambRes.value.avr_slot_bytes).toBeNull();
-      expect(ambRes.value.coverage.status).toBe("partial");
+      expect(ambRes.value.avr_slot_bytes).toBe(2);
+      expect(ambRes.value.coverage).toMatchObject({
+        status: "partial",
+        examined_bytes: 2,
+      });
       expect(ambRes.value.avr_slots).toHaveLength(1);
       expect(ambRes.value.avr_slots[0]?.target_code_address).toBeNull();
     }

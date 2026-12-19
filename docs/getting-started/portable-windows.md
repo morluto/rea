@@ -76,7 +76,8 @@ or deploying it. npm and the build toolchain are needed only on the preparation
 machine. This initial packaging lane targets Windows x64; it does not produce
 Linux, macOS, or Windows ARM64 packages.
 
-From the source checkout, verify an extracted directory with:
+From the source checkout used to build the package, verify an extracted
+directory with:
 
 ```powershell
 npm run verify:portable:windows -- --directory C:\relocated\rea-portable
@@ -84,6 +85,12 @@ npm run verify:portable:windows -- --directory C:\relocated\rea-portable
 
 This requires the exact file inventory and only its parent directories, rejecting
 stale files and empty package directories that can change Node resolution.
+After checking the inventory and hashes, the verifier compares `rea.ps1` and
+`runtime/launch.mjs` byte for byte with `scripts/lib/portable-launcher.ps1`
+and `scripts/lib/portable-node-bootstrap.mjs` in the checkout. If it reports
+`Portable launcher must match the checked-out template`, check the source
+revision and line endings before retrying.
+
 It checks the actual command launcher, isolated setup,
 offline `doctor --client codex --skill`, repeated setup without additional writes,
 removal of the client registration and installed skill, and matching CLI/MCP static

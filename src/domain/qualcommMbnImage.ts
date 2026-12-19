@@ -1,6 +1,7 @@
 import {
   hasElfMagic,
   BinaryReader,
+  readUint32At,
   safeUnsignedBinaryNumber,
 } from "./binaryContainer.js";
 import { readElfFixedHeader, type ElfFixedHeader } from "./elfFixedHeader.js";
@@ -109,6 +110,12 @@ export interface QualcommMbnElfInspection {
 export type QualcommMbnInspection =
   | QualcommMbnLegacyInspection
   | QualcommMbnElfInspection
+  | {
+      readonly kind: "truncated";
+      readonly version: MbnVersion;
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
   | { readonly kind: "unrecognized"; readonly detail: string };
 
 export interface QualcommMbnByteSpan {
@@ -196,13 +203,14 @@ const v3PointersPlausible = (
 
 const readRawHeader = (
   bytes: Buffer,
+  availableBytes: number,
 ): QualcommMbnHeader | { readonly truncatedVersion: MbnVersion } | null => {
-  if (bytes.length < 8) return null;
-  const reader = new BinaryReader(bytes, true, "qualcomm-mbn");
-  const version = reader.u32(4);
+  if (availableBytes < 8) return null;
+  const version = readUint32At(bytes, 4, true);
   if (version !== 3 && version !== 5 && version !== 6) return null;
   const headerBytes = HEADER_BYTES[version];
-  if (bytes.length < headerBytes) return { truncatedVersion: version };
+  if (availableBytes < headerBytes) return { truncatedVersion: version };
+  const reader = new BinaryReader(bytes, true, "qualcomm-mbn");
   return {
     imageId: reader.u32(0),
     version,
@@ -250,11 +258,12 @@ const fileRanges = (
 const decodeMbnHeader = (
   bytes: Buffer,
   base: number,
-  { end, description }: { readonly end: number; readonly description: string },
+  end: number,
   codeRole: "code" | "hash table",
+  description?: string,
 ): ParsedHeader => {
   if (!Number.isSafeInteger(end) || base > end) return { kind: "rejected" };
-  const raw = readRawHeader(bytes.subarray(0, end - base));
+  const raw = readRawHeader(bytes, Math.min(bytes.length, end - base));
   if (raw !== null && "truncatedVersion" in raw)
     return { kind: "truncated-version", version: raw.truncatedVersion };
   if (raw === null || raw.codeSize === 0) return { kind: "rejected" };
@@ -283,9 +292,10 @@ const decodeMbnHeader = (
     ["signature", ranges.signature],
     ["certificate chain", ranges.certificateChain],
   ] as const;
+  const boundDescription = description ?? `the ${String(end)}-byte file`;
   const limitations = named.flatMap(([name, range]) =>
     range !== null && exceedsEnd(range.offset, range.length, end)
-      ? [rangeLimitation(name, range.offset, range.length, description)]
+      ? [rangeLimitation(name, range.offset, range.length, boundDescription)]
       : [],
   );
   return {
@@ -297,29 +307,40 @@ const decodeMbnHeader = (
   };
 };
 
+const readLegacyHeader = (bytes: Buffer, fileSize: number): ParsedHeader => {
+  const parsed = decodeMbnHeader(bytes, 0, fileSize, "code");
+  if (parsed.kind === "truncated-version") return parsed;
+  return parsed.kind === "header" &&
+    !exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
+    ? parsed
+    : { kind: "rejected" };
+};
+
 const inspectLegacy = (
   bytes: Buffer,
   fileSize: number,
 ): QualcommMbnInspection => {
-  const parsed = decodeMbnHeader(
-    bytes,
-    0,
-    { end: fileSize, description: `the ${String(fileSize)}-byte file` },
-    "code",
-  );
+  const parsed = readLegacyHeader(bytes, fileSize);
   if (
-    parsed.kind !== "header" ||
-    exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
+    parsed.kind === "truncated-version" &&
+    fileSize < HEADER_BYTES[parsed.version]
   )
-    return unrecognized("bytes are not a Qualcomm MBN header");
-  return { ...parsed, kind: "legacy" };
+    return {
+      kind: "truncated",
+      version: parsed.version,
+      availableBytes: fileSize,
+      requiredBytes: HEADER_BYTES[parsed.version],
+    };
+  return parsed.kind === "header"
+    ? { ...parsed, kind: "legacy" }
+    : unrecognized("bytes are not a Qualcomm MBN header");
 };
 
 export const hasQualcommMbnHeader = (
   bytes: Buffer,
   fileSize = bytes.length,
 ): boolean =>
-  !hasElfMagic(bytes) && inspectLegacy(bytes, fileSize).kind === "legacy";
+  !hasElfMagic(bytes) && readLegacyHeader(bytes, fileSize).kind === "header";
 
 interface ElfPreface {
   readonly kind: "preface";
@@ -687,8 +708,9 @@ export const inspectQualcommMbnElf = (input: {
       ? decodeMbnHeader(
           input.hashHeader,
           offset,
-          { end, description },
+          end,
           "hash table",
+          description,
         )
       : { kind: "rejected" as const };
   if (parsed.kind === "truncated-version")

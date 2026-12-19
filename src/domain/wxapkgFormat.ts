@@ -4,6 +4,7 @@ import { err, ok, type Result } from "./result.js";
 export const WXAPKG_FIRST_MARK = 0xbe;
 export const WXAPKG_LAST_MARK = 0xed;
 export const WXAPKG_HEADER_BYTES = 18;
+const WXAPKG_LAST_MARK_OFFSET = 13;
 
 export const WXAPKG_MIN_ROW_BYTES = 12;
 
@@ -19,10 +20,13 @@ export const hasWxapkgEncryptedMagic = (bytes: Uint8Array): boolean =>
     WXAPKG_ENCRYPTED_MAGIC.length,
   ).equals(WXAPKG_ENCRYPTED_MAGIC);
 
-export const hasWxapkgHeader = (bytes: Uint8Array): boolean =>
-  bytes.length >= WXAPKG_HEADER_BYTES &&
+export const hasWxapkgMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= WXAPKG_LAST_MARK_OFFSET + 1 &&
   bytes[0] === WXAPKG_FIRST_MARK &&
-  bytes[13] === WXAPKG_LAST_MARK;
+  bytes[WXAPKG_LAST_MARK_OFFSET] === WXAPKG_LAST_MARK;
+
+export const hasWxapkgHeader = (bytes: Uint8Array): boolean =>
+  bytes.length >= WXAPKG_HEADER_BYTES && hasWxapkgMagic(bytes);
 
 export interface WxapkgHeaderFacts {
   readonly info: number;

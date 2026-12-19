@@ -82,21 +82,32 @@ export const xmlFirstChildTrimmedText = (
 export const xmlTrimmedAttribute = (
   element: Element,
   name: string,
-): string | null => element.getAttribute(name)?.trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const value = element.getAttribute(name);
+  if (value === null) return null;
+  return trim ? value.trim() || null : value;
+};
 
-export const xmlDirectText = (node: Node): string => {
+const directTextOrNull = (node: Node): string | null => {
   const parts: string[] = [];
   for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  return parts.join("");
+  return parts.length === 0 ? null : parts.join("");
 };
+
+export const xmlDirectText = (node: Node): string =>
+  directTextOrNull(node) ?? "";
 
 export const xmlTrimmedDirectText = (
   element: Element | undefined,
-): string | null =>
-  element === undefined ? null : xmlDirectText(element).trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const text = element === undefined ? null : directTextOrNull(element);
+  return trim ? text?.trim() || null : text;
+};
 
 const XML_FORMAT = "xml";
 

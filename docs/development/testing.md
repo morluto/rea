@@ -41,7 +41,7 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 | `npm run test:boundary`           | Boundary, CLI boundary, MCP boundary, process boundary, and process-global projects                                     |
 | `npm run test:mcp`                | MCP boundary project                                                                                                    |
 | `npm run test:acceptance`         | Complete compiled CLI and MCP acceptance workflows                                                                      |
-| `npm run test:python`             | LLDB and mitmproxy producer contracts plus analysis-efficiency checks; no real debugger or proxy required               |
+| `npm run test:python`             | Python bridge and analysis-efficiency tests. Run `npm run build:cached` first to prepare the runtime.                   |
 | `npm run test:watch`              | Dirty source tests in watch mode, without build                                                                         |
 | `npm run test:watch:all`          | Changed tests from every project; builds at startup, so rebuild after production edits before relying on compiled tests |
 | `npm run check:fast`              | Cached typecheck and lint, then the architecture guards and their counted baselines                                     |
@@ -69,6 +69,11 @@ type. `tests/support/analysis-efficiency/android-mapping-retention.mjs` stays
 outside the check: it imports `dist` modules by path from a caller-selected
 checkout at run time, so no import in this tree names their types.
 
+The analysis-efficiency tests load compiled modules from `dist/process/`.
+Rebuild after changing those modules. To run only the Python bridge tests
+without a build, use `npm run test:python -- --bridge`. Neither phase needs
+a real debugger or proxy.
+
 The general source suite above runs on Linux in CI, and Windows CI runs a
 curated lane ([Native platform baseline in CI](#native-platform-baseline-in-ci)).
 A Windows source checkout can fail source tests for reasons unrelated to the
@@ -87,20 +92,38 @@ For example:
 
 ```bash
 npm run test:local -- src/config.test.ts
+npm run test:focused -- tests/acceptance/applications/runtime.test.ts --dry-run
 npm run test:focused -- tests/acceptance/applications/runtime.test.ts
 npm run test:changed -- --base origin/main
 npm run test:changed -- --dry-run
 ```
 
-`test:focused` accepts exact repository-relative test file paths. Source-only
-paths do not build; boundary, acceptance, process-global, or unfamiliar `tests/`
-paths build conservatively. Tests use Vitest concurrency and isolated
-workspaces; commands do not hold a broad test lock. Build and documentation
-writers retain checkout-local locks for their shared output files. Explicit
-selections do not use `--changed` or permit zero-test success.
-The dry-run option reports the chosen merge base, scope and build prerequisite
-without executing tests or building. A missing Git base reports how to fetch
-it or select another revision.
+Pass exact repository-relative test file paths to `test:focused`. Each file
+must belong to exactly one project in
+[`scripts/lib/test-projects.mjs`](https://github.com/morluto/rea/blob/main/scripts/lib/test-projects.mjs).
+If `test:focused` reports `No test project owns`, it stopped before building
+or running tests. Check the include and exclude patterns for the intended
+project and move the new file to a matching directory.
+
+Use `--dry-run` to inspect the plan without building or running tests.
+For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
+selections skip the build. Selecting any boundary, acceptance or process-global
+test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
+even when `artifactTasks` is empty. That list names tasks requested by specific
+test files. For example, to see why a focused run prepares the product catalog,
+inspect this plan for `artifacts:product-catalog`:
+
+```bash
+npm run test:focused -- tests/boundary/filesystem/documentationFacts.test.ts --dry-run
+```
+
+For `test:changed`, the plan also reports the merge base. A missing Git base
+reports how to fetch it or select another revision.
+
+Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
+broad test lock. Build and documentation writers retain checkout-local locks
+for their shared output files. Explicit selections do not use `--changed` or
+permit zero-test success.
 
 Source typechecking needs no compiled runtime or generated test metadata.
 The `compile` task emits JavaScript with the pinned TypeScript 7 compiler,
@@ -1356,9 +1379,9 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs twelve built-dependent shards after the build.
-Those thirteen test jobs still select every portable test. Full qualification keeps twelve
+When fast CI runs the complete portable suite, the source-only projects start
+after classification, independently of build and static checks. Ten shards run
+the built-dependent tests after the build. Full qualification keeps twelve
 complete Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
@@ -1415,9 +1438,14 @@ built process modules. Bridge tests are discovered from the source tree. The
 mitmproxy, native, and pwndbg families must each contain a test module and
 execute at least one non-skipped case or subtest. A parent case with only skipped
 subtests does not satisfy this requirement. A newly added failing test fails the job.
-Portable test shards and documentation checks remain independent of static results, so they can still provide
-diagnostic feedback. The required gate rejects skipped selected lanes when
-static checks fail; on the full tier it also requires the deep static job.
+
+When a fast PR falls back to the complete suite, its ten built-dependent shards
+(`test-shard-broad`) also wait for static checks to pass. If those checks fail,
+the source tests can still provide diagnostics. Selected PR shards and the
+shards on other runs (`test-shard`) wait for classification and build only.
+Documentation checks also run independently of static results. The required
+gate rejects skipped selected lanes when static checks fail. On the full tier
+it also requires the deep static job.
 Passing revisions retain all selected coverage. This ordering reduces peak
 demand on invalid revisions but can add static-check waiting to otherwise
 passing runs; it is not a measured reduction in end-to-end latency.
@@ -1430,7 +1458,9 @@ not bound runner queue waiting. Timeouts still fail the required gate.
 
 The separate `CI timings` workflow also diagnoses missing, startup-failed,
 queued/running, approval-required, canceled, and failed PR CI through bounded,
-read-only API scans. Incomplete pagination or changing identity stays unknown.
+read-only API scans. When the open-PR scan reaches its page budget, the workflow
+can match an observed run through a complete lookup for that exact head ref.
+Unverified or changing identities stay unknown.
 It never closes/reopens PRs, reruns workflows, posts comments, or changes gates.
 The timing manifest retains each run's event and head branch, including explicit
 unknowns, so PR runs cannot consume the eligible-main comparison budget.
@@ -1447,9 +1477,9 @@ are retained in `ci-health-diagnostics`; its ten-minute job limit covers the
 existing four-minute timing collection plus the bounded diagnostic stages.
 
 Fast built shards target under ten minutes of uncontended shard-job execution.
-That figure is the `test-shard` job. The job waits for classification and the
-build, and the portable-test merge runs after the slowest shard. Runner queue is
-separate and grows when more shard jobs compete for runners. The npm download
+This target excludes time waiting for dependencies and the portable-test
+merge after the slowest shard. Queue time grows when more shard jobs compete
+for runners. The npm download
 cache stays the setup cache rather than a shared `node_modules` artifact.
 `process-boundary` stays serial because process-tree sampling shares the host.
 Hosted CI jobs use four workers; other hosts stay at two
@@ -1463,9 +1493,11 @@ the preceding twelve hours using full ISO 8601 timestamps within a ten-page
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
-attempt. Each batch examines at most 100 completed runs per workflow created in
-the preceding 24 hours, with a four-minute API collection budget. It collects the
-latest attempt of each selected run and does not claim an exhaustive archive.
+attempt. Each batch examines at most 100 recent completed mixed-event runs per
+workflow plus up to 24 completed scheduled CI runs from the same 24-hour
+window. Scheduled runs have a separate listing so recent pull request and push
+activity cannot fill their page. The collector selects the latest observed
+attempt for each run and applies a shared four-minute API collection budget.
 It runs the reporter from the trusted default branch with read-only permissions,
 treating workflow runs as API data. It does not allocate a new reporter job for
 every completed, cancelled, or skipped workflow. Reports separate queue
@@ -1591,6 +1623,10 @@ jobs check them. `EXPLICIT_TEST_OWNERS` binds inputs with a known test suite the
 selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
+
+The read-only PR CI health reporter and its type declaration use their declared
+tests on fast pull requests. A change that also touches a shared CI input
+runs the full suite.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

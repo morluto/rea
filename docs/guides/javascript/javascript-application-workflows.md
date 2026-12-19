@@ -722,9 +722,28 @@ All six CLI commands accept inline JSON or a path to a JSON file. File inputs
 must be regular files or symlinks to regular files. Directories, named pipes
 and device files fail before JSON parsing.
 
-A large application can exceed the CLI's default result budget. Passing the
-entire summary response as `application` then fails Evidence validation. Save
-the complete graph with `--evidence_output` and use its ID in the next call.
+`analyze_javascript_application` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Larger results can return a summary
+when it fits. Other MCP sessions deliver complete Evidence within the transport
+limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
+`--detail summary` requires `--evidence_output` to save the complete Evidence.
+
+The summary's `normalized_result.parent_evidence_id` identifies the complete
+record. In the same MCP session, use that ID in a
+`{"kind":"retained-evidence","evidence_id":…}` application reference. Follow
+`delivery.next` to page the complete Evidence. When the summary itself exceeds
+the budget or cannot be retained, MCP returns `resource_constraint` with the
+paging call at `details.reported_limits.agent_budget.next`.
+
+On the CLI, `delivery.next` identifies the saved bundle or cache file when
+one exists. With `--no-retain`, a zero cache allowance, or a failed save, the CLI
+may return `delivery.retained: "not-retained"` with no paging call. Use
+`delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
+save the complete Evidence to a new bundle.
+
 For a small working example, run these commands in an empty directory:
 
 ```bash

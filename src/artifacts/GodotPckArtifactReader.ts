@@ -8,9 +8,11 @@ import {
   type GodotReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import {
+  GODOT_PCK_FIXED_HEADER_BYTES,
+  GODOT_PCK_HEADER_PREFIX_BYTES,
   godotPckDataStartsAfterHeader,
   godotPckHeaderEnd,
-  readGodotPckHeaderFacts,
+  observeGodotPckHeader,
 } from "../domain/godotPckFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
@@ -268,22 +270,41 @@ const readGodotPckHeader = async (
   if (location === undefined)
     throw formatFailure("no standalone header or executable trailer");
   const { start, end, embedded } = location;
-  const fixed = await readArtifactFileBytes(
+  const prefixBytes = Math.min(end - start, GODOT_PCK_HEADER_PREFIX_BYTES);
+  const prefix = await readArtifactFileBytes(
     "godot-pck",
     handle,
     start,
-    40,
+    prefixBytes,
     end,
     signal,
   );
-  const fixedReader = new BinaryReader(fixed, true, "godot-pck");
-  const header = readGodotPckHeaderFacts(fixed);
-  const version = header.formatVersion;
-  if (![1, 2, 3, 4].includes(version))
+  const observed = observeGodotPckHeader(prefix);
+  if (observed === undefined)
+    throw formatFailure("no standalone header or executable trailer");
+  if (observed.state === "truncated")
+    throw truncatedArtifact(
+      "godot-pck",
+      `Godot PCK header needs ${String(observed.requiredBytes)} bytes; the file holds ${String(observed.availableBytes)}`,
+      {
+        offset: start,
+        field: "header",
+        availableBytes: observed.availableBytes,
+        requiredBytes: observed.requiredBytes,
+      },
+    );
+  if (observed.state === "unsupported-version")
     throw new ArtifactReaderFailure(
       "unavailable",
-      `Godot PCK format ${String(version)} is unsupported; plain formats 1, 2, 3 and 4 are supported`,
+      `Godot PCK format ${String(observed.formatVersion)} is unsupported; plain formats 1, 2, 3 and 4 are supported`,
     );
+  const fixedReader = new BinaryReader(
+    prefix.subarray(0, GODOT_PCK_FIXED_HEADER_BYTES),
+    true,
+    "godot-pck",
+  );
+  const header = observed.facts;
+  const version = header.formatVersion;
   const flags = version === 1 ? 0 : fixedReader.u32(20);
   if (
     (flags & ~(PACK_DIR_ENCRYPTED | PACK_REL_FILEBASE | PACK_SPARSE_BUNDLE)) !==
@@ -293,6 +314,32 @@ const readGodotPckHeader = async (
       "unavailable",
       `Godot PCK declares unknown pack flags 0x${flags.toString(16)}`,
     );
+  const directoryOffset = version >= 3 ? fixedReader.word(32, 64) : undefined;
+  if (directoryOffset !== undefined && directoryOffset > BigInt(end - start)) {
+    const availableBytes = end - start;
+    const requiredBytes = Number(directoryOffset);
+    if (!Number.isSafeInteger(requiredBytes))
+      throw formatFailure(
+        `directory offset ${String(directoryOffset)} exceeds the supported byte range`,
+        { offset: start, field: "directory" },
+      );
+    throw truncatedArtifact(
+      "godot-pck",
+      `Godot PCK is truncated: directory offset ${String(directoryOffset)} is past the ${String(availableBytes)}-byte pack`,
+      {
+        offset: start,
+        field: "directory",
+        availableBytes,
+        requiredBytes,
+      },
+    );
+  }
+  const directory =
+    directoryOffset === undefined
+      ? godotPckHeaderEnd(start, version)
+      : toSafeOffset(directoryOffset, start, end, "directory");
+  if (!godotPckDataStartsAfterHeader(start, version, directory))
+    throw formatFailure("directory overlaps the pack header");
   const fileBase =
     version === 1
       ? 0
@@ -302,12 +349,6 @@ const readGodotPckHeader = async (
           end,
           "file base",
         );
-  const directory =
-    version >= 3
-      ? toSafeOffset(fixedReader.word(32, 64), start, end, "directory")
-      : godotPckHeaderEnd(start, version);
-  if (!godotPckDataStartsAfterHeader(start, version, directory))
-    throw formatFailure("directory overlaps the pack header");
   const count = new BinaryReader(
     await readArtifactFileBytes("godot-pck", handle, directory, 4, end, signal),
     true,
@@ -419,7 +460,7 @@ class PckCursor {
       this.position += length;
       return value;
     }
-    const start = await this.#ensureBuffered(length);
+    const start = this.#takeBuffered(length) ?? (await this.#refill(length));
     return this.#buffer.subarray(start, start + length);
   }
   #requireRead(length: number): void {
@@ -427,31 +468,33 @@ class PckCursor {
     if (length > this.options.limits.directory_bytes / 18)
       throw metadataLimit(this.options.limits, length * 18);
   }
-  async #ensureBuffered(length: number): Promise<number> {
+  #takeBuffered(length: number): number | undefined {
     this.#requireRead(length);
-    const offset = this.position - this.#bufferStart;
-    if (offset < 0 || offset + length > this.#buffer.length) {
-      this.#buffer = await readArtifactFileBytes(
-        "godot-pck",
-        this.handle,
-        this.position,
-        Math.min(DIRECTORY_CHUNK_BYTES, this.end - this.position),
-        this.end,
-        this.options.signal,
-      );
-      this.#bufferReader = new BinaryReader(this.#buffer, true, "godot-pck");
-      this.#bufferStart = this.position;
-    }
     const start = this.position - this.#bufferStart;
+    if (start < 0 || start + length > this.#buffer.length) return undefined;
     this.position += length;
     return start;
   }
+  async #refill(length: number): Promise<number> {
+    this.#buffer = await readArtifactFileBytes(
+      "godot-pck",
+      this.handle,
+      this.position,
+      Math.min(DIRECTORY_CHUNK_BYTES, this.end - this.position),
+      this.end,
+      this.options.signal,
+    );
+    this.#bufferReader = new BinaryReader(this.#buffer, true, "godot-pck");
+    this.#bufferStart = this.position;
+    this.position += length;
+    return 0;
+  }
   async uint32(): Promise<number> {
-    const start = await this.#ensureBuffered(4);
+    const start = this.#takeBuffered(4) ?? (await this.#refill(4));
     return this.#bufferReader.u32(start);
   }
   async uint64(): Promise<bigint> {
-    const start = await this.#ensureBuffered(8);
+    const start = this.#takeBuffered(8) ?? (await this.#refill(8));
     return this.#bufferReader.word(start, 64);
   }
 }

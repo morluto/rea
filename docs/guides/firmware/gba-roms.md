@@ -1,12 +1,13 @@
 # Game Boy Advance ROMs
 
 `inspect-artifact` and `extract-artifact` read a Game Boy Advance cartridge
-ROM (`.gba`) offline. The file name does not matter. Recognition needs the
-192-byte header: an ARM `B` at `0x00`, the fixed value `0x96` at `0xB2`, and
-either the boot logo at `0x04..0xA0` or a matching complement check. REA
-compares the logo by SHA-256 digest and does not carry the logo bytes. A
-prefix shorter than the header does not claim the format; a file cut short
-inside the header is refused as truncated with the offset where it ends.
+ROM (`.gba`) offline. The file name does not matter. A complete 192-byte
+header is recognized by an ARM `B` at `0x00`, the fixed value `0x96` at
+`0xB2`, and either the boot logo at `0x04..0xA0` or a matching complement
+check. REA compares the logo by SHA-256 digest and does not carry the logo
+bytes. For a short header, a matching logo or the combination of the ARM
+branch and fixed value is enough to report truncation at the file's end
+offset.
 
 Nothing is executed, decompressed or patched. A logo or complement mismatch
 is reported and left unchanged.
@@ -17,8 +18,9 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
 
 - `rom_bytes`: the file length.
 - `entry`: the stored word at `0x00` and `target_offset`, the file offset its
-  ARM `B` reaches, or null when the word is not a branch. A cartridge maps
-  file offset 0 at `0x08000000`.
+  ARM `B` reaches. The offset is null if the word is not a branch or if the
+  branch targets a location before the ROM. A cartridge maps file offset 0
+  at `0x08000000`.
 - `nintendo_logo`: `match` or `mismatch`.
 - `title_raw_hex` and `title` (12 bytes at `0xA0`), `game_code` (4 bytes at
   `0xAC`) and `maker_code` (2 bytes at `0xB0`). Non-printable bytes show as
@@ -52,7 +54,8 @@ toward `artifact_limits.expanded_bytes`.
 Coverage is `complete` only when nothing below applies. Otherwise coverage is
 `unknown` and a limitation names the cause:
 
-- The word at `0x00` is not an ARM branch, so the entry point is unknown.
+- The word at `0x00` is not an ARM branch, or the branch points before the
+  start of the ROM. The limitation distinguishes these cases.
 - The logo differs from the boot logo the BIOS compares.
 - The fixed value at `0xB2` is not `0x96`.
 - The declared complement check differs from the computed one.

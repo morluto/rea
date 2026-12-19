@@ -32,7 +32,7 @@ export const htmlUrlText = (value: string): string => {
   return value.slice(start, end).replace(/[\t\n\r]/gu, "");
 };
 
-const decodePercentEscapes = (value: string): string | null => {
+export const percentDecodeBytes = (value: string): Buffer => {
   const bytes = Buffer.from(value, "utf8");
   let written = 0;
   for (let read = 0; read < bytes.length; read++) {
@@ -48,12 +48,12 @@ const decodePercentEscapes = (value: string): string | null => {
     }
     bytes[written++] = byte;
   }
-  return decodeUtf8PreservingBomOrNull(bytes.subarray(0, written));
+  return bytes.subarray(0, written);
 };
 
 export const percentDecodeUrlPath = (value: string): string | null => {
   const decoded = /%[0-9a-f]{2}/iu.test(value)
-    ? decodePercentEscapes(value)
+    ? decodeUtf8PreservingBomOrNull(percentDecodeBytes(value))
     : value;
   return decoded?.includes("\0") ? null : decoded;
 };

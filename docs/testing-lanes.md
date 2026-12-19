@@ -747,8 +747,9 @@ lanes. Classification compares the PR head with its merge base, so later
 base-branch changes do not expand that scope. Static and portable-test aggregate jobs
 remain present and fail if classification fails.
 
-Pull requests with code changes run only the portable tests the change
-affects; main pushes, scheduled and manual runs, release qualification and
+Fast PRs with code changes run affected portable tests or the complete suite.
+Default pushes to `main` warm caches without running portable tests. Scheduled
+sweeps that need fresh results, manual runs, release qualification and
 `ci:full` run the complete suite. See
 [pull-request test selection](development/testing.md#pull-request-test-selection)
 for the selection rules, fallbacks and gate.
@@ -835,16 +836,17 @@ the PR; scheduled full qualification reports it after merge. Ownership globs do
 not follow imports. Use the `ci:full` label when a change may have native-host
 or provider effects outside its owners.
 
-Ordinary main pushes use the same owner scopes as PRs. Their diff starts at a
-successful ancestor push run of this CI workflow, rather than the preceding
-push: changes from failed or cancelled intermediate runs remain in scope.
-Missing, untrusted, or non-ancestor history selects the fast Linux x64
-baseline: portable checks and the Linux runtime lane. The lookup is
-bounded to the last 100 successful push runs; lookup failures broaden selection.
-Pull requests run their selected tests, or the complete suite when selection
-falls back; main pushes run the source group and every fast built shard, without coverage
-instrumentation in this fast tier. Ordinary PR matrices cancel remaining
-shards after the first failure. Main,
+Pushes to `main` default to the `warm` tier, which runs static checks, the
+build and advertised-schema verification to refresh shared caches. Set the
+repository variable `REA_CI_FULL_ON_PUSH=true` to enable fast verification on
+each push. In that mode, CI selects lanes by comparing the head with a
+successful ancestor from a scheduled CI run. It searches up to the last
+100 successful scheduled runs. Without a verified ancestor, push verification
+falls back to portable checks and the Linux runtime lane. When portable tests
+are selected on a fast push, the source group and all ten built shards run
+without coverage.
+
+Ordinary PR matrices cancel remaining shards after the first failure. Main,
 `ci:full`, scheduled, manual, and release qualification retain every shard's
 results after a failure. Available failed-shard reports remain diagnostic only:
 failed, cancelled, skipped, or missing selected shards cannot pass the gate or
@@ -862,18 +864,18 @@ Scheduled full qualification is admitted every six hours at minute 23 (03:23,
 sweeps run on the intervening two-hour slots (01:23, 05:23, 07:23, 11:23,
 13:23, 17:23, 19:23, and 23:23 UTC), running the complete portable suite,
 publishing `test-timings-fast`, and running changed host/provider lanes since
-the last verified scheduled ancestor. Pushes to `main` default to the `warm`
-tier (running `static`, `build`, advertised-schema verification, and refreshing
-shared caches without replaying the 12-shard portable suite); setting
-`REA_CI_FULL_ON_PUSH=true` restores per-push fast verification. Other scheduled
-runs can reuse a successful receipt for the exact source SHA
+the last verified scheduled ancestor. Other scheduled runs can reuse a
+successful receipt for the exact source SHA
 from the same repository's trusted CI workflow on its default branch (full
 qualification requires `ci-full-qualification-v1`; fast sweeps accept either
 `ci-full-qualification-v1` or `ci-fast-sweep-v1`). Both the
 receipt and original workflow run must be less than 24 hours old, so retrying an
-old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain proof runs full
-validation; API lookup failure also runs full. Lookups examine at most 100 named
-receipts and three candidate runs within a 20-second budget. Reused runs select
+old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain
+proof runs full validation. API lookup failure also runs full validation.
+The lookup reads up to 100 artifacts per page and verifies up to three matching
+candidate runs per receipt name within a shared 20-second deadline. Paging stops
+when a receipt is verified, the candidate limit is reached, or the listing ends
+with a short page or the reported total. Reused runs select
 no validation lanes, identify the original run, and produce no new receipt, so
 reuse cannot indefinitely extend proof freshness. They make no fresh provider
 observation. Manual dispatch, `ci:full`, and exact release qualification always
@@ -893,6 +895,12 @@ does not start those lanes on a fast PR. Each
 classification job records its selection and broad-fallback reasons in the run
 summary. Representative Git-diff cases live in
 `tests/boundary/filesystem/ciChangeScope.test.ts`.
+
+Fast built tests use Linux ARM64 for portable files and one Linux x64 shard for
+files with x64-only cases. Register these files in
+`LINUX_X64_BUILT_TEST_FILES` in `scripts/lib/test-projects.mjs` when adding or
+moving such cases. A selected plan with any registered file uses x64 for its
+shards. Full qualification uses x64 for the complete suite.
 
 `CI required` checks classification and every selected lane,
 rejecting failed, cancelled, or unexpectedly skipped work. It rejects missing or
@@ -982,8 +990,8 @@ renamed test, is weighted at the median recorded duration until a published
 artifact records it. Each file keeps its full duration on one worker. Extra
 workers overlap other files in the same sequence group, and `process-boundary`
 runs after that group. Every discovered file still belongs to exactly one shard;
-worker limits and project ordering remain unchanged. Fast qualification keeps
-twelve built shards without coverage. The merge job rejects successful reports
+worker limits and project ordering remain unchanged. Fast qualification runs
+the built shards without coverage. The merge job rejects successful reports
 with missing, unexpected, or duplicate portable files. Coverage instrumentation
 and aggregate thresholds remain enforced in full qualification.
 Missing or unusable history falls back to Vitest's default assignment. Only
@@ -1016,18 +1024,19 @@ root lockfiles, and `.npmrc`. An exact-key miss restores the newest cache for
 that OS and architecture, so a lockfile change reuses unchanged tarballs while
 `npm ci` still verifies the lockfile. Only push, schedule, and manual events on
 the repository's default branch may save shared npm caches, and only from the
-opted-in writer for that host: Static checks for Linux x64, the package matrix
-for every other included host, and the Windows curated lane. Every other job
-restores without saving, so parallel jobs do not publish duplicate copies.
+opted-in writer for that host. Static checks saves Linux ARM64 downloads,
+Build package saves Linux x64 downloads, the package matrix saves macOS
+downloads, and the curated lane saves Windows downloads. Other jobs restore
+without saving.
 Pull requests restore only. Static snapshots are saved only after the static
 job's validation succeeds. Cache deletion is a
 separate workflow, because reusable qualification calls this workflow and
 cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
-is cancelled, that workflow runs on `ubuntu-latest` and deletes older
-`rea-static-v1`, `rea-static-deep-v1`, and `rea-portable-build-v2` entries for
-that runner's OS and architecture, plus older `knip-meta-v1` entries for that
-OS. It keeps two generations plus the key that run saved. A fast run that did
+is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
+`rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
+two generations plus the key that run saved. A fast run that did
 not publish a deep or Knip snapshot still leaves the two newest entries in
 those families. It
 deletes an npm download record only when another record has the same key, cache

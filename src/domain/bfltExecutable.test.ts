@@ -202,6 +202,20 @@ it("refuses a short or unmarked header", () => {
   expect(hasBfltMagic(Buffer.from("bFLT"))).toBe(true);
 });
 
+it("reports a header cut short after its magic as truncated", () => {
+  const result = parseBflt(
+    Buffer.concat([Buffer.from("bFLT"), Buffer.alloc(36)]),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      message: "bFLT header needs 64 bytes; the file has 40",
+      extent: { availableBytes: 40, requiredBytes: 64 },
+    },
+  });
+});
+
 it("surfaces unknown revisions, unknown flags and out-of-range offsets", () => {
   const image = parsed(
     bfltFile({

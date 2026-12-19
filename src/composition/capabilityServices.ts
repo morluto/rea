@@ -67,7 +67,10 @@ import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
 import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
-import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
+import {
+  loadProcessCapturePty,
+  processCaptureHostRefusal,
+} from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
   ReverseEngineeringService,
@@ -536,9 +539,16 @@ const modules = {
               signal,
               "binary_session",
             );
-          return ownedProcessAvailability === undefined
+          if (ownedProcessAvailability !== undefined)
+            return { ownedProcessAvailability };
+          if (!capture) return {};
+          const pty = await loadProcessCapturePty();
+          return pty.ok
             ? {}
-            : { ownedProcessAvailability };
+            : {
+                processCapturePtyFailure:
+                  pty.error.remediationAction ?? pty.error.reason,
+              };
         },
       },
     }),
