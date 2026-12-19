@@ -104,10 +104,13 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
 
   inspectAvailability(): ProviderAvailability {
     const installation = this.#inspectInstallation();
-    const diagnostics = binaryNinjaHeadlessInstallationDiagnostics(
-      installation,
-      this.#platform,
-    );
+    const diagnostics = {
+      ...binaryNinjaHeadlessInstallationDiagnostics(
+        installation,
+        this.#platform,
+      ),
+      requires_explicit_selection: this.requiresExplicitSelection,
+    };
     return installation.status === "available"
       ? { status: "available", code: null, reason: null, diagnostics }
       : {

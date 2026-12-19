@@ -15,6 +15,7 @@ for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requiremen
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
 | Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                           |
 | Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) |
+| Configure Binary Ninja headless       | [Binary Ninja prerequisites and setup](../providers/binary-ninja-headless.md)                                       |
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
 
@@ -441,9 +442,15 @@ Select the part you want to check:
 | ----------------------------------- | -------------------------------------------------------------------------- |
 | Static JavaScript/Electron analysis | Run `rea analyze-javascript-application PATH --json` directly.             |
 | One analysis engine                 | `rea doctor --provider ghidra --json` (or `hopper`, `ida`, `jadx`, `kuna`) |
+| Binary Ninja installation files     | `rea doctor --provider binary-ninja-headless --json`                       |
 | One agent registration              | `rea doctor --client codex --json` (see [client IDs](#supported-agents))   |
 | Installed workflow instructions     | `rea doctor --skill --json`                                                |
 | Desktop app environment builds      | `rea doctor --provider desktop_build --client claude_code --json`          |
+
+For [Binary Ninja headless](../providers/binary-ninja-headless.md), ask your
+agent to run the installation check or use the command above. A pass means
+REA found the Python package and interpreter. The check leaves the engine
+stopped and license eligibility unverified.
 
 A scoped report has `scope.mode: "explicit"`. Its `scope_checks` determine
 `healthy` and the exit status. Other checks appear in `informational_checks`;
@@ -467,9 +474,10 @@ one `--target=<path>` argument. `command` is the same invocation quoted for
 PowerShell on Windows and for POSIX shells elsewhere. `configured_scope` is
 omitted when no client or provider is set up.
 
-With one selected client, the Hopper, ilspycmd, Ghidra, IDA, JADX and Kuna
-checks use its recorded environment over the terminal it inherits. If Doctor cannot read the registration or resolve
-a setting a provider needs, the affected check reports `unknown`. For Ghidra,
+With one selected client, the Hopper, ilspycmd, Ghidra, IDA, JADX, Kuna and
+Binary Ninja checks use its recorded environment over the terminal it inherits.
+If Doctor cannot read the registration or resolve a setting a provider needs,
+the affected check reports `unknown`. For Ghidra,
 IDA, JADX and Kuna, the provider's available value is also `null`; its configured
 value is `null` when the configuration setting itself is unknown. A missing
 registration still uses terminal settings for setup. Doctor validates
