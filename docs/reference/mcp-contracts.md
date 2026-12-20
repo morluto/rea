@@ -1022,8 +1022,11 @@ exception handlers and nested attributes. The digest covers only the code
 array. These bytes are observations. REA does not verify instructions or
 infer Java source. An `absent` result means no `Code` attribute was found.
 An `unavailable` result reports duplicate attributes, an unreadable
-attribute name or malformed body framing. Other declarations remain
-available. Omit this option for declarations alone.
+attribute name, malformed body framing, or an invalid exception-table entry.
+Each entry must satisfy `start_pc < end_pc <= code_length` and
+`handler_pc < code_length`. A nonzero `catch_type` must name a
+`CONSTANT_Class` entry. Other declarations remain available. Omit this option
+for declarations alone.
 
 The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.

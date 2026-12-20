@@ -15331,23 +15331,23 @@ msgid ""
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:108
+#: website/public/assets/aegis-demo.js:109
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:124
+#: website/public/assets/aegis-demo.js:125
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:132
+#: website/public/assets/aegis-demo.js:133
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
 
-#: website/public/assets/contributors.js:25
+#: website/public/assets/contributors.js:26
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"

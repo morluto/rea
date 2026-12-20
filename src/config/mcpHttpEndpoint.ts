@@ -1,6 +1,8 @@
+import { isIPv6 } from "node:net";
 import { z } from "zod";
 import {
   httpHostnameSchema,
+  normalizeHttpHostname,
   type HttpHostname,
 } from "../domain/httpHostname.js";
 
@@ -21,7 +23,16 @@ export const mcpHttpPortSchema = z
   .transform(Number)
   .pipe(mcpHttpListenerPortSchema);
 
-export const mcpHttpHostSchema = z.string().trim().min(1);
+export const mcpHttpHostSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (host) =>
+      isIPv6(host) ||
+      (!host.startsWith("[") && normalizeHttpHostname(host) !== undefined),
+    "Expected a host name or IP address without URL components or ports",
+  );
 
 export const MCP_HTTP_PORT_CONSTRAINT =
   "MCP_PORT must be a decimal integer between 0 and 65535.";

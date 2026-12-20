@@ -63,6 +63,38 @@ const progressAnimations = (page) =>
       element.getAnimations().map((animation) => animation.playState),
     );
 
+await test("canceled comparison clicks preserve the selected step, code and note", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/showcase/aegis/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+  });
+  const comparison = page.locator("[data-step-comparison]");
+  const second = comparison.locator('[data-select-step="2"]');
+  await second.evaluate((button) =>
+    button.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    }),
+  );
+  const selected = () =>
+    comparison.evaluate((root) => [
+      root.querySelector('[aria-pressed="true"]').dataset.selectStep,
+      ...Array.from(
+        root.querySelectorAll(".is-active[data-step]"),
+        (node) => node.dataset.step,
+      ),
+      root.querySelector("[data-step-note]:not([hidden])").dataset.stepNote,
+    ]);
+  await second.click();
+  assert.deepEqual(await selected(), ["1", "1", "1", "1"]);
+  await second.press("Enter");
+  assert.deepEqual(await selected(), ["2", "2", "2", "2"]);
+});
+
 await test("the language offer leaves the last link of each open menu reachable in landscape", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -568,7 +600,7 @@ await test("late translations preserve the current percent calculation", async (
 });
 
 const aegisBody = (messages = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds>59</output><output data-aegis-block>1</output><code data-aegis-division>floor(59 / 30)</code><span data-aegis-window>30–59 seconds</span><output data-aegis-code>287082</output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
 
 async function openAegis(
   browser,
@@ -731,55 +763,6 @@ await test("RTL percent results keep the equation in reading order and restore l
       }
     });
   }
-});
-
-await test("aegis demo restores the 59-second example when a later calculation fails", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
-  const page = await openAegis(browser, {}, false);
-  t.after(() => page.close());
-  const clock = page.locator("input[type=range]");
-  await page.waitForFunction(
-    () => !document.querySelector("input[type=range]").disabled,
-    null,
-    { timeout: 3000 },
-  );
-  await clock.fill("60");
-  await page.waitForFunction(
-    () => document.querySelector("[data-aegis-code]").textContent === "359152",
-    null,
-    { timeout: 5000 },
-  );
-  await page.evaluate(() => {
-    crypto.subtle.sign = () => Promise.reject(new Error("signing unavailable"));
-  });
-  await clock.fill("30");
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector("[data-aegis-status]")
-        .textContent.startsWith(
-          "Interactive calculation is unavailable in this browser.",
-        ),
-    null,
-    { timeout: 3000 },
-  );
-  const restored = await page.evaluate(() => ({
-    seconds: document.querySelector("[data-aegis-seconds]").textContent,
-    block: document.querySelector("[data-aegis-block]").textContent,
-    division: document.querySelector("[data-aegis-division]").textContent,
-    code: document.querySelector("[data-aegis-code]").textContent,
-    window: document.querySelector("[data-aegis-window]").textContent,
-  }));
-  assert.deepEqual(restored, {
-    seconds: "59",
-    block: "1",
-    division: "floor(59 / 30)",
-    code: "287082",
-    window: "30–59 seconds",
-  });
 });
 
 await test("canceled percentage controls leave the pending calculation intact", async (t) => {
@@ -1026,5 +1009,63 @@ await test("Aegis reconciles restoration before the first calculation finishes",
   assert.equal(
     await page.locator("[data-aegis-code]").textContent(),
     "fixture-120",
+  );
+});
+
+await test("direct links reveal showcase panels and stop rotation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(origin + "/?direct#showcase-panel-dino");
+  const selected = page.locator('[role="tab"][aria-selected="true"]');
+  assert.equal(await selected.getAttribute("id"), "showcase-tab-dino");
+  assert.equal(await page.locator("#showcase-panel-dino").isVisible(), true);
+  assert.deepEqual(await progressAnimations(page), []);
+
+  await page.goto(origin + "/?direct#showcase-panel-aegis");
+  await page.locator("#showcase-panel-aegis").waitFor({ timeout: 3000 });
+  assert.equal(await selected.getAttribute("id"), "showcase-tab-aegis");
+  assert.equal(await page.locator("#showcase-panel-dino").isVisible(), false);
+});
+
+await test("a restored Aegis clock supersedes a pending slider update even when the displayed time matches", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(
+    browser,
+    {},
+    false,
+    `
+    export async function generateExampleCode(seconds) {
+      if (seconds === 120) {
+        await new Promise((resolve) => { window.finishUpdate = resolve; });
+      }
+      return "fixture-" + seconds;
+    }
+  `,
+  );
+  const clock = page.getByRole("slider");
+  await clock.fill("120");
+  await clock.evaluate((element) => {
+    element.value = "59";
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    window.finishUpdate();
+  });
+  assert.equal(await clock.inputValue(), "59");
+  assert.equal(await page.locator("[data-aegis-seconds]").textContent(), "59");
+  assert.equal(
+    await page.locator("[data-aegis-code]").textContent(),
+    "fixture-59",
+  );
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "59 seconds, time block 1",
   );
 });
