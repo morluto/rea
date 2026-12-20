@@ -1670,6 +1670,22 @@ an unreadable or invalid policy still fails the import. Project negations cannot
 override defaults or caller exclusions; caller patterns retain their own ordered
 negations. Configured secret exclusions remain final.
 
+In the `--exclude-paths` example above, `!keep.generated` restores a
+root-level `keep.generated`. It cannot restore `vendor/keep.generated`
+because `vendor/` stops traversal at the directory. To keep that file,
+exclude the directory's children and leave the directory open for traversal.
+
+```bash
+rea import-reference-source ./source --detail summary \
+  --exclude-paths '["vendor/*","*.generated","!keep.generated"]' --json
+```
+
+With no other exclusions, `outline.entries` now includes both copies of
+`keep.generated`. A sibling such as `vendor/pkg.js` appears in
+`exclusions` with pattern `vendor/*`. Check the excluded path before
+increasing the outline depth. A deeper outline cannot reveal a file the
+importer never visited.
+
 `--outline-depth` requires `--detail summary` and accepts a nonnegative safe
 integer. Depth 1 shows root children, depth 2 (the default) also shows their
 children, and depth 0 omits all outline entries. Paths retain canonical Unicode
