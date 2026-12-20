@@ -2282,6 +2282,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_publisher_cannot_lose_a_job_to_yaml_null_coercion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            path.write_text("jobs:\n  null:\n    steps: [{uses: actions/deploy-pages@v4}]\n"
+                            "  NULL:\n    steps: [{uses: actions/deploy-pages@v4}]\n")
+            self.assertEqual(VERIFY.check_publisher(Path(directory)), [
+                ".github/workflows/website-pages.yml: found 2 deployment steps for Pages"
+            ])
+
     def test_publisher_keeps_yes_and_on_jobs_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             workflows = Path(directory) / ".github/workflows"
