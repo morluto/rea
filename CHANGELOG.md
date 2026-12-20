@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
+
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.

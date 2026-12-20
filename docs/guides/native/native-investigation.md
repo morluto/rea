@@ -339,6 +339,12 @@ also keep their own observation's limitations, so repeated selectors that the
 provider answered differently stay distinguishable, and an unavailable item
 keeps the provider's `pseudocode_absence` reason. The batch Evidence still
 aggregates every observation's limitations by provider and operation.
+`total` counts every requested address. When cancellation or another
+traversal-stopping failure ends the batch early, the retained partial result
+keeps the retained items, reports as `remaining` the requested addresses
+without a retained item result (including any interrupted attempt), and
+carries a limitation stating the shortfall; `succeeded + failed + remaining`
+equals `total`, and a complete batch reports `remaining: 0`.
 Resolved entries also appear in the composed Evidence locations. New batch
 Evidence commits the revised workflow profile; retained historical Evidence
 remains valid. This tool
