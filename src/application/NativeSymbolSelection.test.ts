@@ -205,7 +205,6 @@ it("resolves a procedure_references name the same way in both directions", async
     { procedure: "0x1000005ac", direction: "outgoing" },
     { procedure: "0x1000005ac", direction: "incoming" },
   ]);
-  // An exact address is not a name selector and reaches the provider as sent.
   const exact = await executeWithNativeSymbolSelection(
     analysis,
     "procedure_references",
