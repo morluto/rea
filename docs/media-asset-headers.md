@@ -67,9 +67,8 @@ does not establish an XMA2 codec.
   52-byte XMA2WAVEFORMATEX, the root also reports stream count,
   channel mask, samples encoded, block and loop fields. Chunk headers and
   the fmt fields are read by position; opaque chunk payloads are not loaded
-  during inventory. The walk stays inside the RIFF form end. Entry names use
-  the chunk FourCC only when it is alphanumeric; other chunks are named
-  `chunks/<index>.bin` and keep their exact ID in `chunks[].id`.
+  during inventory. The walk stays inside the RIFF form end. See [RIFF chunk extraction](#riff-chunk-extraction)
+  for the mapping from chunk IDs to extracted files.
 - **Bink 2**: the header words at the offsets FFmpeg's Bink demuxer reads:
   revision (and printable revision character), frame count, largest frame
   size, width, height, frame-rate numerator and denominator, video flags,
@@ -88,6 +87,23 @@ does not establish an XMA2 codec.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
 
+## RIFF chunk extraction
+
+For an extractable chunk, its zero-based index in `chunks[]` gives the
+number in its filename. If the declared payload extends beyond the file
+or the RIFF form, its row stays in `chunks[]` and has no extracted file.
+REA strips trailing spaces from the FourCC for the filename suffix only.
+It uses the remaining one to four ASCII letters or digits as written and
+falls back to `bin` for any other result. The original ID stays in
+`chunks[].id`. For example, a first chunk with ID `fmt ` becomes
+`chunks/0.fmt`, and a second chunk with ID `J-NK` becomes `chunks/1.bin`.
+
+To compare a member with the original file, read `length` bytes starting
+at `offset`. The offset already points past the eight-byte chunk header.
+For a three-byte chunk at offset 80, the extracted file contains bytes
+80 through 82. Byte 83 pads the chunk, and the next chunk's payload
+starts at offset 92.
+
 ## Declared extents that disagree
 
 `extent_check` is `consistent`, `truncated` or `trailing-bytes`. A
@@ -97,11 +113,11 @@ disagreement is reported as a fact, not a refusal:
   reports unknown coverage. A file that ends after OpusHead, before the
   OpusTags packet RFC 7845 requires, is `truncated` with unknown coverage. A first page whose declared payload runs past
   EOF refuses with a truncated-input failure, not malformed.
-- A RIFF chunk whose payload does not fit inside the declared RIFF end is
-  not listed. An odd-sized final chunk whose pad byte is omitted at the form
-  end stays listed with a limitation; a partial trailing chunk header inside the form
-  makes coverage unknown. Bytes after the RIFF end are trailing and are not
-  inventoriable WAVE members.
+- An odd-sized final RIFF chunk with a complete payload and a missing pad
+  byte remains extractable, with a limitation. A partial trailing chunk
+  header inside the form makes coverage unknown. Bytes after the RIFF end
+  are trailing data. See [RIFF chunk extraction](#riff-chunk-extraction)
+  for the treatment of incomplete payloads.
 - A RIFF `fmt ` chunk whose `cbSize` extends past its own body has a
   truncated extent and unknown coverage. Verified fields and in-bounds
   chunks remain available.
