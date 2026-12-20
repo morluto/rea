@@ -87,19 +87,24 @@ entries whose FDO metadata could not be decoded.
 
 `PT_NOTE` and `SHT_NOTE` are examined independently. The same file range may
 appear twice when both tables declare it. Both entries count toward
-`--max-entries`. For example, suppose the only note is a GNU build ID
-and both tables point to its 20 bytes at offset 312. An entry limit of
-one produces `resource_constraint`. Allow two entries and compare the
-results with the [ELF debug file inspection](guides/native/elf-debug-link.md):
+`--max-entries`. For example, suppose both tables point to a single
+four-byte-aligned GNU build ID note at file offset 312. Its 12-byte header
+and four-byte `GNU\0` owner precede a 20-byte build ID.
+
+An entry limit of one produces `resource_constraint`. Allow two entries
+and compare the results with the
+[ELF debug file inspection](guides/native/elf-debug-link.md):
 
 ```sh
 rea inspect-elf-notes ./program --max-entries 2 --json
 rea inspect-elf-debug-link ./program --json
 ```
 
-In this example, the note entries have identical `location` values and
-different `table_kind` values. The debug file report lists two sources in
-`build_id.sources` but only one identifier in `build_id.ids`.
+In both entries, `location` covers the full 36-byte note at offset 312.
+`descriptor.location` covers only the 20-byte build ID at offset 328.
+The entries differ in `table_kind` (`program` and `section`). The debug
+file report lists both sources in `build_id.sources` but only one
+identifier in `build_id.ids`.
 
 A missing table list is observed absence of those declarations. It is not proof
 the image never carried notes in another container or overlay.
