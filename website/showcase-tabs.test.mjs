@@ -63,6 +63,38 @@ const progressAnimations = (page) =>
       element.getAnimations().map((animation) => animation.playState),
     );
 
+await test("canceled comparison clicks preserve the selected step, code and note", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/showcase/aegis/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+  });
+  const comparison = page.locator("[data-step-comparison]");
+  const second = comparison.locator('[data-select-step="2"]');
+  await second.evaluate((button) =>
+    button.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    }),
+  );
+  const selected = () =>
+    comparison.evaluate((root) => [
+      root.querySelector('[aria-pressed="true"]').dataset.selectStep,
+      ...Array.from(
+        root.querySelectorAll(".is-active[data-step]"),
+        (node) => node.dataset.step,
+      ),
+      root.querySelector("[data-step-note]:not([hidden])").dataset.stepNote,
+    ]);
+  await second.click();
+  assert.deepEqual(await selected(), ["1", "1", "1", "1"]);
+  await second.press("Enter");
+  assert.deepEqual(await selected(), ["2", "2", "2", "2"]);
+});
+
 await test("the language offer leaves the last link of each open menu reachable in landscape", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
