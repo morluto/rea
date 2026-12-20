@@ -10,6 +10,7 @@ import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 cliTest(
@@ -347,12 +348,10 @@ it("includes the supplied stdout writer in mcp add timing", async () => {
     "--json",
     "--timings",
   ];
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
+  const delivery = phaseGate();
   const destination = new Writable({
     write(_chunk, _encoding, callback) {
-      started.resolve();
-      void release.promise.then(() => callback());
+      void delivery.hold(undefined).then(() => callback());
     },
   });
   const output = createCliResultOutput(
@@ -368,15 +367,10 @@ it("includes the supplied stdout writer in mcp add timing", async () => {
   const exit = vi.fn();
   const registration = cli.serve(argv, { stdout: fallback, exit });
   try {
-    expect(
-      await Promise.race([
-        started.promise.then(() => true),
-        registration.then(() => false),
-      ]),
-    ).toBe(true);
+    await delivery.reached(registration, "MCP registration stdout write");
     expect(stderr).not.toHaveBeenCalled();
     now = 300;
-    release.resolve();
+    delivery.release(undefined);
     await registration;
     expect(fallback).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledExactlyOnceWith(1);
@@ -384,7 +378,7 @@ it("includes the supplied stdout writer in mcp add timing", async () => {
       `${JSON.stringify({ rea_timings: { version: 1, command_ms: 200 } })}\n`,
     );
   } finally {
-    release.resolve();
+    delivery.release(undefined);
     await registration.catch(() => {});
     stderr.mockRestore();
     clock.mockRestore();
