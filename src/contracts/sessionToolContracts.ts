@@ -33,6 +33,7 @@ import {
   importEvidenceBundleInputSchema,
   listUnknownsInputSchema,
   navigationContextInputSchema,
+  evidenceProcedureFilterGuidance,
   getEvidenceBundleInputSchema,
   verifyUnknownResolutionInputSchema,
 } from "./sessionToolSchemas.js";
@@ -170,7 +171,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "cluster_artifacts",
     evidenceEffects,
-    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources; detail selects summary/complete delivery, and offset/limit page families only.',
+    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources. Omitted detail follows the agent result budget when the session retains Evidence and offers inspect_analysis_view. Oversized results return a retained summary when it fits and can be retained, or paging instructions. Sessions without retention or paging return complete Evidence within the transport limit. detail complete requests the full Evidence inline. detail summary retains complete Evidence and returns its inspect_analysis_view summary. offset/limit page families only.',
     artifactFamilyClusteringInputSchema,
   ),
   session(
@@ -182,7 +183,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_functions",
     evidenceEffects,
-    "Compare two explicit analyze_function Evidence records or exact retained session references across identity, exact provider text, calls, references, strings, and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin; metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown; every conclusion cites both Evidence sets.",
+    "Compare two analyze_function records or exact retained references. Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately. Dimensions include identity, exact provider text, calls, references, strings and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin. Metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown. Every conclusion cites both Evidence sets.",
     functionComparisonInputSchema,
   ),
   session(
@@ -242,7 +243,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "get_evidence_bundle",
     toolEffects(),
-    "Read retained Evidence and tracked questions without rerunning providers; detail links with linked_evidence_id finds direct referrers, even if the cited ID is missing here. Default complete returns an importable canonical bundle. detail summary lists record metadata; offset or limit pages matches in canonical Evidence ID order with page.next_offset, while omitting both returns every match. Summary matching-record and link counts cover all filtered records. detail records pages complete records with unchanged IDs and missing direct evidence_links, but is not an importable bundle. detail links inspects retained/missing links without payloads; traversal retained-closure follows retained links; link_status defaults to all with linked_evidence_id, otherwise missing. Summary/records/links source filters accept Evidence ID, operation, target SHA-256, analysis-profile digest or canonical procedure address. Metadata keeps retention distinct from truncated/unavailable source coverage. Use a discovered evidence_id with a compatible inspect_analysis_view to read selected facts.",
+    `Read retained Evidence and tracked questions without rerunning providers; detail links with linked_evidence_id finds direct referrers, even if the cited ID is missing here. Default complete returns an importable canonical bundle. detail summary lists record metadata; offset or limit pages matches in canonical Evidence ID order with page.next_offset, while omitting both returns every match. Summary matching-record and link counts cover all filtered records. detail records pages complete records with unchanged IDs and missing direct evidence_links, but is not an importable bundle. detail links inspects retained/missing links without payloads; traversal retained-closure follows retained links; link_status defaults to all with linked_evidence_id, otherwise missing. Summary/records/links source filters accept Evidence ID, operation, target SHA-256, analysis-profile digest or canonical procedure address. ${evidenceProcedureFilterGuidance} Metadata keeps retention distinct from truncated/unavailable source coverage. Use a discovered evidence_id with a compatible inspect_analysis_view to read selected facts.`,
     getEvidenceBundleInputSchema,
   ),
   {

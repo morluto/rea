@@ -37,6 +37,7 @@ export class McpToolRequest {
   deliverySelection?: {
     readonly detail: unknown;
     readonly pageable: boolean;
+    readonly isViewReaderEnabled?: () => boolean;
     readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;
@@ -79,6 +80,10 @@ export class McpToolRequest {
     return (
       selection?.tool === tool ? selection.select(parameters) : parameters
     ) as Readonly<Record<string, JsonValue>>;
+  }
+
+  get handlerStarted(): boolean {
+    return this.#handlerStarted;
   }
 
   beginHandler(): void {

@@ -31,6 +31,7 @@ import {
 import type { McpDoctorCatalogExpectation } from "./contracts/catalog/mcpDoctorCatalog.js";
 import { err, ok } from "./domain/result.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
+import { AnalysisCapabilityUnavailableError } from "./domain/analysisErrorCore.js";
 import { PRODUCT_IDENTITY } from "./identity.js";
 import {
   parseMcpStartupBudgets,
@@ -666,7 +667,13 @@ const doctorTransportDetail = (
   const timedOut =
     (signal.aborted && cause === signal.reason) ||
     (cause instanceof SdkError && cause.code === SdkErrorCode.RequestTimeout);
-  return timedOut ? `${message} ${mcpDoctorDeadlineRecovery(budget)}` : message;
+  if (timedOut) return `${message} ${mcpDoctorDeadlineRecovery(budget)}`;
+  if (
+    cause instanceof AnalysisCapabilityUnavailableError &&
+    cause.remediationAction !== undefined
+  )
+    return `${message} ${cause.remediationAction}`;
+  return message;
 };
 
 const doctorTransportCheck = (

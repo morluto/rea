@@ -156,9 +156,25 @@ it.each([0, 1])(
       await Promise.allSettled(calls);
       await mcp.close();
       await server.close();
-      await expect(session.close()).resolves.toMatchObject({ ok: true });
-      for (const root of roots)
-        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+      const closed = await session.close();
+      if (closed.ok) {
+        for (const root of roots)
+          await expect
+            .soft(access(root))
+            .rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        const { message, diagnostics } = closed.error;
+        expect
+          .soft(
+            closed.ok,
+            JSON.stringify({
+              message,
+              reason: diagnostics?.reason,
+              failures: diagnostics?.failures,
+            }),
+          )
+          .toBe(true);
+      }
     }
   },
 );

@@ -33,6 +33,7 @@
       "outputs": ["dist/**"]
     },
     "typecheck": {
+      "passThroughEnv": ["REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS"],
       "inputs": [
         "package.json",
         "package-lock.json",
@@ -129,6 +130,7 @@
         ".jscpd.json",
         "package.json",
         "package-lock.json",
+        "scripts/ci/duplicate-report-path.mjs",
         "scripts/ci/static-check-report.mjs",
         "src/**",
         "tests/**"

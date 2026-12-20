@@ -2,7 +2,7 @@ const MARKER_RULES = [
   {
     id: "pem.private_key",
     pattern:
-      /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----/u,
+      /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/u,
   },
   { id: "aws.access_key_id", pattern: /\bAKIA[0-9A-Z]{16}\b/u },
   { id: "github.token", pattern: /\bgh[opus]_[A-Za-z0-9]{36}\b/u },

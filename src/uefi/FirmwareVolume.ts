@@ -115,6 +115,8 @@ export function parseFirmwareVolumeHeader(
   if (declaredLength < FV_HEADER_LAYOUT.minimumLength) {
     implausibilities.push("declared-length-implausible");
   }
+  if (headerLength > declaredLength)
+    implausibilities.push("header-exceeds-volume");
   if (localHeaderBase + declaredLength > region.end) {
     implausibilities.push("declared-length-truncates-region");
   }
@@ -124,9 +126,6 @@ export function parseFirmwareVolumeHeader(
   ) {
     implausibilities.push("header-length-truncates-region");
   }
-
-  if (headerLength > declaredLength)
-    implausibilities.push("header-exceeds-volume");
   const volumeEnd = localHeaderBase + Math.min(declaredLength, available);
   const blockMap: FirmwareVolumeBlockMapEntry[] = [];
   const blockMapCapacity = Math.floor(

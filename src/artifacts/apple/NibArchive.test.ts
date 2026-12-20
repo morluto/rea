@@ -246,6 +246,37 @@ it.each([
   },
 );
 
+it("reports a header-only NIBArchive cut before its tables as truncated", () => {
+  const valid = singleObjectArchive("NSObject", { x: true });
+  for (const length of [50, 51, 52, 53, 54, 55, 56])
+    expect(
+      () => decodeNibArchive(valid.subarray(0, length)),
+      `length ${String(length)}`,
+    ).toThrow(expect.objectContaining({ kind: "truncated" }));
+});
+
+it("reports a limited archive whose count exceeds its surviving bytes as truncated", () => {
+  const valid = encodeArchive({
+    classes: ["NSObject"],
+    objects: Array.from({ length: 60 }, () => ({
+      classIndex: 0,
+      values: {},
+    })),
+  });
+  expect(() => decodeNibArchive(valid.subarray(0, 51))).toThrow(
+    expect.objectContaining({ kind: "truncated" }),
+  );
+});
+
+it("keeps a table offset inside the header malformed", () => {
+  const valid = singleObjectArchive("NSObject", { x: true });
+  const corrupted = Buffer.from(valid);
+  corrupted.writeUInt32LE(49, 22);
+  expect(() => decodeNibArchive(corrupted)).toThrow(
+    expect.objectContaining({ kind: "malformed" }),
+  );
+});
+
 it("checks that a NIBArchive value leaves room for the next row", () => {
   const valid = singleObjectArchive("NSObject", { x: null, y: null });
   const invalid = Buffer.from(valid);

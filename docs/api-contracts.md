@@ -4,6 +4,15 @@
 (`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
 and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
+For YAML input, pass `--contract-format openapi-yaml` on the CLI or
+`format: "openapi-yaml"` in MCP. The filename extension does not select
+the parser. The CLI's `--format` option controls output, so you can read a
+YAML specification and return JSON:
+
+```sh
+rea inspect-api-contract ./openapi.yaml --contract-format openapi-yaml --detail complete --json
+```
+
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
@@ -63,8 +72,11 @@ by the supplied ID.
 These pages use immutable retained facts without rereading the specification.
 Complete Evidence remains available through `get_evidence_bundle`.
 
-CLI defaults to complete Evidence. For a selected answer, save that complete
-Evidence in an absent bundle path:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` if a script reads `normalized_result.operations`
+directly. To select a page and save the full inventory, use a new bundle path:
 
 ```sh
 rea inspect-api-contract ./openapi.json --detail summary \

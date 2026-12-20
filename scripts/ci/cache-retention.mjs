@@ -121,15 +121,18 @@ function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
       throw new Error(
         `Refusing to evaluate a cache outside ${prefix}: ${entry.key}`,
       );
-  const newestByRestoreScope = new Map();
+  const protectedIds = new Set();
+  const restoreScopes = new Map();
   for (const entry of entries.toSorted(byNewest)) {
     const scope = `${entry.ref}\n${entry.version}`;
-    const newest = newestByRestoreScope.get(scope) ?? [];
-    if (newest.length >= keepGenerations) continue;
-    newest.push(entry.id);
-    newestByRestoreScope.set(scope, newest);
+    const state = restoreScopes.get(scope) ?? { count: 0, keys: new Set() };
+    if (state.keys.size >= keepGenerations) continue;
+    if (state.count < keepGenerations || !state.keys.has(entry.key))
+      protectedIds.add(entry.id);
+    state.count += 1;
+    state.keys.add(entry.key);
+    restoreScopes.set(scope, state);
   }
-  const protectedIds = new Set([...newestByRestoreScope.values()].flat());
   if (keepKey !== undefined)
     for (const entry of entries)
       if (entry.key === keepKey) protectedIds.add(entry.id);
@@ -180,6 +183,8 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    if (body.actions_caches.length > PAGE_SIZE)
+      throw new Error("GitHub cache list page exceeds the requested page size");
     const count = body.total_count;
     if (!Number.isSafeInteger(count) || count < 0)
       throw new Error("GitHub cache list has a missing or invalid total_count");
@@ -187,7 +192,7 @@ export async function listAllCaches(request, repository, prefix) {
     if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
       throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) {
+    if (body.actions_caches.length < PAGE_SIZE || caches.length === expected) {
       if (new Set(caches.map((cache) => cache?.id)).size !== expected)
         throw new Error("GitHub cache list is incomplete");
       return caches;
@@ -217,18 +222,27 @@ export async function retainCaches({
       throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
     validatedFamilies.set(selection.prefix, selection);
   }
+  const owners = new Map();
+  const inventory = async (prefix) => {
+    const caches = await listAllCaches(request, repository, prefix);
+    for (const cache of caches) {
+      const id = cache?.id;
+      if (owners.has(id) && owners.get(id) !== prefix)
+        throw new Error("Conflicting ID across multiple cache families");
+      owners.set(id, prefix);
+    }
+    return caches;
+  };
   const plan = [];
   for (const family of validatedFamilies.values()) {
-    const caches = await listAllCaches(request, repository, family.prefix);
+    const caches = await inventory(family.prefix);
     plan.push({
       prefix: family.prefix,
       deletions: selectFamilyDeletions(caches, family),
     });
   }
   const npmDeletions = dedupeNpmDownloads
-    ? selectNpmDownloadDuplicateDeletions(
-        await listAllCaches(request, repository, "npm-download-"),
-      )
+    ? selectNpmDownloadDuplicateDeletions(await inventory("npm-download-"))
     : [];
   if (!dryRun)
     for (const entry of [
@@ -280,14 +294,6 @@ function familiesFromEnv(env) {
   return families;
 }
 
-function failureText(error) {
-  if (typeof error !== "object" || error === null) return String(error);
-  const stderr =
-    "stderr" in error && error.stderr !== undefined ? String(error.stderr) : "";
-  const message = error instanceof Error ? error.message : "";
-  return `${message}\n${stderr}`;
-}
-
 async function githubRequest(method, endpoint, env) {
   const { stdout } = await execFileAsync(
     "gh",
@@ -309,6 +315,11 @@ async function githubRequest(method, endpoint, env) {
 
 async function main() {
   const env = process.env;
+  if (
+    env.CACHE_RETENTION_DRY_RUN !== undefined &&
+    !["true", "false"].includes(env.CACHE_RETENTION_DRY_RUN)
+  )
+    throw new Error("CACHE_RETENTION_DRY_RUN must be true or false");
   const dryRun = env.CACHE_RETENTION_DRY_RUN === "true";
   const report = await retainCaches({
     repository: validateRepository(env.CI_REPOSITORY),
@@ -321,7 +332,11 @@ async function main() {
           env,
         );
       } catch (error) {
-        if (/404|not found/iu.test(failureText(error))) return;
+        if (
+          typeof error?.stderr === "string" &&
+          /^gh: [^\r\n]*\(HTTP 404\)\r?$/mu.test(error.stderr)
+        )
+          return;
         throw error;
       }
     },

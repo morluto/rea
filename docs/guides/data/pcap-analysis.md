@@ -41,11 +41,22 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 
 ## Inspect only the needed facts
 
-MCP `inspect_pcap_capture` accepts `path` and optional `detail: "summary"`.
-Complete delivery remains the default. Summary commits and retains the same
-complete Evidence, returning identity, capture metadata, observed counts,
-retained counts, source coverage and diagnostic lengths without large lists.
-Then use its `normalized_result.parent_evidence_id` with
+The one-shot CLI command `rea inspect-pcap-capture` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`,
+call `inspect_pcap_capture` with `path`. With `detail` omitted, the server
+returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger results, follow `delivery.next` in the automatic summary to page
+the retained Evidence. If the summary is withheld, use
+`details.reported_limits.agent_budget.next` from the `resource_constraint`
+error.
+
+Explicit `detail: "summary"` retains the same complete Evidence and returns
+identity, capture metadata, observed counts, retained counts, source coverage
+and diagnostic lengths without large lists. Use the explicit summary's
+`normalized_result.parent_evidence_id` with
 `inspect_analysis_view` source kind `retained-evidence`:
 
 ```json

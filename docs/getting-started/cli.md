@@ -40,6 +40,13 @@ The CLI resolves the Evidence file path against the working directory. MCP
 clients pass an absolute path. REA reads and validates the saved record, then
 projects the requested view. The request stays small even for a large graph.
 
+For the request argument, `inspect-analysis-view` tries inline JSON before
+opening a file. If the request file has a name that is valid JSON, prefix it
+with `./`. For example, `rea inspect-analysis-view 123` treats `123` as a
+number and rejects it because the request must be an object. Use
+`rea inspect-analysis-view ./123` to read the request from the file.
+To read a file named `-`, use `./-` to avoid selecting standard input.
+
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
 temporary file:
@@ -94,6 +101,16 @@ measures CLI command dispatch and result delivery; it is not provider-only or
 analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
 and has no command timing record.
+
+Commands such as `analyze-javascript-application` can also write
+`rea_progress` records to stderr. Keep stderr separate from the result and
+read it one line at a time. To extract the timing object with `jq` while
+keeping the original diagnostics:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app --json --timings > result.json 2> diagnostics.log
+jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
+```
 
 ## JSON Lines record output
 
@@ -249,7 +266,10 @@ explicit destination; existing files are preserved. Later
 `inspect-analysis-view` calls can page the exact parent from the saved bundle
 without reopening the assembly. See
 [CLI summary and saved member rows](../guides/managed/managed-code-analysis.md#cli-summary-and-saved-member-rows)
-for the complete command sequence. Omitted or `--detail complete` retains the
+for the complete command sequence. With `detail` omitted, the CLI and MCP
+return complete Evidence inline when it fits the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise; `--detail complete` always returns the
 full inline response.
 
 `compare-managed-members` is a composite command. It runs
@@ -327,6 +347,56 @@ table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
 
+## Inspect JVM members
+
+Use a standalone class file, including one extracted from a JAR. These commands
+read declarations and symbolic references without loading the class or installing a JDK.
+
+```bash
+rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
+rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
+rea inspect-jvm-members /absolute/path/Example.class --table class_constants --name '[Ljava/lang/String;' --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
+rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
+```
+
+Select `interfaces` to see which interfaces a class implements directly
+or an interface extends directly. Omit `--name` to list them in declaration
+order. REA does not load dependencies to find inherited types.
+
+Use `class_constants` to find every pool entry for a class, interface
+or array type. Use its stored name, such as `java/lang/String` or
+`[Ljava/lang/String;`. A match alone cannot establish a dependency.
+
+For fields, methods or references, use `--name` alone to find all overloads
+or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
+count matching rows. If `filter_coverage.unresolved` is nonzero,
+omit the filters to examine rows with undecodable text. Each
+row identifies the original entry by its zero-based table index, byte offset
+and length in the class file. A null name or descriptor means its modified
+UTF-8 could not be decoded. The constant-pool index remains available.
+
+Select `references` to see which fields, methods and interface methods
+appear in the constant pool. The owner is the class or interface named in
+the reference. Use `--owner` with its exact internal name to select that
+class or interface alone. Combine it with `--name` or `--descriptor` when
+needed. REA does not load dependencies or establish whether code
+uses the entry. Duplicate references keep their original pool indexes.
+
+For methods, add `--include-bytecode` to inspect the original code array as
+hex with its file offset, length and SHA-256. A native or abstract method
+can have no `Code` attribute. If a body cannot be read, the declaration
+and a reason remain available. Omit this flag for declarations alone.
+
+The default page contains up to 32 entries. Pass the returned
+`coverage.next_offset` as `--offset` until it is null. A page can end before
+the requested limit when the next row would exceed the byte budget.
+These are bytecode declarations. They do not reconstruct Java source.
+
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
+
 ## Native analysis
 
 Inspect embedded Go build metadata without installing Go or configuring a
@@ -343,12 +413,17 @@ for supported containers and absent or malformed metadata.
 Project Go or Rust dependency Evidence as CycloneDX. Use `--detail complete`
 to save the full record the view needs, even for a large dependency list.
 
+Use a fresh directory for each export. A failed command can still emit a JSON
+error. Check each exit status with `&&` and publish `sbom.cdx.json` only
+after `jq` finds a CycloneDX document.
+
 ```bash
-rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json
-cat > cyclonedx-view.json <<'JSON'
-{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
-JSON
-rea inspect-analysis-view cyclonedx-view.json --json | jq '.normalized_result.document' > sbom.cdx.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json &&
+  jq -e '.normalized_result.document | select(.bomFormat == "CycloneDX")' projection.json > sbom.tmp &&
+  mv sbom.tmp sbom.cdx.json
 ```
 
 See [CycloneDX dependencies](../guides/native/cyclonedx-view.md).
@@ -490,6 +565,57 @@ rea extract-artifact ./nand.ubi --json
 
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
+
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
+JAR inventory reports the manifest's multi-release declaration when the
+manifest is readable and the ZIP directory is complete. Duplicate manifest
+names, malformed attributes and unreadable manifests keep the effective
+declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
+selected entry with `extract-artifact` for separate examination. Inventory
+always reports stored class paths.
+
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
+To inspect one class, select the occurrence ID for its exact stored path and
+pass it to `extract-artifact --occurrence-id`. A base class and an entry under
+`META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
+extracted class file. Ask your agent to do this when the inventory has several
+versions or a nested archive.
+
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+To get several classes for the same release in one pass, supply their exact
+names together. If any name cannot be resolved, no files are written.
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
+```
+
+Use each returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
+encoding changes the displayed path, JAR inventory preserves the lookup name in
+`format_metadata.stored_name`. A null name means the stored bytes are invalid
+UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
 
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
@@ -726,10 +852,12 @@ rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
 Default hashing reads only headers and leaves full-file identity unknown.
-`--hash full` streams the complete file for SHA-256. Both return typed metadata,
-original tensor declarations and derived totals. MCP summaries retain complete
-Evidence for filtered metadata, tensor and type-total pages; CLI compact delivery
-uses `--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
+`--hash full` streams the complete file for SHA-256. Both modes record typed metadata,
+original tensor declarations and derived totals. For a large tensor directory,
+`--detail complete` delivers all tensor rows inline regardless of hash mode.
+MCP summaries retain complete Evidence for filtered metadata, tensor and
+type-total pages. For a CLI summary and saved bundle, use
+`--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
 
 Inspect Unity IL2CPP metadata names without Unity or a disassembler:
 
@@ -744,7 +872,9 @@ sections and SHA-256. With `--binary PATH` it also reads the matching
 links each method to its code address; `--generic-instances` adds generic
 method instances and `--ghidra-seeds PATH` then writes Ghidra function seeds. It does not decrypt metadata. MCP defaults to compact counts
 with retained Evidence; query indexed rows with filters, batch indices and
-selected fields. The CLI defaults to complete Evidence;
+selected fields. Large CLI results can exceed the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget).
+Use `--detail complete` for all decoded rows inline.
 `--detail summary --evidence_output FILE` exports the full result to a new file
 and returns a compact overview. See [IL2CPP metadata](../il2cpp-metadata.md).
 
@@ -1823,10 +1953,12 @@ Input-pair refusals, an occupied destination, a missing package tarball, and
 invalid labels fail before writing output. Host permission failures identify
 whether reading or writing was denied and retain the affected path.
 
-A failure during writing can leave a partial folder. Inspect it before removing
-it and retrying; the next attempt refuses a non-empty destination. When one
-file caused the failure, the diagnostic names that file. A folder-sync failure
-can report only its cause.
+A failure during writing, before the bundle is published, attempts to remove
+the partial folder. When that removal is verified the destination can be
+retried; when it cannot be verified the error reports the incomplete cleanup,
+and the destination must be inspected before retrying because a non-empty
+destination is refused. When one file caused the failure, the diagnostic
+names that file. A folder-sync failure can report only its cause.
 
 If `details.partial_observation.kind` is `environment-bundle-publication`, the
 bundle was already published. Its `directory` and `files` record the committed
@@ -1888,14 +2020,23 @@ rea --version --json
 | `supported_runtime.satisfied`        | Whether this runtime is supported, judged as `rea doctor` judges it; Bun by its Node.js compatibility version. |
 
 The field names are stable. The report contains no paths, environment values,
-user or host names, and it starts no provider and reads no target. `--format`
-selects any CLI output format, such as `--format yaml`. JSON follows the usual
-rule: indented on a terminal, compact when piped or redirected. `--help` still
-takes precedence. With other output controls, `--version` keeps its existing
-behavior: valid controls such as `--filter-output` or `--full-output` print the
-plain version, and invalid combinations report the usual output-flag error,
-such as `UNSUPPORTED_OUTPUT_COMBINATION` for `--json` with `--token-limit`. Use
-`rea doctor` for provider and host readiness.
+user or host names, and it starts no provider and reads no target.
+
+For a version report, `--format` accepts `json`, `jsonl`, `yaml`, `md`, and `toon`.
+JSON is indented on a terminal and compact when piped or redirected. JSONL
+writes one record. CSV and TSV require a row collection, so
+`rea --version --format csv` and its TSV equivalent exit with status `1` and
+`UNSUPPORTED_OUTPUT_COMBINATION`. To get a tab-separated row with the package
+version, runtime version, and platform, pass the JSON report to `jq`:
+
+```bash
+rea --version --json | jq -r '[.version, .runtime.version, .platform] | @tsv'
+```
+
+`--help` takes precedence. Both `rea --version --json --filter-output version`
+and `rea --version --json --full-output` print the plain version.
+`rea --version --json --token-limit 5` returns
+`UNSUPPORTED_OUTPUT_COMBINATION`. Use `rea doctor` for provider and host readiness.
 
 ## Output and exit status
 
@@ -1986,12 +2127,26 @@ Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
 missing value fails with `MISSING_OUTPUT_VALUE` before the command runs.
-Malformed format values and token windows fail with `INVALID_OUTPUT_VALUE` in the
-selected structured format. Token limits and offsets must be nonnegative safe
-integers; zero selects an empty window. These checks run before command execution. `--json` is indented on a terminal and compact when piped or
+Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE`
+before command execution. These errors use YAML or JSONL when selected and
+JSON otherwise.
+
+For TOON and Markdown, token limits and offsets must be nonnegative safe
+integers. `--token-offset 0` starts at the beginning and returns the whole
+document if you omit the limit. `--token-limit 0` selects no tokens and
+still prints a truncation marker for a nonempty document. JSON, JSONL, YAML,
+CSV and TSV reject token windows with `UNSUPPORTED_OUTPUT_COMBINATION`, even
+for a zero offset. Use `--filter-output` or command pagination instead.
+
+`--json` is indented on a terminal and compact when piped or
 redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
+
+In `--format md` headings, dots separate nested keys. REA quotes a key as a
+JSON string if it is empty, contains a dot, or starts with a double quote.
+For example, a literal key named `build.id` appears as `"build.id"`, while
+`id` under `build` appears as `build.id`.
 
 `--format md` escapes backslashes, pipes, and inline Markdown syntax in table
 headers and cells so source text is displayed literally, and renders cell line
@@ -2050,6 +2205,11 @@ retain their complete typed diagnostic projection even when the selector matches
 a field such as `code` or `message`, or names a missing field. `--full-output`
 controls whether the outer `{ok, error, meta}` envelope is included.
 Selected own JSON members, including `__proto__`, remain ordinary output data.
+A comma can be followed by spaces or tabs, as in `setting, source`. If the
+result already contains the exact key with that leading whitespace, that key
+takes precedence. For array results, an exact key in any record takes
+precedence for the entire selection. To request a literal leading space or
+tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
