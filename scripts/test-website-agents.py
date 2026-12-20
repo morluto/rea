@@ -74,6 +74,36 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertFalse((site / "a.md").exists())
             self.assertEqual((site / "z.md").read_text(), "Authored")
 
+    def test_markdown_collision_rollback_on_index_failure(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = "<html><head></head><body><main><h1>Demo</h1></main></body></html>"
+            page.write_text(source)
+            index = site / "guide-search.json"
+            replace = Path.replace
+            write = Path.write_bytes
+
+            def fail_index(path, target):
+                if target == index:
+                    raise OSError("index failure")
+                return replace(path, target)
+
+            def fail_write(path, data):
+                if path == index:
+                    raise OSError("index failure")
+                return write(path, data)
+
+            with patch.object(Path, "replace", fail_index), patch.object(Path, "write_bytes", fail_write):
+                with self.assertRaisesRegex(OSError, "index failure"):
+                    prepare_markdown(site)
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+            self.assertFalse(index.exists())
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -730,6 +760,22 @@ class AgentPublishingChecks(unittest.TestCase):
                     self.assertEqual(list(markdown_references(content)), [url])
                     rendered = BeautifulSoup(parser.render(content), "html.parser")
                     self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
+
+    def test_icon_links_use_the_explicit_name_of_a_referenced_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf" aria-labelledby="action file"><svg></svg></a>'
+                            '</section></main><button id="action" aria-label="Download"><svg></svg></button>'
+                            '<img id="file" aria-label="Notes" alt="Icon">')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                link = BeautifulSoup(MarkdownIt().render(content), "html.parser").find("a")
+                self.assertEqual(link.text, "Download Notes")
+                self.assertEqual(link["href"], "https://rea.tools/guides/demo/notes.pdf")
 
     def test_icon_links_retain_their_accessible_label_and_destination(self):
         with tempfile.TemporaryDirectory() as directory:

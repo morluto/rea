@@ -93,12 +93,12 @@ const listReferenceRule = (
   const recorded = Object.keys(first);
   if (recorded.length === 0) return undefined;
   const stems = new Set([stemOf(field), stemOf(field).replace(/s$/u, "")]);
-  const members = Object.entries(body).filter(
-    ([member, sent]) =>
-      stems.has(stemOf(member)) &&
-      Array.isArray(sent) &&
-      sent.length === value.length,
-  );
+  const members = Object.entries(body).filter(([member, sent]) => {
+    if (!Array.isArray(sent) || sent.length !== value.length) return false;
+    if (stems.has(stemOf(member))) return true;
+    const plural = member.replace(/(?:IDs|_IDS)$/u, "Ids");
+    return plural !== member && stems.has(stemOf(plural));
+  });
   if (members.length !== 1) return undefined;
   const [member, sent] = members[0]! as [string, JsonValue[]];
   let type: string | undefined;

@@ -2,6 +2,7 @@ import type { ArtifactInventoryPartialObservation } from "../../domain/artifactP
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
@@ -34,6 +35,8 @@ import type {
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
+
+const INVENTORY_ROWS_PER_TURN = 256;
 
 interface ExpectedFile {
   readonly path: string;
@@ -78,7 +81,7 @@ export const readJavaScriptArtifactFiles = async (
   sourcePaths?: readonly string[],
   asarHeaderAdmission?: AsarHeaderAdmission,
 ): Promise<JavaScriptArtifactFileSet> => {
-  const inventory = expectedInventory(snapshot);
+  const inventory = await expectedInventory(snapshot, signal);
   const expected = inventory.files;
   const selectedPaths =
     sourcePaths === undefined
@@ -454,24 +457,40 @@ const verifyEntryBytes = async (
   assertReconstructionActive(signal);
 };
 
-const expectedInventory = (
+const checkpointInventoryIndex = async (
+  signal?: AbortSignal,
+): Promise<void> => {
+  assertReconstructionActive(signal);
+  await setImmediate();
+  assertReconstructionActive(signal);
+};
+
+const expectedInventory = async (
   snapshot: ArtifactInventorySnapshot,
-): {
+  signal?: AbortSignal,
+): Promise<{
   readonly files: ReadonlyMap<string, ExpectedFile>;
   readonly containers: ReadonlyMap<string, ExpectedContainer>;
   readonly unavailableFiles: ReadonlySet<string>;
   readonly ambiguousPath: string | undefined;
-} => {
+}> => {
   // Scoped analysis still validates the entire inventory. Avoid materializing
   // a second array and an entry tuple per node while building this index.
   const nodes = new Map<string, (typeof snapshot.nodes)[number]>();
-  for (const node of snapshot.nodes) nodes.set(node.artifact_id, node);
+  let processed = 0;
+  for (const node of snapshot.nodes) {
+    if (processed++ % INVENTORY_ROWS_PER_TURN === 0)
+      await checkpointInventoryIndex(signal);
+    nodes.set(node.artifact_id, node);
+  }
   const files = new Map<string, ExpectedFile>();
   const containers = new Map<string, ExpectedContainer>();
   const unavailableFiles = new Set<string>();
   const seenPaths = new Map<string, boolean>();
   let ambiguousPath: string | undefined;
   for (const occurrence of snapshot.occurrences) {
+    if (processed++ % INVENTORY_ROWS_PER_TURN === 0)
+      await checkpointInventoryIndex(signal);
     if (occurrence.logical_path === ".") continue;
     const isNestedAsar =
       occurrence.entry_kind === "file" &&
@@ -532,6 +551,7 @@ const expectedInventory = (
       kind,
     });
   }
+  await checkpointInventoryIndex(signal);
   return { files, containers, unavailableFiles, ambiguousPath };
 };
 
