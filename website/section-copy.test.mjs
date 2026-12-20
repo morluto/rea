@@ -368,6 +368,52 @@ await test("a stale code copy cannot replace another button's announcement or se
   }
 });
 
+await test("GitHub stars appear while translations are pending and the label updates afterward", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  const ready = Promise.withResolvers();
+  t.after(ready.resolve);
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html lang="de"><a class="nav-github" href="/">
+        <span class="nav-github-count" hidden></span></a>
+        <script type="application/json" id="website-messages">{"REA on GitHub ({count})":"REA auf GitHub ({count})"}</script>
+        <script src="/main.js"></script>`,
+    }),
+  );
+  for (const file of ["main.js", "i18n.js"]) {
+    await page.route(origin + "/" + file, async (route) => {
+      if (file === "i18n.js") await ready.promise;
+      await route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      });
+    });
+  }
+  await page.route("https://api.github.com/repos/morluto/rea", (route) =>
+    route.fulfill({
+      headers: { "Access-Control-Allow-Origin": origin },
+      json: { stargazers_count: 42 },
+    }),
+  );
+  await page.goto(origin, { waitUntil: "domcontentloaded" });
+  const count = page.locator(".nav-github-count");
+  await count.waitFor({ timeout: 3000 });
+  assert.equal(await count.textContent(), "42");
+  assert.equal(
+    await page.getByRole("link").getAttribute("aria-label"),
+    "REA on GitHub (42)",
+  );
+  ready.resolve();
+  const link = page.getByRole("link", { name: "REA auf GitHub (42)" });
+  await link.waitFor({ timeout: 3000 });
+  assert.equal(await link.getAttribute("title"), "REA auf GitHub (42)");
+});
+
 await test("a future GitHub star timestamp cannot suppress cache refresh", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
