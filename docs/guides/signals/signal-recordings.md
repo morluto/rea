@@ -124,7 +124,7 @@ integer overrides: `input_bytes`, `output_bytes`, `command_timeout_ms`,
 `address_space_bytes`, `file_bytes`, and `cpu_seconds`. The wall-clock timeout
 is at most 2,147,483,647 milliseconds, matching Node timers. Omitted fields keep
 the defaults above, except that an omitted `output_bytes` follows the shared
-`producer.output_bytes` session setting: a per-call
+[`producer.output_bytes`](../../reference/limits-and-recovery.md#session-default-for-producer-output) session setting: a per-call
 `producer_limits.output_bytes` wins, then the runtime override from
 `update_analysis_settings`, then the `REA_PRODUCER_OUTPUT_BYTES` launch seed,
 then the 4 MiB default. Decoder discovery accepts the same controls except
