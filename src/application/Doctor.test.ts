@@ -774,7 +774,9 @@ describe("doctor installation identity", () => {
     expect(result.healthy).toBe(false);
     expect(result.identity?.skill).toMatchObject({
       state: "missing",
-      remediation: expect.stringMatching(/rea setup.*update.*skill/i),
+      remediation: expect.stringContaining(
+        "rea setup --skill-client shared --skill",
+      ),
     });
     expect(result.checks).toContainEqual({
       name: "skill:identity",

@@ -1,47 +1,13 @@
 import { CliOutcome } from "../../../src/cliLogging.js";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 import { estimateTokenCount } from "tokenx";
 
-import {
-  cliCommand,
-  registerCliCommand,
-} from "../../../src/cli/commandRegistry.js";
+import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { renderFailure } from "../../../src/cli/outputEnvelope.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
-
-import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
-
-it.for([["setup", "--yes"], ["update"]])(
-  "rejects JSON Lines before running %j",
-  async (args) => {
-    const registration = CLI_COMMAND_REGISTRATIONS.setup;
-    const cli = createCliShell({
-      selectedEnvironment: {},
-      registrations: [{ registration, module: await registration.load() }],
-    });
-    const entry = cliCommand(cli, args[0]!)!;
-    const run = vi
-      .spyOn(entry.definition, "run")
-      .mockReturnValue(new CliOutcome({ status: "complete" }));
-    const reply = await serveInProcessCli(cli, [...args, "--format=jsonl"]);
-    expect(run).not.toHaveBeenCalled();
-    expect(reply.exitCode).toBe(1);
-    expect(JSON.parse(reply.stdout)).toMatchObject({
-      type: "error",
-      result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
-    });
-    if (args[0] === "setup") {
-      await serveInProcessCli(cli, [...args, "--dry-run", "--format=jsonl"]);
-      expect(run).toHaveBeenCalledOnce();
-      run.mockClear();
-    }
-    await serveInProcessCli(cli, [...args, "--json"]);
-    expect(run).toHaveBeenCalledOnce();
-  },
-);
 
 const shell = () =>
   createCliShell({

@@ -87,6 +87,23 @@ After extraction, concatenate the materialized files in
 reproduce the input exactly. Graph path order is lexical and is not physical
 file order; use the explicit region order or source offsets.
 
+## Diagnose a reserved-bit error at byte 13
+
+In NES 2.0, read the low two bits of byte 7 before interpreting byte 13.
+For example, these headers can all declare one 16 KiB PRG unit and no
+CHR-ROM in a 16,400-byte file.
+
+| Byte 7           | Byte 13 | Result                                                      |
+| ---------------- | ------- | ----------------------------------------------------------- |
+| `0x09`           | `0x52`  | Vs. System with `vs_ppu_type: 2` and `vs_hardware_type: 5`  |
+| `0x0B`           | `0x52`  | Refused because the upper four bits of byte 13 are reserved |
+| `0x0B`           | `0x0A`  | Extended console with `extended_console_type: 10`           |
+| `0x08` or `0x0A` | `0x0A`  | Refused because all of byte 13 is reserved                  |
+
+If `details.reason` names byte 13, check both bytes against the original
+dump. Clearing byte 13 could discard a declared hardware type if the
+console selection in byte 7 was copied incorrectly.
+
 ## Compare equal PRG sizes encoded two ways
 
 A removed PRG path and an added one can describe the same bytes. Consider

@@ -76,6 +76,29 @@ four-character `block` filter; that filter on a `blocks` page is refused as
 invalid input. The CLI
 takes `--detail` and `--evidence_output` the same way.
 
+### Page sections with repeated indices
+
+The section's declared `index` can repeat even within one block. For
+example, suppose one `vers` section precedes two `DFDS` sections and
+both `DFDS` sections declare index 0. Request the following view from
+the saved inventory.
+
+```json
+{
+  "kind": "labview-artifact",
+  "collection": "sections",
+  "block": "DFDS",
+  "offset": 0,
+  "limit": 1
+}
+```
+
+The first page has `items[0].source_index: 1` and
+`coverage.next_offset: 1`. Use that next offset with the same filter
+to get `source_index: 2`. Both rows have `block_index: 1` and `index: 0`.
+Keep `source_index` to distinguish them within this inventory. Using
+the declared index as the next offset would repeat the first page.
+
 ## Coding and decoding
 
 A section is reported with one coding:

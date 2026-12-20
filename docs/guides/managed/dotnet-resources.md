@@ -51,8 +51,8 @@ reported as truncated at the `magic` field. WPF
 assemblies embed their compiled XAML (BAML), images and other loose files in
 one such set, conventionally named `<Assembly>.g.resources`.
 
-Each named resource is a member, and its bytes are one stored range of the
-set:
+Each named resource is a member. For a version 2 set, the reader selects
+these byte ranges:
 
 | Value                                  | Member bytes                   | Entry metadata                                  |
 | -------------------------------------- | ------------------------------ | ----------------------------------------------- |
@@ -88,8 +88,24 @@ a Local value's stored UTC instant can fall in year 0000 or 10000; year 10000
 uses the expanded ISO spelling `+010000`. JSON cannot carry non-finite or negative-zero floating values, or a lone surrogate
 `Char`, faithfully, so those `value`s are null; the member bytes keep the
 stored value. Serialized objects are never deserialized: the entry names the
-type from the set's type table and the bytes stay as stored. A version 1 set
-stores every value that way.
+type from the set's type table and the bytes stay as stored.
+
+### Check the set version before reading an extracted string
+
+For a version 1 set, REA reports non-null values as `serialized`, even
+when the type table names `System.String`. A type index of -1 denotes
+null and yields an empty member.
+
+For example, inspect a resource named `label` holding `abc`. The extracted
+bytes differ because the version 1 member retains the string length.
+
+| Set version | `value_kind` | `user_type_name` | Extracted bytes |
+| ----------- | ------------ | ---------------- | --------------- |
+| 1           | `serialized` | `System.String`  | `03 61 62 63`   |
+| 2           | `string`     | `null`           | `61 62 63`      |
+
+Check the entry metadata before passing the file to a UTF-8 reader. In
+the first example, the leading `03` counts the three UTF-8 bytes.
 
 Every entry records `resource_name` and `data_offset`. It also records
 `name_hash_matches`: whether the stored hash agrees with ResourceReader's hash
