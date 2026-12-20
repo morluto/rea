@@ -251,6 +251,7 @@ class HtmlReferences(PageMetadata):
         self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
+        self.dialog_ids = set()
         self.command_targets = []
         self.popover_targets = []
         self.popover_ids = set()
@@ -344,8 +345,11 @@ class HtmlReferences(PageMetadata):
                 tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
             ):
                 self.popover_targets.append(attributes["popovertarget"] or "")
+            if tag == "dialog" and identifier:
+                self.dialog_ids.add(identifier)
             if tag == "button" and "commandfor" in attributes:
-                self.command_targets.append(attributes["commandfor"] or "")
+                command = (attributes.get("command") or "").lower()
+                self.command_targets.append((command, attributes["commandfor"] or ""))
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -781,11 +785,13 @@ def check_site(site, *, edition_codes=None):
                 errors.append(f"{label}: invalid usemap: {target!r}")
             elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
-        for target in page.command_targets:
+        for command, target in page.command_targets:
             if not target:
                 errors.append(f"{label}: empty commandfor")
             elif target not in page.ids:
                 errors.append(f"{label}: missing commandfor target: {target}")
+            elif command in ("show-modal", "close", "request-close") and target not in page.dialog_ids:
+                errors.append(f"{label}: {command} commandfor requires a dialog: {target}")
         for target in page.popover_targets:
             if not target:
                 errors.append(f"{label}: empty popovertarget")
