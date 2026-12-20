@@ -1126,6 +1126,54 @@ it("keeps a one-byte non-pickle prefix malformed", async () => {
   });
 });
 
+it.each([1, 2, 3])(
+  "reports a model artifact cut to %i ZIP signature bytes as truncated",
+  async (length) => {
+    const { result } = await inspect(
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]).subarray(0, length),
+    );
+    if (result.ok) throw new Error("Cut ZIP signature was admitted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        detail: "File ends inside the four-byte ZIP local header signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: length,
+        required_bytes: 4,
+      },
+    });
+  },
+);
+
+it("keeps a longer file that only starts like a ZIP signature unrecognized", async () => {
+  const { result } = await inspect(
+    Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]),
+  );
+  if (result.ok) throw new Error("Non-checkpoint prefix was admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: {
+      kind: "unrecognized",
+      format: "model",
+      detail: "File does not contain a GGUF or safetensors header",
+    },
+  });
+});
+
 it("names the archive record of a malformed opcode inside data.pkl", async () => {
   const error = await refusal(
     pytorchZipFixture({
@@ -1140,6 +1188,19 @@ it("names the archive record of a malformed opcode inside data.pkl", async () =>
     },
   });
 });
+
+it.each(["little\n", " little", "big\r\n", "Big"])(
+  "refuses a byteorder record of %j, which torch.load rejects",
+  async (byteorder) => {
+    const error = await refusal(pytorchZipFixture({ byteorder }));
+    expect(error).toMatchObject({
+      details: { failure_kind: "malformed" },
+    });
+    expect(error.message).toContain(
+      `PyTorch byteorder record states ${JSON.stringify(byteorder)}; expected little or big`,
+    );
+  },
+);
 
 it("refuses a referenced storage record the archive lacks", async () => {
   const error = await refusal(pytorchZipFixture({ omit: ["archive/data/1"] }));

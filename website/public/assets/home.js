@@ -188,6 +188,7 @@ function initializeHomeNavigation() {
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
+  document.addEventListener("toggle", schedulePosition, true);
   updateLayout();
 }
 
@@ -237,6 +238,7 @@ function initializeShowcaseTabs() {
   const play = () => {
     stop();
     if (still.matches || stoppedForInteraction || document.hidden) return;
+    if (typeof progress?.animate !== "function") return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },

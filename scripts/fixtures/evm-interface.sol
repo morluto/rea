@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-// Public source-owned fixture; generated runtime bytecode is never tracked.
 contract InterfaceFixture {
   uint256 public stored;
   function set(uint256 value) external { stored = value; }

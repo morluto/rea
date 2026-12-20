@@ -12,8 +12,10 @@ import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
 } from "../../tests/fixtures/artifactInventory.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { psxExe } from "../domain/psxExe.fixture.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
@@ -159,4 +161,50 @@ describe("PS-X EXE reader", () => {
       await reader.close();
     }
   });
+});
+
+it.each([4, 5, 6, 7])(
+  "reports a file cut after %i bytes of the magic as a truncated header",
+  async (availableBytes) => {
+    const exe = psxExe().subarray(0, availableBytes);
+    const path = await write(exe, "cut-magic.bin");
+    expect(classifyArtifactBytesAtPath(path, exe)).toEqual({
+      kind: "container",
+      format: "psx-exe",
+    });
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "psx-exe" },
+    });
+    await expect(
+      readArtifactEntries(new PsxExeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "psx-exe",
+        detail: `PS-X EXE header ends at 0x800; the file ends at offset 0x${availableBytes.toString(16)}.`,
+        offset: availableBytes,
+        field: "header",
+        extent: { availableBytes, requiredBytes: 0x800 },
+      },
+    });
+  },
+);
+
+it("keeps short leads, other bytes and retained prefixes out of the format", () => {
+  const exe = psxExe();
+  const otherLastByte = Buffer.concat([
+    Buffer.from("PS-X EXF", "latin1"),
+    exe.subarray(8, 16),
+  ]);
+  for (const [bytes, fileSize] of [
+    [exe.subarray(0, 3), 3],
+    [Buffer.from("PS-Y", "latin1"), 4],
+    [otherLastByte, otherLastByte.length],
+    [exe.subarray(0, 7), exe.length],
+  ] as const)
+    expect(
+      classifyArtifactBytesAtPath("cut-magic.bin", bytes, fileSize).format,
+    ).toBe("file");
 });

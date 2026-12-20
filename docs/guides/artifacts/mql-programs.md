@@ -89,7 +89,9 @@ adds a limitation. For example, an offset of 0x20 with zero resources leaves
 the body available, while the same offset with one resource fails because
 the table would start inside the header.
 
-REA refuses a file shorter than the 0x2E8-byte header. For a nonempty
+REA refuses a file shorter than the 0x2E8-byte header. A file that ends inside
+the three-byte magic is reported as `truncated` with the available and
+required header byte counts, and no container is named. For a nonempty
 resource table, check `details.field` to interpret a size failure:
 
 - `resource_table` means the file ends before all records fit. The offset

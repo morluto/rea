@@ -5,8 +5,10 @@ Event Log (`.evtx`) file and lists its records. It never contacts a live Event
 Log service, boots the source system, or executes event-provided content.
 
 `rea inspect-artifact ./capture.data` recognizes the complete `ElfFile` signature
-and recommends `inspect_evtx_archive`, regardless of the filename. Recognition
-names the format; the dedicated reader reports malformed or incomplete structure.
+and recommends `inspect_evtx_archive`, regardless of the filename. A file of 4 to
+7 bytes that ends inside the signature, starting `ElfF`, is also recognized.
+Recognition names the format; the dedicated reader reports malformed or
+incomplete structure.
 
 ## What this version reads
 
@@ -153,7 +155,8 @@ coverage partial. An incomplete final chunk is also reported and skipped.
 
 A file without the `ElfFile` signature is reported as `not-an-evtx-file`. If
 the signature is present and the file ends before the 128-byte header, the
-diagnostic is `truncated-header`. A complete header with an invalid block size
+diagnostic is `truncated-header`. A file of 4 to 7 bytes that ends inside the
+signature gets the same diagnostic. A complete header with an invalid block size
 is reported as `invalid-header`. A chunk that does not start with `ElfChnk` is
 skipped with `invalid-chunk`, and its neighbours are still read.
 

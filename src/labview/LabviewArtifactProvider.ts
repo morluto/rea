@@ -30,7 +30,7 @@ import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
-import { LABVIEW_RSRC_MAGIC } from "../domain/labview/labviewArtifact.js";
+import { startsWithLabviewRsrcMagic } from "../domain/labview/labviewArtifact.js";
 import { LABVIEW_PROVIDER_IDENTITY } from "./LabviewProviderIdentity.js";
 import {
   findEmbeddedRsrcContainers,
@@ -211,10 +211,7 @@ export class LabviewArtifactProvider implements LabviewArtifactPort {
     const bytes = snapshot.bytes;
     let containers: readonly EmbeddedRsrc[];
     let coverage = true;
-    if (
-      bytes.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
-      LABVIEW_RSRC_MAGIC
-    ) {
+    if (startsWithLabviewRsrcMagic(bytes)) {
       containers = [{ offset: 0, bytes }];
     } else {
       const scan = findEmbeddedRsrcContainers(bytes);

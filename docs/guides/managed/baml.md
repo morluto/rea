@@ -6,7 +6,9 @@ and embeds it in its `<Assembly>.g.resources` set. Use
 document without loading WPF, .NET or the document's own assemblies.
 
 `inspect_artifact` recognises a file that starts with the MSBAML header as
-`baml` and proposes `inspect_baml`. To reach the BAML of an application:
+`baml` and proposes `inspect_baml`. A 5- to 15-byte file that holds the start
+of that header is recognised too, and `inspect_baml` reports it as truncated at
+`details.field: "header"`. To reach the BAML of an application:
 
 ```sh
 rea inspect-artifact App.exe --json

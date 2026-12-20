@@ -192,9 +192,11 @@ callback fixture also proves that an unresolved targetless flow is not silently
 promoted to a direct callee. Every target runs in a separate owned project and
 must leave no process, socket, project, or runtime root after close.
 
-`relative-switch-signed.S` covers signed halfword offsets, the CBZ zero-entry
-route, and selector biases of 0, 2 and 10 in the AArch64 jump-table lane. The
-nonzero biases exercise overlapping and disjoint typed label/index ranges. REA
+`relative-switch-signed.S` models the AOSP RenderScript dispatch reported in
+[issue #487](https://github.com/morluto/rea/issues/487#issuecomment-6087737312).
+The AArch64 jump-table lane checks signed halfword offsets, the CBZ zero-entry
+route, and selector biases of 0, 2 and 10. The nonzero biases exercise
+overlapping and disjoint typed label/index ranges. REA
 retains Ghidra's typed labels when the compared selector has an earlier register
 definition; additional labels remain unknown until their relationship to the
 typed switch selector can be proved. The oracle rejects extra numeric labels

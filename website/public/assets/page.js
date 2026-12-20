@@ -87,6 +87,7 @@ function initializeSectionEnhancements(t) {
   const headings = sections
     .map((section) => {
       for (const heading of section.querySelectorAll("h2")) {
+        if (heading.closest(".article-section[id]") !== section) continue;
         const text = headingLabel(heading);
         if (text !== "") return { section, heading, text };
       }
@@ -201,9 +202,9 @@ function initializeSectionEnhancements(t) {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.section.matches(":target"));
       const selectedTop = selected?.section.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
