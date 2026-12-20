@@ -316,10 +316,13 @@ def prepare_markdown(site):
         for link in main.select("a[href]"):
             if (link.get("aria-label") or "").strip():
                 continue
-            icon = link.select_one(
-                ':scope svg > title:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
-            )
-            label = icon.get_text(strip=True) if icon else ""
+            label = ""
+            for icon in link.select('svg:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'):
+                label = (icon.get("aria-label") or "").strip()
+                if not label and (title := icon.select_one(':scope > title:not([hidden], [aria-hidden="true" i])')):
+                    label = title.get_text(strip=True)
+                if label:
+                    break
             if label or link.get("title"):
                 link["aria-label"] = label or link["title"]
         for node in main.find_all(excluded):
