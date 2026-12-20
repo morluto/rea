@@ -4228,6 +4228,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertFalse((root / "website/locales/messages.pot").exists())
 
+    def test_catalog_publication_rejects_linked_parent_before_creating_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "locales"
+            locales.mkdir()
+            sibling = root / "other"
+            sibling.mkdir()
+            (locales / "fr").symlink_to(sibling, target_is_directory=True)
+            catalog = sibling / "messages.po"
+            catalog.write_bytes(b"existing")
+            template = locales / "messages.pot"
+            with self.assertRaisesRegex(ValueError, "linked directory"):
+                website_i18n.publish_catalogs(locales / "fr", {locales / "fr/messages.po": b"new"})
+            self.assertEqual(catalog.read_bytes(), b"existing")
+            for target in ("messages.po", "nested/messages.po"):
+                pending = {template: b"new", locales / "fr" / target: b"replacement"}
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, "linked directory"):
+                    website_i18n.publish_catalogs(locales, pending)
+                self.assertEqual(catalog.read_bytes(), b"existing")
+                self.assertFalse(template.exists())
+                self.assertFalse((sibling / "nested").exists())
+                self.assertEqual(list(locales.glob(".extract-*")), [])
+
     def test_catalog_write_failure_restores_previous_files_and_removes_new_ones(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
