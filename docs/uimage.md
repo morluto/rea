@@ -105,7 +105,7 @@ selected integrity policy applies.
 Shared artifact identity hashing has separate cost. The
 same prefix participates in the native incremental CRC32 calculation; no
 custom bytewise CRC table or full-payload buffer is retained. Remaining CRC
-reads and member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
+reads use 256 KiB chunks; member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
 directory preparation, at member open and after stream completion; metadata
 getters return the retained facts. Close joins active member
 pipelines and final validation before releasing the descriptor; failed cleanup
