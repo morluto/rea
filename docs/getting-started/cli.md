@@ -2175,15 +2175,24 @@ the leading spaces on the first line.
 
 If a configured path looks right but fails an exact comparison, check
 for an invisible leading U+FEFF. REA preserves it as part of the selected
-string. To see its numeric value, run this in a POSIX shell with `jq`.
+string. To check the first character of the effective path, run this
+command with `jq` in the same shell where the comparison failed.
+
+```sh
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
+```
+
+A leading U+FEFF prints `65279`. A path starting with `/` prints `47`.
+Correct the setting at its source if the prefix was unintended.
+
+To reproduce the `65279` result in a POSIX shell, the following example
+supplies a sample path with U+FEFF. It overrides the saved setting for
+this command only.
 
 ```sh
 GHIDRA_INSTALL_DIR="$(printf '\357\273\277/opt/ghidra')" \
   rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
 ```
-
-This prints `65279` (U+FEFF). A path starting directly with `/` prints
-`47`. Correct the setting at its source if that character was unintended.
 
 Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
