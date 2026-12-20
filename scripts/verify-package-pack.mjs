@@ -1,3 +1,4 @@
+import { pinPackagedSkill } from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -273,9 +274,11 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     throw new Error("Plugin metadata must not register a project MCP server");
   if (!packedFileSet.has("package/scripts/plugin-mcp-launcher.mjs"))
     throw new Error("Packaged plugin launcher is missing");
+  const pinned = `${packedManifest.name}@${packedManifest.version}`;
   if (
-    skill.includes(`${packedManifest.name}@latest`) ||
-    !skill.includes(`${packedManifest.name}@${packedManifest.version}`)
+    pinPackagedSkill(skill, `${packedManifest.name}@latest`, pinned) !==
+      skill ||
+    !skill.includes(pinned)
   )
     throw new Error(
       "Packaged plugin skill recovery is not pinned to the shipped runtime",

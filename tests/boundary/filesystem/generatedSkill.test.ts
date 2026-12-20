@@ -92,6 +92,38 @@ it.each(["\n", "\r\n"])(
   },
 );
 
+it("keeps the setup update command current and pins recovery on the same line", async () => {
+  const f = await fixture();
+  const update = "`npx rea-agents@latest setup`";
+  const instructions = [
+    update + " then `npx -y rea-agents@latest`.",
+    "`npx rea-agents@latest setup-file`; " + update,
+    "`npx rea-agents@latest setup --help`",
+  ].join("\n");
+  await writeFile(
+    join(f.sourceRoot, "SKILL.md"),
+    authored + instructions + "\n",
+  );
+  await f.generate();
+  const output = join(f.outputRoot, "SKILL.md");
+  const generated = await readFile(output, "utf8");
+  expect(generated).toContain(
+    [
+      update + " then `npx -y rea-agents@6.2.0`.",
+      "`npx rea-agents@6.2.0 setup-file`; " + update,
+      "`npx rea-agents@6.2.0 setup --help`",
+    ].join("\n"),
+  );
+  await f.generate("--check");
+  await writeFile(
+    output,
+    generated.replace("rea-agents@6.2.0", "rea-agents@latest"),
+  );
+  await expect(f.generate("--check")).rejects.toMatchObject({
+    stderr: expect.stringContaining("missing or stale"),
+  });
+});
+
 it("rejects missing, stale, and extra packaged references and removes deleted source files on rebuild", async () => {
   const f = await fixture();
   await f.generate();
