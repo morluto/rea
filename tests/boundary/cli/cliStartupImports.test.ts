@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -552,6 +553,79 @@ describe("CLI one-shot command imports", () => {
       ]),
     );
   });
+});
+
+describe("JVM export startup imports", () => {
+  it.each(["explicit", "automatic"])(
+    "delivers an %s JVM summary without loading the full view service",
+    async (mode) => {
+      const root = await createTestTempDirectory("rea-jvm-startup-");
+      const fixture = join(root, "execution.json");
+      const input = {
+        path: join(root, "probe.jar"),
+        output_directory: join(root, "sources"),
+        classpath: [],
+      };
+      const explicit = mode === "explicit";
+      await writeFile(
+        fixture,
+        JSON.stringify(
+          jvmFixtureExecution(
+            { operation: "decompile_jvm_artifact", input },
+            explicit ? "ok" : "observed warning\n".repeat(3000),
+          ),
+        ),
+      );
+      const argv = [
+        "decompile-jvm-artifact",
+        input.path,
+        input.output_directory,
+        ...(explicit ? ["--detail", "summary"] : []),
+        "--evidence_output",
+        join(root, "retained.json"),
+        "--json",
+      ];
+      const loaded = await resolvedPackages(
+        evaluate(`
+          import assert from "node:assert/strict";
+          import { readFile } from "node:fs/promises";
+          import { createCliShell } from "./dist/cli/cliShell.js";
+          import { registerJvmCommands } from "./dist/cli/jvmCommands.js";
+          import { silentLogger } from "./dist/logger.js";
+          const execution = JSON.parse(await readFile(${JSON.stringify(fixture)}, "utf8"));
+          const cli = createCliShell({ selectedEnvironment: { NO_UPDATE_NOTIFIER: "1" }, registrations: [] });
+          registerJvmCommands(cli, silentLogger, {}, {
+            inspectAvailability: async () => ({ status: "available", code: null, reason: null, diagnostics: {} }),
+            execute: async () => execution,
+            close: async () => {},
+          });
+          let text = "";
+          await cli.serve(${JSON.stringify(argv)}, {
+            stdout: (chunk) => { text += chunk; },
+            exit: (code) => assert.equal(code, 0),
+          });
+          const { summary, delivery } = JSON.parse(text);
+          assert.equal(summary.normalized_result.parent_operation, "decompile_jvm_artifact");
+          assert.equal(summary.normalized_result.summary.source_count, 1);
+          assert.equal(delivery?.kind, ${explicit ? "undefined" : '"agent-budget-summary"'});
+        `),
+        [
+          {
+            name: "jvm-source-view",
+            path: "/dist/domain/analysisView/jvmSourceView.js",
+          },
+          {
+            name: "analysis-views",
+            path: "/dist/domain/analysisView/analysisView.js",
+          },
+          ...HEAVY_SHARED_MODULES,
+        ],
+      );
+      expect(loaded).toContain("jvm-source-view");
+      expect(loaded).not.toContain("analysis-view-service");
+      expect(loaded).not.toContain("analysis-views");
+    },
+  );
 });
 
 describe("Bundled heavy startup controls", () => {

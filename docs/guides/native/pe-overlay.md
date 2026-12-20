@@ -46,9 +46,23 @@ sample of at most the first 4096 bytes, and the first 16 bytes as hex.
 `leading_format` uses the shared probes for bounded prefixes and trailers,
 including binary and XML plist signatures. Formats that need more context,
 including nested native executables and ESP flash layouts, and markers without
-a probe, such as 7z, CAB, NSIS, and Inno, stay `unrecognized`. A
-`certificate_table` range carries the admitted directory offset and size;
-use `inspect_pe_certificates` to check the entry framing and inspect the entries.
+a probe, such as 7z, CAB, NSIS, and Inno, stay `unrecognized`.
+
+A `certificate_table` range can account for the entire overlay even when
+the first certificate entry is malformed. For example, suppose the image
+ends at offset 1024 and the security directory points to the final 16 zero
+bytes starting there. The overlay report shows `present: true`,
+`security_directory.status: "table"` and one `certificate_table` range.
+Check the entry framing with `inspect_pe_certificates` on the same file.
+
+```sh
+rea inspect-pe-certificates /absolute/path/to/application.exe --json
+```
+
+In this example the first `WIN_CERTIFICATE` declares a zero `dwLength`,
+shorter than its eight-byte header. The command reports
+`details.format: "pe-certificate-table"` and `details.failure_kind: "malformed"`.
+The overlay reader checked the location and size of the directory only.
 
 This inspection does not identify packers and does not treat an overlay as a
 packed payload. It does not verify Authenticode signatures, certificate chains,

@@ -32,6 +32,32 @@ const expectWidening = (
   return schema.properties as Record<string, unknown>;
 };
 
+it("keeps the outer property scope when flattening conditional allOf rules", () => {
+  const { schema } = project(
+    {
+      table: { type: "string" },
+      owner: { type: "string" },
+      include_bytecode: { type: "boolean" },
+    },
+    {
+      allOf: [
+        {
+          if: { required: ["owner"] },
+          then: { properties: { table: { const: "references" } } },
+        },
+        {
+          if: { required: ["include_bytecode"] },
+          then: { properties: { table: { const: "methods" } } },
+        },
+      ],
+    },
+  );
+  const validate = new Ajv2020({ strict: false }).compile(schema);
+  expect(validate({ table: "references", owner: "app/Example" })).toBe(true);
+  expect(validate({ table: "methods", include_bytecode: true })).toBe(true);
+  expect(validate({ table: "methods", path: "Example.class" })).toBe(false);
+});
+
 it("does not move a closed allOf member's property scope onto another member", () => {
   expectWidening(
     {
@@ -373,13 +399,11 @@ describe("product-union factoring and safe-integer bounds", () => {
         ],
       },
       collapsed: {
-        oneOf: [
-          ...["fast", "deep"].map((mode) => ({
-            type: "object",
-            properties: { mode: { const: mode }, limit: { type: "integer" } },
-            required: ["mode"],
-          })),
-        ],
+        oneOf: ["fast", "deep"].map((mode) => ({
+          type: "object",
+          properties: { mode: { const: mode }, limit: { type: "integer" } },
+          required: ["mode"],
+        })),
       },
     });
     expect(schema.properties).toEqual({

@@ -124,7 +124,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   })) satisfies Bind<NativeInitializersService>,
   elfUnwindRanges: ((service) => ({
     inspect_elf_unwind_ranges: {
-      admission: "sdk",
+      admission: "application",
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<ElfUnwindRangesService>,

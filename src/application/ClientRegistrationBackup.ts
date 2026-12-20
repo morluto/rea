@@ -30,6 +30,7 @@ const restrictExistingBackup = (
       path: backupPath,
       detail: "The existing client configuration backup is not a regular file.",
     });
+  if (existing.nlink > 1) return ok(undefined);
   try {
     chmodSync(backupPath, 0o600);
   } catch (cause: unknown) {

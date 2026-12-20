@@ -1,6 +1,7 @@
 """Check website references, search metadata and the sole production publisher."""
 
 from functools import cache
+from lzma import LZMAError
 from os import SEEK_END
 from pathlib import Path
 import json
@@ -15,8 +16,8 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website_references import html_named_anchors, render_markdown
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+from website_references import html_named_anchors, render_markdown, valid_html_id
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
     css_references,
@@ -69,7 +70,7 @@ def markdown_ids(source):
             for child in token.children or ():
                 if child.type == "html_inline":
                     parser.feed(child.content)
-        if token.type != "heading_open" or parser.template_depth:
+        if token.type != "heading_open" or parser.template_depth or parser.cdata_elem is not None:
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")
@@ -159,7 +160,7 @@ def check_repository_links(root):
         source = markdown_source(path)
         if source is not None:
             sources[path] = list(markdown_references(source))
-    for path in sorted((root / "website/public").rglob("*.html")):
+    for path in html_documents(root / "website/public"):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
             continue
@@ -195,7 +196,7 @@ def check_repository_links(root):
                 if repository_kind == "blob" and not repository_path and match["qualifier"] is None:
                     continue
                 target = resolve_target(root / repository_path, label, reference)
-            elif url.scheme or url.netloc or path.suffix == ".html":
+            elif url.scheme or url.netloc or path.suffix.lower() == ".html":
                 continue
             elif url.path.startswith("/"):
                 target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)
@@ -229,6 +230,7 @@ class HtmlReferences(PageMetadata):
         self.named_anchors = ()
         self.references = []
         self.duplicate_ids = []
+        self.invalid_ids = []
         self.canonicals = []
         self.lang = None
         self.direction = None
@@ -237,10 +239,14 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.textless_ids = {}
         self.aria_targets = []
+        self.owner_by_id = {}
+        self.ownership_errors = []
         self.form_targets = []
-        self.header_ids = set()
+        self.header_ids = {}
         self.header_targets = []
+        self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
         self.command_targets = []
@@ -282,6 +288,8 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
+        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
+            self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
@@ -307,15 +315,26 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
+                self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
-            if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
-                self.image_map_targets.append(attributes["usemap"])
-            if tag == "th" and identifier:
-                self.header_ids.add(identifier)
+            if tag == "img" and "usemap" in attributes:
+                self.image_map_targets.append(attributes["usemap"] or "")
+            if tag in ("td", "th"):
+                table = next((element for element in reversed(elements) if element[:2] == ("table", "html")), None)
+                if tag == "th" and identifier:
+                    self.header_ids[identifier] = table
             if tag in ("td", "th") and attributes.get("headers"):
+                seen = set()
                 for target in HTML_IDREF_TOKENS.findall(attributes["headers"]):
-                    self.header_targets.append((tag, target))
+                    if target in seen:
+                        self.header_errors.append(f"repeated {tag}[headers] target: {target}")
+                    elif tag == "th" and target == identifier:
+                        self.header_errors.append(f"th[headers] references itself: {target}")
+                    else:
+                        self.header_targets.append((tag, target, table))
+                    seen.add(target)
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
             if "popovertarget" in attributes and (
@@ -328,17 +347,25 @@ class HtmlReferences(PageMetadata):
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
                 self.datalist_ids.add(identifier)
-            if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and attributes.get("form"):
-                self.form_targets.append((f"{tag}[form]", attributes["form"]))
-            if tag == "label" and attributes.get("for"):
-                self.form_targets.append(("label[for]", attributes["for"]))
+            if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and "form" in attributes:
+                self.form_targets.append((f"{tag}[form]", attributes["form"] or ""))
+            if tag == "label" and "for" in attributes:
+                self.form_targets.append(("label[for]", attributes["for"] or ""))
             if tag == "output" and attributes.get("for"):
                 for target in HTML_IDREF_TOKENS.findall(attributes["for"]):
                     self.form_targets.append(("output[for]", target))
-            if tag == "input" and attributes.get("list"):
-                self.form_targets.append(("input[list]", attributes["list"]))
+            if tag == "input" and "list" in attributes:
+                self.form_targets.append(("input[list]", attributes["list"] or ""))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
+        if owns := attributes.get("aria-owns"):
+            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
+                if target == identifier:
+                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
+                elif target in self.owner_by_id:
+                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
+                else:
+                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -348,6 +375,18 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def ownership_cycles(self):
+        visited = set()
+        for start in self.owner_by_id:
+            current = start
+            chain = set()
+            while current in self.owner_by_id and current not in visited:
+                chain.add(current)
+                visited.add(current)
+                current = self.owner_by_id[current]
+            if current in chain:
+                yield current
 
     def handle_stylesheet(self, text):
         self.style_references.extend(css_references(text))
@@ -394,7 +433,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
             errors.append(f"{label}: needs lang={expected_language} and exactly one h1")
         if page.h1_count != 1:
             errors.append(f"{label}: needs exactly one h1")
-        if expected_language in ("ar", "fa") and not page.translation_fallback and page.direction != "rtl":
+        if expected_language in ("ar", "fa") and not page.translation_fallback and (page.direction or "").lower() != "rtl":
             errors.append(f"{label}: needs dir=rtl")
         if label in NOTES_FIXTURES and not page.noindex:
             errors.append(
@@ -502,8 +541,11 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
             errors.append(
                 "sitemap.xml: must contain each indexable page once, using its rea.tools URL"
             )
-        if any(
-            len(entry) != 1 or entry[0].tag != f"{namespace}loc" for entry in sitemap
+        if (sitemap.text or "").strip() or any(
+            (entry.text or "").strip() or (entry.tail or "").strip()
+            or len(entry) != 1 or entry[0].tag != f"{namespace}loc"
+            or len(entry[0]) or (entry[0].tail or "").strip()
+            for entry in sitemap
         ):
             errors.append(
                 "sitemap.xml: keep entries to loc; do not invent lastmod or add priority/changefreq"
@@ -555,6 +597,34 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
             errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
+
+
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def check_guide_index(path, site, errors):
+    label = path.relative_to(site).as_posix()
+    source = read_utf8(path, label, errors)
+    if source is None:
+        return
+    try:
+        guides = json.loads(source, parse_constant=reject_json_constant)
+    except ValueError as error:
+        errors.append(f"{label}: invalid JSON: {error}")
+        return
+    if not isinstance(guides, list):
+        errors.append(f"{label}: expected a list of guides")
+        return
+    for position, guide in enumerate(guides, 1):
+        if not (
+            isinstance(guide, dict)
+            and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
+            and isinstance(guide.get("sections"), list)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+                    for pair in guide["sections"])
+        ):
+            errors.append(f"{label}: invalid guide at position {position}")
 
 
 def check_site(site):
@@ -621,7 +691,7 @@ def check_site(site):
         if is_use_target and target is not None and url.fragment and (url.path or not url.query):
             sprite_links.append((label, reference, target, unquote(url.fragment)))
 
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is None:
@@ -637,6 +707,7 @@ def check_site(site):
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
+    checked_indexes = set()
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
@@ -651,15 +722,25 @@ def check_site(site):
                 checked = checked_reference(values[0], label, errors)
                 if checked is None or check_local_reference(path, label, *checked) != expected:
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
+                elif expected not in checked_indexes:
+                    checked_indexes.add(expected)
+                    check_guide_index(expected, site, errors)
+        for identifier in page.invalid_ids:
+            errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
+        errors.extend(f"{label}: {error}" for error in page.ownership_errors)
+        for identifier in page.ownership_cycles():
+            errors.append(f"{label}: aria-owns cycle involving {identifier}")
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
         for attribute, target in page.form_targets:
-            if target not in page.ids:
+            if not target.strip(" \t\n\r\f"):
+                errors.append(f"{label}: empty form association {attribute}")
+            elif target not in page.ids:
                 errors.append(f"{label}: missing form association {attribute}: {target}")
             elif attribute == "label[for]" and target in page.non_labelable_ids:
                 errors.append(f"{label}: form association {attribute} requires a labelable element: {target}")
@@ -667,13 +748,18 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
-        for tag, target in page.header_targets:
+        errors.extend(f"{label}: {error}" for error in page.header_errors)
+        for tag, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
             elif target not in page.header_ids:
                 errors.append(f"{label}: {tag}[headers] requires a header cell: {target}")
+            elif page.header_ids[target] is not table:
+                errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
         for target in page.image_map_targets:
-            if target[1:] not in page.image_maps:
+            if not target.startswith("#") or len(target) == 1:
+                errors.append(f"{label}: invalid usemap: {target!r}")
+            elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
         for target in page.command_targets:
             if not target:
@@ -692,6 +778,8 @@ def check_site(site):
                 errors.append(f"{label}: empty copy target")
             elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
+            elif identifier in page.textless_ids:
+                errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
             check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
@@ -720,6 +808,8 @@ def check_site(site):
             identifier = element.get("id")
             if identifier is None:
                 continue
+            if not HTML_IDREF_TOKENS.fullmatch(identifier):
+                errors.append(f"{label}: invalid SVG ID {identifier!r}")
             if identifier in identifiers:
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
@@ -730,7 +820,8 @@ def check_site(site):
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    indexable, metadata_errors = check_search_metadata(site, pages, unreadable, resolve_target=resolve_target)
+    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
+    indexable, metadata_errors = check_search_metadata(site, search_pages, unreadable, resolve_target=resolve_target)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 
@@ -797,7 +888,7 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (DeflateError, EOFError, OSError, UnicodeDecodeError) as error:
+                except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:
