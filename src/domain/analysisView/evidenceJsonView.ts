@@ -93,12 +93,24 @@ interface CacheEntry {
   readonly codeUnits: number;
 }
 
+interface EvidenceJsonCursor {
+  readonly parts: Generator<string>;
+  position: number;
+  from: number;
+  chunks: readonly string[];
+  starts: readonly number[];
+}
+
+const evidenceJsonCursor = (evidence: Evidence): EvidenceJsonCursor => ({
+  parts: jsonParts(evidence),
+  position: 0,
+  from: 0,
+  chunks: [],
+  starts: [],
+});
+
 class EvidenceJsonWindow {
-  #parts: Generator<string>;
-  #position = 0;
-  #from = 0;
-  #chunks: readonly string[] = [];
-  #starts: readonly number[] = [];
+  #cursor: EvidenceJsonCursor | undefined;
 
   constructor(
     evidence: Evidence,
@@ -108,43 +120,62 @@ class EvidenceJsonWindow {
       readonly document: SerializedEvidenceJson;
     },
   ) {
-    this.#parts = jsonParts(evidence);
+    this.#cursor = evidenceJsonCursor(evidence);
   }
 
-  read(evidence: Evidence, from: number, to: number): SerializedEvidenceJson {
+  *readSteps(
+    evidence: Evidence,
+    from: number,
+    to: number,
+  ): Generator<void, SerializedEvidenceJson> {
     const initial = this.initial;
     if (from >= initial.from && to <= initial.to) return initial.document;
     const { totalLength } = initial.document;
-    if (from < this.#from) {
-      this.#parts = jsonParts(evidence);
-      this.#position = 0;
-      this.#chunks = [];
-      this.#starts = [];
+    let cursor = this.#cursor;
+    this.#cursor = undefined;
+    if (cursor === undefined || from < cursor.from) {
+      cursor?.parts.return(undefined);
+      cursor = evidenceJsonCursor(evidence);
     }
-    this.#from = from;
-    const chunks: string[] = [];
-    const starts: number[] = [];
-    for (let index = 0; index < this.#chunks.length; index += 1) {
-      const chunk = this.#chunks[index]!;
-      const start = this.#starts[index]!;
-      if (start + chunk.length > from) {
-        chunks.push(chunk);
-        starts.push(start);
+    let saved = false;
+    try {
+      const chunks: string[] = [];
+      const starts: number[] = [];
+      for (let index = 0; index < cursor.chunks.length; index += 1) {
+        const chunk = cursor.chunks[index]!;
+        const start = cursor.starts[index]!;
+        if (start + chunk.length > from) {
+          chunks.push(chunk);
+          starts.push(start);
+        }
       }
-    }
-    while (this.#position < Math.min(to, totalLength)) {
-      const part = this.#parts.next();
-      if (part.done) break;
-      const start = this.#position;
-      this.#position += part.value.length;
-      if (this.#position > from) {
-        chunks.push(part.value);
-        starts.push(start);
+      const end = Math.min(to, totalLength);
+      let nextYield = cursor.position + SCAN_YIELD_CODE_UNITS;
+      while (cursor.position < end) {
+        const part = cursor.parts.next();
+        if (part.done) break;
+        const start = cursor.position;
+        cursor.position += part.value.length;
+        if (cursor.position > from) {
+          chunks.push(part.value);
+          starts.push(start);
+        }
+        if (cursor.position >= nextYield) {
+          nextYield = cursor.position + SCAN_YIELD_CODE_UNITS;
+          yield;
+        }
       }
+      if (this.#cursor === undefined) {
+        cursor.from = from;
+        cursor.chunks = chunks;
+        cursor.starts = starts;
+        this.#cursor = cursor;
+        saved = true;
+      }
+      return { chunks, starts, totalLength };
+    } finally {
+      if (!saved) cursor.parts.return(undefined);
     }
-    this.#chunks = chunks;
-    this.#starts = starts;
-    return { chunks, starts, totalLength };
   }
 }
 
@@ -202,7 +233,7 @@ export class EvidenceJsonSerializationCache {
     const to = offset + window + WINDOW_MARGIN_CODE_UNITS;
     const activeWindow = this.#windows.get(evidence);
     if (activeWindow !== undefined)
-      return activeWindow.read(evidence, from, to);
+      return yield* activeWindow.readSteps(evidence, from, to);
 
     const document = yield* scanSerializedChunks(
       evidence,
