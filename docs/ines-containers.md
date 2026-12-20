@@ -27,9 +27,8 @@ set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
 The reported offset of 0 marks the start of the header. Obtain a complete
 dump before interpreting mapper flags or extracting PRG and CHR regions.
 
-A file named `.nes` that ends after `N`, `NE`, or `NES` also reports a
-truncated header. This uses both the file name and the bytes through the
-end of the file.
+Selecting a `.nes` path reports a truncated header if the file ends after
+`N`, `NE`, or `NES`. The selected name can come from a symlink.
 
 With `detail` omitted, a successful CLI inspection can return a summary
 when the complete Evidence exceeds the

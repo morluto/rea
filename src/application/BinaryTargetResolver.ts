@@ -517,11 +517,10 @@ const readOpenedBinaryTarget = async (
   // database selection keeps the caller's chosen interpretation. Formats
   // recognized by a fixed content signature (iNES, UEFI, plist, ISO 9660)
   // outrank a `.hop` suffix.
-  const classificationPath = artifactNameForClassification(classifiedAs, path);
   const recognizedArtifact =
     targetKind === "database"
       ? undefined
-      : await detectArtifactFormat(classificationPath, source, signal, path);
+      : await detectArtifactFormat(classifiedAs, source, signal, path);
   const artifactFormat =
     typeof recognizedArtifact === "object"
       ? recognizedArtifact.kind
@@ -772,7 +771,7 @@ const zipRootFormatByContent = async (
 };
 
 const detectArtifactFormat = async (
-  path: string,
+  selectedPath: string,
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
@@ -783,10 +782,14 @@ const detectArtifactFormat = async (
 > => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
-  const lower = path.toLowerCase();
   const magic = Buffer.from(
     await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
   );
+  const path = artifactNameForClassification(selectedPath, sourcePath, {
+    prefix: magic,
+    fileSize: initial.size,
+  });
+  const lower = path.toLowerCase();
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",

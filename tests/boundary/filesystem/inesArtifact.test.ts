@@ -5,6 +5,7 @@ import {
   mkdir,
   open,
   readFile,
+  symlink,
   unlink,
   utimes,
   writeFile,
@@ -95,6 +96,30 @@ it.each(["N", "NE", "NES"])(
     });
   },
 );
+
+it("keeps the selected .nes name for a cut signature through a symlink", async () => {
+  const root = await createTestTempDirectory("rea-ines-cut-signature-alias-");
+  const target = join(root, "payload");
+  const path = join(root, "cut.NES");
+  await writeFile(target, Buffer.from("NES"));
+  await symlink(target, path);
+
+  const [resolved, inventory] = await Promise.allSettled([
+    parseBinaryTarget(path),
+    inventoryArtifact(path),
+  ]);
+  expect(resolved).toMatchObject({
+    status: "fulfilled",
+    value: { ok: true, value: { kind: "archive", format: "ines" } },
+  });
+  expect(inventory).toMatchObject({
+    status: "rejected",
+    reason: {
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "ines", field: "header" },
+    },
+  });
+});
 
 it.each(["N", "NE", "NES"])(
   "keeps %j in a text file or a partial read out of the iNES reader",
