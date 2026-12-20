@@ -35,7 +35,14 @@ Root `format_metadata` has kind `mql-program`:
 | `body`                  | `offset` and `length` of the opaque span from 0x2E8 to the resource table, or to the end of the file        |
 | `resource_count`        | Declared resource records                                                                                   |
 | `resource_section`      | `offset` and `length` of the resource table and payloads, or null without resources                         |
-| `unknown_header_fields` | Nonzero header values of unknown meaning, with their `offset`, `width` and `value`; omitted fields are zero |
+| `unknown_header_fields` | Nonzero header values of unknown meaning, with their `offset`, `width` and `value`; zero values are omitted |
+
+For EX4, `unknown_header_fields` includes the unsigned little-endian word at
+`0xA0` when its value is nonzero. Its width is four bytes. In two compilations
+of the same source with build value 2425, the value fell within the compilation
+window when interpreted as Unix seconds. Its meaning across builds is unverified.
+The stored body lengths also differed between those compilations, so a change
+in body size alone does not establish a source change.
 
 Type codes 1, 2 and 4 are `script`, `expert` and `indicator` in both
 containers. Code 3 is `library` in EX4; no EX5 library was examined, so code 3
@@ -49,7 +56,9 @@ the samples. For EX4 it was 2421 while the MetaTrader 4 terminal reported build
 `version` is a 64-byte slot at 0x2A8. A slot's `state` is `declared`, `empty`
 when the program did not declare it, or `malformed` when the slot is not
 well-formed UTF-16LE; `text` is null unless the state is `declared`. The header
-blocks at 0x20 to 0x2F and 0x78 to 0xA7 are opaque and are not reported.
+block from 0x20 to 0x2F is opaque and unreported in both formats. The same
+applies to 0x78 to 0xA7 in EX5. In EX4, the only field reported in that range
+is the four-byte value at 0xA0 to 0xA3, and only when it is nonzero.
 
 `#property description`, inputs, function names and other source facts are not
 in the readable header. Recovering them would require decrypting the body,
