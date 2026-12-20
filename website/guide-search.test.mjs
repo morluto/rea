@@ -402,3 +402,50 @@ await test("Arabic guide search matches headings with optional vowel marks", asy
   await page.getByText("No matching guides").waitFor({ timeout: 3000 });
   assert.equal(await link.count(), 0);
 });
+
+await test("Persian guide search finds headings without typing a half-space", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  await page.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (
+      ![
+        "/fa/get-started/",
+        "/fa/guide-search.json",
+        "/assets/guide-search.js",
+      ].includes(pathname)
+    )
+      return route.abort();
+    const file = pathname.endsWith("/") ? pathname + "index.html" : pathname;
+    return route.fulfill({
+      path: fileURLToPath(new URL("_site" + file, import.meta.url)),
+    });
+  });
+  await page.goto(origin + "/fa/get-started/");
+  const input = page.getByRole("searchbox");
+  const link = page.locator('.guide-search a[href$="/#ida"]');
+  for (const query of [
+    "راهاندازی IDA",
+    "راه\u200cاندازی IDA",
+    "راه اندازی IDA",
+  ]) {
+    await input.fill(query);
+    await page
+      .locator(".guide-search [role=status]")
+      .filter({ hasText: /\S/ })
+      .waitFor({ timeout: 3000 });
+    assert.equal(await link.count(), 1, query);
+    assert.ok((await link.textContent()).startsWith("راه\u200cاندازی IDA"));
+    assert.equal(
+      await link.getAttribute("href"),
+      origin + "/fa/guides/ghidra-ida-ai-agent/#ida",
+    );
+  }
+  await input.fill("\u200c");
+  await page.getByText("No matching guides").waitFor({ timeout: 3000 });
+  assert.equal(await page.locator(".guide-search a").count(), 0);
+});

@@ -66,6 +66,13 @@ address alone, decoding stays inside the starting load's contiguous
 file-mapped prefix. A conflict later in that span leaves earlier complete
 records available and limits the reported range to the admitted bytes.
 
+Check `coverage.status` before interpreting an empty `imports` array. On a
+stripped image without `SHT_DYNSYM`, REA needs a symbol count from `DT_HASH`
+or `DT_GNU_HASH`. If both are missing, or the only hash table is a GNU table
+with all buckets empty, REA reports `partial` coverage and a
+`table_unavailable` issue for the symbol count. The `needed` array can still
+list every declared library even though the imports remain unknown.
+
 A missing `PT_DYNAMIC` is an observed empty load-time dependency inventory. It
 is not proof another overlay or container carried dynamic linking metadata.
 `DT_*` entries are the load-time facts. A section header can locate a table

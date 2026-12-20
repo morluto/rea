@@ -106,6 +106,14 @@ The entries differ in `table_kind` (`program` and `section`). The debug
 file report lists both sources in `build_id.sources` but only one
 identifier in `build_id.ids`.
 
+When two FDO entries have matching `descriptor.sha256` values but only one
+has decoded metadata, compare `descriptor.location` and `fdo.issue`.
+For example, a package note with a 33,000-character ASCII `name` shared by
+`PT_NOTE` and `SHT_NOTE` is decoded once. The second entry exceeds the
+64 KiB projected JSON allowance. Two copies of the same note at different
+file offsets instead exhaust the 64 KiB descriptor decode allowance on the
+second copy. Both cases can have `complete` table coverage.
+
 A missing table list is observed absence of those declarations. It is not proof
 the image never carried notes in another container or overlay.
 

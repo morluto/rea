@@ -19,7 +19,7 @@ const bridgeRefusal = (
   message: string,
   requiredValue: number,
 ): GhidraSessionError =>
-  new GhidraSessionError(
+  GhidraSessionError.create(
     "remote",
     message,
     {},
@@ -216,7 +216,14 @@ it.each([
       (requested, input) =>
         Promise.resolve(
           requested === operation
-            ? err(new GhidraSessionError("remote", message, {}, { remoteCode }))
+            ? err(
+                GhidraSessionError.create(
+                  "remote",
+                  message,
+                  {},
+                  { remoteCode },
+                ),
+              )
             : ok(ghidraFixtureResult(requested, input)),
         ),
     );
@@ -548,7 +555,7 @@ it("reports a type chained deeper than Ghidra's stack admits as a fixed ceiling"
       Promise.resolve(
         requested === "define_native_data_types"
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 message,
                 {},
@@ -666,7 +673,7 @@ it.each(["annotate_native_function", "define_native_data_types"] as const)(
         Promise.resolve(
           requested === operation
             ? err(
-                new GhidraSessionError(
+                GhidraSessionError.create(
                   "remote",
                   message,
                   {},

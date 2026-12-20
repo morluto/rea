@@ -12,10 +12,23 @@ interface ClosureFrame {
   next: number;
 }
 
+type ClosureCache = Map<string, true | EvidenceIntegrityError>;
+
+const rememberBrokenPath = (
+  cache: ClosureCache,
+  pending: readonly ClosureFrame[],
+  error: EvidenceIntegrityError,
+): void => {
+  for (const { ids, next } of pending) {
+    const id = ids[next];
+    if (id !== undefined) cache.set(id, error);
+  }
+};
+
 const visitClosure = (
   lookup: Lookup,
   seedIds: readonly string[],
-  knownComplete?: ReadonlySet<string>,
+  cache?: ClosureCache,
   collect?: (record: Evidence) => void,
 ): Result<Set<string>, EvidenceIntegrityError> => {
   const visited = new Set<string>();
@@ -28,18 +41,20 @@ const visitClosure = (
       continue;
     }
     const evidenceId = frame.ids[--frame.next];
-    if (
-      evidenceId === undefined ||
-      visited.has(evidenceId) ||
-      knownComplete?.has(evidenceId)
-    )
-      continue;
-    const evidence = resolveEvidenceInput(
-      { kind: "retained-evidence", evidence_id: evidenceId },
-      lookup,
-      "retained-closure",
-    );
+    if (evidenceId === undefined || visited.has(evidenceId)) continue;
+    const known = cache?.get(evidenceId);
+    if (known === true) continue;
+    const evidence =
+      known === undefined
+        ? resolveEvidenceInput(
+            { kind: "retained-evidence", evidence_id: evidenceId },
+            lookup,
+            "retained-closure",
+          )
+        : err(known);
     if (!evidence.ok) {
+      if (cache !== undefined)
+        rememberBrokenPath(cache, pending, evidence.error);
       if (collect === undefined) return evidence;
       failure ??= evidence.error;
       visited.add(evidenceId);
@@ -86,21 +101,15 @@ export const resolveInvestigationEvidenceClosure = (
 export const createInvestigationEvidenceClosureChecker = (
   reader: Pick<EvidenceReader, "evidenceForAnalysis">,
 ): ((seedIds: readonly string[]) => boolean) => {
-  const complete = new Set<string>();
-  const incomplete = new Set<string>();
+  const cache: ClosureCache = new Map();
   return (seedIds) => {
-    const single = seedIds.length === 1 ? seedIds[0] : undefined;
-    if (single !== undefined && incomplete.has(single)) return false;
     const visited = visitClosure(
       (id) => reader.evidenceForAnalysis(id),
       seedIds,
-      complete,
+      cache,
     );
-    if (!visited.ok) {
-      if (single !== undefined) incomplete.add(single);
-      return false;
-    }
-    for (const id of visited.value) complete.add(id);
+    if (!visited.ok) return false;
+    for (const id of visited.value) cache.set(id, true);
     return true;
   };
 };
