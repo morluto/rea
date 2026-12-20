@@ -144,7 +144,12 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
   if (metadata !== candidate) await discard(metadata);
   if (!metadata?.ok || mediaType(metadata) === "text/html") {
     await discard(candidate);
-    return { unavailable: !metadata || metadata.status >= 500 };
+    return {
+      unavailable:
+        !metadata ||
+        [408, 429].includes(metadata.status) ||
+        metadata.status >= 500,
+    };
   }
   return { candidate };
 }
