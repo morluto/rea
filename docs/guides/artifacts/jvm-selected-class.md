@@ -110,7 +110,9 @@ missing.
 
 An invalid `Code` exception table yields `bytecode.status: "unavailable"`
 with `reason: "malformed-code"`, even when the code array itself is readable.
-The method declaration remains available.
+The method declaration remains available. The
+[MCP reference](../../reference/mcp-contracts.md#offline-jvm-field-and-method-declarations)
+spells out the exception-table bounds.
 
 For example, in a Java 8 build of `sample/Example`, the instance method
 `public int read(int arg) { return arg + 3; }` produced `1b0660ac`. For a
