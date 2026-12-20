@@ -187,6 +187,8 @@
 
 - Discover indexable website pages once for both the sitemap and Markdown downloads.
 
+- Refuse website draft routes that would turn a published Markdown download into a directory, including translated routes. [#22373](https://github.com/morluto/rea/pull/22373). Thanks @ShuaixinHuang.
+
 - Report a .NET resource set cut inside its four-byte magic as truncated. Thanks @Plastic-time.
 
 - Resolve each runtime script path once per page when collecting website translation messages. [#21559](https://github.com/morluto/rea/pull/21559). Thanks @ShuaixinHuang.
