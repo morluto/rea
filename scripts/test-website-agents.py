@@ -310,6 +310,28 @@ class AgentPublishingChecks(unittest.TestCase):
             reference.write_text("Second revision")
             self.assertNotEqual(build()["digest"], before["digest"])
 
+    def test_table_images_survive_download_and_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main>'
+                            '<section class="article-section" id="demo"><h2>Guide</h2>'
+                            '<table><tr><th><img src="key.png" alt="Key"></th><th>Result</th></tr>'
+                            '<tr><td><a href="full.png"><img src="small chart.png" alt="A | B"></a></td>'
+                            '<td>Ready</td></tr></table></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            parser = MarkdownIt().enable("table")
+            base = "https://rea.tools/guides/demo/"
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(parser.render(content), "html.parser")
+                self.assertEqual([img["src"] for img in rendered.select("table img")],
+                                 [base + "key.png", base + "small%20chart.png"])
+                self.assertEqual(rendered.select_one("td a")["href"], base + "full.png")
+                self.assertEqual(rendered.select_one("td img")["alt"], "A | B")
+                self.assertEqual(rendered.select_one("td:last-child").text, "Ready")
+
     def test_duplicate_manifest_keys_fail_before_writing_discovery_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

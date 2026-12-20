@@ -93,6 +93,11 @@ class ReadingMarkdown(MarkdownConverter):
                 code.extend(list(sibling.contents))
         return super().convert_soup(main)
 
+    def convert_img(self, el, text, parent_tags):
+        if not parent_tags.isdisjoint(("th", "td")):
+            parent_tags = parent_tags - {"_inline"}
+        return super().convert_img(el, text, parent_tags)
+
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = escape_dash_lines(text)
