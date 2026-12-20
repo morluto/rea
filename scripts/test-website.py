@@ -2266,6 +2266,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
+    def test_new_page_cannot_turn_a_published_markdown_download_into_a_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guides").mkdir(parents=True)
+            (site / "guides/index.html").write_text("<main>Guide</main>")
+            templates = root / "website/templates"
+            templates.mkdir()
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+            ):
+                for route in ("guides/index.md/demo", "fr/guides/index.md/demo"):
+                    with self.subTest(route=route), self.assertRaisesRegex(ValueError, "guides/index.md"):
+                        WEBSITE.new_page(root, route, "Demo", "Guide")
+                    self.assertFalse((site / route).parent.exists())
+                self.assertTrue(WEBSITE.new_page(root, "guides/other.md/demo", "Demo", "Guide").is_file())
+
     def test_new_page_preserves_guide_index_routes_across_editions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

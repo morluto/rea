@@ -763,6 +763,15 @@ def new_page(root, route, title, description):
     inventory = languages(root)
     edition_codes = {language["code"].casefold() for language in inventory[1:]}
     edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    markdown_parents = {
+        parent for route_path in (folded, edition_route)
+        for parent in route_path.parents if parent.suffix == ".md"
+    }
+    if markdown_parents:
+        for page in reading_pages(site):
+            download = page.relative_to(site).with_suffix(".md")
+            if PurePosixPath(download.as_posix().casefold()) in markdown_parents:
+                raise ValueError(f"{download.as_posix()} is a generated Markdown file. Choose another route.")
     if edition_route.is_relative_to(GUIDE_INDEX_PATH):
         raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
     if alias in edition_codes:
