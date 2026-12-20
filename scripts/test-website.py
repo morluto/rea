@@ -6310,6 +6310,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("runtime", "Save"), keys)
             self.assertIn("Save", read_runtime(root))
 
+    def test_runtime_rejects_unpublishable_labels_at_the_call_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/player.js"
+            script.parent.mkdir(parents=True)
+            for literal in ('""', r'" \t "', r'"\ud800"', r'"bad\u0000label"'):
+                script.write_text(f't("Start");\nt({literal});')
+                with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "assets/player.js:2:"):
+                    read_runtime(root)
+            script.write_text(r't("Start \ud83d\ude80");')
+            self.assertIn("Start 🚀", read_runtime(root))
+
     def test_runtime_errors_identify_script_and_call_line(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
