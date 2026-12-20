@@ -648,6 +648,25 @@ through `runOwnedCommand` so the tool starts under an owner. Scripts that still
 call `execFile` directly are known debt. Migrate them separately; a new or
 touched verifier uses these helpers.
 
+### Snapshot rollback fixture controls
+
+Run `node scripts/verify-rollback-fixture.mjs` on macOS or Linux with the
+pinned Node.js version. It writes a JSON manifest to stdout after fixture
+cleanup. Redirect stdout to a location outside the fixture when keeping the
+manifest.
+
+The control checks one declared marker file and one owned process before and
+after teardown. It checks the same captured process identity both times and
+reports an unknown state when inspection cannot establish whether that
+process is present. The control passes only when both resources are present
+before teardown and absent afterward.
+
+The manifest records the host OS build source and version. Its
+`local_fixture_cleanup` scope leaves the snapshot ID and guest permission,
+Keychain, quarantine, and credential results unknown. Guest rollback
+qualification needs two restores of the declared snapshot and observations
+of those fixture states after each restore.
+
 ## CodeQL production scope
 
 [The production configuration](https://github.com/morluto/rea/blob/main/.github/codeql/production.yml) excludes
