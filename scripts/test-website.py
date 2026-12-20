@@ -2251,6 +2251,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     page = WEBSITE.new_page(root, route, "Guide", "Example")
                     self.assertTrue(page.is_file())
 
+    def test_new_page_cleanup_preserves_creation_and_write_failure(self):
+        with website_project("public", "templates") as root:
+            page = root / "website/public/blog/cleanup/index.html"
+            with (
+                patch.object(WEBSITE.shutil, "rmtree", side_effect=OSError("staging locked")),
+                patch.object(Path, "write_text", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(OSError, "disk full") as failed,
+            ):
+                WEBSITE.new_page(root, "blog/cleanup", "Demo", "Example")
+            self.assertFalse(page.exists())
+            self.assertIn("staging locked", failed.exception.__notes__[0])
+            with (
+                patch.object(WEBSITE.shutil, "rmtree", side_effect=OSError("staging locked")),
+                self.assertRaisesRegex(OSError, "staging locked") as created,
+            ):
+                WEBSITE.new_page(root, "blog/cleanup", "Demo", "Example")
+            self.assertTrue(page.is_file())
+            self.assertIn(f"Created {page.relative_to(root)}", created.exception.__notes__[0])
+            self.assertIn(".new-page-", created.exception.__notes__[0])
+
     def test_new_page_failed_write_leaves_the_route_available(self):
         with website_project("public", "templates") as root:
             page = root / "website/public/blog/write-failure/index.html"
@@ -2269,40 +2289,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(WEBSITE.new_page(root, "blog/write-failure", "Demo", "Example"), page)
             self.assertIn("</html>", page.read_text(encoding="utf-8"))
 
-    def test_new_page_reports_publication_and_retained_staging_after_cleanup_failure(self):
-        for write_fails, cleanup, status in (
-            (False, OSError("staging locked"), 1),
-            (True, OSError("staging locked"), 1),
-            (False, KeyboardInterrupt(), 130),
-        ):
-            with self.subTest(write_fails=write_fails, cleanup=type(cleanup)), website_project("public", "templates") as root:
-                page = root / "website/public/blog/cleanup/index.html"
-                retained = []
-
-                def fail_cleanup(directory, *args, **kwargs):
-                    retained.append(Path(directory))
-                    raise cleanup
-
-                with (
-                    patch.object(sys, "argv", ["website.py", "new-page", "blog/cleanup", "--title", "Demo", "--description", "Example"]),
-                    patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
-                    patch.object(shutil, "rmtree", side_effect=fail_cleanup),
-                    contextlib.redirect_stderr(io.StringIO()) as error,
-                    contextlib.ExitStack() as stack,
-                ):
-                    if write_fails:
-                        stack.enter_context(patch.object(Path, "write_text", side_effect=OSError("disk full")))
-                    self.assertEqual(WEBSITE.main(), status)
-                staging, = retained
-                self.assertTrue(staging.is_dir())
-                self.assertEqual(staging.parent, root / "website")
-                self.assertIn(str(staging), error.getvalue())
-                self.assertEqual(page.is_file(), not write_fails)
-                if write_fails:
-                    self.assertIn("disk full", error.getvalue())
-                else:
-                    self.assertIn("Created website/public/blog/cleanup/index.html", error.getvalue())
-                    self.assertIn("</html>", page.read_text(encoding="utf-8"))
+    def test_new_page_reports_the_created_page_when_staging_cleanup_is_interrupted(self):
+        with website_project("public", "templates") as root:
+            page = root / "website/public/blog/cleanup/index.html"
+            with (
+                patch.object(sys, "argv", ["website.py", "new-page", "blog/cleanup", "--title", "Demo", "--description", "Example"]),
+                patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                patch.object(shutil, "rmtree", side_effect=KeyboardInterrupt()),
+                contextlib.redirect_stderr(io.StringIO()) as error,
+            ):
+                self.assertEqual(WEBSITE.main(), 130)
+            staging, = (root / "website").glob(".new-page-*")
+            self.assertIn(str(staging), error.getvalue())
+            self.assertIn(f"Created {page.relative_to(root)}", error.getvalue())
+            self.assertIn("</html>", page.read_text(encoding="utf-8"))
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
