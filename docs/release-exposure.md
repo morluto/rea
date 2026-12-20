@@ -95,6 +95,24 @@ Node and `nodejs` shebang scripts are examined for source-map directives even wi
 
 A map read counts against the source-map allowance when it starts, so an oversized or unreadable `.map` uses a read as a parsed one does. A sibling `.map` beside a selected file spends the same allowance, after the selected artifact has been read, and past it only the bounded header is read. A sibling whose header can begin a JSON object is then counted as skipped. A sibling `.map` that a selected HTML file loads as a script, or whose header is an ELF, Mach-O, or PE image, is not a linker map. A `.map` too large to parse is a linker map when its header cannot begin a JSON object. A larger `.map` that begins as JSON, or that has a JavaScript name such as `app.js.map`, is counted as skipped. `native.debug_companions` identifies a companion from its name or from a `.map` body that is not a source map, so its `exposed` result has `inferred` confidence. A symlink with a companion name counts by that name, and its target is not read. A symlink named as a source map, script, HTML, SVG, or CSS file is counted as skipped, whatever it points at, because links are not followed and that name is all the audit knows of what it would load. The target can still be scanned as a member under its own name, where a name such as `payload` is not read for map directives.
 
+## Identify which check counted a generic map
+
+An unparsed `.map` does not automatically count as a linker map. For
+example, run `rea audit-release-exposure ./dist --fail-on medium --json`
+on a directory containing only `bundle.map`. Keep the filename fixed and
+compare the results for three different contents.
+
+| Contents of `bundle.map`                         | `javascript.source_maps` | `native.debug_companions` | Exit |
+| ------------------------------------------------ | ------------------------ | ------------------------- | ---- |
+| Version 3 source map with one source and no text | `exposed`                | `not_observed`            | 3    |
+| Version 3 index map with an external section URL | `unknown`                | `not_observed`            | 0    |
+| Linker output starting with `Archive member`     | `not_observed`           | `exposed`                 | 3    |
+
+The external section leaves `observation.counts.unparsed` at 1 for the
+source map check. Inspect that count even on exit 0. On exit 3, use the
+exposed check's ID to decide whether to investigate JavaScript packaging
+or native debug files.
+
 ## Status
 
 `exposed` means the check's condition was observed. `not_observed` means that condition was absent in a completed scan. A check that does not apply to this artifact, for example Electron fuses on an app bundle with no Electron Framework, or on a directory whose native images were all read and hold no fuse sentinel, is omitted as described under [checks that cannot apply](#checks-that-cannot-apply). `unknown` means the check could not be decided, including a directory with no `resources/app.asar` or `resources/app` layout where those reads are missing or incomplete, safe fuses from an incomplete inventory, an unopened packaged native image, or a dropped image when the sample did not read an executable named as the Electron host or every executable that could be it, a missing fuse sentinel on an Electron target, a universal binary with a slice that has no sentinel or an undecided fuse, a file that changed after inventory, Electron fuses on a selected ASAR (which does not include the executable that holds them), a PE inside a package that was too large to read, Go or Rust metadata on a native image stored inside a package, and Go or Rust metadata that was not present. Absence of that metadata is not proof the binary is something else. `not_assessed` means this audit did not run the check.
