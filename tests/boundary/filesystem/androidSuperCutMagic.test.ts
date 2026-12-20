@@ -25,7 +25,6 @@ it.each([
     for (const availableBytes of [1, 2, 3]) {
       const bytes = withMagicAt(offset, MAGIC.subarray(0, availableBytes));
       if (offset === 0 && availableBytes === 1) {
-        // A single "g" is the established GLB cut-magic prefix and wins first.
         expect(classifyArtifactBytesAtPath("super.img", bytes)).toEqual({
           kind: "container",
           format: "glb",
