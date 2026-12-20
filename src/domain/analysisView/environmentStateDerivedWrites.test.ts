@@ -631,6 +631,46 @@ describe("ambiguous slug sources", () => {
         "patch_books_by_id",
       ),
     ).toMatchObject({ served: false });
+    expect(
+      planOf(
+        [
+          ...initial,
+          [
+            "PATCH",
+            "/api/books/1",
+            changed,
+            200,
+            { ...body, slug: first.slug },
+          ],
+          ["GET", "/api/books/1", changed],
+          ["GET", "/api/books", [changed, second]],
+        ],
+        "patch_books_by_id",
+      ),
+    ).toMatchObject({ served: false });
+  });
+
+  it("keeps independently observed generation when a slug spelling also matches", () => {
+    const before = { ...first, token: numberedUuid(11) };
+    const other = { ...second, token: numberedUuid(12) };
+    const token = numberedUuid(13);
+    const body = { title: `(${token})`, subtitle: `${token}!` };
+    const after = { ...before, ...body, token };
+    const update = planOf(
+      [
+        ["GET", "/api/books", [before, other]],
+        ["GET", "/api/books/1", before],
+        ["GET", "/api/books/2", other],
+        ["PATCH", "/api/books/1", after, 200, body],
+        ["GET", "/api/books/1", after],
+        ["GET", "/api/books", [after, other]],
+      ],
+      "patch_books_by_id",
+    );
+    expect(update).toMatchObject({
+      served: true,
+      rules: expect.arrayContaining([{ field: "token", rule: "unique" }]),
+    });
   });
 });
 
