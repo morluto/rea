@@ -570,6 +570,24 @@ def document_prose_units(document, path):
             return "shared"
         return "page:" + path
 
+    def prose_children(node):
+        start = end = previous = None
+        for child in node.children:
+            if isinstance(child, Node) or child[0] != previous:
+                if start is not None:
+                    yield start, end
+                    start = None
+                if isinstance(child, Node):
+                    yield child
+                    continue
+            previous = child[1]
+            if unescape(source[child[0]:child[1]]).strip():
+                if start is None:
+                    start = child[0]
+                end = child[1]
+        if start is not None:
+            yield start, end
+
     def visit(node):
         if skipped(node) or node.tag in HTML_RAW_TEXT or node.tag in {"head", "document"}:
             if node.tag == "document":
@@ -582,7 +600,7 @@ def document_prose_units(document, path):
             if translatable(PLACEHOLDER.sub("", text).strip()):
                 units.append((context(node.start), text, slots, node.open_end, node.end_start, node.line))
             return
-        for child in node.children:
+        for child in prose_children(node):
             if isinstance(child, Node):
                 visit(child)
             else:
