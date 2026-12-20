@@ -33,6 +33,8 @@ function initializeGuideSearch() {
   let revision = 0;
   let query = "";
   let request;
+  const labels = new Map();
+  let labelLocale;
   async function loadGuides() {
     const response = await fetch(url);
     if (!response.ok) throw new Error(response.statusText);
@@ -55,7 +57,12 @@ function initializeGuideSearch() {
       request ??= loadGuides();
       const guides = await request;
       if (current !== revision) return;
-      const matches = guideMatcher(query, normalize);
+      const language = locale();
+      if (language !== labelLocale) {
+        labels.clear();
+        labelLocale = language;
+      }
+      const matches = guideMatcher(query, normalize, labels);
 
       for (const guide of guides) {
         const add = (label, fragment = "") => {
@@ -86,6 +93,7 @@ function initializeGuideSearch() {
         setStatus(() => t("No matching guides"));
       }
     } catch {
+      labels.clear();
       request = undefined;
       if (current === revision) {
         clearResults();
@@ -118,15 +126,22 @@ function initializeGuideSearch() {
 
 initializeGuideSearch();
 
-function guideMatcher(query, normalize) {
+function guideMatcher(query, normalize, labels) {
   const terms = query.split(/\s+/).map((term) => ({
     localized: normalize(term),
     ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
   }));
   return (text) => {
-    const localized = normalize(text);
-    const toolAcronyms =
-      text.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [];
+    let label = labels.get(text);
+    if (!label) {
+      label = {
+        localized: normalize(text),
+        toolAcronyms:
+          text.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [],
+      };
+      labels.set(text, label);
+    }
+    const { localized, toolAcronyms } = label;
     return terms.every(
       (term) =>
         localized.includes(term.localized) ||
