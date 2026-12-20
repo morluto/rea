@@ -126,7 +126,7 @@ export const serveMcpRegistration = (
           undefined,
           request.error.code,
         );
-        return Promise.resolve();
+        return;
       }
       await withCommandCancellation((signal) =>
         executeRegistration(request.value, environment, signal, presentation),
