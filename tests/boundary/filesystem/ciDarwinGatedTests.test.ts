@@ -390,6 +390,25 @@ it("requires stable case arrays on both sides of a Windows gate", () => {
   expect(gate("const alias = rows; alias.length = 0;")).toBe(false);
 });
 
+it.each([
+  "test.concurrent.for",
+  "it.sequential.each",
+  "cliTest.for",
+  "workspaceCliTest.concurrent.for",
+])("recognizes stable Windows case tables registered by %s", (consumer) => {
+  const gate = (setup: string) =>
+    isWindowsX64GatedTestSource(
+      [
+        'const rows = process.platform === "win32" ? ["case"] : [];',
+        setup,
+        `${consumer}(rows)("%s", () => {});`,
+      ].join("\n"),
+    );
+  expect(gate("")).toBe(true);
+  expect(gate("rows.pop();")).toBe(false);
+  expect(gate("unknown.each(rows);")).toBe(false);
+});
+
 it("recognizes Windows suites sharing a read-only table with a test", () => {
   expect(
     isWindowsX64GatedTestSource(

@@ -59,14 +59,32 @@ const directMemberName = (node) =>
     : undefined;
 
 const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
-const caseConsumers = new Set([...unconditionalSuiteCallbacks, "it", "test"]);
+const caseConsumers = new Set([
+  ...unconditionalSuiteCallbacks,
+  "it",
+  "test",
+  "captureTest",
+  "cliCaptureTest",
+  "cliTest",
+  "fuseMcpTest",
+  "macTest",
+  "mcpTest",
+  "nativeClientTest",
+  "nativeInspectionTest",
+  "nativeTest",
+  "processTest",
+  "workspaceCliTest",
+]);
+const executionModifiers = new Set(["concurrent", "sequential"]);
 const caseModifiers = new Set(["each", "for"]);
 
-const isParameterizedCall = (callee, consumers) =>
-  callee.type === "MemberExpression" &&
-  callee.object.type === "Identifier" &&
-  consumers.has(callee.object.name) &&
-  caseModifiers.has(directMemberName(callee));
+const isParameterizedCall = (callee, consumers) => {
+  if (!caseModifiers.has(directMemberName(callee))) return false;
+  let receiver = callee.object;
+  while (executionModifiers.has(directMemberName(receiver)))
+    receiver = receiver.object;
+  return receiver.type === "Identifier" && consumers.has(receiver.name);
+};
 
 const isLengthRead = (path) => {
   if (directMemberName(path.node) !== "length") return false;
