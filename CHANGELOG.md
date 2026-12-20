@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Mark created, deleted, unreadable, format-change and binary desktop state
+  changes incomplete instead of reporting them complete with zero counts.
+
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
