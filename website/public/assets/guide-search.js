@@ -102,6 +102,7 @@ function initializeGuideSearch() {
       if (current === revision) {
         clearResults();
         setStatus(() => t("Guide search unavailable"));
+        query = undefined;
       }
     }
   }
