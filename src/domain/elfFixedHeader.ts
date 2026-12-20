@@ -53,23 +53,17 @@ const truncatedHeaderMessage = (
 ) =>
   `truncated ELF header: an ELF${elfClass} header needs ${minimumSize} bytes; the file has ${totalBytes}`;
 
-export interface ElfHeaderLayout {
-  readonly elfClass: 32 | 64;
-  readonly littleEndian: boolean;
-  readonly minimumSize: 52 | 64;
-}
-
 export const readElfHeaderLayout = (
   bytes: Buffer,
   totalBytes: number,
-  foreignFormat = "elf",
-): Result<ElfHeaderLayout, BinaryFormatFailure> => {
+): Result<
+  { elfClass: 32 | 64; littleEndian: boolean; minimumSize: 52 | 64 },
+  BinaryFormatFailure
+> => {
   const mismatch = elfMagicMismatch(bytes);
   if (mismatch !== undefined)
     return err(
-      new BinaryFormatFailure("unrecognized", mismatch, {
-        format: foreignFormat,
-      }),
+      new BinaryFormatFailure("unrecognized", mismatch, { format: "elf" }),
     );
   if (bytes.length < ELF_IDENTIFICATION_BYTES)
     return err(
@@ -139,20 +133,26 @@ export const readElfHeaderLayout = (
 export const readElfHeaderFacts = (
   bytes: Buffer,
   totalBytes = bytes.length,
-): Result<ElfHeaderFacts, string> => {
+): Result<ElfHeaderFacts, BinaryFormatFailure> => {
   const layout = readElfHeaderLayout(bytes, totalBytes);
-  return layout.ok
-    ? readElfHeaderFactsWithLayout(bytes, totalBytes, layout.value)
-    : err(layout.error.message);
-};
-
-export const readElfHeaderFactsWithLayout = (
-  bytes: Buffer,
-  totalBytes: number,
-  { elfClass, littleEndian, minimumSize }: ElfHeaderLayout,
-): Result<ElfHeaderFacts, string> => {
+  if (!layout.ok) return layout;
+  const { elfClass, littleEndian, minimumSize } = layout.value;
   if (bytes.length < minimumSize)
-    return err(truncatedHeaderMessage(elfClass, minimumSize, totalBytes));
+    return err(
+      new BinaryFormatFailure(
+        "truncated",
+        truncatedHeaderMessage(elfClass, minimumSize, totalBytes),
+        {
+          format: "elf",
+          field: "header",
+          offset: 0,
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: minimumSize,
+          },
+        },
+      ),
+    );
   const reader = new BinaryReader(bytes, littleEndian, "elf");
   const machine = reader.u16(18);
   const headerSize = reader.u16(elfClass === 32 ? 40 : 52);
@@ -176,7 +176,7 @@ export const readElfFixedHeader = (
   const parsed = readElfHeaderFacts(bytes, totalBytes);
   return parsed.ok
     ? admitElfFixedHeaderFacts(parsed.value, totalBytes)
-    : parsed;
+    : err(parsed.error.message);
 };
 
 export const admitElfFixedHeaderFacts = (

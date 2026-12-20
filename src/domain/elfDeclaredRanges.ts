@@ -8,16 +8,21 @@ import {
   PT_INTERP,
 } from "./elfProgramHeader.js";
 import { readElfRawTableDeclarations } from "./elfRawTableDeclarations.js";
+import type { BinaryFormatFailure } from "./binaryContainer.js";
 import {
   admitElfFixedHeaderFacts,
-  readElfFixedHeader,
-  readElfHeaderFactsWithLayout,
-  readElfHeaderLayout,
+  readElfHeaderFacts,
   type ElfFixedHeader,
 } from "./elfFixedHeader.js";
 import { err, ok, type Result } from "./result.js";
 
 const SHN_LORESERVE = 0xff00;
+
+export type ElfDeclarationFailure = string | BinaryFormatFailure;
+
+export const elfDeclarationFailureMessage = (
+  failure: ElfDeclarationFailure,
+): string => (typeof failure === "string" ? failure : failure.message);
 
 export type ElfSectionRangePolicy = "strict" | "observe";
 
@@ -191,27 +196,12 @@ export function* readElfTableDeclarationsWithPolicy(
   sectionRanges: ElfSectionRangePolicy,
 ): Generator<
   ElfDeclarationRead,
-  Result<ElfTableDeclarationsObservation, string>,
+  Result<ElfTableDeclarationsObservation, ElfDeclarationFailure>,
   Buffer
 > {
-  return yield* readDeclarationsAfterHeader(
-    bytes,
-    fileSize,
-    sectionRanges,
-    readElfFixedHeader(bytes, fileSize),
-  );
-}
-
-function* readDeclarationsAfterHeader(
-  bytes: Buffer,
-  fileSize: number,
-  sectionRanges: ElfSectionRangePolicy,
-  fixed: Result<ElfFixedHeader, string>,
-): Generator<
-  ElfDeclarationRead,
-  Result<ElfTableDeclarationsObservation, string>,
-  Buffer
-> {
+  const facts = readElfHeaderFacts(bytes, fileSize);
+  if (!facts.ok) return facts;
+  const fixed = admitElfFixedHeaderFacts(facts.value, fileSize);
   if (!fixed.ok) return fixed;
   const header = fixed.value;
   const raw = readElfRawTableDeclarations(bytes, header);
@@ -329,28 +319,15 @@ export function* elfHeaderTableBatches(
 export function* readElfTableDeclarations(
   bytes: Buffer,
   fileSize: number,
-): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
+): Generator<
+  ElfDeclarationRead,
+  Result<ElfTableDeclarations, ElfDeclarationFailure>,
+  Buffer
+> {
   const result = yield* readElfTableDeclarationsWithPolicy(
     bytes,
     fileSize,
     "strict",
-  );
-  return result.ok ? ok(result.value.declarations) : result;
-}
-
-export function* readElfTableDeclarationsAfterLayout(
-  bytes: Buffer,
-  fileSize: number,
-  foreignFormat?: string,
-): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
-  const layout = readElfHeaderLayout(bytes, fileSize, foreignFormat);
-  if (!layout.ok) throw layout.error;
-  const facts = readElfHeaderFactsWithLayout(bytes, fileSize, layout.value);
-  const result = yield* readDeclarationsAfterHeader(
-    bytes,
-    fileSize,
-    "strict",
-    facts.ok ? admitElfFixedHeaderFacts(facts.value, fileSize) : facts,
   );
   return result.ok ? ok(result.value.declarations) : result;
 }
@@ -436,7 +413,7 @@ export function* validateElfDeclaredRanges(
     fileSize,
     sectionRanges,
   );
-  if (!resolved.ok) return resolved;
+  if (!resolved.ok) return err(elfDeclarationFailureMessage(resolved.error));
   const { header, programs, sections } = resolved.value.declarations;
   const programFacts = yield* inspectTableRanges(
     "program",
