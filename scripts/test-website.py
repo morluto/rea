@@ -1773,6 +1773,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertEqual(snapshot.read_bytes(), b"old snapshot")
                     self.assertIn("restore locked", error.getvalue())
 
+    def test_linked_refresh_destinations_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/contributors"
+            assets.mkdir(parents=True)
+            for link in (assets / "avatars.png", assets / "people.json", assets):
+                if link == assets:
+                    assets.rmdir()
+                link.symlink_to("missing")
+                with patch.object(WEBSITE, "collect_contributors") as collect:
+                    with self.assertRaisesRegex(ValueError, "link"):
+                        WEBSITE.refresh_contributors(root)
+                    collect.assert_not_called()
+                self.assertTrue(link.is_symlink())
+                link.unlink()
+
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
         data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         with tempfile.TemporaryDirectory() as directory:

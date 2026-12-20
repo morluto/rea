@@ -254,9 +254,13 @@ def remove_publication_staging(directory, primary_error, label, completed):
 
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
-    data = collect_contributors()
     site = root / "website"
     path = site / "public/contributors/people.json"
+    destination = path.with_name("avatars.png")
+    for candidate in (site, site / "public", path.parent, path, destination):
+        if candidate.is_symlink():
+            raise ValueError(f"Refusing to refresh contributors through a link: {candidate}")
+    data = collect_contributors()
     directory = Path(tempfile.mkdtemp(dir=site, prefix=f".{path.name}-"))
     discard_staging = True
     primary_error = None
@@ -264,9 +268,8 @@ def refresh_contributors(root):
         staged = directory / path.name
         staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
-        grid = directory / "avatars.png"
+        grid = directory / destination.name
         write_avatar_grid(data["contributors"], grid)
-        destination = path.with_name(grid.name)
         previous = directory / "previous.png"
         if destination.exists():
             shutil.copyfile(destination, previous)
