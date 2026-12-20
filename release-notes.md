@@ -46,6 +46,7 @@
 * **elf:** inspect kernel symbol strings and extended modversions ([#14394](https://github.com/morluto/rea/issues/14394)) ([b473ee4](https://github.com/morluto/rea/commit/b473ee46c60f395944227880d959afc4eeb4980d))
 * **evidence:** cluster artifacts from retained Evidence references and summaries ([#4589](https://github.com/morluto/rea/issues/4589)) ([7878d98](https://github.com/morluto/rea/commit/7878d98f302bb33db38055cb206eeffb00f98ce5))
 * **evidence:** summarize bundle comparisons and page retained changes ([#20096](https://github.com/morluto/rea/issues/20096)) ([7a8c39d](https://github.com/morluto/rea/commit/7a8c39dcf0ebd59acbcebd16e8b75ce2be75f64d))
+* **evm:** verify Solidity metadata files against bytecode commitments ([#14967](https://github.com/morluto/rea/issues/14967)) ([8fb7b35](https://github.com/morluto/rea/commit/8fb7b35102368ef1846d94e26b06c58ecbe3301b))
 * **evtx:** read records carrying a serialized event XML document ([#15538](https://github.com/morluto/rea/issues/15538)) ([ee89f9b](https://github.com/morluto/rea/commit/ee89f9bbd3bf1620b539ffae9915918efc1032de))
 * **firmware:** recover load base and symbols from leftover ELF dynamic tables ([#17026](https://github.com/morluto/rea/issues/17026)) ([55b7c38](https://github.com/morluto/rea/commit/55b7c382cee276b9c30081620eea5e37f4247e20))
 * **ghidra:** admit recordless MIPS32 Release 1 soft-float relocatables ([#19544](https://github.com/morluto/rea/issues/19544)) ([697a12b](https://github.com/morluto/rea/commit/697a12bd9a4966c91ce6147858148ccb09781487))
@@ -2618,6 +2619,7 @@
 * add a static VB6 native OCX investigation workflow ([#3810](https://github.com/morluto/rea/issues/3810)) ([1b35ba5](https://github.com/morluto/rea/commit/1b35ba50f429b6a4ff4fa7bb4896e65462e1fdd7))
 * **amp:** explain project-only registration refusal for mixed clients ([#21259](https://github.com/morluto/rea/issues/21259)) ([6171e1e](https://github.com/morluto/rea/commit/6171e1ec4914ec0817aa7c908b8fbfc0fe543d38))
 * **android-boot-image:** distinguish ramdisk table overruns from overlaps ([#22327](https://github.com/morluto/rea/issues/22327)) ([09b233d](https://github.com/morluto/rea/commit/09b233d11a96fa17081791f9608928b3c90484f7))
+* **android-boot-image:** reject AVB footers with a higher major version ([#22269](https://github.com/morluto/rea/issues/22269)) ([7abc214](https://github.com/morluto/rea/commit/7abc21492cf10151243776055c9ca8a3b17f1a6e))
 * **android-sparse:** bound the undecoded header hex preview ([#22322](https://github.com/morluto/rea/issues/22322)) ([97ee777](https://github.com/morluto/rea/commit/97ee777c8d0c41ab72794c35ce9873c1d1731555))
 * **android-super:** explain geometry truncation before partition inventory ([#21335](https://github.com/morluto/rea/issues/21335)) ([27ee7cc](https://github.com/morluto/rea/commit/27ee7ccee720ddeaeaeea0a9775a85789207f748))
 * **android:** check overlay structure after a DTBO magic match ([#22211](https://github.com/morluto/rea/issues/22211)) ([31a3950](https://github.com/morluto/rea/commit/31a39501f9f975709ed32ab69a7191a892f03718))
@@ -3061,6 +3063,7 @@
 * **windows:** explain portable launcher template mismatches ([#21324](https://github.com/morluto/rea/issues/21324)) ([8b90232](https://github.com/morluto/rea/commit/8b9023295026cf74fbaf67970cf34936be566e59))
 * **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
 * **wxapkg:** distinguish truncated package data from malformed names ([#21653](https://github.com/morluto/rea/issues/21653)) ([13523b3](https://github.com/morluto/rea/commit/13523b3d5809d1dd549703fb0931c3bed862a621))
+* **wxapkg:** extract members with colliding root-prefixed names ([#22335](https://github.com/morluto/rea/issues/22335)) ([809c050](https://github.com/morluto/rea/commit/809c050342121ee81f0d93223eb00265512ccb0c))
 
 
 ### Tests
