@@ -54,7 +54,7 @@
 
 - Report Python analysis-efficiency tests that unittest would silently skip because of their filenames. [#22348](https://github.com/morluto/rea/pull/22348). Thanks @Plastic-time.
 
-- Select ESP-IDF NVS namespace definitions by page sequence number and entry index instead of physical page order. Thanks @Plastic-time.
+- Select ESP-IDF NVS namespace definitions by page sequence number and entry index. The decoded-size limit accounts for the retained name. [#22828](https://github.com/morluto/rea/pull/22828). Thanks @Plastic-time.
 
 - Run the real-browser and browser source-map checks when browser script export changes.
 

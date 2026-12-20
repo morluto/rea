@@ -107,6 +107,7 @@ interface PageWalkAccumulator {
   readonly blobChunks: RawBlobChunk[];
   readonly anomalies: string[];
   readonly admitDecodedBytes: (bytes: number) => void;
+  readonly refundDecodedBytes: (bytes: number) => void;
   // not-an-allowance: corrupt entry tally
   corruptEntryCount: number;
   // not-an-allowance: tally of pages whose entries were not walked
@@ -183,9 +184,6 @@ const walkPageEntries = (
         entryIndex,
       } = decoded.namespaceDef;
       const existing = acc.namespacesById.get(id);
-      if (existing === undefined) {
-        acc.admitDecodedBytes(128 + name.length * 2);
-      }
       if (
         existing === undefined ||
         isNewerEntryPosition(
@@ -195,6 +193,12 @@ const walkPageEntries = (
           existing.namespace.entry_index,
         )
       ) {
+        const addedBytes =
+          existing === undefined
+            ? 128 + name.length * 2
+            : (name.length - existing.namespace.name.length) * 2;
+        if (addedBytes >= 0) acc.admitDecodedBytes(addedBytes);
+        else acc.refundDecodedBytes(-addedBytes);
         acc.namespacesById.set(id, {
           seqNo,
           namespace: {
@@ -478,6 +482,7 @@ export const parseEspNvsPartition = async (
       blobChunks: [],
       anomalies: [],
       admitDecodedBytes,
+      refundDecodedBytes: (bytes) => decodedBudget.refund(bytes),
       corruptEntryCount: 0,
       undecodedPageCount: 0,
       hasIllegalSlots: false,

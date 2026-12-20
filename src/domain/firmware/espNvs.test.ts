@@ -1210,3 +1210,63 @@ describe("parseEspNvsPartition", () => {
     }
   });
 });
+
+it("charges the retained longer namespace name against max_decoded_bytes", async () => {
+  const page = initActivePage(1);
+  writeNamespaceSlot(page, 0, "a", 1);
+  writeNamespaceSlot(page, 1, "newer_namespace", 1);
+  const input = {
+    artifact: {
+      path: "/test/nvs.bin",
+      sha256: "e".repeat(64),
+      bytes: page.length,
+    },
+    partitionOffset: 0,
+    sliceBytes: page,
+  };
+  const shortLimit = await parseEspNvsPartition({
+    ...input,
+    maxDecodedBytes: 386,
+  });
+  expect(shortLimit).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "limit",
+        limit: { name: "max_decoded_bytes", maximum: 386 },
+      },
+    },
+  });
+  const enough = await parseEspNvsPartition({ ...input, maxDecodedBytes: 414 });
+  expect(enough).toMatchObject({
+    ok: true,
+    value: { namespaces: [{ namespace_id: 1, name: "newer_namespace" }] },
+  });
+});
+
+it("reclaims the previous namespace name's charge when its replacement is shorter", async () => {
+  const page = initActivePage(1);
+  writeNamespaceSlot(page, 0, "older_namespace", 1);
+  writeNamespaceSlot(page, 1, "a", 1);
+  writeNamespaceSlot(page, 2, "b", 2);
+  await expect(
+    parseEspNvsPartition({
+      artifact: {
+        path: "/test/nvs.bin",
+        sha256: "e".repeat(64),
+        bytes: page.length,
+      },
+      partitionOffset: 0,
+      sliceBytes: page,
+      maxDecodedBytes: 516,
+    }),
+  ).resolves.toMatchObject({
+    ok: true,
+    value: {
+      namespaces: [
+        { namespace_id: 1, name: "a" },
+        { namespace_id: 2, name: "b" },
+      ],
+    },
+  });
+});
