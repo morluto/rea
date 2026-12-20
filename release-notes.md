@@ -3121,6 +3121,7 @@
 * **pe:** distinguish a missing certificate table from a half-zero directory ([#22362](https://github.com/morluto/rea/issues/22362)) ([29370f3](https://github.com/morluto/rea/commit/29370f390c06379471050d57190a2ccf70f54d2b))
 * **pe:** distinguish absent and empty TLS callback arrays ([#22346](https://github.com/morluto/rea/issues/22346)) ([ac1b701](https://github.com/morluto/rea/commit/ac1b7014f6217e88e4309ecfd09f40c5a11c2cea))
 * **pe:** distinguish delay import counts from retained DLL descriptors ([#22495](https://github.com/morluto/rea/issues/22495)) ([3bbe528](https://github.com/morluto/rea/commit/3bbe5281fca595b36412bf776a51030bb5ce4687))
+* **pe:** distinguish examined table entries from decoded certificates ([#22486](https://github.com/morluto/rea/issues/22486)) ([6ef9edc](https://github.com/morluto/rea/commit/6ef9edc96203c9826497e71ec45be242fe095372))
 * **pe:** distinguish omitted DLL rows from a withheld import summary ([#21338](https://github.com/morluto/rea/issues/21338)) ([58f1a56](https://github.com/morluto/rea/commit/58f1a56df1a141abb977e1fddc083d76486b3ffb))
 * **pe:** distinguish overlay directory bounds from certificate entry framing ([#21968](https://github.com/morluto/rea/issues/21968)) ([cbd315c](https://github.com/morluto/rea/commit/cbd315c4f3c25eeec2ca986c6cc2a82504ba72c4))
 * **pe:** distinguish the per-name read limit from the import text budget ([#21786](https://github.com/morluto/rea/issues/21786)) ([6f01a46](https://github.com/morluto/rea/commit/6f01a46492111a7f585e180951ffe459b02695bc))
