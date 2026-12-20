@@ -1440,6 +1440,94 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
 
+    def test_interrupted_refresh_restores_grid_before_propagating_cancel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            snapshot = root / "website/public/contributors/people.json"
+            snapshot.parent.mkdir(parents=True)
+            grid = snapshot.with_name("avatars.png")
+            replace = Path.replace
+
+            def interrupt_snapshot(source, destination):
+                if destination == interrupt_at and source.name != "previous.png":
+                    if completed:
+                        replace(source, destination)
+                    raise KeyboardInterrupt
+                return replace(source, destination)
+
+            for interrupt_at, completed, previous in (
+                (snapshot, True, b"previous"),
+                (grid, False, b"previous"), (grid, True, b"previous"), (grid, True, None),
+                (snapshot, False, None), (snapshot, False, b"previous"),
+            ):
+                snapshot.write_bytes(b"old snapshot")
+                grid.unlink(missing_ok=True)
+                committed = interrupt_at == snapshot and completed
+                if previous is not None:
+                    grid.write_bytes(previous)
+                with (
+                    self.subTest(previous=previous, target=interrupt_at, completed=completed),
+                    patch.object(WEBSITE, "collect_contributors", return_value={"contributors": []}),
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda people, path: path.write_bytes(b"new")),
+                    patch.object(Path, "replace", interrupt_snapshot),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    WEBSITE.refresh_contributors(root)
+                if committed:
+                    self.assertEqual(json.loads(snapshot.read_text()), {"contributors": []})
+                    self.assertEqual(grid.read_bytes(), b"new")
+                else:
+                    self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                    self.assertEqual(grid.read_bytes() if grid.exists() else None, previous)
+
+    def test_interrupted_refresh_reports_retained_stage(self):
+        for during_cleanup in (False, True):
+            with self.subTest(during_cleanup=during_cleanup), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                snapshot = root / "website/public/contributors/people.json"
+                snapshot.parent.mkdir(parents=True)
+                snapshot.write_bytes(b"old snapshot")
+                grid = snapshot.with_name("avatars.png")
+                grid.write_bytes(b"old grid")
+                replace = Path.replace
+                remove = shutil.rmtree
+
+                def interrupt_publication(source, destination):
+                    if not during_cleanup:
+                        if source.name == "previous.png":
+                            raise PermissionError("restore locked")
+                        if destination == snapshot:
+                            raise KeyboardInterrupt
+                    return replace(source, destination)
+
+                def interrupt_cleanup(path, *args, **kwargs):
+                    if during_cleanup and Path(path).name.startswith(".people.json-"):
+                        raise KeyboardInterrupt
+                    return remove(path, *args, **kwargs)
+
+                with (
+                    patch.object(sys, "argv", ["website.py", "contributors"]),
+                    patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                    patch.object(WEBSITE, "collect_contributors", return_value={"contributors": []}),
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda people, path: path.write_bytes(b"new")),
+                    patch.object(Path, "replace", interrupt_publication),
+                    patch.object(shutil, "rmtree", interrupt_cleanup),
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(WEBSITE.main(), 130)
+
+                staging, = (root / "website").glob(".people.json-*")
+                self.assertEqual((staging / "previous.png").read_bytes(), b"old grid")
+                self.assertEqual(grid.read_bytes(), b"new")
+                self.assertEqual(list((root / "website/public").rglob(".people.json-*")), [])
+                self.assertIn(str(staging), error.getvalue())
+                if during_cleanup:
+                    self.assertEqual(json.loads(snapshot.read_text()), {"contributors": []})
+                    self.assertIn("Contributor files were published", error.getvalue())
+                else:
+                    self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                    self.assertIn("restore locked", error.getvalue())
+
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
         data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         with tempfile.TemporaryDirectory() as directory:
