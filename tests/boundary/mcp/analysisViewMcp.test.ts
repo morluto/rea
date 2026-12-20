@@ -21,7 +21,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
@@ -62,6 +62,8 @@ import {
 } from "../../fixtures/analysisView.js";
 import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
@@ -287,6 +289,60 @@ const connect = async (
     },
   });
 };
+
+it("retains a selected view and its parent without encoding success after cancellation", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-view-cancel-");
+  const path = join(root, "api.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      openapi: "3.1.0",
+      paths: { "/items": { get: { operationId: "listItems" } } },
+    }),
+  );
+  const name = "inspect_api_contract";
+  const view = { kind: "api-contract", collection: "operations" };
+  const controller = new AbortController();
+  const reason = new Error("cancel before selected view encoding");
+  const observed = observeToolCall(name, { kind: "none" });
+  onTestFinished(() => observed.restore());
+  const selected = ToolResultDelivery.prototype.toSelectedViewToolResult;
+  const delivery = vi
+    .spyOn(ToolResultDelivery.prototype, "toSelectedViewToolResult")
+    .mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+      controller.abort(reason);
+      return selected.apply(this, args);
+    });
+  onTestFinished(() => {
+    delivery.mockRestore();
+  });
+  const request = { name, arguments: { path, view } };
+  await expect(
+    client.callTool(request, { signal: controller.signal }),
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  const serverSide = new Promise<never>(() => undefined);
+  await observed.cancelled(serverSide, "selected view reply encoding");
+  await observed.settled(serverSide, "cancelled selected view");
+  expect(observed.replies).toEqual([]);
+  expect(delivery).toHaveBeenCalledTimes(1);
+  const [call] = delivery.mock.calls;
+  const [prepared] = delivery.mock.results;
+  if (call === undefined || prepared?.type !== "return")
+    throw new Error("Expected selected view delivery");
+  expect(parseMcpToolError(prepared.value).error.code).toBe("cancelled");
+  const [page, { parent }] = call;
+  expect(session.evidenceById(page.evidence_id)).toEqual(page);
+  expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
+  await expect(client.ping()).resolves.toEqual({});
+  const next = await client.callTool(request);
+  expect(parseEvidence(next.structuredContent).normalized_result).toMatchObject(
+    { items: [{ method: "GET", path: "/items" }] },
+  );
+});
 
 it("selects every IL2CPP native type reference by rendered name with stable row identity", async () => {
   const { client } = await connect();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-await test("Turkish guide search preserves casing and reconciles restored input", async (t) => {
+await test("Guide search preserves locale casing, folds width, and reconciles restored input", async (t) => {
   const makeElement = () => ({
     children: [],
     events: {},
@@ -47,6 +47,7 @@ await test("Turkish guide search preserves casing and reconciles restored input"
           path: "/tr/guides/setup/",
           sections: [
             ["IDA kurulumu", "ida"],
+            ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["Bilgisayarınızı hazırlayın", "computer"],
@@ -79,6 +80,11 @@ await test("Turkish guide search preserves casing and reconciles restored input"
   assert.equal(list.children[0].children[0].href.hash, "#ida");
   assert.deepEqual(await lookup("IDA kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
+  assert.deepEqual(await lookup("ｉｄａ kurulumu"), ["#ida"]);
+  document.documentElement.lang = "ja";
+  assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
+  document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
 

@@ -392,6 +392,50 @@ it.each([
   },
 );
 
+it("keeps finished Evidence without preparing a success after cancellation reaches delivery", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel before Evidence reply encoding");
+  const prepared: CallToolResult[] = [];
+  const deliver = ToolResultDelivery.prototype.toEvidenceToolResult;
+  vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toEvidenceToolResult",
+  ).mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+    controller.abort(reason);
+    const result = deliver.apply(this, args);
+    prepared.push(result);
+    return result;
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(SERVER_SIDE, "cancellation before reply encoding");
+    await observed.settled(SERVER_SIDE, "cancelled Evidence delivery");
+    expect(prepared).toHaveLength(1);
+    const [result] = prepared;
+    if (result === undefined) throw new Error("Expected an Evidence result");
+    expect(result.isError).toBe(true);
+    expect(parseMcpToolError(result).error.code).toBe("cancelled");
+    expect(observed.replies).toEqual([]);
+    expect(test.statuses).toEqual(["ok"]);
+    const records = test.session.exportEvidenceBundle().records;
+    expect(records.map((record) => record.operation)).toEqual([TOOL]);
+    const [record] = records;
+    if (record === undefined) throw new Error("Expected retained Evidence");
+    await expectRetainedAndServing(test, record.evidence_id);
+    await test.close();
+    await removed(test.roots);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
 it("publishes a completed success whose reply was already being written when cancellation arrived", async () => {
   const test = await fixture();
   const root = await oneFileApplication();

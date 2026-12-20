@@ -76,7 +76,10 @@ whether `.gnu_debuglink` was observed. `.gnu_debuglink` contents and GNU build-i
 notes are not decoded here.
 
 Child DIEs, types, functions, line tables, and location expressions are not
-read. An unknown DWARF form becomes a unit issue that names the form code.
+read. An attribute pair with only one of its name and form zero becomes a unit
+issue `abbrev_malformed`; an attribute list ends only with a pair whose name and
+form are both zero. An unknown nonzero DWARF form becomes a unit issue that
+names the form code.
 `DW_AT_str_offsets_base` is applied to `strx` indexes in the same DIE
 regardless of attribute order. `dwo_name` reads `DW_AT_dwo_name` and the GNU
 `DW_AT_GNU_dwo_name`.

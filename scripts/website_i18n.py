@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from html import escape, unescape
+from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
@@ -11,15 +12,15 @@ from pathlib import Path
 import re
 import shutil
 from string import Formatter
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import mkdtemp
 from urllib.parse import quote, unquote, urlunsplit
 
 import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
-    css_references, rewrite_stylesheet_urls,
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
@@ -224,7 +225,9 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
-        self._start_tag(tag, attrs, self_closing=False)
+        namespace = self._start_tag(tag, attrs, self_closing=False)
+        if namespace == "html" and tag == "textarea":
+            self.set_cdata_mode(tag)
 
     def _close_implicit(self, node, position):
         self.stack.pop()
@@ -595,6 +598,8 @@ def document_prose_units(document, path):
                     if isinstance(child, Node):
                         visit(child)
             return
+        if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
+            return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
@@ -722,7 +727,8 @@ def document_runtime(root, page, document, units):
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:
-                if f"{reference.scheme}://{reference.netloc}" == SITE_ORIGIN:
+                if (reference.scheme in ("", "https") and reference.hostname == split_reference(SITE_ORIGIN).hostname
+                        and reference.port in (None, 443) and reference.username is None):
                     paths[site / unquote(reference.path).lstrip("/")] = None
             elif reference.path:
                 paths[page.parent / unquote(reference.path)] = None
@@ -744,7 +750,7 @@ def figure_units(source, name, *, document=None):
 
     context = "figure:" + name
     if document is None:
-        document = Document(source)
+        document = FigureDocument(source)
     for node in document.nodes:
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
@@ -1329,7 +1335,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
         if node.tag != "main" or node.namespace != "html" or node.in_template:
             return False
         while node:
-            if "hidden" in node.attrs:
+            if "hidden" in node.attrs or (node.attrs.get("aria-hidden") or "").lower() == "true":
                 return False
             node = node.parent
         return True
@@ -1343,13 +1349,107 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     return source
 
 
+class FigureDocument:
+    """Read standalone SVG as XML, retaining source spans for localized edits."""
+
+    def __init__(self, source):
+        self.source = source
+        self.nodes = []
+        self.stylesheets = []
+        parser = expat.ParserCreate("utf-8", namespace_separator="}")
+        parser.ordered_attributes = True
+        data = source.encode("utf-8")
+        stack = [Node("document", [], 0, 0, 1)]
+        byte = offset = 0
+        opening = re.compile(r"""(?:[^>"']|"[^"]*"|'[^']*')*>""")
+        attributes = re.compile(r"""([^\s=]+)\s*=\s*("[^"]*"|'[^']*')""")
+        aliases = {
+            "http://www.w3.org/XML/1998/namespace}base": "xml:base",
+            "http://www.w3.org/1999/xlink}href": "xlink:href",
+        }
+
+        def position():
+            nonlocal byte, offset
+            current = parser.CurrentByteIndex
+            offset += len(data[byte:current].decode("utf-8"))
+            byte = current
+            return offset
+
+        def append(node):
+            parent = stack[-1]
+            left = parent.children[-1].end if parent.children else parent.open_end
+            if left < node.start:
+                parent.children.append((left, node.start))
+            parent.children.append(node)
+            self.nodes.append(node)
+
+        def start(name, pairs):
+            left = position()
+            match = opening.match(source, left)
+            if not match or not source.startswith("<", left):
+                raise ValueError(f"Expected explicit SVG element on line {parser.CurrentLineNumber}")
+            uri, _, local = name.rpartition("}")
+            svg = uri in ("", "http://www.w3.org/2000/svg")
+            attrs = {aliases.get(key, key): value for key, value in zip(pairs[::2], pairs[1::2])}
+            node = Node(local.lower() if svg else name, attrs, left, match.end(), parser.CurrentLineNumber,
+                        parent=stack[-1], namespace="svg" if svg else uri)
+            spans = [
+                (item.start(2), item.end(2), "")
+                for item in attributes.finditer(source, left, match.end())
+                if item[1] != "xmlns" and not item[1].startswith("xmlns:")
+            ]
+            explicit_names = list(attrs)[:len(spans)]
+            node.attribute_spans = dict(zip(explicit_names, spans, strict=True))
+            append(node)
+            stack.append(node)
+            node.css = [] if node.tag == "style" and is_css_style(attrs) else None
+
+        def text(value):
+            if len(stack) > 1 and stack[-1].css is not None:
+                stack[-1].css.append(value)
+
+        def end(name):
+            node = stack.pop()
+            if source.startswith("/>", node.open_end - 2):
+                return
+            node.end_start = position()
+            node.end = source.index(">", node.end_start) + 1
+            left = node.children[-1].end if node.children else node.open_end
+            if left < node.end_start:
+                node.children.append((left, node.end_start))
+            if node.css and not any("xml:base" in ancestor.attrs for ancestor in (*stack, node)):
+                self.stylesheets.append((node.open_end, node.end_start, "".join(node.css)))
+
+        def comment(value):
+            left = position()
+            append(Node("!--", [], left, source.index("-->", left) + 3, parser.CurrentLineNumber, parent=stack[-1]))
+
+        parser.StartElementHandler = start
+        parser.CharacterDataHandler = text
+        parser.EndElementHandler = end
+        parser.CommentHandler = comment
+        try:
+            parser.Parse(data, True)
+        except expat.ExpatError as error:
+            raise ValueError(f"Invalid SVG: {error}") from error
+
+
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
+    for left, right, source in document.stylesheets:
+        updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
+            value, path, output, site, (), code, (),
+        ))
+        if updated != source:
+            yield left, right, escape(updated, quote=False)
     for node in document.nodes:
+        if not node.attribute_spans:
+            continue
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
-        style = node.attrs.get("style") if node.tag != "tspan" else None
-        if not has_href and not style:
+        style = node.attrs.get("style") if "style" in node.attribute_spans else None
+        paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
+        if not has_href and not style and not paints:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
@@ -1362,10 +1462,17 @@ def figure_resource_edits(document, path, site, code, figures):
             ))
             if updated != style:
                 yield attribute_edit(node, "style", updated)
+        for name in sorted(paints):
+            declaration = f"{name}:{node.attrs[name]}"
+            updated = rewrite_declaration_urls(declaration, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != declaration:
+                yield attribute_edit(node, name, updated.partition(":")[2])
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
-            value = node.attrs.get(name)
+            value = node.attrs.get(name) if name in node.attribute_spans else None
             if not value or value.lstrip().startswith("/"):
                 continue
             localized = figures if node.tag == "use" else ()
@@ -1418,8 +1525,10 @@ def build_translations(root, destination, finalize=None):
         offer, dismiss = (messages.get(("runtime", text)) for text in (SUGGESTION_OFFER, SUGGESTION_DISMISS))
         if offer and dismiss:
             suggestions[code] = offer, dismiss
-    with TemporaryDirectory(prefix=".i18n-", dir=root / "website") as directory:
-        staging = Path(directory) / "site"
+    directory = Path(mkdtemp(prefix=".i18n-", dir=root / "website"))
+    primary_error = None
+    try:
+        staging = directory / "site"
         shutil.copytree(site, staging, ignore=shutil.ignore_patterns("__pycache__"))
         for path in pages:
             relative = path.relative_to(site).as_posix()
@@ -1429,18 +1538,21 @@ def build_translations(root, destination, finalize=None):
         figure_routes = {path.relative_to(site).as_posix() for path in figure_paths}
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
-            document = Document(source, track_attribute_spans=True)
+            document = FigureDocument(source)
             resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes))
+            if resources:
+                source = apply_edits(source, resources)
+                document = FigureDocument(source)
             spans = [
                 (key, node.open_end, node.end_start, slots)
                 for key, node, slots in figure_units(source, path.name, document=document)
             ]
-            figure_sources[path] = source, spans, resources
+            figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
-            for path, (source, spans, resources) in figure_sources.items():
-                edits = resources + [
+            for path, (source, spans) in figure_sources.items():
+                edits = [
                     (start, end, restore_inline(messages[key], slots))
                     for key, start, end, slots in spans
                     if key in messages
@@ -1477,7 +1589,7 @@ def build_translations(root, destination, finalize=None):
         if not has_previous:
             staging.rename(destination)
             return
-        previous = destination.with_name(Path(directory).name + "-previous")
+        previous = destination.with_name(directory.name + "-previous")
         try:
             destination.rename(previous)
             staging.rename(destination)
@@ -1500,3 +1612,8 @@ def build_translations(root, destination, finalize=None):
             raise
         except OSError as error:
             raise OSError(f"Preview published. Cannot remove backup at {previous}: {error}") from error
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        remove_publication_staging(directory, primary_error, "Preview", "Preview published.")

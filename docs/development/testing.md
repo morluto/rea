@@ -106,6 +106,10 @@ or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
 Use `--dry-run` to inspect the plan without building or running tests.
+
+`npm run check:changed -- --base upstream/main --dry-run` still runs the
+fast checks first, then prints the changed-test plan for the specified base
+without running those tests.
 For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
 selections skip the build. Selecting any boundary, acceptance or process-global
 test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`

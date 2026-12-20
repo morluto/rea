@@ -27,9 +27,22 @@ set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
 The reported offset of 0 marks the start of the header. Obtain a complete
 dump before interpreting mapper flags or extracting PRG and CHR regions.
 
-On success, inspection returns `container-header` and `reconstruction` observations inline.
-The single inventory Evidence under `substeps[].evidence.normalized_result`
-contains the complete graph and an `ines` object:
+With `detail` omitted, a successful CLI inspection can return a summary
+when the complete Evidence exceeds the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+For example, a classic iNES file with 64 PRG units and no CHR or trainer
+has 65 regions including the header. Its inventory can exceed the default
+32,768-byte budget. Follow `delivery.next` with `inspect-analysis-view` to
+page the saved record, or request all regions inline for reconstruction.
+
+```sh
+rea inspect-artifact ./cartridge.nes --detail complete --json
+```
+
+The complete result includes `container-header` and `reconstruction`
+observations. The inventory under
+`normalized_result.substeps[].evidence.normalized_result` contains the
+graph and an `ines` object:
 
 - `ines.header`: `format` (`ines` or `nes-2.0`), original 16-byte `header_hex`,
   PRG/CHR file-unit counts, mapper, raw flags 6/7, and trainer and battery
@@ -73,6 +86,23 @@ After extraction, concatenate the materialized files in
 `ines.reconstruction.region_order` from the inspection inventory. Their bytes
 reproduce the input exactly. Graph path order is lexical and is not physical
 file order; use the explicit region order or source offsets.
+
+## Compare equal PRG sizes encoded two ways
+
+A removed PRG path and an added one can describe the same bytes. Consider
+two NES 2.0 files with identical 16 KiB PRG data, no trainer and no CHR
+data. Only header bytes 4 and 9 differ.
+
+| Byte 4 | Byte 9 | `prg_rom_units_16k` | Extracted path |
+| ------ | ------ | ------------------- | -------------- |
+| `0x01` | `0x00` | 1                   | `prg/000.bin`  |
+| `0x38` | `0x0F` | omitted             | `prg.bin`      |
+
+The second header uses exponent 14 and multiplier 1. Both report
+`prg_rom_bytes: 16384` and a PRG range starting at offset 16.
+`compare-artifacts` counts one removed and one added member because the
+paths differ. Compare the PRG nodes' SHA-256 values before concluding
+that the program changed.
 
 ## Supported boundary
 

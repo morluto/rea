@@ -44,7 +44,12 @@ The MCP tool `project_harmony_application_graph` takes the same
 - FA resources under `assets/<module>/resources/` as well as Stage `resources/`
 - unavailable component paths with unknown IDs and hashes, including encrypted entries; these make projection coverage partial
 - App Pack child package paths without recursive inventory
-- runtime-family hints (`ark`, `native`, `javascript`) from paths and formats
+- runtime-family hints (`ark`, `native`, `javascript`, `react-native`,
+  `flutter`, `unity`) from paths and formats. Exact library basenames such as
+  `libflutter.so`, `libreactnative.so`, and `libunity.so`, or recognized
+  framework segments such as `Flutter.framework`, add framework hints.
+  For example, `libs/arm64-v8a/libflutter.so` adds `flutter` by name. When
+  the file is recognized as ELF, it also adds `native`.
 - path-based N-API bridge hypotheses between bytecode and `libs/<abi>` native
   libraries
 
