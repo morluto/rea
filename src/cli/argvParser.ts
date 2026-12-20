@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+import { parseCliGlobalArguments } from "../cliBuiltinArguments.js";
+import { cliCommand } from "./commandRegistry.js";
+import type { CliInstance } from "./types.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
@@ -175,6 +178,17 @@ export const cliOptionValueFlags = (
   ].sort();
 };
 
+export const parseRegisteredCliArguments = (
+  cli: CliInstance,
+  arguments_: readonly string[],
+) =>
+  parseCliGlobalArguments(arguments_, (name) => {
+    const entry = cliCommand(cli, name);
+    return entry === undefined
+      ? undefined
+      : new Set(cliOptionValueFlags(entry.definition));
+  });
+
 export const parseCliArgv = (
   argv: readonly string[],
   schemas: CliArgvSchemas,
@@ -198,13 +212,13 @@ export const parseCliArgv = (
   const set = (name: string, value: string): void => {
     if (name === "dryRun" && isBoolean(optionsSchema, name))
       invalidDryRun ||= value !== "true" && value !== "false";
+    if (retainedInvalidLiteral.has(name)) return;
     if (isArray(optionsSchema, name)) {
       const existing = options[name];
       if (Array.isArray(existing)) existing.push(value);
       else options[name] = [value];
       return;
     }
-    if (retainedInvalidLiteral.has(name)) return;
     if (
       optionsSchema !== undefined &&
       rejectedScalarLiteral(optionsSchema, name, value)
@@ -232,6 +246,8 @@ export const parseCliArgv = (
       const name = optionName(raw);
       if (name === undefined) return unknownFlag("--no-", raw);
       assignScalar(name, false);
+      if (fieldOf(optionsSchema, name)?.safeParse(false).success === false)
+        retainedInvalidLiteral.add(name);
     } else if (token.startsWith("--")) {
       const equals = token.indexOf("=");
       if (equals !== -1) {

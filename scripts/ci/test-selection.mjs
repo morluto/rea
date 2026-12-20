@@ -373,7 +373,14 @@ const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
   }
 };
 
-const vitestImports = ["mock", "doMock", "importActual", "importMock"];
+const vitestImports = [
+  "mock",
+  "doMock",
+  "unmock",
+  "doUnmock",
+  "importActual",
+  "importMock",
+];
 const vitestSpecifiers = function* (source, tokens, literals) {
   if (!vitestImports.some((method) => source.includes(method))) return;
   for (let index = 0; index < tokens.length; index += 1) {

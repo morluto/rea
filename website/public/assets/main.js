@@ -245,6 +245,11 @@ async function initializeWebsite() {
     link.addEventListener("click", (event) => {
       if (!isPlainClick(event)) return;
       event.preventDefault();
+      if (window.location.hash) {
+        const page = new URL(window.location.href);
+        page.hash = "";
+        window.history.replaceState(window.history.state, "", page);
+      }
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
