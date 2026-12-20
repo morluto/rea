@@ -1039,6 +1039,39 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 5)
 
+    def test_svg_foreign_html_styles_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:h="http://www.w3.org/1999/xhtml">'
+                '<defs><filter id="blur"/></defs>'
+                '<foreignObject width="80" height="40">'
+                '<h:div style="background-image:url(present.png); filter:url(#blur)">A</h:div>'
+                '<h:div style="background:url(missing-style.png); filter:url(#missing)">B</h:div>'
+                '<h:style>.sheet { background: url(missing-sheet.png) }</h:style>'
+                '<h:style type="text/plain">.plain { background: url(ignored-plain.png) }</h:style>'
+                '<h:div fill="url(ignored-fill.svg)"></h:div>'
+                '</foreignObject></svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-style.png",
+                "diagram.svg: missing local target: missing-sheet.png",
+                "diagram.svg: missing SVG fragment: #missing",
+            ],
+        )
+
 
 class WebsiteSitemapStructureChecks(unittest.TestCase):
     def test_sitemap_locations_are_text_only_and_have_no_stray_content(self):
