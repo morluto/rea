@@ -213,7 +213,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
-  let stoppedForInteraction = false;
+  let stoppedForInteraction = root.matches(":focus-within");
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
