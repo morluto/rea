@@ -117,19 +117,13 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         )
         for suffix, path, ref in cases:
             endpoint = f"repos/example/project/contents/{path}?ref={ref}"
-            responses = {**references, endpoint: {"name": "README.md"}}
-
-            def github_api(target):
-                if target not in responses:
-                    raise ValueError("gh: Not Found (HTTP 404)")
-                return responses[target]
-
-            for base in (
-                "https://raw.githubusercontent.com/example/project/",
-                "https://github.com/example/project/blob/",
-                "https://github.com/example/project/tree/",
+            for base, contents in (
+                ("https://raw.githubusercontent.com/example/project/", {"type": "file"}),
+                ("https://github.com/example/project/blob/", {"type": "file"}),
+                ("https://github.com/example/project/tree/", {"type": "dir", "entries": []}),
             ):
-                with self.subTest(url=base + suffix), patch.object(AUDIT, "github_api", side_effect=github_api):
+                responses = {**references, endpoint: contents}
+                with self.subTest(url=base + suffix), patch.object(AUDIT, "github_api", side_effect=responses.__getitem__):
                     report = audit_fixture_url(base + suffix)
                     self.assertEqual(report["status"], "ok")
                     self.assertEqual(report["endpoint"], endpoint)
@@ -210,7 +204,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             responses = {
                 "repos/example/project/git/matching-refs/heads/main": [{"ref": "refs/heads/main"}],
                 "repos/example/project/git/matching-refs/tags/main": [],
-                f"repos/example/project/contents/README.md?ref={ref}": {"name": "README.md"},
+                f"repos/example/project/contents/README.md?ref={ref}": {"type": "file", "name": "README.md"},
             }
             for base in ("https://raw.githubusercontent.com/example/project/", "https://github.com/example/project/blob/"):
                 with self.subTest(ref=ref, base=base), patch.object(AUDIT, "github_api", side_effect=responses.__getitem__):
