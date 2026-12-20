@@ -67,9 +67,8 @@ does not establish an XMA2 codec.
   52-byte XMA2WAVEFORMATEX, the root also reports stream count,
   channel mask, samples encoded, block and loop fields. Chunk headers and
   the fmt fields are read by position; opaque chunk payloads are not loaded
-  during inventory. The walk stays inside the RIFF form end. Entry names use
-  the chunk FourCC only when it is alphanumeric; other chunks are named
-  `chunks/<index>.bin` and keep their exact ID in `chunks[].id`.
+  during inventory. The walk stays inside the RIFF form end. See [RIFF chunk extraction](#riff-chunk-extraction)
+  for the mapping from chunk IDs to extracted files.
 - **Bink 2**: the header words at the offsets FFmpeg's Bink demuxer reads:
   revision (and printable revision character), frame count, largest frame
   size, width, height, frame-rate numerator and denominator, video flags,
@@ -87,6 +86,21 @@ does not establish an XMA2 codec.
   `extent_check` is `consistent` and inventory coverage is complete.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
+
+## RIFF chunk extraction
+
+Match each `chunks[]` entry to its extracted file by zero-based index.
+REA strips trailing spaces from the FourCC for the filename suffix only.
+It uses the remaining one to four ASCII letters or digits as written and
+falls back to `bin` for any other result. The original ID stays in
+`chunks[].id`. For example, a first chunk with ID `fmt ` becomes
+`chunks/0.fmt`, and a second chunk with ID `J-NK` becomes `chunks/1.bin`.
+
+To compare a member with the original file, read `length` bytes starting
+at `offset`. The offset already points past the eight-byte chunk header.
+For a three-byte chunk at offset 80, the extracted file contains bytes
+80 through 82. Byte 83 pads the chunk, and the next chunk's payload
+starts at offset 92.
 
 ## Declared extents that disagree
 
