@@ -337,6 +337,17 @@ def url_path_requires_directory(path):
     return segment.rsplit("/", 1)[-1] in ("", ".", "..")
 
 
+def preserve_empty_delimiters(reference, destination):
+    address, marker, fragment = reference.strip(URL_EDGE_SPACE).partition("#")
+    if address.endswith("?") and address.count("?") == 1:
+        path, separator, suffix = destination.partition("#")
+        if "?" not in path:
+            destination = path + "?" + separator + suffix
+    if marker and not fragment and "#" not in destination:
+        destination += "#"
+    return destination
+
+
 def split_reference(value):
     url = urlsplit(value.strip(URL_EDGE_SPACE))
     if url.scheme in ("http", "https") or (not url.scheme and url.netloc):

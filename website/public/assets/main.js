@@ -29,24 +29,24 @@ async function initializeGitHubStars(t) {
     }
   }
 
+  let timeout;
   try {
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 5000);
     const response = await fetch("https://api.github.com/repos/morluto/rea", {
       headers: { Accept: "application/vnd.github+json" },
       credentials: "omit",
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
     if (!response.ok) return;
-    const repository = await response.json();
-    const stars = repository.stargazers_count;
+    const { stargazers_count: stars } = await response.json();
     if (!valid(stars)) return;
     show(stars);
-    try {
-      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
-    } catch {
-      // Private browsing can refuse storage; the count still shows.
-    }
+    localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
   } catch {
-    // Keep the repository link usable when GitHub is unavailable.
+    return;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

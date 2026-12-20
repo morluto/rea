@@ -102,6 +102,22 @@ await test("showcase arrow keys move visually left and right in each edition", a
         );
         assert.equal(await start.getAttribute("aria-selected"), "true");
       }
+      await start.evaluate(() => {
+        const cancel = (event) => event.preventDefault();
+        document.addEventListener("keydown", cancel, {
+          capture: true,
+          once: true,
+        });
+        document.addEventListener("click", cancel, {
+          capture: true,
+          once: true,
+        });
+      });
+      await start.press("ArrowRight");
+      assert.equal(await start.getAttribute("aria-selected"), "true");
+      assert.ok(await start.evaluate((el) => el === document.activeElement));
+      await tab(right).click();
+      assert.equal(await start.getAttribute("aria-selected"), "true");
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],
@@ -135,6 +151,33 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
   assert.deepEqual(await progressAnimations(page), []);
   await setMotion(page, "no-preference");
   assert.deepEqual(await progressAnimations(page), ["running"]);
+  await t.test(
+    "canceled tab interactions keep the same rotation running",
+    async () => {
+      const results = await page
+        .locator(".showcase-progress")
+        .evaluate((progress) => {
+          const [animation] = progress.getAnimations();
+          const tab = document.querySelector("#showcase-tab-dino");
+          return [
+            new MouseEvent("click", { bubbles: true, cancelable: true }),
+            new KeyboardEvent("keydown", {
+              key: "ArrowRight",
+              bubbles: true,
+              cancelable: true,
+            }),
+          ].map((event) => {
+            event.preventDefault();
+            tab.dispatchEvent(event);
+            return (
+              progress.getAnimations()[0] === animation &&
+              animation.playState === "running"
+            );
+          });
+        });
+      assert.deepEqual(results, [true, true]);
+    },
+  );
   const initial = await page
     .locator('[role="tab"][aria-selected="true"]')
     .getAttribute("id");
