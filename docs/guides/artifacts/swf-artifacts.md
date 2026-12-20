@@ -66,6 +66,18 @@ check each tag's six-byte header inside the tag body. The first two bytes
 must give a nonzero little-endian ID unique among these tags, and the
 remaining four reserved bytes must be zero.
 
+Reusing an ID in `SymbolClass` has a different effect. Suppose one
+`DefineBinaryData` tag declares ID 7 and stores the text `data`. A
+`SymbolClass` tag before it associates ID 7 with `First`, and another
+after it associates ID 7 with `Other`. Look for one occurrence at
+`binary-data/7.bin` with `format_metadata.symbol_names` equal to
+`["First", "Other"]`.
+
+Both tags count toward `artifact_limits.swf.symbol_bytes`. Each payload
+uses two bytes for the count, two for the ID and six for the name and
+its terminating NUL. This example requires 20 bytes even though the
+names contain only ten letters.
+
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
 share the normalized digest. Normalized offsets include the eight-byte

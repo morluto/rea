@@ -91,6 +91,24 @@ the spelling and leaves the numeric base unresolved when the value alone
 cannot establish it. Banner text and configuration values are target-derived
 and untrusted.
 
+## Check every match for one option
+
+`coverage.status: "complete"` describes the scan. A single page can still
+omit matches, even with an exact name filter. For example, a config with
+`CONFIG_ALPHA=y`, `# CONFIG_ALPHA is not set` and `CONFIG_BETA=m` has three
+option lines and two matches for `CONFIG_ALPHA`.
+
+```sh
+rea inspect-kernel-build-config ./configs.ko --name CONFIG_ALPHA --limit 1 --offset 0 --json
+rea inspect-kernel-build-config ./configs.ko --name CONFIG_ALPHA --limit 1 --offset 1 --json
+```
+
+The first page reports `y` and the second reports `not_set`. Preserve both
+observations when reporting the conflict. At offset 2, `entries` is empty
+but `matched_count` remains 2. Use `--limit` to reduce the page size.
+Setting `--max-entries 1` instead fails the scan because that budget applies
+to all option lines before filtering.
+
 ## bzImage payloads
 
 A file with `HdrS` at offset `0x202` is an x86 setup header. From boot

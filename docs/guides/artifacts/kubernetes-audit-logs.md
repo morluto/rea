@@ -69,6 +69,26 @@ seconds. An invalid string can still appear here. Missing, non-string,
 uninterpreted or over-budget text is `null`. A stage carries
 `timestamp_text_omitted: true` when a timestamp string exceeded the text budget.
 
+### Compare stage times for one request
+
+`request_received_timestamp` describes when the API server received the
+request. Subtracting this field across stages can give zero even when
+the log records elapsed time. For example, two stages of one `auditID`
+can both report `1748772000123` while their `stage_timestamp_raw` values
+differ by 800 microseconds.
+
+| Stage              | `stage_timestamp_raw`         |
+| ------------------ | ----------------------------- |
+| `RequestReceived`  | `2025-06-01T10:00:00.123100Z` |
+| `ResponseComplete` | `2025-06-01T10:00:00.123900Z` |
+
+Compare the two stage timestamps using a parser that preserves fractional
+seconds and accounts for UTC offsets. Converting both to whole milliseconds
+loses the difference in this example. If either value is missing, check
+the original line before reporting a duration.
+
+### Sample limits
+
 The flags `request_fields_omitted`, `depth_limited` and `unsupported_version`
 explain gaps in request data. `omitted_stage_lines` counts stage records beyond
 the retained sample.

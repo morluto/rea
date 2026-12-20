@@ -25,6 +25,13 @@ and original zero-based producer ordinals; duplicate or out-of-range selections
 are input errors. Every record is validated before selection, so selecting one
 entry does not hide a malformed entry elsewhere.
 
+A capture view's `offset` counts rows in the selected Evidence. For the
+`--record 2 --record 0` example above, request one row at a time with
+`limit: 1`. At `offset: 0`, `normalized_result.items[0].ordinal` is `2` and
+its `location.pointer` is `/log/entries/2`. At `offset: 1`, the ordinal is
+`0` and the pointer is `/log/entries/0`. Use the pointer to locate the
+request in the HAR and the offset to advance through the view.
+
 For agent discovery over MCP, request `detail: "summary"`. REA retains the
 complete selected Evidence in the session and returns identity and counts.
 Use `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
@@ -348,8 +355,10 @@ not register or wrap the Fiddler MCP server.
 ## Reading the evidence
 
 - `artifact` identifies the caller-selected file and stable snapshot digest.
-- `records` preserve producer order/ordinals and original JSON pointers, byte
-  ranges, or SAZ member names. No live browser transaction or scenario IDs are invented.
+- `records` follow the requested order when you select records and producer
+  order otherwise. Each record keeps its producer ordinal and original JSON
+  pointer, byte range, or SAZ member name. No live browser transaction or
+  scenario IDs are invented.
 - `reported` retains the producer's fields. HAR container metadata is returned
   separately, with `log.entries` replaced by `null` and `records_pointer`
   identifying the record collection. This is an inspection representation,

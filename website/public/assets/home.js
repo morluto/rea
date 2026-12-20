@@ -253,11 +253,13 @@ function initializeShowcaseTabs() {
   };
 
   tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => {
+    tab.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
         return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;

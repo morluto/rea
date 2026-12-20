@@ -9,7 +9,7 @@ from tinycss2 import parse_blocks_contents, parse_component_value_list, parse_st
 from tinycss2.serializer import serialize_string_value
 import yaml
 
-from website import HeadTitleParser, link_relations
+from website import HeadTitleParser, is_css_style, link_relations
 
 
 def valid_html_id(identifier):
@@ -155,7 +155,7 @@ def refresh_target(tag, attrs):
         return None
     content = attrs.get("content") or ""
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
-    prefix = re.match(delay_pattern + r"[;,]", content)
+    prefix = re.match(delay_pattern + r"(?:[;,]|(?<=[ \t\n\f\r]))", content)
     if not prefix:
         return None
     target = content[prefix.end():]
@@ -302,7 +302,7 @@ def svg_css_targets(root):
     for element in root.iter():
         if not element.tag.startswith(namespace):
             continue
-        if element.tag == namespace + "style":
+        if element.tag == namespace + "style" and is_css_style(element.attrib):
             for reference in css_references("".join(element.itertext())):
                 yield reference, False
         if style := element.get("style"):
@@ -335,6 +335,17 @@ def url_path_requires_directory(path):
         return False
     segment = unquote(path.rsplit("/", 1)[-1])
     return segment.rsplit("/", 1)[-1] in ("", ".", "..")
+
+
+def preserve_empty_delimiters(reference, destination):
+    address, marker, fragment = reference.strip(URL_EDGE_SPACE).partition("#")
+    if address.endswith("?") and address.count("?") == 1:
+        path, separator, suffix = destination.partition("#")
+        if "?" not in path:
+            destination = path + "?" + separator + suffix
+    if marker and not fragment and "#" not in destination:
+        destination += "#"
+    return destination
 
 
 def split_reference(value):

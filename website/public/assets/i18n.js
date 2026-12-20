@@ -35,7 +35,7 @@ function followLanguage(link) {
     target.hash = window.location.hash;
     link.href = target.href;
     if (rememberLanguage(link.dataset.language) && event.detail === 0)
-      picker.querySelector("summary")?.focus({ preventScroll: true });
+      restorePickerFocus();
   };
   link.addEventListener("click", choose);
   link.addEventListener("auxclick", (event) => {
@@ -108,7 +108,7 @@ function offerLanguage(link, current) {
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
   dismiss.addEventListener("click", (event) => {
     rememberLanguage(current);
-    if (event.detail === 0) picker.querySelector("summary")?.focus();
+    if (event.detail === 0) restorePickerFocus();
   });
   notice.append(offer, dismiss);
   document.body.append(notice);
@@ -156,10 +156,14 @@ function suggestLanguage() {
         event.newValue !== null &&
         dismissSuggestion()
       )
-        picker.querySelector("summary")?.focus();
+        restorePickerFocus();
     });
     return;
   }
+}
+
+function restorePickerFocus() {
+  picker.querySelector("summary")?.focus({ preventScroll: true });
 }
 
 suggestLanguage();

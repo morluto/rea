@@ -76,6 +76,37 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: invalid usemap: '#'",
         ])
 
+    def test_dialog_commands_require_dialog_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-MODAL" commandfor="panel">Open</button>'
+                '<button command="request-close" commandfor="menu">Close</button>'
+                '<button command="show-popover" commandfor="menu">Show</button>'
+                '<button command="close" commandfor="settings">Close</button>'
+                '<button command="--refresh" commandfor="panel">Refresh</button>'
+                '<div id="panel"></div><dialog id="settings"></dialog><div popover id="menu"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-modal commandfor requires a dialog: panel",
+            "index.html: request-close commandfor requires a dialog: menu",
+        ])
+
+    def test_popover_commands_allow_script_handled_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-popover" commandfor="target">Open</button>'
+                '<div id="target"></div>'
+                '<script>document.getElementById("target").addEventListener("command", '
+                '(event) => event.currentTarget.textContent = event.command);</script>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -146,6 +177,26 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
         self.assertEqual([error for error in errors if "form association" in error], [
             f"index.html: form association label[for] requires a labelable element: {target}"
             for target in ("panel", "secret", "drawing", "first-invalid")
+        ])
+
+    def test_input_list_requires_an_input_type_that_accepts_suggestions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<datalist id="choices"><option value="1"></datalist>'
+                '<input type="HIDDEN" list="choices"><input type="password" list="choices">'
+                '<input type="checkbox" list="choices"><input type="radio" list="choices">'
+                '<input type="file" list="choices"><input type="submit" list="choices">'
+                '<input type="image" list="choices"><input type="reset" list="choices">'
+                '<input type="button" list="choices"><input type="range" list="choices">'
+                '<input type="color" list="choices"><input type="unknown" list="choices">'
+                '<input list="choices"><template><input type="radio" list="choices"></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "input[list]" in error], [
+            f"index.html: input[list] does not apply to type={kind}: choices"
+            for kind in ("hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button")
         ])
 
     def test_output_for_requires_live_element_ids(self):
