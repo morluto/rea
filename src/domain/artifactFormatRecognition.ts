@@ -13,7 +13,10 @@ import {
   hasAndroidDtboMagic,
   hasTruncatedAndroidDtboMagic,
 } from "./firmware/androidDtboFormat.js";
-import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
+import {
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix, image4TruncatedMagicPrefix } from "./apple/image4.js";
 import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
@@ -459,7 +462,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasLabviewRsrcHeader(prefix, fileSize)
       ? { state: "recognized", format: "labview-rsrc" }
       : undefined,
-  when("plist", hasBinaryPlistHeaderPrefix),
+  ({ prefix, fileSize }) =>
+    hasBinaryPlistHeaderPrefix(prefix) ||
+    endsInsideBinaryPlistMagic(prefix, fileSize)
+      ? { state: "recognized", format: "plist" }
+      : undefined,
   ({ prefix, fileSize }) =>
     megaDriveLayout(prefix, fileSize) === "plain"
       ? { state: "recognized", format: "mega-drive-rom" }
