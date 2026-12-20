@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 from urllib.parse import quote, urljoin
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
@@ -185,7 +186,10 @@ def prepare_discovery(root, site):
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
-    artifact.write_bytes(contents.getvalue())
+    with TemporaryDirectory(dir=artifact.parent) as directory:
+        staged = Path(directory) / artifact.name
+        staged.write_bytes(contents.getvalue())
+        staged.replace(artifact)
     artifact_url = f"{SITE_ORIGIN}/{SKILL_ARCHIVE_PATH}"
     write_json(site / SKILL_INDEX_PATH, {
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
