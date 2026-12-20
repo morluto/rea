@@ -31,6 +31,22 @@ length. `applicability` is `applicable` only for `ET_REL`. Other ELF types are
 `extended_versions`, `__ksymtab*`, `__kcrctab*`, and the signature trailer are
 not examined.
 
+Before treating a module as having no metadata, run
+`rea inspect-kernel-module demo.ko --json` and check `applicability`
+and `modinfo.status` under `normalized_result`. For example, the
+following ELF inputs can all yield no decoded key/value pairs.
+
+| Input                                                            | `modinfo`                                | `coverage.status` |
+| ---------------------------------------------------------------- | ---------------------------------------- | ----------------- |
+| Relocatable object with a zero-byte `.modinfo`                   | `status: "present"`, `location.bytes: 0` | `complete`        |
+| Relocatable object with readable section names and no `.modinfo` | `status: "absent"`                       | `complete`        |
+| Relocatable object without a section-name table                  | `status: "unknown"`                      | `partial`         |
+| Shared object (`ET_DYN`) named `demo.ko`                         | `null`                                   | `not_applicable`  |
+
+The first three results have `modinfo.entries: []`. Only the second
+establishes that the named section is absent. Check for a null
+`modinfo` before accessing its entries in a script.
+
 `.modinfo` entries stay in file order. Duplicate keys such as `alias` and
 `parm` are preserved. Each entry keeps its key, value, file range, and
 SHA-256. Values are the bytes after the first `=`. NUL padding between

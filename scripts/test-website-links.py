@@ -378,6 +378,18 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             sha = "a" * 40
             self.assertEqual(AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}")["status"], "ok")
 
+    def test_authenticated_repository_lookup_does_not_imply_public_access(self):
+        for payload, status in (
+            ({"private": True}, "broken"),
+            ({"visibility": "private"}, "broken"),
+            ({"visibility": "internal", "private": False}, "broken"),
+            ({"visibility": "public", "private": False}, "ok"),
+        ):
+            with self.subTest(payload=payload), patch.object(AUDIT, "github_api", return_value=payload) as lookup:
+                report = AUDIT.probe_url("https://github.com/example/project")
+                self.assertEqual(report["status"], status)
+                lookup.assert_called_once_with("repos/example/project")
+
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
         for value, endpoint, response in (
@@ -558,6 +570,7 @@ class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
             ])
             for name in files:
                 (site / name).touch()
+            (site / "colors.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="blue"/></svg>')
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
     def test_mixed_case_html_reaches_site_repository_and_external_checks(self):

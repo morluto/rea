@@ -47,6 +47,21 @@ values. The dynamic relocation table offset (DWORD) and section (WORD) are
 reported separately when `Size` covers them, including zero values; REA does
 not infer a VA from that pair or decode the target and mitigation-table entries.
 
+For example, run `rea inspect-pe-load-config app.exe --json` on a
+PE32+ image with a 64-byte directory declaration and a file-backed
+load configuration. The eight-byte security cookie pointer begins
+at byte 88 of the structure. If those bytes are all zero, changing
+the structure's own `Size` by one byte can change the result.
+
+| `load_config.directory.size` | `load_config.size` | `load_config.security_cookie` |
+| ---------------------------- | ------------------ | ----------------------------- |
+| 64                           | 95                 | `null`                        |
+| 64                           | 96                 | Object with `va: "0x0"`       |
+
+Check whether the pointer object exists before reading its
+`file_offset`. The first result leaves the pointer unknown. The
+second records a zero address with a null file offset.
+
 Guard flags retain the raw DWORD, recognized names, unknown bits, and the CFG
 entry stride. Mitigation claims derived from those flags carry
 `evidence_kind: "inferred"`; they do not prove runtime enforcement. The image is

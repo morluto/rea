@@ -18,7 +18,7 @@ from website import (
     NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, guide_edition, indexable_pages,
     page_route, page_url, social_image_path, write_download_member,
 )
-from website_references import URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
+from website_references import HTML_IDREF_TOKENS, URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -43,11 +43,6 @@ def generated_asset_paths():
 
 def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json_bytes(value))
 
 
 def escape_entity_prefixes(text):
@@ -84,6 +79,8 @@ class ReadingMarkdown(MarkdownConverter):
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
                 text = escape_separator_lines(text)
+        if text.endswith("!"):
+            text = text[:-1] + r"\!"
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
@@ -94,7 +91,7 @@ class ReadingMarkdown(MarkdownConverter):
             if code.parent is None or code.find_parent("pre") is not None:
                 continue
             while (sibling := code.next_sibling) is not None:
-                if isinstance(sibling, Comment):
+                if isinstance(sibling, Comment) or sibling.name == "wbr":
                     sibling.extract()
                 elif sibling.name in inline_code:
                     code.extend(list(sibling.extract().contents))
@@ -134,7 +131,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" "):
+        if "_noformat" in parent_tags or text == text.strip(" \t"):
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
@@ -267,10 +264,14 @@ def index_guide(site, edition, path, main, indexes):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = {}
+    owners = {}
     for heading in main.select("section[id] > h2:not([hidden], [hidden] *)"):
         identifier = heading.parent["id"]
-        if identifier and identifier not in sections and (label := label_text(heading, visible_only=True)):
-            sections[identifier] = [label, quote(identifier, safe="")]
+        if not identifier or not (label := label_text(heading, visible_only=True)):
+            continue
+        if owners.setdefault(identifier, heading.parent) is not heading.parent:
+            raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
+        sections.setdefault(identifier, [label, quote(identifier, safe="")])
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": list(sections.values()),
     })
@@ -293,12 +294,18 @@ def prepare_markdown(site):
     indexes = {}
     count = 0
     outputs = []
+    sidecars = {}
     indexable_paths = []
     for path, source, metadata in indexable_pages(site):
         indexable_paths.append(path)
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
-        soup = BeautifulSoup(source, "html.parser")
+        soup = BeautifulSoup(
+            source, "html.parser", preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
+        )
+        has_payload_id = any(
+            node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
+        )
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
@@ -309,10 +316,16 @@ def prepare_markdown(site):
             continue
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
-            requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
-            labels = {node["id"]: label_text(node) for node in soup.select("[id]") if node["id"] in requested}
-            for link in labelled_links:
-                names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
+            references = [
+                (link, dict.fromkeys(HTML_IDREF_TOKENS.findall(link["aria-labelledby"]))) for link in labelled_links
+            ]
+            requested = {key for _, keys in references for key in keys}
+            labels = {
+                node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
+                for node in soup.select("[id]") if node["id"] in requested
+            }
+            for link, keys in references:
+                names = (labels.get(key) for key in keys)
                 if label := " ".join(filter(None, names)):
                     link["aria-label"] = label
         for link in main.select("a[href]"):
@@ -331,6 +344,12 @@ def prepare_markdown(site):
             if node.parent is not None:
                 node.decompose()
         sidecar = available_markdown_sidecar(site, path)
+        if sidecar in sidecars:
+            raise ValueError(
+                f"Generated Markdown collision at {sidecar.relative_to(site)}: "
+                f"{sidecars[sidecar].relative_to(site)} and {path.relative_to(site)}"
+            )
+        sidecars[sidecar] = path
         edition = guide_edition(site, path, soup.html.get("lang") if soup.html else None)
         parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
@@ -338,6 +357,10 @@ def prepare_markdown(site):
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
+            elif node.name == "ol" and node.has_attr("start"):
+                match = re.match(r"[ \t\n\r\f]*\+?([0-9]+)", node["start"])
+                digits = (match[1].lstrip("0") or "0") if match else "1"
+                node["start"] = digits if len(digits) <= 9 else "1"
             elif node.name == "img" and node.has_attr("alt"):
                 label = escape_entity_prefixes(escape_markdown_label(resource_label(node["alt"])))
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
@@ -365,15 +388,21 @@ def prepare_markdown(site):
         head_end = metadata.head_end_offset(source)
         if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
             body_end = metadata.body_end_offset(source)
-            source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
+            payload = section_payload(main, canonical)
+            if payload and has_payload_id:
+                raise ValueError(f"Duplicate section-markdown ID on {canonical}")
+            source = source[:body_end] + payload + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
         outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
+    from website_i18n import publish_files
+    pending = {}
     for path, source, sidecar, content in outputs:
-        sidecar.write_text(content, encoding="utf-8")
-        path.write_text(source, encoding="utf-8")
+        pending[sidecar] = content.encode("utf-8")
+        pending[path] = source.encode("utf-8")
         count += 1
     for edition, guides in indexes.items():
-        write_json(edition / GUIDE_INDEX_PATH, guides)
+        pending[edition / GUIDE_INDEX_PATH] = json_bytes(guides)
+    publish_files(site, pending, label="Reading file", prefix=".reading-")
     print(f"Prepared Markdown for {count} reading pages.")
     return indexable_paths

@@ -153,6 +153,24 @@ scripts, and nested archives with byte length, SHA-256 when hashed, and
 executable bit). Member kinds are ZIP-name and magic conventions, not a
 runtime load inventory.
 
+### Check the basis for a member classification
+
+The hash budget can change how a member is classified. For example,
+suppose `extension/module.wasm` and `extension/other.dat` contain the
+same 128 bytes beginning with the WebAssembly magic. Compare the two
+reports for this package.
+
+```sh
+rea inspect-vsix-package demo.vsix --max-member-bytes 127 --detail complete --json
+rea inspect-vsix-package demo.vsix --max-member-bytes 128 --detail complete --json
+```
+
+At 127 bytes, `interesting_members` lists `module.wasm` as `inferred`
+with `sha256: null`. At 128 bytes it reports `observed` with a digest.
+Both files appear in `contents`, but `other.dat` stays outside
+`interesting_members` in both reports. Check the full member list
+before concluding that every file with a particular signature was found.
+
 ## Limits and failures
 
 The selected file is limited to 64 MiB by default (512 MiB maximum). At most

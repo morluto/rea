@@ -52,6 +52,23 @@ still records its native PE/ELF/Mach-O format. A file-type declaration or `.dll`
 suffix does not establish a valid assembly. Inspect an extracted component
 explicitly with the managed tools to establish PE/CLI facts.
 
+### Compare a member across compressed and uncompressed hosts
+
+Suppose two version 6 hosts contain the same `sample.dat`, consisting of
+128 ASCII `A` bytes. Run `rea inspect-artifact host.exe --detail complete --json`
+for each host. In the `inventory_artifact` substep, find the member by
+`logical_path` and match its `artifact_id` to a node.
+
+| Storage in this example | `source_location.length` | `compressed_size` | Node `size` |
+| ----------------------- | ------------------------ | ----------------- | ----------- |
+| Uncompressed            | 128                      | `null`            | 128         |
+| Raw DEFLATE             | 6                        | 6                 | 128         |
+
+The two host digests differ. The member nodes have the same SHA-256,
+which also matches both files written by `extract-artifact`. To verify
+the extracted member, use that node digest. Hashing just the six bytes
+at the compressed member's source location checks the encoded stream.
+
 ## Admission and containment
 
 Metadata is range-read in 64 KiB windows, or a larger window when an admitted

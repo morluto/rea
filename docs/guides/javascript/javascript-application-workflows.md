@@ -310,6 +310,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For a `spawn` imported from `node:child_process`, check the order of
+option spreads before relying on a literal `stdio` value. With an unknown
+parameter `options`, `spawn("tool", [], { stdio: "inherit", ...options })`
+can override that value. In `normalized_result.semantic_graph`, the
+`child-process` node has `properties.stdio_mode: "dynamic"` and its
+`connects-stdio` relation is a candidate. Moving `...options` before
+`stdio: "inherit"` gives mode `inherit` and a resolved relation.
+
 Calls without a listener are omitted only for a proven native Node.js
 EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
@@ -341,6 +350,22 @@ Nested array patterns can preserve dependencies for later bindings when
 element selection is known and iterator closing cannot invoke a return hook.
 Holes, accessors, and unknown iteration keep the affected dependencies
 uncertain.
+
+For example, `const config = ["original"]; const [selected] = config;`
+produces a resolved `destructures` relation from slot `/0` to `selected`.
+Insert this write before the destructuring declaration:
+
+```js
+Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({
+  value: "other",
+  done: false,
+});
+```
+
+The write changes the shared array iterator even though it never names
+`config`. In `normalized_result.semantic_graph.relations`, the same
+dependency now has `resolution: "candidate"`. The literal in slot `/0`
+alone cannot establish the value bound to `selected`.
 
 Binary, logical, unary, template, conditional, and sequence expressions retain
 `influences` edges from supported immediate inputs to the result, then to a

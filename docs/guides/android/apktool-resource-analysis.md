@@ -243,8 +243,10 @@ On the CLI, `--detail summary` and `--view` require `--evidence_output`.
 - Manifest reads are bounded to 512 KiB before decoding UTF-8. Strings XML
   reads default to 8 MiB per table; larger documents are skipped with partial
   coverage and an explicit read-budget recovery, rather than reported as missing.
-- `decoded_file_count` is capped at 100,000 files; the cap is reported in
-  the limitations when hit.
+- Decoded workspace enumeration stops after 100,000 entries, including
+  directories and special entries. Only regular files increment
+  `decoded_file_count`, so it can stay below 100,000 when the cap is hit; the
+  limitation says the count and `locales` may be partial.
 - An ordinary nonzero decode exit surfaces as `unsupported_target` naming
   the caller-selected APK, with Apktool's diagnostic and captured output.
   Launcher startup, ownership preparation, signal termination and incomplete

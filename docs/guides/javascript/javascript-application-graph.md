@@ -32,6 +32,21 @@ adds capture-scoped targets, frames, scripts, workers, and inferred
 verification remains a separate later layer. The domain graph itself never
 reaches outward to obtain any of those facts.
 
+For example, `child-process` belongs to the separate semantic graph.
+Using it in `where.kinds` for a `javascript-facts` view returns
+`invalid_request`. To locate retained process creation calls, read the
+complete analysis instead:
+
+```bash
+rea analyze-javascript-application ./app --detail complete --json > analysis.json &&
+  jq '.normalized_result.semantic_graph.nodes[]
+      | select(.kind == "child-process")
+      | {method: .properties.method, path: .identity.module_path, range: .identity.source_range}' analysis.json
+```
+
+For a call to `exec` imported from `node:child_process`, the range locates
+the call in the analyzed source. It does not prove that a process ran.
+
 ## Stored record
 
 A stored graph has this top-level shape:
