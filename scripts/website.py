@@ -248,10 +248,12 @@ def refresh_contributors(root):
         previous = Path(directory) / "previous.png"
         if destination.exists():
             shutil.copyfile(destination, previous)
-        grid.replace(destination)
         try:
+            grid.replace(destination)
             staged.replace(path)
-        except OSError:
+        except BaseException:
+            if grid.exists() or not staged.exists():
+                raise
             if previous.exists():
                 previous.replace(destination)
             else:
