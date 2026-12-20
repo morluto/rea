@@ -104,6 +104,19 @@ An unset fuse with a present blob is reported as a limitation. These are static
 sentinel observations, not proof of runtime activation: sentinel-like text in
 script or asset bytes also participates in the scan.
 
+Complete member coverage can coexist with `fuse_state: "conflicting"`.
+For example, consider an ELF carrier with a set sentinel and a 48-byte
+asset named `note.txt` containing the same sentinel ending in `:0`.
+Run `rea inspect-artifact app --detail complete --json` and check the
+root's `format_metadata`. The report has `fuse_sentinel: null` and a
+`fuse_contradiction` explaining the disagreement. Changing only the
+asset's final digit to `1` gives `fuse_state: "set"`.
+
+Compare the offsets of matching strings in the carrier with the members'
+`source_location` ranges. A match inside `note.txt` accounts for a scan
+result even though the asset contains ordinary text. Keep this distinction
+when reporting what the carrier would run.
+
 A file that ends inside a trailing fuse sentinel is not given one of those
 observations. When the file's final bytes are a proper prefix of the 48-byte
 record (`NODE_SEA_FUSE_`, 32 lowercase hexadecimal hash digits, `:`, and one
