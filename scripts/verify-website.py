@@ -319,8 +319,8 @@ class HtmlReferences(PageMetadata):
                 self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
-            if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
-                self.image_map_targets.append(attributes["usemap"])
+            if tag == "img" and "usemap" in attributes:
+                self.image_map_targets.append(attributes["usemap"] or "")
             if tag in ("td", "th"):
                 table = next((element for element in reversed(elements) if element[:2] == ("table", "html")), None)
                 if tag == "th" and identifier:
@@ -757,7 +757,9 @@ def check_site(site):
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
         for target in page.image_map_targets:
-            if target[1:] not in page.image_maps:
+            if not target.startswith("#") or len(target) == 1:
+                errors.append(f"{label}: invalid usemap: {target!r}")
+            elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
         for target in page.command_targets:
             if not target:
