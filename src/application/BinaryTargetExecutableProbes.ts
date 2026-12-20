@@ -31,6 +31,7 @@ import {
 } from "../domain/binaryTarget.js";
 import {
   isRecordlessLegacyMipsExecHeader,
+  mips64N64RelocatableVariant,
   PE_CODEVIEW_PREFIX_BYTES,
   type PeCodeViewRecord,
   type UniversalMachOSlice,
@@ -233,6 +234,10 @@ const readElfMetadata = async (
   if (!parsed.ok || parsed.value.format !== "elf") return parsed;
   const isMips32 =
     parsed.value.architecture === "mips" && parsed.value.mips.elfClass === 32;
+  const inspectsMips =
+    isMips32 ||
+    (parsed.value.architecture === "mips" &&
+      mips64N64RelocatableVariant(parsed.value.mips) !== undefined);
   const ranges = await readElfDeclarations(
     handle,
     bytes,
@@ -299,7 +304,7 @@ const readElfMetadata = async (
       },
     });
   }
-  if (!isMips32) return parsed;
+  if (!inspectsMips) return parsed;
   const { sectionTruncation } = ranges.value;
   if (sectionTruncation?.kind === "truncated_section_payload")
     return err(sectionTruncation.reason);

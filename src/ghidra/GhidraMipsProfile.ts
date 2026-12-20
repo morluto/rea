@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import {
+  mips64N64RelocatableVariant,
+  type Mips64N64RelocatableVariant,
   isRecordlessLegacyMipsExecHeader,
   mipsLimitationMessages,
   type BinaryTarget,
@@ -29,6 +31,22 @@ import {
   EF_MIPS_NOREORDER,
   EF_MIPS_PIC,
 } from "../domain/mipsElfFlags.js";
+
+export const GHIDRA_MIPS_OCTEON2_N64_LANGUAGE: GhidraLanguageOverride = {
+  languageId: "MIPS:BE:64:octeon",
+  compilerSpecId: "default",
+};
+
+const mips64N64Language = (
+  variant: Mips64N64RelocatableVariant,
+  byteOrder: "little" | "big",
+): GhidraLanguageOverride =>
+  variant === "octeon2"
+    ? GHIDRA_MIPS_OCTEON2_N64_LANGUAGE
+    : {
+        languageId: `MIPS:${byteOrder === "little" ? "LE" : "BE"}:64:default`,
+        compilerSpecId: "default",
+      };
 
 const MIPS_FP_ABI_DOUBLE = 1;
 const MIPS_FP_ABI_SOFT = 3;
@@ -109,22 +127,34 @@ export const isGhidraMipsGnuFloatTarget = (target: BinaryTarget): boolean =>
   target.architecture === "mips" &&
   recordlessO32FloatAbi(target.mips) !== undefined;
 
+export const ghidraMips64N64Variant = (
+  target: BinaryTarget,
+): Mips64N64RelocatableVariant | undefined =>
+  target.kind === "executable" &&
+  target.architecture === "mips" &&
+  target.mips !== undefined &&
+  ghidraMipsUnsupportedReason(target) === null
+    ? mips64N64RelocatableVariant(target.mips)
+    : undefined;
+
 export const ghidraMipsLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
-  (isGhidraMips16SharedTarget(target) ||
-    hasLegacyMipsHeaderShape(target) ||
-    isGhidraMipsGnuFloatTarget(target) ||
-    (target.architecture === "mips" &&
-      target.mips !== undefined &&
-      isDeclaredMips32Exec(target.mips))) &&
-  ghidraMipsUnsupportedReason(target) === null &&
-  target.architecture === "mips"
-    ? {
-        languageId: `MIPS:${target.mips.byteOrder === "little" ? "LE" : "BE"}:32:default`,
-        compilerSpecId: "default",
-      }
-    : undefined;
+  ghidraMips64N64Variant(target) !== undefined && target.architecture === "mips"
+    ? mips64N64Language(ghidraMips64N64Variant(target)!, target.mips.byteOrder)
+    : (isGhidraMips16SharedTarget(target) ||
+          hasLegacyMipsHeaderShape(target) ||
+          isGhidraMipsGnuFloatTarget(target) ||
+          (target.architecture === "mips" &&
+            target.mips !== undefined &&
+            isDeclaredMips32Exec(target.mips))) &&
+        ghidraMipsUnsupportedReason(target) === null &&
+        target.architecture === "mips"
+      ? {
+          languageId: `MIPS:${target.mips.byteOrder === "little" ? "LE" : "BE"}:32:default`,
+          compilerSpecId: "default",
+        }
+      : undefined;
 
 const isOnlyTruncatedSectionTable = (
   limitations?: readonly MipsElfLimitation[],
@@ -184,6 +214,25 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
   return null;
 };
 
+const ghidraMips64N64Reason = (metadata: MipsElfMetadata): string | null => {
+  if (mips64N64RelocatableVariant(metadata) === undefined)
+    return "This Ghidra MIPS lane admits ELF64 only as an n64 relocatable object (ET_REL, EF_MIPS_ARCH_64 or 64R2 with no machine flag, or big-endian EF_MIPS_MACH_OCTEON2, unspecified ABI field); executables, shared images, n32, MIPS64r6 and other machine variants need separate verification.";
+  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
+  if (incomplete !== null) return incomplete;
+  if (metadata.abiFlags === undefined)
+    return "The MIPS ABI flags record has not been inspected. The MIPS64 n64 relocatable lane requires confirmed absence.";
+  if (metadata.abiFlags !== null)
+    return "The MIPS64 n64 relocatable lane requires an inspected absence of the ABI flags record; record-bearing objects need separate verification.";
+  const attributes = metadata.gnuAttributes;
+  if (attributes === undefined)
+    return "GNU MIPS ABI attribute inspection is unavailable; provider selection cannot treat it as absent.";
+  if (attributes === null || attributes.fpAbi !== MIPS_FP_ABI_SOFT)
+    return "The MIPS64 n64 relocatable lane requires a GNU soft-float floating-point ABI attribute and no MIPS ABI flags record; hard-float and other declarations need separate verification.";
+  if (attributes.msa !== null && attributes.msa !== 0)
+    return "The GNU MIPS MSA ABI attribute declares an unsupported or unknown vector argument ABI.";
+  return null;
+};
+
 export const ghidraMipsUnsupportedReason = (
   target: BinaryTarget,
 ): string | null => {
@@ -202,8 +251,7 @@ export const ghidraMipsUnsupportedReason = (
       (metadata.hasInterpreter === true && dynamic.declaresSoname !== true))
   )
     return "MIPS32 position-independent executables need separate load verification; this lane verifies shared libraries.";
-  if (metadata.elfClass !== 32)
-    return "This Ghidra MIPS lane supports ELF32 only; MIPS64 and n64 remain unsupported.";
+  if (metadata.elfClass !== 32) return ghidraMips64N64Reason(metadata);
   const gnuAttributesReason =
     ghidraMipsGnuAttributesUnsupportedReason(metadata);
   if (gnuAttributesReason !== null) return gnuAttributesReason;
@@ -414,6 +462,24 @@ export const ghidraMipsGnuFloatLimitations = (
   ];
 };
 
+export const ghidraMips64N64Limitations = (
+  target: BinaryTarget,
+): readonly string[] => {
+  const variant = ghidraMips64N64Variant(target);
+  if (variant === undefined) return [];
+  return [
+    "The ELF64 header declares no ABI field; n64 calling conventions are an analysis assumption of this lane, not a declared fact. The GNU attribute declares soft-float; REA installs no soft-float prototype, so floating-point argument and return storage is not verified.",
+    ...(variant === "octeon2"
+      ? [
+          `REA pins the ${GHIDRA_MIPS_OCTEON2_N64_LANGUAGE.languageId} language, which carries the Cavium Octeon instruction extensions. It is a Ghidra language definition, not part of every Ghidra release; REA refuses the target when the installation does not define it, and does not substitute the generic MIPS64 language.`,
+        ]
+      : [
+          "REA pins the generic MIPS64 language. Vendor instruction extensions are not decoded by it and may appear as bad instructions.",
+        ]),
+    "MIPS64 ELF relocatables use compound relocation entries. Ghidra can report an individual R_MIPS_HI16 whose paired LO16 it cannot find; inspect_native_load_image lists each relocation with Ghidra's status, and affected addresses may hold unrelocated bytes.",
+  ];
+};
+
 export const ghidraMipsRelocatableLimitations = (
   target: BinaryTarget,
 ): readonly string[] =>
@@ -590,30 +656,40 @@ export const ghidraMipsProfileParameters = (
     ...(isGhidraMipsSoftFloatTarget(target)
       ? { mips_soft_float_storage: GHIDRA_MIPS_SOFT_FLOAT_STORAGE }
       : {}),
-    mips_support_lane: legacy
-      ? isMips1Header(target)
-        ? "elf32-exec-mips1-legacy-pinned"
-        : "elf32-exec-arch32-legacy-pinned"
-      : isDeclaredMips32Exec(target.mips)
-        ? "elf32-exec-o32-arch32-standard"
-        : isGhidraMips16SharedTarget(target)
-          ? "elf32-dyn-o32-arch32r2-mips16-local-rel32"
-          : isGhidraMipsStandardSharedTarget(target)
-            ? "elf32-dyn-o32-arch32r2-standard"
-            : target.mips.type === MIPS_ET_REL
-              ? gnuFloatAbi !== undefined &&
-                (target.mips.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_32
-                ? "elf32-rel-o32-arch32-standard"
-                : "elf32-rel-o32-arch32r2-standard"
-              : "elf32-exec-o32-arch32r2-standard",
-    ...(legacy
-      ? { mips_abi_basis: "inferred-o32-assumption" }
-      : isDeclaredMips32Exec(target.mips) || gnuFloatAbi !== undefined
-        ? { mips_abi_basis: "declared-o32-header" }
-        : {}),
-    ...(gnuFloatAbi === undefined
-      ? {}
-      : { mips_fp_abi_basis: "gnu-attribute" }),
+    mips_support_lane:
+      ghidraMips64N64Variant(target) !== undefined
+        ? `elf64-rel-n64-${ghidraMips64N64Variant(target)}`
+        : legacy
+          ? isMips1Header(target)
+            ? "elf32-exec-mips1-legacy-pinned"
+            : "elf32-exec-arch32-legacy-pinned"
+          : isDeclaredMips32Exec(target.mips)
+            ? "elf32-exec-o32-arch32-standard"
+            : isGhidraMips16SharedTarget(target)
+              ? "elf32-dyn-o32-arch32r2-mips16-local-rel32"
+              : isGhidraMipsStandardSharedTarget(target)
+                ? "elf32-dyn-o32-arch32r2-standard"
+                : target.mips.type === MIPS_ET_REL
+                  ? gnuFloatAbi !== undefined &&
+                    (target.mips.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_32
+                    ? "elf32-rel-o32-arch32-standard"
+                    : "elf32-rel-o32-arch32r2-standard"
+                  : "elf32-exec-o32-arch32r2-standard",
+    ...(ghidraMips64N64Variant(target) !== undefined
+      ? {
+          mips_abi_basis: "inferred-n64-assumption",
+          mips_fp_abi_basis: "gnu-attribute",
+        }
+      : {
+          ...(legacy
+            ? { mips_abi_basis: "inferred-o32-assumption" }
+            : isDeclaredMips32Exec(target.mips) || gnuFloatAbi !== undefined
+              ? { mips_abi_basis: "declared-o32-header" }
+              : {}),
+          ...(gnuFloatAbi === undefined
+            ? {}
+            : { mips_fp_abi_basis: "gnu-attribute" }),
+        }),
     ...pinnedLanguage,
   };
 };

@@ -18,6 +18,7 @@ import {
   resolveGhidraAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import { ghidraMips64N64Variant } from "./GhidraMipsProfile.js";
 import { resolveGhidraProject } from "./GhidraProjectSnapshot.js";
 import { DeferredAnalysisClient } from "../providers/DeferredAnalysisClient.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
@@ -84,6 +85,7 @@ import {
 import { resolveGhidraAnalysisSeeds } from "./GhidraAnalysisSeeds.js";
 import {
   admitGhidraLanguageOverride,
+  ghidraPinnedLanguageMissing,
   readGhidraLanguageCatalog,
 } from "./GhidraLanguageCatalog.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
@@ -526,7 +528,12 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     );
     if (!resolved.ok || resolved.value.profile === null) return resolved;
     const override = this.config.ghidraLanguageOverride;
-    if (override !== undefined && installation.status === "available") {
+    const requiredLanguage =
+      override ??
+      (ghidraMips64N64Variant(target) === undefined
+        ? undefined
+        : ghidraPinnedLanguage(target));
+    if (requiredLanguage !== undefined && installation.status === "available") {
       let catalog: Awaited<ReturnType<typeof readGhidraLanguageCatalog>>;
       try {
         catalog = await readGhidraLanguageCatalog(
@@ -544,11 +551,18 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           ),
         );
       }
-      const refused = admitGhidraLanguageOverride(
-        override,
-        catalog,
-        installation.providerVersion,
-      );
+      const refused =
+        override === undefined
+          ? ghidraPinnedLanguageMissing(
+              requiredLanguage,
+              catalog,
+              installation.providerVersion,
+            )
+          : admitGhidraLanguageOverride(
+              override,
+              catalog,
+              installation.providerVersion,
+            );
       if (refused !== null) return err(refused);
     }
     const extensions = await resolveGhidraExtensions(

@@ -313,3 +313,22 @@ export const admitGhidraLanguageOverride = (
     });
   return null;
 };
+
+export const ghidraPinnedLanguageMissing = (
+  pinned: GhidraLanguageOverride,
+  catalog: GhidraLanguageCatalog,
+  providerVersion: string,
+): ConfigurationError | null =>
+  catalog.definitions.some((value) => value.id === pinned.languageId)
+    ? null
+    : new ConfigurationError(
+        "The Ghidra installation lacks a required language",
+        {
+          settings: [
+            {
+              setting: "GHIDRA_INSTALL_DIR",
+              constraint: `Ghidra ${providerVersion} does not define the ${pinned.languageId} language this MIPS64 target needs. Use a Ghidra installation that defines it, for example one with Cavium Octeon support; ask the person which Ghidra to use.`,
+            },
+          ],
+        },
+      );

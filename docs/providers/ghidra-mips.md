@@ -16,9 +16,9 @@ PE, managed and Mach-O architecture sets are unchanged.
 The Ghidra lane admits ELF32 `ET_EXEC` and `ET_REL`, little or big endian, with
 explicit o32 and `EF_MIPS_ARCH_32R2` flags and no machine-specific or ASE
 encoding flags. These are header declarations, not proof that every instruction
-conforms to that ISA. ELF64, n32/n64, unspecified ABI, microMIPS,
-machine-specific variants and PSP PRX are not covered by this standard-instruction
-lane. MIPS16 and plain MIPS32 shared images have the separate bounded profiles
+conforms to that ISA. ELF64 is admitted only as the n64 relocatable lane
+below. n32, unspecified-ABI ELF32, microMIPS, other machine-specific variants
+and PSP PRX are not covered by this standard-instruction lane. MIPS16 and plain MIPS32 shared images have the separate bounded profiles
 below; other shared or compressed images remain unsupported. Their family may be identified, but provider selection returns the
 specific unsupported constraint rather than guessing a compatible profile.
 
@@ -296,6 +296,24 @@ together with their paired LO16. The profile commits the relocatable lane in
 `mips_support_lane`: `elf32-rel-o32-arch32r2-standard` for the Release 2
 encoding and `elf32-rel-o32-arch32-standard` for the Release 1 encoding.
 An explicit soft-float declaration selects the soft-float storage policy.
+
+## MIPS64 n64 relocatable objects
+
+ELF64 `ET_REL` with `EF_MIPS_ARCH_64` or `EF_MIPS_ARCH_64R2`, an unspecified ABI
+field (n64 by ELF64 convention, an analysis assumption), an inspected absence of
+the ABI flags record and a GNU soft-float attribute, as in Linux kernel modules.
+Only NOREORDER, PIC and CPIC may accompany the ISA field.
+
+| Machine flag           | Byte order | Pinned language            |
+| ---------------------- | ---------- | -------------------------- |
+| none                   | either     | `MIPS:<BE\|LE>:64:default` |
+| `EF_MIPS_MACH_OCTEON2` | big        | `MIPS:BE:64:octeon`        |
+
+The Octeon language carries the Cavium instruction extensions and is not part of
+every Ghidra release. The generic language does not decode them. Executables,
+shared images, n32, MIPS64r6, hard-float and ABI-flags-bearing objects stay
+refused. ELF64 relocations use a compound encoding; Ghidra can report an
+individual HI16 without its LO16, which `inspect_native_load_image` lists.
 
 ## Use
 

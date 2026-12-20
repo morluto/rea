@@ -260,7 +260,7 @@ describe("bounded Ghidra MIPS admission", () => {
   });
 
   it.each([
-    [{ elfClass: 64 }, "ELF32"],
+    [{ elfClass: 64 }, "ELF64 only as an n64 relocatable"],
     [{ type: 3 }, "complete dynamic relocation inspection"],
     [{ type: 0xffa0 }, "ET_EXEC and ET_REL"],
     [{ flags: 0x10a23001 }, "separate MIPS ABI flags"],
