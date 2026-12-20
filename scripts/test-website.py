@@ -2064,6 +2064,38 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_checks_each_language_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for lang, edition in (("en", site), ("fr", site / "fr")):
+                edition.mkdir(exist_ok=True)
+                (edition / "guide-search.json").write_text("[")
+                for name in ("index.html", "other.html"):
+                    (edition / name).write_text(
+                        f'<html lang="{lang}"><head><meta name="guide-search" content="guide-search.json"></head></html>'
+                    )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e.split(":")[0] for e in errors if "guide-search.json: invalid JSON" in e],
+                                  ["guide-search.json", "fr/guide-search.json"])
+
+    def test_guide_search_reports_invalid_data_once_per_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in ("index.html", "other.html"):
+                (site / name).write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            index = site / "guide-search.json"
+            invalid_numbers = [
+                '[{"title":"Demo","path":"demo/","sections":[],"extra":' + value + '}]'
+                for value in ("NaN", "Infinity", "-Infinity")
+            ]
+            for data in ("[", "{}", '[{"title":"Demo","path":"demo/","sections":[["Step"]]}]', *invalid_numbers):
+                with self.subTest(data=data):
+                    index.write_text(data)
+                    errors = VERIFY.check_site(site)[3]
+                    self.assertEqual(len([e for e in errors if "guide-search.json:" in e]), 1)
+            index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
+            self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
+
     def test_guide_search_must_resolve_to_the_current_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
