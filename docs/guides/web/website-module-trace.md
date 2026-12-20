@@ -109,11 +109,14 @@ containment. The engine version and native report are retained in Evidence.
 
 A resolved import does not establish that the original importer passed
 the import map's `integrity` check. The browser runs different bytes for
-the resolver stub, so REA omits integrity entries for the importer URL
-from the map installed for the trace. Entries for other dependencies
-remain in that map. `normalized_result.import_map.sha256` identifies the
-original map file. Changing only the importer's integrity value can
-therefore change this digest while leaving the resolved URLs unchanged.
+the resolver stub, so REA omits every integrity entry whose URL resolves
+to the importer's origin and path. This comparison ignores queries and
+fragments. For example, tracing `main.js?build=2` also removes the entry
+for `main.js?build=1#dep` in the same directory on the same origin.
+
+Only the map installed for the trace changes. `normalized_result.import_map.sha256`
+identifies the original map file. Changing only the importer's integrity value
+can therefore change this digest while leaving the resolved URLs unchanged.
 
 Sources without literal imports do not acquire a browser. The manifest, source
 and import map have 32 MiB, 16 MiB and 4 MiB input limits. Native resolution has
