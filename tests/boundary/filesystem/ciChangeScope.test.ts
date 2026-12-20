@@ -646,6 +646,39 @@ it.each([
 );
 
 it.each([
+  "scripts/ci/static-task-context.mjs",
+  "scripts/ci/static-task-context.d.mts",
+])(
+  "keeps the static task context input %s on code checks without native qualification",
+  async (file) => {
+    expect(
+      await classifyPaths([
+        file,
+        "tests/boundary/filesystem/ciFeedback.test.ts",
+      ]),
+    ).toMatchObject({
+      code: true,
+      runtime: false,
+      package: false,
+      testSelection: { mode: "full" },
+    });
+  },
+);
+
+it("retains runtime checks when the static task context recorder changes with the planner", async () => {
+  expect(
+    await classifyPaths([
+      "scripts/ci/static-task-context.mjs",
+      "scripts/ci/plan.mjs",
+    ]),
+  ).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
+it.each([
   ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],
   ["scripts/ci/duplicate-report-path.mjs", "scripts/ci/new-qualification.mjs"],
 ])("retains runtime checks when %s changes with %s", async (file, shared) => {
