@@ -700,14 +700,18 @@ class AgentPublishingChecks(unittest.TestCase):
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Guide</h2><a href="notes.pdf" aria-label="Read [notes]"><svg></svg></a>'
                             '<a href="more/" aria-label="Read&#10;&#10;notes"><svg></svg></a>'
-                            '<a href="start/" aria-label="Other">Start</a></section></main></body></html>')
+                            '<a href="labels/" aria-labelledby="action file" aria-label="Fallback"><svg></svg></a>'
+                            '<a href="start/" aria-label="Other">Start</a></section></main>'
+                            '<span id="file">[Web<em>Assembly</em>]</span>'
+                            '<span id="action"><img alt="Download" src="icon.png"></span></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
-                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:3], [
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:4], [
                     ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
                     ("Read notes", "https://rea.tools/guides/demo/more/"),
+                    ("Download [WebAssembly]", "https://rea.tools/guides/demo/labels/"),
                     ("Start", "https://rea.tools/guides/demo/start/"),
                 ])
 

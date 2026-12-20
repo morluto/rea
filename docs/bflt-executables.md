@@ -78,6 +78,21 @@ be inflated, the header facts are still reported, coverage is `unknown`, a
 limitation names the cause, and the stored bytes are served as
 `compressed-body.gz` (plus `text.bin` for `gzdata`).
 
+Use `inflated_bytes` to measure the output of the compressed stream.
+To size the extracted files, check the segment lengths instead. For
+example, consider a revision 4 executable with 16 bytes of code after
+the header, eight bytes of data and one four-byte relocation.
+
+| Compression | Stream starts at | `inflated_bytes` | `text.bin` length |
+| ----------- | ---------------- | ---------------- | ----------------- |
+| `gzip`      | 64               | 28               | 80                |
+| `gzdata`    | 80               | 12               | 80                |
+
+Both versions yield 92 bytes across the three extracted files. In both,
+`data.bin` starts at `image_offset: 80` and has a null `source_location`.
+Seeking to byte 80 of the original `gzdata` file reaches the gzip header.
+Read the extracted `data.bin` from byte zero for the data itself.
+
 For revision 4 `gzdata`, check `data_start` before looking for the stored
 stream. For example, with 16 bytes of text after the 64-byte header, the
 stream starts at offset 80. Damage to its gzip magic leaves `text.bin` and

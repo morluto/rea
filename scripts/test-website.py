@@ -962,6 +962,17 @@ class WebsiteSearchChecks(unittest.TestCase):
             _, errors = VERIFY.check_search_metadata(site, pages)
             self.assertFalse(any("hreflang" in error for error in errors))
 
+    def test_new_rtl_editions_use_the_inventory_direction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            folder = site / "ckb"
+            folder.mkdir()
+            page = folder / "index.html"
+            for direction in ("ltr", "RTL"):
+                page.write_text(f'<html lang="ckb" dir="{direction}"><h1>Guide</h1></html>')
+                errors = VERIFY.check_site(site, edition_codes={"ckb"}, rtl_codes={"ckb"})[3]
+                self.assertEqual("ckb/index.html: needs dir=rtl" in errors, direction == "ltr")
+
     def test_translated_page_cannot_form_an_isolated_hreflang_group(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
@@ -4184,10 +4195,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
             shutil.copyfile(ROOT / "website/public/robots.txt", site / "robots.txt")
             pages = {}
-            for code in ("ur-Latn", "ur-Latn-PK"):
-                path = site / code / "index.html"
-                path.parent.mkdir()
-                url = f"https://rea.tools/{code}/"
+            editions = {"en": "", "ur-Latn": "ur-Latn/", "ur-Latn-PK": "ur-Latn-PK/"}
+            alternates = "".join(
+                f'<link rel="alternate" hreflang="{code}" href="https://rea.tools/{route}" />'
+                for code, route in editions.items()
+            )
+            for code, route in editions.items():
+                path = site / route / "index.html"
+                path.parent.mkdir(exist_ok=True)
+                url = f"https://rea.tools/{route}"
                 source = dedent(f'''\
                     <!doctype html>
                     <html lang="{code}" dir="ltr">
@@ -4195,7 +4211,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                       <title>REA ka ta'aruf</title>
                       <meta name="description" content="REA ko samjhein." />
                       <link rel="canonical" href="{url}" />
-                      <link rel="alternate" hreflang="{code}" href="{url}" />
+                      {alternates}
                       <meta property="og:type" content="website" />
                       <meta property="og:site_name" content="REA" />
                       <meta property="og:title" content="REA ka ta'aruf" />
@@ -4222,7 +4238,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertFalse(page.noindex)
                 pages[path] = page
             PREPARE.prepare_sitemap(site)
-            self.assertEqual(VERIFY.check_search_metadata(site, pages), (2, []))
+            self.assertEqual(VERIFY.check_search_metadata(site, pages), (len(editions), []))
 
     @contextlib.contextmanager
     def translated_project(self):
@@ -5164,7 +5180,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html lang="en"><head></head><body><details class="language-picker"></details>'
                             '<div hidden><section><main>Old</main></section></div>'
-                            '<main id="current">Current</main></body></html>')
+                            '<main aria-hidden="TRUE">Inactive</main>'
+                            '<div aria-hidden="True"><main aria-hidden="false">Archived</main></div>'
+                            '<main aria-hidden="false" id="current">Current</main></body></html>')
             inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "fr")]
             result = website_i18n.render_fallback(root, page, inventory[1], {"en"}, {}, inventory=inventory)
             soup = BeautifulSoup(result, "html.parser")

@@ -454,12 +454,14 @@ def check_contributor_grid(directory):
         raise ValueError("Contributor grid differs from the directory; refresh contributors.")
 
 
-def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None):
+def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None, rtl_codes=None):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
     if resolve_target is None:
         resolve_target = checked_path_resolver(errors)
     indexable = set()
+    if rtl_codes is None:
+        rtl_codes = {"ar", "fa"}
     unreadable_urls = {page_url(site, path) for path in unreadable}
     titles = set()
     previews = {"assets/rea-social-card.png"}
@@ -479,7 +481,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
             errors.append(f"{label}: needs lang={expected_language} and exactly one h1")
         if page.h1_count != 1:
             errors.append(f"{label}: needs exactly one h1")
-        if expected_language in ("ar", "fa") and not page.translation_fallback and (page.direction or "").lower() != "rtl":
+        if expected_language in rtl_codes and not page.translation_fallback and (page.direction or "").lower() != "rtl":
             errors.append(f"{label}: needs dir=rtl")
         if label in NOTES_FIXTURES and not page.noindex:
             errors.append(
@@ -695,7 +697,7 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                 check_fragment(target, label, reference, section_url.fragment)
 
 
-def check_site(site, *, edition_codes=None):
+def check_site(site, *, edition_codes=None, rtl_codes=None):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
     errors = []
@@ -901,7 +903,7 @@ def check_site(site, *, edition_codes=None):
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
     indexable, metadata_errors = check_search_metadata(
-        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes, rtl_codes=rtl_codes,
     )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
@@ -1000,8 +1002,12 @@ def check_example_archive(site):
 def main():
     """Run the same checks locally, on website PRs and before publishing."""
     root = Path(__file__).resolve().parent.parent
-    edition_codes = {language["code"] for language in languages(root)[1:]}
-    pages, references, indexable, errors = check_site(root / "website/_site", edition_codes=edition_codes)
+    editions = languages(root)[1:]
+    pages, references, indexable, errors = check_site(
+        root / "website/_site",
+        edition_codes={language["code"] for language in editions},
+        rtl_codes={language["code"] for language in editions if language["dir"] == "rtl"},
+    )
     errors.extend(check_example_archive(root / "website/_site"))
     errors.extend(check_publisher(root))
     errors.extend(check_repository_links(root))

@@ -87,6 +87,18 @@ before a V2 record and `--max-rows 1`, the first page contains only a
 padding row. Pass `--start-file-offset 16` from `nextFileOffset` to read
 the event, even if its USN is 1234.
 
+When `mftMetadata.next_record_header_index` is 0, check the detail limit
+before repeating the request. With the default limit of zero, a one-record
+MFT can return `record_headers: []` and a next index of 0 even after the last
+journal event. Reusing that index alone returns the same empty page.
+
+For example, if the journal is 64 bytes long, request the first MFT record
+without replaying the event.
+
+```sh
+rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --start-file-offset 64 --mft-record-start 0 --mft-record-limit 1 --json
+```
+
 For another MFT detail page, select a limit from 1 to 32 and pass
 `mftMetadata.next_record_header_index` as MCP
 `mft_record_start` or CLI `--mft-record-start`. MFT pages and journal pages are

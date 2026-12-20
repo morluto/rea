@@ -99,6 +99,19 @@ empty even when an explicit `--candidate-path` yields
 `match` or `mismatch`. If the image supplies neither a CRC32 nor a build-id,
 the candidate's observed CRC32 alone leaves the result at `cannot_verify`.
 
+### Check for duplicate debug links
+
+Read `debuglink.status` even when `coverage.status` is `complete`.
+Two identical `.gnu_debuglink` sections produce `malformed` with reason
+`debuglink_duplicate_section`. REA reports both sections in
+`coverage.examined_sections` but leaves the link's `location`, `filename`
+and `crc32_hex` null.
+
+For example, an image with one GNU build-id and a single link to
+`prog.debug` can have three lookup paths. Duplicating the link section
+leaves only the build-id path. The build-id remains available for a
+candidate comparison.
+
 ### Check candidate size and decoding limits
 
 The candidate is streamed in bounded chunks, so its size is not limited by
