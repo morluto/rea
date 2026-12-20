@@ -50,7 +50,7 @@ Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaSc
 
 Keep shebangs, version tags on pinned GitHub Actions, Ghidra script category headers, Ruby magic comments, Go build constraints and tool directives such as `# noqa`, `# shellcheck` and `#Requires`. Preserve literal data in strings, heredocs and YAML block scalars.
 
-`npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent.
+`npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent. On a push to `main`, CI also compares the landed tree with the branch tip before the push. This catches changes from PRs that passed older checks.
 
 ## Performance
 

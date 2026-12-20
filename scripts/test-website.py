@@ -848,6 +848,18 @@ class WebsiteSearchChecks(unittest.TestCase):
                 PREPARE.prepare_search_images(site)
             self.assertEqual(page.read_text(), source)
 
+    def test_mixed_extension_page_gets_sharing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "Notes.HtMl"
+            page.write_text('<html lang="en"><head><meta property="og:image" content="card.png">'
+                            '<meta property="og:url" content="https://rea.tools/Notes.HtMl">'
+                            '<meta property="og:title" content="Notes"><meta property="og:type" content="website">'
+                            '</head><body><main>Notes</main></body></html>')
+            PREPARE.prepare_search_images(site)
+            self.assertIn('application/ld+json', page.read_text())
+            self.assertIn('"url": "https://rea.tools/Notes.HtMl"', page.read_text())
+
     def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
         from bs4 import BeautifulSoup
 
@@ -1929,6 +1941,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             ])
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"website/public/index.html: missing repository file: {missing_sprite}",
+            ])
+
+    def test_svg_geometry_and_inline_paint_check_selected_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "defs.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><path id="ok"/></svg>')
+            (site / "index.html").write_text(
+                '<svg><linearGradient href="defs.svg#paint"/><text><textPath href="defs.svg#ok" '
+                'xlink:href="defs.svg#ignored"/></text><mpath xlink:href="defs.svg#motion"/></svg>')
+            (site / "figure.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><text><textPath href="defs.svg#curve"/></text>'
+                '<mpath href="#missing"/><a href="defs.svg#view">Link</a></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: defs.svg#paint",
+                "index.html: missing SVG fragment: defs.svg#motion",
+                "figure.svg: missing SVG fragment: defs.svg#curve",
+                "figure.svg: missing SVG fragment: #missing",
             ])
 
     def test_svg_paint_templates_must_resolve_the_selected_fragment(self):

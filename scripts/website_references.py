@@ -223,14 +223,15 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
+SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath")
+SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
+
+
 def svg_reference_attributes(root):
     xlink_href = "{http://www.w3.org/1999/xlink}href"
     for element in root.iter():
         selected_href = None
-        if element.tag in (
-            "{http://www.w3.org/2000/svg}use", "{http://www.w3.org/2000/svg}linearGradient",
-            "{http://www.w3.org/2000/svg}radialGradient", "{http://www.w3.org/2000/svg}pattern",
-        ):
+        if element.tag in SVG_FRAGMENT_TAGS:
             selected_href = "href" if "href" in element.attrib else xlink_href
         for name, value in element.attrib.items():
             if name in ("href", xlink_href, "src") and value:

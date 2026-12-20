@@ -489,6 +489,23 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
             self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
 
+    def test_multiline_resource_labels_in_download_and_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><a href="notes.pdf" title="Read&#10;&#10;notes"><img src="chart.png" alt="A&#10;&#10;chart"></a></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertIsNotNone(rendered.select_one("a img"))
+                self.assertEqual(rendered.select_one("a")["href"], "https://rea.tools/guides/demo/notes.pdf")
+                self.assertEqual(rendered.select_one("a")["title"], "Read notes")
+                self.assertEqual(rendered.img["src"], "https://rea.tools/guides/demo/chart.png")
+                self.assertEqual(rendered.img["alt"], "A chart")
+
     def test_image_label_delimiters_keep_the_original_resource(self):
         from markdown_it import MarkdownIt
         from website_references import markdown_references

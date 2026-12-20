@@ -1,6 +1,7 @@
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
   BINARY_PLIST_HEADER_BYTES,
+  endsInsideBinaryPlistMagic,
   hasBinaryPlistHeaderPrefix,
 } from "../domain/apple/appleArchiveFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
@@ -28,8 +29,9 @@ const headers = {
   plist: {
     label: "plist",
     bytes: BINARY_PLIST_HEADER_BYTES,
-    matches: (prefix: Uint8Array, _fileSize: number) =>
-      hasBinaryPlistHeaderPrefix(prefix),
+    matches: (prefix: Uint8Array, fileSize: number) =>
+      hasBinaryPlistHeaderPrefix(prefix) ||
+      endsInsideBinaryPlistMagic(prefix, fileSize),
     required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
     admitsOtherEncodings: true,
   },

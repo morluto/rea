@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
-it.each([6, 7])(
+it.each([2, 3, 4, 5, 6, 7])(
   "reports a binary plist header cut to %i bytes as truncated",
   async (length) => {
     const path = await createTestTempFile(
