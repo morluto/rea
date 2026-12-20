@@ -4938,6 +4938,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), original)
                 self.assertFalse((root / "website/locales/messages.pot").exists())
 
+    def test_extract_preserves_plural_translations_before_merge(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            catalog.append(polib.POEntry(msgctxt="page", msgid="File", msgid_plural="Files",
+                                         msgstr_plural={0: "Fichier", 1: "Fichiers"}))
+            catalog.save(path)
+            original = path.read_bytes()
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="File"))
+            with patch.object(website_i18n, "source_catalog", return_value=template):
+                with self.assertRaisesRegex(ValueError, "plural"):
+                    extract_catalogs(root, inventory=[{"code": "en"}, {"code": "fr"}])
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse(path.parent.parent.joinpath("messages.pot").exists())
+
     def test_extract_does_not_relabel_another_languages_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
