@@ -2839,8 +2839,8 @@ html[dir="rtl"] .showcase-progress {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 1.1rem;
-    margin-inline: -1.25rem;
-    padding-inline: 1.25rem;
+    margin: -7px -1.25rem;
+    padding: 7px 1.25rem;
     overflow-x: auto;
     font-size: 0.875rem;
     scrollbar-width: none;

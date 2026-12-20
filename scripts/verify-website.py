@@ -721,6 +721,8 @@ def guide_fragment(page, value):
     fragment, directive = split_browser_fragment(value)
     if page and fragment not in page.ids and fragment not in page.named_anchors:
         fragment = unquote(fragment)
+        if fragment.lower() == "top" and fragment not in page.ids and fragment not in page.named_anchors:
+            fragment = ""
     return fragment, directive
 
 
@@ -1048,7 +1050,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
 
 class WorkflowLoader(yaml.SafeLoader):
     yaml_implicit_resolvers = {
-        initial: [rule for rule in rules if rule[0] != "tag:yaml.org,2002:bool"]
+        initial: [rule for rule in rules if rule[0] not in ("tag:yaml.org,2002:bool", "tag:yaml.org,2002:null")]
         for initial, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }
 

@@ -241,7 +241,7 @@ def render_markdown(tokens):
 
 SVG_FRAGMENT_ELEMENTS = (
     "use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage",
-    "animate", "animateMotion", "animateTransform", "set",
+    "animate", "animateMotion", "animateTransform", "set", "filter",
 )
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
 

@@ -442,6 +442,29 @@ await test("reasoning tails point toward the illustration in narrow home pages",
   }
 });
 
+await test("the mobile header keeps the keyboard focus outline inside its scroll area", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.locator(".brand").focus();
+  await page.keyboard.press("Tab");
+  const link = page.locator(".navigation a:focus-visible");
+  const [above, below, outline] = await link.evaluate((element) => {
+    const clip = element.closest(".navigation").getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return [
+      box.top - clip.top,
+      clip.bottom - box.bottom,
+      parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth),
+    ];
+  });
+  assert.ok(above >= outline && below >= outline);
+});
+
 await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
