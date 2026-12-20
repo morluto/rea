@@ -1053,6 +1053,10 @@ class WebsiteSearchChecks(unittest.TestCase):
                 Image.new("RGBA", (42, 42)).save(grid, pnginfo=info)
                 VERIFY.check_contributor_grid(folder)
                 original = grid.read_bytes()
+                Image.new("RGBA", (1, 1)).save(grid, pnginfo=info)
+                with self.assertRaisesRegex(ValueError, "42 × 42"):
+                    VERIFY.check_contributor_grid(folder)
+                grid.write_bytes(original)
                 for broken in (original[:original.index(b"IDAT") + 7], original[:-1]):
                     grid.write_bytes(broken)
                     with self.assertRaisesRegex(ValueError, "avatars.png"):
