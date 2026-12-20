@@ -17,6 +17,8 @@
 
 - Skip TypeScript parsing for files that cannot contribute fixed ceilings or authored-only refusals during lint. [#22225](https://github.com/morluto/rea/pull/22225). Thanks @Plastic-time.
 
+- Resolve mixed-case Windows environment references in `HERMES_HOME` for both Hermes configuration and skill paths. Thanks @Plastic-time.
+
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
 
 - Skip parsing files that lack the text `extends` when checking for local limit error classes. [#22233](https://github.com/morluto/rea/pull/22233). Thanks @Plastic-time.
