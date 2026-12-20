@@ -105,6 +105,14 @@ V8 Inspector targets whose protocol type is `node` use JavaScript asset/module
 candidates for their verified entry location. A target-only correspondence does
 not mark that script loaded; load-state evidence requires a script observation.
 
+For example, observe a Node target waiting at `--inspect-brk` before
+the entry script runs. Even with `summary.runtime_scripts` above zero,
+`summary.static_loaded` can be zero. Check `normalized_result.reconciliations`
+for a `matched` row with `entity_kind: "script"` for the entry asset.
+A `matched` row with `entity_kind: "target"` alone identifies the entry
+location. To observe the running script, start the same example with
+`--inspect` and reconcile a fresh observation.
+
 1. A captured-source SHA-256 plus one matching mapped location yields
    a content-and-location match.
 2. When no static candidate exists at a mapped location, one unique exact

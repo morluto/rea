@@ -150,7 +150,7 @@ source and name declarations, `sourcesContent` entries and indexed sections all
 consume this budget. Generated rows and mapping segments also each have a
 262144 limit; indexed maps default to 64 nested section levels. Select per-call
 `source_map_limits` to change these admissions. Exceeding a budget returns an explicit
-failure, without partial results. The existing 32 MiB manifest and 16 MiB selected
+failure without partial mappings. The existing 32 MiB manifest and 16 MiB selected
 script boundaries also apply. No global toolchain or browser configuration changes
 are made.
 
@@ -286,6 +286,16 @@ Node's single-string representation ceiling, record fields by the signed
 and heap requests by the existing 128..16384 MiB worker envelope. These bounds
 remain independent; a larger map can require a larger encoded request budget
 and codec heap, and the outer MCP client still owns its receive buffer/deadline.
+
+A trace of line 1 can exceed the row limit even with only one mapping.
+For example, `mappings: "AAAA"` fits `--source-map-decoded-rows 1`, but
+`mappings: "AAAA;"` adds an empty second row. The CLI exits with code 1
+and reports `code: "partial"`. The file identities in
+`details.partial_observation` identify the inputs to the incomplete
+analysis. Check `details.limit.parameter` for
+`source_map_limits.decoded_rows` and `details.limit.cli_flag` for the
+option to change. Retrying this map with `--source-map-decoded-rows 2`
+admits both rows without changing the requested position.
 
 For example, a valid 10 MiB selected local map can be retried with:
 
