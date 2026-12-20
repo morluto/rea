@@ -4247,6 +4247,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual([first.read_bytes(), last.read_bytes()], [b"original", b"original"])
             self.assertEqual(list(locales.glob(".extract-*")), [])
 
+    def test_interrupted_website_commands_do_not_report_success(self):
+        for command, operation in (("check", "sync_pages"), ("contributors", "refresh_contributors"),
+                                   ("serve", "run_script"), ("links", "run_script")):
+            interrupted = KeyboardInterrupt()
+            interrupted.add_note("cleanup pending")
+            with (
+                self.subTest(command=command),
+                patch.object(sys, "argv", ["website.py", command]),
+                patch.object(WEBSITE, "sync_pages"),
+                patch.object(WEBSITE, operation, side_effect=interrupted),
+                contextlib.redirect_stderr(io.StringIO()) as error,
+            ):
+                self.assertEqual(WEBSITE.main(), 130)
+                self.assertIn("interrupted", error.getvalue())
+                self.assertIn("cleanup pending", error.getvalue())
+
     def test_interrupted_extraction_reports_cleanup_and_returns_failure(self):
         interrupted = KeyboardInterrupt()
         interrupted.add_note("Catalog cleanup failed at retained-directory")
