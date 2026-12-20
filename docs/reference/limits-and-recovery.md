@@ -692,6 +692,12 @@ authored `remediationAction`, with no `limit`, `fixedAllowance` or
 that count may only shrink, and `--shrink-baselines` lowers it
 ([#14234](https://github.com/morluto/rea/issues/14234)).
 
+The [Linux perf recording reader](../guides/data/perf-recordings.md#limits)
+buffers the entire `perf.data` file in memory. It refuses recordings larger
+than 64 MiB (67,108,864 bytes). You can lower this limit for a single call
+with `max_file_bytes`. Neither that parameter nor a runtime setting can
+raise the ceiling.
+
 A Nintendo 64 ROM above 64 MiB (67,108,864 bytes) is refused as the fixed
 allowance "The Nintendo 64 ROM size allowance" (`n64.rom_bytes`). Retail
 cartridge masks stop at 64 MiB (512 Mbit). The reader refuses the file before
