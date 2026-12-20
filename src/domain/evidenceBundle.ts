@@ -1,3 +1,5 @@
+import { asRecord } from "../kernel/isRecord.js";
+import { quotedExcerpt } from "./excerpt.js";
 import { addToMapSet } from "./addToMapSet.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
@@ -300,16 +302,31 @@ export type EvidenceBundleFailure = {
   readonly cause: EvidenceBundleValidationFailure;
 };
 
-const bundleSchemaRecovery = (cause: z.ZodError): string => {
+const describeBundleSchemaFailure = (
+  input: unknown,
+  cause: z.ZodError,
+): string => {
   const [section, index, field] = firstValidationIssue(cause)?.path ?? [];
-  if (
+  const artifactField =
     typeof index === "number" &&
-    ((section === "records" && field === "subject") ||
-      (section === "artifacts" &&
-        (field === "format" || field === "architecture")))
-  )
-    return "An older reader can reject a whole bundle for one unfamiliar target. Keep the original and check it with a REA reader that supports all its targets and selections. If it still fails, request an unmodified copy.";
-  return "Request an unmodified copy of the original bundle.";
+    section === "artifacts" &&
+    (field === "format" || field === "architecture");
+  let detail: string | undefined;
+  if (artifactField) {
+    const artifacts = asRecord(input)?.["artifacts"];
+    if (Array.isArray(artifacts)) {
+      const artifact: unknown = artifacts[index];
+      const value = asRecord(artifact)?.[field];
+      if (typeof value === "string")
+        detail = `Unexpected ${field} ${quotedExcerpt(value, 64)}`;
+    }
+  }
+  const recovery =
+    artifactField ||
+    (section === "records" && typeof index === "number" && field === "subject")
+      ? "An older reader can reject a whole bundle for one unfamiliar target. Keep the original and check it with a REA reader that supports all its targets and selections. If it still fails, request an unmodified copy."
+      : "Request an unmodified copy of the original bundle.";
+  return `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause, detail)}. ${recovery}`;
 };
 
 const describeEvidenceBundleFailure = (
@@ -336,7 +353,7 @@ const describeEvidenceBundleFailure = (
       cause,
       message:
         cause instanceof z.ZodError
-          ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. ${bundleSchemaRecovery(cause)}`
+          ? describeBundleSchemaFailure(input, cause)
           : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. Recreate or re-export the bundle, then try again.`,
     };
   }

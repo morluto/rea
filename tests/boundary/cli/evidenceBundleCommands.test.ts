@@ -451,7 +451,7 @@ cliTest(
 );
 
 cliTest(
-  "keeps an unfamiliar target selection distinct from a changed record in both readers",
+  "distinguishes unfamiliar targets and selections from changed records in both readers",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-bundle-selection-");
     const path = join(root, "bundle.json");
@@ -480,18 +480,31 @@ cliTest(
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected shared MCP session");
     for (const [change, field, recovery, misleading] of [
-      [{ subject }, "subject", "reader that supports", "Recreate observations"],
       [
-        { normalized_result: "altered" },
-        "evidence_id",
+        {
+          artifacts: bundle.artifacts.map((artifact) => ({
+            ...artifact,
+            format: "future-format",
+          })),
+        },
+        'artifacts.0.format: Unexpected format "future-format"',
+        "reader that supports",
+        "Recreate observations",
+      ],
+      [
+        { records: [{ ...record, subject }] },
+        "records.0.subject",
+        "reader that supports",
+        "Recreate observations",
+      ],
+      [
+        { records: [{ ...record, normalized_result: "altered" }] },
+        "records.0.evidence_id",
         "unmodified copy",
         "reader that supports",
       ],
     ] as const) {
-      const input = JSON.stringify({
-        ...bundle,
-        records: [{ ...record, ...change }],
-      });
+      const input = JSON.stringify({ ...bundle, ...change });
       await writeFile(path, input);
       const imported = await cli.run({
         arguments: ["evidence-import", path, "--json"],
@@ -502,7 +515,7 @@ cliTest(
         expect(error).toMatchObject({
           code: "evidence_integrity_mismatch",
           retry_class: "never",
-          message: expect.stringContaining(`records.0.${field}`),
+          message: expect.stringContaining(field),
           remediation: { action: expect.stringContaining(recovery) },
         });
         expect(error).not.toMatchObject({

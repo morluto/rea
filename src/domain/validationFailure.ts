@@ -24,12 +24,15 @@ export const firstValidationIssue = (
   };
 };
 
-export const describeValidationFailure = (cause: unknown): string => {
+export const describeValidationFailure = (
+  cause: unknown,
+  firstIssueMessage?: string,
+): string => {
   if (!(cause instanceof z.ZodError)) return errorMessage(cause);
   const [first, ...rest] = cause.issues;
   const location =
     first === undefined || first.path.length === 0
       ? "the document root"
       : first.path.map(String).join(".");
-  return `at ${location}: ${first?.message ?? "invalid value"}${rest.length === 0 ? "" : ` (${String(rest.length)} more issues)`}`;
+  return `at ${location}: ${firstIssueMessage ?? first?.message ?? "invalid value"}${rest.length === 0 ? "" : ` (${String(rest.length)} more issues)`}`;
 };
