@@ -2109,8 +2109,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     index.write_text(data)
                     errors = VERIFY.check_site(site)[3]
                     self.assertEqual(len([e for e in errors if "guide-search.json:" in e]), 1)
+            (site / "demo").mkdir()
+            (site / "demo/index.html").write_text('<h2 id="step">Step</h2>')
             index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
             self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
+
+    def test_guide_results_resolve_to_real_pages_and_headings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            edition = site / "fr"
+            edition.mkdir()
+            (edition / "index.html").write_text(
+                '<html lang="fr"><head><meta name="guide-search" content="guide-search.json"></head></html>')
+            (edition / "notes.html").write_text('<h2 id="début">Début</h2>')
+            (edition / "guide-search.json").write_text(json.dumps([
+                {"title": "Notes", "path": "notes.html", "sections": [["Start", "d%C3%A9but"], ["Old", "old"]]},
+                {"title": "Gone", "path": "gone/", "sections": [["Step", "step"]]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if e.startswith("fr/guide-search.json:")], [
+                "fr/guide-search.json: missing HTML fragment: notes.html#old",
+                "fr/guide-search.json: missing local target: gone/",
+            ])
 
     def test_guide_search_must_resolve_to_the_current_edition(self):
         with tempfile.TemporaryDirectory() as directory:
