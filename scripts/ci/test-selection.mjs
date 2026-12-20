@@ -326,7 +326,14 @@ const endsArgument = (tokens, index, allowAdditionalArguments = true) => {
 
 const moduleUrlPath = (specifier) => {
   const suffix = specifier.search(/[?#]/u);
-  return suffix < 0 ? specifier : specifier.slice(0, suffix);
+  const path = suffix < 0 ? specifier : specifier.slice(0, suffix);
+  if (!path.includes("%")) return path;
+  if (!/^\.{1,2}\//u.test(path) || /%(?:2f|5c)/iu.test(path)) return "";
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return "";
+  }
 };
 
 const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
@@ -403,7 +410,9 @@ const fixtureUrlDirectory = (path, source, tokens, index) => {
     /[\\?#]/u.test(prefix)
   )
     return undefined;
-  const directory = posix.join(posix.dirname(path), prefix);
+  const decoded = moduleUrlPath(prefix);
+  if (!decoded) return undefined;
+  const directory = posix.join(posix.dirname(path), decoded);
   return directory.startsWith("tests/fixtures/") ? directory : undefined;
 };
 

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -25,6 +25,23 @@ async function fixture() {
   await workflowGit(root, ["commit", "-qm", "fixture"]);
   return root;
 }
+
+it("reads the old and staged sources in one Git batch", async () => {
+  const root = await fixture();
+  const path = join(root, "old file.ts");
+  await writeFile(path, "// legacy\nexport const a = 2;\n");
+  await workflowGit(root, ["add", "."]);
+  await writeFile(path, "// unstaged\n");
+  const trace = join(root, "trace.log");
+  await executeWorkflowFixture(
+    process.execPath,
+    [resolve("scripts/lint/new-comments.mjs"), "--staged"],
+    { cwd: root, env: { ...process.env, GIT_TRACE: trace } },
+  );
+  const calls = await readFile(trace, "utf8");
+  expect(calls.match(/git cat-file --batch/gu)).toHaveLength(1);
+  expect(calls).not.toContain("git ls-tree");
+});
 
 it("locates real JS and TS comments including inline blocks without interpreting sample text", async () => {
   const root = await fixture();

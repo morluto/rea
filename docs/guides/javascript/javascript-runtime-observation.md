@@ -157,6 +157,15 @@ Inspector does not authenticate the operating-system PID or distinguish an
 Electron role, so Evidence records the role authority as
 `caller-declared-unverified`.
 
+For the plain Node process started above, REA accepts both
+`--runtime-kind node` and `--runtime-kind electron-main`. A successful
+observation with the latter flag does not establish that Electron is running.
+If the role is uncertain, omit the flag and check `normalized_result.target`:
+`protocol_type` remains `node`, while `runtime_kind` is `unknown` and
+`runtime_kind_authority` is `not-declared`. Declaring `electron-renderer`
+on this target fails with `target_unavailable` and
+`details.reason: "target_not_allowed"`.
+
 If final script-location authorization fails, collected script and context facts
 remain available in the typed failure with explicitly unverified locations.
 Descriptor cleanup status and its retry owner remain independent of that capture.

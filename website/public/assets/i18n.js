@@ -3,7 +3,9 @@ const messages = JSON.parse(
 );
 
 export function t(message, values = {}) {
-  const translated = messages[message] ?? message;
+  const translated = Object.hasOwn(messages, message)
+    ? (messages[message] ?? message)
+    : message;
   return translated.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
     Object.hasOwn(values, key) ? String(values[key]) : match,
   );
