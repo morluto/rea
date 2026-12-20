@@ -76,7 +76,6 @@ await withTemporaryDirectory(
       if (size === 0) throw new Error("tar produced an empty runtime archive");
       return size;
     }
-    // Desktop setup already owns a disposable path and publishes it after cancellation checks.
     const size =
       mode === "--owned-partial"
         ? await compress(archive)
