@@ -21,6 +21,8 @@
 
 - Report recognized binary plist headers cut to two through seven bytes as truncated in `inspect_artifact`. [#22012](https://github.com/morluto/rea/pull/22012). Thanks @sx4im.
 
+- Report a malformed DWARF abbreviation table when only its attribute name or form is zero, instead of decoding a zero-name attribute as part of a complete unit DIE. Thanks @Plastic-time.
+
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
 
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
