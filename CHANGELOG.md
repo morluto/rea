@@ -79,6 +79,8 @@
 
 - Report APK native library ABI directories in Android application graph results.
 
+- Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
