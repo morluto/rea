@@ -1967,6 +1967,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 record = {**person, "avatar_url": "https://avatars.githubusercontent.com/" + route}
                 WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
 
+    def test_snapshot_revision_preserves_commit_identity(self):
+        snapshot = {
+            "repository": "morluto/rea", "updated": "2026-01-01", "revision": "1" * 40,
+            "contributors": [{"id": 1, "login": "example", "type": "User", "commits": 1,
+                              "html_url": "https://github.com/example",
+                              "avatar_url": "https://avatars.githubusercontent.com/u/1"}],
+        }
+        WEBSITE.checked_contributors(snapshot)
+        with self.assertRaisesRegex(ValueError, "source commit SHA"):
+            WEBSITE.checked_contributors({**snapshot, "revision": int(snapshot["revision"])})
+
     def test_contributor_avatar_matches_user_id_without_rejecting_app_images(self):
         snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         person = snapshot["contributors"][0]
