@@ -14,10 +14,10 @@ from markdownify import MarkdownConverter
 import yaml
 
 from website import (
-    NOTES_FIXTURES, SITE_ORIGIN, available_markdown_sidecar, indexable_pages,
-    page_route, page_url, write_download_member,
+    NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, indexable_pages,
+    page_route, page_url, social_image_path, write_download_member,
 )
-from website_references import URL_EDGE_SPACE
+from website_references import URL_EDGE_SPACE, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -27,6 +27,16 @@ SKILL_INDEX_PATH = f"{DISCOVERY_DIRECTORY}/index.json"
 AI_CATALOG_PATH = ".well-known/ai-catalog.json"
 ARD_PATH = ".well-known/ard.json"
 DISCOVERY_PATHS = (SKILL_ARCHIVE_PATH, SKILL_INDEX_PATH, AI_CATALOG_PATH, ARD_PATH)
+
+
+SITEMAP_PATH = "sitemap.xml"
+NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
+
+
+def generated_asset_paths():
+    images = {social_image_path(route) for route in SOCIAL_FIGURES}
+    images.update(("favicon.ico", "assets/rea-social-card.png"))
+    return (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images))
 
 
 def write_json(path, value):
@@ -63,6 +73,11 @@ class ReadingMarkdown(MarkdownConverter):
                 text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
 
+    def convert_img(self, el, text, parent_tags):
+        if not parent_tags.isdisjoint(("th", "td")):
+            parent_tags = parent_tags - {"_inline"}
+        return super().convert_img(el, text, parent_tags)
+
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = escape_dash_lines(text)
@@ -73,10 +88,10 @@ class ReadingMarkdown(MarkdownConverter):
             text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
         return super().convert_hN(n, el, text, parent_tags)
 
-    def convert_img(self, el, text, parent_tags):
-        if not parent_tags.isdisjoint(("th", "td")):
-            parent_tags = parent_tags - {"_inline"}
-        return super().convert_img(el, text, parent_tags)
+    def convert_a(self, el, text, parent_tags):
+        if not text.strip() and el.get("href") and (label := (el.get("aria-label") or "").strip()):
+            text = self.escape(re.sub(r"[ \t\r\n\f]+", " ", label), parent_tags)
+        return super().convert_a(el, text, parent_tags)
 
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
@@ -91,6 +106,11 @@ class ReadingMarkdown(MarkdownConverter):
         delimiter = "`" * (longest + 1)
         padding = " " if text.strip(" ") else ""
         return f"{delimiter}{padding}{text}{padding}{delimiter}"
+
+    def convert_br(self, el, text, parent_tags):
+        if "pre" in parent_tags:
+            return "\n"
+        return super().convert_br(el, text, parent_tags)
 
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -113,6 +133,8 @@ def section_payload(main, canonical):
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
+        if not valid_html_id(section["id"]):
+            raise ValueError(f"Invalid copyable section ID {section['id']!r} on {canonical}")
         if section["id"] in sections:
             raise ValueError(f"Duplicate copyable section ID {section['id']!r} on {canonical}")
         source = canonical + "#" + quote(section["id"], safe="")

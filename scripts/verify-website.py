@@ -16,7 +16,7 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website_references import html_named_anchors, render_markdown
+from website_references import html_named_anchors, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
@@ -241,7 +241,7 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.textless_ids = {}
         self.aria_targets = []
-        self.owned_ids = set()
+        self.owner_by_id = {}
         self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
@@ -288,9 +288,7 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
-        if namespace == "html" and "id" in attributes and (
-            not identifier or re.search(r"[ \t\n\r\f]", identifier)
-        ):
+        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
             self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
@@ -321,8 +319,8 @@ class HtmlReferences(PageMetadata):
                 self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
-            if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
-                self.image_map_targets.append(attributes["usemap"])
+            if tag == "img" and "usemap" in attributes:
+                self.image_map_targets.append(attributes["usemap"] or "")
             if tag in ("td", "th"):
                 table = next((element for element in reversed(elements) if element[:2] == ("table", "html")), None)
                 if tag == "th" and identifier:
@@ -364,10 +362,10 @@ class HtmlReferences(PageMetadata):
             for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
                 if target == identifier:
                     self.ownership_errors.append(f"aria-owns references its own element: {target}")
-                elif target in self.owned_ids:
+                elif target in self.owner_by_id:
                     self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
                 else:
-                    self.owned_ids.add(target)
+                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -377,6 +375,18 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def ownership_cycles(self):
+        visited = set()
+        for start in self.owner_by_id:
+            current = start
+            chain = set()
+            while current in self.owner_by_id and current not in visited:
+                chain.add(current)
+                visited.add(current)
+                current = self.owner_by_id[current]
+            if current in chain:
+                yield current
 
     def handle_stylesheet(self, text):
         self.style_references.extend(css_references(text))
@@ -589,6 +599,34 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
     return len(indexable), errors
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def check_guide_index(path, site, errors):
+    label = path.relative_to(site).as_posix()
+    source = read_utf8(path, label, errors)
+    if source is None:
+        return
+    try:
+        guides = json.loads(source, parse_constant=reject_json_constant)
+    except ValueError as error:
+        errors.append(f"{label}: invalid JSON: {error}")
+        return
+    if not isinstance(guides, list):
+        errors.append(f"{label}: expected a list of guides")
+        return
+    for position, guide in enumerate(guides, 1):
+        if not (
+            isinstance(guide, dict)
+            and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
+            and isinstance(guide.get("sections"), list)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+                    for pair in guide["sections"])
+        ):
+            errors.append(f"{label}: invalid guide at position {position}")
+
+
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
@@ -669,6 +707,7 @@ def check_site(site):
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
+    checked_indexes = set()
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
@@ -683,6 +722,9 @@ def check_site(site):
                 checked = checked_reference(values[0], label, errors)
                 if checked is None or check_local_reference(path, label, *checked) != expected:
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
+                elif expected not in checked_indexes:
+                    checked_indexes.add(expected)
+                    check_guide_index(expected, site, errors)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
@@ -690,6 +732,8 @@ def check_site(site):
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
         errors.extend(f"{label}: {error}" for error in page.ownership_errors)
+        for identifier in page.ownership_cycles():
+            errors.append(f"{label}: aria-owns cycle involving {identifier}")
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
@@ -713,7 +757,9 @@ def check_site(site):
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
         for target in page.image_map_targets:
-            if target[1:] not in page.image_maps:
+            if not target.startswith("#") or len(target) == 1:
+                errors.append(f"{label}: invalid usemap: {target!r}")
+            elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
         for target in page.command_targets:
             if not target:
