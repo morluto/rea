@@ -785,6 +785,14 @@ class WebsiteSearchChecks(unittest.TestCase):
         self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guides", "Setup"])
         self.assertEqual(data["itemListElement"][0]["item"], "https://rea.tools/")
 
+    def test_breadcrumb_metadata_preserves_explicit_empty_query_and_fragment(self):
+        source = ('<p class="breadcrumb"><a href="/?">Home</a> / <a href="../?#topics">Topics</a>'
+                  ' / <a href="list?q=why?#">List</a> / Demo</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/demo/")
+        self.assertEqual([item["item"] for item in data["itemListElement"][:-1]], [
+            "https://rea.tools/?", "https://rea.tools/guides/?#topics", "https://rea.tools/guides/demo/list?q=why?#",
+        ])
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span>'
