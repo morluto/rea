@@ -1215,6 +1215,7 @@
 * **website:** classify GitHub HTTP 410 link responses as broken ([#21842](https://github.com/morluto/rea/issues/21842)) ([5acbb64](https://github.com/morluto/rea/commit/5acbb64de1c2069525a94e90b1b6b6bec8933cca))
 * **website:** clear guide search synchronously and await tests ([#19962](https://github.com/morluto/rea/issues/19962)) ([6d207b6](https://github.com/morluto/rea/commit/6d207b652abadfee4262063c949129e74371dd1d))
 * **website:** clear partial results when a guide index fails to render ([#21788](https://github.com/morluto/rea/issues/21788)) ([ee29031](https://github.com/morluto/rea/commit/ee2903127c1a272e15981a83e31ff153eee0b4ed))
+* **website:** clear stale section fragments when returning to the top ([#22810](https://github.com/morluto/rea/issues/22810)) ([405ac05](https://github.com/morluto/rea/commit/405ac0502428189c246aac4cc924a803e7ac97ba))
 * **website:** close the home navigation overlay when focus moves outside ([#21432](https://github.com/morluto/rea/issues/21432)) ([aeb6891](https://github.com/morluto/rea/commit/aeb6891ea6917b30789cf8b48d2b629e427934b4))
 * **website:** collect translation calls separated from their arguments by whitespace ([#20992](https://github.com/morluto/rea/issues/20992)) ([05fafbd](https://github.com/morluto/rea/commit/05fafbdba1da0a95fddf142cc7e978a688ee2912))
 * **website:** compare HTML language tags case-insensitively ([#21507](https://github.com/morluto/rea/issues/21507)) ([68cec45](https://github.com/morluto/rea/commit/68cec459d29396d7fddbcc11364cb66256d3254b))
