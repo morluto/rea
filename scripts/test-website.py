@@ -981,6 +981,16 @@ class WebsiteSearchChecks(unittest.TestCase):
                 errors = VERIFY.check_site(site, edition_codes={"ckb"}, rtl_codes={"ckb"})[3]
                 self.assertEqual("ckb/index.html: needs dir=rtl" in errors, direction == "ltr")
 
+    def test_translated_page_cannot_form_an_isolated_hreflang_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "fr").mkdir()
+            page = VERIFY.HtmlReferences()
+            page.feed('<html lang="fr"><head><link rel="alternate" hreflang="fr" '
+                      'href="https://rea.tools/fr/"></head></html>')
+            _, errors = VERIFY.check_search_metadata(site, {site / "fr/index.html": page})
+            self.assertIn("fr/index.html: hreflang=en must point to https://rea.tools/", errors)
+
     def test_english_short_routes_keep_their_prefix_in_search_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
@@ -4218,10 +4228,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
             shutil.copyfile(ROOT / "website/public/robots.txt", site / "robots.txt")
             pages = {}
-            for code in ("ur-Latn", "ur-Latn-PK"):
-                path = site / code / "index.html"
-                path.parent.mkdir()
-                url = f"https://rea.tools/{code}/"
+            editions = {"en": "", "ur-Latn": "ur-Latn/", "ur-Latn-PK": "ur-Latn-PK/"}
+            alternates = "".join(
+                f'<link rel="alternate" hreflang="{code}" href="https://rea.tools/{route}" />'
+                for code, route in editions.items()
+            )
+            for code, route in editions.items():
+                path = site / route / "index.html"
+                path.parent.mkdir(exist_ok=True)
+                url = f"https://rea.tools/{route}"
                 source = dedent(f'''\
                     <!doctype html>
                     <html lang="{code}" dir="ltr">
@@ -4229,7 +4244,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                       <title>REA ka ta'aruf</title>
                       <meta name="description" content="REA ko samjhein." />
                       <link rel="canonical" href="{url}" />
-                      <link rel="alternate" hreflang="{code}" href="{url}" />
+                      {alternates}
                       <meta property="og:type" content="website" />
                       <meta property="og:site_name" content="REA" />
                       <meta property="og:title" content="REA ka ta'aruf" />
@@ -4256,7 +4271,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertFalse(page.noindex)
                 pages[path] = page
             PREPARE.prepare_sitemap(site)
-            self.assertEqual(VERIFY.check_search_metadata(site, pages), (2, []))
+            self.assertEqual(VERIFY.check_search_metadata(site, pages), (len(editions), []))
 
     @contextlib.contextmanager
     def translated_project(self):
