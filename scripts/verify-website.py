@@ -29,7 +29,7 @@ from website_references import (
     split_reference,
     url_path_requires_directory,
     srcset_attribute,
-    srcset_references,
+    srcset_candidates,
     svg_css_targets,
     svg_presentation_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
@@ -279,10 +279,8 @@ class HtmlReferences(PageMetadata):
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
             tag == "input" and input_type == "image"
         )
-        candidate_attribute = srcset_attribute(tag, attributes)
         for attribute, applies in (
             ("src", uses_src),
-            (candidate_attribute, candidate_attribute is not None),
             ("href", tag == "link"),
             ("poster", tag == "video"),
             ("data", tag == "object"),
@@ -313,7 +311,14 @@ class HtmlReferences(PageMetadata):
             reference = attributes.get(attribute)
             if reference is not None:
                 self.references.append((reference, attribute == selected_fragment_href))
-        self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
+        candidate_attribute = srcset_attribute(tag, attributes)
+        if candidate_attribute is not None and candidate_attribute in attributes:
+            found_candidate = False
+            for reference, _, _ in srcset_candidates(attributes[candidate_attribute]):
+                found_candidate = True
+                self.references.append((reference, False))
+            if not found_candidate:
+                self.empty_asset_attributes.append((tag, candidate_attribute))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
             self.presentation_targets.extend(svg_presentation_targets(attributes))
