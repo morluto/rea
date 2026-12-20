@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sort mixed numeric and text values consistently across simulated list pages. Thanks @Plastic-time.
+
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.
