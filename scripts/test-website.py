@@ -6325,6 +6325,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
         self.assertIn("<p>Lire et écrire</p>", result)
 
+    def test_named_select_preserves_implicit_option_values_during_translation(self):
+        source = ('<select name="mode"><option label="Preview">Read &amp; write'
+                  '<optgroup label="Modes"><option>Review<option value="">Choose'
+                  '<option value="edit">Edit</optgroup></select><p>Review</p>')
+        messages = {("page:guide", text): translated for text, translated in (
+            ("Preview", "Aperçu"), ("Modes", "Modes"), ("Review", "Réviser"),
+            ("Choose", "Choisir"), ("Edit", "Modifier"),
+        )}
+        units = prose_units(source, "guide")
+        self.assertEqual([unit[1] for unit in units], ["Choose", "Edit", "Review"])
+        rendered = website_i18n.render_prose(source, "guide", messages, units=units)
+        self.assertEqual(
+            website_i18n.render_attributes(rendered, "guide", messages),
+            '<select name="mode"><option label="Aperçu">Read &amp; write'
+            '<optgroup label="Modes"><option>Review<option value="">Choisir'
+            '<option value="edit">Modifier</optgroup></select><p>Réviser</p>',
+        )
+
     def test_input_captions_translate_without_rewriting_submitted_values(self):
         source = ('<input type="BUTTON" value="Preview"><input type="reset" value="Clear">'
                   '<input type="submit" value="Send"><input type="submit" name="mode" value="Send">'
