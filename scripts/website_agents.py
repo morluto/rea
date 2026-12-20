@@ -194,7 +194,7 @@ def prepare_discovery(root, site):
     artifact = site / SKILL_ARCHIVE_PATH
     contents = BytesIO()
     with ZipFile(contents, "w") as archive:
-        for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
+        for path in [manifest, *sorted(source.glob("references/**/*.[mM][dD]"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
     from website_i18n import publish_files

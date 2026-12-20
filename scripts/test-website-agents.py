@@ -30,7 +30,7 @@ class AgentPublishingChecks(unittest.TestCase):
         source = ROOT / ".agents/skills/reverse-engineer-anything"
         with ZipFile(artifact) as archive:
             expected = {f"{source.name}/{p.relative_to(source).as_posix()}": p.read_bytes()
-                        for p in source.rglob("*.md")}
+                        for p in source.rglob("*.[mM][dD]")}
             self.assertEqual(set(archive.namelist()), set(expected))
             for name, data in expected.items():
                 self.assertEqual(archive.read(name), data)
@@ -432,6 +432,28 @@ class AgentPublishingChecks(unittest.TestCase):
                     prepare_discovery(ROOT, site)
             self.assertEqual(archive.read_bytes(), b"previous")
             self.assertEqual(list(archive.parent.iterdir()), [archive])
+
+    def test_discovery_keeps_mixed_case_markdown_references(self):
+        from unittest.mock import patch
+        from website_agents import SKILL_ARCHIVE_PATH
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / ".agents/skills/reverse-engineer-anything"
+            references = source / "references/nested"
+            references.mkdir(parents=True)
+            (source / "SKILL.md").write_text("Manifest")
+            (references / "Guide.Md").write_bytes(b"Guide")
+            (references / "notes.txt").write_bytes(b"Other")
+            site = root / "site"
+            site.mkdir()
+            with patch("website_agents.subprocess.run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": source.name, "description": "Example"})
+                prepare_discovery(root, site)
+            with ZipFile(site / SKILL_ARCHIVE_PATH) as archive:
+                self.assertEqual(archive.read(f"{source.name}/references/nested/Guide.Md"), b"Guide")
+                self.assertEqual(len(archive.namelist()), 2)
 
     def test_unreadable_reference_preserves_the_published_archive(self):
         with tempfile.TemporaryDirectory() as directory:
