@@ -269,7 +269,7 @@ export const scanNodeSeaFuse = async (
       if (hit < 0 || hit > windowLength - FUSE_LENGTH) break;
       if (isNodeSeaFuseAt(window, hit)) {
         matches.add(window.toString("ascii", hit, hit + FUSE_LENGTH));
-        if (matches.size > 1) return observeNodeSeaFuseMatches([...matches]);
+        if (matches.size > 1) break;
         searchFrom = hit + FUSE_LENGTH;
       } else {
         searchFrom = hit + 1;
@@ -283,6 +283,11 @@ export const scanNodeSeaFuse = async (
           `Node SEA fuse sentinel at file offset ${String(position - windowLength + hit)} is truncated.`,
         );
       break;
+    }
+    if (matches.size > 1) {
+      position = fileSize - overlap;
+      carryLength = 0;
+      continue;
     }
     carryLength = Math.min(overlap, windowLength);
     if (carryLength > 0)

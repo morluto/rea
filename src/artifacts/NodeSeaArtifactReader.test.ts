@@ -568,13 +568,26 @@ it.each([
 });
 
 it.each([
-  ["only the fuse prefix", "NODE_SEA_FUSE_"],
-  ["a partial hash", `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH.slice(0, 16)}`],
-  ["a hash cut before its state digit", `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH}:`],
+  ["only the fuse prefix", "NODE_SEA_FUSE_", "absent"],
+  [
+    "a partial hash",
+    `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH.slice(0, 16)}`,
+    "absent",
+  ],
+  [
+    "a hash cut before its state digit",
+    `NODE_SEA_FUSE_${NODE_SEA_FUSE_HASH}:`,
+    "absent",
+  ],
+  [
+    "a fuse prefix after conflicting complete fuses",
+    "NODE_SEA_FUSE_",
+    "conflicting",
+  ],
 ] as const)(
   "reports a file ending inside a fuse sentinel with %s as truncated",
-  async (_, prefix) => {
-    const base = nodeSeaElf({ main: script });
+  async (_, prefix, fuse) => {
+    const base = nodeSeaElf({ main: script, fuse });
     for (const offset of [base.length, 64 * 1024 - prefix.length + 1]) {
       const bytes = Buffer.alloc(offset + prefix.length);
       base.copy(bytes);
