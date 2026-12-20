@@ -230,6 +230,7 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
+  document.addEventListener("toggle", scheduleUpdate, true);
   updateCurrent();
   return relabel;
 }
