@@ -3382,6 +3382,7 @@
 * **web:** skip analysis for manifest-only script exports ([#21262](https://github.com/morluto/rea/issues/21262)) ([1c2519f](https://github.com/morluto/rea/commit/1c2519f082ecca40c2b9f439ac3909255ff54118))
 * **web:** state budgeted delivery for analyze_web_bundle ([#21656](https://github.com/morluto/rea/issues/21656)) ([29beb93](https://github.com/morluto/rea/commit/29beb93100bef85bc29a1ffd7c90d1b4e1e9d91e))
 * **web:** state budgeted delivery for source location contract ([#21077](https://github.com/morluto/rea/issues/21077)) ([140fc13](https://github.com/morluto/rea/commit/140fc132ddc6fd17816ba401313b847a8a07e99c))
+* **web:** translate indexed source map offsets to CLI positions ([#22680](https://github.com/morluto/rea/issues/22680)) ([404badc](https://github.com/morluto/rea/commit/404badcf5502050d047886c0d4f2cdd57d11d276))
 * **web:** use record-relative pointers to select HAR protobuf bodies ([#22527](https://github.com/morluto/rea/issues/22527)) ([ddad4ff](https://github.com/morluto/rea/commit/ddad4ffb045c1883cd4a7161caf14b6a5c8b1f1f))
 * **wheel:** account for size discrepancies hidden by RECORD states ([#22149](https://github.com/morluto/rea/issues/22149)) ([6ab55a5](https://github.com/morluto/rea/commit/6ab55a5ed404c24ae1d2595f949b7edc9b6ba30e))
 * **wheel:** distinguish a short ZIP signature from an unrecognized file ([#21753](https://github.com/morluto/rea/issues/21753)) ([92271e7](https://github.com/morluto/rea/commit/92271e7e7aabc89fb434769c9202e983aa0f63ae))
