@@ -5154,7 +5154,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html lang="en"><head></head><body><details class="language-picker"></details>'
                             '<div hidden><section><main>Old</main></section></div>'
-                            '<main id="current">Current</main></body></html>')
+                            '<main aria-hidden="TRUE">Inactive</main>'
+                            '<div aria-hidden="True"><main aria-hidden="false">Archived</main></div>'
+                            '<main aria-hidden="false" id="current">Current</main></body></html>')
             inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "fr")]
             result = website_i18n.render_fallback(root, page, inventory[1], {"en"}, {}, inventory=inventory)
             soup = BeautifulSoup(result, "html.parser")
