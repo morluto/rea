@@ -60,6 +60,11 @@ it.each([
   "rows.find((row) => { return row.name === wanted; })",
   "rows.filter((row): row is Row => { return row.name === wanted; }).at(0)",
   "rows.filter(({ type }) => { return type === wanted; }).shift()",
+  "rows.find((row) => row.name! === wanted)",
+  "rows.find((row) => wanted === row.name!)",
+  "rows.find((row) => row!.name === wanted)",
+  "rows.find((row) => row?.name! === wanted)",
+  "rows.filter(({ type }) => type! === wanted).at(0)",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -100,6 +105,9 @@ it.each([
   "rows.filter((row) => { return row.name === wanted; })",
   "rows.find((row) => { return\nrow.name === wanted; })",
   "rows.find((row) => { row.name === wanted; })",
+  "rows.find((row) => row.name! !== wanted)",
+  "rows.find((row) => row.name! == wanted)",
+  "rows.find((row) => row.valid! === wanted)",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
 });
