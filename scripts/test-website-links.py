@@ -659,6 +659,25 @@ class WebsiteMarkdownReferenceChecks(unittest.TestCase):
 
 
 class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
+    def test_refresh_keyword_is_case_insensitive_but_not_trimmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<meta http-equiv=" REFRESH" content="0; url=ignored.html">'
+                '<meta http-equiv="Refresh&#9;" content="0; url=https://example.org/ignored">'
+                '<meta http-equiv="refresh&nbsp;" content="0; url=also-ignored.html">'
+                '<meta http-equiv="ReFrEsH" content=" 1; url=missing.html">',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+            links = AUDIT.external_links(root).links
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: missing.html",
+        ])
+        self.assertEqual(links, {})
+
     def test_meta_refresh_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

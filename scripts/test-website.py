@@ -3536,6 +3536,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
                 '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
                 '<meta http-equiv="refresh" content="5">'
+                '<meta http-equiv="refresh " content="5; URL=../downloads/guide.pdf">'
                 '<meta name="description" content="5; URL=../downloads/guide.pdf">'
                 '<meta property="og:description" content="5; URL=../downloads/guide.pdf">'
             )
@@ -3549,6 +3550,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
             '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
             '<meta http-equiv="refresh" content="5">'
+            '<meta http-equiv="refresh " content="5; URL=../downloads/guide.pdf">'
             '<meta name="description" content="5; URL=../downloads/guide.pdf">'
             '<meta property="og:description" content="Localized description">',
         )
