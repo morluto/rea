@@ -1030,7 +1030,6 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
 
 
 class WorkflowLoader(yaml.SafeLoader):
-    # Job IDs such as yes and on must remain distinct mapping keys.
     yaml_implicit_resolvers = {
         initial: [rule for rule in rules if rule[0] != "tag:yaml.org,2002:bool"]
         for initial, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
