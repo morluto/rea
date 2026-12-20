@@ -89,6 +89,13 @@ one stored as UTF-8 `c3a9` differ even though both read as `é`.
 
 ## Check a file range in a padded image
 
+Check both the length and contents of the padding. For a filesystem with
+`full_size: 144`, zero padding to 1,024 bytes can give complete coverage.
+Padding to 1,023 or 2,048 bytes instead leaves coverage unknown. A single
+nonzero byte at offset 1,023 in the 1,024-byte carrier also leaves coverage
+unknown, even though `trailing_bytes` is still 880. A file wholly inside
+the filesystem can retain `hash_status: "verified"` in all four cases.
+
 A valid superblock checksum and accepted zero padding can coexist with an
 unreadable file. Inspect the entry before extracting it.
 
