@@ -1033,3 +1033,35 @@ test.skipIf(process.platform !== "linux")(
     await expectProviderLaunchCleanup(fixture.launches);
   },
 );
+
+it("retains the failed limiter help probe output after a successful version probe", async () => {
+  const directory = await createTestTempDirectory("rea-firmware-limiter-");
+  const limiter = join(directory, "prlimit");
+  await writeFile(
+    limiter,
+    '#!/bin/sh\nif [ "$1" = --version ]; then\n  echo "prlimit from util-linux 2.39"\nelse\n  echo "help probe stdout"\n  echo "help probe stderr" >&2\n  exit 7\nfi\n',
+    { mode: 0o700 },
+  );
+  const fixture = await firmwareFixture("normal", undefined, {
+    REA_FIRMWARE_PRLIMIT_COMMAND: limiter,
+  });
+  const result = await fixture.service.execute("inspect_firmware_regions", {
+    path: fixture.path,
+  });
+  if (result.ok) throw new Error("Expected limiter refusal");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    details: {
+      captured_output: {
+        stdout: "help probe stdout\n",
+        stderr: "help probe stderr\n",
+        exit_code: 7,
+      },
+      diagnostics: { configuration_key: "REA_FIRMWARE_PRLIMIT_COMMAND" },
+    },
+  });
+  expect(fixture.launches.map((launch) => launch.args)).toEqual([
+    ["--version"],
+    ["--help"],
+  ]);
+  await expectProviderLaunchCleanup(fixture.launches);
+});

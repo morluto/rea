@@ -299,19 +299,21 @@ export const runFirmwareCommand = async (context: {
     !(context.acceptReportedExtractionFailure === true && code === 1);
   const completedFailure = (snapshot: ProviderProcessSnapshot) => {
     if (isFailedExit(snapshot.exitCode)) {
+      const capturedOutput = capturedProviderOutput(snapshot);
       const signalLimit = firmwareSignalLimitError(
         operation,
         snapshot.signal,
         fileSizeBytes,
         fileSizeAdjustable,
-        capturedProviderOutput(snapshot),
+        capturedOutput,
       );
       if (signalLimit !== undefined) return signalLimit;
       return new ProviderAdapterError(engine, operation, {
+        capturedOutput,
         diagnostics: {
           reason:
             "Tool failed; inspect exit status and stderr for format, dependency, sandbox or resource-limit failures",
-          ...capturedProviderOutput(snapshot),
+          ...capturedOutput,
         },
         remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeAdjustable)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
       });
