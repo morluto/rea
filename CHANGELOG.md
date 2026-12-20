@@ -71,6 +71,8 @@
 
 - Report cancellation during JavaScript artifact reader cleanup before classifying the input.
 
+- Optionally return Apktool's decoded resource ID declarations in the Android resource inspection result.
+
 - Mark Android boot and vendor-boot image coverage unknown when trailing bytes are not decoded as an AVB footer. Thanks @Plastic-time.
 
 - Report APK native library ABI directories in Android application graph results.
