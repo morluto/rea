@@ -95,7 +95,7 @@ def parse_markdown(source):
     if front_matter:
         try:
             metadata = yaml.compose(front_matter[1], Loader=yaml.SafeLoader)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, RecursionError):
             pass
         else:
             if isinstance(metadata, yaml.MappingNode):

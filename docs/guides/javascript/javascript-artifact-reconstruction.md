@@ -455,6 +455,15 @@ utility-process runtime paths retain the runtime filename selected by the caller
 Application `.js` and `.ts` sources use the nearest readable, same-container
 `package.json` type; explicit module/CommonJS suffixes keep their own meaning.
 The parser applies this context to grammar as well as dependency identity.
+
+Check the importing file's suffix when an inventoried dependency appears
+unresolved. In a package with `"type": "commonjs"`, a call to
+`require("./dep.cjs")` in `lower.js` can resolve to its sibling `dep.cjs`.
+REA also analyzes `entry.JS`, but the uppercase suffix leaves the loader
+uncertain. The same call there produces `imports` edges with
+`loader_authority: "candidate"` and `resolved_path: null` even when
+`dep.cjs` is present.
+
 CommonJS JavaScript retains wrapper-only `return` and `new.target` syntax and
 sloppy-mode diagnostics; a detected script in an untyped `.js` package follows
 the same rule. Module sources retain their module-only errors, including an
@@ -1372,6 +1381,14 @@ call-site Evidence. Resolve-only edges do not propagate application ownership or
 create executable-import gaps when their targets are missing. A modified
 `.resolve` member remains an uncertain `load`, because its replacement may execute
 code. These static facts do not establish that a call runs at runtime.
+
+For `require("./package.json")`, the edge's `resolution_status: "resolved"`
+means the file was located. Compare its `properties.target_json_status` with
+`properties.parse_status` on the `package` observation for the same path.
+A file containing `[]` is valid JSON, so the edge reports `included`, but
+package metadata requires an object and the observation reports `invalid`.
+Malformed JSON such as a lone `{` yields `invalid` in both places even when
+the path resolves.
 
 ESM relative module paths, legacy package subpaths without exports, and selected
 package exports targets use URL suffix handling and one percent-decoding pass.

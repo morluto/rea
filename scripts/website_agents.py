@@ -264,12 +264,13 @@ def index_guide(site, edition, path, main, indexes):
     if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
-    sections = [
-        [label, quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := label_text(heading, visible_only=True))
-    ]
+    sections = {}
+    for heading in main.select("section[id] > h2:not([hidden], [hidden] *)"):
+        identifier = heading.parent["id"]
+        if identifier and identifier not in sections and (label := label_text(heading, visible_only=True)):
+            sections[identifier] = [label, quote(identifier, safe="")]
     indexes.setdefault(edition, []).append({
-        "title": title_text, "path": route, "sections": sections,
+        "title": title_text, "path": route, "sections": list(sections.values()),
     })
     return "../" * len(parts) + GUIDE_INDEX_PATH
 
@@ -315,10 +316,13 @@ def prepare_markdown(site):
         for link in main.select("a[href]"):
             if (link.get("aria-label") or "").strip():
                 continue
-            icon = link.select_one(
-                ':scope svg > title:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
-            )
-            label = icon.get_text(strip=True) if icon else ""
+            label = ""
+            for icon in link.select('svg:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'):
+                label = (icon.get("aria-label") or "").strip()
+                if not label and (title := icon.select_one(':scope > title:not([hidden], [aria-hidden="true" i])')):
+                    label = title.get_text(strip=True)
+                if label:
+                    break
             if label or link.get("title"):
                 link["aria-label"] = label or link["title"]
         for node in main.find_all(excluded):

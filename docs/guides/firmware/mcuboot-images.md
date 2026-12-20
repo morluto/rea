@@ -132,7 +132,11 @@ TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, `enc-x25519`, or
 Compressed flags (`compressed-lzma1`, `compressed-lzma2`,
 `compressed-arm-thumb`) leave `payload.bin` stored as compressed bytes with an
 explicit limitation. Trailing `0xff` flash padding keeps inventory coverage
-`complete` with a limitation naming the byte count; non-erased trailing bytes
+`complete` with a limitation naming the byte count when the image is
+unencrypted and every declared digest is valid. An encrypted payload, or an
+invalid digest recorded under `record-and-continue`, leaves coverage `unknown`
+even when all trailing bytes are `0xff`; `trailing_erased_only` still reports
+only whether those bytes equal `0xff`. Non-erased trailing bytes
 (such as an MCUboot swap status trailer) set `trailing_erased_only: false` and
 leave coverage `unknown`.
 

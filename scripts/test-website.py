@@ -785,6 +785,14 @@ class WebsiteSearchChecks(unittest.TestCase):
         self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guides", "Setup"])
         self.assertEqual(data["itemListElement"][0]["item"], "https://rea.tools/")
 
+    def test_breadcrumb_metadata_preserves_explicit_empty_query_and_fragment(self):
+        source = ('<p class="breadcrumb"><a href="/?">Home</a> / <a href="../?#topics">Topics</a>'
+                  ' / <a href="list?q=why?#">List</a> / Demo</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/demo/")
+        self.assertEqual([item["item"] for item in data["itemListElement"][:-1]], [
+            "https://rea.tools/?", "https://rea.tools/guides/?#topics", "https://rea.tools/guides/demo/list?q=why?#",
+        ])
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span>'
@@ -1367,6 +1375,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     archive.writestr(member, b"same")
             self.assertEqual(VERIFY.check_example_archive(site), [
                 f"Notes example ZIP needs a regular file: {members[0].filename}",
+            ])
+
+    def test_notes_download_rejects_dos_directory_flags_with_matching_bytes(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"same")
+            PREPARE.prepare_notes_example(site)
+            path = site / PREPARE.NOTES_DOWNLOAD_PATH
+            with ZipFile(path) as archive:
+                members = archive.infolist()
+            members[0].create_system = members[1].create_system = 0
+            members[0].external_attr = 0x10
+            members[1].external_attr = 0x20
+            members[2].external_attr |= 0x10
+            with ZipFile(path, "w") as archive:
+                for member in members:
+                    archive.writestr(member, b"same")
+            self.assertCountEqual(VERIFY.check_example_archive(site), [
+                f"Notes example ZIP needs a regular file: {member.filename}" for member in (members[0], members[2])
             ])
 
     def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
@@ -4355,6 +4387,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
             selector, _ = language_markup(root, "index.html")
             self.assertIn('aria-label="English (US)"', selector)
 
+    def test_language_inventory_keeps_root_readme_with_english(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory = root / "website/locales/languages.json"
+            inventory.parent.mkdir(parents=True)
+            (root / "README.md").touch()
+            translated = "docs/readme/README_fr.md"
+            (root / translated).parent.mkdir(parents=True)
+            (root / translated).touch()
+            items = [
+                {"code": "en", "name": "English", "dir": "ltr", "readme": translated},
+                {"code": "fr", "name": "French", "dir": "ltr", "readme": "README.md"},
+            ]
+            inventory.write_text(json.dumps(items))
+            with self.assertRaisesRegex(ValueError, "English.*README.md"):
+                languages(root)
+            items[0]["readme"], items[1]["readme"] = "README.md", translated
+            inventory.write_text(json.dumps(items))
+            self.assertEqual(languages(root), items)
+
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6317,6 +6369,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn(("runtime", "Pause"), keys)
             self.assertNotIn(("runtime", "Save"), keys)
             self.assertIn("Save", read_runtime(root))
+
+    def test_runtime_rejects_unpublishable_labels_at_the_call_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/player.js"
+            script.parent.mkdir(parents=True)
+            for literal in ('""', r'" \t "', r'"\ud800"', r'"bad\u0000label"'):
+                script.write_text(f't("Start");\nt({literal});')
+                with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "assets/player.js:2:"):
+                    read_runtime(root)
+            script.write_text(r't("Start \ud83d\ude80");')
+            self.assertIn("Start 🚀", read_runtime(root))
 
     def test_runtime_errors_identify_script_and_call_line(self):
         with tempfile.TemporaryDirectory() as directory:

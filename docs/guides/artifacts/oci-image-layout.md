@@ -92,6 +92,19 @@ leave the values `null`), `entrypoint`, `cmd`, `working_dir`, `exposed_ports`,
 carries `history` (`created`, `created_by`, `empty_layer`, `comment`) and
 `layers` (media type, compressed size, digest, whether the blob is present).
 
+Check the config descriptor's media type when `architecture` and `os`
+are both `null`. A complete inventory can include a config blob that
+REA hashed without interpreting its contents.
+
+For example, take two manifests that reference the same JSON bytes
+declaring `architecture: "arm64"` and `os: "linux"`. With config media
+type `application/vnd.oci.image.config.v1+json`, those values appear
+in `images`. With `application/octet-stream`, both fields are `null`
+and `findings` includes `unknown_media_type` for the config digest.
+The `config_digest` stays the same and the blob reports `hashed: true`
+in both layouts. Check that finding before concluding that the config
+omits platform information.
+
 The following command omits environment values from the CLI report.
 
 ```sh
