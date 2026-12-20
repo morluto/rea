@@ -67,6 +67,8 @@
 
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.
 
+- Omit successful `rea mcp add` reports and schemas when a TOON token window selects a missing field. [#22881](https://github.com/morluto/rea/pull/22881). Thanks @Plastic-time.
+
 - Skip main JavaScript source analysis when cancellation arrives during preload analyzer cleanup.
 
 - Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
