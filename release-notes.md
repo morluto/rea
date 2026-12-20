@@ -2764,6 +2764,7 @@
 * **firmware:** state CLI agent-budget delivery for ESP NVS ([#21066](https://github.com/morluto/rea/issues/21066)) ([132ad5a](https://github.com/morluto/rea/commit/132ad5ac0f15137723723fb0a522bf38d9931445))
 * **flutter:** explain withheld Dart AOT summary recovery ([#21249](https://github.com/morluto/rea/issues/21249)) ([e164b11](https://github.com/morluto/rea/commit/e164b118ac9f996fb55647d71b4c2aeaf6ddd3d6))
 * **frida:** cite the pinned Frida Core 17.31.1 for the keepalive unit ([#20417](https://github.com/morluto/rea/issues/20417)) ([3dbd6fb](https://github.com/morluto/rea/commit/3dbd6fb0aad6b7a08428822c2bef7c13cca3b578))
+* **gamecube-dol:** explain which section headers admission rejects ([#22306](https://github.com/morluto/rea/issues/22306)) ([b974acf](https://github.com/morluto/rea/commit/b974acfce25618d05aa62c61af285a6c05f328eb))
 * **gdb:** state budgeted delivery for gdb_console results ([#21138](https://github.com/morluto/rea/issues/21138)) ([72c3b8d](https://github.com/morluto/rea/commit/72c3b8d0582b8d17438cdd7ef2831d15965a3353))
 * **getting-started:** describe a temporary MCP session and its cleanup ([#15062](https://github.com/morluto/rea/issues/15062)) ([3ee4fd7](https://github.com/morluto/rea/commit/3ee4fd7e71c122760a9756c97a08d45f1880fe9f))
 * **ghidra-dos:** note overlay and disk-image coverage boundary ([#19332](https://github.com/morluto/rea/issues/19332)) ([8c3ef10](https://github.com/morluto/rea/commit/8c3ef10bfe5e847818ac017f02c45dc3536bf6c2))
