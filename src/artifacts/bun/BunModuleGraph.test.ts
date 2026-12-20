@@ -247,6 +247,54 @@ it("leaves a short file without the Bun trailer sentinel absent", async () => {
   });
 });
 
+const cutBunTrailer = (keptBytes: number, diverge = false): Buffer => {
+  const bytes = elfAppendedBunPayload(
+    bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+  );
+  const cut = Buffer.from(
+    bytes.subarray(0, bytes.length - (BUN_FIXTURE_TRAILER.length - keptBytes)),
+  );
+  if (diverge) cut[cut.length - 1] = 0x58;
+  return cut;
+};
+
+it.each([10, 11, 12, 13, 14, 15])(
+  "reports a file cut after %i bytes of the Bun trailer as truncated",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes))).result).toMatchObject(
+      presentGraphFailure("truncated", "trailer is truncated"),
+    );
+  },
+);
+
+it.each([1, 5, 9])(
+  "keeps a file ending after %i bytes of the Bun trailer without a graph",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes))).result).toEqual({
+      status: "absent",
+    });
+  },
+);
+
+it.each([1, 5, 10, 15])(
+  "does not claim a Bun trailer prefix that differs at byte %i",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes, true))).result).toEqual({
+      status: "absent",
+    });
+  },
+);
+
+it("reports a short file ending inside the Bun trailer as truncated", async () => {
+  const bytes = Buffer.concat([
+    Buffer.alloc(32, 0x61),
+    BUN_FIXTURE_TRAILER.subarray(0, 10),
+  ]);
+  expect((await probe(bytes)).result).toMatchObject(
+    presentGraphFailure("truncated", "trailer is truncated"),
+  );
+});
+
 it("locates the legacy trailer before its final carrier length", async () => {
   const bytes = elfAppendedBunPayload(
     bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
