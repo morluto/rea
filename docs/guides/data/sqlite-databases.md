@@ -51,6 +51,10 @@ rea inspect-artifact ./snapshots --detail complete --json |
     | select(.artifact_format == "sqlite") | .logical_path'
 ```
 
+For ordinary files, these paths are relative to the inspected directory. A path
+such as `app.asar/data/cache.db` identifies a member inside an archive. Extract
+the member to a local file, then pass that file to `inspect-sqlite-database`.
+
 For example, a directory containing `a.db` with an `accounts` table and
 `b.db` with a `messages` table yields both paths and one suggestion.
 Directory inspection has not queried either schema. Select each snapshot
