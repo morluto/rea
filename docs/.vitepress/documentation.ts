@@ -330,6 +330,11 @@ export const documentationSections = [
         "/managed-code-analysis",
         "guides/managed/",
       ),
+      guideAtRoute(
+        ".NET static-analysis walkthrough",
+        "/managed-code-static-walkthrough",
+        "guides/managed/",
+      ),
       guideAtRoute("NuGet packages", "/nuget-nupkg", "guides/managed/"),
       guideAtRoute(
         "VS Code extension packages",
