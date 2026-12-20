@@ -16,6 +16,19 @@ rea inspect-artifact ./zephyr.signed.bin --json
 rea extract-artifact ./zephyr.signed.bin --json
 ```
 
+## Distinguish a cut header from legacy magic
+
+If a capture ends after `3d`, `3d b8` or `3d b8 f3` at offset zero,
+`inspect-artifact --json` can already report `details.format: "mcuboot"`.
+Check `details.failure_kind` and `details.field` before assuming that the
+complete magic was present.
+
+For example, a three-byte file containing `3d b8 f3` reports `truncated`
+for `image_header` with 3 of 32 bytes available. Adding the final magic
+byte `96` changes that count to 4 of 32. The required size covers the
+fixed header. A four-byte file containing `3c b8 f3 96` instead gives
+`target_unavailable` because it identifies the unsupported legacy format.
+
 ## Header fields, TLVs and entries
 
 Root `format_metadata` has kind `mcuboot` and records the 32-byte
