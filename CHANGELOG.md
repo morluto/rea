@@ -25,7 +25,7 @@
 
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
-- Report a tar archive, or a Debian package data tar, as malformed at a second per-file pax header, GNU long name or long link before the member they describe, instead of silently reading one of them. Thanks @Plastic-time.
+- Report a tar archive, or a Debian package control or data tar, as malformed at a second per-file pax header, GNU long name or long link before the member they describe, instead of silently choosing between them. Thanks @Plastic-time.
 
 - Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
 

@@ -1277,22 +1277,49 @@ it.each(["x", "L", "K"])(
   },
 );
 
+const repeatedExtensionTar = (type: string, member: boolean) => {
+  const extension = (name: string) => ({
+    name: "extension",
+    type,
+    content: type === "x" ? paxRecord("path", name) : `${name}\0`,
+  });
+  const bytes = tarArchive([
+    { name: "prior", content: "ok" },
+    extension("first"),
+    extension("second"),
+    ...(member ? [{ name: "member", content: "body" }] : []),
+  ]);
+  return member ? bytes : bytes.subarray(0, 2560);
+};
+
+it("stops at a repeated header before reading its truncated data", async () => {
+  const error = await expectFailure(
+    () => parseDataTar(repeatedExtensionTar("x", false)),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toContain("offset 2048 in data.tar.gz");
+});
+
+it("stops at a repeated header in the control tar", async () => {
+  const error = await expectFailure(
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(repeatedExtensionTar("x", true)),
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toContain("offset 2048 in control.tar.gz");
+});
+
 it.each(["x", "L", "K"])(
   "stops at a second %s header before its member",
   async (type) => {
-    const extension = (name: string) => ({
-      name: "extension",
-      type,
-      content: type === "x" ? paxRecord("path", name) : `${name}\0`,
-    });
-    const bytes = tarArchive([
-      { name: "prior", content: "ok" },
-      extension("first"),
-      extension("second"),
-      { name: "member", content: "body" },
-    ]);
     const error = await expectFailure(
-      () => parseDataTar(bytes),
+      () => parseDataTar(repeatedExtensionTar(type, true)),
       DebPackageFormatFailure,
     );
     expect(error.kind).toBe("malformed");

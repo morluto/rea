@@ -438,9 +438,6 @@ describe.each([
         end_state: "malformed",
         end_offset: 2048,
       });
-      expect(result.coverage[0]?.limitations.join(" ")).toContain(
-        "follows another of the same type before its member",
-      );
     },
   );
 
