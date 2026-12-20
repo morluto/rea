@@ -87,6 +87,23 @@ After extraction, concatenate the materialized files in
 reproduce the input exactly. Graph path order is lexical and is not physical
 file order; use the explicit region order or source offsets.
 
+## Compare equal PRG sizes encoded two ways
+
+A removed PRG path and an added one can describe the same bytes. Consider
+two NES 2.0 files with identical 16 KiB PRG data, no trainer and no CHR
+data. Only header bytes 4 and 9 differ.
+
+| Byte 4 | Byte 9 | `prg_rom_units_16k` | Extracted path |
+| ------ | ------ | ------------------- | -------------- |
+| `0x01` | `0x00` | 1                   | `prg/000.bin`  |
+| `0x38` | `0x0F` | omitted             | `prg.bin`      |
+
+The second header uses exponent 14 and multiplier 1. Both report
+`prg_rom_bytes: 16384` and a PRG range starting at offset 16.
+`compare-artifacts` counts one removed and one added member because the
+paths differ. Compare the PRG nodes' SHA-256 values before concluding
+that the program changed.
+
 ## Supported boundary
 
 This lane supports classic iNES with a complete 16-byte header, nonzero
