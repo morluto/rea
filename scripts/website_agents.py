@@ -290,6 +290,7 @@ def prepare_markdown(site):
     indexes = {}
     count = 0
     outputs = []
+    sidecars = {}
     indexable_paths = []
     for path, source, metadata in indexable_pages(site):
         indexable_paths.append(path)
@@ -316,6 +317,12 @@ def prepare_markdown(site):
             if node.parent is not None:
                 node.decompose()
         sidecar = available_markdown_sidecar(site, path)
+        if sidecar in sidecars:
+            raise ValueError(
+                f"Generated Markdown collision at {sidecar.relative_to(site)}: "
+                f"{sidecars[sidecar].relative_to(site)} and {path.relative_to(site)}"
+            )
+        sidecars[sidecar] = path
         edition = guide_edition(site, path, soup.html.get("lang") if soup.html else None)
         parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
