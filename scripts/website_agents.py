@@ -314,7 +314,7 @@ def prepare_markdown(site):
         )
         if main is None:
             continue
-        labelled_links = main.select("a[href][aria-labelledby]")
+        labelled_links = main.select("a[href][aria-labelledby], a[href] svg[aria-labelledby]")
         if labelled_links:
             references = [
                 (link, dict.fromkeys(HTML_IDREF_TOKENS.findall(link["aria-labelledby"]))) for link in labelled_links

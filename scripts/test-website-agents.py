@@ -872,6 +872,8 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="guide"><svg aria-labelledby="verb subject" aria-label="Fallback"></svg></a>'
+                            '<span id="subject">Guide</span><span id="verb">Read</span>'
                             '<a href="notes.pdf"><svg aria-label="Read [notes]"><title>Icon</title></svg></a>'
                             '<a href="more"><svg aria-hidden="true" aria-label="Hidden"></svg>'
                             '<svg aria-label="Details"></svg></a></section></main>')
@@ -880,6 +882,7 @@ class AgentPublishingChecks(unittest.TestCase):
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
                 self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    ("Read Guide", "https://rea.tools/guides/demo/guide"),
                     ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
                     ("Details", "https://rea.tools/guides/demo/more"),
                 ])
