@@ -1687,6 +1687,7 @@
 * **website:** stop localized pages from overwriting authored routes ([#20981](https://github.com/morluto/rea/issues/20981)) ([04f6d5c](https://github.com/morluto/rea/commit/04f6d5c0560792cf15cbab1ea03dc04ea18e56b3))
 * **website:** stop permanent redirects from targeting noindex drafts ([#21644](https://github.com/morluto/rea/issues/21644)) ([506b880](https://github.com/morluto/rea/commit/506b8802475ab404eed77c6843fedc0675846dcf))
 * **website:** stop reporting draft release downloads as publicly available ([#22412](https://github.com/morluto/rea/issues/22412)) ([a3e660a](https://github.com/morluto/rea/commit/a3e660ae1f77067b79000f83526b8591f2624cba))
+* **website:** stop silently dropping malformed contributor profiles ([#22741](https://github.com/morluto/rea/issues/22741)) ([e3f3455](https://github.com/morluto/rea/commit/e3f34558209e50c749f621c3d9218c9d5c94ae45))
 * **website:** stop two reading pages from overwriting the same Markdown download ([#22471](https://github.com/morluto/rea/issues/22471)) ([95c70a8](https://github.com/morluto/rea/commit/95c70a81183e575c18079d12b5897e3efb425124))
 * **website:** translate abbreviated table header labels ([#21890](https://github.com/morluto/rea/issues/21890)) ([a63968d](https://github.com/morluto/rea/commit/a63968d886989d33f91c422c212a62b5ec18af0d))
 * **website:** translate ARIA placeholders and braille labels ([#21599](https://github.com/morluto/rea/issues/21599)) ([2ce366b](https://github.com/morluto/rea/commit/2ce366bbda11d324802806599324df55deda3d08))
