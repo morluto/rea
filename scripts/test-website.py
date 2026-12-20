@@ -3455,6 +3455,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [f"guide-search.json: duplicate guide path: {routes[2]}"],
             )
 
+    def test_guide_sections_reject_duplicate_destinations_and_keep_distinct_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="step">Step</h2><h2 id="%73tep">Literal</h2>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html", "sections": [
+                    ["Step", "step"], ["Alias", "s%74ep"], ["Literal", "%73tep"], ["Missing", "old"],
+                ]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate guide section" in e],
+                             ["guide-search.json: duplicate guide section: demo.html#s%74ep"])
+            self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
+
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
