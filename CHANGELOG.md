@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Install the shared skill with `rea setup --skill` even when a client is already registered. Thanks @Plastic-time.
+- Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
