@@ -3930,7 +3930,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "../../file?#", "../../file?#part", "../../file?", "../../file#part?",
         ])
 
-    def test_edition_reuses_the_resolved_root_without_reusing_link_destinations(self):
+    def test_editions_share_path_lookups_without_sharing_link_destinations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             site = root / "website/public"
@@ -3938,11 +3938,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page = site / "index.html"
             source = '<a href="guide/?v=1#top">Read</a><img src="assets/cover.png">'
             with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                resolve_target = website_i18n.reference_target(site)
                 output = website_i18n.rewrite_edition_tags(
                     root, page, source, {"code": "fr"}, available={"guide/index.html"},
+                    resolve_target=resolve_target,
                 )
-                self.assertEqual(sum(call.args == (site,) for call in resolve.call_args_list), 1)
+                fallback = website_i18n.rewrite_edition_tags(
+                    root, page, source.replace("?v=1#top", "?v=2#bottom"), {"code": "de"},
+                    resolve_target=resolve_target,
+                )
+                for path in (site, site / "guide", site / "assets/cover.png"):
+                    self.assertEqual(sum(call.args == (path,) for call in resolve.call_args_list), 1)
             self.assertEqual(output, '<a href="guide/?v=1#top">Read</a><img src="../assets/cover.png">')
+            self.assertEqual(fallback, '<a href="../guide/?v=2#bottom">Read</a><img src="../assets/cover.png">')
             with self.assertRaisesRegex(ValueError, "leaves the website"):
                 website_i18n.rewrite_edition_tags(root, page, '<a href="../outside">Bad</a>', {"code": "fr"})
 
