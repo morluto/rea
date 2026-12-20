@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. Thanks @Plastic-time.
+- Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
