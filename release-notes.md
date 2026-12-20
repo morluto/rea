@@ -351,6 +351,7 @@
 * **ci:** keep PR health reports available when run timestamps are malformed ([#19685](https://github.com/morluto/rea/issues/19685)) ([4cde3f3](https://github.com/morluto/rea/commit/4cde3f337a5c3762c0aa9dd3f578ef40edb8f39b))
 * **ci:** keep PR health uncertain for malformed workflow identities ([#20601](https://github.com/morluto/rea/issues/20601)) ([e1d2f6e](https://github.com/morluto/rea/commit/e1d2f6e80ffa261e24e9649b3a5a708ccc15d06b))
 * **ci:** keep PR health uncertain when workflow runs are missing ([#19800](https://github.com/morluto/rea/issues/19800)) ([662e05f](https://github.com/morluto/rea/commit/662e05f0a63cd98f697b33cdf638322842444ae8))
+* **ci:** keep runtime checks for unknown recorder inputs ([#22221](https://github.com/morluto/rea/issues/22221)) ([c5b49e8](https://github.com/morluto/rea/commit/c5b49e826dfeebc1af59fc47dd5e546f063334df))
 * **ci:** keep scanning source after for-await regex tests ([#21180](https://github.com/morluto/rea/issues/21180)) ([22aac72](https://github.com/morluto/rea/commit/22aac72ebfdda2e9890de44562982966d085eeea))
 * **ci:** keep static check reports on portable lanes ([#22064](https://github.com/morluto/rea/issues/22064)) ([8b8a9ee](https://github.com/morluto/rea/commit/8b8a9ee86843c25407c86539fde8730e847d6578))
 * **ci:** keep summary formatting on portable checks ([#21953](https://github.com/morluto/rea/issues/21953)) ([eaaeaa0](https://github.com/morluto/rea/commit/eaaeaa0d7b91c0881f8a10696874032ffcb4045a))
