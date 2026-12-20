@@ -1377,6 +1377,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"Notes example ZIP needs a regular file: {members[0].filename}",
             ])
 
+    def test_notes_download_rejects_dos_directory_flags_with_matching_bytes(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"same")
+            PREPARE.prepare_notes_example(site)
+            path = site / PREPARE.NOTES_DOWNLOAD_PATH
+            with ZipFile(path) as archive:
+                members = archive.infolist()
+            members[0].create_system = members[1].create_system = 0
+            members[0].external_attr = 0x10
+            members[1].external_attr = 0x20
+            members[2].external_attr |= 0x10
+            with ZipFile(path, "w") as archive:
+                for member in members:
+                    archive.writestr(member, b"same")
+            self.assertCountEqual(VERIFY.check_example_archive(site), [
+                f"Notes example ZIP needs a regular file: {member.filename}" for member in (members[0], members[2])
+            ])
+
     def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
         from zipfile import ZipFile
 
