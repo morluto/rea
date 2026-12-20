@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up `npm run verify:module-boundaries` by reading each source file synchronously before parsing it. Thanks @Plastic-time.
+
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
 - Match equivalent percent-encoded collection names in simulated environments. [#22518](https://github.com/morluto/rea/pull/22518). Thanks @Plastic-time.
