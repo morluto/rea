@@ -31,6 +31,16 @@ export const javaClassFile = (
   return Buffer.concat([headerAndPool, ...constants, classBody]);
 };
 
+export const javaClassFileWithSize = (size: number): Buffer => {
+  const header = javaClassFile(0, true);
+  const bytes = Buffer.alloc(size);
+  header.copy(bytes);
+  bytes.writeUInt16BE(1, header.length - 2);
+  bytes.writeUInt16BE(5, header.length);
+  bytes.writeUInt32BE(size - header.length - 6, header.length + 2);
+  return bytes;
+};
+
 const declarationFixture = (
   constants: readonly Buffer[],
   structure: readonly number[],
@@ -46,6 +56,25 @@ const declarationFixture = (
   structure.forEach((value, index) => body.writeUInt16BE(value, index * 2));
   return Buffer.concat([header, base.subarray(10, -14), ...constants, body]);
 };
+
+export const javaClassFileWithInterfaces = (): Buffer =>
+  declarationFixture(
+    [
+      utf8("sample/Reader"),
+      Buffer.from([7, 0, 5]),
+      utf8("sample/Unused"),
+      Buffer.from([7, 0, 7]),
+      utf8("java/lang/AutoCloseable"),
+      Buffer.from([7, 0, 9]),
+      utf8("[Lsample/Reader;"),
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      Buffer.from([7, 0, 11]),
+      Buffer.from([7, 0, 11]),
+      utf8("sample/Literal"),
+      Buffer.from([8, 0, 16]),
+    ],
+    [0x0421, 1, 3, 2, 10, 6, 0, 0, 0],
+  );
 
 export const javaClassFileWithOverloads = (): Buffer =>
   declarationFixture(
@@ -148,3 +177,29 @@ export const javaClassFileWithSizedCode = (
   });
   return Buffer.concat([header, ...methods, Buffer.alloc(2)]);
 };
+
+export const javaClassFileWithReferences = (): Buffer =>
+  declarationFixture(
+    [
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      Buffer.from([10, 0, 13, 0, 14]),
+      Buffer.from([9, 0, 13, 0, 15]),
+      Buffer.from([11, 0, 16, 0, 14]),
+      Buffer.from([10, 0, 13, 0, 17]),
+      Buffer.from([10, 0, 13, 0, 14]),
+      Buffer.from([15, 5, 0, 7]),
+      Buffer.from([7, 0, 18]),
+      Buffer.from([12, 0, 19, 0, 20]),
+      Buffer.from([12, 0, 21, 0, 22]),
+      Buffer.from([7, 0, 23]),
+      Buffer.from([12, 0, 19, 0, 24]),
+      utf8("sample/Targets"),
+      utf8("read"),
+      utf8("()I"),
+      utf8("size"),
+      utf8("I"),
+      utf8("sample/Reader"),
+      utf8("(I)I"),
+    ],
+    [0x21, 1, 3, 0, 0, 0, 0],
+  );

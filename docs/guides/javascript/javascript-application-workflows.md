@@ -87,6 +87,17 @@ with a direct imports edge to it. Each importing module is listed once, even
 when several bindings link the same pair. Path and kind filters apply to
 the importing module. Results cover only the retained graph.
 
+For example, suppose only `main.js` imports `dep.js`. First select
+`where: { "path": "dep.js", "kind": "javascript-module" }`. Copy the
+`node_id` from the matching row in `normalized_result.rows`. Replace
+the entire `where` object with `{ "imports_node_id": "<copied node_id>" }`
+on the same parent to find `main.js`. Keeping `path: "dep.js"` would ask
+whether `dep.js` imports itself and return an empty page here.
+
+A filename in `imports_node_id` returns `invalid_request`. A well-formed
+node ID absent from the parent instead returns an empty page, so verify the
+target in that parent before interpreting `coverage.total: 0`.
+
 Each row contains its `node_id`, kind, path, canonical identity, retained
 source-range observation count, and distinct supporting authority/state/confidence
 combinations in `basis`. These counts do not prove unique reference sites or

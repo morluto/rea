@@ -156,7 +156,10 @@ cliTest.for([
   },
   {
     kind: "ZIP with no central directory",
-    bytes: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+    bytes: Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.alloc(26),
+    ]),
     reason: "ZIP archive is malformed",
     failureKind: "malformed",
   },

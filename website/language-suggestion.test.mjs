@@ -223,3 +223,20 @@ for (const focusInside of [true, false]) {
     if (!focusInside) assert.equal(document.activeElement, initialFocus);
   });
 }
+
+await test("restored pages honor saved choices", async (t) => {
+  const { notices, focusPicker, remember } = setupLanguageTest(t, ["hi"]);
+  await import("./public/assets/i18n.js?restored");
+  const restore = () => {
+    const event = new Event("pageshow");
+    window.dispatchEvent(Object.assign(event, { persisted: true }));
+  };
+  restore();
+  assert.equal(notices.length, 1);
+  document.activeElement = notices[0].children[0];
+  localStorage.getItem = (key) => (key === "rea-language" ? "en" : null);
+  restore();
+  assert.equal(notices.length, 0);
+  assert.equal(focusPicker.mock.callCount(), 1);
+  assert.equal(remember.mock.callCount(), 0);
+});

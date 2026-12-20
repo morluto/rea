@@ -607,6 +607,26 @@ it.each([1, 2, 3, 4])(
   },
 );
 
+it.each([
+  [4, 64],
+  [5, 5],
+])(
+  "keeps the FDT header refusal with %i available and %i file bytes",
+  (available, fileSize) => {
+    const prefix = Buffer.from([0xd0, 0x0d, 0xfe, 0xed, 0]).subarray(
+      0,
+      available,
+    );
+    expect(
+      recognizeArtifactFormat({ prefix, fileSize, espFlashLayout: false }),
+    ).toMatchObject({
+      state: "refused",
+      format: "devicetree",
+      reason: `FDT header is truncated: ${available} bytes, expected 28`,
+    });
+  },
+);
+
 it("does not claim an FDT magic prefix of a longer file", () => {
   const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
   expect(

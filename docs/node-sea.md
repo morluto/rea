@@ -75,16 +75,26 @@ command table. A framing failure later in that table prevents blob recovery.
 Root `format_metadata` preserves raw flags, decoded flags, code path, blob
 location, exec arguments and fuse observations. It includes `main_code_format`
 when the blob declares `commonjs` or `module`. Main and asset children retain
-their role and exact declared name in `source_path`. Safe, noncolliding names
-become logical paths after the shared NFC path normalization. Names that are
-unsafe as relative paths, have an exact or file-prefix collision with another
-entry, or occupy the reserved `__node_sea__`
-namespace receive deterministic logical paths. Main scripts fall back to
+their role and exact declared name in `source_path`. REA assigns logical paths
+to the main script first, then to assets in blob order. It normalizes safe
+relative paths to NFC before checking for collisions. A name falls back if
+it is unsafe, uses the reserved `__node_sea__` namespace, or conflicts with
+an already assigned path. The earlier entry keeps its path.
+
+Main scripts fall back to
 `__node_sea__/main.mjs` for a declared module or `__node_sea__/main.cjs` for
 the earlier and CommonJS layouts. Assets fall back to
 `__node_sea__/assets/<ordinal>` using their zero-based order in the blob.
-The original declared name remains
-in `source_path`, including an empty asset key. Snapshots and code caches use
+
+For example, with main script `main.js` and assets `main.js`, `folder/item`,
+and `folder` in that order, the script keeps `main.js`. The first asset
+becomes `__node_sea__/assets/0`. The second keeps `folder/item`, so the
+third cannot use `folder` as a file and becomes `__node_sea__/assets/2`.
+Swapping the last two assets gives `folder` its own path and moves
+`folder/item` to `__node_sea__/assets/2`.
+
+The original declared name remains in `source_path`, including an empty
+asset key. Snapshots and code caches use
 `__node_sea__/snapshot` and `__node_sea__/code-cache`. Extraction materializes
 the logical paths through the shared path-containment and collision rules and
 never overwrites existing files.
@@ -93,6 +103,15 @@ The fuse scan independently records `set`, `unset`, `absent`, or `conflicting`.
 An unset fuse with a present blob is reported as a limitation. These are static
 sentinel observations, not proof of runtime activation: sentinel-like text in
 script or asset bytes also participates in the scan.
+
+A file that ends inside a trailing fuse sentinel is not given one of those
+observations. When the file's final bytes are a proper prefix of the 48-byte
+record (`NODE_SEA_FUSE_`, 32 lowercase hexadecimal hash digits, `:`, and one
+state digit) and include the complete `NODE_SEA_FUSE_` prefix, inspection
+fails with `failure_kind: "truncated"` and a message naming the sentinel's
+starting file offset. This also applies when an earlier complete fuse recorded
+a conflicting state. A complete sentinel with an invalid state spelling, or one
+followed by more file data, keeps its existing classification.
 
 Artifact comparison uses each member's runtime role and exact source key as
 semantic metadata. Unicode-normalized graph paths do not erase differences in
