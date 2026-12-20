@@ -1354,6 +1354,7 @@
 * **website:** keep keyboard focus in the percentage demo after equals ([#21484](https://github.com/morluto/rea/issues/21484)) ([0d201f2](https://github.com/morluto/rea/commit/0d201f2cd449c5264b4e6944f4cd359bc9e4f945))
 * **website:** keep keyboard shortcuts and sample output intact in Markdown ([#22200](https://github.com/morluto/rea/issues/22200)) ([6c6f3bc](https://github.com/morluto/rea/commit/6c6f3bc49624f972a7bbd15aa792e9af02b6f3b4))
 * **website:** keep labelled icon links in breadcrumb structured data ([#22766](https://github.com/morluto/rea/issues/22766)) ([e988034](https://github.com/morluto/rea/commit/e988034907bcedd2aa9aa5f46253670fa6c1a868))
+* **website:** keep language picker links above the suggestion bar ([#22777](https://github.com/morluto/rea/issues/22777)) ([6e8ccd7](https://github.com/morluto/rea/commit/6e8ccd78bcc795169e209c6954114d6200cf12f8))
 * **website:** keep line continuations intact in preformatted Markdown exports ([#21984](https://github.com/morluto/rea/issues/21984)) ([9316080](https://github.com/morluto/rea/commit/931608053f07a63209e81b4dd8dbc5b18def711a))
 * **website:** keep links after exclamation marks from becoming images ([#22694](https://github.com/morluto/rea/issues/22694)) ([4e3574b](https://github.com/morluto/rea/commit/4e3574b1ae8ec2ec29be2f590370f47b1c7ca97e))
 * **website:** keep lists translatable when item end tags are omitted ([#21356](https://github.com/morluto/rea/issues/21356)) ([8b7fd4d](https://github.com/morluto/rea/commit/8b7fd4dbebb96573244264b73375389bfe901fdf))
@@ -2930,6 +2931,7 @@
 * **cyclonedx:** follow bom-ref when Package URLs repeat ([#21931](https://github.com/morluto/rea/issues/21931)) ([a8cfec4](https://github.com/morluto/rea/commit/a8cfec48ca3761c1a8f73f336d2f784d07032c6e))
 * **cyclonedx:** keep the recorded local module path visible ([#22530](https://github.com/morluto/rea/issues/22530)) ([f5c2ec3](https://github.com/morluto/rea/commit/f5c2ec3fc24bd8015e52f6c18f60ae30ef53f755))
 * **cyclonedx:** project a saved bundle after summary delivery ([#22596](https://github.com/morluto/rea/issues/22596)) ([7c568c3](https://github.com/morluto/rea/commit/7c568c306fd94bf5f552f23234e32bf0cc24a520))
+* **dds:** distinguish absent, partial and oversized payloads during extraction ([#22786](https://github.com/morluto/rea/issues/22786)) ([a63d576](https://github.com/morluto/rea/commit/a63d576291c1d431f5f0080cb575a8e6a20c727f))
 * **deb:** budget for the full decompressed data tar stream ([#22184](https://github.com/morluto/rea/issues/22184)) ([301db19](https://github.com/morluto/rea/commit/301db19f8a75c7cbc9b0cd12226e57aefe4b4f06))
 * **deb:** distinguish a cut ar magic from an incomplete first member ([#21866](https://github.com/morluto/rea/issues/21866)) ([d3a33c8](https://github.com/morluto/rea/commit/d3a33c82bf2d2c2feaf39a8dc6f6676e7bb2bbcc))
 * **deb:** distinguish absent, unreadable and empty md5sums ([#22321](https://github.com/morluto/rea/issues/22321)) ([38e9481](https://github.com/morluto/rea/commit/38e94816d54ba107e808f1bc0725e664d43b8443))
@@ -3127,6 +3129,7 @@
 * **javascript:** distinguish resolved imports from selected source analysis ([#22464](https://github.com/morluto/rea/issues/22464)) ([ba21bae](https://github.com/morluto/rea/commit/ba21bae126a195e4d8fb892eeca000999b49d372))
 * **javascript:** distinguish same-name SQLite storage candidates ([#22683](https://github.com/morluto/rea/issues/22683)) ([6c4954f](https://github.com/morluto/rea/commit/6c4954fd0ef787539d5289e631ef285d7639cc08))
 * **javascript:** distinguish truncated source map framing from invalid JSON ([#21668](https://github.com/morluto/rea/issues/21668)) ([e4a6572](https://github.com/morluto/rea/commit/e4a657235189e96dbb9e0f5e61deb88bc131edd6))
+* **javascript:** distinguish zero window and IPC counts from empty Electron coverage ([#22781](https://github.com/morluto/rea/issues/22781)) ([889e28b](https://github.com/morluto/rea/commit/889e28b3e30d4821c14bc313abb6ea72ca2433d0))
 * **javascript:** explain budgeted delivery for application analysis ([#21217](https://github.com/morluto/rea/issues/21217)) ([6f0befb](https://github.com/morluto/rea/commit/6f0befb2c87f1208828a2687d62fd98a0f163d8a))
 * **javascript:** explain candidate destructuring after an iterator prototype write ([#22778](https://github.com/morluto/rea/issues/22778)) ([68a14db](https://github.com/morluto/rea/commit/68a14db495a1512a2ce76983b62ee0a8602a9919))
 * **javascript:** explain feature seed defaults and multiple matches per file ([#22487](https://github.com/morluto/rea/issues/22487)) ([8607975](https://github.com/morluto/rea/commit/86079752ad82f1b0a36ba5787a99d18030e41c18))
@@ -3493,6 +3496,7 @@
 * **wxapkg:** budget for entries sharing a stored range ([#22453](https://github.com/morluto/rea/issues/22453)) ([0566cd3](https://github.com/morluto/rea/commit/0566cd339f0f1db8590a48e491af7ad7a2e1056e))
 * **wxapkg:** distinguish truncated package data from malformed names ([#21653](https://github.com/morluto/rea/issues/21653)) ([13523b3](https://github.com/morluto/rea/commit/13523b3d5809d1dd549703fb0931c3bed862a621))
 * **wxapkg:** extract members with colliding root-prefixed names ([#22335](https://github.com/morluto/rea/issues/22335)) ([809c050](https://github.com/morluto/rea/commit/809c050342121ee81f0d93223eb00265512ccb0c))
+* **wxapkg:** locate stored bytes when index lengths match ([#22783](https://github.com/morluto/rea/issues/22783)) ([4f5ea53](https://github.com/morluto/rea/commit/4f5ea53777b2c728c745432bb6ce40aafc8c6e78))
 * **yara:** name the fast-scan flag for each implementation ([#22506](https://github.com/morluto/rea/issues/22506)) ([36d3934](https://github.com/morluto/rea/commit/36d3934d29437fee8944f6437045582992f82f0f))
 
 
