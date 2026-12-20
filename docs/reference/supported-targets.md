@@ -75,6 +75,12 @@ with a null `super_internal_name` means the name could not be decoded.
 For field and method declarations, use [JVM member inspection](../getting-started/cli.md#inspect-jvm-members).
 Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
+Archive inventories recognize a `jvm-class` from the complete member bytes,
+even when the file has been renamed. The class identity scan covers up to
+16 MiB per member. If the scan limit prevents identification, the entry
+reports the limit in `limitations` and keeps its observed SHA-256. Use the
+entry's occurrence ID to extract the original bytes for separate inspection.
+
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop installations   | Runtime candidates, supporting files, component markers and next probes                                                            | Built-in bounded directory/header inspection; [desktop applications](../desktop-applications.md)                                                                 |

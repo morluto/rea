@@ -59,6 +59,8 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/test-history.mjs",
 ]);
 const STATIC_CODE_ONLY_INPUTS = [
+  "scripts/ci/duplicate-report-path.mjs",
+  "scripts/ci/static-check-report.mjs",
   "scripts/lib/module-layers.baseline.json",
   "scripts/lib/module-layers.*",
   "scripts/lib/module-boundaries.*",

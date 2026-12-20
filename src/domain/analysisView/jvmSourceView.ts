@@ -1,3 +1,9 @@
+import {
+  createAnalysisViewProjection,
+  sealViewWith,
+} from "./analysisViewProjection.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { jvmSourceSummaryViewResultSchema } from "./summarySchemas/jvmSourceSummarySchema.js";
 import { jvmResultSchemas } from "../jvm/jvmAnalysis.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
@@ -40,3 +46,9 @@ export const projectJvmSourceView = createSummaryReportProjector(
     );
   },
 );
+
+export const prepareJvmSourceSummary = (view: SummaryAnalysisView) =>
+  createAnalysisViewProjection(
+    (parent) => projectJvmSourceView(parent, view),
+    sealViewWith(jvmSourceSummaryViewResultSchema),
+  );

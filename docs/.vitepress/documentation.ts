@@ -486,6 +486,11 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",

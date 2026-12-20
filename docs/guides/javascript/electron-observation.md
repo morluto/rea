@@ -352,3 +352,8 @@ An oversized header is
 not parsed; selecting a member path does not bypass admission, and the page
 stays unauthorized. The header cache separately retains at most that many bytes
 of already-admitted encoded headers across eight archives. Evicting that cache does not raise admission.
+
+ASAR inventory coverage is unknown when archive bytes are not explained. That
+includes header bytes after the JSON header and its padding to a 4-byte
+boundary, and data bytes outside every readable packed member. A limitation
+gives the byte count and first offset. The listed members are unchanged.
