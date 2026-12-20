@@ -28,8 +28,10 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) => text.normalize("NFC").toLocaleLowerCase(locale());
+  const normalize = (text) =>
+    text.normalize("NFC").replaceAll("’", "'").toLocaleLowerCase(locale());
   let revision = 0;
+  let query = "";
   let request;
   async function loadGuides() {
     const response = await fetch(url);
@@ -46,9 +48,8 @@ function initializeGuideSearch() {
 
   async function update() {
     clearResults();
-    const query = input.value.trim();
+    query = input.value.trim();
     if (!query) return;
-
     const current = revision;
     try {
       request ??= loadGuides();
@@ -98,6 +99,7 @@ function initializeGuideSearch() {
     if (event.key !== "Escape") return;
     event.preventDefault();
     if (event.isComposing) return;
+    query = "";
     input.value = "";
     clearResults();
     input.focus();
@@ -110,7 +112,7 @@ function initializeGuideSearch() {
     (cause) => console.error("Guide search translation failed", cause),
   );
   document.defaultView?.addEventListener("pageshow", () => {
-    if (revision === 0 && input.value) update();
+    if (input.value.trim() !== query) void update();
   });
 }
 

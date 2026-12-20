@@ -679,3 +679,58 @@ await test("home controls work with legacy media query listeners", async (t) => 
     "true",
   );
 });
+
+await test("showcase tabs stay manual without the Web Animations API", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.addInitScript(() => {
+    delete Element.prototype.animate;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await setMotion(page, "reduce");
+  await setMotion(page, "no-preference");
+  assert.deepEqual(errors, []);
+  await page.locator("#showcase-tab-hero").press("ArrowRight");
+  assert.ok(await page.locator("#showcase-panel-dino").isVisible());
+});
+
+await test("Aegis reference checks keep keyboard focus and ignore repeated activation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser);
+  const check = page.locator("[data-aegis-check]");
+  const result = page.locator("[data-aegis-check-result]");
+  const pending = Promise.withResolvers();
+  t.after(pending.resolve);
+  let requests = 0;
+  await page.route("**/test-vectors.json", async (route) => {
+    requests++;
+    await pending.promise;
+    await route.fallback();
+  });
+  await page.locator("[data-aegis-check]:enabled").waitFor({ timeout: 3000 });
+  await check.press("Enter");
+  await result.filter({ hasText: "Checking…" }).waitFor({ timeout: 3000 });
+  assert.ok(
+    await check.evaluate((button) => document.activeElement === button),
+  );
+  assert.ok(await check.isDisabled());
+  await page.keyboard.press("Enter");
+  pending.resolve();
+  await result
+    .filter({ hasText: "12 / 12 checks passed" })
+    .waitFor({ timeout: 5000 });
+  assert.equal(requests, 1);
+  assert.ok(await check.isEnabled());
+  assert.ok(
+    await check.evaluate((button) => document.activeElement === button),
+  );
+});

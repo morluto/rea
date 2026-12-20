@@ -29,6 +29,7 @@ import {
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
+import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
   immutableEvidence,
@@ -446,7 +447,8 @@ const formatProbes = (
   if (format === "bflt") return bfltProbes(inventory);
   if (format === "esp-image" || format === "esp-flash-image")
     return espImageProbes(inventory);
-  if (format === "zip") return zipPackageProbes(inventory);
+  if (format === "zip" || isZipJvmArchiveFormat(format))
+    return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -552,20 +554,37 @@ const bfltProbes = (
 
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
-): ArtifactInspectionResult["next_probes"] =>
-  inventory.occurrences.some(
-    ({ logical_path, entry_kind }) =>
-      logical_path === "extension.vsixmanifest" && entry_kind === "file",
+): ArtifactInspectionResult["next_probes"] => {
+  const probes: ArtifactInspectionResult["next_probes"] = [];
+  if (
+    inventory.occurrences.some(
+      ({ logical_path, entry_kind }) =>
+        logical_path === "extension.vsixmanifest" && entry_kind === "file",
+    )
   )
-    ? [
-        {
-          operation: "inspect_vsix_package",
-          rationale:
-            "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
-          authority: "artifact-bytes",
-        },
-      ]
-    : [];
+    probes.push({
+      operation: "inspect_vsix_package",
+      rationale:
+        "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+      authority: "artifact-bytes",
+    });
+  const format = inventory.manifest.root_format;
+  if (
+    isZipJvmArchiveFormat(format) &&
+    inventory.coverage.status === "complete" &&
+    inventory.occurrences.some(
+      (row) => row.parent_occurrence_id !== null && row.entry_kind === "file",
+    )
+  )
+    probes.push(
+      extractionProbe(
+        format === "jar"
+          ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+          : "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.",
+      ),
+    );
+  return probes;
+};
 
 const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
   const descriptor = image?.descriptor;
@@ -801,7 +820,11 @@ const probesForFormat = (
         authority: "artifact-bytes",
       },
     ];
-  if (format === "uefi" || isStandaloneArtifactFormat(format))
+  if (
+    format === "jvm-class" ||
+    format === "uefi" ||
+    isStandaloneArtifactFormat(format)
+  )
     return [
       {
         ...STANDALONE_FORMAT_READERS[format],
@@ -812,6 +835,11 @@ const probesForFormat = (
 };
 
 const STANDALONE_FORMAT_READERS = {
+  "jvm-class": {
+    operation: "inspect_jvm_members",
+    rationale:
+      'Open this class with open_binary. Select "fields", "methods" or "interfaces" for declarations, "class_constants" for stored class and array names, or "references" for symbolic member references. Each table includes original byte ranges.',
+  },
   evtx: {
     operation: "inspect_evtx_archive",
     rationale:
@@ -863,7 +891,7 @@ const STANDALONE_FORMAT_READERS = {
       "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
 } as const satisfies Record<
-  "uefi" | StandaloneArtifactFormat,
+  "jvm-class" | "uefi" | StandaloneArtifactFormat,
   { readonly operation: string; readonly rationale: string }
 >;
 

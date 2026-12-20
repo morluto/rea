@@ -80,6 +80,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_embedded_url_tabs_and_newlines_share_the_browser_target(self):
+        target = "https://example.org/guide?part=1"
+        wrapped = "htt\nps://example.org/gu\tide?pa\rrt=1"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "guide.html").write_text(
+                '<a href="htt&#10;ps://example.org/gu&#9;ide?pa&#13;rt=1">Wrapped</a>'
+                '<a href="https://example.org/gu&#9;ide?part=1">Tabbed</a>'
+                f'<a href="{target}">Plain</a>'
+                '<a href="https://example.org/gu%09ide">Encoded</a>'
+            )
+            links = AUDIT.external_links(root).links
+        self.assertEqual(list(links), [target, "https://example.org/gu%09ide"])
+        self.assertEqual({reference.url for reference in links[target]}, {
+            target, wrapped, "https://example.org/gu\tide?part=1",
+        })
+
     def test_inline_svg_presentation_urls_reach_verification_and_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -342,6 +361,15 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                     self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
                     lookup.assert_not_called()
 
+    def test_incomplete_release_downloads_are_broken_before_asset_lookup(self):
+        base = "https://github.com/example/project/releases/"
+        for route in ("latest/download", "download", "download/v1", "download//tool.zip"):
+            with self.subTest(route=route), patch.object(AUDIT, "github_api") as lookup:
+                report = AUDIT.probe_url(base + route + "?download=1")
+                self.assertEqual(report["status"], "broken")
+                self.assertIn("GitHub release download", report["reason"])
+                lookup.assert_not_called()
+
     def test_release_downloads_require_file_paths_before_asset_lookup(self):
         release = {"assets": [{"name": "tool.zip", "state": "uploaded"}]}
         for route in ("latest/download", "download/release/v1"):
@@ -421,6 +449,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(report["status"], "broken" if reason else "ok", report)
             if reason:
                 self.assertIn(reason, report["reason"])
+
+
+class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
+    def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text('<a href="Guide.HtMl#absent">Guide</a>')
+            repo = "https://github.com/morluto/rea/blob/main/missing.md"
+            external = "https://example.org/guide"
+            (site / "Guide.HtMl").write_text(
+                f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
+            self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/Guide.HtMl: missing repository target: {repo}",
+            ])
+            self.assertCountEqual(AUDIT.external_links(root).links, [repo, external])
 
 
 class WebsiteXlinkReferenceChecks(unittest.TestCase):
@@ -651,6 +701,23 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
             "index.html: missing local target: ./missing.css",
             "index.html: missing local target: ./missing.png",
             "index.html: missing local target: ./attribute.png",
+        ])
+
+    def test_document_conditions_do_not_request_the_matching_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "theme.css").write_text(
+                '@document url("https://example.org/match") { .hero { background: url(missing.png) } }'
+                '@media screen { @-moz-document url(https://example.org/other) {'
+                '.hero { background: url(https://cdn.example.org/hero.png) } } }'
+            )
+            links = AUDIT.external_links(root).links
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(list(links), ["https://cdn.example.org/hero.png"])
+        self.assertEqual([e for e in errors if e.startswith("theme.css:")], [
+            "theme.css: missing local target: missing.png",
         ])
 
     def test_css_image_string_sources_are_local_references(self):

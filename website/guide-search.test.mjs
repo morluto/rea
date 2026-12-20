@@ -155,6 +155,16 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
       origin + "/tr/guides/ghidra-ida-ai-agent/#ida",
     );
   }
+  const csv = page.getByRole("link", { name: /^2\. CSV’nin nerede / });
+  for (const query of ["csv'nin", "csv’nin"]) {
+    await input.fill(query);
+    await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5000 });
+    assert.equal(await csv.count(), 1, `search for "${query}"`);
+    assert.equal(
+      await csv.getAttribute("href"),
+      origin + "/tr/first-investigation/#ask",
+    );
+  }
   await input.fill("BİLGİSAYARINIZI");
   await computer.waitFor({ timeout: 5_000 });
   await input.fill("BILGISAYARINIZI");

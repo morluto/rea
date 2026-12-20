@@ -100,9 +100,9 @@ function initializeHomeNavigation() {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.target.matches(":target"));
       const selectedTop = selected?.target.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
@@ -188,6 +188,7 @@ function initializeHomeNavigation() {
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
+  document.addEventListener("toggle", schedulePosition, true);
   updateLayout();
 }
 
@@ -237,6 +238,7 @@ function initializeShowcaseTabs() {
   const play = () => {
     stop();
     if (still.matches || stoppedForInteraction || document.hidden) return;
+    if (typeof progress?.animate !== "function") return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },

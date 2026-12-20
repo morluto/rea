@@ -7,7 +7,8 @@ and patches, splits the file into its text, rodata and data segments, and
 for NRO lists the icon, NACP and RomFS ranges in the `ASET` trailer.
 
 Detection uses the bytes, not the file name. A file is `nso` when it starts
-with `NSO0`, and `nro` when `NRO0` sits at offset `0x10`.
+with `NSO0`, and `nro` when `NRO0` sits at offset `0x10`. A file that ends
+just before the last magic byte is detected too.
 
 ## What inventory reports
 
@@ -68,9 +69,9 @@ bytes is REA's coverage policy, not a rule enforced by that producer.
 
 ## Truncated and malformed files
 
-A missing magic refuses the file as malformed. A file with the magic that ends
-before the `0x100`-byte NSO header or the `0x80`-byte NRO header is refused as
-truncated, and the refusal names the available and required byte counts. An
+A missing magic refuses the file as malformed. A file with the magic, or one
+that ends just before the last magic byte, that ends before the `0x100`-byte
+NSO header or the `0x80`-byte NRO header is refused as truncated, and the refusal names the available and required byte counts. An
 NSO segment that overlaps the header, an NRO that declares an image size
 smaller than its header, and an NRO segment that ends past the declared image
 size are refused as malformed.
@@ -82,7 +83,12 @@ limitation. Bytes after an NRO image that do not start with `ASET`, and an
 `ASET` header cut short, are reported as uninterpreted; the segments are still
 listed. Bytes beyond the end of a valid ASET header and its declared asset
 ranges also leave coverage `unknown`. The inventory reports that suffix's file
-offset and length while retaining the declared assets. A non-empty asset
+offset and length while retaining the declared assets. [`elf2nro`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nro.c)
+writes the icon, NACP and RomFS back to back after the ASET header, so an
+ordinary NRO has no bytes between the header and the first asset or between two
+assets. Such bytes leave coverage `unknown`, and the limitation gives their
+count, the number of ranges and the first file offset. Only bytes inside the
+file are counted when a declared asset starts past its end. A non-empty asset
 whose start falls inside the ASET header is omitted and named in a
 limitation. Other assets and executable segments remain available.
 
