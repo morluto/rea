@@ -18,7 +18,7 @@ import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
-from website_i18n import is_language_code
+from website_i18n import is_language_code, languages
 from website_references import (
     css_references,
     declaration_urls,
@@ -410,7 +410,7 @@ class HtmlReferences(PageMetadata):
         self.text.append(data)
 
 
-def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
+def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
     if resolve_target is None:
@@ -425,7 +425,8 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if not title:
             errors.append(f"{label}: needs exactly one nonempty head title")
         first = path.relative_to(site).parts[0]
-        expected_language = first if is_language_code(first) else "en"
+        localized = first in edition_codes if edition_codes is not None else is_language_code(first)
+        expected_language = first if localized else "en"
         page_language = (page.lang or "").lower()
         if page.translation_fallback:
             if page_language != "en" or not page.noindex:
@@ -455,7 +456,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if not description:
             errors.append(f"{label}: needs exactly one nonempty head description")
         relative = path.relative_to(site)
-        if is_language_code(relative.parts[0]):
+        if localized:
             relative = Path(*relative.parts[1:])
         route = relative.as_posix().removesuffix("index.html")
         preview = social_image_path(route)
@@ -637,7 +638,7 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
                 check_fragment(target, label, f"{route}#{fragment}", fragment)
 
 
-def check_site(site):
+def check_site(site, *, edition_codes=None):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
     errors = []
@@ -835,7 +836,9 @@ def check_site(site):
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
     search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
-    indexable, metadata_errors = check_search_metadata(site, search_pages, unreadable, resolve_target=resolve_target)
+    indexable, metadata_errors = check_search_metadata(
+        site, search_pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+    )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 
@@ -926,7 +929,8 @@ def check_example_archive(site):
 def main():
     """Run the same checks locally, on website PRs and before publishing."""
     root = Path(__file__).resolve().parent.parent
-    pages, references, indexable, errors = check_site(root / "website/_site")
+    edition_codes = {language["code"] for language in languages(root)[1:]}
+    pages, references, indexable, errors = check_site(root / "website/_site", edition_codes=edition_codes)
     errors.extend(check_example_archive(root / "website/_site"))
     errors.extend(check_publisher(root))
     errors.extend(check_repository_links(root))
