@@ -41,6 +41,30 @@ import {
   type VolumeBuilder,
 } from "./UefiScanContext.js";
 
+const FVH_SIGNATURE = Buffer.from("_FVH", "ascii");
+
+const truncatedFvhSignature = (region: ScanRegion) => {
+  for (
+    let length = Math.min(3, region.end - region.start);
+    length > 0;
+    length -= 1
+  ) {
+    const at = region.end - length;
+    if (at - FV_HEADER_LAYOUT.signatureOffset < region.start) continue;
+    if (
+      !region.buffer
+        .subarray(at, region.end)
+        .equals(FVH_SIGNATURE.subarray(0, length))
+    )
+      continue;
+    return {
+      classification: "truncated" as const,
+      detail: `Firmware volume _FVH signature at ${hexOffset(absoluteOffset(region, at))} is truncated after ${String(length)} of 4 bytes.`,
+    };
+  }
+  return undefined;
+};
+
 const ffsTypeNameFor = (code: number): UefiFfsFileRecord["type_name"] => {
   const name = FFS_TYPE_NAME_BY_CODE[code] as string | undefined;
   return (name ?? "unknown") as UefiFfsFileRecord["type_name"];
@@ -231,7 +255,13 @@ const scanVolumesInRegion = async (
           : `FV-image section ${parentLogicalPath} extends beyond its firmware volume.`,
     });
   } else if (mode !== "embedded-probe" || localRecords.length > 0) {
-    ctx.noteUnparsedRange(region, mappedThrough, regionEnd, parentLogicalPath);
+    ctx.noteUnparsedRange(
+      region,
+      mappedThrough,
+      regionEnd,
+      parentLogicalPath,
+      mode === "embedded-probe" ? undefined : truncatedFvhSignature(region),
+    );
   }
   return {
     volumes: localRecords,
