@@ -66,6 +66,26 @@ Run `rea extract-artifact ./app.bflt --json` and locate
 long. The word at byte offset 256 is `00 00 00 24`, or 36 in big-endian
 order. This offset is relative to the extracted table.
 
+### Account for gaps between segments
+
+All three entries can be present even when their bytes cannot reproduce
+the file. Run `rea inspect-artifact ./app.bflt --detail complete --json`
+and check the inventory substep's `coverage` and `limitations`.
+
+Consider an uncompressed revision 4 file with `data_start: 80`,
+`data_end: 88` and one relocation. Both layouts below yield 80 bytes of
+text, 8 bytes of data and a 4-byte relocation table.
+
+| `reloc_start` | File bytes | Container entry coverage |
+| ------------- | ---------- | ------------------------ |
+| 88            | 92         | `complete`               |
+| 92            | 96         | `unknown`                |
+
+In the second file the limitation reports four unmapped bytes at
+`0x58`. Preserve bytes 88 through 91 from the original file before
+appending `relocations.bin` to the text and data. Concatenating the three
+entries alone moves the table four bytes earlier than the header says.
+
 ## Compressed bodies
 
 Read `compression` to identify the stream REA tried to decode.

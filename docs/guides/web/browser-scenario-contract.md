@@ -835,6 +835,17 @@ Duplicate IDs, missing counterparts, changed action kinds, and incompatible
 browser/origin capture context are returned as alignment failures. They prevent
 an unchanged claim; observed differences may still prove a changed result.
 
+An `unchanged` comparison does not establish that the two scenario inputs
+were identical. For example, change the minimal example's `duration_ms` from
+100 to 400 while keeping `step_id: "settle"`. If the page stays stable,
+the comparison can still report `unchanged`. The `action_state` comparison
+uses the action kind, status, before and after URLs, and error. To check
+the requested wait, compare the original action definitions.
+
+Renaming only that step to `later` instead leaves `settle` in
+`alignment.before_only` and `later` in `alignment.after_only`. With no
+other changes, `overall_status` becomes `unknown`.
+
 The comparison records its full normalization commitment and SHA-256 digest.
 Built-in rules exclude step elapsed time and event sequence/index fields,
 compare screenshots by content digest, and compare DOM/accessibility captures
