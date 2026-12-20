@@ -77,10 +77,7 @@ import {
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
-import {
-  hasAuditdLogRecord,
-  isTruncatedAuditdRecordHeader,
-} from "./linux/auditdLog.js";
+import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
   hasKubernetesAuditEvent,
   kubernetesAuditNeedsMore,
@@ -408,8 +405,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "systemd-journal" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAuditdLogRecord(prefix) ||
-    (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
+    hasAuditdLogRecord(prefix, fileSize)
       ? { state: "recognized", format: "auditd-log" }
       : undefined,
   ({ prefix, fileSize, kubernetesAuditEvent }) => {

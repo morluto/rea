@@ -131,11 +131,18 @@ lists the four-character names, such as `BNCN`. `restore_info.values` is
 | `manifest.der`     | IM4M SEQUENCE, without the IMG4 `[0]` wrapper |
 | `restore-info.der` | IM4R SEQUENCE, without the IMG4 `[1]` wrapper |
 
-An encrypted payload is listed and `open` refuses it. `decoded` is false on
-every entry. `unpacked` is false. A compressed payload reports
-`compressedSize` equal to the stored length and `open` returns those stored
-bytes. Extract the payload and pass an uncompressed image to the Mach-O
-tools. Pass `manifest.der` back to `inspect-artifact` to read it as `IM4M`.
+In `inspect-artifact --detail complete --json`, check the `payload` row's
+`format_metadata.compression` before interpreting `compressed_size`.
+For example, take a 12-byte payload with no compression field or recognizable
+compression magic. Without a keybag, compression is `none` and
+`compressed_size` is null. Add a keybag and `compressed_size` becomes 12
+even though compression is `unknown`. The number gives the stored length.
+
+The encrypted payload stays in the inventory with `hash_status: "unavailable"`.
+REA refuses to open it. For an unencrypted compressed payload, extraction
+returns the stored bytes. Every entry has `decoded: false`. Pass an
+uncompressed image to the Mach-O tools or pass `manifest.der` back to
+`inspect-artifact` to read it as `IM4M`.
 
 Indefinite length, a non-minimal length, a constructed string, trailing
 bytes, and an unknown tag are limitations. `trailing_bytes` counts bytes

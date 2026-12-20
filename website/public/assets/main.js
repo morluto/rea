@@ -1,4 +1,4 @@
-async function initializeGitHubStars(t) {
+async function initializeGitHubStars(t, pendingLabels) {
   const link = document.querySelector(".nav-github");
   const count = link?.querySelector(".nav-github-count");
   if (count === null || count === undefined) return;
@@ -7,11 +7,15 @@ async function initializeGitHubStars(t) {
     const formatted = new Intl.NumberFormat(
       document.documentElement.lang || undefined,
     ).format(stars);
-    const label = t("REA on GitHub ({count})", { count: formatted });
     count.textContent = formatted;
     count.hidden = false;
-    link.setAttribute("aria-label", label);
-    link.setAttribute("title", label);
+    const renderLabel = () => {
+      const label = t("REA on GitHub ({count})", { count: formatted });
+      link.setAttribute("aria-label", label);
+      link.setAttribute("title", label);
+    };
+    renderLabel();
+    pendingLabels.set(link, renderLabel);
   };
   const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
   let savedStars = null;
@@ -249,6 +253,7 @@ async function initializeWebsite() {
   }
 
   initializeBackToTop();
+  const stars = initializeGitHubStars(t, pendingLabels);
 
   try {
     ({ t: translate } = await import("./i18n.js"));
@@ -258,7 +263,7 @@ async function initializeWebsite() {
   } finally {
     pendingLabels = undefined;
   }
-  return initializeGitHubStars(t);
+  return stars;
 }
 
 function isPlainFragmentClick(event) {
