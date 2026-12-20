@@ -200,6 +200,17 @@ allowance and its effective bound in `details.reported_limits.boundary` and
 maximum. For example, `nested_code_steps` reports the product of
 `max_objects` and `max_depth`, and recovery names both caller controls.
 
+For a `--max-objects` refusal, distinguish the two maxima. With
+`--max-objects 12`, `details.reported_limits.maximum` is 12, the bound
+used for that inspection. `details.limit.maximum` is 65536, the largest
+setting the command accepts. Neither tells you the total object count
+when `details.limit.required_value` is absent.
+
+The budget counts marshal objects, including those inside a single code
+object. For example, a CPython 3.9.6 cache compiled from `x=42` failed
+at 12 but succeeded at 13. Its `normalized_result.coverage` reported
+`objects: 13` and `code_objects: 1`.
+
 Decode-limit failures are deterministic:
 the recovery action names the selected field and CLI option, its effective
 value, and its accepted maximum. Raise that field on the next call when the
