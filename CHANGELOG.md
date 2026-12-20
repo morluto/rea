@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Install the shared skill with `rea setup --skill` even when a client is already registered. Thanks @Plastic-time.
+
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.

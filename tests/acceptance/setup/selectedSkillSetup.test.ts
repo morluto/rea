@@ -166,6 +166,41 @@ cliTest(
 );
 
 cliTest(
+  "standalone --skill installs the shared copy even with a registered client",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-shared-skill-");
+    const run = (args: readonly string[]) =>
+      cli.run({
+        arguments: ["setup", ...args, "--json"],
+        cwd: directory,
+        environment: { USERPROFILE: directory },
+      });
+    const registered = await run([
+      "--client",
+      "claude_code",
+      "--skill=false",
+      "--yes",
+    ]);
+    expect(registered.exitCode, registered.stderr).toBe(0);
+    const shared = join(directory, ".agents/skills/reverse-engineer-anything");
+    const preview = await run(["--skill", "--dry-run"]);
+    expect(preview.json).toMatchObject({
+      status: "planned",
+      plannedActions: [{ kind: "install_skill", target: shared }],
+    });
+    const installed = await run(["--skill", "--yes"]);
+    expect(installed.json).toMatchObject({
+      status: "ready",
+      doctor: { scope: { clients: [], skill_clients: ["shared"] } },
+    });
+    await access(join(shared, "SKILL.md"));
+    await expect(
+      access(join(directory, ".claude/skills/reverse-engineer-anything")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+cliTest(
   "skill-only setup verifies its selected client copy on install, rerun and repair",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-selected-skill-");

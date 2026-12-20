@@ -1439,10 +1439,11 @@ that produces the entire REA config, or a group-targeted REA insertion. Use a
 literal config and a root-level insertion as shown above.
 
 For a global npm installation, the launcher is under
-`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup; it
-exposes tools as `mcp__rea__<tool_name>`. Run `rea setup --skill --dry-run`,
-review the destination, then `rea setup --skill --yes` to install the workflow
-in `~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured); Harness
+`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup.
+It exposes tools as `mcp__rea__<tool_name>`. Run
+`rea setup --skill-client dsh --dry-run` and review the destination.
+Then run `rea setup --skill-client dsh --yes` to install the workflow in
+`~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured). Harness
 discovers that directory, and its native `skill` tool can load
 `reverse-engineer-anything`.
 
