@@ -182,11 +182,19 @@ read.
 
 ## DfuSe regions and metadata
 
-Each element is one entry at its own file range, named
+Each nonempty element is one entry at its own file range, named
 `target-<t>/element-<e>-0x<start>-0x<end>.bin` with zero-based target and
 element indexes, for example `target-0/element-0-0x08000000-0x0800ffff.bin`.
 Elements are never merged. Each occurrence's `source_location` is the byte range
 of the element data in the file.
+
+Empty elements retain their positions in the numbering. For example,
+if target 0 starts with an empty element followed by two bytes at address
+`0x10`, inspection and extraction both use
+`target-0/element-1-0x00000010-0x00000011.bin`. The root reports
+`element_count: 2` and `empty_element_count: 1`. Coverage can be
+`complete` with just that one file, or even with no files when every
+element is empty.
 
 Element `format_metadata` (`dfuse-element`) records `target_index`,
 `alternate_setting`, `target_name`, `element_index`, `start_address`,
