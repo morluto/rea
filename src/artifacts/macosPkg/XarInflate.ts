@@ -191,41 +191,27 @@ export const mapXarInflateStreamError = (
 export const createBoundedXarInflate = (
   maxOutputBytes: number,
   path: string,
+  archivedBytes: number,
 ): Transform => {
   const inflate = zlib.createInflate();
   let emitted = 0;
-  let inputBytes = 0;
-  let streamEnded = false;
-  let flushed = false;
-  const checkTrailing = (): boolean => {
-    if (inflate.destroyed) return true;
-    if (inputBytes > inflate.bytesWritten) {
+  const push = inflate.push.bind(inflate);
+  inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
+    if (chunk === null && inflate.bytesWritten < archivedBytes) {
       inflate.destroy(
         malformedArtifact(
           MACOS_PKG_FORMAT,
           inflateTrailingBytesMessage(
             path,
-            inputBytes - inflate.bytesWritten,
+            archivedBytes - inflate.bytesWritten,
             true,
           ),
           { field: "gzip" },
         ),
       );
-      return true;
+      return false;
     }
-    return false;
-  };
-  const push = inflate.push.bind(inflate);
-  inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
-    if (chunk === null) {
-      streamEnded = true;
-      if (!flushed) {
-        if (checkTrailing()) return false;
-        return true;
-      }
-      return push(null);
-    }
-    if (chunk !== undefined) {
+    if (chunk !== null && chunk !== undefined) {
       emitted += (chunk as Buffer).length;
       if (emitted > maxOutputBytes) {
         inflate.destroy(
@@ -242,51 +228,6 @@ export const createBoundedXarInflate = (
     }
     return push(chunk, encoding);
   }) as typeof inflate.push;
-  const transformStream = inflate as Transform & {
-    _transform: (
-      chunk: Buffer | string,
-      encoding: BufferEncoding,
-      callback: (error?: Error | null) => void,
-    ) => void;
-    _flush: (callback: (error?: Error | null) => void) => void;
-  };
-  const originalTransform = transformStream._transform.bind(inflate);
-  transformStream._transform = (chunk, encoding, callback) => {
-    inputBytes += chunk.length;
-    if (streamEnded) {
-      checkTrailing();
-      callback();
-      return;
-    }
-    originalTransform(chunk, encoding, (error) => {
-      if (error !== undefined && error !== null) {
-        callback(error);
-        return;
-      }
-      if (streamEnded) checkTrailing();
-      callback();
-    });
-  };
-  const originalFlush = transformStream._flush.bind(inflate);
-  transformStream._flush = (callback) => {
-    flushed = true;
-    if (checkTrailing()) {
-      callback();
-      return;
-    }
-    originalFlush((error) => {
-      if (error !== undefined && error !== null) {
-        callback(error);
-        return;
-      }
-      if (checkTrailing()) {
-        callback();
-        return;
-      }
-      if (streamEnded) push(null);
-      callback();
-    });
-  };
   const emit = inflate.emit.bind(inflate);
   inflate.emit = ((event: string | symbol, ...args: unknown[]) => {
     if (event === "error") {

@@ -1185,7 +1185,8 @@ it("keeps a size-mismatched member unavailable through shared inspection", async
 });
 
 it("stops a streamed XAR inflate before it emits past its allowance", async () => {
-  const inflate = createBoundedXarInflate(16, "PackageInfo");
+  const compressed = deflateSync(Buffer.alloc(1024 * 1024));
+  const inflate = createBoundedXarInflate(16, "PackageInfo", compressed.length);
   let received = 0;
   inflate.on("data", (chunk: Buffer) => {
     received += chunk.length;
@@ -1194,7 +1195,7 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     inflate.on("end", resolve);
     inflate.on("error", reject);
   });
-  Readable.from([deflateSync(Buffer.alloc(1024 * 1024))]).pipe(inflate);
+  Readable.from([compressed]).pipe(inflate);
   await expect(done).rejects.toMatchObject({ reason: "limit" });
   expect(received).toBeLessThanOrEqual(16);
 });
@@ -3402,7 +3403,12 @@ it("rejects trailing bytes and concatenated streams in createBoundedXarInflate w
     chunks: readonly Buffer[],
     maxOutputBytes = 1024,
   ): Promise<Buffer> => {
-    const inflate = createBoundedXarInflate(maxOutputBytes, "Distribution");
+    const archivedBytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const inflate = createBoundedXarInflate(
+      maxOutputBytes,
+      "Distribution",
+      archivedBytes,
+    );
     const done = buffer(inflate);
     Readable.from(chunks).pipe(inflate);
     return done;
@@ -3431,7 +3437,7 @@ it("rejects trailing bytes and concatenated streams in createBoundedXarInflate w
       Array.from({ length: deflated.length + 2 }, (_, i) =>
         Buffer.concat([deflated, Buffer.from("XY")]).subarray(i, i + 1),
       ),
-      1,
+      2,
     ],
     [
       "concatenated zlib streams in same chunk",
