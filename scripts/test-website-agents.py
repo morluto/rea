@@ -304,6 +304,32 @@ class AgentPublishingChecks(unittest.TestCase):
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
 
+    def test_discovery_rollback_keeps_the_archive_and_catalogs_together(self):
+        from unittest.mock import patch
+        from website_agents import ARD_PATH, DISCOVERY_PATHS, PUBLIC_SKILL_NAME
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in DISCOVERY_PATHS:
+                path = site / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"previous")
+            replace = Path.replace
+
+            def locked(path, target):
+                if target == site / ARD_PATH:
+                    raise PermissionError("catalog locked")
+                return replace(path, target)
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "replace", locked):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": PUBLIC_SKILL_NAME, "description": "Example"})
+                with self.assertRaisesRegex(PermissionError, "catalog locked"):
+                    prepare_discovery(ROOT, site)
+            for name in DISCOVERY_PATHS:
+                self.assertEqual((site / name).read_bytes(), b"previous")
+            self.assertEqual(list(site.glob(".discovery-*")), [])
+
     def test_failed_archive_write_keeps_previous_download(self):
         from unittest.mock import patch
         from website_agents import SKILL_ARCHIVE_PATH
