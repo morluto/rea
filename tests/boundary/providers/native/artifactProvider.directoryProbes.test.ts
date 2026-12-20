@@ -6,6 +6,7 @@ import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
 import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
+import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
@@ -164,5 +165,14 @@ describe("directory inspection probes", () => {
       "inspect_plist",
       "open_binary",
     ]);
+  });
+  
+  it("proposes Debian package inspection for a directory member", async () => {
+    const root = await createTestTempDirectory("rea-artifact-deb-member-");
+    const bundle = join(root, "bundle");
+    await mkdir(bundle);
+    await writeFile(join(bundle, "hello.deb"), debPackageFixture());
+
+    expect(await probeOperations(bundle)).toEqual(["inspect_deb_package"]);
   });
 });
