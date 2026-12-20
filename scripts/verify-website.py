@@ -638,6 +638,7 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
     if not isinstance(guides, list):
         errors.append(f"{label}: expected a list of guides")
         return
+    routes = set()
     for position, guide in enumerate(guides, 1):
         if not (
             isinstance(guide, dict)
@@ -649,6 +650,9 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
             errors.append(f"{label}: invalid guide at position {position}")
             continue
         route = guide["path"]
+        if route in routes:
+            errors.append(f"{label}: duplicate guide path: {route}")
+        routes.add(route)
         checked = checked_reference(route, label, errors)
         if checked is None:
             continue
@@ -879,7 +883,11 @@ def check_publisher(root):
     workflows = root / ".github/workflows"
     errors = []
     publishers = []
-    for path in sorted(workflows.iterdir()):
+    try:
+        paths = sorted(workflows.iterdir())
+    except OSError as error:
+        return [f"Cannot scan {workflows.relative_to(root)} for Pages publishers: {error}"]
+    for path in paths:
         if path.suffix not in (".yml", ".yaml"):
             continue
         try:

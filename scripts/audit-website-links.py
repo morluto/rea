@@ -190,9 +190,14 @@ def probe_url(value):
             data = github_api(target.endpoint)
             if target.source_route is not None:
                 label = SOURCE_ROUTE_LABELS[target.source_route]
-                if not isinstance(data, (list, dict)):
+                if isinstance(data, list):
+                    kind = "dir"
+                elif isinstance(data, dict):
+                    kind = data.get("type")
+                else:
+                    kind = None
+                if kind not in ("dir", "file", "symlink", "submodule"):
                     return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
-                kind = "dir" if isinstance(data, list) else data.get("type")
                 if kind == "dir" and target.source_route in FILE_SOURCE_ROUTES:
                     return dict(result, status="broken", reason=f"{label} points to a directory")
                 if isinstance(data, dict) and (kind == "submodule" or data.get("submodule_git_url")):

@@ -3398,7 +3398,8 @@ html[dir="rtl"] .scroll-progress {
   .toast,
   .toc,
   .home-page-nav,
-  .anchor-btn {
+  .anchor-btn,
+  .copy-button {
     display: none !important;
   }
   body {

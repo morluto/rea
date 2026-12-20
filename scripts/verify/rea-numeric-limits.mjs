@@ -8,6 +8,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const definitionsPath = join(root, "src/domain/analysisSettingDefinitions.ts");
 const NUMERIC_LIMIT_DECLARATION = "src/domain/numericLimitRegistry.ts";
 const registryPath = join(root, NUMERIC_LIMIT_DECLARATION);
+const ENVIRONMENT_PROPERTY = "env";
+const LIMIT_NAME_PREFIX = "REA_";
+const LIMIT_NAME_PATTERN = new RegExp(`^${LIMIT_NAME_PREFIX}[A-Z0-9_]+$`, "u");
 
 const listFiles = async (dir) => {
   const output = [];
@@ -374,7 +377,7 @@ const isNumericLimit = (name) =>
   /_HEAP(?:_|$)/u.test(name);
 
 const exactLimit = (text) =>
-  text !== undefined && /^REA_[A-Z0-9_]+$/u.test(text) ? text : undefined;
+  text !== undefined && LIMIT_NAME_PATTERN.test(text) ? text : undefined;
 
 const limitName = (text) => {
   const name = exactLimit(text);
@@ -455,7 +458,11 @@ const isDirectEnvironmentRead = (node) => {
   if (!isPropertyAccess(expression) && !isElementAccess(expression))
     return false;
   const receiver = unwrapExpression(expression.expression);
-  if (!isPropertyAccess(receiver) || receiver.name.text !== "env") return false;
+  if (
+    !isPropertyAccess(receiver) ||
+    receiver.name.text !== ENVIRONMENT_PROPERTY
+  )
+    return false;
   const process = unwrapExpression(receiver.expression);
   return (
     ts.isIdentifier(process) &&
@@ -526,6 +533,12 @@ export const discoverNumericLimitUses = (files) => {
   for (const file of files) {
     const relativePath = file.path.split(sep).join("/");
     if (relativePath === NUMERIC_LIMIT_DECLARATION) continue;
+    if (
+      !file.source.includes(LIMIT_NAME_PREFIX) &&
+      !file.source.includes(ENVIRONMENT_PROPERTY) &&
+      !file.source.includes("\\")
+    )
+      continue;
     const sourceFile = ts.createSourceFile(
       relativePath,
       file.source,
@@ -551,7 +564,7 @@ export const discoverNumericLimitUses = (files) => {
           name === undefined &&
           node.argumentExpression !== undefined &&
           ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === "env"
+          node.expression.name.text === ENVIRONMENT_PROPERTY
         ) {
           bindings.unknown(
             node.argumentExpression,
@@ -867,7 +880,7 @@ export const parseRuntimeSettingEnvironments = (source) => {
       throw new Error("Duplicate analysis setting environment");
     if (environments.length === 0) continue;
     const name = literalText(unwrapExpression(environments[0]));
-    if (name === undefined || !/^REA_[A-Z0-9_]+$/u.test(name))
+    if (exactLimit(name) === undefined)
       throw new Error(
         "Analysis setting environment must be a static REA_ name",
       );

@@ -88,6 +88,20 @@ offline queries. MCP views read retained Evidence, and offline views read the
 bundle; neither requires the original pyc to remain present. Parse budgets and
 complete-source retention still apply to summary delivery.
 
+### Page through functions with the same name
+
+Use `next_offset` to continue a filtered view. A row's `source_index`
+points into the complete code object list and can skip over objects
+excluded by the filter.
+
+For example, compile a module in CPython 3.12 with two functions, `first`
+and `second`, each defining a nested function named `parse`. Select
+`names: ["parse"]`, `fields: ["qualname", "firstlineno"]` and `limit: 1`.
+In a module containing only those four functions, the first page can show
+`first.<locals>.parse` at `source_index: 2` with `next_offset: 1`. Request
+`offset: 1` with the same filter to see `second.<locals>.parse` at
+`source_index: 4`. Using offset 2 would skip both matches.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.

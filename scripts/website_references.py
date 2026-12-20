@@ -154,7 +154,7 @@ def refresh_target(tag, attrs):
     if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
         return None
     content = attrs.get("content") or ""
-    delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
+    delay_pattern = r"[ \t\n\f\r]*\.?[0-9][0-9.]*[ \t\n\f\r]*"
     prefix = re.match(delay_pattern + r"(?:[;,]|(?<=[ \t\n\f\r]))", content)
     if not prefix:
         return None

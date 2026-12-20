@@ -100,6 +100,8 @@ def checked_contributors(data):
             raise ValueError("Contributor IDs must be unique positive integers")
         if not isinstance(login, str) or not login.strip() or login.casefold() in logins:
             raise ValueError("Contributor usernames must be nonempty and unique")
+        if login in (".", "..") or "/" in login or "\\" in login:
+            raise ValueError("Contributor usernames must be single profile path segments")
         if type(person.get("commits")) is not int or person["commits"] < 1:
             raise ValueError(f"Invalid commit count: {login}")
         if person.get("type") not in ("User", "Bot"):
