@@ -133,6 +133,8 @@
 
 - Report broken GitHub source links that point at a submodule. [#21583](https://github.com/morluto/rea/pull/21583). Thanks @XiaoBinGan.
 
+- Keep GitHub source links unverified when the Contents API returns an unrecognized response type. [#22170](https://github.com/morluto/rea/issues/22170).
+
 - Keep GitHub topics, sponsorship, and marketplace links in the website audit without probing for repositories. [#21616](https://github.com/morluto/rea/pull/21616). Thanks @2SinceJuly.
 
 - Report truncated MCUboot unprotected TLV headers with their required and available byte counts. [#21380](https://github.com/morluto/rea/pull/21380). Thanks @XiaoBinGan.
