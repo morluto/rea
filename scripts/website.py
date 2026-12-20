@@ -684,13 +684,17 @@ def new_page(root, route, title, description):
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
-    from website_agents import generated_asset_paths
+    from website_agents import GUIDE_INDEX_PATH, generated_asset_paths
     for name in generated_asset_paths():
         if folded.is_relative_to(name.casefold()):
             raise ValueError(f"{name} is a generated file. Choose another route.")
     from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
-    if alias in {language["code"].casefold() for language in inventory[1:]}:
+    edition_codes = {language["code"].casefold() for language in inventory[1:]}
+    edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    if edition_route.is_relative_to(GUIDE_INDEX_PATH):
+        raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
+    if alias in edition_codes:
         original = site.joinpath(*parts.parts[1:], "index.html")
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
