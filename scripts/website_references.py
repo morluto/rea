@@ -263,15 +263,25 @@ def declaration_urls(declaration):
 
 def rewrite_declaration_urls(declaration, rewrite):
     components = parse_component_value_list(declaration)
+    return _rewrite_urls(declaration, components, _declaration_url_tokens(components), rewrite)
+
+
+def rewrite_stylesheet_urls(source, rewrite):
+    components = parse_component_value_list(source)
+    rules = parse_stylesheet(components, skip_comments=True, skip_whitespace=True)
+    return _rewrite_urls(source, components, _css_rule_url_tokens(rules), rewrite)
+
+
+def _rewrite_urls(source, components, tokens, rewrite):
     changed = False
-    for token in _declaration_url_tokens(components):
+    for token in tokens:
         value = rewrite(token.value)
         if value != token.value:
             changed = True
             token.value = value
             quoted = '"' + serialize_string_value(value) + '"'
             token.representation = "url(" + quoted + ")" if token.type == "url" else quoted
-    return serialize(components) if changed else declaration
+    return serialize(components) if changed else source
 
 
 def svg_presentation_urls(attributes):

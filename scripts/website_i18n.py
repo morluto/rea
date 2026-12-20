@@ -18,6 +18,7 @@ import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
 from website_references import (
+    css_references, rewrite_stylesheet_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
@@ -1076,6 +1077,13 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
+        if node.tag == "style" and node.namespace == "html":
+            stylesheet = source[node.open_end:node.end_start]
+            value = rewrite_stylesheet_urls(stylesheet, lambda reference: relative_reference(
+                reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
+            ))
+            if value != stylesheet:
+                replacements.append((node.open_end, node.end_start, value))
         if style := node.attrs.get("style"):
             value = rewrite_declaration_urls(style, lambda reference: relative_reference(
                 reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
@@ -1153,6 +1161,8 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
         references.extend(declaration_urls(node.attrs.get("style") or ""))
+        if node.tag == "style" and node.namespace == "html":
+            references.extend(css_references(source[node.open_end:node.end_start]))
         refresh = refresh_target(node.tag, node.attrs)
         if refresh is not None:
             references.append(refresh[2])
