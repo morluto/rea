@@ -68,6 +68,23 @@ const isParameterizedCall = (callee, consumers) =>
   consumers.has(callee.object.name) &&
   caseModifiers.has(directMemberName(callee));
 
+const isLengthRead = (path) => {
+  if (directMemberName(path.node) !== "length") return false;
+  while (isExpressionWrapper(path.parentPath)) path = path.parentPath;
+  const parent = path.parentPath;
+  return !(
+    (path.key === "left" &&
+      (parent.isAssignmentExpression() ||
+        parent.isForXStatement() ||
+        parent.isAssignmentPattern())) ||
+    parent.isUpdateExpression() ||
+    parent.isUnaryExpression({ operator: "delete" }) ||
+    parent.isArrayPattern() ||
+    parent.isRestElement() ||
+    (parent.isObjectProperty() && parent.parentPath.isObjectPattern())
+  );
+};
+
 const hasReadOnlyArrayReferences = (binding, checked) => {
   if (checked.has(binding)) return true;
   checked.add(binding);
@@ -88,6 +105,7 @@ const hasReadOnlyArrayReferences = (binding, checked) => {
       );
     }
     return (
+      (reference.key === "object" && isLengthRead(parent)) ||
       (reference.key === "object" &&
         directMemberName(parent.node) === "includes" &&
         parent.key === "callee" &&

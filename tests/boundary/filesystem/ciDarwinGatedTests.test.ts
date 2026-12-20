@@ -377,6 +377,14 @@ it("requires stable case arrays on both sides of a Windows gate", () => {
       ].join("\n"),
     );
   expect(gate("")).toBe(true);
+  expect(gate("const count = rows.length;")).toBe(true);
+  expect(gate("const alias = rows; if (alias.length) log(alias.length);")).toBe(
+    true,
+  );
+  expect(gate("rows.length = 0;")).toBe(false);
+  expect(gate("rows.length--;")).toBe(false);
+  expect(gate("delete rows.length;")).toBe(false);
+  expect(gate("[rows.length] = [0];")).toBe(false);
   expect(gate("windows.pop();")).toBe(false);
   expect(gate('empty.push("portable");')).toBe(false);
   expect(gate("const alias = rows; alias.length = 0;")).toBe(false);
