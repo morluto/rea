@@ -2109,6 +2109,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             record = {**person, "login": login, "html_url": "https://github.com/" + link}
             WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
 
+    def test_contributor_depth_error_keeps_snapshot_path_and_cause(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "people.json"
+            path.write_text("{}")
+            with (
+                patch.object(WEBSITE.json, "loads", side_effect=RecursionError),
+                self.assertRaisesRegex(ValueError, "people.json: JSON nesting") as failure,
+            ):
+                WEBSITE.read_contributors(path)
+            self.assertIsInstance(failure.exception.__cause__, RecursionError)
+
     def test_contributor_cards_reject_ambiguous_snapshot_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

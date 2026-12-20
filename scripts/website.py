@@ -79,9 +79,11 @@ def read_contributors(path):
             fields[key] = value
         return fields
 
-    data = json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields, parse_constant=reject_json_constant,
-    )
+    source = path.read_text(encoding="utf-8")
+    try:
+        data = json.loads(source, object_pairs_hook=unique_fields, parse_constant=reject_json_constant)
+    except RecursionError as error:
+        raise ValueError(f"{path}: JSON nesting exceeds the decoder limit") from error
     return checked_contributors(data)
 
 
