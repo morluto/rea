@@ -17,8 +17,12 @@ This version deliberately stops at a single manifest:
 - Target conditions such as `cfg(windows)` are recorded verbatim and are not
   evaluated for the current host.
 
-If a dependency table specifies no version, `path`, `git` or `workspace` source,
-REA reports `invalid-dependency-declaration` and skips that dependency.
+A string or table dependency declaration that specifies no version, `path`, `git`
+or `workspace = true` source is skipped with an `invalid-dependency-declaration`
+diagnostic at its source pointer. A value that is neither a string nor a table is
+kept as a row with `source: "unknown"`, `requirement: null`,
+`optional: false`, `default_features: true` and `features: []`, and reports the
+same diagnostic code with a message naming the value shape.
 
 ## Declaration shape
 
@@ -93,9 +97,13 @@ still describes the registry declaration. Read the override in the supplied
 
 An `invalid-dependency-declaration` diagnostic can refer to a retained
 row or a skipped one. Match its `source_pointer` against the dependency
-rows and read the message before interpreting defaults.
+rows and read the message before interpreting defaults. For example,
+`foo = 1` under `[dependencies]` retains a `/dependencies/foo` row whose
+`source` is `"unknown"` and reports that the value is neither a version
+requirement string nor a table. Only a string or table declaration with a
+missing source is skipped without a row.
 
-For example, inspect this manifest with `inspect_cargo_manifest`.
+For another example, inspect this manifest with `inspect_cargo_manifest`.
 
 ```toml
 [package]
