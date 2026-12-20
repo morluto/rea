@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
+
 - Mark created, deleted, unreadable, format-change and binary desktop state
   changes incomplete instead of reporting them complete with zero counts.
 
