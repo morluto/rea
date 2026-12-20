@@ -734,7 +734,11 @@ def new_page(root, route, title, description):
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
+    try:
+        with path.open("x", encoding="utf-8") as output:
+            output.write(source)
+    except FileExistsError as error:
+        raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
     print(f"Created {path.relative_to(root)}. Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
     return path
 

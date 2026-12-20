@@ -1821,6 +1821,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertFalse((site / "guides").exists())
                 self.assertEqual(blocker.read_text(), "Authored file")
 
+    def test_new_page_preserves_a_draft_created_after_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            page = root / "website/public/demo/index.html"
+
+            def finish_other_draft(*args, **kwargs):
+                page.parent.mkdir(parents=True)
+                page.write_text("Another author's draft")
+                return {}
+
+            with patch.object(website_i18n, "languages", return_value=[{"code": "en"}]), patch.object(
+                WEBSITE, "shared_blocks", side_effect=finish_other_draft
+            ), self.assertRaisesRegex(ValueError, "Page already exists: demo/index.html"):
+                WEBSITE.new_page(root, "demo", "Demo", "Guide")
+            self.assertEqual(page.read_text(), "Another author's draft")
+
     def test_new_page_preserves_dangling_html_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
