@@ -213,15 +213,17 @@ it("reports a file cut inside the first UF2 block as truncated", async () => {
     [ABSOLUTE.subarray(0, 511), 511],
     [ABSOLUTE.subarray(0, 8), 8],
   ] as const) {
-    expect(
-      await parseBinaryTarget(
-        await writeImage(`short-${String(offset)}.uf2`, bytes),
-      ),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        constraint: "file_format_rejected",
-        reason: `UF2 block requires 512 bytes; the file ends at offset ${String(offset)}`,
+    const path = await writeImage(`short-${String(offset)}.uf2`, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "uf2" },
+    });
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "uf2",
+        extent: { availableBytes: offset, requiredBytes: 512 },
       },
     });
   }

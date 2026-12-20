@@ -149,17 +149,22 @@ export const recognizeUf2 = (
   if (hasUf2Block(prefix)) return { state: "recognized" };
   if (fileSize >= UF2_BLOCK_BYTES || !hasUf2StartMagic(prefix))
     return undefined;
-  return {
-    state: "refused",
-    reason: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(fileSize)}`,
-  };
+  return { state: "recognized" };
 };
 
 export const createUf2Decoder = (
   fileBytes: number,
-): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> =>
-  regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES) ??
-  ok(new StreamingUf2Decoder(fileBytes));
+): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> => {
+  const limited = regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES);
+  if (limited !== undefined) return limited;
+  if (fileBytes < UF2_BLOCK_BYTES)
+    return err({
+      kind: "truncated",
+      message: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(fileBytes)}`,
+      extent: { availableBytes: fileBytes, requiredBytes: UF2_BLOCK_BYTES },
+    });
+  return ok(new StreamingUf2Decoder(fileBytes));
+};
 
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
   let missing = 0;
