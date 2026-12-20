@@ -219,9 +219,20 @@ and application implementation as MCP.
 ## Feature tracing
 
 Select one literal seed kind: node ID, route, string, API, IPC channel, module,
-or native export. Matching is exact or literal substring matching; regular
-expressions and executable predicates are not accepted. The trace includes all
-matching seeds and the complete graph reachable in the selected direction.
+or native export. A `string` seed defaults to `match: "contains"` (literal
+substring). All other kinds default to `match: "exact"`. Both modes ignore
+case unless you set `case_sensitive: true`. Regular expressions and executable
+predicates are not accepted.
+
+For the [CLI example](#cli-and-verification) below, a `module` seed with
+`value: "MAIN"` misses `main.js` unless you set `match: "contains"`.
+With `value: "MAIN.js"`, the default exact match finds both a
+`javascript-asset` and a `javascript-module` for that file. In
+`normalized_result`, `coverage.total_seed_matches` counts matching graph
+nodes. Check `seed_matches[].kind` to distinguish them.
+
+The trace includes all matching seeds and the complete graph reachable in
+the selected direction.
 `both` follows relationships in either direction, except that a container
 reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
