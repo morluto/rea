@@ -3106,6 +3106,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 '<a href="docs/">Docs</a><iframe src="docs/"></iframe>'
                 '<script src="docs/?js"></script><img src="docs" srcset="docs/?large 2x">'
                 '<input type="IMAGE" src="docs/?input"><link rel="shortcut ICON" href="docs/?icon">'
+                '<link rel="MANIFEST" href="docs/?manifest"><link rel="alternate" href="docs/">'
+                '<link rel="apple-touch-icon-precomposed" href="docs/?touch">'
+                '<link rel="apple-touch-startup-image" href="docs/?startup">'
                 '<svg><image href="docs/?svg"/><image xlink:href="docs/?legacy"/>'
                 '<feImage href="docs/?filter"/></svg>'
                 '<video poster="docs/?poster"></video><link rel="stylesheet" href="docs/?css">')
@@ -3113,7 +3116,8 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertCountEqual([e for e in errors if "missing local target" in e], [
                 f"index.html: missing local target: {target}"
                 for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css",
-                               "docs/?input", "docs/?icon", "docs/?svg", "docs/?legacy", "docs/?filter")
+                               "docs/?input", "docs/?icon", "docs/?manifest", "docs/?touch",
+                               "docs/?startup", "docs/?svg", "docs/?legacy", "docs/?filter")
             ])
 
     def test_filter_images_validate_the_selected_fragment(self):

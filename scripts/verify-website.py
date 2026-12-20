@@ -250,7 +250,10 @@ def link_requires_file(attributes):
         "audio", "font", "image", "script", "style", "track", "video",
     }:
         return True
-    return not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(relations)
+    return not {
+        "stylesheet", "icon", "apple-touch-icon", "apple-touch-icon-precomposed",
+        "apple-touch-startup-image", "mask-icon", "manifest", "modulepreload",
+    }.isdisjoint(relations)
 
 
 class HtmlReferences(PageMetadata):
