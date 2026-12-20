@@ -31,6 +31,7 @@ function initializeGuideSearch() {
   const normalize = (text) =>
     (/^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text)
       .normalize("NFC")
+      .replaceAll(/[أإآٱ]/gu, "ا")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
@@ -139,7 +140,6 @@ function foldGuideCharacters(text) {
     )
     .replaceAll("\u0d4d\u200c", "\u0d4d")
     .replaceAll(/\s?[?؟]/gu, "?")
-    .replaceAll(/[أإآٱ]/gu, "ا")
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 

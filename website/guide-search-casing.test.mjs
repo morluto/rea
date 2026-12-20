@@ -134,8 +134,16 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export!"), []);
   assert.deepEqual(await lookup("کتاب"), []);
-  assert.deepEqual(await lookup("الاعداد"), ["#arabic-setup"]);
-  assert.deepEqual(await lookup("الاسئلة الشائعة"), ["#arabic-faq"]);
+  for (const query of ["الاعداد", "الإعداد", "الإعداد".normalize("NFD")]) {
+    assert.deepEqual(await lookup(query), ["#arabic-setup"]);
+  }
+  for (const query of [
+    "الاسئلة الشائعة",
+    "الأسئلة الشائعة",
+    "الأسئلة الشائعة".normalize("NFD"),
+  ]) {
+    assert.deepEqual(await lookup(query), ["#arabic-faq"]);
+  }
   assert.deepEqual(await lookup("الاعدادات"), []);
   document.documentElement.lang = "tr";
 
