@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve emoji and single-space lines in long double-quoted YAML output. Thanks @Plastic-time.
+
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
