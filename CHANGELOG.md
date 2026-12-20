@@ -239,6 +239,8 @@
 
 - Preserve website titles and page metadata that appear after an early head closure, up to the start of the body. [#21428](https://github.com/morluto/rea/pull/21428). Thanks @XiaoBinGan.
 
+- Keep the generated preview usable if publication is interrupted, and report any backup left by interrupted cleanup. [#22255](https://github.com/morluto/rea/pull/22255). Thanks @ShuaixinHuang.
+
 - Reject social preview PNGs whose pixels cannot be decoded, even when their checksums pass. [#21532](https://github.com/morluto/rea/pull/21532). Thanks @2SinceJuly.
 
 - Protect authored discovery files before publishing the website’s generated skill archive and catalogs. [#21578](https://github.com/morluto/rea/pull/21578). Thanks @XiaoBinGan.
@@ -776,6 +778,8 @@
 - Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
 
 - Verify that a GitHub release asset upload completed before confirming a website download link. [#21205](https://github.com/morluto/rea/pull/21205). Thanks @2SinceJuly.
+
+- Restore the contributor grid when snapshot publication is cancelled, and report the recovery path if the restore fails. [#22252](https://github.com/morluto/rea/pull/22252). Thanks @ShuaixinHuang.
 
 - Reject a contributor snapshot when GitHub commit-page metadata shows missing history. [#21514](https://github.com/morluto/rea/pull/21514). Thanks @ShuaixinHuang.
 

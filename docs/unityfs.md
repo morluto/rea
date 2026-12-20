@@ -61,6 +61,25 @@ Directory and data ranges use the declared bundle extent, so appended carrier
 bytes neither replace an end-positioned directory nor become members. Coverage
 is then unknown, and a limitation gives their length and starting offset.
 
+## Extract a readable member from a partially readable bundle
+
+If the directory is available but a block uses unsupported compression,
+check `hash_status` on each member. For example, suppose `first.txt` fits
+in a plain block and `second.txt` occupies a separate block with compression
+code 4. Inventory reports `unknown` coverage, with `verified` for the first
+member and `unavailable` for the second. Extracting both fails without
+publishing either file.
+
+Run `rea inspect-artifact ./sample.bundle --detail complete --json` and
+find `first.txt` in the inventory substep. Set `first_id` to that row's
+`occurrence_id` and select it alone in a new output directory:
+
+```sh
+rea extract-artifact ./sample.bundle --occurrence-id "$first_id" --output-root "$PWD/selected" --json
+```
+
+This reads the first member without decoding the second block.
+
 ## Resource bounds
 
 These are resource policies, not format maxima.
