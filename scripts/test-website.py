@@ -1712,6 +1712,16 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn("website-pages.yml", errors[0])
                     self.assertIn("2 deployment steps", errors[0])
 
+    def test_publisher_check_reports_an_unavailable_workflow_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for failure in (FileNotFoundError("missing"), PermissionError("denied")):
+                with self.subTest(failure=failure), patch.object(Path, "iterdir", side_effect=failure):
+                    errors = VERIFY.check_publisher(root)
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn(".github/workflows", errors[0])
+                    self.assertIn(str(failure), errors[0])
+
     def test_bad_workflow_does_not_hide_duplicate_publishers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
