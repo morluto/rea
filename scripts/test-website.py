@@ -3098,6 +3098,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                          [("First", 1), ("Second", 2), ("Third", 4)])
         self.assertEqual(source.scans, 0)
 
+    def test_standalone_prose_keeps_character_references_in_the_sentence(self):
+        source = "<div> R&#233;sum&#233; &amp; notes <code>EX</code> Next&nbsp;step </div>"
+        messages = {("page:guide", "Résumé & notes"): "Notes et résumé",
+                    ("page:guide", "Next step"): "Étape suivante"}
+        self.assertEqual([unit[:2] for unit in prose_units(source, "guide")], list(messages))
+        self.assertEqual(website_i18n.render_prose(source, "guide", messages),
+                         "<div> Notes et résumé <code>EX</code> Étape suivante </div>")
+
     def test_entity_spans_stop_before_the_next_source_character(self):
         source = "<p>Go &#65! &copy, &#x42<b>now</b> &amp; wait</p>"
         context, text, slots, *_ = prose_units(source, "guide")[0]
