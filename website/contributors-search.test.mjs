@@ -62,7 +62,14 @@ await test("contributors search stays usable when translations fail", async (t) 
     false,
   );
   assert.equal(await status.textContent(), "Contributors: 1");
-  for (const handle of ["@Alice", "＠Alice", "＠Ａｌｉｃｅ"]) {
+  for (const handle of [
+    "@Alice",
+    "＠Alice",
+    "＠Ａｌｉｃｅ",
+    "@ALİCE",
+    "ALI\u0307CE",
+    "alıce",
+  ]) {
     await input.fill(handle);
     assert.equal(await input.inputValue(), handle);
     assert.deepEqual(

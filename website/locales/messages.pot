@@ -15347,7 +15347,7 @@ msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
 
-#: website/public/assets/contributors.js:25
+#: website/public/assets/contributors.js:26
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
