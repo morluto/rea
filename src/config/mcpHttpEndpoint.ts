@@ -26,7 +26,7 @@ export const mcpHttpPortSchema = z
 export const mcpHttpHostSchema = z
   .string()
   .trim()
-  .min(1)
+  .min(1, { abort: true })
   .refine(
     (host) =>
       isIPv6(host) ||
