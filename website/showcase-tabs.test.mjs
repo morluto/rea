@@ -8,10 +8,11 @@ const origin = "https://rea.tools";
 async function openShowcase(
   browser,
   route = "/",
-  { translations = true, translationsReady } = {},
+  { translations = true, translationsReady, locale } = {},
 ) {
   const page = await browser.newPage({
     reducedMotion: "reduce",
+    locale,
     viewport: { width: 1440, height: 900 },
   });
   const files = new Map([
@@ -61,6 +62,36 @@ const progressAnimations = (page) =>
     .evaluate((element) =>
       element.getAnimations().map((animation) => animation.playState),
     );
+
+await test("the language offer leaves the last picker link reachable in landscape", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/", { locale: "de-DE" });
+  await page.setViewportSize({ width: 568, height: 320 });
+  const offer = page.locator(".language-suggestion");
+  await offer.waitFor({ timeout: 3000 });
+  const summary = page.locator(".language-picker summary");
+  await summary.click();
+  const menu = page.locator(".language-picker nav");
+  await menu.evaluate((nav) => {
+    nav.scrollTop = nav.scrollHeight;
+  });
+  assert.ok(
+    await menu
+      .locator("a")
+      .last()
+      .evaluate((link) => {
+        const { x, y, width, height } = link.getBoundingClientRect();
+        return link.contains(
+          document.elementFromPoint(x + width / 2, y + height / 2),
+        );
+      }),
+  );
+  await summary.press("Escape");
+  assert.ok(await offer.isVisible());
+});
 
 await test("showcase arrow keys move visually left and right in each edition", async (t) => {
   const browser = await chromium.launch({
@@ -353,6 +384,24 @@ const thoughtTail = (page, pseudo) =>
       return { left: style.left, right: style.right };
     }, pseudo);
 
+await test("long translated headlines keep the announcement inside the narrow home grid", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/el/");
+  await page.setViewportSize({ width: 320, height: 800 });
+  const grid = await page.locator(".home-start-grid").boundingBox();
+  for (const selector of [".home-announcement a", ".home-intro h1"]) {
+    const box = await page.locator(selector).boundingBox();
+    assert.ok(
+      box.x >= grid.x,
+      `${selector} starts at ${box.x}, before ${grid.x}`,
+    );
+    assert.ok(box.x + box.width <= grid.x + grid.width);
+  }
+});
+
 await test("reasoning tails point toward the illustration in narrow home pages", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -391,6 +440,29 @@ await test("reasoning tails point toward the illustration in narrow home pages",
       assert.equal((await thoughtTail(page, "::after"))[side], "-30px");
     });
   }
+});
+
+await test("the mobile header keeps the keyboard focus outline inside its scroll area", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.locator(".brand").focus();
+  await page.keyboard.press("Tab");
+  const link = page.locator(".navigation a:focus-visible");
+  const [above, below, outline] = await link.evaluate((element) => {
+    const clip = element.closest(".navigation").getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return [
+      box.top - clip.top,
+      clip.bottom - box.bottom,
+      parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth),
+    ];
+  });
+  assert.ok(above >= outline && below >= outline);
 });
 
 await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {

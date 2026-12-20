@@ -1230,3 +1230,23 @@ it.each([
     );
   },
 );
+
+it("traces Vitest unmock calls alongside direct module importers", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const delayed = "tests/boundary/cli/delayed.test.ts";
+  const hoisted = "tests/boundary/cli/hoisted.test.ts";
+  const sources = {
+    [changed]: "",
+    [direct]: 'import "./Value.js";',
+    [delayed]: 'vi.doUnmock("../../../src/domain/Value.js");',
+    [hoisted]: 'vi.unmock("../../../src/domain/Value.js");',
+    "tests/boundary/cli/other.test.ts":
+      'other.unmock("../../../src/domain/Value.js");',
+  };
+  expect(selectedFiles(plan([changed], sources))).toEqual([
+    direct,
+    delayed,
+    hoisted,
+  ]);
+});

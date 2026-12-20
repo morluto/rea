@@ -18,7 +18,7 @@ from website import (
     NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, guide_edition, indexable_pages,
     page_route, page_url, social_image_path, write_download_member,
 )
-from website_references import URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
+from website_references import HTML_IDREF_TOKENS, URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -91,7 +91,7 @@ class ReadingMarkdown(MarkdownConverter):
             if code.parent is None or code.find_parent("pre") is not None:
                 continue
             while (sibling := code.next_sibling) is not None:
-                if isinstance(sibling, Comment):
+                if isinstance(sibling, Comment) or sibling.name == "wbr":
                     sibling.extract()
                 elif sibling.name in inline_code:
                     code.extend(list(sibling.extract().contents))
@@ -131,7 +131,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" "):
+        if "_noformat" in parent_tags or text == text.strip(" \t"):
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
@@ -252,12 +252,10 @@ def index_guide(site, edition, path, main, indexes):
     parts = path.parent.relative_to(edition).parts
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
-    title = main.select_one("h1:not([hidden], [hidden] *)")
-    if not title:
-        return ""
-
-    title_text = label_text(title, visible_only=True)
-    if not title_text:
+    for title in main.select("h1:not([hidden], [hidden] *)"):
+        if title_text := label_text(title, visible_only=True):
+            break
+    else:
         return ""
     target = edition / GUIDE_INDEX_PATH
     if edition not in indexes and (target.exists() or target.is_symlink()):
@@ -300,11 +298,16 @@ def prepare_markdown(site):
         indexable_paths.append(path)
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
-        soup = BeautifulSoup(source, "html.parser")
+        soup = BeautifulSoup(
+            source, "html.parser", on_duplicate_attribute="ignore",
+            preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
+        )
+        has_payload_id = any(
+            node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
+        )
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        has_payload_id = soup.find(id="section-markdown") is not None
         main = soup.select_one(
             'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
         )
@@ -312,13 +315,16 @@ def prepare_markdown(site):
             continue
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
-            requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
+            references = [
+                (link, dict.fromkeys(HTML_IDREF_TOKENS.findall(link["aria-labelledby"]))) for link in labelled_links
+            ]
+            requested = {key for _, keys in references for key in keys}
             labels = {
                 node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
                 for node in soup.select("[id]") if node["id"] in requested
             }
-            for link in labelled_links:
-                names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
+            for link, keys in references:
+                names = (labels.get(key) for key in keys)
                 if label := " ".join(filter(None, names)):
                     link["aria-label"] = label
         for link in main.select("a[href]"):
@@ -350,6 +356,10 @@ def prepare_markdown(site):
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
+            elif node.name == "ol" and node.has_attr("start"):
+                match = re.match(r"[ \t\n\r\f]*\+?([0-9]+)", node["start"])
+                digits = (match[1].lstrip("0") or "0") if match else "1"
+                node["start"] = digits if len(digits) <= 9 else "1"
             elif node.name == "img" and node.has_attr("alt"):
                 label = escape_entity_prefixes(escape_markdown_label(resource_label(node["alt"])))
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")

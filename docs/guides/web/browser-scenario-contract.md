@@ -755,6 +755,15 @@ Selecting a body allows that lookup even when full header values are omitted
 from Evidence. Views use any retained type declarations to interpret captures
 that predate `media_type_source`. Earlier REA versions can reject captures
 that include the new field.
+
+A captured body can have `media_type: null` even when the response has
+a single `Content-Type` field. For example, a combined value of
+`application/json; charset=utf-8, application/octet-stream` leaves the
+type unknown. A comma inside a quoted parameter is different. Two
+identical fields with `application/json; note="one,two"` retain that value.
+Check `body.state` and `body.bytes` separately to determine whether REA
+captured the body.
+
 Headers preserve producer order and duplicates. Authorization,
 Proxy-Authorization, Cookie, and Set-Cookie values are null with
 `redacted: true`; ordinary values remain intact. Declared UTF-8 secret values
@@ -783,8 +792,17 @@ is not a five-second total capture cutoff. Cancellation interrupts active reads
 and queued jobs produce cancelled states without calling their provider APIs.
 This drain does not wait for long-lived unfinished streaming connections and
 does not refetch unfinished response bodies. Failed or unexposed reads retain
-per-content states and make selected event coverage incomplete. Body events can
-arrive during later steps or final drain; event bounds describe receipt during
+per-content states and make selected event coverage incomplete.
+
+A failed request can still have complete event coverage. For example, if
+Chromium aborts a script request after a 404 response, look for a
+`request-failed` event and a `network-content` event with the same
+`transaction_id`. With response bodies selected, the latter can report
+`body.state: "unavailable"` and `body.reason: "request-failed"`. No body
+read was attempted for that failed request. Two captures of this failure
+can remain eligible for equality and compare as `unchanged`.
+
+Body events can arrive during later steps or final drain. Event bounds describe receipt during
 the step, while the source event reference establishes the transaction phase.
 Comparison attributes content, like every other event of its transaction, to
 the step that sent the request (the receipt step when that request was not

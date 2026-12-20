@@ -60,6 +60,22 @@ language code and DWARF 5 language name, `dwo_name`, `stmt_list`, and whether
 compressed. Per-unit decode problems are `issues`. The walk continues when the
 unit length still frames the next unit.
 
+## Distinguish an empty unit name from a missing one
+
+Inspect `units[].name.state` before filtering compile units by source
+file. A blank name in a text listing can represent three different
+results from `inspect-dwarf-units --json`.
+
+| Root DIE observation                         | `name.state` | `name.value` |
+| -------------------------------------------- | ------------ | ------------ |
+| `DW_AT_name` contains an empty inline string | `present`    | `""`         |
+| The abbreviation declares no `DW_AT_name`    | `absent`     | `null`       |
+| The abbreviation code has no definition      | `unknown`    | `null`       |
+
+A single framed unit can give `complete` coverage in all three cases.
+In the last case, check the unit's `issues` for `unknown_abbrev_code`.
+The reader could not determine which attributes the DIE declares.
+
 ## Coverage and limits
 
 `coverage.status` is `complete` when every framed unit was visited. Gaps inside
