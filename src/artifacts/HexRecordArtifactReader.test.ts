@@ -150,6 +150,17 @@ it("refuses one over-limit physical run even when all addresses could merge", as
   });
 });
 
+it("reports a final Intel HEX record cut before its fixed header as truncated", async () => {
+  const path = await writeImage(
+    "cut.hex",
+    `${intelHexRecord(0, 0, [0])}\n:02000004`,
+  );
+  await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+    reason: "truncated",
+    message: expect.stringMatching(/line 2.*record holds 4 bytes.*need 5/iu),
+  });
+});
+
 it("leaves an invalid first record to plain file classification", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeImage("notes.hex", ":0300300002337A1F\n:00000001FF\n"),

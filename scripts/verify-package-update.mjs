@@ -33,6 +33,7 @@ export async function verifyPackageUpdate({
   const metadataPath = join(packageRoot, "package.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
   const archive = await readFile(tarball);
+  const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
   const entry = join(packageRoot, "scripts", "rea.mjs");
   const home = join(workspace, "update-home");
   const homeEnvironment = packageVerifierHomeEnvironment(home);
@@ -78,7 +79,7 @@ export async function verifyPackageUpdate({
               ...metadata,
               dist: {
                 tarball: `${registry}/release.tgz`,
-                integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
+                integrity,
               },
             },
           },

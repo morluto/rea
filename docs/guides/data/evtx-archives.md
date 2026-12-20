@@ -5,8 +5,10 @@ Event Log (`.evtx`) file and lists its records. It never contacts a live Event
 Log service, boots the source system, or executes event-provided content.
 
 `rea inspect-artifact ./capture.data` recognizes the complete `ElfFile` signature
-and recommends `inspect_evtx_archive`, regardless of the filename. Recognition
-names the format; the dedicated reader reports malformed or incomplete structure.
+and recommends `inspect_evtx_archive`, regardless of the filename. A file of 4 to
+7 bytes that ends inside the signature, starting `ElfF`, is also recognized.
+Recognition names the format; the dedicated reader reports malformed or
+incomplete structure.
 
 ## What this version reads
 
@@ -82,6 +84,13 @@ reuses its oldest chunks, so newer records can sit in earlier slots. In that
 case, use the record identifiers in `chunks[]` to find the newest chunk; the
 ordinal of its first record is the sum of `events` over the chunks before it.
 
+Check `page.returned` before interpreting XML coverage. An `--offset` at or
+beyond `page.total` succeeds with an empty page and `next_offset: null`.
+That page reports `source_coverage.event_xml: "decoded"` and zero
+`events_without_xml` even if every earlier record failed to decode. To check
+the whole log, start at offset 0 and sum `summary.events_without_xml` across
+the pages reached by following `page.next_offset`.
+
 Each page is separate Evidence, because `offset` and `max_records` are part
 of the request.
 
@@ -128,22 +137,28 @@ partial coverage; readable chunks are still inventoried. Both endpoint identifie
 and each record must carry a matching trailing size. Child identifiers include
 the source digest, so identical paths or positions do not conflate different logs.
 
-A wrapped log leaves stale bytes after its last record. Those bytes are not
-reported as a truncation, and they do not discard the events the chunk did
-contain.
+The chunk's last-record offset bounds the last record's start. The free-space
+offset marks the end of the used region. Stale bytes at or beyond that
+boundary can remain after a log wraps. REA skips those bytes.
 
-The chunk's last-record offset bounds the last record's start, and the
-free-space offset bounds its end. Bytes after the last record are not
-inventoried. Invalid or inconsistent offsets leave the live region unknown and
-make coverage partial. An incomplete final chunk is also reported and skipped.
+If the last declared record ends before the free-space offset, REA accepts
+zero padding in the gap. Nonzero bytes there trigger `invalid-chunk` and
+partial coverage even when the chunk checksum matches. REA keeps the records
+it read, leaves `last_event_record_id` and `last_timestamp_ms` null and
+does not count another record in the gap. Check the byte range in the
+diagnostic before treating the last listed event as the chunk's final event.
+
+Invalid or inconsistent offsets leave the live region unknown and make
+coverage partial. An incomplete final chunk is also reported and skipped.
 
 ## Structure and bounds
 
-The file must start with the `ElfFile` signature and the 128-byte block header
-must be at least as large as itself; anything else is reported as
-`not-an-evtx-file` or `invalid-header` rather than being scanned as records. A
-chunk that does not start with `ElfChnk` is skipped with `invalid-chunk`, and
-its neighbours are still read.
+A file without the `ElfFile` signature is reported as `not-an-evtx-file`. If
+the signature is present and the file ends before the 128-byte header, the
+diagnostic is `truncated-header`. A file of 4 to 7 bytes that ends inside the
+signature gets the same diagnostic. A complete header with an invalid block size
+is reported as `invalid-header`. A chunk that does not start with `ElfChnk` is
+skipped with `invalid-chunk`, and its neighbours are still read.
 
 `max_file_bytes` (64 MiB) bounds the read. A file over that limit is refused
 with a resource error before parsing starts, so it yields no inventory at all.
@@ -159,10 +174,12 @@ it fits the
 which defaults to 32,768 compact JSON bytes. An over-budget summary includes
 the artifact identity, file version, page counts and source coverage. The CLI
 normally keeps the complete parent in the Evidence cache. Its `delivery`
-reports the byte count, budget and recovery options. MCP returns an
+reports the byte count, budget and recovery options. MCP can return an
 over-budget summary when the session retains Evidence and offers
 `inspect_analysis_view` for paging. Other sessions get the complete inventory
-subject to the MCP transport limit.
+subject to the MCP transport limit. The linked budget reference explains
+paging and rerun options when the summary is withheld or the CLI saves no
+copy.
 
 `detail: "complete"` requests the full inventory inline even when it exceeds
 the agent result budget. The MCP transport limit still applies.

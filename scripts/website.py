@@ -15,13 +15,14 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
+REDIRECT_RULES_PATH = "_redirects"
 REDIRECT_ROUTES = {
     "showcases": ("showcase", "REA showcases"),
     "environments": ("guides/rl-environments", "Build RL environments"),
@@ -97,6 +98,16 @@ def checked_contributors(data):
             url = urlsplit(value)
             if url.scheme != "https" or url.netloc != host or not url.path:
                 raise ValueError(f"Invalid public {key}: {login}")
+            path = unquote(url.path)
+            if key == "avatar_url":
+                if "\\" in path or any(segment in (".", "..") for segment in path.split("/")):
+                    raise ValueError(f"Invalid public avatar path: {login}")
+                user = re.fullmatch(r"/u/([0-9]+)/?", path)
+                if user and user[1] != str(identity):
+                    raise ValueError(f"Contributor avatar does not match ID: {login}")
+            if key == "html_url" and person["type"] == "User":
+                if path.rstrip("/").casefold() != "/" + login.casefold():
+                    raise ValueError(f"Contributor profile does not match login: {login}")
         ids.add(identity)
         logins.add(login.casefold())
     return data
@@ -154,6 +165,8 @@ def collect_contributors():
         if commit["sha"] in primary:
             raise ValueError("Duplicate commit in GitHub commit history")
         primary[commit["sha"]] = commit["author"]
+    if revision not in primary:
+        raise ValueError("Incomplete GitHub commit history: missing pinned revision")
 
     query = """query($revision: GitObjectID!, $endCursor: String) {
       repository(owner: "morluto", name: "rea") {
@@ -172,7 +185,11 @@ def collect_contributors():
     for number, page in enumerate(pages, 1):
         if page.get("errors"):
             raise ValueError(f"Incomplete GitHub contributor attribution: GraphQL errors on page {number}")
-        for commit in page["data"]["repository"]["object"]["history"]["nodes"]:
+        history = page["data"]["repository"]["object"]["history"]
+        expect_more = number < len(pages)
+        if history.get("pageInfo", {}).get("hasNextPage") is not expect_more:
+            raise ValueError(f"Incomplete GitHub commit history: inconsistent pagination on page {number}")
+        for commit in history["nodes"]:
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
@@ -221,6 +238,10 @@ def refresh_contributors(root):
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
+def html_documents(site):
+    return sorted(site.rglob("*.[hH][tT][mM][lL]"))
+
+
 def authored_markdown(root):
     """Discover website documentation while excluding local environments and vendors."""
     site = root / "website"
@@ -239,74 +260,251 @@ def head_meta_keys(attributes):
 
 def link_relations(attributes):
     """Read the case-insensitive relation tokens of a parsed link."""
-    return (attributes.get("rel") or "").lower().split()
+    return re.findall(r"[^ \t\n\r\f]+", (attributes.get("rel") or "").lower())
+
+
+HTML_RAW_TEXT = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "xmp", "iframe", "noembed", "noframes")
+HTML_TEXT_WITH_ENTITIES = ("title", "textarea")
+
+
+class ElementContext:
+    FOREIGN_HTML_STARTS = frozenset((
+        "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
+        "head hr i img li listing menu meta nobr ol p pre ruby s small span strong "
+        "strike sub sup table tt u ul var"
+    ).split())
+    HTML_VOID_ELEMENTS = frozenset((
+        "area base basefont bgsound br col embed frame hr img input keygen link "
+        "meta param source track wbr"
+    ).split())
+
+    def __init__(self):
+        self.elements = []
+
+    @staticmethod
+    def _accepts_html(element, tag):
+        name, namespace, html_integration = element
+        if html_integration or namespace == "html":
+            return True
+        if namespace != "math":
+            return False
+        if name == "annotation-xml":
+            return tag == "svg"
+        return name in ("mi", "mo", "mn", "ms", "mtext") and tag not in ("mglyph", "malignmark")
+
+    def namespace_for(self, tag, attrs):
+        if self.elements and not self._accepts_html(self.elements[-1], tag):
+            if tag in self.FOREIGN_HTML_STARTS or (
+                tag == "font" and any(name in ("color", "face", "size") for name, _ in attrs)
+            ):
+                return "html"
+            return self.elements[-1][1]
+        return tag if tag in ("svg", "math") else "html"
+
+    def start(self, tag, attrs, self_closing):
+        namespace = self.namespace_for(tag, attrs)
+        if namespace == "html":
+            while self.elements and not self._accepts_html(self.elements[-1], tag):
+                self.elements.pop()
+            if tag != "template" and tag not in self.HTML_VOID_ELEMENTS:
+                self.elements.append((tag, namespace, False))
+        elif not self_closing:
+            html_integration = (
+                namespace == "svg" and tag in ("foreignobject", "desc", "title")
+            ) or (
+                namespace == "math" and tag == "annotation-xml"
+                and (dict(attrs).get("encoding") or "").lower() in ("text/html", "application/xhtml+xml")
+            )
+            self.elements.append((tag, namespace, html_integration))
+        return namespace
+
+    def end(self, tag):
+        for index in range(len(self.elements) - 1, -1, -1):
+            if self.elements[index][0] == tag:
+                del self.elements[index:]
+                return False
+        return tag == "template"
+
+
+def first_attributes(attrs):
+    seen = set()
+    unique = []
+    for name, value in attrs:
+        if name not in seen:
+            seen.add(name)
+            unique.append((name, value))
+    return unique
 
 
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
-    TEXT_WITH_ENTITIES = ("title", "textarea")
-    CDATA_CONTENT_ELEMENTS = (
-        *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
-        "xmp", "iframe", "noembed", "noframes",
-    )
+    AFTER_HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noframes", "script", "style", "template"}
+    HEAD_CONTENT = AFTER_HEAD_CONTENT | {"noscript"}
+    TEXT_WITH_ENTITIES = HTML_TEXT_WITH_ENTITIES
+    CDATA_CONTENT_ELEMENTS = (*HTML_RAW_TEXT, *TEXT_WITH_ENTITIES)
 
     def __init__(self):
         super().__init__()
         self.in_head = False
-        self.template_depth = 0
+        self.body_started = False
+        self._templates = []
+        self._elements = ElementContext()
+        self._svg_style = None
         self.in_title = False
         self.titles = []
+        self.implicit_head_start_position = None
         self.head_end_position = None
         self.body_end_position = None
         self.html_end_position = None
 
+    @property
+    def template_depth(self):
+        return len(self._templates)
+
+    def _start_template_content(self, tag, attrs, self_closing):
+        namespace = self._templates[-1].start(tag, attrs, self_closing)
+        if namespace == "html" and tag == "template":
+            self._templates.append(ElementContext())
+        return namespace
+
     def handle_starttag(self, tag, attrs):
+        self.handle_element_start(tag, first_attributes(attrs))
+
+    def handle_element_start(self, tag, attrs):
+        if self._templates:
+            return self._start_template_content(tag, attrs, self_closing=False)
+        namespace = self._elements.start(tag, attrs, self_closing=False)
+        self._finish_popped_svg_style()
+        if namespace == "svg" and tag == "style" and self._svg_style is None:
+            self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
+        if tag == "template" and namespace != "html":
+            return namespace
+        if not self.body_started:
+            before_head_end = self.head_end_position is None
+            head_content = self.HEAD_CONTENT if before_head_end else self.AFTER_HEAD_CONTENT
+            if tag in head_content or (tag == "head" and before_head_end):
+                if before_head_end and not self.in_head and tag != "head":
+                    self.implicit_head_start_position = self.getpos()
+                self.in_head = True
+            elif tag not in ("html", "head"):
+                self._start_body()
         if tag == "template":
-            self.template_depth += 1
-        if self.template_depth:
-            return
-        if tag == "head":
-            self.in_head = True
+            self._templates.append(ElementContext())
+            return namespace
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
         if self.in_head:
             self.handle_head_tag(tag, attrs)
+        return namespace
+
+    def handle_startendtag(self, tag, attrs):
+        attrs = first_attributes(attrs)
+        if self._templates:
+            namespace = self._start_template_content(tag, attrs, self_closing=True)
+            if namespace == "html" and tag in self.CDATA_CONTENT_ELEMENTS:
+                self.set_cdata_mode(tag)
+        elif (
+            (tag == "template" or tag in self.CDATA_CONTENT_ELEMENTS)
+            and self._elements.namespace_for(tag, attrs) == "html"
+        ):
+            self.handle_element_start(tag, attrs)
+            if tag != "template":
+                self.set_cdata_mode(tag)
+        else:
+            namespace = self._elements.namespace_for(tag, attrs)
+            self.handle_element_start(tag, attrs)
+            if namespace != "html" or tag in self._elements.HTML_VOID_ELEMENTS:
+                self.handle_endtag(tag)
+
+    def set_cdata_mode(self, elem, *args, **kwargs):
+        """Enter text mode only for HTML elements, not foreign SVG or MathML names."""
+        context = self._templates[-1] if self._templates else self._elements
+        if not context.elements or context.elements[-1][:2] != (elem, "html"):
+            return
+        super().set_cdata_mode(elem, *args, **kwargs)
 
     def handle_head_tag(self, tag, attrs):
         pass
 
+    def _start_body(self):
+        self._close_head()
+        self.body_started = True
+
+    def _close_head(self):
+        if self.in_head and self.head_end_position is None:
+            self.head_end_position = self.getpos()
+        self.in_head = False
+
     def handle_endtag(self, tag):
-        if self.template_depth:
-            if tag == "template":
-                self.template_depth -= 1
+        if self._templates:
+            if self._templates[-1].end(tag):
+                self._templates.pop()
             return
+        self._elements.end(tag)
+        self._finish_popped_svg_style()
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
         if tag == "html" and self.html_end_position is None:
             self.html_end_position = self.getpos()
         if tag == "head":
-            if self.in_head and self.head_end_position is None:
-                self.head_end_position = self.getpos()
-            self.in_head = False
+            self._close_head()
         if tag == "title":
             self.in_title = False
+
+    def _finish_popped_svg_style(self):
+        if self._svg_style is not None:
+            depth, element, _ = self._svg_style
+            elements = self._elements.elements
+            if len(elements) < depth or elements[depth - 1] is not element:
+                self._finish_svg_style()
+
+    def _finish_svg_style(self):
+        _, _, parts = self._svg_style
+        self._svg_style = None
+        self.handle_stylesheet("".join(parts))
+
+    def close(self):
+        super().close()
+        if self._svg_style is not None:
+            self._finish_svg_style()
+
+    def unknown_decl(self, data):
+        if self._svg_style is not None and not self.template_depth and data.startswith("CDATA["):
+            self._svg_style[2].append(data.removeprefix("CDATA["))
+
+    def handle_stylesheet(self, text):
+        pass
 
     def handle_data(self, data):
         if self.template_depth:
             return
+        if self._svg_style is not None:
+            self._svg_style[2].append(data)
+            return
+        if self.cdata_elem == "style":
+            self.handle_stylesheet(data)
+            return
+        if any(
+            tag in ("script", "style") for tag, _, _ in self._elements.elements
+        ):
+            return
+        if data.startswith("\ufeff") and self.getpos() == (1, 0):
+            data = data[1:]
         if self.cdata_elem in self.TEXT_WITH_ENTITIES:
             data = unescape(data)
         if self.in_title:
             self.titles[-1] += data
+        elif not self.body_started and self.cdata_elem is None and data.strip(" \t\r\n\f"):
+            self._start_body()
         self.handle_page_text(data)
 
     def handle_page_text(self, data):
         pass
 
     def head_end_offset(self, source):
-        """Locate the first explicit head end tag in the same source."""
+        """Locate the explicit or implicit head boundary in the same source."""
         return self.end_offset(source, self.head_end_position)
 
     def body_end_offset(self, source):
@@ -466,6 +664,13 @@ def sync_pages(root, check=False):
     return [path for path, _ in changes]
 
 
+def available_markdown_sidecar(site, path):
+    sidecar = path.with_suffix(".md")
+    if sidecar.exists() or sidecar.is_symlink():
+        raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site).as_posix()}")
+    return sidecar
+
+
 def new_page(root, route, title, description):
     """Create a draft reading page with correct depth, metadata and shared regions."""
     parts = PurePosixPath(route)
@@ -473,19 +678,37 @@ def new_page(root, route, title, description):
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
     alias = parts.parts[0].casefold() if parts.parts else ""
+    if alias == REDIRECT_RULES_PATH:
+        raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
+    from website_i18n import languages, localized_path, reading_pages
+    inventory = languages(root)
+    if alias in {language["code"].casefold() for language in inventory[1:]}:
+        original = site.joinpath(*parts.parts[1:], "index.html")
+        if original in reading_pages(site):
+            raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
-    if path.exists():
+    if path.exists() or path.is_symlink():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
+    available_markdown_sidecar(site, path)
+    for language in inventory[1:]:
+        edition = site / localized_path(path.relative_to(site), language["code"])
+        for parent in edition.relative_to(site).parents:
+            directory = site / parent
+            if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+                raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
+        if edition.exists() or edition.is_symlink():
+            raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
+        available_markdown_sidecar(site, edition)
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
     )
-    blocks = shared_blocks(root, path, source)
+    blocks = shared_blocks(root, path, source, inventory=inventory)
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -543,6 +766,8 @@ def main():
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
                 parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
+            if args.language is not None and not args.language.strip():
+                parser.error("--language requires a nonempty language code")
             from website_i18n import checked_catalog, extract_catalogs
             if args.action == "extract":
                 extract_catalogs(root)
@@ -577,7 +802,7 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-links.py"):
+            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [
@@ -585,6 +810,7 @@ def main():
                     "--test",
                     "website/worker.test.mjs",
                     "website/home-art-theme.test.mjs",
+                    "website/page-enhancements.test.mjs",
                     "website/language-suggestion.test.mjs",
                     "website/guide-search-casing.test.mjs",
                 ],

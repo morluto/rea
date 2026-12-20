@@ -578,6 +578,21 @@ schema facts, not row-read targets. REA inspects private copies and leaves
 the source files untouched; obtain a coherent quiescent database/WAL snapshot
 before inspection. See [SQLite snapshots](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md).
 
+## JVM bytecode
+
+For a single class in an archive, select the exact member and keep its
+archive path, release and digest. Extract that member first. A prefix such
+as `org/example/Feature` can also select `FeatureTest` and nested classes.
+Use `inspect_jvm_decompiler` to diagnose the caller's local Vineflower
+launcher. Ask before installing anything.
+
+Use `decompile_jvm_artifact` with the absolute class, JAR or ZIP path, a
+new absolute `output_directory` and only the supplied `classpath` files.
+Keep the manifest and diagnostics. Check missing methods and surprising
+declarations against the original bytecode. Emitted Java can hide bridge
+methods or depend on missing classes, even after a successful exit.
+See [JVM source export](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/jvm-analysis.md).
+
 ## Recorded Linux crashes
 
 Use `inspect_recorded_crash` with an explicit Linux x86-64 ELF core path to

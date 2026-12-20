@@ -475,6 +475,28 @@ it("refuses bytes that are not an ar archive", async () => {
   expect(error.partial).toBeUndefined();
 });
 
+it("reports a Debian ar magic cut before its last byte as truncated", async () => {
+  const error = await expectFailure(
+    () => parse(Buffer.from("!<arch>", "latin1")),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("truncated");
+  expect(error.message).toMatch(/ar magic is truncated/u);
+  expect(error.partial).toBeUndefined();
+});
+
+it.each(["!", "!<arc", "!<arch>\r"])(
+  "keeps %j as a malformed Debian ar magic",
+  async (magic) => {
+    const error = await expectFailure(
+      () => parse(Buffer.from(magic, "latin1")),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.message).toMatch(/ar magic/u);
+  },
+);
+
 it("keeps debian-binary when a later ar member is truncated", async () => {
   const error = await expectFailure(
     () => parse(truncatedAfterDebianBinaryBytes()),

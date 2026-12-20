@@ -543,6 +543,62 @@ it("discloses unindexed bytes after the last declared GGUF extent as partial ten
   expect(report.totals.tensor_bytes).toBe(34);
 });
 
+it("discloses unindexed bytes between declared GGUF extents as partial tensor ranges", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 0n, bytes: 16 },
+      { name: "quant", type: 2, shape: [32n], offset: 4096n, bytes: 18 },
+    ],
+  });
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.limitations).toContainEqual(
+    `4080 unindexed byte(s) between declared GGUF extents, starting at offset ${String(fixture.dataOffset + 16)}, were not decoded.`,
+  );
+  expect(report.coverage.tensor_ranges).toBe("partial");
+  expect(report.coverage.storage_sizes).toBe("complete");
+});
+
+it("discloses unindexed bytes before the first declared GGUF extent as partial tensor ranges", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 4096n, bytes: 16 },
+    ],
+  });
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.limitations).toContainEqual(
+    `4096 unindexed byte(s) before the first declared GGUF extent, starting at offset ${String(fixture.dataOffset)}, were not decoded.`,
+  );
+  expect(report.coverage.tensor_ranges).toBe("partial");
+  expect(report.coverage.storage_sizes).toBe("complete");
+});
+
+it("keeps exact alignment padding between GGUF tensors at complete tensor ranges", async () => {
+  const report = await readFixtureHeader(ggufFixture({ alignment: 64 }).bytes);
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(
+    report.limitations.some((line) => line.includes("unindexed byte(s)")),
+  ).toBe(false);
+});
+
+it("discloses a proven GGUF gap before an unknown-length tensor without naming later bytes", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 0n, bytes: 16 },
+      { name: "future", type: 999, shape: [1n], offset: 4096n, bytes: 4096 },
+    ],
+  });
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.limitations).toContainEqual(
+    `4080 unindexed byte(s) between declared GGUF extents, starting at offset ${String(fixture.dataOffset + 16)}, were not decoded.`,
+  );
+  expect(
+    report.limitations.some((line) =>
+      line.includes("after the last declared GGUF extent"),
+    ),
+  ).toBe(false);
+  expect(report.coverage.tensor_ranges).toBe("partial");
+});
+
 it.each([
   { version: 2, bigEndian: false, blockBytes: 36 },
   { version: 2, bigEndian: false, blockBytes: 40 },
@@ -1076,28 +1132,6 @@ it("refuses an oversized declared header before reading or expanding it", async 
 
 const malformed = [
   [
-    "GGUF string whose declared bytes exceed the file and report budget",
-    () => {
-      const base = ggufFixture({ tensors: [] });
-      return ggufFixture({
-        tensors: [],
-        metadata: [
-          { key: "custom.value", type: 8, value: base.u64(6_000_000n) },
-        ],
-      }).bytes;
-    },
-  ],
-  [
-    "GGUF count whose minimum directory exceeds the file and report budget",
-    () => {
-      const header = Buffer.alloc(24);
-      header.write("GGUF");
-      header.writeUInt32LE(3, 4);
-      header.writeBigUInt64LE(65537n, 8);
-      return header;
-    },
-  ],
-  [
     "invalid UTF8",
     () => {
       const f = ggufFixture({
@@ -1359,7 +1393,7 @@ it("reports safetensors tensor data that ends before its declared extent as trun
   });
 });
 
-it.each([4, 5, 7, 8, 12, 16, 23])(
+it.each([1, 2, 3, 4, 5, 7, 8, 12, 16, 23])(
   "reports a GGUF file cut to %i bytes as a truncated header",
   async (length) => {
     const bytes = ggufFixture().bytes.subarray(0, length);
@@ -1370,6 +1404,7 @@ it.each([4, 5, 7, 8, 12, 16, 23])(
       failure: {
         kind: "truncated",
         format: "model",
+        detail: `GGUF header needs 24 bytes; the file holds ${String(length)}`,
         offset: 0,
         field: "header",
         extent: { availableBytes: length, requiredBytes: 24 },
@@ -1391,6 +1426,21 @@ it.each([4, 5, 7, 8, 12, 16, 23])(
   },
 );
 
+it("keeps a longer file that only starts like the GGUF magic unrecognized", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.concat([Buffer.from("GGUx", "latin1"), Buffer.alloc(8)]),
+  );
+  if (result.ok) throw new Error("Non-GGUF prefix admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: {
+      kind: "unrecognized",
+      format: "model",
+      detail: "File does not contain a GGUF or safetensors header",
+    },
+  });
+});
+
 it("keeps a short GGUF version field unsupported before header truncation", async () => {
   const result = await inspectFixtureHeader(
     Buffer.from("47475546ffffffff", "hex"),
@@ -1399,6 +1449,203 @@ it("keeps a short GGUF version field unsupported before header truncation", asyn
   expect(result.error).toMatchObject({
     _tag: "AnalysisTargetFailureError",
     failure: { kind: "unsupported", format: "model" },
+  });
+});
+
+it.each([
+  [1n, 24],
+  [65_537n, 1_572_888],
+] as const)(
+  "reports a GGUF directory declaring %s tensor(s) beyond the file as truncated before report capacity",
+  async (tensorCount, requiredBytes) => {
+    const header = Buffer.alloc(24);
+    header.write("GGUF");
+    header.writeUInt32LE(3, 4);
+    header.writeBigUInt64LE(tensorCount, 8);
+    const result = await inspectFixtureHeader(header);
+    if (result.ok) throw new Error("Truncated GGUF directory was accepted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset: 24,
+        field: "directory",
+        extent: { availableBytes: 0, requiredBytes },
+      },
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "truncated",
+        format: "model",
+        offset: 24,
+        field: "directory",
+        available_bytes: 0,
+        required_bytes: requiredBytes,
+      },
+    });
+  },
+);
+
+it("reports a GGUF metadata string whose declared bytes exceed the file as truncated", async () => {
+  const base = ggufFixture({ tensors: [] });
+  const bytes = ggufFixture({
+    tensors: [],
+    metadata: [{ key: "custom.value", type: 8, value: base.u64(6_000_000n) }],
+  }).bytes;
+  const result = await inspectFixtureHeader(bytes);
+  if (result.ok) throw new Error("Truncated GGUF string was accepted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    operation: "inspect_model_artifact",
+    failure: {
+      kind: "truncated",
+      format: "model",
+      offset: 56,
+      field: "directory",
+      extent: { availableBytes: 8, requiredBytes: 6_000_000 },
+    },
+  });
+});
+
+it("reports a GGUF file cut inside a tensor descriptor as truncated", async () => {
+  const fixture = ggufFixture({
+    metadata: [],
+    tensors: [{ name: "weight", type: 0, shape: [4n], offset: 0n, bytes: 16 }],
+  });
+  const result = await inspectFixtureHeader(fixture.header.subarray(0, 60));
+  if (result.ok) throw new Error("Truncated GGUF descriptor was accepted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    operation: "inspect_model_artifact",
+    failure: {
+      kind: "truncated",
+      format: "model",
+      offset: 42,
+      field: "directory",
+      extent: { availableBytes: 18, requiredBytes: 20 },
+    },
+  });
+});
+
+it.each([
+  {
+    name: "a tensor-bearing file",
+    bytes: () => {
+      const fixture = ggufFixture({
+        metadata: [],
+        tensors: [{ name: "w", type: 0, shape: [4n], offset: 0n, bytes: 16 }],
+      });
+      return {
+        bytes: fixture.header,
+        offset: fixture.header.length,
+        available: 0,
+        required: fixture.dataOffset - fixture.header.length,
+      };
+    },
+  },
+  {
+    name: "a zero-tensor partial padding",
+    bytes: () => {
+      const fixture = ggufFixture({ metadata: [], tensors: [] });
+      return {
+        bytes: Buffer.concat([fixture.header, Buffer.alloc(1)]),
+        offset: fixture.header.length,
+        available: 1,
+        required: 32 - fixture.header.length,
+      };
+    },
+  },
+])(
+  "reports a GGUF file cut inside the alignment padding before tensor data as truncated for $name",
+  async ({ bytes: make }) => {
+    const { bytes, offset, available, required } = make();
+    const result = await inspectFixtureHeader(bytes);
+    if (result.ok) throw new Error("Truncated GGUF padding was accepted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset,
+        field: "tensor_data_offset",
+        extent: { availableBytes: available, requiredBytes: required },
+      },
+    });
+  },
+);
+
+it.each([
+  { cut: 12, name: "weight", available: 12, required: 16 },
+  { cut: 40, name: "quant", available: 40, required: 50 },
+])(
+  "reports GGUF tensor $name data that ends before its declared extent as truncated",
+  async ({ cut, name, available, required }) => {
+    const fixture = ggufFixture();
+    const bytes = fixture.bytes.subarray(0, fixture.dataOffset + cut);
+    const result = await inspectFixtureHeader(bytes);
+    if (result.ok) throw new Error("Truncated GGUF tensor data was accepted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset: fixture.dataOffset,
+        field: `tensors.${name}.data_offset`,
+        extent: { availableBytes: available, requiredBytes: required },
+      },
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "truncated",
+        format: "model",
+        offset: fixture.dataOffset,
+        field: `tensors.${name}.data_offset`,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+    const evidence = parseEvidence(result.error.partialObservation);
+    expect(evidence.normalized_result).toMatchObject({
+      declared_tensor_count: 2,
+      tensor_declarations: [
+        {
+          name: "weight",
+          file_offset: name === "weight" ? null : fixture.dataOffset,
+        },
+        { name: "quant", file_offset: null },
+      ],
+    });
+  },
+);
+
+it("reports a GGUF tensor whose derived byte length alone exceeds the file as truncated", async () => {
+  const fixture = ggufFixture({
+    metadata: [],
+    tensors: [{ name: "big", type: 0, shape: [100n], offset: 0n, bytes: 4 }],
+  });
+  const result = await inspectFixtureHeader(fixture.bytes);
+  if (result.ok) throw new Error("Oversized GGUF tensor was accepted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    operation: "inspect_model_artifact",
+    failure: {
+      kind: "truncated",
+      format: "model",
+      offset: fixture.dataOffset,
+      field: "tensors.big.data_offset",
+      extent: { availableBytes: 4, requiredBytes: 400 },
+    },
   });
 });
 
@@ -1479,7 +1726,18 @@ it.each([
       else await handle.truncate(stringEnd);
       const malformed = await provider.inspect({ path, hash: "header" });
       if (malformed.ok) throw new Error("Missing GGUF framing was accepted");
-      expect.soft(malformed.error).toMatchObject(MALFORMED_TARGET);
+      expect.soft(malformed.error).toMatchObject({
+        ...MALFORMED_TARGET,
+        failure: {
+          kind: "truncated",
+          format: "model",
+          field: "directory",
+          extent: {
+            availableBytes: expect.any(Number),
+            requiredBytes: expect.any(Number),
+          },
+        },
+      });
 
       await handle.write(tail, 0, tail.length, stringEnd);
       if (following === "tensor descriptor")
@@ -1750,9 +2008,8 @@ it.each([
       await file.close();
     });
     const reader = new ModelHeaderReader(file, fixture.bytes.length);
-    const first = await reader.take(4);
     if (format === "GGUF") await new GgufHeader(reader).read();
-    else await readSafetensorsHeader(reader, first);
+    else await readSafetensorsHeader(reader, await reader.take(4));
     expect(await reader.finish(false)).toEqual({
       bytes_read: fixture.header.length,
       header_sha256: hash(fixture.header),
@@ -1920,16 +2177,24 @@ it("rejects impossible safetensors header and data extents before numeric conver
   }
 });
 
-it("rejects a tensor directory whose old 20-byte estimate fits but fixed fields do not", async () => {
+it("reports a tensor directory whose old 20-byte estimate fits but fixed fields do not as truncated", async () => {
   const header = Buffer.alloc(24);
   header.write("GGUF");
   header.writeUInt32LE(3, 4);
   header.writeBigUInt64LE(65537n, 8);
   const { provider, path } = await providerAt(header);
   await truncate(path, 24 + 65537 * 20);
-  expect(await provider.inspect({ path, hash: "header" })).toMatchObject({
-    ok: false,
-    error: MALFORMED_TARGET,
+  const result = await provider.inspect({ path, hash: "header" });
+  if (result.ok) throw new Error("Truncated tensor directory was admitted");
+  expect(result.error).toMatchObject({
+    ...MALFORMED_TARGET,
+    failure: {
+      kind: "truncated",
+      format: "model",
+      offset: 24,
+      field: "directory",
+      extent: { availableBytes: 1_310_740, requiredBytes: 1_572_888 },
+    },
   });
 });
 
@@ -1948,7 +2213,16 @@ it.each([false, true])(
       fixture.header.subarray(0, fixture.header.length - 5),
     );
     if (result.ok) throw new Error("Truncated GGUF directory admitted");
-    expect(result.error).toMatchObject(MALFORMED_TARGET);
+    expect(result.error).toMatchObject({
+      ...MALFORMED_TARGET,
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset: 41,
+        field: "directory",
+        extent: { availableBytes: 43, requiredBytes: 44 },
+      },
+    });
     expect(
       parseEvidence(result.error.partialObservation).normalized_result,
     ).toMatchObject({ declared_tensor_count: 2, tensor_declarations: [] });

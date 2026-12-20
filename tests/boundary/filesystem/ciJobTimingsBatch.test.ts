@@ -496,6 +496,45 @@ it.each([
   },
 );
 
+it("keeps oversized collection errors inside the failure report input budget", async () => {
+  const fixture = await createFixture([
+    {
+      workflow_runs: [
+        {
+          id: 42,
+          run_attempt: 1,
+          status: "completed",
+          created_at: new Date().toISOString(),
+        },
+      ],
+    },
+    { workflow_runs: [] },
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  const { manifestPath } = await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    collect: async () => {
+      throw new Error(
+        "command failed " + "x".repeat(5 * 1024 * 1024) + " HTTP 503",
+      );
+    },
+  });
+  const data = await readFile(manifestPath);
+  expect(data.byteLength).toBeLessThan(8 * 1024 * 1024);
+  const manifest = JSON.parse(data.toString("utf8"));
+  expect(manifest.runs[0].error).toMatch(
+    /^command failed .*\[truncated\].*HTTP 503$/u,
+  );
+  expect(manifest.errors[0].message).toBe(manifest.runs[0].error);
+  expect(
+    (await readFile(join(fixture.directory, "summary.md"))).byteLength,
+  ).toBeLessThan(1024 * 1024);
+});
+
 it("publishes a partial timing manifest when run inventory is throttled", async () => {
   const fixture = await createFixture([
     { error: "gh: You have exceeded a secondary rate limit. (HTTP 403)" },
@@ -510,6 +549,22 @@ it("publishes a partial timing manifest when run inventory is throttled", async 
   ]);
   const calls = (await readFile(fixture.calls, "utf8")).trim().split("\n");
   expect(calls).toHaveLength(1);
+});
+
+it("keeps multiline workflow errors in one summary item", async () => {
+  const error = "first\r\nsecond\rthird\nlast";
+  const fixture = await createFixture([{ error }, { workflow_runs: [] }]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.errors).toMatchObject([
+    { scope: "workflow:CI", message: expect.stringContaining(error) },
+  ]);
+  const summary = await readFile(join(fixture.directory, "summary.md"), "utf8");
+  expect(
+    summary
+      .split("\n")
+      .find((line) => line.startsWith("- Error (workflow:CI):")),
+  ).toContain("first second third last");
 });
 
 function completedJobs(
@@ -705,6 +760,25 @@ it("reports a short workflow inventory while still collecting valid observations
   ]);
 });
 
+it("keeps a complete 100-run workflow inventory complete at the first-page limit", async () => {
+  const recent = new Date().toISOString();
+  const workflowRuns = Array.from({ length: 100 }, (_, index) => ({
+    id: 52 + index,
+    run_attempt: 1,
+    status: "completed",
+    created_at: index === 0 ? recent : "2000-01-01T00:00:00.000Z",
+  }));
+  const fixture = await createFixture([
+    { total_count: 100, workflow_runs: workflowRuns },
+    { total_count: 0, workflow_runs: [] },
+    ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.runsListed).toBe(100);
+  expect(manifest.truncation).toEqual([]);
+});
+
 it.each([
   ["1", 1],
   [0, 1],
@@ -742,3 +816,37 @@ it.each([
     ]);
   },
 );
+
+it("admits scheduled CI evidence before newer PRs exhaust the deadline", async () => {
+  const start = Date.now();
+  const run = (id: number, event: string) => ({
+    id,
+    event,
+    status: "completed",
+    run_attempt: 1,
+    created_at: new Date(start - id * 1000).toISOString(),
+  });
+  const fixture = await createFixture([
+    { workflow_runs: [1, 2, 3, 4, 5].map((id) => run(id, "pull_request")) },
+    { workflow_runs: [] },
+    ["schedule", { workflow_runs: [run(7, "schedule"), run(6, "schedule")] }],
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  let clock = start;
+  const started: string[] = [];
+  await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    now: () => clock,
+    collect: async ({ runId }: { runId: string }) => {
+      started.push(runId);
+      await Promise.resolve();
+      clock = start + 240001;
+      return { report: { jobs: [] }, rawPath: "raw", reportPath: "report" };
+    },
+  });
+  expect(started).toEqual(["1", "2", "3", "6"]);
+});
