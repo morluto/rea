@@ -2370,6 +2370,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
 
+    def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="step">Step</h2>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html", "sections": []},
+                {"title": "Other", "path": "demo.html", "sections": [["Old", "old"]]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertIn("guide-search.json: duplicate guide path: demo.html", errors)
+            self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
+
     def test_inline_svg_style_urls_are_checked_outside_templates(self):
         from website_references import html_references
 
