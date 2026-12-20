@@ -30,6 +30,7 @@ DISCOVERY_PATHS = (SKILL_ARCHIVE_PATH, SKILL_INDEX_PATH, AI_CATALOG_PATH, ARD_PA
 
 
 SITEMAP_PATH = "sitemap.xml"
+GUIDE_INDEX_PATH = "guide-search.json"
 NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
 
 
@@ -222,7 +223,7 @@ def index_guide(site, edition, path, main, indexes):
     title_text = heading_text(title)
     if not title_text:
         return ""
-    target = edition / "guide-search.json"
+    target = edition / GUIDE_INDEX_PATH
     if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
@@ -233,7 +234,7 @@ def index_guide(site, edition, path, main, indexes):
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": sections,
     })
-    return "../" * len(parts) + "guide-search.json"
+    return "../" * len(parts) + GUIDE_INDEX_PATH
 
 
 def prepare_markdown(site):
@@ -310,6 +311,6 @@ def prepare_markdown(site):
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():
-        write_json(edition / "guide-search.json", guides)
+        write_json(edition / GUIDE_INDEX_PATH, guides)
     print(f"Prepared Markdown for {count} reading pages.")
     return indexable_paths

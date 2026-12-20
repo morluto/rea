@@ -1823,6 +1823,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
+    def test_new_page_preserves_guide_index_routes_across_editions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>", encoding="utf-8")
+            inventory = [{"code": "en"}, {"code": "fr"}]
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+            ):
+                for route in ("guide-search.json/demo", "FR/Guide-Search.JSON/notes"):
+                    with self.subTest(route=route), self.assertRaisesRegex(ValueError, "guide-search.json"):
+                        WEBSITE.new_page(root, route, "Guide", "Example")
+                self.assertFalse((root / "website/public").exists())
+                page = WEBSITE.new_page(root, "blog/guide-search.json/demo", "Guide", "Example")
+                self.assertTrue(page.is_file())
+
     def test_new_page_rejects_generated_file_ancestors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
