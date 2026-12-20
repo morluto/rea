@@ -549,6 +549,17 @@ it("selects only the signal capture lane for its MCP bindings", async () => {
   });
 });
 
+it("selects real source-map verification for its MCP binding", async () => {
+  expect(
+    await classifyPaths(["src/server/webSourceLocationToolBindings.ts"]),
+  ).toMatchObject({
+    web_source_map: true,
+    browser: false,
+    web_runtime: false,
+    web_network: false,
+  });
+});
+
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
   const reused = await classify(directory, base, base, "schedule", false, true);
