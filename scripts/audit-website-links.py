@@ -41,6 +41,7 @@ class GitHubTarget(NamedTuple):
     release_asset: str | None = None
     is_release: bool = False
     source_route: str | None = None
+    is_repository: bool = False
 
 
 SOURCE_ROUTE_LABELS = {
@@ -117,7 +118,7 @@ def github_target(url):
     if raw_parts is not None:
         return github_contents(repo, raw_parts, "raw", requires_directory=url_path_requires_directory(url.path))
     if len(parts) == 2:
-        return GitHubTarget(repo)
+        return GitHubTarget(repo, is_repository=True)
     kind = parts[2]
     if kind in ("blob", "tree"):
         return github_contents(repo, parts[3:], kind, requires_directory=url_path_requires_directory(url.path))
@@ -195,6 +196,10 @@ def probe_url(value):
             data = github_api(target.endpoint)
             if target.source_route is None and not isinstance(data, dict):
                 return dict(result, status="unknown", reason="Expected a GitHub API object")
+            if target.is_repository and (
+                data.get("private") is True or data.get("visibility") in ("private", "internal")
+            ):
+                return dict(result, status="broken", reason="GitHub repository is not publicly accessible")
             if target.source_route is not None:
                 label = SOURCE_ROUTE_LABELS[target.source_route]
                 if isinstance(data, list):
