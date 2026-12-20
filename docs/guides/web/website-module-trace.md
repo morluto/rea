@@ -60,10 +60,13 @@ capability limitations.
   inferred bundler IDs are excluded from native import claims.
 - Locations use UTF-16 offsets and columns, with one-based lines. Parse recovery
   diagnostics and unparseable input are explicit.
-- Query variants and fragments remain distinct. An exact reported URL is an
-  `exact-reported-url` candidate. A response URL stripped of its fragment is a
-  weaker `response-url-without-fragment` content candidate. Multiple captured
-  versions are all returned; the trace selects none as canonical.
+- An `exact-reported-url` candidate matches the entire resolved URL, including
+  its query and fragment. For the weaker `response-url-without-fragment` match,
+  REA removes the fragment from the **resolved import URL** and compares it
+  with the reported URL of each `scenario-response`. For example, an import
+  resolving to `dep.js?v=1#one` can match a response at `dep.js?v=1`, but
+  not a response at `dep.js?v=1#two` or a `page-script` at `dep.js?v=1`.
+  All matching versions are returned. The trace selects none as canonical.
 - Candidate metadata remains reported capture evidence; only the selected
   source's bytes are reverified. Missing/lazy targets can resolve successfully
   with no captured candidate. Every relationship reports execution as unknown.

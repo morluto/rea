@@ -97,6 +97,22 @@ facts for that selection. Read declarations for source metadata and load edges
 for the selected candidate; there is no derived package `renderer` alias.
 Previously retained Evidence keeps its original properties.
 
+### Diagnose a missing renderer entry
+
+REA chooses the field before resolving its path. Suppose the package declares
+`"renderer": "missing.js"` and `"browser": "browser.js"`, and only
+`browser.js` exists. Run `rea analyze-javascript-application ./app --detail complete --json`
+and inspect the `loads` edges in `normalized_result.graph.edges` whose
+`properties.resolution_context` is `package-entrypoint`. The renderer edge
+still reports `source_field: "renderer"`, `resolution_status: "not-found"`
+and `resolved_path: null`. A separate resolved `main` edge describes the
+main process only.
+
+An empty `"renderer": ""` changes the selection. In the same example the
+edge then reports `source_field: "browser"` and `resolved_path: "browser.js"`.
+Check the selected field before concluding that the package lacks a
+browser script.
+
 ## Select sources before analysis
 
 Explicit `source_paths` retain the acquisition owner's requested order, including
@@ -1373,7 +1389,16 @@ Opaque identities never stand in for inventory paths and cannot collide with
 literal base, target or capture text.
 
 HTML script references resolve to exact inventoried files after applying the
-document base and query/fragment rules. As in a browser, the script URL and base
+base in effect at each script and the query/fragment rules. A later
+`<base href>` does not change an earlier reference. For example, suppose
+`index.html` at the artifact root contains `<script src="app.js"></script>`
+both before and after `<base href="./assets/">`. If both files exist, the
+earlier script resolves to `app.js` and the later one to `assets/app.js`.
+Compare `properties.base_href` and `properties.resolved_path` on the
+`loads` edges in `normalized_result.graph.edges` to distinguish references
+with the same `script_path`.
+
+As in a browser, the script URL and base
 href are read without surrounding whitespace or embedded tabs and newlines, and
 their percent-encoded path bytes are decoded; encoded dot and separator bytes
 are still rejected. CommonJS module lookups retain extension and directory

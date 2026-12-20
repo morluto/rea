@@ -241,6 +241,7 @@ export interface ArtifactReader {
     | "sqlite"
     | "hermes-bytecode"
     | "windows-shortcut"
+    | "plist"
     | "dds"
     | "glb"
     | "ktx"

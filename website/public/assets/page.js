@@ -3,6 +3,7 @@ function headingLabel(heading) {
     if (
       parent.nodeType === 1 &&
       (parent.hidden ||
+        parent.inert ||
         parent.getAttribute?.("aria-hidden") === "true" ||
         (parent.tagName === "DETAILS" &&
           !parent.open &&
@@ -15,8 +16,9 @@ function headingLabel(heading) {
   if (!heading.childNodes) return heading.textContent.trim();
   const collect = (node) => {
     if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || node.hidden) return "";
+    if (node.nodeType !== 1 || node.hidden || node.inert) return "";
     if (node.getAttribute("aria-hidden") === "true") return "";
+    if (["script", "style", "noscript"].includes(node.localName)) return "";
     if (node.tagName === "BR") return " ";
     if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
     return Array.from(node.childNodes, collect).join("");
@@ -111,13 +113,13 @@ function initializeSectionEnhancements(t) {
     labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
-      const url = new URL(`#${section.id}`, window.location.href).href;
-
+      const url = new URL(sectionFragment(section), window.location.href).href;
       window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
       const revision = ++copyRevision;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(
+      const write = copySectionLink(url);
+      if (write) {
+        write.then(
           () => {
             if (revision === copyRevision) announce(t("Link copied"));
           },
@@ -160,7 +162,7 @@ function initializeSectionEnhancements(t) {
 
   headings.forEach(({ section, text }) => {
     const item = createElement("li");
-    const link = createElement("a", "", { href: `#${section.id}` });
+    const link = createElement("a", "", { href: sectionFragment(section) });
     link.textContent = text;
     item.appendChild(link);
     list.appendChild(item);
@@ -229,8 +231,23 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
+  document.addEventListener("toggle", scheduleUpdate, true);
+  if ("ResizeObserver" in window)
+    new ResizeObserver(scheduleUpdate).observe(article);
   updateCurrent();
   return relabel;
+}
+
+function copySectionLink(url) {
+  try {
+    return navigator.clipboard?.writeText?.(url);
+  } catch {
+    return undefined;
+  }
+}
+
+function sectionFragment({ id }) {
+  return "#" + (id.includes(":~:") ? encodeURIComponent(id) : id);
 }
 
 function initializePageEnhancements() {

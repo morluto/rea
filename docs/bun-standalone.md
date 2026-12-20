@@ -14,9 +14,14 @@ In MCP, open the executable with `open_binary`, then call `inspect_artifact`.
 Use `detail: "summary"` for large graphs and `inspect_analysis_view` to page retained
 Evidence. The root metadata's `entry_point_logical_path` is the reader-owned
 location of its entry module. Use it as an inventory `logical_paths` filter,
-then read selected node fields with the returned content identity. This also
-works for names mapped to indexed extraction paths. The complete Evidence stays
-retained; no source-name normalization is needed in the caller.
+including for names mapped to indexed extraction paths.
+
+A path can match several occurrences. For example, if modules 0 and 1 both
+declare `/$bunfs/a.js` and `entry_point_id` is 1, both appear at `$bunfs/a.js`.
+Select the occurrence whose `format_metadata.index` matches `entry_point_id`
+and whose `region` is `contents`. The entry module's sourcemap also carries
+`entry_point: true` when present. Use the selected occurrence's content
+identity to read its node fields.
 
 Bun standalone inspection and extraction use the
 [agent result budget and recovery rules](reference/limits-and-recovery.md#agent-result-budget).

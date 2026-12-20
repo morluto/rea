@@ -144,6 +144,24 @@ Each candidate includes `raw_binary_support`:
   `execute_rizin_command` inspection when `raw-binary` does not admit the target
   and the candidate's decoder bit width is known.
 
+## Check the scan range before relying on ELF consensus
+
+Read `coverage.examined_bytes` and `coverage.total_bytes` alongside
+`elf_census.consensus`. A unanimous result can describe only a prefix.
+For example, consider a 128-byte input containing two little-endian
+ELF64 headers, one for x86-64 at offset 0 and one for AArch64 at offset 64.
+
+```sh
+rea inspect-firmware-architecture-candidates mixed.bin --max-scan-bytes 64 --json
+rea inspect-firmware-architecture-candidates mixed.bin --max-scan-bytes 128 --json
+```
+
+The first scan reports `candidates_found` and `unanimous` with partial
+coverage. The second finds one header for each architecture. Consensus
+becomes `mixed` and the overall status becomes `unknown` because no other
+detector supplies a candidate. Increasing `--max-file-bytes` alone leaves
+the scan range unchanged.
+
 ## Budgets and recovery
 
 | Parameter        | Default | Minimum | Ceiling | Controls                                                       |

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -49,6 +49,8 @@ if (await pathExists(join(root, "src"))) {
   ]);
 } else {
   for (const path of [
+    "scripts/rea.mjs",
+    "scripts/plugin-mcp-launcher.mjs",
     "scripts/lib/cli-compiled-runtime.mjs",
     "scripts/lib/cli-process-environment.mjs",
     "scripts/lib/runtime-admission.mjs",
@@ -63,6 +65,9 @@ if (await pathExists(join(root, "src"))) {
     "dist/cli.js",
     "dist/cli/cliOutput.js",
     "skills/reverse-engineer-anything/SKILL.md",
-  ])
-    await access(join(root, path));
+  ]) {
+    const file = await stat(join(root, path));
+    if (!file.isFile() || file.size === 0)
+      throw new Error(`Incomplete package artifact: ${path}`);
+  }
 }

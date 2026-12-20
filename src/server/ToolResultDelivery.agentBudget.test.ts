@@ -766,3 +766,46 @@ it("scans a retained link when its escaped size may exceed either limit", async 
     serialize.mockRestore();
   }
 });
+
+it("keeps an intact short remediation action when bounding an over-budget MCP failure message", () => {
+  const ledger = new EvidenceLedger();
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record: (value) => ledger.record(value),
+  };
+  const remediation = "Reduce the requested range and retry.";
+  const result = runMcpToolRequest(request, () =>
+    createToolResultDelivery(64 * 1024 * 1024, {
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+        MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+      ),
+    }).toErrorToolResult(
+      new AnalysisResourceConstraintError(
+        contract.name,
+        "capacity",
+        `Budget failure diagnostic: ${"d".repeat(12_000)}`,
+        null,
+        { remediationAction: remediation },
+      ),
+      false,
+    ),
+  );
+  expect(result.isError).toBe(true);
+  const text = (result.content[0] as { readonly text: string }).text;
+  expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+    MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  );
+  const { error } = JSON.parse(text) as {
+    readonly error: {
+      readonly message: string;
+      readonly remediation: { readonly action: string };
+      readonly details: { readonly truncated_fields?: readonly string[] };
+    };
+  };
+  expect(error.message.endsWith("…")).toBe(true);
+  expect(error.remediation.action).toBe(remediation);
+  expect(error.details.truncated_fields).toEqual(["message"]);
+  expect(ledger.statistics().evidenceRecords).toBe(1);
+});

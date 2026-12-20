@@ -36,6 +36,21 @@ contents. Website verification compares every ZIP entry to its source file and
 rejects extra entries. The recorded digests below identify the original analysis
 checkpoint; subsequent metadata changes and checks are recorded separately.
 
+### Current CLI and MCP check
+
+On 20 December 2026, REA 7.2.0 and Node.js 24.24.0 on macOS arm64
+analyzed the six files from the [walkthrough fixture](https://github.com/morluto/rea/tree/1ad316f7b9dcba50e1a3947a5affd4d02248401c/website/public/examples/notes-electron).
+The generated download had SHA-256
+`9330aff104ede33e4e1517b1c50b479f0432b66eada4e01e4f3f3587e7a6ee5b`.
+Each extracted file matched its source.
+
+Default CLI output pointed to a saved record. Adding `--detail complete`
+returned the graph and the five IPC counts shown in the guide. With the
+same input, automatic format selection and complete detail, the stdio MCP
+tool returned the same Evidence ID and all 44 graph edges matched. Both
+parsed four JavaScript files with zero parse failures. The matching
+`exposes`, `invokes` and `handles` edges are static findings.
+
 ## First-investigation formatter check
 
 The first-investigation page reuses the unchanged Electron fixture and recorded

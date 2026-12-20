@@ -1687,6 +1687,7 @@ it("requires executed Python analysis-efficiency cases while allowing optional s
   }
   const directory = join(root, "tests", "support", "analysis-efficiency");
   await mkdir(directory, { recursive: true });
+  await mkdir(join(directory, "test_archive-old.py"));
   const testFile = join(directory, "test_example.py");
   const run = () =>
     execute("python3", ["scripts/run-python-tests.py"], { cwd: root });
@@ -1726,6 +1727,18 @@ it("requires executed Python analysis-efficiency cases while allowing optional s
   await expect(run()).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringContaining("subtest failed"),
+  });
+
+  await writeFile(testFile, passing);
+  await writeFile(
+    join(directory, "test_example-case.py"),
+    passing.replace("pass", "self.fail('missed test')"),
+  );
+  await expect(run()).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /undiscoverable_analysis_efficiency_tests.*test_example-case\.py.*unittest discovery.*underscores/u,
+    ),
   });
 });
 

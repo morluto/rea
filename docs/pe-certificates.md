@@ -25,8 +25,15 @@ preserve that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `table` is the file-offset security directory, or `null` when the directory is
-absent or zero. Each `entries[]` item reports `WIN_CERTIFICATE` length,
-revision, type, and the payload SHA-256.
+absent or both its file offset and size are zero. Each `entries[]` item reports
+`WIN_CERTIFICATE` length, revision, type, and the payload SHA-256.
+
+Check both directory fields when diagnosing a missing table. For example,
+a PE32 image can declare a 16-byte table at file offset 512. Clearing
+either field alone produces `unsupported_target` with
+`details.failure_kind` set to `malformed`. With both fields zero,
+inspection reports `table: null` and `coverage.examined_entries: 0` even
+if the original 16 bytes remain in the file.
 
 Type-2 entries may count their zero alignment padding in `dwLength`. The PE
 entry owner accepts only the exact gap to the next eight-byte boundary after

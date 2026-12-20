@@ -21,14 +21,22 @@ record in both text and structured content. Read
 `structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
-as an upstream tool's original report, and is `null` when there is none. The same
-record is retained in the session bundle. `analysis_profile` is always present:
+as an upstream tool's original report, and is `null` when there is none.
+When REA retains the result, the session bundle contains the same record.
+`analysis_profile` is always present:
 a concrete profile object or `null`; either value participates in semantic
 identity. Records omitting this field are rejected. Pass the returned Evidence
 directly to a compatible comparison tool: complete `analyze_function` Evidence
 can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
+
+To page through retained Evidence without adding page records to the bundle,
+call `inspect_analysis_view` with a `retained-evidence` source, an
+`evidence-json` view and `retain_page: false`. The reply carries the page's own
+Evidence ID. For the next request, keep the parent ID in `source.evidence_id`
+and copy `normalized_result.coverage.next_offset` into `view.offset`. A null
+offset ends the sequence.
 
 Every successful result an REA tool returns puts all of its facts in
 `structuredContent`, and its first text block is the serialization of that
@@ -974,7 +982,7 @@ After `open_binary` selects a standalone class, call `inspect_jvm_members`
 with `{"table":"methods","offset":0,"limit":8}` or select `"fields"`.
 Use a class extracted from a JAR when needed. DEX uses the Android tools.
 Each call checks the selected file against its admitted digest and reads
-declarations without loading any Java code.
+the selected table without loading any Java code.
 
 Table order, constant-pool indexes, raw flags and original declaration byte
 ranges come from the class. Names and descriptors are decoded from JVM
@@ -982,12 +990,29 @@ modified UTF-8. A decoding failure leaves the affected value null and
 preserves the other observations. Flag labels depend on the table and class
 version. The descriptor identifies overloads without inferring source types.
 
-Supply `name` or `descriptor` for an exact, case-sensitive match, or both
-to select one signature, for example
+Use `{"table":"interfaces","name":"java/lang/Runnable"}` to check for a
+direct interface by its exact internal name. Omit `name` to page through
+the interfaces in declaration order.
+Each two-byte entry points to a class constant at `class_index`, whose
+`name_index` points to the internal name. Inherited interfaces require
+inspecting the relevant parent classes or interfaces separately.
+
+Use `{"table":"class_constants","name":"[Ljava/lang/String;"}` to find
+class constants for an array of strings. Omit `name` to page through all
+`CONSTANT_Class` entries, including the class itself and repeated names.
+`index` counts those entries from zero in pool order. `class_index` is
+the original one-based pool slot. The three-byte range covers the tag
+and the two-byte `name_index`. Names can be internal names or array
+descriptors. An unused entry can still appear, and a type mentioned
+only in a descriptor can be absent. This table cannot establish the
+classpath or which classes were loaded.
+
+For fields, methods and references, supply `name` or `descriptor` for an
+exact, case-sensitive match, or both to select one signature, for example
 `{"table":"methods","name":"read","descriptor":"(I)V"}`. Offsets and
 `coverage.total` count confirmed matches. Each row keeps its original
 table index. With filters, `filter_coverage.table_total` counts all
-declarations and `filter_coverage.unresolved` counts rows where undecodable
+rows and `filter_coverage.unresolved` counts rows where undecodable
 text prevented a decision. Omit the filters to see those rows.
 
 For methods, set `include_bytecode` to true to inspect the original
@@ -1004,6 +1029,23 @@ The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.
 Continue at `coverage.next_offset` until null. Each request produces Evidence
 for that selection. The declaration range includes its attributes.
+
+### Symbolic JVM references
+
+Use `{"table":"references","name":"read","descriptor":"()I"}` to inspect
+symbolic field, method and interface method references in pool order.
+`index` counts only these references from zero. `constant_pool_index`
+is the original one-based slot. Each row preserves the five-byte range,
+the class and name-and-type indexes, and the indexes of the three UTF-8
+values. The `owner` is the class or interface the entry names. A reference
+can be unused or repeated. This table does not resolve a dependency or
+identify instructions, call sites or dynamic targets.
+
+On the references table, `owner` filters by the exact symbolic name.
+For example, `{"table":"references","owner":"java/lang/StringBuilder"}`
+selects references to that class. Combine it with `name` and `descriptor`
+for one member. The query compares decoded names exactly. It does not
+search supertypes, convert dotted names or load dependencies.
 
 ## Offline Windows event log records
 
@@ -2413,6 +2455,10 @@ An output root inside the source directory, including a symlink alias, is refuse
 For one class in a complete JAR inventory, use
 `{"jar_class":{"internal_name":"app/Main","java_release":17}}`.
 Supply the case-sensitive slash-separated name without a `.class` suffix.
+For a set of classes at the same release, `internal_name` can be a nonempty
+array of distinct names such as `["app/Main","app/Main$Options"]`. Each name
+must resolve to a distinct regular file. REA resolves the entire selection
+before creating output and lists the files by relative path.
 Java 8 selects the base entry. With a multi-release manifest, later releases
 select the highest eligible stored version, falling back to the base entry
 when no version applies. An unresolved manifest decision, an ambiguous

@@ -1,7 +1,11 @@
 import { open, readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { inspectSqliteDatabaseInputSchema } from "../domain/sqlite/sqliteDatabase.js";
-import { foreignHeaderPrefix, SQLITE_HEADER } from "../domain/sqliteFormat.js";
+import {
+  foreignHeaderPrefix,
+  SQLITE_DATABASE_HEADER_BYTES,
+  SQLITE_HEADER,
+} from "../domain/sqliteFormat.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { withOwnedFileHandle } from "../filesystem/OwnedRegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
@@ -18,7 +22,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
-const SQLITE_DATABASE_HEADER_BYTES = 100;
 
 type RejectedHeader =
   | { readonly reason: "unrecognized" | "malformed" }

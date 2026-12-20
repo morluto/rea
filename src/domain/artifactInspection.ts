@@ -29,6 +29,7 @@ import {
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
+import { jarLookup } from "./java/jarClassSelection.js";
 import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
@@ -552,6 +553,18 @@ const bfltProbes = (
   ];
 };
 
+const jvmExtractionHint = (inventory: ArtifactInventoryResult): string => {
+  if (inventory.manifest.root_format !== "jar")
+    return "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.";
+  const { storedName } = jarLookup(inventory);
+  const hasClassFile = inventory.occurrences.some(
+    (row) => row.entry_kind === "file" && storedName(row)?.endsWith(".class"),
+  );
+  return hasClassFile
+    ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+    : "Use occurrence_ids from the inventory to extract files, then open each extracted file separately.";
+};
+
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
@@ -576,13 +589,7 @@ const zipPackageProbes = (
       (row) => row.parent_occurrence_id !== null && row.entry_kind === "file",
     )
   )
-    probes.push(
-      extractionProbe(
-        format === "jar"
-          ? 'Use jar_class with a JVM internal name and Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
-          : "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.",
-      ),
-    );
+    probes.push(extractionProbe(jvmExtractionHint(inventory)));
   return probes;
 };
 
@@ -838,7 +845,7 @@ const STANDALONE_FORMAT_READERS = {
   "jvm-class": {
     operation: "inspect_jvm_members",
     rationale:
-      'Open this class with open_binary and select table "methods" or "fields" for exact declarations, descriptors and byte ranges without loading the class.',
+      'Open this class with open_binary. Select "fields", "methods" or "interfaces" for declarations, "class_constants" for stored class and array names, or "references" for symbolic member references. Each table includes original byte ranges.',
   },
   evtx: {
     operation: "inspect_evtx_archive",

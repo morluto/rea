@@ -1,32 +1,48 @@
+import { join } from "node:path";
 import { expect, it } from "vitest";
-import { SQLITE_HEADER } from "../domain/sqliteFormat.js";
+import {
+  SQLITE_DATABASE_HEADER_BYTES,
+  SQLITE_HEADER,
+} from "../domain/sqliteFormat.js";
 import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
-import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { writeDatabaseFixture } from "../../tests/fixtures/sqlite/writeDatabase.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
 
-it("rejects a SQLite file ending at its signature as a truncated header", async () => {
-  const path = await createTestTempFile(
-    "rea-sqlite-header-cut-",
-    "cut.sqlite",
-    Buffer.from(SQLITE_HEADER, "latin1"),
-  );
-  await expect(inventoryArtifact(path)).rejects.toMatchObject({
-    reason: "truncated",
-    parseFailure: {
-      kind: "truncated",
-      format: "sqlite",
-      field: "header",
-      offset: 0,
-      extent: { availableBytes: SQLITE_HEADER.length, requiredBytes: 100 },
-    },
-  });
-});
+it.each([SQLITE_HEADER.length, SQLITE_DATABASE_HEADER_BYTES - 1])(
+  "reports %i SQLite bytes as a truncated header",
+  async (length) => {
+    const bytes = Buffer.alloc(length);
+    bytes.write(SQLITE_HEADER, "latin1");
+    const path = await createTestTempFile(
+      "rea-sqlite-header-cut-",
+      "cut.sqlite",
+      bytes,
+    );
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "sqlite",
+        field: "header",
+        offset: 0,
+        extent: {
+          availableBytes: length,
+          requiredBytes: SQLITE_DATABASE_HEADER_BYTES,
+        },
+      },
+    });
+  },
+);
 
-it("keeps a complete SQLite header at root coverage", async () => {
-  const path = await createTestTempFile(
-    "rea-sqlite-header-full-",
+it("keeps complete root coverage for a SQLite database", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-sqlite-header-full-"),
     "complete.sqlite",
-    Buffer.concat([Buffer.from(SQLITE_HEADER, "latin1"), Buffer.alloc(84)]),
   );
+  writeDatabaseFixture(path, "CREATE TABLE records (id INTEGER PRIMARY KEY)");
   const result = await inventoryArtifact(path);
   expect(result.manifest.root_format).toBe("sqlite");
   expect(result.coverage).toEqual({ scope: "root", status: "complete" });

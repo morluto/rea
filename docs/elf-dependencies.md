@@ -66,6 +66,13 @@ address alone, decoding stays inside the starting load's contiguous
 file-mapped prefix. A conflict later in that span leaves earlier complete
 records available and limits the reported range to the admitted bytes.
 
+Check `coverage.status` before interpreting an empty `imports` array. On a
+stripped image without `SHT_DYNSYM`, REA needs a symbol count from `DT_HASH`
+or `DT_GNU_HASH`. If both are missing, or the only hash table is a GNU table
+with all buckets empty, REA reports `partial` coverage and a
+`table_unavailable` issue for the symbol count. The `needed` array can still
+list every declared library even though the imports remain unknown.
+
 A missing `PT_DYNAMIC` is an observed empty load-time dependency inventory. It
 is not proof another overlay or container carried dynamic linking metadata.
 `DT_*` entries are the load-time facts. A section header can locate a table
@@ -101,7 +108,12 @@ ELF declaration reader. Invalid escape values and tables that extend past the
 file are rejected before an inventory is returned. Header traversal uses
 64 KiB batches and yields between them for cancellation. Section lookup retains
 only the table kinds used by the inventory and follows string-table links by
-their original section indices.
+their original section indices. A file shorter than the four-byte magic that
+matches it as far as it goes, or an ELF file that ends before its 16-byte
+identification or its 52-byte (ELF32) or 64-byte (ELF64) header, is `truncated`
+at `offset: 0` with `field` `identification` or `header` and the available and
+required byte counts. A shorter file that differs from the magic is
+`unrecognized`.
 
 Each dynamic string and `PT_INTERP` path is scanned for its terminator across at
 most 65536 bytes. A scan-limit issue means the admitted extent continues beyond

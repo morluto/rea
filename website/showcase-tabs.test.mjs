@@ -102,6 +102,22 @@ await test("showcase arrow keys move visually left and right in each edition", a
         );
         assert.equal(await start.getAttribute("aria-selected"), "true");
       }
+      await start.evaluate(() => {
+        const cancel = (event) => event.preventDefault();
+        document.addEventListener("keydown", cancel, {
+          capture: true,
+          once: true,
+        });
+        document.addEventListener("click", cancel, {
+          capture: true,
+          once: true,
+        });
+      });
+      await start.press("ArrowRight");
+      assert.equal(await start.getAttribute("aria-selected"), "true");
+      assert.ok(await start.evaluate((el) => el === document.activeElement));
+      await tab(right).click();
+      assert.equal(await start.getAttribute("aria-selected"), "true");
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],
@@ -135,6 +151,33 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
   assert.deepEqual(await progressAnimations(page), []);
   await setMotion(page, "no-preference");
   assert.deepEqual(await progressAnimations(page), ["running"]);
+  await t.test(
+    "canceled tab interactions keep the same rotation running",
+    async () => {
+      const results = await page
+        .locator(".showcase-progress")
+        .evaluate((progress) => {
+          const [animation] = progress.getAnimations();
+          const tab = document.querySelector("#showcase-tab-dino");
+          return [
+            new MouseEvent("click", { bubbles: true, cancelable: true }),
+            new KeyboardEvent("keydown", {
+              key: "ArrowRight",
+              bubbles: true,
+              cancelable: true,
+            }),
+          ].map((event) => {
+            event.preventDefault();
+            tab.dispatchEvent(event);
+            return (
+              progress.getAnimations()[0] === animation &&
+              animation.playState === "running"
+            );
+          });
+        });
+      assert.deepEqual(results, [true, true]);
+    },
+  );
   const initial = await page
     .locator('[role="tab"][aria-selected="true"]')
     .getAttribute("id");
@@ -446,7 +489,12 @@ await test("late translations preserve the current percent calculation", async (
 const aegisBody = (messages = {}) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
 
-async function openAegis(browser, messages = {}, translations = true) {
+async function openAegis(
+  browser,
+  messages = {},
+  translations = true,
+  calculation,
+) {
   const page = await browser.newPage();
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -458,6 +506,12 @@ async function openAegis(browser, messages = {}, translations = true) {
       });
     const name = url.pathname.split("/").pop();
     const assets = ["aegis-demo.js", "aegis-otp.js", "i18n.js"];
+    if (name === "aegis-otp.js" && calculation !== undefined) {
+      return route.fulfill({
+        contentType: "text/javascript",
+        body: calculation,
+      });
+    }
     if (url.pathname === "/showcase/aegis/test-vectors.json") {
       return route.fulfill({
         path: fileURLToPath(
@@ -683,5 +737,77 @@ await test("Aegis reference checks keep keyboard focus and ignore repeated activ
   assert.ok(await check.isEnabled());
   assert.ok(
     await check.evaluate((button) => document.activeElement === button),
+  );
+});
+
+await test("Aegis recalculates a restored clock on history navigation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser);
+  await page.route(origin + "/other", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
+  );
+  const clock = page.getByRole("slider");
+  await clock.press("End");
+  const seconds = page.locator("[data-aegis-seconds]");
+  await seconds.filter({ hasText: "120" }).waitFor({ timeout: 3000 });
+  const code = await page.locator("[data-aegis-code]").textContent();
+  await page.goto(origin + "/other");
+  await page.goBack();
+  await seconds.filter({ hasText: "120" }).waitFor({ timeout: 3000 });
+  assert.equal(await page.locator("[data-aegis-code]").textContent(), code);
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "120 seconds, time block 4",
+  );
+  assert.equal(await clock.inputValue(), "120");
+});
+
+await test("Aegis reconciles restoration before the first calculation finishes", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(
+    browser,
+    {},
+    false,
+    `
+    export async function generateExampleCode(seconds) {
+      if (seconds === 59) {
+        document.documentElement.dataset.initialCalculation = "pending";
+        await new Promise((resolve) => {
+          window.addEventListener("release-initial-calculation", resolve, { once: true });
+        });
+      }
+      return "fixture-" + seconds;
+    }
+  `,
+  );
+  await page.waitForFunction(
+    () => document.documentElement.dataset.initialCalculation === "pending",
+    undefined,
+    { timeout: 3000 },
+  );
+  const clock = page.getByRole("slider");
+  await clock.evaluate((element) => {
+    element.value = "120";
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    window.dispatchEvent(new Event("release-initial-calculation"));
+  });
+  const seconds = page.locator("[data-aegis-seconds]");
+  await seconds.filter({ hasText: "120" }).waitFor({ timeout: 3000 });
+  assert.equal(await clock.inputValue(), "120");
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "120 seconds, time block 4",
+  );
+  assert.equal(
+    await page.locator("[data-aegis-code]").textContent(),
+    "fixture-120",
   );
 });
