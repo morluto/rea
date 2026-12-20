@@ -1148,6 +1148,8 @@
 
 - Skip character-by-character sizing for text pages guaranteed to fit the response budget.
 
+- Report ASAR header bytes after the JSON header and its 4-byte alignment padding as unknown coverage while keeping the listed members. Thanks @Plastic-time.
+
 - Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
 
 - Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs, filtering them as you type and using native string sorting for the matches.
