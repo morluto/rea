@@ -164,6 +164,21 @@ recorded `imageOffset`, in decimal and hexadecimal. An unjoined frame reports
 a reason instead; an unknown image UUID, an absent `imageIndex` row, and a
 frame without `imageOffset` all stay unjoined rather than treated as aligned.
 
+Check `join.frames[].status` before using a static address.
+For example, run `rea inspect-apple-ips report.ips --join-path App --json`
+with a matching armv7 UUID, an image base of `0x8000`, a Mach-O
+`__TEXT` vmaddr of `0x1000` and a frame at `imageOffset: 96`.
+Changing only the image source gives these results.
+
+| Image source | `join.status` | Frame `runtime_address.hex` | Join frame status | Static address |
+| ------------ | ------------- | --------------------------- | ----------------- | -------------- |
+| `P`          | `selected`    | `0x8060`                    | `joined`          | `0x1060`       |
+| `S`          | `selected`    | `0x8060`                    | `unjoined`        | `null`         |
+
+The second report keeps the runtime address. Check `join.limitations`
+for the shared-cache explanation before using a standalone image to
+interpret the frame.
+
 An artifact that is not a Mach-O image or FAT container reports
 `join.status: "unreadable"` with a typed reason and leaves every report fact
 intact. Symbol names printed inside the report stay recorded claims. Function

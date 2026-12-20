@@ -358,6 +358,30 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             self.assertEqual(page.read_text(), "previous")
             self.assertFalse((preview / "report.json").exists())
 
+    def test_link_report_protects_resolved_site_directories_before_discovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            for name in ("public", "_site"):
+                actual = root / name
+                actual.mkdir()
+                alias = root / "website" / name
+                alias.symlink_to(actual, target_is_directory=True)
+                target = actual / "guide-search.json"
+                target.write_text("original")
+                for path in (target, alias / target.name):
+                    with (
+                        self.subTest(path=path),
+                        patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                        patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                        patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                        contextlib.redirect_stderr(io.StringIO()),
+                        self.assertRaises(SystemExit),
+                    ):
+                        AUDIT.main()
+                    discover.assert_not_called()
+                    self.assertEqual(target.read_text(), "original")
+
     def test_link_report_cannot_replace_publication_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -784,6 +808,14 @@ class WebsiteSearchChecks(unittest.TestCase):
         data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/setup/")
         self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guides", "Setup"])
         self.assertEqual(data["itemListElement"][0]["item"], "https://rea.tools/")
+
+    def test_breadcrumb_metadata_preserves_explicit_empty_query_and_fragment(self):
+        source = ('<p class="breadcrumb"><a href="/?">Home</a> / <a href="../?#topics">Topics</a>'
+                  ' / <a href="list?q=why?#">List</a> / Demo</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/demo/")
+        self.assertEqual([item["item"] for item in data["itemListElement"][:-1]], [
+            "https://rea.tools/?", "https://rea.tools/guides/?#topics", "https://rea.tools/guides/demo/list?q=why?#",
+        ])
 
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
@@ -1369,6 +1401,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"Notes example ZIP needs a regular file: {members[0].filename}",
             ])
 
+    def test_notes_download_rejects_dos_directory_flags_with_matching_bytes(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"same")
+            PREPARE.prepare_notes_example(site)
+            path = site / PREPARE.NOTES_DOWNLOAD_PATH
+            with ZipFile(path) as archive:
+                members = archive.infolist()
+            members[0].create_system = members[1].create_system = 0
+            members[0].external_attr = 0x10
+            members[1].external_attr = 0x20
+            members[2].external_attr |= 0x10
+            with ZipFile(path, "w") as archive:
+                for member in members:
+                    archive.writestr(member, b"same")
+            self.assertCountEqual(VERIFY.check_example_archive(site), [
+                f"Notes example ZIP needs a regular file: {member.filename}" for member in (members[0], members[2])
+            ])
+
     def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
         from zipfile import ZipFile
 
@@ -1585,6 +1641,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             translated_units = [unit[1] for unit in prose_units(source, "contributors/index.html")]
             for person in people:
                 self.assertFalse(any(person["login"] in unit for unit in translated_units))
+
+    def test_commit_authors_reject_colliding_non_integer_ids_before_deduplication(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        commit = json.dumps({"sha": sha, "author": author})
+        for identity in (True, 1.0):
+            other = {**author, "id": identity, "login": "other"}
+            authors = {"totalCount": 1, "nodes": [{"user": other}]}
+            history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": authors}]}
+            page = {"data": {"repository": {"object": {"history": history}}}}
+            with (
+                self.subTest(identity=identity),
+                patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": sha}}, [page]]),
+                patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+                self.assertRaisesRegex(ValueError, "Contributor ID"),
+            ):
+                WEBSITE.collect_contributors()
 
     def test_commit_authors_from_both_sources_are_credited_once_per_commit(self):
         people = json.loads((ROOT / "website/public/contributors/people.json").read_text())["contributors"][:3]
@@ -2042,6 +2116,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn(".github/workflows", errors[0])
                     self.assertIn(str(failure), errors[0])
 
+    def test_bad_workflow_nesting_does_not_hide_a_second_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "broken.yml").write_text("jobs: " + "[" * 1200 + "]" * 1200)
+            for name in ("extra.yaml", "website-pages.yml"):
+                (workflows / name).write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("broken.yml" in e for e in errors))
+            self.assertTrue(any("extra.yaml" in e and "website-pages.yml" in e for e in errors))
+
     def test_bad_workflow_timestamp_keeps_other_publisher_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2374,6 +2460,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 WEBSITE.new_page(root, "demo", "Demo", "Guide")
             self.assertEqual(page.read_text(), "Another author's draft")
 
+    def test_new_page_rejects_linked_route_directories(self):
+        for route in ("demo", "fr/demo"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/public"
+                target = site / "other"
+                target.mkdir(parents=True)
+                link = site / route
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to(target, target_is_directory=True)
+                templates = root / "website/templates"
+                templates.mkdir()
+                (templates / "page.html").write_text("<main>$title</main>")
+                inventory = [{"code": "en"}, {"code": "fr"}]
+                with patch.object(website_i18n, "languages", return_value=inventory), patch.object(
+                    WEBSITE, "shared_blocks", return_value={}
+                ), self.assertRaisesRegex(ValueError, "link"):
+                    WEBSITE.new_page(root, "demo", "Demo", "Guide")
+                self.assertFalse((target / "index.html").exists())
+                self.assertFalse((site / "demo/index.html").exists())
+
     def test_new_page_preserves_dangling_html_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2394,6 +2501,29 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertFalse(page.with_name("reserved.html").exists())
                 page.unlink()
                 self.assertFalse((site / "demo/index.html").exists())
+
+    def test_new_page_rejects_a_shared_download_with_mixed_case_html(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+            ):
+                for route, prefix in (("one", ""), ("two", "fr")):
+                    existing = site / prefix / route / "index.HtMl"
+                    existing.parent.mkdir(parents=True)
+                    existing.write_text("<main>Existing</main>")
+                    if existing.with_suffix(".html").exists():
+                        self.skipTest("Requires case-sensitive filenames")
+                    with self.assertRaisesRegex(ValueError, "index.md"):
+                        WEBSITE.new_page(root, route, "Demo", "Guide")
+                    self.assertFalse((site / route / "index.html").exists())
+                    self.assertEqual(existing.read_text(), "<main>Existing</main>")
+                self.assertTrue(WEBSITE.new_page(root, "other", "Other", "Guide").is_file())
 
     def test_new_page_rejects_an_existing_markdown_download_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2740,6 +2870,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing HTML fragment: #top",
             ])
 
+    def test_svg_file_targets_exclude_directory_indexes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "asset.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            references = (
+                '<a href="docs/">Docs</a><image href="asset.svg"/>'
+                '<image href="docs/?image"/><feImage xlink:href="docs/?filter"/>'
+                '<script href="docs/?script"></script>'
+            )
+            (site / "index.html").write_text(f'<img src="chart.svg"><svg>{references}</svg>')
+            (site / "chart.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                f'{references}</svg>')
+            self.assertCountEqual([e for e in VERIFY.check_site(site)[3] if "missing local target" in e],
+                                  [f"{page}: missing local target: docs/?{kind}"
+                                   for page in ("chart.svg", "index.html")
+                                   for kind in ("image", "filter", "script")])
+
     def test_svg_presentation_targets_do_not_resolve_directory_indexes(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2860,6 +3010,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             )
             errors = VERIFY.check_site(site)[3]
             self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
+
+    def test_preload_assets_require_files(self):
+        asset_types = ("audio", "font", "image", "script", "style", "track", "video")
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "asset.dat").write_bytes(b"asset")
+            for asset_type in asset_types:
+                with self.subTest(asset_type=asset_type):
+                    (site / "index.html").write_text(
+                        f'<link rel="PRELOAD" as="{asset_type.title()}" href="docs/?{asset_type}">'
+                        f'<link rel="preload" as="{asset_type}" href="asset.dat">'
+                        '<link rel="preload" as="fetch" href="docs/?fetch">')
+                    errors = [e for e in VERIFY.check_site(site)[3] if "missing local target" in e]
+                    self.assertEqual(errors, [f"index.html: missing local target: docs/?{asset_type}"])
 
     def test_assets_cannot_resolve_to_a_directory_index(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4354,6 +4520,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
             path.write_text(json.dumps([{**item, "name": "English (US)"}]))
             selector, _ = language_markup(root, "index.html")
             self.assertIn('aria-label="English (US)"', selector)
+
+    def test_language_inventory_keeps_root_readme_with_english(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory = root / "website/locales/languages.json"
+            inventory.parent.mkdir(parents=True)
+            (root / "README.md").touch()
+            translated = "docs/readme/README_fr.md"
+            (root / translated).parent.mkdir(parents=True)
+            (root / translated).touch()
+            items = [
+                {"code": "en", "name": "English", "dir": "ltr", "readme": translated},
+                {"code": "fr", "name": "French", "dir": "ltr", "readme": "README.md"},
+            ]
+            inventory.write_text(json.dumps(items))
+            with self.assertRaisesRegex(ValueError, "English.*README.md"):
+                languages(root)
+            items[0]["readme"], items[1]["readme"] = "README.md", translated
+            inventory.write_text(json.dumps(items))
+            self.assertEqual(languages(root), items)
 
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -6317,6 +6503,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn(("runtime", "Pause"), keys)
             self.assertNotIn(("runtime", "Save"), keys)
             self.assertIn("Save", read_runtime(root))
+
+    def test_runtime_rejects_unpublishable_labels_at_the_call_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/player.js"
+            script.parent.mkdir(parents=True)
+            for literal in ('""', r'" \t "', r'"\ud800"', r'"bad\u0000label"'):
+                script.write_text(f't("Start");\nt({literal});')
+                with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "assets/player.js:2:"):
+                    read_runtime(root)
+            script.write_text(r't("Start \ud83d\ude80");')
+            self.assertIn("Start 🚀", read_runtime(root))
 
     def test_runtime_errors_identify_script_and_call_line(self):
         with tempfile.TemporaryDirectory() as directory:
