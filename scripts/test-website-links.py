@@ -351,6 +351,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 for response, status in (
                     ({"type": "file"}, "ok"),
                     ([], "broken"),
+                    ({"type": "dir", "entries": []}, "broken"),
                     ({"type": "file", "submodule_git_url": "https://github.com/example/library"}, "broken"),
                 ):
                     with patch.object(AUDIT, "github_api", return_value=response) as lookup:
@@ -403,6 +404,8 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         for path, response, status in (
             ("", [], "ok"),
             ("/docs", [{"type": "file"}], "ok"),
+            ("/docs", {"type": "dir", "entries": []}, "ok"),
+            ("/docs", None, "unknown"),
             ("/docs/guide.md", {"type": "file"}, "broken"),
         ):
             with self.subTest(path=path), patch.object(AUDIT, "github_api", return_value=response):
@@ -438,6 +441,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         repo = "https://github.com/morluto/rea"
         cases = (
             (f"{repo}/blob/{sha}/docs", [], "GitHub blob URL points to a directory"),
+            (f"{repo}/blob/{sha}/docs", {"type": "dir", "entries": []}, "GitHub blob URL points to a directory"),
             (f"{repo}/blob/{sha}", [], "GitHub blob URL needs a file path"),
             (f"{repo}/blob", [], "GitHub blob URL needs a file path"),
             (f"{repo}/tree/{sha}/docs", [], None),
