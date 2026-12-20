@@ -47,6 +47,15 @@ script, so it is not counted here.
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
 paths to file entries in that inventory; it does not hash file contents.
 
+When `md5sums_cross_check` is `null`, check `control.md5sums` before
+interpreting the result. A missing file has `present: false` and
+`count: null`. A file with invalid UTF-8 has `present: true` and
+`count: null`, with `partial` coverage and a `malformed` issue for `md5sums`.
+
+An empty, readable `md5sums` has `count: 0` and still produces a cross-check.
+For example, with two regular files in the data inventory, `listed` is 0
+and `missing_from_md5sums` is 2 even when coverage is `complete`.
+
 gzip, Zstandard, xz, and uncompressed control/data members are decoded
 in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
 `max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are
