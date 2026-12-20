@@ -3615,6 +3615,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
+    def test_localized_figure_mixed_style_prefixes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg xmlns:s="http://www.w3.org/2000/svg">'
+                      '<s:style>.x{fill:url(../first.svg)}</s:style>'
+                      '<style>.y{fill:url(../second.svg)}</style></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../first.svg", svg[0].text)
+            self.assertIn("../../../second.svg", svg[1].text)
+
     def test_localized_figure_stylesheet_uses_document_entities(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
