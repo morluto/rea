@@ -88,9 +88,22 @@ Hash subnodes are children whose name starts with `hash`. Inventory verifies
 `crc32` (4 bytes, big-endian), `md5`, `sha1`, `sha256`, `sha384` and `sha512`
 over the stored bytes, the same bytes mkimage hashed after any ciphering. All
 hashes of an image are computed in one streamed pass while the inventory is
-prepared, so a mismatch fails the whole inventory, naming the image, hash
-node, algorithm, and the declared and computed values. A supported algorithm
-whose value has the wrong length also fails.
+prepared. By default a mismatch fails the whole inventory, naming the
+image, hash node, algorithm, and the declared and computed values.
+
+To inspect the stored images while preserving the mismatch, run the
+following command.
+
+```sh
+rea inspect-artifact boot.itb --integrity-policy record-and-continue --detail complete --json
+```
+
+For example, change one byte of a kernel with a declared SHA-256 and
+leave the devicetree intact. The inventory lists `images/kernel.bin` with
+`hash_status: "mismatched"` and `images/fdt-1.bin` with `hash_status: "verified"`.
+Find the kernel in `integrity_contradictions` to compare `declared_sha256`
+with `observed_sha256`. A supported hash with the wrong length, such as a
+31-byte SHA-256 value, still fails under either policy.
 
 Other algorithms such as `crc16-ccitt`, `crc8` or `sm3_256`, a hash without a
 readable `algo`, and a hash without a `value` are not verified; each is
@@ -139,7 +152,8 @@ children of `/images` and deduplicate the unmatched names.
 | External data outside the file, overlapping the devicetree or another image                    | Fails as malformed                   |
 | Two images with an identical external range linked by `image-data`                             | Accepted as shared data              |
 | A dangling, chained or mismatched `image-data` link                                            | Fails as malformed                   |
-| Hash mismatch, or a supported hash value with the wrong length                                 | Fails integrity                      |
+| Hash mismatch                                                                                  | Fails by default, otherwise recorded |
+| Supported hash value with the wrong length                                                     | Fails integrity under either policy  |
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
