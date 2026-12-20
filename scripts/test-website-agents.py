@@ -161,6 +161,7 @@ class AgentPublishingChecks(unittest.TestCase):
 
     def test_section_payload_preserves_authored_id(self):
         cases = (
+            ('<template id="section-markdown"></template>', ""),
             ('<script id="section-markdown"></script>', ""),
             ("", '<button id="section-markdown">Example</button>'),
         )
@@ -673,7 +674,7 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body>'
-                            '<template><main><h1>Draft main</h1></main></template>'
+                            '<template><main id="section-markdown"><h1>Draft main</h1></main></template>'
                             '<main><h1>Guide</h1>'
                             '<section class="article-section" id="live"><h2>Live</h2><p>Visible copy</p>'
                             '<template><p>Draft template copy</p>'
@@ -685,7 +686,7 @@ class AgentPublishingChecks(unittest.TestCase):
             markdown = page.with_suffix(".md").read_text()
             self.assertIn("Visible copy", markdown)
             output = BeautifulSoup(page.read_text(), "html.parser")
-            sections = json.loads(output.find(id="section-markdown").string)
+            sections = json.loads(output.find("script", id="section-markdown").string)
             self.assertEqual(set(sections), {"live"})
             self.assertIn("Visible copy", sections["live"])
             guide = json.loads((site / "guide-search.json").read_text())[0]
@@ -696,7 +697,7 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertNotIn(inert, sections["live"])
             published_html = page.read_text()
             self.assertIn("Draft template copy", published_html)
-            self.assertIn("<template><main><h1>Draft main</h1></main></template>", published_html)
+            self.assertIn('<template><main id="section-markdown"><h1>Draft main</h1></main></template>', published_html)
 
     def test_copyable_sections_exclude_hidden_variants_and_hidden_ancestors(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -795,6 +796,22 @@ class AgentPublishingChecks(unittest.TestCase):
                     self.assertEqual(list(markdown_references(content)), [url])
                     rendered = BeautifulSoup(parser.render(content), "html.parser")
                     self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
+
+    def test_icon_links_preserve_nonbreaking_spaces_in_label_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Demo</h2><a href="/file" aria-labelledby="read&nbsp;it&#9;now">'
+                            '<svg></svg></a></section></main><span id="read">Wrong</span>'
+                            '<span id="read&nbsp;it">Download</span><span id="now">now</span></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                link = BeautifulSoup(MarkdownIt().render(content), "html.parser").find("a")
+                self.assertEqual(link.text, "Download now")
+                self.assertEqual(link["href"], "https://rea.tools/file")
 
     def test_icon_links_use_the_explicit_name_of_a_referenced_control(self):
         with tempfile.TemporaryDirectory() as directory:

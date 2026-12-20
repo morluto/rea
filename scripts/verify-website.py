@@ -17,7 +17,7 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website_references import html_named_anchors, render_markdown, valid_html_id
+from website_references import HTML_IDREF_TOKENS, html_named_anchors, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, guide_edition, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
@@ -44,7 +44,6 @@ from website_references import (
 INLINE_FRAGMENT_TAGS = frozenset(tag.lower() for tag in SVG_FRAGMENT_ELEMENTS)
 INLINE_FILE_TAGS = frozenset(tag.lower() for tag in SVG_FILE_ELEMENTS)
 LEGACY_ORIGIN = "morluto.github.io"
-HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
     "raw.githubusercontent.com": "/morluto/rea/",
     "github.com": "/morluto/rea/raw/",
@@ -1031,6 +1030,11 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
 
 
 class WorkflowLoader(yaml.SafeLoader):
+    yaml_implicit_resolvers = {
+        initial: [rule for rule in rules if rule[0] != "tag:yaml.org,2002:bool"]
+        for initial, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+
     def compose_mapping_node(self, anchor):
         node = super().compose_mapping_node(anchor)
         seen = set()

@@ -793,9 +793,10 @@ def new_page(root, route, title, description):
     if edition_route.is_relative_to(GUIDE_INDEX_PATH):
         raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
     if alias in edition_codes:
-        original = site.joinpath(*parts.parts[1:], "index.html")
-        if original in reading_pages(site):
-            raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
+        download = site.joinpath(*parts.parts[1:], "index.md")
+        for page in reading_pages(site):
+            if page.with_suffix(".md") == download:
+                raise ValueError(f"{route}/ is a generated translation of {page.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
     for parent in path.relative_to(site).parents:
         if (site / parent).is_symlink():

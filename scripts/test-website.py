@@ -818,6 +818,17 @@ class WebsiteSearchChecks(unittest.TestCase):
         self.assertEqual([item["name"] for item in items], ["Home", "Guides", "Quick start"])
         self.assertEqual(items[1]["item"], "https://rea.tools/guides/")
 
+    def test_breadcrumb_keeps_icon_links_with_an_accessible_name(self):
+        source = ('<p class="breadcrumb"><a href="/" aria-label="  Accueil  ">'
+                  '<svg aria-hidden="true"><title>Icon</title></svg></a>'
+                  ' / <a href="../" aria-label="Other">Guides</a> / Installation</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/setup/")
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Accueil", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://rea.tools/guides/"},
+            {"@type": "ListItem", "position": 3, "name": "Installation"},
+        ])
+
     def test_image_only_breadcrumb_links_retain_their_alternative_names(self):
         source = ('<p class="breadcrumb"><a href="/"><img alt="Home" src="home.png"></a>'
                   ' / <a href="../"><img hidden alt="Old"><img alt="Guides"></a>'
@@ -2271,6 +2282,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_publisher_keeps_yes_and_on_jobs_distinct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            path.write_text("jobs:\n  yes:\n    steps: [{uses: actions/deploy-pages@v4}]\n"
+                            "  on:\n    steps: [{uses: actions/deploy-pages@v4}]\n")
+            self.assertEqual(VERIFY.check_publisher(Path(directory)), [
+                ".github/workflows/website-pages.yml: found 2 deployment steps for Pages"
+            ])
+
     def test_multiple_deploy_steps_in_one_workflow_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             workflows = Path(directory) / ".github/workflows"
@@ -2697,6 +2719,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertFalse(page.with_name("reserved.html").exists())
                 page.unlink()
                 self.assertFalse((site / "demo/index.html").exists())
+
+    def test_new_page_preserves_future_translated_download_for_mixed_case_html(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            original = site / "guides/index.HtMl"
+            original.parent.mkdir(parents=True)
+            original.write_text("<html><head><title>Guide</title></head><body><main>Guide</main></body></html>")
+            templates = root / "website/templates"
+            templates.mkdir()
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+                self.assertRaisesRegex(ValueError, "translation"),
+            ):
+                WEBSITE.new_page(root, "fr/guides", "Guide", "Example")
+            self.assertFalse((site / "fr").exists())
 
     def test_new_page_rejects_a_shared_download_with_mixed_case_html(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -353,6 +353,24 @@ const thoughtTail = (page, pseudo) =>
       return { left: style.left, right: style.right };
     }, pseudo);
 
+await test("long translated headlines keep the announcement inside the narrow home grid", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/el/");
+  await page.setViewportSize({ width: 320, height: 800 });
+  const grid = await page.locator(".home-start-grid").boundingBox();
+  for (const selector of [".home-announcement a", ".home-intro h1"]) {
+    const box = await page.locator(selector).boundingBox();
+    assert.ok(
+      box.x >= grid.x,
+      `${selector} starts at ${box.x}, before ${grid.x}`,
+    );
+    assert.ok(box.x + box.width <= grid.x + grid.width);
+  }
+});
+
 await test("reasoning tails point toward the illustration in narrow home pages", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
