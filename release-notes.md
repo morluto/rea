@@ -2941,6 +2941,7 @@
 * **iso9660:** list Rock Ridge directory relocation as not decoded ([#20350](https://github.com/morluto/rea/issues/20350)) ([605afff](https://github.com/morluto/rea/commit/605afffec32ae997983263622316a2b1835e89ab))
 * **iso9660:** state that a drive-like root directory is renamed ([#20189](https://github.com/morluto/rea/issues/20189)) ([648b12f](https://github.com/morluto/rea/commit/648b12f8ed445041fc327f6cfbf78e5ef43d7faa))
 * **iso9660:** verify fragmented files beyond the first extent ([#22444](https://github.com/morluto/rea/issues/22444)) ([ae0d695](https://github.com/morluto/rea/commit/ae0d695a2b4d36e39bbd2d62107f2df0a737bd54))
+* **javascript:** assemble complete CLI inputs for runtime reconciliation ([#22488](https://github.com/morluto/rea/issues/22488)) ([84302cf](https://github.com/morluto/rea/commit/84302cf0cd2f3879c70d4fb9819b6f6ad5fbde03))
 * **javascript:** avoid empty importer pages when switching from a path lookup ([#22437](https://github.com/morluto/rea/issues/22437)) ([1b91c73](https://github.com/morluto/rea/commit/1b91c73f094a3de316789b8424345557206ec717))
 * **javascript:** clarify default CLI evidence delivery ([#15456](https://github.com/morluto/rea/issues/15456)) ([644d37f](https://github.com/morluto/rea/commit/644d37fcf8d82e733d444bed739d2b72ce708fdf))
 * **javascript:** clarify where parser calls can be cancelled ([#18703](https://github.com/morluto/rea/issues/18703)) ([a6ea758](https://github.com/morluto/rea/commit/a6ea758ecd94d42e3d00d5ca3b86e27dc166d7ab))
