@@ -850,6 +850,7 @@
 * **mcp:** skip successful Evidence delivery after cancellation ([#22384](https://github.com/morluto/rea/issues/22384)) ([1b0cbd8](https://github.com/morluto/rea/commit/1b0cbd802c46b34772dccac44c52acfbc19842aa))
 * **mcp:** stop encoding cancelled retained Evidence reads ([#22504](https://github.com/morluto/rea/issues/22504)) ([2809166](https://github.com/morluto/rea/commit/2809166c4c1ad5eac82c69aefaaf27a790cc18b6))
 * **mcp:** yield while preparing the first Evidence JSON page ([#22541](https://github.com/morluto/rea/issues/22541)) ([15061ab](https://github.com/morluto/rea/commit/15061ab51405cc332a151a23d98e80407df19ecd))
+* **mcp:** yield while seeking cached oversized Evidence JSON ([#22557](https://github.com/morluto/rea/issues/22557)) ([bff4a4d](https://github.com/morluto/rea/commit/bff4a4d376bdf29110f8c619c7c0652e89be3b11))
 * **mcuboot:** recognize current MCUboot ENC_X25519_SHA512 and decompression TLV types ([#22015](https://github.com/morluto/rea/issues/22015)) ([9836be8](https://github.com/morluto/rea/commit/9836be89500a22b091d4a712a02b91347456422e))
 * **mcuboot:** report a cut unprotected TLV info header as truncated ([#21380](https://github.com/morluto/rea/issues/21380)) ([db755ad](https://github.com/morluto/rea/commit/db755ad012bb973010318af0549036e703b7797a))
 * **media-asset:** report a cut Vulkan pipeline cache signature as truncated ([#21609](https://github.com/morluto/rea/issues/21609)) ([2855284](https://github.com/morluto/rea/commit/2855284280549d0694bdf9d2bd39e205c7b9b953))
