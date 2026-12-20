@@ -81,10 +81,10 @@ inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 On MCP, a session that retains Evidence and offers `inspect_analysis_view`
 can return a summary above the budget. Other sessions receive the complete
-result within the transport limit. The CLI can summarize larger results and
-normally keeps complete Evidence in its cache. The linked budget reference
-explains paging and rerun options when the summary is withheld or the CLI
-saves no copy. `detail: "complete"` requests the complete result inline.
+result within the transport limit. The one-shot CLI has no summary delivery
+and returns the complete result. The linked budget reference explains paging
+and rerun options when an MCP summary is withheld. `detail: "complete"`
+requests the complete result inline.
 On a retaining MCP server, select
 `detail: "summary"` when the question needs every inferred function and its
 identity/uncertainty without bytecode text or duplicated raw stdout:

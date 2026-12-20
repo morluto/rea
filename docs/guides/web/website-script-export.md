@@ -18,6 +18,21 @@ capture it names, so a large capture returned as a summary needs no second
 request. The CLI reads `capture_path`, a saved complete Evidence record or
 normalized result as UTF-8 JSON.
 
+If `capture-browser-scenario --json` returns a summary and
+`evidence_bundle.path`, neither the reply nor the entire bundle is a valid
+`capture_path`. To export without replaying the scenario, save the reply as
+`reply.json` and extract the complete record by its parent Evidence ID:
+
+```sh
+bundle=$(jq -er '.evidence_bundle.path' reply.json) &&
+  jq -e --slurpfile reply reply.json '
+    .records[] | select(.evidence_id == $reply[0].summary.normalized_result.parent_evidence_id)
+  ' "$bundle" > capture.json &&
+  rea export-web-scripts capture.json exported-scripts --json
+```
+
+For a new capture, use `--detail complete --json` to redirect the record directly.
+
 The capture must be a regular file. A symlink to a regular file is accepted;
 directories, named pipes and device files are rejected before reading capture
 bytes or creating output.

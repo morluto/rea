@@ -159,8 +159,16 @@ adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when `_failureText` is
-nonempty.
+`-1` with zero only in the disposable validation copy when
+`response._failureText` is nonempty.
+
+A request can fail after the headers arrive. For example, a Playwright
+1.65.1 entry can report `response.status: 200` alongside
+`response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
+`timings.receive: -1`. Check the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero. With an empty
+failure string, the same timing fails validation at
+`/log/entries/0/timings/receive` for the first entry.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -1003,9 +1011,10 @@ disagree on a parameter's role drop it, inert values gather and search fields
 unite. `query.record_ordinals` are the lines the merged roles
 reproduce, envelope and fields included, and `query.totals` the envelope
 members that count every match before paging on each of them, top-level or one
-level down in a paging object (`/pageInfo/totalRows`); a `number`-of-items
-member counts the page. The roles are inferences from the
-recorded lines; a line they do not reproduce keeps its recorded members.
+level down in a paging object (`/pageInfo/totalRows`). A field such as
+`numberOfElements` counts the page. An explicit total such as
+`totalNumberOfItems` can count all matches when the recorded values agree.
+A line the inferred roles do not reproduce keeps its recorded members.
 
 `writes` lists one plan per tool whose request may change state, in tool
 order. Its `effect` is `create` for a `POST` to a type's
@@ -1063,7 +1072,7 @@ did not create show no `subscription`. A `reference` is an object
 holding fields of the
 entity a sent member names, as the state holds it (a parent beside `parentId`),
 or a list of them, one per id a sent list names, in its order (`many`, tags
-beside `tagIds`):
+beside `tagIds`, `tagIDs` or `TAG_IDS`):
 the member is accepted with any value, serving looks the entity up and refuses a
 call naming one the environment does not hold or holds in more than one
 collection, and the field is absent, from the entity and the create's answer,

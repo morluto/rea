@@ -28,6 +28,22 @@ checked when a member is opened, including when a cached block suffices, and
 after its stream completes. Closing the reader cancels and joins outstanding
 streams before releasing its descriptor.
 
+## Distinguish an empty file from an empty directory
+
+Use the occurrence's `entry_kind` when comparing the inventory with an
+extraction. A zero-byte member with `hash_status: "verified"` can be a
+directory. For example, consider a bundle containing a zero-byte node
+named `assets` and a separate file named `file.txt`.
+
+| `format_metadata.flags` on `assets` | `entry_kind` | Output of `extract-artifact` in a new directory |
+| ----------------------------------- | ------------ | ----------------------------------------------- |
+| 0 or 4                              | `file`       | An empty `assets` file and `file.txt`           |
+| 1                                   | `directory`  | Only `file.txt`                                 |
+
+Both inventories have `complete` coverage. In the second case no files
+lie under `assets`, so extraction succeeds without creating that empty
+directory. Keep the inventory to account for such nodes.
+
 ## Compression, encryption and malformed input
 
 Data blocks and blocks-info tables compressed with none, LZMA, LZ4 or LZ4HC are

@@ -61,6 +61,20 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(index.read_text(), "handwritten")
             self.assertFalse(page.with_suffix(".md").exists())
 
+    def test_markdown_collision_between_generated_downloads_keeps_both_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            pages = [site / "guide.HTML", site / "guide.html"]
+            pages[0].write_text("<head></head><main>First</main>")
+            if pages[1].exists():
+                self.skipTest("requires case-sensitive filenames")
+            pages[1].write_text("<head></head><main>Second</main>")
+            originals = [page.read_bytes() for page in pages]
+            with self.assertRaisesRegex(ValueError, "guide.md"):
+                prepare_markdown(site)
+            self.assertEqual([page.read_bytes() for page in pages], originals)
+            self.assertFalse((site / "guide.md").exists())
+
     def test_markdown_collision_on_later_page_keeps_earlier_pages_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -73,6 +87,36 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual((site / "a.html").read_text(), source)
             self.assertFalse((site / "a.md").exists())
             self.assertEqual((site / "z.md").read_text(), "Authored")
+
+    def test_markdown_collision_rollback_on_index_failure(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = "<html><head></head><body><main><h1>Demo</h1></main></body></html>"
+            page.write_text(source)
+            index = site / "guide-search.json"
+            replace = Path.replace
+            write = Path.write_bytes
+
+            def fail_index(path, target):
+                if target == index:
+                    raise OSError("index failure")
+                return replace(path, target)
+
+            def fail_write(path, data):
+                if path == index:
+                    raise OSError("index failure")
+                return write(path, data)
+
+            with patch.object(Path, "replace", fail_index), patch.object(Path, "write_bytes", fail_write):
+                with self.assertRaisesRegex(OSError, "index failure"):
+                    prepare_markdown(site)
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+            self.assertFalse(index.exists())
 
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,6 +154,26 @@ class AgentPublishingChecks(unittest.TestCase):
                           '</main></body></html>')
                 page.write_text(source)
                 with self.assertRaisesRegex(ValueError, "Invalid copyable section ID"):
+                    prepare_markdown(site)
+                self.assertEqual(page.read_text(), source)
+                self.assertFalse(page.with_suffix(".md").exists())
+                self.assertFalse((site / "guide-search.json").exists())
+
+    def test_section_payload_preserves_authored_id(self):
+        cases = (
+            ('<script id="section-markdown"></script>', ""),
+            ("", '<button id="section-markdown">Example</button>'),
+        )
+        for head, content in cases:
+            with self.subTest(head=head, content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                source = (f'<html><head>{head}</head><body><main>'
+                          f'<section class="article-section" id="part"><h2>Demo</h2>{content}</section>'
+                          '</main></body></html>')
+                page.write_text(source)
+                with self.assertRaisesRegex(ValueError, "section-markdown"):
                     prepare_markdown(site)
                 self.assertEqual(page.read_text(), source)
                 self.assertFalse(page.with_suffix(".md").exists())
@@ -935,6 +999,24 @@ class AgentPublishingChecks(unittest.TestCase):
                     "https://rea.tools/guides/demo/api?q=1&copy;=2&#65;",
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
+
+    def test_exclamation_before_a_link_does_not_embed_an_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Example</h2><p>Done!<a href="next">Continue</a></p>'
+                            '<code>run!</code><img src="real.png" alt="Photo"></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([a.get("href") for a in rendered.find_all("a")],
+                                 ["https://rea.tools/guides/demo/next"])
+                self.assertEqual([img.get("alt") for img in rendered.find_all("img")], ["Photo"])
+                self.assertIn("Done!Continue", rendered.get_text())
+                self.assertIn("run!", rendered.get_text())
 
     def test_literal_link_syntax_does_not_create_exported_links(self):
         from website_references import markdown_references

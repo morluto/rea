@@ -86,7 +86,7 @@ def read_contributors(path):
 
 
 def contributor_id(person):
-    identity = person.get("id")
+    identity = person.get("id") if isinstance(person, dict) else None
     if type(identity) is not int or identity <= 0:
         raise ValueError("Contributor IDs must be unique positive integers")
     return identity
@@ -99,7 +99,8 @@ def checked_contributors(data):
     if not isinstance(data.get("updated"), str):
         raise ValueError("Contributors need an ISO update date")
     date.fromisoformat(data["updated"])
-    if not re.fullmatch(r"[0-9a-f]{40}", str(data.get("revision", ""))):
+    revision = data.get("revision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Contributors need the source commit SHA")
     people = data.get("contributors")
     if not isinstance(people, list) or not people:
@@ -185,7 +186,7 @@ def collect_contributors():
     revision = github_json("repos/morluto/rea/git/ref/heads/main")["object"]["sha"]
     commits = subprocess.run(
         ["gh", "api", "--paginate", f"repos/morluto/rea/commits?sha={revision}&per_page=100",
-         "--jq", ".[] | {sha, author: (.author | if . then {id,login,type,html_url,avatar_url} else null end)} | @json"],
+         "--jq", ".[] | {sha, author: (.author | if type == \"object\" then {id,login,type,html_url,avatar_url} else . end)} | @json"],
         capture_output=True, encoding="utf-8", check=True,
     )
     primary = {}
@@ -222,9 +223,9 @@ def collect_contributors():
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
-            profiles = {contributor_id(node["user"]): node["user"] for node in authors["nodes"] if node["user"]}
+            profiles = {contributor_id(node["user"]): node["user"] for node in authors["nodes"] if node["user"] is not None}
             author = primary.pop(sha)
-            if author:
+            if author is not None:
                 profiles[contributor_id(author)] = author
             for identity, profile in profiles.items():
                 person = people.setdefault(identity, {**profile, "commits": 0})
@@ -254,9 +255,13 @@ def remove_publication_staging(directory, primary_error, label, completed):
 
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
-    data = collect_contributors()
     site = root / "website"
     path = site / "public/contributors/people.json"
+    destination = path.with_name("avatars.png")
+    for candidate in (site, site / "public", path.parent, path, destination):
+        if candidate.is_symlink():
+            raise ValueError(f"Refusing to refresh contributors through a link: {candidate}")
+    data = collect_contributors()
     directory = Path(tempfile.mkdtemp(dir=site, prefix=f".{path.name}-"))
     discard_staging = True
     primary_error = None
@@ -264,9 +269,8 @@ def refresh_contributors(root):
         staged = directory / path.name
         staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
-        grid = directory / "avatars.png"
+        grid = directory / destination.name
         write_avatar_grid(data["contributors"], grid)
-        destination = path.with_name(grid.name)
         previous = directory / "previous.png"
         if destination.exists():
             shutil.copyfile(destination, previous)
@@ -793,6 +797,9 @@ def new_page(root, route, title, description):
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
+    for parent in path.relative_to(site).parents:
+        if (site / parent).is_symlink():
+            raise ValueError(f"Cannot create a page through a linked directory: {parent}")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
     if path.exists() or path.is_symlink():
@@ -802,7 +809,9 @@ def new_page(root, route, title, description):
         edition = site / localized_path(path.relative_to(site), language["code"])
         for parent in edition.relative_to(site).parents:
             directory = site / parent
-            if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+            if directory.is_symlink():
+                raise ValueError(f"Cannot publish a page through a linked directory: {parent}")
+            if not directory.is_dir() and directory.exists():
                 raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
         if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")

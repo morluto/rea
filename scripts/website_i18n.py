@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from html import escape, unescape
 from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
@@ -21,9 +21,9 @@ import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
-    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
-    preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    SVG_FILE_ELEMENTS, preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
 
 
@@ -471,6 +471,22 @@ class Document(HTMLParser):
         node.parent.children.append(node)
         self.nodes.append(node)
 
+    @cached_property
+    def shared_regions(self):
+        starts, regions = {}, {}
+        for node in self.nodes:
+            if node.tag != "!--" or node.in_template:
+                continue
+            marker = re.fullmatch(r"<!-- website:(sharing|header|footer):(start|end) -->",
+                                  self.source[node.start:node.open_end])
+            if marker:
+                name, edge = marker.groups()
+                if edge == "start":
+                    starts[name] = node.start
+                elif name in starts:
+                    regions[name] = (starts.pop(name), node.start)
+        return regions
+
     def _open_head(self):
         node = self.stack[-1]
         return node if node.tag == "head" and node.namespace == "html" else None
@@ -563,16 +579,10 @@ def prose_units(source, path):
 def document_prose_units(document, path):
     source = document.source
     units = []
-    shared_bounds = [
-        (
-            source.find(f"<!-- website:{name}:start -->"),
-            source.find(f"<!-- website:{name}:end -->"),
-        )
-        for name in ("sharing", "header", "footer")
-    ]
+    shared_bounds = document.shared_regions.values()
 
     def context(start):
-        if any(0 <= begin < start < end for begin, end in shared_bounds):
+        if any(begin < start < end for begin, end in shared_bounds):
             return "shared"
         return "page:" + path
 
@@ -603,6 +613,12 @@ def document_prose_units(document, path):
             return
         if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
             return
+        if node.namespace == "html" and node.tag == "option" and "value" not in node.attrs:
+            owner = node.parent
+            while owner and owner.tag not in {"select", "datalist"}:
+                owner = owner.parent
+            if owner and owner.tag == "select" and owner.attrs.get("name"):
+                return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
@@ -632,10 +648,8 @@ def attribute_units(source, path, *, track_attribute_spans=False):
 
 def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT, head_meta_keys
-    source = document.source
     units = []
-    header_start = source.find("<!-- website:header:start -->")
-    header_end = source.find("<!-- website:header:end -->")
+    header_start, header_end = document.shared_regions.get("header", (-1, -1))
     for node in document.nodes:
         if skipped(node):
             continue
@@ -657,8 +671,7 @@ def document_attribute_units(document, path):
                 continue
             text = node.attrs.get(name)
             if text and translatable(text):
-                in_header = 0 <= header_start < node.start and (header_end < 0 or node.start < header_end)
-                context = "shared" if in_header else "page:" + path
+                context = "shared" if header_start < node.start < header_end else "page:" + path
                 if text == DEFAULT_IMAGE_ALT and name == "content":
                     context = "shared"
                 units.append((context, text, {}, node, name))
@@ -725,6 +738,8 @@ def document_runtime(root, page, document, units):
             if not src:
                 continue
             script_type = (node.attrs.get("type") or "").strip(" \t\n\r\f").lower()
+            if node.namespace == "html" and "type" not in node.attrs and node.attrs.get("language"):
+                script_type = "text/" + node.attrs["language"].lower()
             if script_type not in RUNTIME_SCRIPT_TYPES:
                 continue
             try:
@@ -822,6 +837,8 @@ def unique_catalog_entries(catalog, path):
         key = entry.msgctxt, entry.msgid
         if key in seen:
             raise ValueError(f"{path}: Duplicate message: {key!r}")
+        if not entry.obsolete and (entry.msgid_plural or entry.msgstr_plural):
+            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         seen.add(key)
         yield key, entry
 
@@ -986,8 +1003,6 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         active_keys.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
-        if entry.msgid_plural or entry.msgstr_plural:
-            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
@@ -1163,6 +1178,18 @@ def embedded_stylesheet(node, source):
     return (style.text or "") + "".join(child.tail or "" for child in style)
 
 
+def presentation_edits(node, rewrite):
+    if node.namespace != "svg":
+        return
+    for name in sorted(SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans or ())):
+        if not node.attrs[name]:
+            continue
+        declaration = f"{name}:{node.attrs[name]}"
+        updated = rewrite_declaration_urls(declaration, rewrite)
+        if updated != declaration:
+            yield attribute_edit(node, name, updated.partition(":")[2])
+
+
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=(), resolve_target=None):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
@@ -1239,6 +1266,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 if node.namespace == "svg":
                     value = escape(value, quote=False)
                 replacements.append((node.open_end, node.end_start, value))
+        replacements.extend(presentation_edits(node, rewrite_reference))
         if style := node.attrs.get("style"):
             value = rewrite_declaration_urls(style, rewrite_reference)
             if value != style:
@@ -1313,6 +1341,8 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        if node.namespace == "svg":
+            references.extend(svg_presentation_urls(node.attrs))
         references.extend(declaration_urls(node.attrs.get("style") or ""))
         if (stylesheet := embedded_stylesheet(node, source)) is not None:
             references.extend(css_references(stylesheet))
@@ -1448,6 +1478,11 @@ class FigureDocument:
             raise ValueError(f"Invalid SVG: {error}") from error
 
 
+FIGURE_HREF_ELEMENTS = frozenset(name.lower() for name in SVG_FILE_ELEMENTS) | {
+    "a", "use", "lineargradient", "radialgradient", "pattern", "textpath", "mpath",
+}
+
+
 def figure_resource_edits(document, path, site, code, figures, *, resolve_target=None):
     output = site / localized_figure_path(path.relative_to(site), code)
     if resolve_target is None:
@@ -1461,8 +1496,7 @@ def figure_resource_edits(document, path, site, code, figures, *, resolve_target
     for node in document.nodes:
         if not node.attribute_spans:
             continue
-        has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
-                                "textpath", "mpath")
+        has_href = node.tag in FIGURE_HREF_ELEMENTS
         style = node.attrs.get("style") if "style" in node.attribute_spans else None
         paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
         if not has_href and not style and not paints:
@@ -1478,13 +1512,10 @@ def figure_resource_edits(document, path, site, code, figures, *, resolve_target
             ))
             if updated != style:
                 yield attribute_edit(node, "style", updated)
-        for name in sorted(paints):
-            declaration = f"{name}:{node.attrs[name]}"
-            updated = rewrite_declaration_urls(declaration, lambda value: relative_reference(
+        if paints:
+            yield from presentation_edits(node, lambda value: relative_reference(
                 value, path, output, site, (), code, (), resolve_target=resolve_target,
             ))
-            if updated != declaration:
-                yield attribute_edit(node, name, updated.partition(":")[2])
         if not has_href:
             continue
         for name in ("href", "xlink:href"):

@@ -558,6 +558,7 @@ class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
             ])
             for name in files:
                 (site / name).touch()
+            (site / "colors.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="blue"/></svg>')
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
     def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
