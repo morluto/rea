@@ -10,7 +10,7 @@ export const godotPckByteAccountLimitations = async (
   header: GodotPckMetadata,
   directoryEnd: number,
   entries: readonly (PckExtent & { readonly encrypted: boolean })[],
-  readDirectoryTail: (length: number) => Promise<Uint8Array>,
+  readRange: (offset: number, length: number) => Promise<Uint8Array>,
 ): Promise<string[]> => {
   if (entries.some((entry) => entry.encrypted))
     return [
@@ -43,15 +43,28 @@ export const godotPckByteAccountLimitations = async (
   let firstUnaccountedOffset: number | undefined;
   let overlappingExtents = 0;
   let scanCursor = godotPckHeaderEnd(header.pack_start, header.format_version);
-  const isAlignedPadding = (from: number, to: number): boolean =>
-    to % 16 === 0 && to - from <= 15;
+  const isZeroRange = async (
+    offset: number,
+    length: number,
+  ): Promise<boolean> => {
+    const bytes = await readRange(offset, length);
+    return bytes.length === length && bytes.every((byte) => byte === 0);
+  };
+  const isAlignedPadding = async (from: number, to: number): Promise<boolean> =>
+    to % 16 === 0 &&
+    to > from &&
+    to - from <= 15 &&
+    (await isZeroRange(from, to - from));
   const addGap = (from: number, to: number) => {
     unaccountedBytes += to - from;
     unaccountedRanges += 1;
     firstUnaccountedOffset ??= from;
   };
   for (const { byteOffset, declaredSize } of regions) {
-    if (byteOffset > scanCursor && !isAlignedPadding(scanCursor, byteOffset))
+    if (
+      byteOffset > scanCursor &&
+      !(await isAlignedPadding(scanCursor, byteOffset))
+    )
       addGap(scanCursor, byteOffset);
     else if (byteOffset < scanCursor) overlappingExtents += 1;
     scanCursor = Math.max(scanCursor, byteOffset + declaredSize);
@@ -63,9 +76,8 @@ export const godotPckByteAccountLimitations = async (
       header.format_version >= 3 &&
       scanCursor === directoryEnd;
     const isPadding = isEmbeddedDirectoryTail
-      ? length < 8 &&
-        (await readDirectoryTail(length)).every((byte) => byte === 0)
-      : isAlignedPadding(scanCursor, header.pack_end);
+      ? length < 8 && (await isZeroRange(scanCursor, length))
+      : await isAlignedPadding(scanCursor, header.pack_end);
     if (!isPadding) addGap(scanCursor, header.pack_end);
   }
   return [

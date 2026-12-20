@@ -38,6 +38,8 @@
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
 
+- Check 1-to-15-byte Godot PCK alignment gaps and tails for nonzero bytes before reporting complete coverage. Thanks @Plastic-time.
+
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.
 
 - Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
