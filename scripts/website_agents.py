@@ -48,6 +48,10 @@ def escape_entity_prefixes(text):
     return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
 
 
+def resource_label(text):
+    return re.sub(r"[ \t\r\n\f]+", " ", text)
+
+
 def escape_markdown_label(text):
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
@@ -57,6 +61,9 @@ def escape_dash_lines(text):
 
 
 class ReadingMarkdown(MarkdownConverter):
+    class Options(MarkdownConverter.Options):
+        autolinks = False
+
     def escape(self, text, parent_tags):
         if text and ("\\" in text or "[" in text or "]" in text):
             text = escape_markdown_label(text)
@@ -72,6 +79,17 @@ class ReadingMarkdown(MarkdownConverter):
             if "p" not in parent_tags:
                 text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
+
+    def convert_soup(self, main):
+        if main.select_one("code[hidden]") is not None:
+            main = copy(main)
+        for code in main.find_all("code"):
+            if code.parent is None or code.find_parent("pre") is not None:
+                continue
+            while getattr(code.next_sibling, "name", None) == "code":
+                sibling = code.next_sibling.extract()
+                code.extend(list(sibling.contents))
+        return super().convert_soup(main)
 
     def convert_img(self, el, text, parent_tags):
         if not parent_tags.isdisjoint(("th", "td")):
@@ -90,7 +108,7 @@ class ReadingMarkdown(MarkdownConverter):
 
     def convert_a(self, el, text, parent_tags):
         if not text.strip() and el.get("href") and (label := (el.get("aria-label") or "").strip()):
-            text = self.escape(re.sub(r"[ \t\r\n\f]+", " ", label), parent_tags)
+            text = self.escape(resource_label(label), parent_tags)
         return super().convert_a(el, text, parent_tags)
 
     def convert_th(self, el, text, parent_tags):
@@ -279,7 +297,7 @@ def prepare_markdown(site):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
             elif node.name == "img" and node.has_attr("alt"):
-                label = escape_entity_prefixes(escape_markdown_label(node["alt"]))
+                label = escape_entity_prefixes(escape_markdown_label(resource_label(node["alt"])))
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
@@ -288,7 +306,7 @@ def prepare_markdown(site):
                     destination = escape_entity_prefixes(destination)
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
             if node.name in {"a", "img"} and node.get("title"):
-                node["title"] = escape_entity_prefixes(node["title"].replace("\\", "\\\\"))
+                node["title"] = escape_entity_prefixes(resource_label(node["title"]).replace("\\", "\\\\"))
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()

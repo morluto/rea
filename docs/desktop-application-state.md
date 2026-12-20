@@ -352,3 +352,10 @@ each, with counts):
   the table has none.
 - `content` for binary files, and `unreadable` when either version has no
   view.
+
+`created`, `deleted`, `content`, `format` and `unreadable` changes do not
+enumerate added, removed or changed entries: their lists and counts are zero
+and `complete` is false, so the zero counts mean none were enumerated, not
+that nothing changed. Read the versions' views for what a created or deleted
+file held. An enumerated change is likewise incomplete when either view was
+truncated or held an unread table.

@@ -339,6 +339,14 @@ also keep their own observation's limitations, so repeated selectors that the
 provider answered differently stay distinguishable, and an unavailable item
 keeps the provider's `pseudocode_absence` reason. The batch Evidence still
 aggregates every observation's limitations by provider and operation.
+`total` counts every requested address. When cancellation or another
+traversal-stopping failure ends the batch early, the retained partial result
+keeps the retained items, reports as `remaining` the requested addresses
+without a retained item result (including any interrupted attempt), and
+carries a limitation stating the shortfall; `succeeded + failed + remaining`
+equals `total`, and a complete batch reports `remaining: 0`. In views of
+older Evidence that omitted `remaining`, it is `null` and `total` shows the
+stored count.
 Resolved entries also appear in the composed Evidence locations. New batch
 Evidence commits the revised workflow profile; retained historical Evidence
 remains valid. This tool
@@ -935,6 +943,11 @@ with an incomplete revision. `rea inspect-plist <path> --json` returns
 `details.field` set to `header`. The 6 or 7 available bytes fall short of
 the 8 bytes reported in `details.required_bytes`. Retrieve the complete
 plist before retrying.
+
+A file that ends inside the six-byte `bplist` magic is reported the same
+way, with the shorter available byte count. A leading `bplist` fragment read
+from a longer file stays unrecognized, because the observed bytes are not
+the whole file.
 
 Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle

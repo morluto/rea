@@ -124,7 +124,10 @@ The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 default (16 MiB maximum); exceeding that budget fails without partial success.
 Interesting members are hashed up to 1 MiB by default (16 MiB maximum);
 exceeding that budget lists the member without a digest. Invalid ZIP input
-fails without a partial inventory.
+fails without a partial inventory. A file that ends inside the ZIP signature,
+or inside the fixed record a complete signature opens, reports `truncated` at
+offset 0 with `field: "header"`. `required_bytes` is 4 for the signature and
+the record size otherwise, for example 30 for a local file header.
 
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is

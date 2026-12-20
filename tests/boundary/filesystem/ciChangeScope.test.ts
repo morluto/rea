@@ -625,6 +625,37 @@ it("keeps Markdown summary formatting portable without narrowing changes to the 
   }
 });
 
+it.each([
+  "scripts/ci/static-check-report.mjs",
+  "scripts/ci/duplicate-report-path.mjs",
+])(
+  "keeps static check input %s on code checks and portable tests",
+  async (file) => {
+    expect(
+      await classifyPaths([
+        file,
+        "tests/boundary/filesystem/staticCheckReports.test.ts",
+      ]),
+    ).toMatchObject({
+      code: true,
+      runtime: false,
+      package: false,
+      testSelection: { mode: "full" },
+    });
+  },
+);
+
+it.each([
+  ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],
+  ["scripts/ci/duplicate-report-path.mjs", "scripts/ci/new-qualification.mjs"],
+])("retains runtime checks when %s changes with %s", async (file, shared) => {
+  expect(await classifyPaths([file, shared])).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
 it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
