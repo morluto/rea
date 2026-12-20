@@ -4841,6 +4841,101 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual((destination / "index.html").read_text(), "Previous")
                 self.assertEqual(authored.read_text(), original)
 
+    def test_publish_interrupt_keeps_cleanup_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (root / "website/public").mkdir()
+            rename = Path.rename
+            remove = shutil.rmtree
+
+            def interrupt(path, target):
+                result = rename(path, target)
+                if target == site:
+                    raise KeyboardInterrupt
+                return result
+
+            def locked(path, *args, **kwargs):
+                if str(path).endswith("-previous"):
+                    raise PermissionError("locked")
+                return remove(path, *args, **kwargs)
+
+            with (
+                patch("website_i18n.extract_catalogs", return_value=[]),
+                patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                patch.object(Path, "rename", interrupt),
+                patch.object(shutil, "rmtree", locked),
+                self.assertRaises(KeyboardInterrupt) as caught,
+            ):
+                build_translations(root, site)
+            backup, = site.parent.glob(".i18n-*-previous")
+            self.assertIn(str(backup), caught.exception.__notes__[0])
+            self.assertIn("Preview published", caught.exception.__notes__[0])
+            self.assertTrue(site.is_dir())
+
+    def test_publish_interrupt_preserves_a_complete_preview(self):
+        for committed in (False, True):
+            with self.subTest(committed=committed), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/_site"
+                site.mkdir(parents=True)
+                (site / "version").write_text("old")
+                public = root / "website/public"
+                public.mkdir()
+                (public / "version").write_text("new")
+                rename = Path.rename
+
+                def interrupt(path, target):
+                    result = rename(path, target)
+                    if (not committed and path == site) or (committed and target == site):
+                        raise KeyboardInterrupt
+                    return result
+
+                with (
+                    patch("website_i18n.extract_catalogs", return_value=[]),
+                    patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                    patch.object(Path, "rename", interrupt),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    build_translations(root, site)
+                self.assertEqual((site / "version").read_text(), "new" if committed else "old")
+                self.assertEqual(list(site.parent.glob(".i18n-*")), [])
+
+    def test_publish_interrupt_during_final_cleanup_reports_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "version").write_text("old")
+            (site / "discarded").touch()
+            public = root / "website/public"
+            public.mkdir()
+            (public / "version").write_text("new")
+            remove = shutil.rmtree
+
+            def interrupt_cleanup(path, *args, **kwargs):
+                if Path(path).name.endswith("-previous"):
+                    (Path(path) / "discarded").unlink()
+                    raise KeyboardInterrupt
+                return remove(path, *args, **kwargs)
+
+            with (
+                patch("website_i18n.extract_catalogs", return_value=[]),
+                patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                patch.object(shutil, "rmtree", interrupt_cleanup),
+                self.assertRaises(KeyboardInterrupt) as caught,
+            ):
+                build_translations(root, site)
+
+            backup, = site.parent.glob(".i18n-*-previous")
+            self.assertEqual((site / "version").read_text(), "new")
+            self.assertEqual((backup / "version").read_text(), "old")
+            self.assertFalse((backup / "discarded").exists())
+            notes = "\n".join(getattr(caught.exception, "__notes__", ()))
+            self.assertIn("Preview published", notes)
+            self.assertIn(str(backup), notes)
+
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

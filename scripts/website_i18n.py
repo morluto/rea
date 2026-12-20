@@ -1447,10 +1447,25 @@ def build_translations(root, destination, finalize=None):
             staging.rename(destination)
             return
         previous = destination.with_name(Path(directory).name + "-previous")
-        destination.rename(previous)
         try:
+            destination.rename(previous)
             staging.rename(destination)
-        except OSError:
-            previous.rename(destination)
+        except BaseException as error:
+            if previous.exists():
+                published = not staging.exists() and destination.is_dir()
+                try:
+                    if published:
+                        shutil.rmtree(previous)
+                    elif not destination.exists():
+                        previous.rename(destination)
+                except OSError as failure:
+                    state = "Preview published" if published else "Preview restore failed"
+                    error.add_note(f"{state}. Check backup at {previous}: {failure}")
             raise
-        shutil.rmtree(previous)
+        try:
+            shutil.rmtree(previous)
+        except KeyboardInterrupt as error:
+            error.add_note(f"Preview published. Backup cleanup interrupted at {previous}.")
+            raise
+        except OSError as error:
+            raise OSError(f"Preview published. Cannot remove backup at {previous}: {error}") from error
