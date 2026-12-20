@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   cliJsonCallerPathSchema,
   resolveCliJsonPaths,
-} from "./cli/cliJsonInput.js";
-import { electronActiveObservationInputSchema } from "./domain/javascript/electronActiveObservation.js";
+} from "./cliJsonInput.js";
+import { electronActiveObservationInputSchema } from "../domain/javascript/electronActiveObservation.js";
 
 const paths = [
   ["executable_path"],

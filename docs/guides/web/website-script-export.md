@@ -84,6 +84,11 @@ its own descriptor. It does not duplicate script bytes.
   collisions, inline sources, and unrepresentable paths use unique isolated
   names with a stated reason. Missing competing sources also prevent selection
   of an apparently canonical version.
+- An empty query or fragment still counts as a variant. A lone `main.js?`
+  or `main.js#` gets `content.layout: "isolated"`. If a capture contains
+  both `main.js` and `main.js?` at the same origin and path, both get
+  distinct isolated files even when their SHA-256 digests match. Use each
+  manifest entry's `content.relative_path` to find its bytes.
 - Case-distinct URL spellings keep their relative paths when the destination
   filesystem can store both. If a later spelling collides at publication, that
   record is isolated while an earlier canonical spelling can remain. Read each
