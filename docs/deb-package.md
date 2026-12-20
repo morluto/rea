@@ -83,7 +83,8 @@ EOF, or a tar header whose checksum fails reports `unsupported_target` with
 a `failure_kind` of `malformed` or `truncated`. Members and control facts
 already parsed stay on the refusal as partial diagnostics. A per-file pax
 header, GNU long name or long link with no following member also reports
-`malformed` and retains the preceding entries.
+`malformed` and retains the preceding entries, and so does a second one of the
+same type before the member they describe.
 
 For an early `truncated` failure, check `details.reason` to see whether the
 reader reached the first member. A file containing only `!<arch>` lacks
@@ -118,7 +119,7 @@ rea inspect-deb-package ./demo.deb --max-data-bytes 10240 --json
 ```
 
 Fixed reader allowances (4096 bytes for one resolved ar member name, 8 PAX
-or GNU extension headers before one tar entry, 65,536 relationship
+or GNU extension headers, global PAX headers included, before one tar entry, 65,536 relationship
 alternatives across the control file) also fail as `resource_constraint`, not
 as invalid input, with the partial report attached. No request option raises
 them.
