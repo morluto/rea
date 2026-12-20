@@ -986,6 +986,10 @@ ascending order when the matches also include a text key. Null or missing keys
 do not affect how the other keys are compared. They sort last in ascending
 order and first in descending order by default. Ties keep their state order.
 
+Indexed `sort` and `sorters` parameters accept `[dir]` or `[direction]` for
+the direction, so `sorters[0][field]=title&sorters[0][dir]=desc` sorts by title
+in descending order.
+
 No two parameters of one call take the same `sort`, `direction` or paging role,
 and a line with more than 12 query parameters is left unexplained. Lines that
 disagree on a parameter's role drop it, inert values gather and search fields

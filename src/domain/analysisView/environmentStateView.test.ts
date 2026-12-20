@@ -1823,6 +1823,48 @@ it.each(["+00:60", "+24:00", "+99:99"])(
   },
 );
 
+const recordedBookSort = (query: string) => {
+  const books = [
+    { id: 2, title: "North" },
+    { id: 1, title: "South" },
+  ];
+  return stateOf(
+    captureOf([
+      ["GET", "/api/books", books],
+      ["GET", "/api/books" + query, books.toReversed()],
+    ]),
+  );
+};
+
+const byTitle = "?sorters[0][field]=title&sorters[0][dir]=";
+
+it("learns a bracketed sort direction and reorders the recorded books", () => {
+  const state = recordedBookSort(byTitle + "desc");
+  const view = viewOf(state, "get_books");
+  if (view?.shape !== "list" || view.query === undefined)
+    throw new Error("Expected a learned book query");
+  const { parameters } = view.query;
+  expect(parameters).toEqual({
+    "sorters[0][field]": { role: "sort" },
+    "sorters[0][dir]": { role: "direction" },
+  });
+  const titles = (direction: string) =>
+    evaluateQuery(
+      parameters,
+      singleQueryValues(byTitle + direction)!,
+      state.entities,
+    )?.page.map((book) => book.fields["title"]);
+  expect(titles("desc")).toEqual(["South", "North"]);
+  expect(titles("asc")).toEqual(["North", "South"]);
+});
+
+it("does not learn a query with two bracketed sort fields", () => {
+  const state = recordedBookSort(byTitle + "desc&sorters[1][field]=id");
+  const view = viewOf(state, "get_books");
+  expect(view?.shape).toBe("list");
+  expect(view).not.toHaveProperty("query");
+});
+
 it("keeps learned prototype-named query roles through public result normalization", () => {
   const books = [
     { id: 1, shelf: "a" },
