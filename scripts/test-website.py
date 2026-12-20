@@ -2871,6 +2871,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "fr/guide-search.json: missing local target: gone/",
             ])
 
+    def test_guide_sections_use_the_fragment_of_the_combined_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text(
+                '<h2 id="intro">Intro</h2><h2 id="install">Install</h2><h2 id="intro#more">More</h2>'
+            )
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html#intro", "sections": [["Install", "install"], ["More", "more"]]},
+                {"title": "Empty", "path": "demo.html#", "sections": [["Install", "install"]]},
+                {"title": "Query", "path": "demo.html?q=%23", "sections": [["Install", "install"]]},
+                {"title": "Normalized", "path": "demo.html?q=tab", "sections": [["Install", "ins\ttall"]]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([e for e in errors if e.startswith("guide-search.json:")], [
+            "guide-search.json: missing HTML fragment: demo.html#intro#install",
+            "guide-search.json: missing HTML fragment: demo.html##install",
+        ])
+
     def test_guide_search_must_resolve_to_the_current_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
