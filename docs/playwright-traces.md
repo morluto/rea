@@ -81,8 +81,8 @@ An omitted filter selects all retained rows; an explicit empty filter selects
 none. Minimal event rows keep event/stream IDs, source member/line, producer
 ordinal, kind and credential-redaction status. The 1 MiB projection budget
 can shorten a row page. Continue at `coverage.next_offset` with the same
-filters and fields. If one row cannot fit, select fewer fields or read its
-text through `event-text`. Page exhaustion describes only
+filters and fields. A row that exceeds the budget on its own is returned
+alone, and the next page continues after it. Page exhaustion describes only
 the selected facts and never establishes complete recording coverage.
 
 Default event pages return at most 256 UTF-16 code units in `text_preview`,
