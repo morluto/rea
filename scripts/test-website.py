@@ -1549,6 +1549,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             record = {**person, "avatar_url": base + path}
             WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
 
+    def test_contributor_profile_cannot_match_a_multi_segment_login(self):
+        snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
+        person = {**snapshot["contributors"][0], "type": "User"}
+        for login, path in (("user/project", "user/project"), ("user/project", "user%2Fproject"),
+                            ("..", "%2E%2E"), ("user\\project", "user%5Cproject")):
+            record = {**person, "login": login, "html_url": "https://github.com/" + path}
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "username"):
+                WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
     def test_contributor_profile_matches_login_and_keeps_app_urls(self):
         snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         WEBSITE.checked_contributors(snapshot)
