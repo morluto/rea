@@ -40,15 +40,32 @@ image and inspect it on its own.
 
 ## Members
 
-| Path         | Holds                                                       |
-| ------------ | ----------------------------------------------------------- |
-| `header.bin` | The 2048-byte header                                        |
-| `text.bin`   | The text image from `0x800`. Omitted when the file has none |
+| Path         | Holds                                                        |
+| ------------ | ------------------------------------------------------------ |
+| `header.bin` | The 2048-byte header                                         |
+| `text.bin`   | The text image from `0x800`. Omitted when its length is zero |
 
 Each member's `format_metadata` (`kind: "psx-exe-entry"`) records `role`
 (`header` or `text`) and `load_address`, the RAM address of the member's
 first byte (null for the header). Both are stored ranges and count toward
 `artifact_limits.expanded_bytes`.
+
+### When extraction yields only the header
+
+Run `rea inspect-artifact ./PSX.EXE --detail complete --json` and check
+`file_bytes` and `text.size` in the root metadata. The length of
+`text.bin` is the smaller of `text.size` and `file_bytes - 2048`.
+A zero result omits the member entirely.
+
+| `file_bytes` | `text.size` | Extraction after `header.bin`                                     |
+| ------------ | ----------- | ----------------------------------------------------------------- |
+| 2048         | 2048        | No member. All declared text is missing.                          |
+| 2052         | 2048        | A four-byte `text.bin`. The remaining 2044 bytes are missing.     |
+| 4096         | 0           | No member. All 2048 trailing bytes lie outside the declared text. |
+
+All three cases report unknown inventory coverage. Recover a longer capture
+for the first two. In the last case, preserve the original file to examine
+the trailing bytes separately.
 
 ## Limitations
 
