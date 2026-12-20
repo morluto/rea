@@ -169,6 +169,10 @@ describe("bounded Ghidra ARM admission", () => {
       { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
     ],
     [
+      "soft-float ARMv5TE ET_EXEC with the Not Applicable profile",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: "\u0000" },
+    ],
+    [
       "EABI4 ET_EXEC",
       { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
     ],
@@ -236,6 +240,24 @@ describe("bounded Ghidra ARM admission", () => {
     );
     expect(parameters.arm_elf).toMatchObject({ float_abi: "unspecified" });
   });
+
+  it.each([
+    ["A", "Application"],
+    ["M", "Microcontroller"],
+    ["R", "Realtime"],
+  ])(
+    "identifies the conflicting ARMv5TE profile %s",
+    (cpuArchProfile, name) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target({ flags: 0x05000200, cpuArch: 4, cpuArchProfile });
+      const support = ghidra.inspectTargetSupport(value);
+      expect(support.status).toBe("unsupported");
+      expect(support.reason).toContain(`${name} profile`);
+      expect(support.reason).toMatch(
+        /ARMv5TE.*Tag_CPU_arch_profile.*Not Applicable/u,
+      );
+    },
+  );
 
   it.each([
     [{ elfClass: 64 }, "ELF32"],

@@ -22,8 +22,11 @@ The supported little-endian ELF32 shapes are:
 The ARMv7-A cases require the ARMv7 Application profile. The soft-float
 ARMv5TE `ET_EXEC` row requires no `Tag_CPU_arch_profile` declaration or the
 NUL `Not Applicable` profile. REA refuses an Application profile for this
-ARMv5TE import. Declarations of
-`Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero
+ARMv5TE import. For a refusal, compare the ELF attributes from
+`readelf -A` with the intended build. The Ghidra entry in
+`details.rejections` names the conflicting profile.
+
+Declarations of `Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero
 `Tag_Virtualization_use` still require separate verification. Big-endian
 and BE8 images, relocatable objects, `ET_DYN` without `PT_INTERP`, and
 conflicting float ABI flags are refused. An unexamined attributes declaration
@@ -86,7 +89,9 @@ GNU `objcopy` when it can read ARM input, or a built-in ELF section-header
 neutralizer when neither can), asserts the pinned language after import, decodes both
 instruction-set states, walks a snapshot round-trip, and proves typed
 refusals for EABI3, BE8, v8-A, Realtime-profile, and stripped
-attributes variants plus CLI/MCP parity. The same check decompiles a
+attributes variants plus CLI/MCP parity. It also checks that a soft-float
+ARMv5TE executable with an Application profile gets a profile-specific
+refusal. The same check decompiles a
 freestanding function in source-owned hard-float PIE and soft-float ARMv5TE
 fixtures, plus an EABI4 header variant of the latter. No third-party binary is analyzed
 and no target code is executed. The build tools can be redirected with

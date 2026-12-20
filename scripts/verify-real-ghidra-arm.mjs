@@ -513,6 +513,50 @@ try {
       /Tag_CPU_arch_profile:\s*Realtime\b/u,
       "The cortex-r5 variant must declare the Realtime profile",
     );
+    const armv5teApplicationSource = join(workspace, "arm-v5te-application.S");
+    const armv5teApplicationPath = join(workspace, "arm-v5te-application.elf");
+    await writeFile(
+      armv5teApplicationSource,
+      `.eabi_attribute 6, 4
+.eabi_attribute 7, 65
+.arm
+.globl rea_arm_entry
+rea_arm_entry:
+  bx lr
+`,
+    );
+    await execute(
+      compiler,
+      [
+        "--target=arm-linux-gnueabi",
+        "-march=armv5te",
+        "-mfloat-abi=soft",
+        "-fuse-ld=lld",
+        "-nostdlib",
+        "-static",
+        "-Wl,-e,rea_arm_entry",
+        "-Wl,--build-id=none",
+        armv5teApplicationSource,
+        "-o",
+        armv5teApplicationPath,
+      ],
+      { timeout: 60000 },
+    );
+    const armv5teApplicationMetadata = await execute(
+      readelfCommand,
+      ["-h", "-A", armv5teApplicationPath],
+      { env: { ...process.env, LC_ALL: "C" }, timeout: 30000 },
+    );
+    assert.match(armv5teApplicationMetadata.stdout, /^\s*Type:\s*EXEC\b/mu);
+    assert.match(
+      armv5teApplicationMetadata.stdout,
+      /^\s*Flags:\s*0x5000200,/mu,
+    );
+    assert.match(armv5teApplicationMetadata.stdout, /Tag_CPU_arch:\s*v5TE\b/u);
+    assert.match(
+      armv5teApplicationMetadata.stdout,
+      /Tag_CPU_arch_profile:\s*Application\b/u,
+    );
     const noAttributesPath = join(workspace, "arm-v7-noattributes.elf");
     await writeFile(noAttributesPath, await readFile(fixture.path));
     const stripped = await removeArmAttributes(
@@ -531,21 +575,34 @@ try {
         path: v8Path,
         cpuArch: 14,
         profile: "A",
-        pattern: /v8-A/u,
+        patterns: [/v8-A/u],
       },
       {
         label: "r5-profile",
         path: r5Path,
         cpuArch: 10,
         profile: "R",
-        pattern: /Realtime profile/u,
+        patterns: [/Realtime profile/u],
+      },
+      {
+        label: "armv5te-application",
+        path: armv5teApplicationPath,
+        cpuArch: 4,
+        profile: "A",
+        patterns: [
+          /\bARMv5TE\b/u,
+          /\bApplication profile\b/u,
+          /\bTag_CPU_arch_profile\b/u,
+          /\babsent\b/u,
+          /\bNot Applicable \(NUL\)/iu,
+        ],
       },
       {
         label: "no-attributes",
         path: noAttributesPath,
         cpuArch: null,
         profile: null,
-        pattern: /Tag_CPU_arch/u,
+        patterns: [/Tag_CPU_arch/u],
       },
     ];
     for (const variant of variantMetadata) {
@@ -586,12 +643,19 @@ try {
           { timeout: 60000, signal: commandInterruption.signal },
         );
         const error = requireMcpToolError(rejected);
-        const text = JSON.stringify(error);
-        assert.match(
-          text,
-          variant.pattern,
-          `The ${variant.label} variant must refuse with its typed ISA reason`,
+        assert.equal(error.details?.selection_reason, "target_unsupported");
+        const rejections = error.details?.rejections;
+        assert.ok(Array.isArray(rejections));
+        const ghidraRejection = rejections.find(
+          ({ provider_id }) => provider_id === "ghidra",
         );
+        assert.equal(ghidraRejection?.code, "architecture_unsupported");
+        for (const pattern of variant.patterns)
+          assert.match(
+            ghidraRejection.reason,
+            pattern,
+            `Unexpected ${variant.label} refusal: ${ghidraRejection.reason}`,
+          );
         refusals.push({ variant: variant.label, error });
       } finally {
         if (connection !== undefined)
@@ -684,7 +748,7 @@ try {
         "attributes-declared Tag_CPU_arch v7 admission",
         "pinned ARM:LE:32:v7 language checked after import",
         "ARM and Thumb-2 probe encodings",
-        "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
+        "typed refusals for EABI3, BE8, v8-A, Realtime profile, ARMv5TE Application profile, and absent attributes",
         "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
         stripReceipt,
         "ARMv7-A snapshot round-trip and CLI parity",

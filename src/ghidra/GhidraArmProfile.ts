@@ -29,6 +29,7 @@ const headerSelectedLane = "elf32-le-header-selected";
 export const GHIDRA_ARMV7_M_LANE = "elf32-exec-le-eabi5-v7-m-pinned";
 
 const ARM_CPU_ARCH_PROFILE_NAMES: Readonly<Record<string, string>> = {
+  [ARM_CPU_ARCH_PROFILE_A]: 'the Application profile ("A")',
   R: "the Realtime profile",
   M: "the Microcontroller profile",
   [String.fromCharCode(0)]: "the Not Applicable profile",
@@ -175,14 +176,21 @@ const selectArmLane = (
   ) {
     return selectMicrocontrollerLane(metadata);
   }
-  const compatibility =
+  const softFloatV5TE =
     fixedAddress &&
-    (eabiVersion === EF_ARM_EABI_VER4 ||
-      (eabiVersion === EF_ARM_EABI_VER5 &&
-        softFloat &&
-        metadata.cpuArch === ARM_CPU_ARCH_V5TE &&
-        (metadata.cpuArchProfile == null ||
-          metadata.cpuArchProfile === "\u0000")));
+    eabiVersion === EF_ARM_EABI_VER5 &&
+    softFloat &&
+    metadata.cpuArch === ARM_CPU_ARCH_V5TE;
+  if (
+    softFloatV5TE &&
+    metadata.cpuArchProfile != null &&
+    metadata.cpuArchProfile !== "\u0000"
+  )
+    return err(
+      `This soft-float ARMv5TE ET_EXEC declares ${armCpuArchProfileName(metadata.cpuArchProfile)}. REA can import it with Ghidra only when Tag_CPU_arch_profile is absent or Not Applicable (NUL). Check the ELF attributes against the intended build.`,
+    );
+  const compatibility =
+    (fixedAddress && eabiVersion === EF_ARM_EABI_VER4) || softFloatV5TE;
   if (!compatibility) {
     if (eabiVersion !== EF_ARM_EABI_VER5)
       return err(
