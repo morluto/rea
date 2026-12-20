@@ -51,7 +51,10 @@ import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { createCliResultOutput } from "./cliResultOutput.js";
-import { isMcpRegistrationCommand } from "./mcpBuiltinCommands.js";
+import {
+  isMcpRegistrationCommand,
+  MCP_REGISTRATION_FORMATS,
+} from "./mcpBuiltinCommands.js";
 import { formatCommandHelp } from "./help.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import type { CliInstance } from "./types.js";
@@ -138,14 +141,19 @@ const createRegistrationPresentation = (
     else process.exitCode = 1;
   };
   const output = readCliOutputArguments(global);
+  const discovery = classifyMcpAddDiscovery(global.flags);
+  const formats =
+    discovery === "bypass" || discovery === "version"
+      ? CLI_DOCUMENT_OUTPUT_FORMATS
+      : MCP_REGISTRATION_FORMATS;
   const validation: CliOutputArgumentValidation =
-    output.validation.ok && (output.format === "csv" || output.format === "tsv")
+    output.validation.ok && !formats.some((format) => format === output.format)
       ? {
           ok: false,
-          format: "json",
+          format: output.format === "jsonl" ? "jsonl" : "json",
           code: "UNSUPPORTED_OUTPUT_COMBINATION",
           message:
-            "MCP registration returns a complete document. Use --format json, yaml, md, toon, or jsonl; CSV/TSV requires a selected row collection.",
+            "MCP registration returns a complete document. Use --format json, yaml, md, or toon.",
         }
       : output.validation;
   if (!validation.ok) {
@@ -211,7 +219,7 @@ const serveRegistrationDiscovery = async (
         options: mcpRegistrationOptionsSchema,
         alias: { command: "c" },
         hint: "No package acquisition or server execution. --no-global never writes global settings.",
-        globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
+        globalOptions: { formats: MCP_REGISTRATION_FORMATS },
       })}\n`,
     );
     return true;

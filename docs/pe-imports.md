@@ -69,6 +69,22 @@ descriptor past a short declared directory `Size`; that `Size` is reported in
 `header_anomalies`. See
 [PE header admission](guides/native/binary-diagnostics.md#pe-header-admission).
 
+To locate the descriptors in a hex editor, use
+`import_directory.locations`. For example, run
+`rea inspect-pe-imports sample.exe --json` on a PE32+ image with one
+20-byte DLL descriptor at file offset 1024 followed by a 20-byte null
+descriptor. Compare two copies that differ only in the directory size.
+
+| `import_directory.size` | `locations[0].offset` | `locations[0].bytes` | `header_anomalies`               |
+| ----------------------- | --------------------- | -------------------- | -------------------------------- |
+| 40                      | 1024                  | 40                   | Empty                            |
+| 1                       | 1024                  | 40                   | `directory_size_below_structure` |
+
+Both reads can have `coverage.status: "complete"`. Using the declared
+size to copy the second table would keep only the first byte. The
+40-byte span covers the descriptor and terminator. The function names
+and thunks can lie elsewhere.
+
 `machine` retains the original unsigned COFF value. `architecture` decodes
 known machines, including ReadyToRun OS overrides when a CLI directory is
 declared; that declaration does not establish valid CLR metadata or runtime

@@ -33,6 +33,7 @@ function initializeGuideSearch() {
       .normalize("NFC")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
+      .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
   let revision = 0;
   let query = "";
