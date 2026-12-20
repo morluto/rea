@@ -7,7 +7,9 @@ the header at `0x100`. `vectors.bin`, `header.bin` and `program.bin` are
 members that can be hashed and extracted. Nothing is executed.
 
 A plain image (`.bin`, `.md`, `.gen`, or any other name) is recognized when
-the four bytes at file offset `0x100` are `SEGA`. An interleaved SMD copier
+the four bytes at file offset `0x100` are `SEGA`. If the file ends after one
+to three matching bytes at that offset, `inspect-artifact` reports truncation and
+the 512-byte minimum file size. An interleaved SMD copier
 dump is recognized when bytes 8 and 9 are `0xAA 0xBB`, byte 0 equals the
 16 KiB block count modulo 256, and every `SEGA` byte the examined prefix
 actually holds matches. The odd half of that marker (`E`, `A`) is at file

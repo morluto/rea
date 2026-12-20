@@ -19,6 +19,8 @@
 
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
+- Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
+
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
 
 - Report a macOS package CPIO payload cut inside its odc magic as truncated.

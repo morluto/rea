@@ -295,14 +295,27 @@ const smdHeaderIsCut = (prefix: Uint8Array, fileSize: number): boolean =>
   prefix[SMD_MARK_OFFSET + 1] === SMD_MARK[1] &&
   smdSegaAgrees(prefix);
 
+const plainSegaIsCut = (prefix: Uint8Array, fileSize: number): boolean => {
+  const magicBytes = fileSize - SYSTEM_OFFSET;
+  return (
+    Number.isSafeInteger(fileSize) &&
+    magicBytes > 0 &&
+    magicBytes < SEGA.length &&
+    prefix.length === fileSize &&
+    SEGA.slice(0, magicBytes).every(
+      (byte, index) => prefix[SYSTEM_OFFSET + index] === byte,
+    )
+  );
+};
+
 export const recognizeMegaDriveRom = (
   prefix: Uint8Array,
   fileSize: number,
 ): MegaDriveLayout | undefined => {
   if (
-    hasSegaAt(prefix, SYSTEM_OFFSET) &&
     Number.isSafeInteger(fileSize) &&
-    fileSize >= prefix.length
+    fileSize >= prefix.length &&
+    (hasSegaAt(prefix, SYSTEM_OFFSET) || plainSegaIsCut(prefix, fileSize))
   )
     return "plain";
   if (plausibleSmd(prefix, fileSize) && smdSegaAgrees(prefix)) return "smd";
