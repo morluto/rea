@@ -845,11 +845,27 @@ images receives the generic unsupported-format refusal, including JVM class
 files larger than the bounded admission probe. This does not identify a partial
 prefix as a validated JVM class. When the shared header fields form a plausible
 JVM version, target admission and the Mach-O image reader check complete JVM
-framing up to 16 MiB. A complete class remains
-unsupported even if its constant pool resembles a known FAT CPU declaration.
+framing up to 16 MiB. A complete JVM class does not qualify as a Mach-O
+image even if its constant pool resembles a known FAT CPU declaration.
 Above that bound, a malformed FAT interpretation remains unresolved if the
 prefix could still belong to a JVM class. A header that rules out a JVM class
 allows the reader to report a recognized FAT range error directly.
+
+To distinguish an unsupported operation from an incomplete capture,
+inspect the file before choosing a reader.
+
+```sh
+rea inspect-artifact ./Demo.class --detail complete --json
+rea inspect-jvm-members ./Demo.class --table methods --json
+```
+
+For example, a complete `Demo.class` compiled with `javac --release 8`
+can give `capability_unavailable` from `inspect-macho`. Its inventory
+reports `artifact_format: "jvm-class"` and `major_version: 52` on the root
+occurrence, and the second command lists its methods. If the file contains
+only `ca fe ba`, the CLI can instead stop at `file_format_rejected` with
+`details.file_bytes: 3`. Recover the complete file before choosing between
+the JVM and Mach-O readers.
 
 `inspect_artifact` and `extract_artifact` retain universal Mach-O slices under
 their exact `lipo` names, including 32-bit ARM implementations such as `armv7`,
