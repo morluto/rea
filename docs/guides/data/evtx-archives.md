@@ -170,6 +170,15 @@ highest observed record identifier are each diagnostics and make coverage
 `limitations` instead: if the log wrapped, earlier records may have been
 overwritten and file order may not be oldest first.
 
+A missing `next-record-id-mismatch` does not establish that the counter
+agrees with the records. For example, run
+`rea inspect-evtx-archive capture.evtx --detail complete --json` on a
+one-record log with record identifier `1` and next identifier `99`. A
+bad file header checksum allows both `file-header-checksum-mismatch`
+and `next-record-id-mismatch` to appear. If only the chunk header
+checksum is bad, the walk reports `chunk-checksum-mismatch` and skips
+the counter check even though it lists the record.
+
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first
 record identifier at `0x18` are distinct fields. A disagreement between the
