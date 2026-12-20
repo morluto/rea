@@ -50,6 +50,22 @@ are positions in the decompressed stream, so `source_location` is null.
 Coverage is `complete` only when the walk reached the end-of-archive marker
 and only zero bytes follow it.
 
+## Check for a second archive after the end marker
+
+Concatenating two complete tar files preserves the first end marker.
+For example, take two 2,048-byte archives, each with one three-byte
+file and two zero blocks. The first contains `a.txt` and the second
+contains `b.txt`. Inspecting the concatenation reports 4,096
+`tar_stream_bytes` but lists only `a.txt`. The same result is possible
+when each archive is compressed separately and the gzip streams are
+concatenated.
+
+Check `end_offset` and `trailing_nonzero_bytes` together. Here the
+first marker starts at offset 1,024 and coverage is `unknown`. The
+nonzero count excludes zero bytes within the second archive, so it
+cannot tell you where that archive starts. Inspect the two original
+archives separately to inventory both files.
+
 ## Partial, malformed and truncated archives
 
 If an uncompressed file ends inside the first 512-byte header, REA can
@@ -64,6 +80,7 @@ produces an inventory. After the first valid header, the reader keeps what
 it has read and reports `unknown` coverage instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.

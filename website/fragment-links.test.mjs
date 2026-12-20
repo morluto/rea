@@ -758,3 +758,74 @@ await test("removing a focused language suggestion preserves the reading positio
     await other.evaluate(() => localStorage.setItem("rea-language", "en"));
   });
 });
+
+await test("downloading a fragment link leaves the reading page in place", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Contents</span></summary>
+      <a href="#entry" download="guide.html">Save</a>
+    </details>
+    <a href="#entry">Read</a>
+    <div style="height: 200vh"></div>
+    <details><summary>More</summary><p id="entry">Entry</p></details>
+    <script src="main.js"></script><script type="module" src="home.js"></script>`,
+  );
+  await page.locator("[data-home-nav] summary").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 3000 }),
+    page.locator("a[download]").click(),
+  ]);
+  await download.cancel();
+  assert.equal(download.suggestedFilename(), "guide.html");
+  assert.equal(await page.locator("details[open]").count(), 1);
+  assert.equal(
+    await page.locator("[data-home-nav]").evaluate((menu) => menu.open),
+    true,
+  );
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  await page.getByText("Read").press("Enter");
+  await page.locator("#entry").waitFor({ timeout: 3000 });
+});
+
+await test("a short home page starts navigation at its first section", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+      <details data-home-nav>
+        <summary><span data-home-nav-current>Setup</span></summary>
+        <nav><a href="#setup" aria-current="location">Setup</a><a href="#deeper">Go deeper</a></nav>
+      </details>
+      <section id="setup"><h2>Setup</h2><p>Install REA.</p></section>
+      <section id="deeper"><h2>Go deeper</h2><p>Read the guide.</p></section>
+      <script type="module" src="home.js"></script>`,
+  );
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollHeight <= innerHeight,
+    ),
+    "the page fits in the viewport",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav] a[aria-current]").getAttribute("href"),
+    "#setup",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav-current]").textContent(),
+    "Setup",
+  );
+  await page.locator("[data-home-nav] summary").click();
+  await page.locator('[data-home-nav] a[href="#deeper"]').click();
+  await page
+    .locator('[data-home-nav] a[href="#deeper"][aria-current="location"]')
+    .waitFor({ state: "attached" });
+});

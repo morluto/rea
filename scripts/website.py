@@ -66,6 +66,10 @@ def social_image_path(route):
     return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
 def read_contributors(path):
     def unique_fields(pairs):
         fields = {}
@@ -75,7 +79,9 @@ def read_contributors(path):
             fields[key] = value
         return fields
 
-    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    data = json.loads(
+        path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields, parse_constant=reject_json_constant,
+    )
     return checked_contributors(data)
 
 
@@ -234,7 +240,7 @@ def refresh_contributors(root):
     path = root / "website/public/contributors/people.json"
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as directory:
         staged = Path(directory) / path.name
-        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
         grid = Path(directory) / "avatars.png"
         write_avatar_grid(data["contributors"], grid)
@@ -549,7 +555,7 @@ class HeadTitleParser(HTMLParser):
 
 def indexable_pages(site, excluded=()):
     """Yield indexable HTML and its parsed head in path order."""
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         if path.relative_to(site).as_posix() in excluded:
             continue
         source = path.read_text(encoding="utf-8")
@@ -585,6 +591,12 @@ class PageMetadata(HeadTitleParser):
             self.noindex |= bool(
                 set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
             )
+
+
+def guide_edition(site, path, language):
+    parts = path.parent.relative_to(site).parts
+    language = (language or "").lower()
+    return site / parts[0] if parts and language not in ("", "en") and parts[0].lower() == language else site
 
 
 def page_route(site, path):
@@ -652,7 +664,7 @@ def sync_pages(root, check=False):
     inventory = languages(root)
     changes = []
     templates = {}
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
@@ -684,8 +696,9 @@ def sync_pages(root, check=False):
         names = ", ".join(str(path.relative_to(site)) for path, _ in changes)
         raise ValueError(f"Shared HTML is stale: {names}. Run python3 scripts/website.py sync and commit the updated pages.")
     if not check:
-        for path, source in changes:
-            path.write_text(source, encoding="utf-8")
+        from website_i18n import publish_files
+        publish_files(site.parent, {path: source.encode("utf-8") for path, source in changes},
+                      label="Page", prefix=".sync-")
     print(f"{'Checked' if check else 'Synced'} shared HTML ({len(changes)} pages changed).")
     return [path for path, _ in changes]
 
@@ -801,6 +814,7 @@ def main():
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    preview_syncing = False
     try:
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
@@ -859,7 +873,9 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
+            preview_syncing = True
             sync_pages(root)
+            preview_syncing = False
             run_script(root, "prepare-website.py")
             prefix = args.base_path
 
@@ -877,8 +893,10 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
-        if args.command == "translations" and args.action == "extract":
-            print("Translation extraction interrupted.", file=sys.stderr)
+        extracting = args.command == "translations" and args.action == "extract"
+        if preview_syncing or args.command == "sync" or extracting:
+            action = "Translation extraction" if extracting else "HTML sync"
+            print(f"{action} interrupted.", file=sys.stderr)
             for note in getattr(error, "__notes__", ()):
                 print(note, file=sys.stderr)
             return 130

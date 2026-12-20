@@ -154,6 +154,21 @@ import, and lambda rows together (`max_table_rows`, up to 1,048,576). A refusal
 at any of these budgets reports `details.limit` with the field, its effective
 value, range and default; raise it on the next call.
 
+For example, suppose a module exports only `main/0`, imports one function
+and has no lambdas. A view filtered to the single export still fails at
+`--max-table-rows 1` because the parser also reads the import. Check
+`details.limit.parameter` and `details.limit.required_value`. In this
+example, keep the filter and allow both rows on the next call.
+
+```sh
+rea inspect-erlang-beam ./app.beam --max-table-rows 2 --detail summary \
+  --view '{"kind":"beam","collection":"exports","names":["main"]}' \
+  --evidence_output ./main.evidence.json --json
+```
+
+Choose a new bundle path. The view returns one row, and the saved parent
+retains the import for a separate query.
+
 Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.
 A truncated header, form, or chunk header reports `failure_kind: "truncated"`

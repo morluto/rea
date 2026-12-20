@@ -3399,7 +3399,8 @@ html[dir="rtl"] .scroll-progress {
   .toc,
   .home-page-nav,
   .anchor-btn,
-  .copy-button {
+  .copy-button,
+  .dino-controls {
     display: none !important;
   }
   body {

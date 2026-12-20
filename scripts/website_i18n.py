@@ -793,10 +793,14 @@ def unique_catalog_entries(catalog, path):
 
 
 def publish_catalogs(directory, pending):
+    publish_files(directory, pending, label="Catalog", prefix=".extract-")
+
+
+def publish_files(directory, pending, *, label, prefix):
     if not pending:
         return
     directory.mkdir(parents=True, exist_ok=True)
-    staging = Path(mkdtemp(dir=directory, prefix=".extract-"))
+    staging = Path(mkdtemp(dir=directory, prefix=prefix))
     backups = staging / "previous"
     discard_staging = True
     primary_error = None
@@ -805,7 +809,7 @@ def publish_catalogs(directory, pending):
         for index, (path, content) in enumerate(pending.items()):
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.is_symlink():
-                raise ValueError(f"Refusing to replace a catalog link: {path}")
+                raise ValueError(f"Refusing to replace a {label.lower()} link: {path}")
             previous = None
             if path.exists():
                 if path.read_bytes() == content:
@@ -840,7 +844,7 @@ def publish_catalogs(directory, pending):
             if failures:
                 detail = ", ".join(failures)
                 raise OSError(
-                    f"{error}. Catalog rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
+                    f"{error}. {label} rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
                 ) from error
             discard_staging = True
             raise
@@ -852,10 +856,16 @@ def publish_catalogs(directory, pending):
         if discard_staging:
             try:
                 shutil.rmtree(staging)
+            except KeyboardInterrupt as cleanup:
+                outcome = f"{label}s were published." if primary_error is None else f"{label} publication stopped."
+                cleanup.add_note(f"{outcome} Cleanup interrupted at {staging}.")
+                if primary_error is not None:
+                    cleanup.add_note(f"Publication error: {primary_error!r}")
+                raise
             except OSError as cleanup:
-                detail = f"Catalog cleanup failed at {staging}: {cleanup}"
+                detail = f"{label} cleanup failed at {staging}: {cleanup}"
                 if primary_error is None:
-                    raise OSError(f"Catalogs were published. {detail}") from cleanup
+                    raise OSError(f"{label}s were published. {detail}") from cleanup
                 primary_error.add_note(detail)
 
 

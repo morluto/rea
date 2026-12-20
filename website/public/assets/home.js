@@ -109,7 +109,9 @@ function initializeHomeNavigation() {
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     entries.forEach((entry) => {
       if (entry === current)
@@ -152,6 +154,7 @@ function initializeHomeNavigation() {
     );
   };
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     sameTabTarget(event.currentTarget) &&
     event.button === 0 &&

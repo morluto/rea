@@ -1,7 +1,9 @@
 """Exercise how external website links are prepared for transport."""
 
 import importlib.util
+import os
 from pathlib import Path
+from stat import S_IMODE
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -165,6 +167,46 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertIn("cannot read", item["reason"])
             self.assertNotIn(str(root), item["reason"])
 
+    def test_audit_report_survives_an_interrupted_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "report.json"
+            report.write_text("[]")
+            write = Path.write_text
+
+            def partial_write(path, text, **kwargs):
+                write(path, text[:1], **kwargs)
+                raise OSError("disk full")
+
+            with (
+                patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])),
+                patch.object(Path, "write_text", partial_write),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                AUDIT.main()
+            self.assertEqual(report.read_text(), "[]")
+            self.assertEqual(list(root.iterdir()), [report])
+
+    @unittest.skipIf(os.name == "nt", "requires POSIX file permissions")
+    def test_audit_replacement_keeps_existing_report_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            report.write_text('[{"status": "old"}]', encoding="utf-8")
+            report.chmod(0o600)
+            previous_umask = os.umask(0o022)
+            try:
+                with (
+                    patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])),
+                ):
+                    self.assertEqual(AUDIT.main(), 0)
+            finally:
+                os.umask(previous_umask)
+
+            self.assertEqual(report.read_text(encoding="utf-8"), "[]\n")
+            self.assertEqual(S_IMODE(report.stat().st_mode), 0o600)
+
     def test_audit_report_keeps_skipped_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -314,6 +356,16 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         with patch.object(AUDIT, "github_api", return_value={}) as lookup:
             self.assertEqual(AUDIT.probe_url("https://github.com/morluto/rea")["status"], "ok")
         lookup.assert_called_once_with("repos/morluto/rea")
+
+    def test_github_object_routes_require_object_responses(self):
+        for route in ("", "/issues/7", "/pull/7", "/commit/abcd", "/releases/latest", "/releases/tag/v1"):
+            for payload in (None, [], "unavailable"):
+                with self.subTest(route=route, payload=payload), patch.object(AUDIT, "github_api", return_value=payload):
+                    report = AUDIT.probe_url("https://github.com/example/project" + route)
+                    self.assertEqual(report["status"], "unknown")
+        with patch.object(AUDIT, "github_api", return_value=[]):
+            sha = "a" * 40
+            self.assertEqual(AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}")["status"], "ok")
 
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
@@ -487,7 +539,7 @@ class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
                 f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
             )
             errors = VERIFY.check_site(site)[3]
-            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertTrue(any(error.startswith("Guide.HtMl: needs") for error in errors))
             self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
             self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
             self.assertEqual(VERIFY.check_repository_links(root), [

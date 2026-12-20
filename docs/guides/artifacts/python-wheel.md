@@ -68,6 +68,22 @@ once is `null` and named in a limitation. Missing fields are `null`.
 from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
 fields, a limitation says so.
 
+To investigate a mismatch, compare complete triples. Each Python tag
+combines with every ABI and platform tag in the file name. For example,
+`demo-1.0-py2.py3-none-linux_x86_64.win_amd64.whl` expands to four triples.
+
+```text
+py2-none-linux_x86_64
+py2-none-win_amd64
+py3-none-linux_x86_64
+py3-none-win_amd64
+```
+
+If `wheel.tags` contains only the first and last triples, every individual
+label appears, but two combinations are missing. The inventory flags the
+disagreement. Check which combinations the publisher intended before
+using the file name to select a wheel.
+
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is
 resolved or imported.

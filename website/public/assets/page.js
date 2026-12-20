@@ -7,6 +7,7 @@ function headingLabel(heading) {
     if (
       parent.nodeType === 1 &&
       (parent.hidden ||
+        parent.inert ||
         isAriaHidden(parent) ||
         (parent.tagName === "DETAILS" &&
           !parent.open &&
@@ -19,7 +20,7 @@ function headingLabel(heading) {
   if (!heading.childNodes) return heading.textContent.trim();
   const collect = (node) => {
     if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || node.hidden) return "";
+    if (node.nodeType !== 1 || node.hidden || node.inert) return "";
     if (isAriaHidden(node)) return "";
     if (["script", "style", "noscript"].includes(node.localName)) return "";
     if (node.tagName === "BR") return " ";
@@ -116,7 +117,7 @@ function initializeSectionEnhancements(t) {
     labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
-      const url = new URL(`#${section.id}`, window.location.href).href;
+      const url = new URL(sectionFragment(section), window.location.href).href;
 
       window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
@@ -165,7 +166,7 @@ function initializeSectionEnhancements(t) {
 
   headings.forEach(({ section, text }) => {
     const item = createElement("li");
-    const link = createElement("a", "", { href: `#${section.id}` });
+    const link = createElement("a", "", { href: sectionFragment(section) });
     link.textContent = text;
     item.appendChild(link);
     list.appendChild(item);
@@ -236,6 +237,10 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("hashchange", scheduleUpdate);
   updateCurrent();
   return relabel;
+}
+
+function sectionFragment({ id }) {
+  return "#" + (id.includes(":~:") ? encodeURIComponent(id) : id);
 }
 
 function initializePageEnhancements() {

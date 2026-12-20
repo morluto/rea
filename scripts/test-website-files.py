@@ -461,6 +461,26 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             "index.html: empty srcset on <img>",
         ])
 
+    def test_responsive_image_separators_alone_supply_no_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset=", ,">'
+                '<link rel="preload" as="font" imagesrcset=",">'
+                '<picture><source srcset=",&#9;,"><img srcset=",,"></picture>'
+                '<img srcset=",, present,comma.png 1x, ,">'
+                '<template><img srcset=","></template>',
+                encoding="utf-8",
+            )
+            (site / "present,comma.png").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(references, 1)
+        self.assertEqual([error for error in errors if ": empty " in error], [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
     def test_missing_image_candidates_in_srcset_are_local_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

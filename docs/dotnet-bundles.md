@@ -78,6 +78,18 @@ value and required minimum when known. No REA restart is needed. Summary
 delivery and paging do not change producer admission, and larger reader
 budgets do not raise MCP response or Node representation limits.
 
+For a compressed member, compare `member_bytes` with both the stored and
+expanded lengths. A small file can grow under raw DEFLATE. For example,
+a v6 bundle containing only the five bytes of `hello` in `tiny.txt` can
+report `declared_size: 5` and `compressed_size: 7`. The stored extent
+occupies seven bytes in the host. A `member_bytes` allowance of five
+therefore fails even though five bytes suffice for the aggregate
+`expanded_bytes` allowance. For this example, use:
+
+```sh
+rea inspect-artifact ./host --artifact-limits '{"dotnet_bundle":{"member_bytes":7,"expanded_bytes":5}}' --json
+```
+
 If a host ends immediately after a valid entry count, the reader cannot
 read the first byte of the bundle ID length. The error reports
 `details.failure_kind: "truncated"` at the absolute host offset 12 bytes

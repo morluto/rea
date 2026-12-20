@@ -68,6 +68,22 @@ compares none of these fields: a region's name encodes its start and end
 addresses, its length follows from them, and record and line counts are
 layout.
 
+Use the address range to identify a region's bytes. Its source line span
+can include records that belong to other regions. For example, save these
+four Intel HEX records in order.
+
+```text
+:0100100041AE
+:01002000439C
+:0100110042AC
+:00000001FF
+```
+
+The region at `0x10` has `first_line: 1`, `last_line: 3` and
+`record_count: 2`. Extracting `0x00000010-0x00000011.bin` gives the bytes
+`41 42` from lines 1 and 3. Line 2 contributes `43` to a separate region
+at `0x20`. Copying lines 1 through 3 would include both regions.
+
 Root `format_metadata` (`hex-records`) records:
 
 | Field                                             | Meaning                                                                           |
