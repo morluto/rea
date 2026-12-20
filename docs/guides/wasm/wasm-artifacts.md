@@ -177,7 +177,8 @@ Output past the budget fails with `resource_constraint`, including a `--version`
 probe; no truncated output is claimed as a successful inspection. Both streams share the
 budget, so a stream that starts after the other has filled it retains nothing.
 The captured output keeps up to the first 4,096 bytes that each stream retained,
-each stream's retained byte count, and the exit code and signal. Retained text
+each stream's observed byte count, including bytes omitted by the output budget,
+and the exit code and signal. Retained text
 can end in U+FFFD where the budget cut a multi-byte character.
 
 These excerpts bound the returned diagnostic text.

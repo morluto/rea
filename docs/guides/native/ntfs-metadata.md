@@ -10,6 +10,12 @@ rea inspect-artifact ./MFT --json
 rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --max-rows 50 --json
 ```
 
+Recognition of an MFT stream reads its leading `FILE` magic and record header.
+A whole file of one to three bytes that matches the start of that magic is
+recognized as `ntfs-mft`; `inspect-artifact` reports it as truncated, with the
+available length and the 42-byte record header it requires. The same prefix in
+a longer file does not establish the format.
+
 MCP accepts absolute local paths:
 
 ```json
@@ -78,6 +84,25 @@ joined to 64-bit MFT identities. V4 records carry no timestamp or name, so those
 fields are `null`. Their inline extent sample contains at most 16 entries, with
 source offsets, exact signed values, total and omitted counts, and
 `remainingExtents` for the recorded continuation state.
+
+### Check the sequence number on a V2 event
+
+Suppose the acquired MFT contains a verified record at slot 0 with
+sequence number 2. Run `rea inspect-ntfs-journal MFT UsnJrnl-J --json`
+and compare the following V2 references in `rows[].event`.
+
+| `fileReference` (decimal text) | Slot | Sequence | `mft.file.kind` |
+| ------------------------------ | ---- | -------- | --------------- |
+| `"281474976710656"`            | 0    | 1        | `unresolved`    |
+| `"562949953421312"`            | 0    | 2        | `matched`       |
+
+The second event links to `mft.file.record.index: 0` even with the
+default MFT detail limit of zero. Increasing that limit exposes record
+details but cannot resolve the first event's sequence mismatch. Keep
+the full reference when joining rows to avoid assigning an earlier
+event to a later occupant of the slot.
+
+### Page the journal and MFT independently
 
 Follow `nextFileOffset` with MCP `start_file_offset` or CLI `--start-file-offset`.
 Decoding starts at that byte offset without examining preceding bytes.

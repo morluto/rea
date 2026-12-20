@@ -31,6 +31,22 @@ length. `applicability` is `applicable` only for `ET_REL`. Other ELF types are
 `extended_versions`, `__ksymtab*`, `__kcrctab*`, and the signature trailer are
 not examined.
 
+Before treating a module as having no metadata, run
+`rea inspect-kernel-module demo.ko --json` and check `applicability`
+and `modinfo.status` under `normalized_result`. For example, the
+following ELF inputs can all yield no decoded key/value pairs.
+
+| Input                                                            | `modinfo`                                | `coverage.status` |
+| ---------------------------------------------------------------- | ---------------------------------------- | ----------------- |
+| Relocatable object with a zero-byte `.modinfo`                   | `status: "present"`, `location.bytes: 0` | `complete`        |
+| Relocatable object with readable section names and no `.modinfo` | `status: "absent"`                       | `complete`        |
+| Relocatable object without a section-name table                  | `status: "unknown"`                      | `partial`         |
+| Shared object (`ET_DYN`) named `demo.ko`                         | `null`                                   | `not_applicable`  |
+
+The first three results have `modinfo.entries: []`. Only the second
+establishes that the named section is absent. Check for a null
+`modinfo` before accessing its entries in a script.
+
 `.modinfo` entries stay in file order. Duplicate keys such as `alias` and
 `parm` are preserved. Each entry keeps its key, value, file range, and
 SHA-256. Values are the bytes after the first `=`. NUL padding between
@@ -131,6 +147,21 @@ CLI flags are `--max-modinfo-key-bytes` and `--max-modinfo-value-bytes`.
 Each accepts an integer from 1 through 536870912 bytes, matching the maximum
 input size. No restart is required; file, entry and raw-hex budgets do not
 change. These are per-call controls, not runtime settings.
+
+Check `modinfo.entries[].raw_hex` before sharing a result. Lowering
+`--max-modinfo-value-bytes` can hide the decoded value while leaving its
+bytes readable. For example, consider a module with one NUL-terminated
+`alias=demo` record. Compare the same entry in the two JSON results.
+
+```sh
+rea inspect-kernel-module demo.ko --max-modinfo-value-bytes 3 --json
+rea inspect-kernel-module demo.ko --max-modinfo-value-bytes 4 --json
+```
+
+At three bytes the entry has `value: null` and `omitted_fields: ["value"]`.
+At four bytes it has `value: "demo"` and `omitted_fields: []`. Both entries
+have `status: "observed"` and the same `raw_hex` of `616c6961733d64656d6f00`,
+including the four value bytes and the terminating NUL.
 
 A `__ksymtab*` section name longer than
 256 bytes keeps its range with `name: null` and `ksymtab_name_exceeds_limit`.

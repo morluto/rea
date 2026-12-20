@@ -47,10 +47,11 @@ def _css_component_url_tokens(tokens, *, string_urls=False):
             yield from _css_component_url_tokens(token.content)
 
 
-def _css_rule_url_tokens(rules):
+def _css_rule_targets(rules):
     for rule in rules:
         if rule.type == "declaration":
-            yield from _css_component_url_tokens(rule.value)
+            for token in _css_component_url_tokens(rule.value):
+                yield rule.lower_name, token
             continue
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
@@ -61,19 +62,31 @@ def _css_rule_url_tokens(rules):
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
             if first is not None:
                 if first.type == "string" and first.value:
-                    yield first
+                    yield "@import", first
                 elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
-                    yield from _css_component_url_tokens([first])
+                    for token in _css_component_url_tokens([first]):
+                        yield "@import", token
         elif keyword not in CSS_CONDITION_AT_RULES:
-            yield from _css_component_url_tokens(rule.prelude)
+            for token in _css_component_url_tokens(rule.prelude):
+                yield None, token
         if rule.content is not None:
-            yield from _css_rule_url_tokens(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
+            yield from _css_rule_targets(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
+
+
+def css_targets(source):
+    rules = parse_stylesheet(source, skip_comments=True, skip_whitespace=True)
+    for name, token in _css_rule_targets(rules):
+        yield (
+            token.value,
+            name in SVG_URL_PRESENTATION_ATTRIBUTES and name != "cursor",
+            name == "@import",
+        )
 
 
 def css_references(source):
     """Yield decoded CSS URL references in source order."""
-    for token in _css_rule_url_tokens(parse_stylesheet(source, skip_comments=True, skip_whitespace=True)):
-        yield token.value
+    for value, _, _ in css_targets(source):
+        yield value
 
 
 def parse_markdown(source):
@@ -82,7 +95,7 @@ def parse_markdown(source):
     if front_matter:
         try:
             metadata = yaml.compose(front_matter[1], Loader=yaml.SafeLoader)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, RecursionError):
             pass
         else:
             if isinstance(metadata, yaml.MappingNode):
@@ -223,8 +236,11 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
-SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath")
+SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage")
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
+
+SVG_FILE_ELEMENTS = ("image", "feImage", "script")
+SVG_FILE_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FILE_ELEMENTS)
 
 
 def svg_reference_attributes(root):
@@ -233,14 +249,15 @@ def svg_reference_attributes(root):
         selected_href = None
         if element.tag in SVG_FRAGMENT_TAGS:
             selected_href = "href" if "href" in element.attrib else xlink_href
+        asset = element.tag in SVG_FILE_TAGS
         for name, value in element.attrib.items():
             if name in ("href", xlink_href, "src") and value:
-                yield value, name == selected_href
+                yield value, name == selected_href, asset
 
 
 def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
-    for value, _ in svg_reference_attributes(root):
+    for value, _, _ in svg_reference_attributes(root):
         yield value
 
 
@@ -281,7 +298,7 @@ def rewrite_declaration_urls(declaration, rewrite):
 def rewrite_stylesheet_urls(source, rewrite):
     components = parse_component_value_list(source)
     rules = parse_stylesheet(components, skip_comments=True, skip_whitespace=True)
-    return _rewrite_urls(source, components, _css_rule_url_tokens(rules), rewrite)
+    return _rewrite_urls(source, components, (token for _, token in _css_rule_targets(rules)), rewrite)
 
 
 def _rewrite_urls(source, components, tokens, rewrite):
@@ -314,15 +331,16 @@ def svg_css_targets(root):
         if not element.tag.startswith(namespace):
             continue
         if element.tag == namespace + "style" and is_css_style(element.attrib):
-            for reference in css_references("".join(element.itertext())):
-                yield reference, False
+            yield from css_targets("".join(element.itertext()))
         if style := element.get("style"):
-            yield from svg_style_targets(style)
-        yield from svg_presentation_targets(element.attrib)
+            for reference, fragment in svg_style_targets(style):
+                yield reference, fragment, False
+        for reference, fragment in svg_presentation_targets(element.attrib):
+            yield reference, fragment, False
 
 
 def svg_css_references(root):
-    for reference, _ in svg_css_targets(root):
+    for reference, _, _ in svg_css_targets(root):
         yield reference
 
 

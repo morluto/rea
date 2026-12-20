@@ -119,6 +119,10 @@ disagreement is reported as a fact, not a refusal:
   reports unknown coverage. A file that ends after OpusHead, before the
   OpusTags packet RFC 7845 requires, is `truncated` with unknown coverage. A first page whose declared payload runs past
   EOF refuses with a truncated-input failure, not malformed.
+- An OpusTags packet that ends before its vendor length, vendor string,
+  comment count, a comment length or a comment is `truncated` with unknown
+  coverage. The pages already read stay listed, and later bytes are not
+  listed as `audio.bin`.
 - An odd-sized final RIFF chunk with a complete payload and a missing pad
   byte remains extractable, with a limitation. A partial trailing chunk
   header inside the form makes coverage unknown. Bytes after the RIFF end
@@ -149,7 +153,7 @@ field; raise it on the next call:
 
 The OpusTags vendor is delivered inline as the root `vendor` fact only up to
 4096 bytes. That is a delivery bound, not an admission: a longer vendor is
-omitted from the root with a limitation and stays complete in the extractable
+omitted from the root with a limitation, and its bytes stay in the extractable
 comment pages. Bink frame counts are not capped: the frame-offset table is a
 declared byte range and is never loaded during inventory.
 

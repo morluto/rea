@@ -816,6 +816,20 @@ and their completeness records are not rewritten.
 browser scenario captures. Over MCP, each may instead be a retained Evidence
 reference to the capture or its summary; see
 [comparison input shapes](../../reference/mcp-contracts.md#comparison-input-shapes).
+
+For the CLI, extract `normalized_result` from each complete
+`capture-browser-scenario` reply. Passing the whole Evidence record to
+`compare-web-captures` returns `invalid_request`. For example, if you ran
+the [minimal launch example](#minimal-launch-example) twice with
+`--detail complete --json`, compare the saved replies with `jq`:
+
+```bash
+jq -e '.normalized_result' before-capture.json > before-scenario.json &&
+  jq -e '.normalized_result' after-capture.json > after-scenario.json &&
+  rea compare-web-captures before-scenario.json after-scenario.json --json
+```
+
+Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
 browser/origin capture context are returned as alignment failures. They prevent
@@ -844,6 +858,34 @@ replacements over named artifact kinds. Rules and artifact-kind lists are
 sorted canonically before application, making the same policy reproducible
 regardless of input order. Rules operate only on already-redacted durable
 capture fields and are preserved in the result.
+
+Rules run in ascending `rule_id` order. A later rule can match text inserted
+by an earlier one. For example, pass this policy with `--normalization-json`
+when comparing two DOM captures that differ only in their build label:
+
+```json
+{
+  "rules": [
+    {
+      "rule_id": "a",
+      "artifacts": ["dom"],
+      "match": "build-before",
+      "replacement": "build-after"
+    },
+    {
+      "rule_id": "b",
+      "artifacts": ["dom"],
+      "match": "build-after",
+      "replacement": "build"
+    }
+  ]
+}
+```
+
+Both labels become `build`, even if you reverse the array. Swapping the IDs
+instead runs the second replacement first. The labels then become
+`build-after` and `build`, so the comparison reports a change. Check
+`normalized_result.normalization.rules` for the applied order.
 
 Cookies, local storage, and session storage are compared as unordered inventories
 after caller literal rules apply. Enumeration order alone does not establish a

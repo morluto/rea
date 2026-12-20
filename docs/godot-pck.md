@@ -228,6 +228,25 @@ unreadable directory or encrypted member. This capability does not recover
 keys, decode Godot resources, decompile GDScript bytecode, analyze signals,
 apply patch/removal entries or execute targets.
 
+### Distinguish an empty file from a patch removal
+
+Suppose a format 3 pack declares two entries, `ok.txt` and a zero-length
+`other.txt`. Both cases below report `directory_status: "available"` and
+`declared_file_count: 2` on the root. Check the child paths and coverage
+before interpreting the extracted tree.
+
+| Flags on `other.txt` | Container coverage | Files written by `extract-artifact` |
+| -------------------- | ------------------ | ----------------------------------- |
+| `0`                  | `complete`         | `ok.txt` and an empty `other.txt`   |
+| `2` (removal)        | `unknown`          | Only `ok.txt`                       |
+
+In the second case, extraction succeeds even though the inventory omits
+the removal record. Check `limitations` for the removal count. To determine
+which files remain after applying the patch, consult the base pack and
+patch directory together.
+
+### Resource limits
+
 Readable logical member bytes, including repeated physical ranges, share the ZIP
 archive expansion policy by default: at most the larger of 256 MiB or 500 times the PCK's
 encoded byte span. Embedded carrier bytes do not enlarge that budget. The full

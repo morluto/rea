@@ -77,8 +77,17 @@ set containing the first two files. Capture decoding requires all imports.
 Obtain a set that also includes `vendor/extra.proto` before using it for
 schema interpretation.
 
+Check `coverage.status` as well. Two assemblies can produce the same
+`descriptor_set.sha256` with empty `missing_dependencies` and still
+differ in coverage. For example, suppose two decode sites both declare
+`same.proto`. Identical copies give `complete` coverage. If the second
+copy changes a message name, recovery keeps the first copy and reports
+`partial` coverage. Review `limitations` for conflicting copies before
+choosing a schema for the capture.
+
 This example requests `--detail complete` and stops before writing if the set
-is absent, imports are missing or the output file already exists.
+is absent, imports are missing, coverage is incomplete or the output file
+already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
@@ -90,6 +99,9 @@ rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --js
     if (!data) throw new Error(report.message ?? "No descriptor set recovered")
     const missing = report.normalized_result.missing_dependencies
     if (missing.length) throw new Error("Missing descriptor files for " + missing.join(", "))
+    if (report.normalized_result.coverage.status !== "complete") {
+      throw new Error("Review descriptor coverage and limitations before exporting")
+    }
     await writeFile(process.argv[1], data, { encoding: "base64", flag: "wx" })
   ' /absolute/app.pb
 ```

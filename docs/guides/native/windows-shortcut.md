@@ -51,13 +51,31 @@ cannot tell you how many arguments a program would parse. For a Unicode
 shortcut, `argument_length` counts UTF-16 code units. A single character
 such as U+1F680 occupies two units and four bytes, plus the two-byte count.
 
+## Compare shortcut timestamps
+
+For `header.creation_time`, `access_time` and `write_time`, check `raw`
+before sorting by `iso8601`. A raw value of `"0"` means no timestamp and
+gives `iso8601: null`. A value of `"1"` already gives a date in 1601.
+
+Each tick is 100 nanoseconds. The UTC rendering shows the millisecond
+containing the tick, so distinct times can look identical.
+
+| `raw`                  | `iso8601`                  |
+| ---------------------- | -------------------------- |
+| `"116444735999999999"` | `1969-12-31T23:59:59.999Z` |
+| `"116444736000000000"` | `1970-01-01T00:00:00.000Z` |
+| `"116444736000000001"` | `1970-01-01T00:00:00.000Z` |
+
+To order these observations, compare the decimal strings as exact
+integers. Converting them to JavaScript `Number` loses the one-tick
+differences.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte
 length. `header` is the 76-byte `ShellLinkHeader`: `LinkFlags` and
 `FileAttributes` as raw values plus documented names, creation/access/write
-FILETIMEs as a raw 64-bit decimal and ISO-8601 UTC when the timestamp is in
-range, file size, icon index, `ShowCommand` (`normal`, `maximized`, or
+FILETIMEs as decimal strings with a UTC rendering when available, file size, icon index, `ShowCommand` (`normal`, `maximized`, or
 `minimized`), and hotkey modifiers. Undocumented `ShowCommand` values are
 decoded as `normal`, as specified.
 
@@ -148,8 +166,12 @@ The selected file is limited to 1 MiB by default (16 MiB maximum). At most 256
 IDList items (4096 maximum) and 64 ExtraData blocks (1024 maximum) are
 examined by default. Retained string payload bytes across StringData,
 LinkInfo, and ExtraData are limited to 64 KiB by default (1 MiB maximum).
-Malformed `HeaderSize` or `LinkCLSID`, and exhausted budgets, fail without
-partial success. A file shorter than the 76-byte header whose first 20 bytes
+These limits are the per-call inputs `max_file_bytes`, `max_id_list_items`,
+`max_extra_data_blocks`, and `max_string_bytes`, with CLI flags
+`--max-file-bytes`, `--max-id-list-items`, `--max-extra-data-blocks`, and
+`--max-string-bytes`. An exhausted budget reports `details.limit` naming the
+exhausted control; raise that input on the next call. Malformed `HeaderSize`
+or `LinkCLSID`, and exhausted budgets, fail without partial success. A file shorter than the 76-byte header whose first 20 bytes
 still carry a valid `HeaderSize` and `LinkCLSID`, or that ends inside those 20
 bytes while matching them, is reported as `truncated` with
 `details.available_bytes` and `details.required_bytes`; a shorter file with a

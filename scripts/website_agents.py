@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import subprocess
 from urllib.parse import quote, urljoin
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup, Comment
@@ -42,9 +41,8 @@ def generated_asset_paths():
     return (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images))
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def escape_entity_prefixes(text):
@@ -81,6 +79,8 @@ class ReadingMarkdown(MarkdownConverter):
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
                 text = escape_separator_lines(text)
+        if text.endswith("!"):
+            text = text[:-1] + r"\!"
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
@@ -192,23 +192,21 @@ def prepare_discovery(root, site):
     if name != source.name:
         raise ValueError(f"Public skill name {name!r} must match its folder {source.name!r}")
     artifact = site / SKILL_ARCHIVE_PATH
-    artifact.parent.mkdir(parents=True, exist_ok=True)
     contents = BytesIO()
     with ZipFile(contents, "w") as archive:
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
-    with TemporaryDirectory(dir=artifact.parent) as directory:
-        staged = Path(directory) / artifact.name
-        staged.write_bytes(contents.getvalue())
-        staged.replace(artifact)
+    from website_i18n import publish_files
+    payload = contents.getvalue()
+    pending = {artifact: payload}
     artifact_url = f"{SITE_ORIGIN}/{SKILL_ARCHIVE_PATH}"
-    write_json(site / SKILL_INDEX_PATH, {
+    pending[site / SKILL_INDEX_PATH] = json_bytes({
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
         "skills": [{
             "name": name, "type": "archive", "description": description,
             "url": artifact_url,
-            "digest": "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            "digest": "sha256:" + hashlib.sha256(payload).hexdigest(),
         }],
     })
     entry = {
@@ -218,12 +216,12 @@ def prepare_discovery(root, site):
         "type": "application/zip",
         "url": artifact_url,
     }
-    write_json(site / AI_CATALOG_PATH, {
+    pending[site / AI_CATALOG_PATH] = json_bytes({
         "specVersion": "1.0",
         "host": {"displayName": "REA", "documentationUrl": f"{SITE_ORIGIN}/get-started/"},
         "entries": [entry],
     })
-    write_json(site / ARD_PATH, {"entries": [{
+    pending[site / ARD_PATH] = json_bytes({"entries": [{
         **entry,
         "representativeQueries": [
             "Explain how a feature works in a shipped executable using REA.",
@@ -231,6 +229,7 @@ def prepare_discovery(root, site):
             "Build an AgentEnv bundle from a web application capture.",
         ],
     }]})
+    publish_files(site, pending, label="Discovery file", prefix=".discovery-")
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
@@ -264,12 +263,13 @@ def index_guide(site, edition, path, main, indexes):
     if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
-    sections = [
-        [label, quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := label_text(heading, visible_only=True))
-    ]
+    sections = {}
+    for heading in main.select("section[id] > h2:not([hidden], [hidden] *)"):
+        identifier = heading.parent["id"]
+        if identifier and identifier not in sections and (label := label_text(heading, visible_only=True)):
+            sections[identifier] = [label, quote(identifier, safe="")]
     indexes.setdefault(edition, []).append({
-        "title": title_text, "path": route, "sections": sections,
+        "title": title_text, "path": route, "sections": list(sections.values()),
     })
     return "../" * len(parts) + GUIDE_INDEX_PATH
 
@@ -290,6 +290,7 @@ def prepare_markdown(site):
     indexes = {}
     count = 0
     outputs = []
+    sidecars = {}
     indexable_paths = []
     for path, source, metadata in indexable_pages(site):
         indexable_paths.append(path)
@@ -299,6 +300,7 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
+        has_payload_id = soup.find(id="section-markdown") is not None
         main = soup.select_one(
             'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
         )
@@ -307,15 +309,36 @@ def prepare_markdown(site):
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
             requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
-            labels = {node["id"]: label_text(node) for node in soup.select("[id]") if node["id"] in requested}
+            labels = {
+                node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
+                for node in soup.select("[id]") if node["id"] in requested
+            }
             for link in labelled_links:
                 names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
                 if label := " ".join(filter(None, names)):
                     link["aria-label"] = label
+        for link in main.select("a[href]"):
+            if (link.get("aria-label") or "").strip():
+                continue
+            label = ""
+            for icon in link.select('svg:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'):
+                label = (icon.get("aria-label") or "").strip()
+                if not label and (title := icon.select_one(':scope > title:not([hidden], [aria-hidden="true" i])')):
+                    label = title.get_text(strip=True)
+                if label:
+                    break
+            if label or link.get("title"):
+                link["aria-label"] = label or link["title"]
         for node in main.find_all(excluded):
             if node.parent is not None:
                 node.decompose()
         sidecar = available_markdown_sidecar(site, path)
+        if sidecar in sidecars:
+            raise ValueError(
+                f"Generated Markdown collision at {sidecar.relative_to(site)}: "
+                f"{sidecars[sidecar].relative_to(site)} and {path.relative_to(site)}"
+            )
+        sidecars[sidecar] = path
         edition = guide_edition(site, path, soup.html.get("lang") if soup.html else None)
         parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
@@ -350,15 +373,21 @@ def prepare_markdown(site):
         head_end = metadata.head_end_offset(source)
         if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
             body_end = metadata.body_end_offset(source)
-            source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
+            payload = section_payload(main, canonical)
+            if payload and has_payload_id:
+                raise ValueError(f"Duplicate section-markdown ID on {canonical}")
+            source = source[:body_end] + payload + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
         outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
+    from website_i18n import publish_files
+    pending = {}
     for path, source, sidecar, content in outputs:
-        sidecar.write_text(content, encoding="utf-8")
-        path.write_text(source, encoding="utf-8")
+        pending[sidecar] = content.encode("utf-8")
+        pending[path] = source.encode("utf-8")
         count += 1
     for edition, guides in indexes.items():
-        write_json(edition / GUIDE_INDEX_PATH, guides)
+        pending[edition / GUIDE_INDEX_PATH] = json_bytes(guides)
+    publish_files(site, pending, label="Reading file", prefix=".reading-")
     print(f"Prepared Markdown for {count} reading pages.")
     return indexable_paths

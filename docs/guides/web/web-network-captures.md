@@ -159,8 +159,16 @@ adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when `_failureText` is
-nonempty.
+`-1` with zero only in the disposable validation copy when
+`response._failureText` is nonempty.
+
+A request can fail after the headers arrive. For example, a Playwright
+1.65.1 entry can report `response.status: 200` alongside
+`response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
+`timings.receive: -1`. Check the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero. With an empty
+failure string, the same timing fails validation at
+`/log/entries/0/timings/receive` for the first entry.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -296,7 +304,22 @@ MCP accepts the same choices as `protobuf: {schema: {descriptor_set_path:
 `record_ordinals`. Optional `body_pointers` batch-select exact binary pointers;
 `framing` can explicitly select `raw`, `grpc`, `grpc-web` or `grpc-web-text`
 when MIME metadata is unavailable. CLI exposes `--protobuf-body-pointer` and
-`--protobuf-framing`. Filters never invent bytes excluded by source redaction. Decoding an extra
+`--protobuf-framing`.
+
+For HAR, copy the record-relative pointer from `binary_fields[].pointer`.
+For example, to decode a retained Protobuf response in the second entry, use:
+
+```sh
+rea inspect-web-network-capture session.har har --record 1 \
+  --protobuf-body-pointer /response/content/text --detail complete --json
+```
+
+The record's `location.pointer` is `/log/entries/1`. Prepending it to the
+body pointer selects no matching body. Even then, `protobuf_coverage.status`
+can be `complete` for the selected records. Check the returned record's
+`protobuf[].pointer` to verify which bodies were decoded.
+
+Filters never invent bytes excluded by source redaction. Decoding an extra
 base64 layer also checks explicit exclusions; newly recognized trailer
 credentials exclude the entire affected binary sidecar and its reported
 encoding, preserving a redaction coordinate instead of a credential digest.
@@ -407,6 +430,13 @@ not register or wrap the Fiddler MCP server.
   multipart body. Native byte fields also have an exact UTF-8 display view
   when valid; binary sidecars establish their actual representation. Native
   missing content and empty content remain distinct.
+- For HAR responses marked `encoding: "base64"`, REA removes spaces, tabs,
+  carriage returns and line feeds before checking for canonical base64.
+  For example, `"Y Q=\n="` stays as reported in `response.content.text`,
+  while `binary_fields[].content_base64` contains `YQ==` for the single byte
+  `a`. Missing padding (`YQ`) or nonzero padding bits (`YR==`) cause
+  `invalid_request` even if `--record` selects a different entry. Check
+  `/response/content/text` across the capture when diagnosing this error.
 - `redactions` identify known transport authentication exclusions and explicit
   sensitive-value exclusions. Redacted byte fields retain neither original
   bytes nor their digest. Unknown extension names and token-looking query
@@ -931,6 +961,8 @@ it from the others: the plan lists its latest recordings in
 `projected_record_ordinals` and the keys in `projected_query_keys` (`name`,
 with a `value` or `absent: true`), and serving replays calls matching them and
 calls asking for fields the checked lines do not show.
+Page sizes such as `maxSize`, `max_results` and `maxResults` do not become
+replay keys when an item on another page has extra fields.
 Otherwise the tool is a recorded view
 with reason `envelope-varies`, `fields-differ` or `list-differs`; the other
 reasons are `query-body` (a query `POST`, or one the capture shows only reading),
@@ -955,12 +987,23 @@ exactly what it recorded from the collection's initial entities:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `filter`    | any other, on a `field` every listed item holds the value in; one not named like the field (`shelf`, or `shelf_id`, for `shelf`) stands only when lines giving it two different values agree on it                                                                       | entities whose field equals the value as text, or whose array field holds it directly or as an object's `id`, `slug` or `name`                                                                                                                       |
 | `search`    | `q`, `query`, `search`, `searchTerm`, `term`, `keyword`(s)                                                                                                                                                                                                               | entities with one of `fields` containing the value, ignoring case; the fields are those it matched in the listed items, URLs only where nothing else matched; a term that matched no field leaves the parameter inert until another line's term does |
-| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending, ties in state order                                                                                      |
+| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the named field (`name`, `-name`, `name:desc`, `name-ASC`) using the rules below                                                                                                                                                          |
 | `direction` | a direction name (`dir`, `direction`, `sortDir`, `sortOrder`, `sortDirection`, `order_direction`, json-server's `_order`, and `order`) given `asc`, `desc`, `ascending` or `descending`; given anything else, `order` is a `sort` and the others are ordinary parameters | the sort's direction                                                                                                                                                                                                                                 |
 | `limit`     | `limit`, `per_page`, `perPage`, `page_size`, `size`, `count`, `take`, `itemsPerPage`, `maxSize`, `max_results`, `maxResults`                                                                                                                                             | page size; zero or a negative value lists every match                                                                                                                                                                                                |
 | `offset`    | `offset`, `start`, `_start`, `skip`                                                                                                                                                                                                                                      | matches skipped before the page                                                                                                                                                                                                                      |
 | `page`      | `page`                                                                                                                                                                                                                                                                   | page number, counted from `first` (1 or 0, whichever explains the line)                                                                                                                                                                              |
 | `inert`     | any that names no order or direction; never a true `reverse`, or a paging value that is not a safe integer                                                                                                                                                               | changes nothing for its recorded `values`; other values are not computed                                                                                                                                                                             |
+
+Sorting uses the matching entities before pagination. If all present keys are
+numbers, sort by numeric value. If any present key has another type, compare
+present keys as case-insensitive text. For example, `10` comes before `2` in
+ascending order when the matches also include a text key. Null or missing keys
+do not affect how the other keys are compared. They sort last in ascending
+order and first in descending order by default. Ties keep their state order.
+
+Indexed `sort` and `sorters` parameters accept `[dir]` or `[direction]` for
+the direction, so `sorters[0][field]=title&sorters[0][dir]=desc` sorts by title
+in descending order.
 
 No two parameters of one call take the same `sort`, `direction` or paging role,
 and a line with more than 12 query parameters is left unexplained. Lines that
@@ -968,9 +1011,10 @@ disagree on a parameter's role drop it, inert values gather and search fields
 unite. `query.record_ordinals` are the lines the merged roles
 reproduce, envelope and fields included, and `query.totals` the envelope
 members that count every match before paging on each of them, top-level or one
-level down in a paging object (`/pageInfo/totalRows`); a `number`-of-items
-member counts the page. The roles are inferences from the
-recorded lines; a line they do not reproduce keeps its recorded members.
+level down in a paging object (`/pageInfo/totalRows`). A field such as
+`numberOfElements` counts the page. An explicit total such as
+`totalNumberOfItems` can count all matches when the recorded values agree.
+A line the inferred roles do not reproduce keeps its recorded members.
 
 `writes` lists one plan per tool whose request may change state, in tool
 order. Its `effect` is `create` for a `POST` to a type's
@@ -1028,7 +1072,7 @@ did not create show no `subscription`. A `reference` is an object
 holding fields of the
 entity a sent member names, as the state holds it (a parent beside `parentId`),
 or a list of them, one per id a sent list names, in its order (`many`, tags
-beside `tagIds`):
+beside `tagIds`, `tagIDs` or `TAG_IDS`):
 the member is accepted with any value, serving looks the entity up and refuses a
 call naming one the environment does not hold or holds in more than one
 collection, and the field is absent, from the entity and the create's answer,

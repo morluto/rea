@@ -37,6 +37,22 @@ tag is present. `dynamic.rpath` and `dynamic.runpath` keep the raw `DT_RPATH` /
 `$ORIGIN`, `$LIB`, or `$PLATFORM` tokens as written, including `${...}` forms.
 Those tokens are not expanded against the host filesystem.
 
+Count `DT_NEEDED` records when choosing `--max-needed`. For example,
+suppose an ELF image declares `liba.so`, `liba.so` and `libb.so` in
+that order. The first two records share one string-table offset.
+
+```sh
+rea inspect-elf-dependencies demo.elf --max-needed 2 --json
+rea inspect-elf-dependencies demo.elf --max-needed 3 --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_needed"`. The second returns three
+`needed` rows. The two `liba.so` rows have the same `name_offset`
+and distinct indices 0 and 1. Keep both when reconstructing the
+declaration order. A count of unique library names would understate
+the required budget.
+
 `dynamic.flags` and `dynamic.flags_1` decode `DT_FLAGS` and `DT_FLAGS_1` into
 named bits (`BIND_NOW` / `NOW`, `ORIGIN`, `PIE`, `NODEFLIB`, and the other
 documented `DF_*` / `DF_1_*` names). Unrecognized bits stay numeric.
@@ -60,6 +76,21 @@ For `DT_VERSYM`, the reader keeps the contiguous prefix of complete slots
 that share one unambiguous file translation. It stops at the first slot that
 cannot be admitted, even if later slots map independently. Later import
 versions remain unexamined and coverage is `partial`.
+
+A version maximum alone cannot establish a minimum runtime version.
+For example, consider an image with these two requirements for
+`libc.so.6` and a single import, `puts`, at version index 2.
+
+| Version index | Name          | `flags.weak` |
+| ------------- | ------------- | ------------ |
+| 2             | `GLIBC_2.2.5` | `false`      |
+| 3             | `GLIBC_2.34`  | `true`       |
+
+Running `rea inspect-elf-dependencies ./program --detail complete --json`
+reports `GLIBC_2.34` in `derived_version_maxima` even though the only
+import resolves to `GLIBC_2.2.5`. Clearing the weak flag on index 3
+leaves the maximum unchanged. Check `version_requirements.files[].versions`
+for the flag and `imports[].version` for the symbols using each index.
 
 When a GNU version requirement or definition is located through its dynamic
 address alone, decoding stays inside the starting load's contiguous

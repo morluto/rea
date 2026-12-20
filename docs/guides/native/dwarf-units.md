@@ -75,6 +75,21 @@ is absent. For ELF and PE, the limitations then name
 whether `.gnu_debuglink` was observed. `.gnu_debuglink` contents and GNU build-id
 notes are not decoded here.
 
+For example, run `rea inspect-dwarf-units program --limit 1 --json` on an
+ELF file containing two DWARF 4 units. A problem in the first unit can
+affect whether the second is reachable.
+
+| First unit                                | `coverage.status` | `total_units` | `page.next_offset` |
+| ----------------------------------------- | ----------------- | ------------- | ------------------ |
+| Valid length, undefined abbreviation code | `complete`        | 2             | 1                  |
+| Declared length runs past the section end | `partial`         | 0             | `null`             |
+
+In the first case, `units[0].issues` reports `unknown_abbrev_code` and
+`units[0].name.state` is `unknown`. Use `--offset 1` to read the second
+unit. In the second case, `units` is empty and `coverage.reason` identifies
+the failed length at section offset zero. Check that reason before
+concluding the file contains no compile units.
+
 Child DIEs, types, functions, line tables, and location expressions are not
 read. An attribute pair with only one of its name and form zero becomes a unit
 issue `abbrev_malformed`; an attribute list ends only with a pair whose name and

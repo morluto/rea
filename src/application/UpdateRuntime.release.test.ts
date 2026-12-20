@@ -90,7 +90,7 @@ describe("npm latest release metadata", () => {
     );
   });
 
-  it("keeps the global registry query and adds the owning prefix", async () => {
+  it("queries @latest independently of the default npm tag with and without a prefix", async () => {
     const selected = await lookup(ok('"6.0.0"'));
     expect(selected.command).toEqual([
       "npm",
@@ -98,7 +98,7 @@ describe("npm latest release metadata", () => {
       "--global",
       "--prefix",
       installation.prefix,
-      PRODUCT_IDENTITY.packageName,
+      `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
       "--fetch-retries=0",
@@ -109,7 +109,7 @@ describe("npm latest release metadata", () => {
       "npm",
       "view",
       "--global",
-      PRODUCT_IDENTITY.packageName,
+      `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
       "--fetch-retries=0",

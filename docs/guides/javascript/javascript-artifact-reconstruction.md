@@ -455,6 +455,15 @@ utility-process runtime paths retain the runtime filename selected by the caller
 Application `.js` and `.ts` sources use the nearest readable, same-container
 `package.json` type; explicit module/CommonJS suffixes keep their own meaning.
 The parser applies this context to grammar as well as dependency identity.
+
+Check the importing file's suffix when an inventoried dependency appears
+unresolved. In a package with `"type": "commonjs"`, a call to
+`require("./dep.cjs")` in `lower.js` can resolve to its sibling `dep.cjs`.
+REA also analyzes `entry.JS`, but the uppercase suffix leaves the loader
+uncertain. The same call there produces `imports` edges with
+`loader_authority: "candidate"` and `resolved_path: null` even when
+`dep.cjs` is present.
+
 CommonJS JavaScript retains wrapper-only `return` and `new.target` syntax and
 sloppy-mode diagnostics; a detected script in an untyped `.js` package follows
 the same rule. Module sources retain their module-only errors, including an
@@ -551,6 +560,14 @@ Selected bounded text is then parsed as inert data to recover:
   visible check enforces a complete policy;
 - utility-process entrypoints and native `.node` binding requests without
   parsing or executing the add-on.
+
+Two `storage` nodes can name the same SQLite database. For example,
+`new Database("shared")` with `import Database from "better-sqlite3"` yields
+an `observed` constructor call with `exact` confidence. Inside a function
+whose parameter shadows `Database`, the same expression yields a separate
+`inferred` observation with `low` confidence and
+`properties.interpretation: "candidate"`. Check the binding and evidence
+before counting databases. Neither observation proves that a file was opened.
 
 Electron's `net.fetch` and `net.request` contribute network endpoint
 observations when Electron API identity proves the `net` export at the call
@@ -1067,18 +1084,24 @@ spreads use iterative syntax traversal.
 `complete`, parses, static-analyzes and semantic-analyzes every selected
 source. `structure-only` returns the static and application-graph facts —
 package and Electron roles, preload and renderer structure, IPC and route
-structure — without building semantic IR, semantic graph content, semantic
-traces, or the application-graph source-module and export-binding nodes those
-facts feed. Each file's semantic coverage is recorded as not examined with
-that reason. The application graph's `coverage` is `partial`, with
+structure — without extracting semantic relations or the application-graph
+source-module and export-binding nodes those facts feed. The result can still
+include a `semantic_graph` that records the coverage gap. Each file's semantic
+coverage is recorded as not examined for that reason.
+
+The application graph's `coverage` is `partial`, with
 `truncated: false`, `omitted_count: null` and no extra limits: the number of
 omitted module and export nodes is not known, so a comparison reports those
 nodes as unknown rather than removed or added. The result states the omission
 once in `limitations`.
-Use it for a first pass over a large application when the structural surface
-is the question; request `complete` analysis afterwards, narrowed with
-`source_paths`, for semantic detail. The selection stays in Evidence
-parameters. The CLI accepts `--semantic-analysis structure-only`.
+
+Use `--semantic-analysis structure-only` for a first pass over a large
+application. For example, even if a selected function calls `Number(raw)`,
+a `trace-javascript-semantics` query for the `Number` boundary can return
+`status: "partial"` and `seed_node_ids: []` on that first pass. Rerun
+`analyze-javascript-application` with `--semantic-analysis complete`, then
+trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
+Changing only `--detail` changes delivery and cannot recover skipped analysis.
 
 Member-mutation analysis also has a work allowance of 524,288 alias states
 per source, selected by the `javascript.member_mutation_alias_states` setting
@@ -1349,6 +1372,15 @@ URL targets before selecting a later package-local file; an unsupported bare
 package or recursive alias keeps its unresolved outcome rather than selecting
 a later fallback.
 
+Keep the original specifier when investigating a relative CommonJS
+`require()`. A trailing `/` or `/.` requests a directory. For example, if
+`dep.js` and `dep/index.js` are both present and `dep` has no package
+manifest, `require("./dep")` resolves to `dep.js`, while `require("./dep/")`
+and `require("./dep/.")` resolve to `dep/index.js`. With only `dep.js`
+present, the directory requests report `resolution_status: "not-found"`.
+Compare `properties.specifier` with `properties.resolved_path` on the
+`imports` edges before normalizing paths.
+
 For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's
@@ -1366,6 +1398,14 @@ call-site Evidence. Resolve-only edges do not propagate application ownership or
 create executable-import gaps when their targets are missing. A modified
 `.resolve` member remains an uncertain `load`, because its replacement may execute
 code. These static facts do not establish that a call runs at runtime.
+
+For `require("./package.json")`, the edge's `resolution_status: "resolved"`
+means the file was located. Compare its `properties.target_json_status` with
+`properties.parse_status` on the `package` observation for the same path.
+A file containing `[]` is valid JSON, so the edge reports `included`, but
+package metadata requires an object and the observation reports `invalid`.
+Malformed JSON such as a lone `{` yields `invalid` in both places even when
+the path resolves.
 
 ESM relative module paths, legacy package subpaths without exports, and selected
 package exports targets use URL suffix handling and one percent-decoding pass.

@@ -245,8 +245,8 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
             '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
             '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
         )
-        self.assertNotIn(("ignored.png", False), page.references)
-        self.assertIn(("recognized.png", False), page.references)
+        self.assertNotIn(("ignored.png", False, False), page.references)
+        self.assertIn(("recognized.png", False, False), page.references)
         self.assertEqual(page.canonicals, ["guide.html"])
         self.assertEqual(page.alternates, {"de": "de.html"})
 

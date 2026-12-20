@@ -60,6 +60,25 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing image map: #Named",
         ])
 
+    def test_image_maps_report_ambiguous_names_but_allow_matching_id_and_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            allowed = (
+                '<img usemap="#chart"><map id="chart" name="chart"></map>'
+                '<template><map name="chart"></map></template><map name="Chart"></map>'
+            )
+            page.write_text(allowed)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "image map" in e], [])
+
+            page.write_text(allowed + '<map name="chart"></map><img usemap="#missing">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "image map" in e], [
+                "index.html: duplicate image map: #chart",
+                "index.html: missing image map: #missing",
+            ])
+
     def test_image_maps_require_a_nonempty_local_hash_reference(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -106,6 +125,27 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             )
             errors = VERIFY.check_site(site)[3]
         self.assertEqual([error for error in errors if "commandfor" in error], [])
+
+    def test_popover_commands_require_html_targets_before_event_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-POPOVER" commandfor="diagram">Show</button>'
+                '<button command="hide-popover" commandfor="formula">Hide</button>'
+                '<button command="toggle-popover" commandfor="icon">Toggle</button>'
+                '<button command="--refresh" commandfor="diagram">Refresh</button>'
+                '<button command="toggle-popover" commandfor="help">Help</button>'
+                '<svg id="diagram"><g id="icon" popover></g>'
+                '<foreignObject><div id="help" popover></div></foreignObject></svg>'
+                '<math id="formula"></math>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-popover commandfor requires an HTML element: diagram",
+            "index.html: hide-popover commandfor requires an HTML element: formula",
+            "index.html: toggle-popover commandfor requires an HTML element: icon",
+        ])
 
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
