@@ -302,6 +302,8 @@
 
 - Report Kuna as unconfigured in both the doctor inspection and its installation check when `REA_KUNA_COMMAND` is unset on an unsupported host. [#21806](https://github.com/morluto/rea/pull/21806). Thanks @Plastic-time.
 
+- Reject malformed Unicode in saved provider paths before loading or writing settings. [#22957](https://github.com/morluto/rea/pull/22957). Thanks @MalikAhed.
+
 - Report a Hermes bytecode file cut before its version is complete as truncated, with the available and required byte counts. [#21426](https://github.com/morluto/rea/pull/21426). Thanks @XiaoBinGan.
 
 - Read an IDA MCP registration saved as UTF-8 with a byte order mark, such as one written by Windows PowerShell 5.1 with `Set-Content -Encoding utf8`. [#21819](https://github.com/morluto/rea/pull/21819). Thanks @Plastic-time.
