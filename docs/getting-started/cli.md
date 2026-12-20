@@ -2170,6 +2170,12 @@ Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE
 before command execution. These errors use YAML or JSONL when selected and
 JSON otherwise.
 
+Use `--format json` for a complete report from `mcp add`, `config --set`,
+`config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
+before making changes because their reports have no JSON Lines collection.
+Configuration writes and Evidence exports also reject CSV and TSV. Their
+reports contain setting names or summary counts, with no rows of named fields.
+
 For TOON and Markdown, token limits and offsets must be nonnegative safe
 integers. `--token-offset 0` starts at the beginning and returns the whole
 document if you omit the limit. `--token-limit 0` selects no tokens and
@@ -2270,8 +2276,9 @@ keys in `{"setting":"GHIDRA_INSTALL_DIR","value":null}`. Selecting
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
 `rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
-and `rows[]` selects every row. `[index]` requires a finite integer. An index
-outside the array selects no rows.
+and `rows[]` selects every row. `[index]` requires a finite integer. A doubled
+opening bracket in a single index, such as `rows[[0]`, fails before the command
+runs. An index outside the array selects no rows.
 
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a

@@ -1,4 +1,7 @@
-import type { CliGlobalArguments } from "./cliBuiltinArguments.js";
+import {
+  parseCliGlobalArguments,
+  type CliGlobalArguments,
+} from "./cliBuiltinArguments.js";
 import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "./recordedCliCommandRegistrations.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
@@ -38,7 +41,7 @@ const selectCliRegistrations = (
   let needsIndex = false;
   if ("kind" in request) {
     if (request.kind !== "words") return [];
-    name = request.before[0];
+    name = parseCliGlobalArguments(request.before).command[0];
   } else {
     const { command, flags } = request;
     if (flags.has("--mcp") && command.length > 0) return [];

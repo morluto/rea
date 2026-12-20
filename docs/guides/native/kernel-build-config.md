@@ -135,7 +135,16 @@ to all option lines before filtering.
 
 A file with `HdrS` at offset `0x202` is an x86 setup header. From boot
 protocol 2.08, `payload_offset` and `payload_length` locate the compressed
-kernel after the `(setup_sects + 1) * 512` setup code. `payload` reports the
+kernel after the setup code. To find the payload in the original file,
+read `setup_sects` at `0x1F1` and substitute 4 if the stored byte is
+zero. Then add `payload_offset` to `(setup_sects + 1) * 512`.
+
+For example, with `payload_offset` set to 16, both a zero byte and an
+explicit 4 give `payload.offset: 2576`. Looking for the gzip header at
+528 would put you inside the setup code. Check the reported offset
+before concluding that the payload has an unknown codec.
+
+`payload` reports the
 container, codec, file range, and inflated length. A gzip payload is inflated
 within `max_payload_bytes` and the inflated bytes are searched. Locations in
 those bytes have `space: "inflated_payload"` and are offsets in the inflated

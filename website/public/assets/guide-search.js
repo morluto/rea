@@ -139,32 +139,25 @@ function foldGuideCharacters(text) {
 }
 
 function guideMatcher(query, normalize, labels) {
-  const terms = foldGuideCharacters(query)
-    .split(/\s+/)
-    .map((term) => ({
-      localized: normalize(term),
-      ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
-    }));
-  if (terms.every((term) => !term.localized)) return () => false;
+  const terms = foldGuideCharacters(query).split(/\s+/).map(normalize);
+  if (terms.every((term) => !term)) return () => false;
   return (text) => {
-    let label = labels.get(text);
-    if (!label) {
+    let variants = labels.get(text);
+    if (!variants) {
       const folded = foldGuideCharacters(text);
-      label = {
-        localized: normalize(folded),
-        toolAcronyms:
-          folded.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [],
-      };
-      labels.set(text, label);
+      const localized = normalize(folded);
+      variants = [localized];
+      if (localized.includes("ı")) {
+        const tools = folded.replaceAll(
+          /(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu,
+          (acronym) => acronym.toLowerCase(),
+        );
+        if (tools !== folded) variants.push(normalize(tools));
+      }
+      labels.set(text, variants);
     }
-    const { localized, toolAcronyms } = label;
-    return terms.every(
-      (term) =>
-        localized.includes(term.localized) ||
-        (term.ascii !== undefined &&
-          toolAcronyms.some((acronym) =>
-            acronym.toLowerCase().includes(term.ascii),
-          )),
+    return terms.every((term) =>
+      variants.some((label) => label.includes(term)),
     );
   };
 }

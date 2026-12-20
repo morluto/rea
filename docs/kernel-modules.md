@@ -56,6 +56,21 @@ decoded as UTF-8. `raw_sha256` hashes the original entry bytes, including its
 terminating NUL when present; `raw_hex` shows those bytes when they fit the
 inline limit.
 
+Check each entry's `status` and `reason` before using a decoded value.
+For example, these single-entry `.modinfo` sections all report
+`modinfo.status: "present"`. Here `\0` denotes a NUL byte.
+
+| Stored bytes    | `key`       | `value` | Entry status and reason                   |
+| --------------- | ----------- | ------- | ----------------------------------------- |
+| `license=GPL\0` | `"license"` | `"GPL"` | `observed`                                |
+| `license=\0`    | `"license"` | `""`    | `observed`                                |
+| `license\0`     | `null`      | `null`  | `malformed`, `modinfo_missing_separator`  |
+| `=GPL\0`        | `null`      | `"GPL"` | `malformed`, `modinfo_empty_key`          |
+| `license=GPL`   | `"license"` | `"GPL"` | `malformed`, `unterminated_modinfo_entry` |
+
+The first and last rows decode to the same key and value. Only the
+first has a terminator. The last three cases give `partial` coverage.
+
 `__versions` entries are `struct modversion_info`: a 64-byte record whose CRC
 is an `unsigned long` and whose name occupies the remaining bytes. ELF32
 stores a 32-bit CRC and a 60-byte name. ELF64 stores a 64-bit unsigned long
