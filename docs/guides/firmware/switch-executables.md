@@ -36,6 +36,25 @@ memory offset for segments, stored size and whether it is compressed. Entries
 are named `text.bin`, `rodata.bin`, `data.bin`, `assets/icon.jpg`,
 `assets/control.nacp` and `assets/romfs.bin`.
 
+## Locate NRO assets in the original file
+
+Offsets stored in the `ASET` header are relative to the start of the
+asset section. The inventory has already added `asset_section.offset`
+to each of them. Use the member's `format_metadata.file_offset` directly
+when checking extracted bytes against the original NRO.
+
+For example, take a synthetic file with `ASET` at offset 178 and two
+short test payloads immediately after its 56-byte header.
+
+| Member                | Offset stored in `ASET` | `source_location.offset` | Length |
+| --------------------- | ----------------------- | ------------------------ | ------ |
+| `assets/icon.jpg`     | 56                      | 234                      | 4      |
+| `assets/control.nacp` | 60                      | 238                      | 8      |
+
+The eight bytes at file offset 238 are the entire extracted NACP member.
+The member name identifies the declared role. Even complete inventory
+coverage leaves the validity of the NACP contents unconfirmed.
+
 ## Compressed segments and hashes
 
 NSO segments flagged as compressed are raw LZ4 blocks. The reader decodes
