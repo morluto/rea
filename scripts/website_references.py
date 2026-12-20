@@ -62,10 +62,10 @@ def _css_rule_targets(rules):
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
             if first is not None:
                 if first.type == "string" and first.value:
-                    yield None, first
+                    yield "@import", first
                 elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
                     for token in _css_component_url_tokens([first]):
-                        yield None, token
+                        yield "@import", token
         elif keyword not in CSS_CONDITION_AT_RULES:
             for token in _css_component_url_tokens(rule.prelude):
                 yield None, token
@@ -76,12 +76,16 @@ def _css_rule_targets(rules):
 def css_targets(source):
     rules = parse_stylesheet(source, skip_comments=True, skip_whitespace=True)
     for name, token in _css_rule_targets(rules):
-        yield token.value, name in SVG_URL_PRESENTATION_ATTRIBUTES and name != "cursor"
+        yield (
+            token.value,
+            name in SVG_URL_PRESENTATION_ATTRIBUTES and name != "cursor",
+            name == "@import",
+        )
 
 
 def css_references(source):
     """Yield decoded CSS URL references in source order."""
-    for value, _ in css_targets(source):
+    for value, _, _ in css_targets(source):
         yield value
 
 
@@ -325,12 +329,14 @@ def svg_css_targets(root):
         if element.tag == namespace + "style" and is_css_style(element.attrib):
             yield from css_targets("".join(element.itertext()))
         if style := element.get("style"):
-            yield from svg_style_targets(style)
-        yield from svg_presentation_targets(element.attrib)
+            for reference, fragment in svg_style_targets(style):
+                yield reference, fragment, False
+        for reference, fragment in svg_presentation_targets(element.attrib):
+            yield reference, fragment, False
 
 
 def svg_css_references(root):
-    for reference, _ in svg_css_targets(root):
+    for reference, _, _ in svg_css_targets(root):
         yield reference
 
 
