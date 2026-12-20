@@ -38,8 +38,17 @@ full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
 form, so it can be zero when a table leaves bytes unexamined.
 
 When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
-`module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact table
-(negated count, compact-encoded name lengths) are read. `exports`, `imports`, and `lambdas` resolve atom indices to
+`module` is atom 1. Check the chunk name before interpreting the length bytes.
+
+- Legacy `Atom` uses one-byte lengths and reports `atom_encoding: "latin1"`.
+  For example, the payload `00 00 00 01 02 61 ff` gives the module name
+  `aÿ`. The same payload in `AtU8` fails because `ff` is invalid UTF-8.
+- `AtU8` reports `atom_encoding: "utf8"` and accepts both the pre-OTP 28
+  table and the OTP 28+ compact table (negated count, compact-encoded name
+  lengths). The compact payload `ff ff ff ff 20 61 62` gives the module
+  name `ab` in `AtU8`. In `Atom` it yields a truncated table error.
+
+`exports`, `imports`, and `lambdas` resolve atom indices to
 those names when the table is present; unresolved indices keep `function` or
 `module` null.
 
