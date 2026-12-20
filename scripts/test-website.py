@@ -999,6 +999,40 @@ class WebsiteSearchChecks(unittest.TestCase):
                 _, errors = VERIFY.check_search_metadata(site, {site / "index.html": page})
                 self.assertIn("index.html: nonreciprocal or nonindexable hreflang: https://rea.tools/fr/", errors)
 
+    def test_contributor_grid_requires_decodable_pixels_and_matching_ids(self):
+        from struct import pack
+        from PIL import Image, PngImagePlugin
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            grid = folder / "avatars.png"
+            people = {"contributors": [{"id": 7, "commits": 1, "login": "demo"}]}
+            with patch.object(VERIFY, "read_contributors", return_value=people):
+                info = PngImagePlugin.PngInfo()
+                info.add_text("contributor_ids", "7")
+                Image.new("RGBA", (42, 42)).save(grid, pnginfo=info)
+                VERIFY.check_contributor_grid(folder)
+                original = grid.read_bytes()
+                for broken in (original[:original.index(b"IDAT") + 7], original[:-1]):
+                    grid.write_bytes(broken)
+                    with self.assertRaisesRegex(ValueError, "avatars.png"):
+                        VERIFY.check_contributor_grid(folder)
+                with grid.open("wb") as stream:
+                    stream.write(b"\x89PNG\r\n\x1a\n")
+                    PngImagePlugin.putchunk(stream, b"IHDR", pack(">IIBBBBB", 42, 42, 8, 6, 0, 0, 0))
+                    PngImagePlugin.putchunk(stream, b"tEXt", b"contributor_ids\x007")
+                    PngImagePlugin.putchunk(stream, b"IDAT", b"invalid compressed pixels")
+                    PngImagePlugin.putchunk(stream, b"IEND")
+                with Image.open(grid) as image:
+                    self.assertEqual(image.info["contributor_ids"], "7")
+                    image.verify()
+                with self.assertRaisesRegex(ValueError, "avatars.png"):
+                    VERIFY.check_contributor_grid(folder)
+                grid.write_bytes(original)
+                people["contributors"][0]["id"] = 8
+                with self.assertRaisesRegex(ValueError, "differs from the directory"):
+                    VERIFY.check_contributor_grid(folder)
+
     def test_social_preview_requires_an_intact_png(self):
         from PIL import Image
 
