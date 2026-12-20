@@ -96,7 +96,8 @@ async function initializeWebsite() {
       // Each click restarts the label's lifetime; an earlier timer must not
       // reset the label of a later click.
       let restoreLabel;
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", async (event) => {
+        if (event.defaultPrevented) return;
         const target = document.getElementById(
           button.getAttribute("data-copy"),
         );
@@ -272,7 +273,7 @@ function isPlainFragmentClick(event) {
     !event.ctrlKey &&
     !event.shiftKey &&
     !event.altKey &&
-    link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0]
+    isSameDocumentFragment(link)
   );
 }
 
@@ -292,7 +293,8 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
     heading.after(button);
 
     let reset;
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", async (event) => {
+      if (event.defaultPrevented) return;
       const { isCurrent, canSelect } = beginCopy();
       try {
         await navigator.clipboard.writeText(markdown);
@@ -333,3 +335,7 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
+
+function isSameDocumentFragment(link) {
+  return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}

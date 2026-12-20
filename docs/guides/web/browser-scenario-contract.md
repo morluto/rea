@@ -94,6 +94,21 @@ For a locator with `kind: "role"`, set `name` to the element's exact full
 accessible name. Use the name shown in accessibility evidence, which can include
 text beyond the visible label. A partial name does not match.
 
+For example, a button displaying `Search` can have
+`aria-label="Search the archive"`. Both names pass scenario validation.
+With the shorter name, the click can time out and the capture command
+can still exit 0 with a record of the failed step. To require a completed
+click with `step_id: "search"`, check the saved `--detail complete --json`
+reply with `jq`:
+
+```bash
+jq -e '.normalized_result.steps[] | select(.step_id == "search")
+  | .status == "completed"' capture.json
+```
+
+If the step reports `failed`, inspect its `error` and check the accessible
+name before increasing the timeout.
+
 ## Minimal launch example
 
 Save this as `browser-scenario.json`, replacing the executable path with an
@@ -846,6 +861,14 @@ jq -e '.normalized_result' before-capture.json > before-scenario.json &&
   jq -e '.normalized_result' after-capture.json > after-scenario.json &&
   rea compare-web-captures before-scenario.json after-scenario.json --json
 ```
+
+You can run this comparison after both browser processes have exited.
+The reply can still show `provider.id: "rea-cdp-browser"` and
+`mode: "launch"` in `parameters.before_browser` and
+`parameters.after_browser`. The two modes describe the saved captures.
+Check `operation: "compare_web_captures"` and
+`parameters.comparison_kind: "browser_scenario"` to identify the local
+comparison. It neither connects to a live target nor replays the actions.
 
 Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.

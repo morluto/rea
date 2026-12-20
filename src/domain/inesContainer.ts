@@ -28,10 +28,25 @@ const unsupported = (detail: string, at: FailureSite = {}) =>
     ...at,
   });
 
+const NES_SIGNATURE = [0x4e, 0x45, 0x53, 0x1a] as const;
+
+const endsInsideInesSignature = (prefix: Buffer, fileSize: number): boolean =>
+  prefix.length === fileSize &&
+  fileSize > 0 &&
+  fileSize < NES_SIGNATURE.length &&
+  prefix.every((byte, index) => byte === NES_SIGNATURE[index]);
+
+export const isTruncatedInesSelection = (
+  path: string,
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  /\.nes$/iu.test(path) && endsInsideInesSignature(prefix, fileSize);
+
 export const nesContainerFormat = (
   prefix: Buffer,
 ): "ines" | "nes-2.0" | "unif" | undefined => {
-  if (prefix.length < 4) return undefined;
+  if (prefix.length < NES_SIGNATURE.length) return undefined;
   if (
     prefix[0] === 0x55 &&
     prefix[1] === 0x4e &&
@@ -39,12 +54,7 @@ export const nesContainerFormat = (
     prefix[3] === 0x46
   )
     return "unif";
-  if (
-    prefix[0] !== 0x4e ||
-    prefix[1] !== 0x45 ||
-    prefix[2] !== 0x53 ||
-    prefix[3] !== 0x1a
-  )
+  if (!NES_SIGNATURE.every((byte, index) => prefix[index] === byte))
     return undefined;
   return prefix.length >= 8 && (prefix[7]! & 0x0c) === 0x08
     ? "nes-2.0"
@@ -279,7 +289,9 @@ export const parseInesLayout = (
   prefix: Buffer,
   fileSize: number,
 ): Result<InesLayout, ParseFailure> => {
-  const format = nesContainerFormat(prefix);
+  const format =
+    nesContainerFormat(prefix) ??
+    (endsInsideInesSignature(prefix, fileSize) ? "ines" : undefined);
   if (format === undefined)
     return malformed("missing iNES byte signature", {
       offset: 0,
