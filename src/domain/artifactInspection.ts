@@ -734,6 +734,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "elf",
     "pe",
     "plist",
+    "deb",
   ];
 
 const directoryProbes = (
