@@ -25,7 +25,12 @@ export REA_ADB_PATH=/absolute/path/to/adb
 
 REA never installs the Android SDK, an emulator, or a system image.
 Readiness is `rea inspect-adb-client`: it runs `adb version` and reports the
-resolved binary, its version, and where it was selected from. A missing
+resolved binary, where it was selected from, the build version printed on the
+`Version` line, and the `Installed as` path when present. A recognizable
+`Android Debug Bridge version` banner is sufficient when no build version is
+printed: inspection succeeds with `version: null` and `installed_path: null`
+unless the same output names an install path. Arbitrary successful output is
+still refused. A missing
 binary reports `capability_unavailable` with the `REA_ADB_PATH` remediation
 rather than attempting an installation. A path that cannot resolve to a file
 (`ENOENT`, `ENOTDIR`, `ELOOP` or `ENAMETOOLONG`) is reported as missing. A
