@@ -42,6 +42,14 @@ and the pinned codec do. Absolute virtual or file contexts can be selected as we
 does not prove deployment authenticity or execution. Use
 [import tracing](website-module-trace.md) to inspect outgoing native module edges.
 
+Check `matches[].reported_source_root` even when `reported_source` looks
+like an absolute URL. For a map at `https://example.test/maps/app.js.map`
+with `sourceRoot: "../src"`, a source named `https://static.test/util.ts`
+has `resolved_url: "https://example.test/src/https://static.test/util.ts"`.
+With an empty root the same source resolves to `https://static.test/util.ts`.
+Use the reported name to find the original map entry and the resolved URL
+to compare source identities.
+
 To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
 locally, find the matching script's map in
 `normalized_result.observations.source_maps.items`. Pass its
