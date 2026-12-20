@@ -159,8 +159,16 @@ adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when `_failureText` is
-nonempty.
+`-1` with zero only in the disposable validation copy when
+`response._failureText` is nonempty.
+
+A request can fail after the headers arrive. For example, a Playwright
+1.65.1 entry can report `response.status: 200` alongside
+`response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
+`timings.receive: -1`. Check the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero. With an empty
+failure string, the same timing fails validation at
+`/log/entries/0/timings/receive` for the first entry.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
