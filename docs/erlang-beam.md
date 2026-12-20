@@ -65,8 +65,22 @@ and `module: null`. Check the chunk name before interpreting the length bytes.
   name `ab` in `AtU8`. In `Atom` it yields a truncated table error.
 
 `exports`, `imports`, and `lambdas` resolve atom indices to
-those names when the table is present; unresolved indices keep `function` or
+those names when the table is present. Unresolved indices keep `function` or
 `module` null.
+
+Check for JSON `null` explicitly when listing unnamed exports. For example,
+an `ExpT` row with `function_index: 2`, `arity: 0` and `label: 1` can
+produce any of these results with `complete` chunk coverage:
+
+| Names in the selected `AtU8` table | `exports[0].function` | Interpretation                         |
+| ---------------------------------- | --------------------- | -------------------------------------- |
+| `["app1", "xy"]`                   | `"xy"`                | Atom 2 names the function              |
+| `["app1", ""]`                     | `""`                  | Atom 2 exists and has a zero-byte name |
+| `["app1"]`                         | `null`                | Index 2 is outside the table           |
+
+The last two rows can look identical in a text listing. Keep
+`function_index` alongside the name to locate the reference in the
+original atom table.
 
 `code` reports the Code chunk instruction-set, opcode maximum, label count,
 function count, and the instruction stream's file range.
