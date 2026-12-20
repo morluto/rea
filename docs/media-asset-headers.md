@@ -98,6 +98,27 @@ header before identifying the codec.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
 
+## Distinguish an empty Bink 2 track list from an unread table
+
+Check `audio_track_count` alongside `audio_tracks`. The count comes from
+the fixed header, so it can remain available even when the reader cannot
+locate the track table.
+
+For example, these revision `j` files each declare two frames and have
+a file length that agrees with the header. All three report
+`extent_check: "consistent"`.
+
+| Video flags | `audio_track_count` | `audio_tracks` | `frame_offset_table_offset` |
+| ----------- | ------------------- | -------------- | --------------------------- |
+| `0x10`      | 0                   | `[]`           | 48                          |
+| `0x10`      | 1                   | One track      | 60                          |
+| `0x4`       | 1                   | `null`         | `null`                      |
+
+The first two files expose a 12-byte `frame-offsets.bin`. In the last
+case the inventory contains only the root and coverage is `unknown`.
+Read the limitation before trying to locate frames. Reusing offset 60
+would assume a header layout the reader could not establish.
+
 ## RIFF chunk extraction
 
 For an extractable chunk, its zero-based index in `chunks[]` gives the
