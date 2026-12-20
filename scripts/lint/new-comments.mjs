@@ -351,19 +351,18 @@ if (args[0] === "--audit") {
   const changes = [...repo.changedSources(base, staged)].filter(([path]) =>
     isSource(path),
   );
-  const previous = repo.readFiles(
-    base,
-    changes.map(([, path]) => path).filter(isSource),
-  );
-  const index = staged
-    ? repo.readIndex(changes.map(([path]) => path))
-    : undefined;
-  for (const [path, oldPath] of changes) {
+  const ids = new Set();
+  for (const [, { oldPath, oldId, newId }] of changes) {
+    if (isSource(oldPath)) ids.add(oldId);
+    if (staged) ids.add(newId);
+  }
+  const blobs = repo.readChangedBlobs([...ids], staged);
+  for (const [path, { oldPath, oldId, newId }] of changes) {
     if (!staged && !lstatSync(path).isFile()) continue;
-    const source = staged ? index.get(path) : readFileSync(path, "utf8");
+    const source = staged ? blobs.get(newId) : readFileSync(path, "utf8");
     const remaining = new Map();
-    if (previous.has(oldPath)) {
-      for (const { key } of await prose(oldPath, previous.get(oldPath)))
+    if (isSource(oldPath)) {
+      for (const { key } of await prose(oldPath, blobs.get(oldId)))
         remaining.set(key, (remaining.get(key) ?? 0) + 1);
     }
     for (const { key, kind, line, column } of await prose(path, source)) {
