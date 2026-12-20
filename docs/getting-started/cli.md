@@ -642,6 +642,17 @@ as archive corruption. The cap cannot be raised at runtime: recompress with a
 window of at most 128 MiB, or decompress externally before retrying.
 Deprecated method 20 and other unregistered ZIP codecs remain unsupported.
 
+Complete ZIP inventory coverage does not guarantee that every member can
+be extracted. For example, in an archive with a Deflate member and a bzip2
+member (method 12), the inventory lists both. The bzip2 occurrence has
+`hash_status: "unavailable"` and a limitation naming the method. Extracting
+the whole archive fails with `details.reason: "unavailable"`.
+
+To recover the readable file, find its `occurrence_id` in the
+`inventory_artifact` substep of `inspect-artifact --detail complete --json`.
+Pass that ID to `extract-artifact` with `--occurrence-id` and select a new
+`--output-root`. Changing `--integrity-policy` cannot supply a missing decoder.
+
 Extraction verifies each written file before publishing the output. REA syncs
 the file, reopens it, and checks its size and SHA-256 against the bytes it wrote.
 Each file adds filesystem work, so archives with many small files can take
