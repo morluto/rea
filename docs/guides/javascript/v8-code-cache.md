@@ -111,10 +111,15 @@ Descriptor cleanup remains owned for retry if finalization fails.
 
 ## Embedded byte patterns
 
-`embedded_strings` lists printable runs found in the payload, each with its absolute byte
-offset in the selected file and its observed byte length. `min_string_bytes` (default 4)
-sets the shortest reported run; `max_strings` caps how many may be reported, and exceeding
-it fails without partial success.
+`embedded_strings` lists runs of printable ASCII bytes and tabs in the
+payload, each with its absolute file offset and byte length. The minimum
+run length (`--min-string-bytes`) accepts 4 to 256 bytes and defaults to 4.
+Exceeding the `max_strings` count fails without partial success.
+
+For example, `abc` and `def` separated by one tab form a single seven-byte
+run even across a file read boundary. Replacing the tab with a newline or
+the UTF-8 bytes of `é` leaves two three-byte runs. Neither appears in the
+result, and the CLI rejects `--min-string-bytes 3` before inspection.
 
 These are **byte-pattern observations inside serialized V8 heap data, not parsed heap
 objects**. A reported run is not proof V8 retained it as a string. A literal that is absent

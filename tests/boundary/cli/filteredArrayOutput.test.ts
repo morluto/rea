@@ -105,6 +105,17 @@ it.each([
   expect(document?.toJSON()).toBe(text);
 });
 
+it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
+  "preserves spaces on otherwise blank YAML lines in nested values %j",
+  async (text) => {
+    const value = { rows: [{ text }], lines: [text, "\n", "  first\nnext\n"] };
+    const result = await runFilteredCli(value, "yaml");
+    const documents = parseAllDocuments(result);
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+  },
+);
+
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
   const result = await runFilteredCli(value, "yaml");
