@@ -1330,7 +1330,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
         if node.tag != "main" or node.namespace != "html" or node.in_template:
             return False
         while node:
-            if "hidden" in node.attrs:
+            if "hidden" in node.attrs or (node.attrs.get("aria-hidden") or "").lower() == "true":
                 return False
             node = node.parent
         return True
