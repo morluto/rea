@@ -1410,6 +1410,21 @@ from unmatched nested targets rather than reporting array indices.
 For imports and requires, the active Node conditions include `module-sync`;
 earlier active conditions retain precedence over later ones.
 
+To check which target an array selected for `import "demo"`, find the
+`imports` edge with `properties.kind: "static-import"` and
+`properties.specifier: "demo"` in `normalized_result.graph.edges`.
+The same statement can also produce a module link with
+`properties.module_link_kind: "import"`. Counting both as separate
+attempts would overstate how many targets REA tried.
+
+For example, suppose the package contains only `package.json` and
+`ok.mjs`. With `"exports": ["../missing.mjs", "./ok.mjs"]`, the invalid
+first target is skipped and `properties.resolved_path` points to
+`node_modules/demo/ok.mjs`. Changing just the first entry to
+`"./missing.mjs"` selects a valid but absent file. The edge then reports
+`resolution_status: "not-found"` and `resolved_path: null`, even though
+`ok.mjs` is still present.
+
 Package self-references use the importer's enclosing package scope before
 installed dependencies. ESM requires the parsed package name to equal the
 metadata name; a scope-only name such as `@scope` cannot capture `@scope/pkg`.
