@@ -2885,6 +2885,7 @@
 * **unityfs:** report a lower-bound required byte count for headers cut inside a version string ([#21980](https://github.com/morluto/rea/issues/21980)) ([189d29a](https://github.com/morluto/rea/commit/189d29ac205bc795a4c99445492267c337d30f64))
 * **v8:** distinguish printable run counts from retained text length ([#21941](https://github.com/morluto/rea/issues/21941)) ([d09ed14](https://github.com/morluto/rea/commit/d09ed14301ec33ed8ee7cd73d09bf6bf5da61f99))
 * **verification:** explain missing Codex registration status reports ([#21278](https://github.com/morluto/rea/issues/21278)) ([97160a8](https://github.com/morluto/rea/commit/97160a83bbd655f3fb421d6a70fcb9d12269fd04))
+* **vsix:** check for duplicate logical paths before selecting entry bytes ([#22173](https://github.com/morluto/rea/issues/22173)) ([cdbc5d7](https://github.com/morluto/rea/commit/cdbc5d7ecc6fe11ad14e57b64ba7ed0c45f731f7))
 * **vsix:** check the selected entry path when a directory main falls back ([#22139](https://github.com/morluto/rea/issues/22139)) ([e285678](https://github.com/morluto/rea/commit/e2856788dce4c5b8a717a64fcda84c67607c84e8))
 * **vsix:** explain missing default titles when commands share a translation ([#21834](https://github.com/morluto/rea/issues/21834)) ([d99af85](https://github.com/morluto/rea/commit/d99af852a26db157f7c238e95851c216e9a8f61c))
 * **vsix:** say where extension_kind comes from without a declaration ([#20471](https://github.com/morluto/rea/issues/20471)) ([86b62d4](https://github.com/morluto/rea/commit/86b62d44898c8869ff726f87ed75b33877ac6552))
