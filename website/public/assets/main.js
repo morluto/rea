@@ -350,7 +350,7 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
           field.remove();
         });
         field.addEventListener("keydown", (event) => {
-          if (event.key === "Escape") button.focus();
+          if (!event.defaultPrevented && event.key === "Escape") button.focus();
         });
         button.after(field);
         field.focus();

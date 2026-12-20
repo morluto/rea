@@ -101,6 +101,15 @@ await test("copy one guide section and recover from a denied clipboard write", a
   await button.press("Enter");
   const field = page.getByRole("textbox", { name: "Copy manually" });
   await field.waitFor({ timeout: 5000 });
+  await field.evaluate((el) => {
+    el.addEventListener("keydown", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await field.press("Escape");
+  assert.equal(await field.count(), 1);
+  assert.ok(await field.evaluate((el) => document.activeElement === el));
   assert.equal(await field.inputValue(), text);
   assert.ok(
     await field.evaluate(
