@@ -285,9 +285,19 @@ token. Other literal values are ordinary evidence; secrecy is not inferred from
 names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
-storage value still needs a declaration. Ordinary query values
-and fragments remain intact. Durable results replace resolved secret values
-with their secret references.
+storage value still needs a declaration. Durable results replace resolved
+secret values with their secret references.
+
+When the server compares raw query strings, check how the step appends
+structured `query` entries. Adding an entry named `tag` with value `x y`
+to `/items?flag&q=a%20b` produces different request targets:
+
+- A `start_url` or `goto` destination with structured entries uses form
+  encoding for the entire query: `/items?flag=&q=a+b&tag=x+y`.
+- A `request` step keeps the query in `path` and appends the encoded entry:
+  `/items?flag&q=a%20b&tag=x%20y`.
+
+A URL fragment stays in the navigation URL and is never sent to the server.
 
 The exact `start_url`, navigation destinations, and storage-seed origins define
 the inputs to a scenario; ordinary page requests are handled by the browser.
