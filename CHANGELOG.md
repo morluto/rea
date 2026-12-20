@@ -417,6 +417,8 @@
 
 - Preserve shared SVG image paths when publishing localized figures. [#21582](https://github.com/morluto/rea/pull/21582). Thanks @ShuaixinHuang.
 
+- Keep embedded stylesheet references pointed at the same resources when publishing translated SVG figures, including figures that declare a default XML base. [#22258](https://github.com/morluto/rea/pull/22258). Thanks @ShuaixinHuang.
+
 - Keep shared SVG sprite links working in translated figures. [#21611](https://github.com/morluto/rea/pull/21611). Thanks @ShuaixinHuang.
 
 - Keep CI summary-formatting changes on portable checks instead of starting unrelated native runtime jobs. Thanks @Plastic-time.

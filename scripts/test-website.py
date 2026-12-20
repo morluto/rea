@@ -4198,11 +4198,13 @@ class WebsiteTranslationChecks(unittest.TestCase):
             figures = root / "website/public/assets/figures"
             figures.mkdir(parents=True)
             (figures.parent / "chart one.png").write_bytes(b"shared")
-            source = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            source = ('<!DOCTYPE svg [<!ATTLIST g xml:base CDATA "https://example.org/assets/">]>'
+                      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
                       '<image href="../chart%20one.png?v=2&amp;size=3#crop"/>'
                       '<image xlink:href="../chart%20one.png"/><image href="#local"/>'
                       '<image href="https://example.org/logo.png"/><image href="/logo.png"/>'
                       '<g xml:base="https://example.org/"><image href="icon.png"/></g>'
+                      '<g id="remote"><style>.swatch{fill:url(colors.svg#red)}</style><image href="icon.png"/></g>'
                       '<feImage href="../chart%20one.png"/><text id="local">Start</text></svg>')
             (figures / "flow.svg").write_text(source)
             inventory = [{"code": code} for code in ("en", "de", "fr")]

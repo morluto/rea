@@ -1312,7 +1312,6 @@ class FigureDocument:
         self.stylesheets = []
         parser = expat.ParserCreate("utf-8", namespace_separator="}")
         parser.ordered_attributes = True
-        parser.specified_attributes = True
         data = source.encode("utf-8")
         stack = [Node("document", [], 0, 0, 1)]
         byte = offset = 0
@@ -1348,12 +1347,13 @@ class FigureDocument:
             attrs = {aliases.get(key, key): value for key, value in zip(pairs[::2], pairs[1::2])}
             node = Node(local.lower() if svg else name, attrs, left, match.end(), parser.CurrentLineNumber,
                         parent=stack[-1], namespace="svg" if svg else uri)
-            spans = (
+            spans = [
                 (item.start(2), item.end(2), "")
                 for item in attributes.finditer(source, left, match.end())
                 if item[1] != "xmlns" and not item[1].startswith("xmlns:")
-            )
-            node.attribute_spans = dict(zip(attrs, spans, strict=True))
+            ]
+            explicit_names = list(attrs)[:len(spans)]
+            node.attribute_spans = dict(zip(explicit_names, spans, strict=True))
             append(node)
             stack.append(node)
             node.css = [] if node.tag == "style" and is_css_style(attrs) else None
@@ -1397,9 +1397,11 @@ def figure_resource_edits(document, path, site, code, figures):
         if updated != source:
             yield left, right, escape(updated, quote=False)
     for node in document.nodes:
+        if not node.attribute_spans:
+            continue
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
-        style = node.attrs.get("style") if node.tag != "tspan" else None
+        style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
         if not has_href and not style:
             continue
         ancestor = node
@@ -1416,7 +1418,7 @@ def figure_resource_edits(document, path, site, code, figures):
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
-            value = node.attrs.get(name)
+            value = node.attrs.get(name) if name in node.attribute_spans else None
             if not value or value.lstrip().startswith("/"):
                 continue
             localized = figures if node.tag == "use" else ()
