@@ -116,6 +116,21 @@ Otherwise `details.limit` omits `required_value`, including when a present
 table holds only its zero terminator and decodes no starts. The call returns
 no partial report.
 
+For example, a thin image with three starts and three data-in-code
+entries needs a budget of six even when you request a single start.
+
+```sh
+rea inspect-macho-function-starts app --kind starts --limit 1 --max-entries 5 --json
+rea inspect-macho-function-starts app --kind starts --limit 1 --max-entries 6 --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_entries"`. The second returns one start
+and an empty `data_in_code_entries` array. Check `page.total_data` (3)
+alongside `page.returned_data` (0). Here `page.next_data_offset` is null
+because the request selected only starts. Use `--kind data` to read
+the other table with the same combined allowance.
+
 The default [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance)
 is 64 MiB (`max_file_bytes`, floor 64 bytes, ceiling 512 MiB). The identity
 pass stops at 4 GiB minus one byte, because `dataoff` and FAT32 slice offsets
