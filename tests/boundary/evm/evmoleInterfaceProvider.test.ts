@@ -3,7 +3,7 @@ import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
 import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
-import { access, readFile, symlink, writeFile } from "node:fs/promises";
+import { access, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -1015,5 +1015,37 @@ it.runIf(!unsupportedHost)(
       },
     });
     expect(launches).toEqual([["--version"]]);
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "reports a limiter selection changed during admission before launching the worker",
+  async () => {
+    const { path, root } = await fixture();
+    const limiter = join(root, "prlimit");
+    const replacement = join(root, "prlimit-next");
+    const updated = join(root, "updated-prlimit");
+    await symlink(process.execPath, limiter);
+    await writeFile(updated, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    await symlink(updated, replacement);
+    let launchedWorker = false;
+    const launcher = answeringLimiterProbes(() => {
+      launchedWorker = true;
+      throw new Error("Unexpected EVM worker launch");
+    });
+    const provider = new EvmoleInterfaceProvider(
+      { REA_EVM_PRLIMIT_COMMAND: limiter },
+      async (spawn) => {
+        if (spawn.arguments[0] === "--help") await rename(replacement, limiter);
+        return launcher(spawn);
+      },
+    );
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected a changed limiter refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "artifact_changed",
+      details: { path: limiter },
+    });
+    expect(launchedWorker).toBe(false);
   },
 );

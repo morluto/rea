@@ -100,6 +100,7 @@ import {
   EVMOLE_VERSION,
 } from "./EvmoleProviderIdentity.js";
 import { decodeEvmBytecodeCarrier } from "./EvmBytecodeCarrier.js";
+import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
 import {
   admitLinuxLimiter,
   LIMITER_PROBE_LIMITS,
@@ -658,7 +659,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
         };
       };
       const probeRoot = root.path;
-      await admitLinuxLimiter({
+      const { command: admittedLimiter } = await admitLinuxLimiter({
         environment,
         configurationKey: "REA_EVM_PRLIMIT_COMMAND",
         subject: "inspecting EVM bytecode",
@@ -736,9 +737,12 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           return { stdout: text, capturedOutput: probeOutput };
         },
       });
+      await assertArtifactCommandPath(admittedLimiter, OPERATION, {
+        signal: options?.signal,
+      });
       const execution = await runOwnedCommand(
         {
-          command: limiter,
+          command: admittedLimiter.invocationPath,
           arguments: [
             `--as=${String(workerLimits.address_space_bytes)}:`,
             `--fsize=${String(workerLimits.file_bytes)}:`,
