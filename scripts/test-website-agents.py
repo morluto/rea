@@ -259,6 +259,59 @@ class AgentPublishingChecks(unittest.TestCase):
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
 
+    def test_failed_archive_write_keeps_previous_download(self):
+        from unittest.mock import patch
+        from website_agents import SKILL_ARCHIVE_PATH
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            archive = site / SKILL_ARCHIVE_PATH
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"previous")
+            write = Path.write_bytes
+
+            def partial_write(path, data):
+                write(path, data[:5])
+                raise OSError("disk full")
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "write_bytes", partial_write):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": "reverse-engineer-anything", "description": "Example"})
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    prepare_discovery(ROOT, site)
+            self.assertEqual(archive.read_bytes(), b"previous")
+            self.assertEqual(list(archive.parent.iterdir()), [archive])
+
+    def test_unreadable_reference_preserves_the_published_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from unittest.mock import patch
+            from website_agents import SKILL_ARCHIVE_PATH
+
+            root = Path(directory)
+            source = root / ".agents/skills/reverse-engineer-anything"
+            references = source / "references"
+            references.mkdir(parents=True)
+            (source / "SKILL.md").write_text("Manifest")
+            reference = references / "guide.md"
+            reference.write_text("Guide")
+            site = root / "site"
+            archive = site / SKILL_ARCHIVE_PATH
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"previous")
+            read = Path.read_bytes
+
+            def read_source(path):
+                if path == reference:
+                    raise PermissionError("unreadable reference")
+                return read(path)
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "read_bytes", read_source):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": source.name, "description": "Example"})
+                with self.assertRaisesRegex(PermissionError, "unreadable reference"):
+                    prepare_discovery(root, site)
+            self.assertEqual(archive.read_bytes(), b"previous")
+
     def test_reference_changes_invalidate_digest_and_yaml_scalars_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -279,6 +332,28 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(build(), before)
             reference.write_text("Second revision")
             self.assertNotEqual(build()["digest"], before["digest"])
+
+    def test_table_images_survive_download_and_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main>'
+                            '<section class="article-section" id="demo"><h2>Guide</h2>'
+                            '<table><tr><th><img src="key.png" alt="Key"></th><th>Result</th></tr>'
+                            '<tr><td><a href="full.png"><img src="small chart.png" alt="A | B"></a></td>'
+                            '<td>Ready</td></tr></table></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            parser = MarkdownIt().enable("table")
+            base = "https://rea.tools/guides/demo/"
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(parser.render(content), "html.parser")
+                self.assertEqual([img["src"] for img in rendered.select("table img")],
+                                 [base + "key.png", base + "small%20chart.png"])
+                self.assertEqual(rendered.select_one("td a")["href"], base + "full.png")
+                self.assertEqual(rendered.select_one("td img")["alt"], "A | B")
+                self.assertEqual(rendered.select_one("td:last-child").text, "Ready")
 
     def test_duplicate_manifest_keys_fail_before_writing_discovery_files(self):
         with tempfile.TemporaryDirectory() as directory:

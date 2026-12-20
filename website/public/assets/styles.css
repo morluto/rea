@@ -739,7 +739,8 @@ pre code {
   outline-offset: -3px;
 }
 @media print {
-  .guide-search {
+  .guide-search,
+  .contributors-search {
     display: none;
   }
 }

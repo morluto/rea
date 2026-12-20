@@ -55,6 +55,40 @@ cliTest(
         format: "jar",
         bytes: jar,
         member: "META-INF/versions/11/app/Version.class",
+        classSelection: true,
+      },
+      {
+        name: "library-sources.jar",
+        format: "jar",
+        bytes: zipArchive([
+          { name: "app/Main.java", data: "package app; class Main {}" },
+        ]),
+        member: "app/Main.java",
+      },
+      {
+        name: "display-only.jar",
+        format: "jar",
+        bytes: zipArchive([
+          {
+            name: "app/Main.CLASS",
+            data: "resource",
+            centralExtra: unicodePathExtra("app/Main.CLASS", "app/Main.class"),
+          },
+        ]),
+        member: "app/Main.class",
+      },
+      {
+        name: "stored-class.jar",
+        format: "jar",
+        bytes: zipArchive([
+          {
+            name: "app/Main.class",
+            data: "class",
+            centralExtra: unicodePathExtra("app/Main.class", "resource.bin"),
+          },
+        ]),
+        member: "resource.bin",
+        classSelection: true,
       },
       {
         name: "archive.war",
@@ -89,7 +123,7 @@ cliTest(
       },
     ];
     const { call } = await connectLocalToolsMcp();
-    for (const { name, format, bytes, member } of cases) {
+    for (const { name, format, bytes, member, classSelection } of cases) {
       const path = join(root, name);
       await writeFile(path, bytes);
       const result = await cli.run({
@@ -118,12 +152,12 @@ cliTest(
         const extraction = report.next_probes.find(
           (probe) => probe.operation === "extract_artifact",
         );
-        if (format === "jar")
+        if (classSelection)
           expect(extraction).toMatchObject({
             authority: "artifact-bytes",
             rationale: expect.stringContaining("jar_class"),
           });
-        else if (format === "war" || format === "ear") {
+        else if (format === "jar" || format === "war" || format === "ear") {
           expect(extraction?.rationale).toContain("occurrence_ids");
           expect(extraction?.rationale).not.toContain("jar_class");
         } else expect(extraction?.rationale ?? "").not.toContain("jar_class");

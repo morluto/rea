@@ -94,6 +94,15 @@ Each member's `record` state compares it with its `RECORD` row:
 | `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design  |
 | `not-verified`          | No digest check due to missing record data, encryption, unknown size or budget |
 
+Check the hash field before interpreting `size-mismatch` counts. REA
+reports `no-hash` or `unsupported-algorithm` before comparing a row's size
+with the ZIP member's size. For example, take three unencrypted three-byte
+files whose `RECORD` rows each declare four bytes. With an empty hash, an
+unsupported algorithm and a SHA-256 hash respectively, only the third file
+gets `size-mismatch`. The inventory can report `coverage.status: "complete"`
+and `coverage.verified_bytes: 0` in this case. Compare the first two rows
+with `contents[].uncompressed_size` directly to find all three discrepancies.
+
 REA looks up the stored ZIP name first and falls back to the logical path
 only if no well-formed row names the stored member. For a member stored as
 `./demo/a.py`, a row for `./demo/a.py` takes precedence over `demo/a.py`

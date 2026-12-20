@@ -2,11 +2,13 @@
 
 from copy import copy
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import subprocess
 from urllib.parse import quote, urljoin
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
@@ -92,6 +94,11 @@ class ReadingMarkdown(MarkdownConverter):
                 code.extend(list(sibling.contents))
         return super().convert_soup(main)
 
+    def convert_img(self, el, text, parent_tags):
+        if not parent_tags.isdisjoint(("th", "td")):
+            parent_tags = parent_tags - {"_inline"}
+        return super().convert_img(el, text, parent_tags)
+
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = escape_dash_lines(text)
@@ -174,10 +181,15 @@ def prepare_discovery(root, site):
         raise ValueError(f"Public skill name {name!r} must match its folder {source.name!r}")
     artifact = site / SKILL_ARCHIVE_PATH
     artifact.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(artifact, "w") as archive:
+    contents = BytesIO()
+    with ZipFile(contents, "w") as archive:
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
+    with TemporaryDirectory(dir=artifact.parent) as directory:
+        staged = Path(directory) / artifact.name
+        staged.write_bytes(contents.getvalue())
+        staged.replace(artifact)
     artifact_url = f"{SITE_ORIGIN}/{SKILL_ARCHIVE_PATH}"
     write_json(site / SKILL_INDEX_PATH, {
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",

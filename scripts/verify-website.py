@@ -18,7 +18,7 @@ import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, social_image_path, sync_pages
-from website_i18n import is_language_code
+from website_i18n import is_language_code, languages
 from website_references import (
     css_references,
     declaration_urls,
@@ -30,8 +30,8 @@ from website_references import (
     url_path_requires_directory,
     srcset_attribute,
     srcset_references,
-    svg_css_references,
-    svg_presentation_urls,
+    svg_css_targets,
+    svg_presentation_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
@@ -168,6 +168,7 @@ def check_repository_links(root):
         parser = HtmlReferences()
         parser.feed(source)
         sources[path] = [reference for reference, _ in parser.references]
+        sources[path].extend(reference for reference, _ in parser.presentation_targets)
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
@@ -250,6 +251,7 @@ class HtmlReferences(PageMetadata):
         self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
+        self.dialog_ids = set()
         self.command_targets = []
         self.popover_targets = []
         self.popover_ids = set()
@@ -258,6 +260,7 @@ class HtmlReferences(PageMetadata):
         self.non_labelable_ids = set()
         self.empty_asset_attributes = []
         self.style_references = []
+        self.presentation_targets = []
 
     def handle_element_start(self, tag, attrs):
         inside_template = self.template_depth > 0
@@ -312,7 +315,7 @@ class HtmlReferences(PageMetadata):
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
-            self.style_references.extend(svg_presentation_urls(attributes))
+            self.presentation_targets.extend(svg_presentation_targets(attributes))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
@@ -342,8 +345,11 @@ class HtmlReferences(PageMetadata):
                 tag == "button" or (tag == "input" and input_type in {"button", "image", "reset", "submit"})
             ):
                 self.popover_targets.append(attributes["popovertarget"] or "")
+            if tag == "dialog" and identifier:
+                self.dialog_ids.add(identifier)
             if tag == "button" and "commandfor" in attributes:
-                self.command_targets.append(attributes["commandfor"] or "")
+                command = (attributes.get("command") or "").lower()
+                self.command_targets.append((command, attributes["commandfor"] or ""))
             if tag == "form" and identifier:
                 self.form_ids.add(identifier)
             if tag == "datalist" and identifier:
@@ -410,7 +416,7 @@ class HtmlReferences(PageMetadata):
         self.text.append(data)
 
 
-def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
+def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
     if resolve_target is None:
@@ -425,7 +431,8 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if not title:
             errors.append(f"{label}: needs exactly one nonempty head title")
         first = path.relative_to(site).parts[0]
-        expected_language = first if is_language_code(first) else "en"
+        localized = first in edition_codes if edition_codes is not None else is_language_code(first)
+        expected_language = first if localized else "en"
         page_language = (page.lang or "").lower()
         if page.translation_fallback:
             if page_language != "en" or not page.noindex:
@@ -455,7 +462,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
         if not description:
             errors.append(f"{label}: needs exactly one nonempty head description")
         relative = path.relative_to(site)
-        if is_language_code(relative.parts[0]):
+        if localized:
             relative = Path(*relative.parts[1:])
         route = relative.as_posix().removesuffix("index.html")
         preview = social_image_path(route)
@@ -604,13 +611,22 @@ def reject_json_constant(value):
     raise ValueError(f"invalid JSON constant {value}")
 
 
+def guide_object(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate guide field {key!r}")
+        fields[key] = value
+    return fields
+
+
 def check_guide_index(path, site, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
         return
     try:
-        guides = json.loads(source, parse_constant=reject_json_constant)
+        guides = json.loads(source, parse_constant=reject_json_constant, object_pairs_hook=guide_object)
     except ValueError as error:
         errors.append(f"{label}: invalid JSON: {error}")
         return
@@ -622,7 +638,7 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
             isinstance(guide, dict)
             and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
             and isinstance(guide.get("sections"), list)
-            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) and s.strip() for s in pair)
                     for pair in guide["sections"])
         ):
             errors.append(f"{label}: invalid guide at position {position}")
@@ -637,7 +653,7 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
                 check_fragment(target, label, f"{route}#{fragment}", fragment)
 
 
-def check_site(site):
+def check_site(site, *, edition_codes=None):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
     errors = []
@@ -696,14 +712,17 @@ def check_site(site):
         for reference in checked_references(raw_references, label, errors):
             check_local_reference(path, label, *reference)
 
-    def check_document_reference(path, label, reference, checks_svg_fragment, *, obsolete_hint=""):
+    def check_reference(path, label, reference, checks_svg_fragment, *, document_links=True, obsolete_hint=""):
         checked = checked_reference(reference, label, errors, obsolete_hint=obsolete_hint)
         if checked is None:
             return
-        target = check_local_reference(path, label, *checked, document_links=True)
+        target = check_local_reference(path, label, *checked, document_links=document_links)
         _, url, _ = checked
         if checks_svg_fragment and target is not None and url.fragment and (url.path or not url.query):
-            sprite_links.append((label, reference, target, unquote(url.fragment)))
+            fragment = unquote(url.fragment)
+            if not document_links and target in pages and fragment not in pages[target].ids:
+                errors.append(f"{label}: missing HTML fragment: {reference}")
+            sprite_links.append((label, reference, target, fragment))
 
     for path in html_documents(site):
         label = path.relative_to(site).as_posix()
@@ -775,11 +794,13 @@ def check_site(site):
                 errors.append(f"{label}: invalid usemap: {target!r}")
             elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
-        for target in page.command_targets:
+        for command, target in page.command_targets:
             if not target:
                 errors.append(f"{label}: empty commandfor")
             elif target not in page.ids:
                 errors.append(f"{label}: missing commandfor target: {target}")
+            elif command in ("show-modal", "close", "request-close") and target not in page.dialog_ids:
+                errors.append(f"{label}: {command} commandfor requires a dialog: {target}")
         for target in page.popover_targets:
             if not target:
                 errors.append(f"{label}: empty popovertarget")
@@ -796,7 +817,9 @@ def check_site(site):
                 errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, checks_svg_fragment in page.references + [(url, False) for url in text_urls]:
-            check_document_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
+            check_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
+        for reference, checks_fragment in page.presentation_targets:
+            check_reference(path, label, reference, checks_fragment, document_links=False)
         check_local_references(path, label, page.style_references)
 
     for path in sorted(site.rglob("*.[cC][sS][sS]")):
@@ -829,13 +852,16 @@ def check_site(site):
             identifiers.add(identifier)
         svg_ids[path] = identifiers
         for reference, checks_svg_fragment in svg_reference_attributes(root_element):
-            check_document_reference(path, label, reference, checks_svg_fragment)
-        check_local_references(path, label, svg_css_references(root_element))
+            check_reference(path, label, reference, checks_svg_fragment)
+        for reference, checks_fragment in svg_css_targets(root_element):
+            check_reference(path, label, reference, checks_fragment, document_links=False)
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
     search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
-    indexable, metadata_errors = check_search_metadata(site, search_pages, unreadable, resolve_target=resolve_target)
+    indexable, metadata_errors = check_search_metadata(
+        site, search_pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+    )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 
@@ -857,11 +883,14 @@ def check_publisher(root):
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
         if not isinstance(jobs, dict):
             continue
-        if any(
+        deployments = sum(
             isinstance(step, dict) and str(step.get("uses", "")).strip().lower().startswith("actions/deploy-pages@")
             for job in jobs.values() if isinstance(job, dict) and isinstance(job.get("steps"), list)
             for step in job["steps"]
-        ):
+        )
+        if deployments > 1:
+            errors.append(f"{path.relative_to(root)}: found {deployments} deployment steps for Pages")
+        if deployments:
             publishers.append(path)
     if publishers != [expected] and (publishers or not errors):
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
@@ -926,7 +955,8 @@ def check_example_archive(site):
 def main():
     """Run the same checks locally, on website PRs and before publishing."""
     root = Path(__file__).resolve().parent.parent
-    pages, references, indexable, errors = check_site(root / "website/_site")
+    edition_codes = {language["code"] for language in languages(root)[1:]}
+    pages, references, indexable, errors = check_site(root / "website/_site", edition_codes=edition_codes)
     errors.extend(check_example_archive(root / "website/_site"))
     errors.extend(check_publisher(root))
     errors.extend(check_repository_links(root))
