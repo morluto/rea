@@ -11,6 +11,24 @@ async function initializeAegisDemo() {
   let displayedTime;
   let calculationUnavailable = false;
   let checkLabel;
+  const example = {
+    seconds: demo.querySelector("[data-aegis-seconds]").textContent.trim(),
+    block: demo.querySelector("[data-aegis-block]").textContent.trim(),
+    division: demo.querySelector("[data-aegis-division]").textContent.trim(),
+    code: demo.querySelector("[data-aegis-code]").textContent.trim(),
+  };
+
+  const showExample = () => {
+    clock.value = example.seconds;
+    demo.querySelector("[data-aegis-seconds]").textContent = example.seconds;
+    demo.querySelector("[data-aegis-block]").textContent = example.block;
+    demo.querySelector("[data-aegis-division]").textContent = example.division;
+    demo.querySelector("[data-aegis-code]").textContent = example.code;
+    displayedTime = {
+      seconds: Number(example.seconds),
+      block: Number(example.block),
+    };
+  };
 
   const renderTimeLabels = () => {
     if (displayedTime) {
@@ -56,6 +74,7 @@ async function initializeAegisDemo() {
     } catch {
       if (currentRevision === revision) {
         calculationUnavailable = true;
+        showExample();
         renderTimeLabels();
       }
       return false;

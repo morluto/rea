@@ -6,7 +6,10 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
-import { isWindowsX64GatedTestSource } from "../../../scripts/ci/darwin-gated-tests.mjs";
+import {
+  isDarwinGatedTestSource,
+  isWindowsX64GatedTestSource,
+} from "../../../scripts/ci/darwin-gated-tests.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -47,6 +50,7 @@ const FIXTURES = {
   "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
   "shadowedCases.test.ts": `const cases = process.platform === "darwin" ? ["plist"] : []; describe.runIf(process.platform === "win32")("local table", () => { const cases = ["portable"]; it.each(cases)("%s", () => {}); });`,
   "shadowedGate.test.ts": `const onDarwin = process.platform === "darwin"; describe("local condition", () => { const onDarwin = false; it.skipIf(!onDarwin)("skipped everywhere", () => {}); });`,
+  "shadowedProcess.test.ts": `const process = { platform: "linux" }; it.skipIf(process.platform === "linux")("skipped everywhere", () => {});`,
   "unusedCases.test.ts": `const unused = process.platform === "darwin" ? ["plist"] : []; const cases = ["portable"]; it.each(cases)("%s", () => unused);`,
   "cyclicCases.test.ts": `const a = b; const b = a; const mac = process.platform === "darwin" ? ["plist"] : []; it.each(a)("%s", () => {});`,
   "darwinReversed.test.ts": `it.for(["portable", ...("linux" === process.platform ? [] : ["plist"])])("%s", () => {});`,
@@ -107,6 +111,27 @@ const discover = (directory: string) =>
     cwd: directory,
     env: workflowFixtureEnvironment(),
   });
+
+it("ignores platform gates that read a shadowed process object", () => {
+  const darwin = `const process = { platform: "linux" };\nit.skipIf(process.platform === "linux")("never runs", () => {});`;
+  const windows = `const process = { platform: "win32" };\nit.runIf(process.platform === "win32")("never runs", () => {});`;
+  expect(isDarwinGatedTestSource(darwin)).toBe(false);
+  expect(isWindowsX64GatedTestSource(windows)).toBe(false);
+});
+
+it("discovers platform gates that import the Node process default by name", () => {
+  const imported = `import { default as process } from "node:process";`;
+  expect(
+    isDarwinGatedTestSource(
+      `${imported}\nit.runIf(process.platform === "darwin")("selected", () => {});`,
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      `${imported}\nit.runIf(process.platform === "win32")("selected", () => {});`,
+    ),
+  ).toBe(true);
+});
 
 it("evaluates shared gate constants independently for Linux and macOS", async () => {
   const path = `${DIRECTORY}/sharedGate.test.ts`;

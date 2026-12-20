@@ -194,12 +194,19 @@ function initializeDinoDemo(demo) {
     if (height === 0) velocity = 10.5;
   };
 
-  start.addEventListener("click", () => {
+  start.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     if (running) stop(() => t("Paused. Press Play to continue."));
     else play();
   });
-  demo.querySelector("[data-dino-jump]").addEventListener("click", jump);
-  demo.querySelector("[data-dino-reset]").addEventListener("click", reset);
+  demo.querySelector("[data-dino-jump]").addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    jump();
+  });
+  demo.querySelector("[data-dino-reset]").addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    reset();
+  });
   const hasModifier = (event) =>
     event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
   canvas.addEventListener("keydown", (event) => {

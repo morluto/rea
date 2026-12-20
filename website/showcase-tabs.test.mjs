@@ -600,7 +600,7 @@ await test("late translations preserve the current percent calculation", async (
 });
 
 const aegisBody = (messages = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds>59</output><output data-aegis-block>1</output><code data-aegis-division>59 / 30</code><span data-aegis-window></span><output data-aegis-code>example-59</output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
 
 async function openAegis(
   browser,
@@ -1077,6 +1077,37 @@ await test("a restored Aegis clock supersedes a pending slider update even when 
   assert.equal(
     await page.locator("[data-aegis-code]").textContent(),
     "fixture-59",
+  );
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "59 seconds, time block 1",
+  );
+});
+
+await test("a failed Aegis recalculation restores the slider and its spoken time", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(
+    browser,
+    {},
+    false,
+    `
+    export async function generateExampleCode(seconds) {
+      if (seconds === 60) throw new Error("fixture");
+      return "calculated-" + seconds;
+    }
+  `,
+  );
+  const clock = page.getByRole("slider");
+  await clock.fill("60");
+  await page.locator("[data-aegis-status]").waitFor({ state: "visible" });
+  assert.equal(await clock.inputValue(), "59");
+  assert.equal(await page.locator("[data-aegis-seconds]").textContent(), "59");
+  assert.equal(
+    await page.locator("[data-aegis-code]").textContent(),
+    "example-59",
   );
   assert.equal(
     await clock.getAttribute("aria-valuetext"),
