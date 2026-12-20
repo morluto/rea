@@ -109,7 +109,9 @@ function initializeHomeNavigation() {
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     entries.forEach((entry) => {
       if (entry === current)
@@ -178,7 +180,8 @@ function initializeHomeNavigation() {
     return true;
   };
   menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && dismiss()) summary?.focus();
+    if (!event.defaultPrevented && event.key === "Escape" && dismiss())
+      summary?.focus();
   });
   const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
@@ -210,7 +213,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
-  let stoppedForInteraction = false;
+  let stoppedForInteraction = root.matches(":focus-within");
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;

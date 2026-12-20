@@ -384,6 +384,7 @@ const parseTar = (
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
   let pendingMemberHeader: number | undefined;
+  const pendingExtensionTypes = new Set<number>();
   const finish = (): TarParse =>
     pendingMemberHeader === undefined
       ? result
@@ -431,6 +432,14 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
       typeFlag === TAR_TYPEFLAGS.paxLocal ||
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
+    if (pendingExtensionTypes.has(typeFlag))
+      return {
+        ...result,
+        error: new DebPackageFormatFailure(
+          "malformed",
+          `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
+        ),
+      };
     const localSize = pax.size;
     let size: number | null;
     if (!extension && localSize !== undefined && localSize !== "") {
@@ -492,7 +501,10 @@ const parseTar = (
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
-      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader = offset;
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) {
+        pendingExtensionTypes.add(typeFlag);
+        pendingMemberHeader = offset;
+      }
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -648,6 +660,7 @@ const parseTar = (
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
     pendingMemberHeader = undefined;
+    pendingExtensionTypes.clear();
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }

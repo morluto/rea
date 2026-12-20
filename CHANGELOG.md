@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+- Keep a website draft route available after a failed write and report whether the page was created if staging cleanup fails. [#22283](https://github.com/morluto/rea/pull/22283). Thanks @ShuaixinHuang.
+
 - Skip unrelated source files when discovering numeric environment limits in the CI guard. [#22176](https://github.com/morluto/rea/pull/22176). Thanks @Plastic-time.
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
+
+- Explain how to read all pages of retained Evidence without filling investigation storage when the requested analysis view is unsupported.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state
   changes incomplete instead of reporting them complete with zero counts.
@@ -15,7 +19,15 @@
 
 - Avoid copying earlier checked environment records when grouping another read under the same query. [#22177](https://github.com/morluto/rea/pull/22177). Thanks @Plastic-time.
 
+- Skip TypeScript parsing for files that cannot contribute fixed ceilings or authored-only refusals during lint. [#22225](https://github.com/morluto/rea/pull/22225). Thanks @Plastic-time.
+
+- Resolve mixed-case Windows environment references in `HERMES_HOME` for both Hermes configuration and skill paths. [#22304](https://github.com/morluto/rea/pull/22304). Thanks @Plastic-time.
+
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
+
+- Skip parsing files that lack the text `extends` when checking for local limit error classes. [#22233](https://github.com/morluto/rea/pull/22233). Thanks @Plastic-time.
+
+- Stop suggesting CSV, TSV and `--columns` in shell completions for `rea mcp add`. [#22292](https://github.com/morluto/rea/pull/22292). Thanks @Plastic-time.
 
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
@@ -25,7 +37,13 @@
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
 
+- Check contributor credit in release notes when a commit link uses uppercase hexadecimal digits or a mixed-case GitHub host. [#22245](https://github.com/morluto/rea/pull/22245). Thanks @Plastic-time.
+
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
+
+- Report a tar archive, or a Debian package control or data tar, as malformed at a second per-file pax header, GNU long name or long link before the member they describe, instead of silently choosing between them. [#22237](https://github.com/morluto/rea/pull/22237). Thanks @Plastic-time.
+
+- Accept a leading UTF-8 BOM in npm manifests and lockfiles during `deps:check`. [#22261](https://github.com/morluto/rea/pull/22261). Thanks @Plastic-time.
 
 - Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
 
@@ -33,11 +51,17 @@
 
 - Report a macOS package CPIO payload cut inside its odc magic as truncated.
 
+- Verify whether a caller-selected Solidity metadata file matches the IPFS commitment in local EVM bytecode. [#14967](https://github.com/morluto/rea/pull/14967). Thanks @akshad-exe.
+
 - Report an HFS+ or HFSX volume header cut before its version as truncated.
 
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
 
 - Preserve empty query and fragment delimiters in exported Markdown and localized website links. [#21988](https://github.com/morluto/rea/pull/21988). Thanks @MalikAhed.
+
+- Keep the previous website link audit report when a write fails and preserve its file permissions when replacing it. [#22212](https://github.com/morluto/rea/pull/22212). Thanks @ShuaixinHuang.
+
+- Refuse a website link audit report destination that would overwrite authored Markdown or write through a file symlink. [#22287](https://github.com/morluto/rea/pull/22287). Thanks @ShuaixinHuang.
 
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
@@ -227,6 +251,8 @@
 
 - Preserve website titles and page metadata that appear after an early head closure, up to the start of the body. [#21428](https://github.com/morluto/rea/pull/21428). Thanks @XiaoBinGan.
 
+- Keep the generated preview usable if publication is interrupted, and report any backup left by interrupted cleanup. [#22255](https://github.com/morluto/rea/pull/22255). Thanks @ShuaixinHuang.
+
 - Reject social preview PNGs whose pixels cannot be decoded, even when their checksums pass. [#21532](https://github.com/morluto/rea/pull/21532). Thanks @2SinceJuly.
 
 - Protect authored discovery files before publishing the website’s generated skill archive and catalogs. [#21578](https://github.com/morluto/rea/pull/21578). Thanks @XiaoBinGan.
@@ -308,6 +334,8 @@
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
 - Keep heading-link copy feedback tied to the latest clipboard attempt. [#21530](https://github.com/morluto/rea/pull/21530). Thanks @XiaoBinGan.
+
+- Start the navigation on short home pages at the first section. [#22141](https://github.com/morluto/rea/pull/22141). Thanks @XiaoBinGan.
 
 - Hide Copy buttons when printing website pages. [#22162](https://github.com/morluto/rea/pull/22162). Thanks @XiaoBinGan.
 
@@ -762,6 +790,8 @@
 - Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
 
 - Verify that a GitHub release asset upload completed before confirming a website download link. [#21205](https://github.com/morluto/rea/pull/21205). Thanks @2SinceJuly.
+
+- Restore the contributor grid when snapshot publication is cancelled, and report the recovery path if the restore fails. [#22252](https://github.com/morluto/rea/pull/22252). Thanks @ShuaixinHuang.
 
 - Reject a contributor snapshot when GitHub commit-page metadata shows missing history. [#21514](https://github.com/morluto/rea/pull/21514). Thanks @ShuaixinHuang.
 
@@ -2233,6 +2263,8 @@
 - Retain SVG XLink destinations in browser DOM snapshots when XML namespaces begin below an unprefixed root element. Thanks @mvanhorn.
 
 - Report a browser response's Content-Length when the same value is sent more than once, and keep it unknown when the repeated values differ. Thanks @mvanhorn.
+
+- Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 

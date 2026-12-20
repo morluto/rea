@@ -68,6 +68,24 @@ an all-zero MD5 that records no claim, stays `unknown` in `metadata` and
 `availability`: the claim's presence differs, and one claim does not prove
 the script changed.
 
+## Extract names that normalize to one path
+
+A single pack can contain two spellings of `res://café.txt`. One stores
+`é` as U+00E9 and the other stores U+0065 followed by U+0301. Inventory
+retains both occurrences with the same `logical_path` of `café.txt`.
+Extracting them together fails with a path collision.
+
+Run `rea inspect-artifact ./game.pck --detail complete --json` and find
+both occurrences in the inventory. Check `format_metadata.source_path`
+and `format_metadata.index` to distinguish them even if your terminal
+displays the names identically. Set `first_id` and `second_id` to the
+respective `occurrence_id` values and use two new directories:
+
+```sh
+rea extract-artifact ./game.pck --occurrence-id "$first_id" --output-root "$PWD/first" --json
+rea extract-artifact ./game.pck --occurrence-id "$second_id" --output-root "$PWD/second" --json
+```
+
 ## CLI
 
 Start with a compact summary and keep the complete Evidence bundle:
@@ -108,8 +126,9 @@ Evidence within the transport limit. Setting `detail: "complete"` requests
 complete inline Evidence within that same limit. Successfully extracted
 files remain available regardless of delivery.
 
-Extraction creates a new temporary directory and returns its path. It rejects
-unsafe paths and verifies container identity before creating output.
+Without an explicit output root, extraction creates a new temporary directory
+and returns its path. It rejects unsafe paths and verifies container identity
+before creating output.
 
 The same CLI commands locate a PCK at the beginning of a file or through its
 12-byte EOF trailer in an executable carrier. They do not scan arbitrary

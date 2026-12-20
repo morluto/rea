@@ -570,6 +570,24 @@ def document_prose_units(document, path):
             return "shared"
         return "page:" + path
 
+    def prose_children(node):
+        start = end = previous = None
+        for child in node.children:
+            if isinstance(child, Node) or child[0] != previous:
+                if start is not None:
+                    yield start, end
+                    start = None
+                if isinstance(child, Node):
+                    yield child
+                    continue
+            previous = child[1]
+            if unescape(source[child[0]:child[1]]).strip():
+                if start is None:
+                    start = child[0]
+                end = child[1]
+        if start is not None:
+            yield start, end
+
     def visit(node):
         if skipped(node) or node.tag in HTML_RAW_TEXT or node.tag in {"head", "document"}:
             if node.tag == "document":
@@ -582,7 +600,7 @@ def document_prose_units(document, path):
             if translatable(PLACEHOLDER.sub("", text).strip()):
                 units.append((context(node.start), text, slots, node.open_end, node.end_start, node.line))
             return
-        for child in node.children:
+        for child in prose_children(node):
             if isinstance(child, Node):
                 visit(child)
             else:
@@ -689,12 +707,18 @@ def document_runtime(root, page, document, units):
     site = root / "website/public"
     paths = {}
     for node in document.nodes:
-        if node.tag == "script" and not node.in_template and node.attrs.get("src"):
+        if node.tag == "script" and not node.in_template and node.namespace in ("html", "svg"):
+            if node.namespace == "svg":
+                src = node.attrs.get("href", node.attrs.get("xlink:href"))
+            else:
+                src = node.attrs.get("src")
+            if not src:
+                continue
             script_type = (node.attrs.get("type") or "").strip(" \t\n\r\f").lower()
-            if node.namespace == "html" and script_type not in RUNTIME_SCRIPT_TYPES:
+            if script_type not in RUNTIME_SCRIPT_TYPES:
                 continue
             try:
-                reference = split_reference(node.attrs["src"])
+                reference = split_reference(src)
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:
@@ -792,19 +816,30 @@ def unique_catalog_entries(catalog, path):
 
 
 def publish_catalogs(directory, pending):
+    publish_files(directory, pending, label="Catalog", prefix=".extract-")
+
+
+def publish_files(directory, pending, *, label, prefix):
     if not pending:
         return
+    if directory.is_symlink():
+        raise ValueError(f"Refusing to publish through a linked directory: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
-    staging = Path(mkdtemp(dir=directory, prefix=".extract-"))
+    staging = Path(mkdtemp(dir=directory, prefix=prefix))
     backups = staging / "previous"
     discard_staging = True
     primary_error = None
     try:
         staged = {}
         for index, (path, content) in enumerate(pending.items()):
+            parent = directory
+            for part in path.parent.relative_to(directory).parts:
+                parent /= part
+                if parent.is_symlink():
+                    raise ValueError(f"Refusing to publish a {label.lower()} through a linked directory: {parent}")
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.is_symlink():
-                raise ValueError(f"Refusing to replace a catalog link: {path}")
+                raise ValueError(f"Refusing to replace a {label.lower()} link: {path}")
             previous = None
             if path.exists():
                 if path.read_bytes() == content:
@@ -839,7 +874,7 @@ def publish_catalogs(directory, pending):
             if failures:
                 detail = ", ".join(failures)
                 raise OSError(
-                    f"{error}. Catalog rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
+                    f"{error}. {label} rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
                 ) from error
             discard_staging = True
             raise
@@ -851,10 +886,16 @@ def publish_catalogs(directory, pending):
         if discard_staging:
             try:
                 shutil.rmtree(staging)
+            except KeyboardInterrupt as cleanup:
+                outcome = f"{label}s were published." if primary_error is None else f"{label} publication stopped."
+                cleanup.add_note(f"{outcome} Cleanup interrupted at {staging}.")
+                if primary_error is not None:
+                    cleanup.add_note(f"Publication error: {primary_error!r}")
+                raise
             except OSError as cleanup:
-                detail = f"Catalog cleanup failed at {staging}: {cleanup}"
+                detail = f"{label} cleanup failed at {staging}: {cleanup}"
                 if primary_error is None:
-                    raise OSError(f"Catalogs were published. {detail}") from cleanup
+                    raise OSError(f"{label}s were published. {detail}") from cleanup
                 primary_error.add_note(detail)
 
 
@@ -1437,10 +1478,25 @@ def build_translations(root, destination, finalize=None):
             staging.rename(destination)
             return
         previous = destination.with_name(Path(directory).name + "-previous")
-        destination.rename(previous)
         try:
+            destination.rename(previous)
             staging.rename(destination)
-        except OSError:
-            previous.rename(destination)
+        except BaseException as error:
+            if previous.exists():
+                published = not staging.exists() and destination.is_dir()
+                try:
+                    if published:
+                        shutil.rmtree(previous)
+                    elif not destination.exists():
+                        previous.rename(destination)
+                except OSError as failure:
+                    state = "Preview published" if published else "Preview restore failed"
+                    error.add_note(f"{state}. Check backup at {previous}: {failure}")
             raise
-        shutil.rmtree(previous)
+        try:
+            shutil.rmtree(previous)
+        except KeyboardInterrupt as error:
+            error.add_note(f"Preview published. Backup cleanup interrupted at {previous}.")
+            raise
+        except OSError as error:
+            raise OSError(f"Preview published. Cannot remove backup at {previous}: {error}") from error

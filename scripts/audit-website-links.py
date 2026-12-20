@@ -7,8 +7,10 @@ from http.client import HTTPException, InvalidURL
 import json
 from pathlib import Path
 import re
+from stat import S_IMODE
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
@@ -318,6 +320,7 @@ def external_links(root):
 
 def audit_links(links):
     """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    github_api.cache_clear()
     requests = {value: value.partition("#")[0] for value in links}
     targets = list(dict.fromkeys(requests.values()))
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -334,15 +337,27 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    if args.report:
+        if args.report.is_symlink():
+            parser.error("Choose a report file rather than a symbolic link.")
+        destination = args.report.resolve()
+        if destination.is_relative_to(root / "website/public"):
+            parser.error("Keep audit reports outside website/public.")
+        if any(path.resolve() == destination for path in authored_markdown(root)):
+            parser.error("Choose a report path outside authored website Markdown.")
     discovered = external_links(root)
     results = audit_links(discovered.links)
     if args.report:
-        if args.report.resolve().is_relative_to(root / "website/public"):
-            parser.error("Keep audit reports outside website/public.")
-        args.report.write_text(
-            json.dumps(results + discovered.skipped_sources, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        with TemporaryDirectory(dir=destination.parent) as directory:
+            staged = Path(directory) / destination.name
+            staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")
+            try:
+                mode = S_IMODE(destination.stat().st_mode)
+            except FileNotFoundError:
+                pass
+            else:
+                staged.chmod(mode)
+            staged.replace(destination)
     counts = {status: sum(item["status"] == status for item in results) for status in ("ok", "broken", "unknown")}
     print(f"External links: {counts['ok']} reachable, {counts['broken']} broken, {counts['unknown']} need manual verification.")
     print("GitHub checks establish target existence; external fragment IDs are not checked.")

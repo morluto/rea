@@ -149,6 +149,26 @@ sample on its own because the order across calls is unspecified.
 rea inspect-sqlite-database ./application.sqlite --table sample --column v --row-limit 2 --json
 ```
 
+### Recover stored values when a virtual column needs an application function
+
+Suppose `sample` has two rows, stored columns `id` and `raw`, and a virtual
+column `label` computed as `CASE WHEN id=1 THEN raw ELSE app_decode(raw) END`.
+The application registers `app_decode` on its own connection. SQLite can
+require that function when preparing a query that selects `label`, even
+when the requested row would take the first branch.
+
+In this example, selecting all columns with `--row-limit 1` returns
+`capability_unavailable` for `label` at offset zero. Even offset 2, past
+the last row, gives the same error. Keep the desired window and select
+the readable columns listed in `remediation.action`.
+
+```sh
+rea inspect-sqlite-database ./app.sqlite --table sample --column id --column raw --row-limit 1 --row-offset 0 --json
+```
+
+The stored values remain readable. This projection leaves the computed
+label unknown.
+
 ### Interpret cell values and snapshot identity
 
 SQLite integers are decimal strings so every signed 64-bit value survives JSON

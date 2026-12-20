@@ -1086,7 +1086,7 @@ it("records one bounded issue for a field with many unreadable alternatives", as
 it("refuses a run of PAX headers with no entry before it costs work", async () => {
   const headers = Array.from({ length: 9 }, (_, index) => ({
     name: `./PaxHeaders/${String(index)}`,
-    type: "x",
+    type: "g",
     content: paxRecord(`key${String(index)}`, "value"),
   }));
   const error = await expectFailure(
@@ -1276,6 +1276,79 @@ it.each(["x", "L", "K"])(
     ]);
   },
 );
+
+const repeatedExtensionTar = (type: string, member: boolean) => {
+  const extension = (name: string) => ({
+    name: "extension",
+    type,
+    content: type === "x" ? paxRecord("path", name) : `${name}\0`,
+  });
+  const bytes = tarArchive([
+    { name: "prior", content: "ok" },
+    extension("first"),
+    extension("second"),
+    ...(member ? [{ name: "member", content: "body" }] : []),
+  ]);
+  return member ? bytes : bytes.subarray(0, 2560);
+};
+
+it("stops at a repeated header before reading its truncated data", async () => {
+  const error = await expectFailure(
+    () => parseDataTar(repeatedExtensionTar("x", false)),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toContain("offset 2048 in data.tar.gz");
+});
+
+it("stops at a repeated header in the control tar", async () => {
+  const error = await expectFailure(
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(repeatedExtensionTar("x", true)),
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toContain("offset 2048 in control.tar.gz");
+});
+
+it.each(["x", "L", "K"])(
+  "stops at a second %s header before its member",
+  async (type) => {
+    const error = await expectFailure(
+      () => parseDataTar(repeatedExtensionTar(type, true)),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.message).toContain(
+      "follows another of the same type before its member",
+    );
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
+it("reads a long link, a long name and a PAX path that describe one member", async () => {
+  const report = await parseDataTar(
+    tarArchive([
+      { name: "././@LongLink", type: "K", content: "long-target\0" },
+      { name: "././@LongLink", type: "L", content: "gnu-name\0" },
+      {
+        name: "./PaxHeaders/link",
+        type: "x",
+        content: paxRecord("path", "pax-name"),
+      },
+      { name: "link", type: "2", content: "" },
+    ]),
+  );
+  expect(
+    report.data_entries.map(({ path, link_target }) => [path, link_target]),
+  ).toEqual([["pax-name", "long-target"]]);
+});
 
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");
