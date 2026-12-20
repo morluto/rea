@@ -541,6 +541,7 @@ const classifyRootFormat = async (
   const classificationPath = artifactNameForClassification(
     selectedPath ?? path,
     path,
+    { prefix: evidence.prefix, fileSize: archiveBytes },
   );
   const lower = classificationPath.toLowerCase();
   if (hasZipSignature(evidence.prefix))
