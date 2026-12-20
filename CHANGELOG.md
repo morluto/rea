@@ -107,6 +107,8 @@
 
 - Keep titled icon links in downloaded guide Markdown, including icons nested inside visible wrappers. [#22478](https://github.com/morluto/rea/pull/22478). Thanks @ShuaixinHuang.
 
+- Check SVG paint fragments against the documents that link or import their stylesheets. [#22475](https://github.com/morluto/rea/pull/22475). Thanks @ShuaixinHuang.
+
 - Keep the Aegis demo interactive while translations load and refresh labels on results already displayed. [#21412](https://github.com/morluto/rea/pull/21412). Thanks @XiaoBinGan.
 
 - Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
