@@ -1373,6 +1373,14 @@ create executable-import gaps when their targets are missing. A modified
 `.resolve` member remains an uncertain `load`, because its replacement may execute
 code. These static facts do not establish that a call runs at runtime.
 
+For `require("./package.json")`, the edge's `resolution_status: "resolved"`
+means the file was located. Compare its `properties.target_json_status` with
+`properties.parse_status` on the `package` observation for the same path.
+A file containing `[]` is valid JSON, so the edge reports `included`, but
+package metadata requires an object and the observation reports `invalid`.
+Malformed JSON such as a lone `{` yields `invalid` in both places even when
+the path resolves.
+
 ESM relative module paths, legacy package subpaths without exports, and selected
 package exports targets use URL suffix handling and one percent-decoding pass.
 Bare specifiers retain their complete query/fragment text for exports key matching.
