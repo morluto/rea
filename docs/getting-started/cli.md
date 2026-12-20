@@ -1504,6 +1504,22 @@ counts revisions, not distinct Unknown IDs. It does not retain records in a
 separate or background MCP server process. To retain records across calls in an
 active MCP session, use the MCP tool `import_evidence_bundle` in that session.
 
+For CLI imports, pass the file written by `--evidence_output`. Redirecting
+the command's JSON to a file saves a different document. For example,
+use a small build directory and a fresh bundle path.
+
+```bash
+rea inspect-artifact ./build --detail summary --evidence_output bundle.json --json > summary.json
+rea evidence-import bundle.json --json
+```
+
+Here `summary.json` contains the summary and a receipt. Its
+`evidence_bundle.path` identifies the file to import. Using the summary
+itself can produce `evidence_integrity_mismatch` even with a freshly
+generated bundle. Redirecting `--detail complete --json` instead saves
+one Evidence record, which `evidence-import` rejects with `invalid_request`.
+Check which file you supplied before recreating the analysis.
+
 `rea compare` compares records by Evidence identity and explicit pairs. It does
 not read artifact contents: the inventories of two builds are unresolved
 records, or one opaque change when you pair them. Use `compare-artifacts`,
