@@ -1,5 +1,8 @@
 import { hasBamlHeader } from "./managed/baml.js";
-import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
+import {
+  LABVIEW_RSRC_MAGIC,
+  startsWithLabviewRsrcMagic,
+} from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
   ANDROID_BOOT_MAGIC,
@@ -10,7 +13,10 @@ import {
   hasAndroidDtboMagic,
   hasTruncatedAndroidDtboMagic,
 } from "./firmware/androidDtboFormat.js";
-import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
+import {
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix, image4TruncatedMagicPrefix } from "./apple/image4.js";
 import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
@@ -26,7 +32,10 @@ import {
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
-import { hasGodotPckHeader } from "./godotPckFormat.js";
+import {
+  endsInsideGodotPckMagic,
+  hasGodotPckHeader,
+} from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
@@ -92,6 +101,7 @@ import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
+  endsInsideDdsMagic,
   hasDdsHeader,
   hasGlbHeader,
   hasKtx1Identifier,
@@ -198,10 +208,9 @@ const megaDriveLayout = (
     ? layout
     : undefined;
 };
-const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
-  prefix.length >= LABVIEW_RSRC_MAGIC.length &&
-  prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
-    LABVIEW_RSRC_MAGIC;
+const hasLabviewRsrcHeader = (prefix: Buffer, fileSize: number): boolean =>
+  prefix.length >= Math.min(fileSize, LABVIEW_RSRC_MAGIC.length) &&
+  startsWithLabviewRsrcMagic(prefix);
 
 export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) => {
@@ -219,7 +228,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     recognizeTarPrefix(prefix, fileSize) === undefined
       ? undefined
       : { state: "recognized", format: "tar" },
-  when("godot-pck", hasGodotPckHeader),
+  ({ prefix, fileSize }) =>
+    hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
+      ? { state: "recognized", format: "godot-pck" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasUnityFsHeader(prefix) ||
     (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
@@ -238,7 +250,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
       ? { state: "recognized", format: "apple-pef" }
       : undefined,
-  when("mql-program", hasMqlProgramMagic),
+  ({ prefix, fileSize }) =>
+    hasMqlProgramMagic(prefix, fileSize)
+      ? { state: "recognized", format: "mql-program" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasRomfsMagic(prefix, fileSize)
       ? { state: "recognized", format: "romfs" }
@@ -249,7 +264,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? undefined
       : { state: "refused", format: "tar", reason };
   },
-  when("dds", hasDdsHeader),
+  ({ prefix, fileSize }) =>
+    hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "dds" }
+      : undefined,
   when("glb", hasGlbHeader),
   ({ prefix, fileSize }) =>
     hasKtx1Identifier(prefix, fileSize)
@@ -377,7 +395,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     truncatedSwfSignature(prefix, fileSize) !== undefined
       ? { state: "recognized", format: "swf" }
       : undefined,
-  when("ntfs-mft", hasMftFileRecordHeader),
+  ({ prefix, fileSize }) =>
+    hasMftFileRecordHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ntfs-mft" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasSystemdJournalHeader(prefix, fileSize)
       ? { state: "recognized", format: "systemd-journal" }
@@ -397,13 +418,19 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "kubernetes-audit-log" }
       : undefined;
   },
-  when("evtx", hasEvtxHeader),
+  ({ prefix, fileSize }) =>
+    hasEvtxHeader(prefix, fileSize)
+      ? { state: "recognized", format: "evtx" }
+      : undefined,
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
       ? { state: "recognized", format: "hermes-bytecode" }
       : undefined,
-  when("windows-shortcut", hasWindowsShortcutHeader),
+  ({ prefix, fileSize }) =>
+    hasWindowsShortcutHeader(prefix, fileSize)
+      ? { state: "recognized", format: "windows-shortcut" }
+      : undefined,
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
   ({ prefix, fileSize }) =>
@@ -414,7 +441,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasEspNvsHeader(prefix, fileSize)
       ? { state: "recognized", format: "esp-nvs" }
       : undefined,
-  when("baml", hasBamlHeader),
+  ({ prefix, fileSize }) =>
+    hasBamlHeader(prefix, fileSize)
+      ? { state: "recognized", format: "baml" }
+      : undefined,
   when("lua-bytecode", hasLuaBytecodeHeader),
   when("python-pyc", (prefix) => {
     const observed = observePythonBytecodePrefix(prefix);
@@ -434,8 +464,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     }
     return { state: "recognized", format: "devicetree" };
   },
-  when("labview-rsrc", hasLabviewRsrcHeader),
-  when("plist", hasBinaryPlistHeaderPrefix),
+  ({ prefix, fileSize }) =>
+    hasLabviewRsrcHeader(prefix, fileSize)
+      ? { state: "recognized", format: "labview-rsrc" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasBinaryPlistHeaderPrefix(prefix) ||
+    endsInsideBinaryPlistMagic(prefix, fileSize)
+      ? { state: "recognized", format: "plist" }
+      : undefined,
   ({ prefix, fileSize }) =>
     megaDriveLayout(prefix, fileSize) === "plain"
       ? { state: "recognized", format: "mega-drive-rom" }

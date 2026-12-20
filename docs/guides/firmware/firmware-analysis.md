@@ -644,6 +644,11 @@ mapped range retains the primary metadata and marks that range as truncated.
 Partition and extent record offsets locate the declarations in the selected
 metadata copy.
 
+A raw image that is longer than the first block device its metadata declares
+leaves inventory coverage unknown. A limitation names the extra byte count and
+the offset where they start. REA does not examine those bytes, and the
+partitions stay listed.
+
 The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records
 across inspected copies. The supported maxima are eight slots, 8 MiB, and

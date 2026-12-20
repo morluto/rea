@@ -1,4 +1,9 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
+import type {
+  GhidraLaunchPreparation,
+  GhidraLaunchSupportEntry,
+  GhidraLaunchSupportObservation,
+} from "./GhidraLaunchPreparation.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { dirname } from "node:path";
@@ -66,6 +71,9 @@ export class GhidraLaunchSupportError extends Error {
   }
 }
 
+const isAborted = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted === true;
+
 export const ghidraJavaLaunch = async (options: {
   readonly platform: NodeJS.Platform;
   readonly analyzeHeadlessPath: string;
@@ -79,6 +87,7 @@ export const ghidraJavaLaunch = async (options: {
   readonly resourceScope?: ArtifactResourceScope;
   readonly argumentFileRoot?: string;
   readonly onStderr: (mode: "-envvars" | "-vmargs", stderr: string) => void;
+  readonly launchPreparation?: GhidraLaunchPreparation;
 }): Promise<{
   readonly command: string;
   readonly arguments: readonly string[];
@@ -103,6 +112,112 @@ export const ghidraJavaLaunch = async (options: {
     `-Duser.home=${options.homeRoot}`,
     `-Djava.io.tmpdir=${options.tempRoot}`,
   ];
+  const environment = {
+    ...snapshotEnvironment(options.environment, options.platform),
+  };
+  const cacheableInput =
+    options.launchPreparation !== undefined &&
+    isCacheableLaunchEnvironment(environment);
+  const prepared = cacheableInput
+    ? await lookupPreparedLaunchSupport(options, {
+        installRoot,
+        supportRoot,
+        command,
+        javaHomeEnvironment: environment.JAVA_HOME ?? "",
+      })
+    : undefined;
+  const resolved = prepared?.hit
+    ? await applyPreparedLaunchSupport(
+        prepared.observation,
+        environment,
+        options,
+      )
+    : await runLaunchSupport({
+        command,
+        installRoot,
+        supportRoot,
+        isolatedProperties,
+        environment,
+        prepared,
+        options,
+      });
+  return {
+    command,
+    environment,
+    configuredMaxHeap: resolved.configuredMaxHeap,
+    ...(resolved.preparedJdkJavaOptions === undefined
+      ? {}
+      : { preparedJdkJavaOptions: resolved.preparedJdkJavaOptions }),
+    arguments: buildLaunchArguments({
+      vmArguments: resolved.vmArguments,
+      platform: options.platform,
+      configuredMaxHeap: resolved.configuredMaxHeap,
+      isolatedProperties,
+      installRoot,
+      arguments: options.arguments,
+    }),
+  };
+};
+
+const applyPreparedLaunchSupport = async (
+  observation: GhidraLaunchSupportObservation,
+  environment: NodeJS.ProcessEnv,
+  options: {
+    readonly platform: NodeJS.Platform;
+    readonly signal?: AbortSignal;
+    readonly resourceScope?: ArtifactResourceScope;
+    readonly argumentFileRoot?: string;
+    readonly onStderr: (mode: "-envvars" | "-vmargs", stderr: string) => void;
+  },
+) => {
+  options.onStderr("-envvars", observation.envvarsStderr);
+  const applied = await applyLaunchSupportEnvironment(
+    environment,
+    observation.envvars,
+    options,
+  );
+  if (isAborted(options.signal))
+    throw new GhidraLaunchSupportError(
+      "-vmargs",
+      new ExecFileOutputCancelledError(options.signal?.reason),
+    );
+  options.onStderr("-vmargs", observation.vmargsStderr);
+  return {
+    ...applied,
+    vmArguments: observation.vmArguments,
+  };
+};
+
+const runLaunchSupport = async (input: {
+  readonly command: string;
+  readonly installRoot: string;
+  readonly supportRoot: string;
+  readonly isolatedProperties: readonly string[];
+  readonly environment: NodeJS.ProcessEnv;
+  readonly prepared:
+    | Awaited<ReturnType<GhidraLaunchPreparation["lookupLaunchSupport"]>>
+    | undefined;
+  readonly options: {
+    readonly platform: NodeJS.Platform;
+    readonly javaVmName?: string;
+    readonly homeRoot: string;
+    readonly tempRoot: string;
+    readonly signal?: AbortSignal;
+    readonly resourceScope?: ArtifactResourceScope;
+    readonly argumentFileRoot?: string;
+    readonly onStderr: (mode: "-envvars" | "-vmargs", stderr: string) => void;
+    readonly launchPreparation?: GhidraLaunchPreparation;
+  };
+}) => {
+  const {
+    command,
+    installRoot,
+    supportRoot,
+    isolatedProperties,
+    environment,
+    prepared,
+    options,
+  } = input;
   const supportArguments = [
     ...isolatedProperties,
     ...(/^(?:OpenJDK|Java HotSpot\(TM\)) (?:64-Bit )?(?:Server|Client|Zero) VM$/u.test(
@@ -115,9 +230,6 @@ export const ghidraJavaLaunch = async (options: {
     "LaunchSupport",
     installRoot,
   ];
-  const environment = {
-    ...snapshotEnvironment(options.environment, options.platform),
-  };
   const supportOutput = async (phase: "-envvars" | "-vmargs") => {
     try {
       return await execFileOutput(command, [...supportArguments, phase], {
@@ -132,21 +244,140 @@ export const ghidraJavaLaunch = async (options: {
   };
   const configuredEnvironment = await supportOutput("-envvars");
   options.onStderr("-envvars", configuredEnvironment.stderr);
-  for (const line of configuredEnvironment.stdout.split(/\r?\n/u)) {
+  const envvars = parseLaunchSupportEnvvars(
+    configuredEnvironment.stdout,
+    options.platform,
+  );
+  const applied = await applyLaunchSupportEnvironment(
+    environment,
+    envvars,
+    options,
+  );
+  const configuredArguments = await supportOutput("-vmargs");
+  options.onStderr("-vmargs", configuredArguments.stderr);
+  const vmArguments = parseLaunchSupportVmArguments(configuredArguments.stdout);
+  if (
+    prepared !== undefined &&
+    !prepared.hit &&
+    prepared.candidate !== undefined &&
+    options.launchPreparation !== undefined &&
+    !isAborted(options.signal) &&
+    applied.preparedJdkJavaOptions === undefined &&
+    isCacheableLaunchEnvironment(environment) &&
+    !containsSessionRoot(
+      [
+        configuredEnvironment.stdout,
+        configuredEnvironment.stderr,
+        configuredArguments.stdout,
+        configuredArguments.stderr,
+      ],
+      options.homeRoot,
+      options.tempRoot,
+    )
+  )
+    await options.launchPreparation.storeLaunchSupport(prepared.candidate, {
+      envvars,
+      envvarsStderr: configuredEnvironment.stderr,
+      vmArguments,
+      vmargsStderr: configuredArguments.stderr,
+    });
+  return {
+    ...applied,
+    vmArguments,
+  };
+};
+
+const isCacheableLaunchEnvironment = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+): boolean =>
+  (environment.JAVA_TOOL_OPTIONS ?? "") === "" &&
+  (environment._JAVA_OPTIONS ?? "") === "" &&
+  (environment.JDK_JAVA_OPTIONS ?? "") === "";
+
+const containsSessionRoot = (
+  outputs: readonly string[],
+  homeRoot: string,
+  tempRoot: string,
+): boolean =>
+  outputs.some(
+    (output) =>
+      (homeRoot !== "" && output.includes(homeRoot)) ||
+      (tempRoot !== "" && output.includes(tempRoot)),
+  );
+
+const lookupPreparedLaunchSupport = async (
+  options: {
+    readonly platform: NodeJS.Platform;
+    readonly javaVmName?: string;
+    readonly signal?: AbortSignal;
+    readonly launchPreparation?: GhidraLaunchPreparation;
+  },
+  coordinates: {
+    readonly installRoot: string;
+    readonly supportRoot: string;
+    readonly command: string;
+    readonly javaHomeEnvironment: string;
+  },
+) => {
+  if (isAborted(options.signal))
+    throw new GhidraLaunchSupportError(
+      "-envvars",
+      new ExecFileOutputCancelledError(options.signal?.reason),
+    );
+  const prepared = await options.launchPreparation!.lookupLaunchSupport({
+    platform: options.platform,
+    installRoot: coordinates.installRoot,
+    supportRoot: coordinates.supportRoot,
+    command: coordinates.command,
+    javaHomeEnvironment: coordinates.javaHomeEnvironment,
+    ...(options.javaVmName === undefined
+      ? {}
+      : { javaVmName: options.javaVmName }),
+  });
+  if (isAborted(options.signal))
+    throw new GhidraLaunchSupportError(
+      "-envvars",
+      new ExecFileOutputCancelledError(options.signal?.reason),
+    );
+  return prepared;
+};
+
+const parseLaunchSupportEnvvars = (
+  stdout: string,
+  platform: NodeJS.Platform,
+): readonly GhidraLaunchSupportEntry[] => {
+  const entries: GhidraLaunchSupportEntry[] = [];
+  for (const line of stdout.split(/\r?\n/u)) {
     if (line === "") continue;
     const separator = line.indexOf("=");
     const sourceKey = line.slice(0, separator);
-    const key =
-      options.platform === "win32" ? sourceKey.toUpperCase() : sourceKey;
+    const key = platform === "win32" ? sourceKey.toUpperCase() : sourceKey;
     if (separator < 1 || !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key))
       throw new GhidraAdmissionError("invalid_environment_entry", {
         check: separator < 1 ? "separator" : "key",
         line: line.length <= 1024 ? line : line.slice(0, 1024),
         ...(line.length <= 1024 ? {} : { line_truncated: 1 }),
       });
-    if ((environment[key] ?? "") === "")
-      environment[key] = line.slice(separator + 1);
+    entries.push({ key, value: line.slice(separator + 1) });
   }
+  return entries;
+};
+
+const applyLaunchSupportEnvironment = async (
+  environment: NodeJS.ProcessEnv,
+  entries: readonly GhidraLaunchSupportEntry[],
+  options: {
+    readonly platform: NodeJS.Platform;
+    readonly signal?: AbortSignal;
+    readonly resourceScope?: ArtifactResourceScope;
+    readonly argumentFileRoot?: string;
+  },
+): Promise<{
+  readonly configuredMaxHeap: GhidraConfiguredMaxHeap;
+  readonly preparedJdkJavaOptions?: string;
+}> => {
+  for (const { key, value } of entries)
+    if ((environment[key] ?? "") === "") environment[key] = value;
   const configuredMaxHeap = selectedMaxHeap(environment);
   for (const key of ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS"] as const)
     rejectJvmPlatformOverrides(jvmEnvironmentArguments(environment[key] ?? ""));
@@ -169,11 +400,14 @@ export const ghidraJavaLaunch = async (options: {
   });
   if (preparedJdkJavaOptions !== undefined)
     environment.JDK_JAVA_OPTIONS = preparedJdkJavaOptions;
-  const configuredArguments = await supportOutput("-vmargs");
-  options.onStderr("-vmargs", configuredArguments.stderr);
-  const vmArguments = configuredArguments.stdout
-    .split(/\r?\n/u)
-    .filter((line) => line !== "");
+  return {
+    configuredMaxHeap,
+    ...(preparedJdkJavaOptions === undefined ? {} : { preparedJdkJavaOptions }),
+  };
+};
+
+const parseLaunchSupportVmArguments = (stdout: string): readonly string[] => {
+  const vmArguments = stdout.split(/\r?\n/u).filter((line) => line !== "");
   const invalidArgument = vmArguments.find(
     (argument) => !argument.startsWith("-") || argument.includes("\0"),
   );
@@ -182,32 +416,35 @@ export const ghidraJavaLaunch = async (options: {
       check: invalidArgument.includes("\0") ? "nul" : "prefix",
     });
   rejectJvmPlatformOverrides(vmArguments);
-  return {
-    command,
-    environment,
-    configuredMaxHeap,
-    ...(preparedJdkJavaOptions === undefined ? {} : { preparedJdkJavaOptions }),
-    arguments: [
-      ...vmArguments,
-      ...(options.platform === "darwin" ? ["-Xdock:name=Ghidra-Headless"] : []),
-      `-Xmx${configuredMaxHeap.value}`,
-      "-XX:ParallelGCThreads=2",
-      "-XX:CICompilerCount=2",
-      "-Djava.awt.headless=true",
-      ...isolatedProperties,
-      "-showversion",
-      "-cp",
-      appendCallerPath(
-        installRoot,
-        "Ghidra/Framework/Utility/lib/Utility.jar",
-        options.platform,
-      ),
-      "ghidra.Ghidra",
-      "ghidra.app.util.headless.AnalyzeHeadless",
-      ...options.arguments,
-    ],
-  };
+  return vmArguments;
 };
+
+const buildLaunchArguments = (options: {
+  readonly vmArguments: readonly string[];
+  readonly platform: NodeJS.Platform;
+  readonly configuredMaxHeap: GhidraConfiguredMaxHeap;
+  readonly isolatedProperties: readonly string[];
+  readonly installRoot: string;
+  readonly arguments: readonly string[];
+}): readonly string[] => [
+  ...options.vmArguments,
+  ...(options.platform === "darwin" ? ["-Xdock:name=Ghidra-Headless"] : []),
+  `-Xmx${options.configuredMaxHeap.value}`,
+  "-XX:ParallelGCThreads=2",
+  "-XX:CICompilerCount=2",
+  "-Djava.awt.headless=true",
+  ...options.isolatedProperties,
+  "-showversion",
+  "-cp",
+  appendCallerPath(
+    options.installRoot,
+    "Ghidra/Framework/Utility/lib/Utility.jar",
+    options.platform,
+  ),
+  "ghidra.Ghidra",
+  "ghidra.app.util.headless.AnalyzeHeadless",
+  ...options.arguments,
+];
 
 const selectedMaxHeap = (
   environment: NodeJS.ProcessEnv,

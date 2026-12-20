@@ -101,9 +101,11 @@ rowid tables, and `primary_key` for `WITHOUT ROWID` tables, reusing the
 primary-key index's own direction and declared collation. `rows.row_offset`
 reports the rows skipped before the window. Pass `rows.next_row_offset` as the
 next `row_offset` (CLI `--row-offset`, requires `table`, default 0) to continue
-an ordered sample. A `null` next offset means there is no next page. Check
-`rows.truncated` to distinguish an exhausted window from an unordered sample
-with more rows. If columns shadow all three
+an ordered sample. A `null` next offset means there is no continuation
+offset. Check `rows.truncated` before concluding that the sample reached
+the end of the table.
+
+If columns shadow all three
 built-in names (`rowid`, `_rowid_`, and `oid`), REA can use a declared
 [`INTEGER PRIMARY KEY` rowid alias](https://www.sqlite.org/lang_createtable.html#rowids_and_the_integer_primary_key),
 even when that column is outside the requested projection. A separately
@@ -113,6 +115,23 @@ and a non-zero `row_offset` is refused. Pages compose only while the reported
 database and WAL SHA-256 match; re-inspecting a changed snapshot restarts the
 sequence.
 View, virtual-table and shadow-table row reads are unsupported.
+
+### Read more rows when the order is unspecified
+
+Suppose `sample` has two rows, columns named `rowid`, `_rowid_`, `oid` and
+`v`, and no primary key. Selecting only `v` still leaves the order
+unspecified. With `--row-limit 1`, the result has `truncated: true` and
+`next_row_offset: null`. Passing `--row-offset 1` returns `invalid_request`.
+
+Request a larger sample from offset zero instead. For this table the
+following call returns both rows with `truncated: false`. Use the new
+sample on its own because the order across calls is unspecified.
+
+```sh
+rea inspect-sqlite-database ./application.sqlite --table sample --column v --row-limit 2 --json
+```
+
+### Interpret cell values and snapshot identity
 
 SQLite integers are decimal strings so every signed 64-bit value survives JSON
 serialization. Real values retain their numbers; `"Infinity"`, `"-Infinity"`

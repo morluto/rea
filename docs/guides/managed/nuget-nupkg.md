@@ -102,15 +102,26 @@ still succeeds with a limitation. OPC part names match without regard to ASCII
 case. Multiple equivalent ZIP member names leave the manifest ambiguous, even
 when the target exactly spells one member name.
 
-The `.nuspec` is chosen from a unique OPC relationship with Type
-`http://schemas.microsoft.com/packaging/2010/07/manifest` when that target
-exists in the ZIP. `TargetMode` must be omitted or exactly `Internal` for
+REA selects a single ZIP member across eligible OPC relationships with
+Type `http://schemas.microsoft.com/packaging/2010/07/manifest`. Several
+relationships can resolve to that same member.
+`TargetMode` must be omitted or exactly `Internal` for
 the relationship to select a package member. Both `Relationships` and
 `Relationship` must use the OPC relationships namespace. The inspector skips
 other child elements and considers eligible relationships beside them.
-Without an eligible target, it
-uses a unique `.nuspec` at the package root. Multiple conflicting manifests
-are not decoded.
+
+Check `nuspec.path` and `nuspec.source` to identify which member supplied
+the package identity. For example, consider a ZIP containing `Root.nuspec`
+and `content/Other.nuspec`.
+
+- With no eligible target, REA selects `Root.nuspec` with source
+  `root-nuspec`.
+- Targets `/CONTENT/OTHER.nuspec` and `/content/./Other.nuspec` both select
+  `content/Other.nuspec` with source `opc-relationship`. Its role in
+  `contents` remains `content`.
+- Change the second target to `/Root.nuspec` and the relationships select
+  two different members. Both `nuspec` and `identity` become `null` even
+  though only one manifest is at the root.
 
 ## Limits and failures
 
@@ -124,9 +135,13 @@ fails without a partial inventory.
 For `unsupported_target`, check `details.failure_kind`. A file containing
 only the three bytes `50 4B 03` ends inside the ZIP signature. REA reports
 `truncated` at offset 0 with `field: "header"`, `available_bytes: 3` and
-`required_bytes: 4`. Four bytes cover only the signature. Obtain the
-complete package before retrying. A file containing the text `PK example`
-instead yields `unrecognized`. Check that you selected the intended package.
+`required_bytes: 4`. A file that holds the whole signature but ends inside
+the fixed ZIP record it opens is also `truncated` at offset 0 with
+`field: "header"`. `required_bytes` is that record's size, for example 30
+for a local file header (`50 4B 03 04`) or 22 for an end-of-central-directory
+record (`50 4B 05 06`). Obtain the complete package before retrying. A file
+containing the text `PK example` instead yields `unrecognized`. Check that you
+selected the intended package.
 
 `max_nuspec_bytes` limits the uncompressed size of each metadata member
 REA reads, separately for the OPC relationships part (`_rels/.rels`) and the

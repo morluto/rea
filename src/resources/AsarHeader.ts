@@ -81,6 +81,14 @@ export interface AsarHeaderExtents {
   readonly jsonBytes: number;
 }
 
+export const asarHeaderSlack = (
+  extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
+): { readonly offset: number; readonly bytes: number } | null => {
+  const offset = 16 + Math.ceil(extents.jsonBytes / 4) * 4;
+  const headerEnd = 8 + extents.headerBytes;
+  return headerEnd > offset ? { offset, bytes: headerEnd - offset } : null;
+};
+
 export type AsarHeaderProbeExtents = Pick<
   AsarHeaderExtents,
   "headerBytes" | "jsonBytes"
