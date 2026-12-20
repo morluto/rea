@@ -116,10 +116,29 @@ const processImport = (path) => {
   return imported.type === "Identifier" ? imported.name : imported.value;
 };
 
-const processMemberName = (node) =>
-  node.object.type === "Identifier" && node.object.name === "process"
+const readsNodeProcess = (path) => {
+  const binding = path.scope.getBinding("process");
+  if (binding === undefined) return true;
+  if (
+    !binding.path.isImportDefaultSpecifier() &&
+    !binding.path.isImportNamespaceSpecifier()
+  )
+    return false;
+  const declaration = binding.path.parentPath.node;
+  return (
+    declaration.type === "ImportDeclaration" &&
+    ["node:process", "process"].includes(declaration.source.value)
+  );
+};
+
+const processMemberName = (path) => {
+  const { node } = path;
+  return node.object.type === "Identifier" &&
+    node.object.name === "process" &&
+    readsNodeProcess(path.get("object"))
     ? directMemberName(node)
     : undefined;
+};
 
 const evaluate = (path, platform, values = new Map()) => {
   const { node } = path;
@@ -147,7 +166,7 @@ const evaluate = (path, platform, values = new Map()) => {
       return value;
     }
     case "MemberExpression": {
-      const member = processMemberName(node);
+      const member = processMemberName(path);
       if (member === "platform") return platform;
       if (member === "arch" && platform === "win32") return "x64";
       return UNKNOWN;
