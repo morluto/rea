@@ -2676,6 +2676,7 @@
 * **devicetree:** correct the error code for damaged DTBs ([#21533](https://github.com/morluto/rea/issues/21533)) ([82a51a7](https://github.com/morluto/rea/commit/82a51a7f3b21d3924ca0021b111235b753e3ae34))
 * **devicetree:** state budgeted delivery for omitted detail ([#21119](https://github.com/morluto/rea/issues/21119)) ([c9a40e3](https://github.com/morluto/rea/commit/c9a40e36165a0819eb21915bc868c7d61656acf7))
 * **dos:** diagnose a truncated MZ header before Ghidra import ([#21509](https://github.com/morluto/rea/issues/21509)) ([d2b4d58](https://github.com/morluto/rea/commit/d2b4d58350e9a8459f7968a67ee977350f34f769))
+* **dotnet-bundle:** account for compressed members larger than their contents ([#22235](https://github.com/morluto/rea/issues/22235)) ([34fdb16](https://github.com/morluto/rea/commit/34fdb166ce3ac6d130d9c2bcb32c3a1b1eb2ea06))
 * **dotnet-bundle:** distinguish a missing bundle ID length from a metadata limit ([#21339](https://github.com/morluto/rea/issues/21339)) ([704f4f1](https://github.com/morluto/rea/commit/704f4f13077f7041958c99733b86d4d016a92157))
 * **dsh:** document token-limit recovery after setup ([#19395](https://github.com/morluto/rea/issues/19395)) ([ed1033a](https://github.com/morluto/rea/commit/ed1033a2d6f8626e2f82f1dfd9b7ff01282c846d))
 * **dtbo:** explain the fixed header size for a cut magic ([#21617](https://github.com/morluto/rea/issues/21617)) ([54b6b79](https://github.com/morluto/rea/commit/54b6b794b332d9e6c02c76270dcfe96f84c78324))
