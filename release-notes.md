@@ -1290,6 +1290,7 @@
 * **website:** negotiate Markdown for case-varied HTML media types ([#21023](https://github.com/morluto/rea/issues/21023)) ([1230959](https://github.com/morluto/rea/commit/123095945d983e1ba3b0eb962e5ddf4a6c77c8f7))
 * **website:** normalize embedded tabs and line breaks before auditing links ([#21894](https://github.com/morluto/rea/issues/21894)) ([9b6ee42](https://github.com/morluto/rea/commit/9b6ee421ba5ee8740e04ffc3421fe0be79ac5f4a))
 * **website:** normalize spaces in breadcrumb structured data URLs ([#21945](https://github.com/morluto/rea/issues/21945)) ([eac0b7e](https://github.com/morluto/rea/commit/eac0b7e4abb3bddf3d4e8621551706b8727f4b1c))
+* **website:** omit embedded data and fallback markup from contents labels ([#22158](https://github.com/morluto/rea/issues/22158)) ([f5d369a](https://github.com/morluto/rea/commit/f5d369ac11bd7d07ea25edf4b655a97ea6db5e8b))
 * **website:** omit headings inside closed disclosures from contents ([#21856](https://github.com/morluto/rea/issues/21856)) ([ddbdd32](https://github.com/morluto/rea/commit/ddbdd32cd3800a768e26ed1d9d473bd7070aaa3c))
 * **website:** omit hidden section headings from the contents list ([#21714](https://github.com/morluto/rea/issues/21714)) ([8dd8abe](https://github.com/morluto/rea/commit/8dd8abed34421c48aa7ce0265a71808ecf399ba7))
 * **website:** omit home navigation from printed pages ([3d7e20f](https://github.com/morluto/rea/commit/3d7e20fecb58dcfdcbcae90dde5e9cfaa0bb8f0f))
