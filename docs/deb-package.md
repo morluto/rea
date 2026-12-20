@@ -46,7 +46,21 @@ script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
-paths to file entries in that inventory; it does not hash file contents.
+paths to regular files and hard links in that inventory. It skips symbolic
+links and does not hash file contents.
+
+For example, suppose `md5sums` lists `usr/bin/tool` and `usr/bin/alias`.
+The data archive contains the regular file `tool` and an alias pointing
+to it. Both paths appear in `data_entries` and coverage can be `complete`
+in either case.
+
+| Alias type | `listed` | `present` | `missing_from_inventory` |
+| ---------- | -------- | --------- | ------------------------ |
+| `hardlink` | 2        | 2         | 0                        |
+| `symlink`  | 2        | 1         | 1                        |
+
+If the cross-check reports a missing path that you can see in the
+inventory, check the entry's `type` before looking for missing data.
 
 When `md5sums_cross_check` is `null`, check `control.md5sums` before
 interpreting the result. A missing file has `present: false` and
