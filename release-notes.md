@@ -265,6 +265,7 @@
 * **ci:** bound Node downloads for the final gate ([#21230](https://github.com/morluto/rea/issues/21230)) ([e188664](https://github.com/morluto/rea/commit/e18866455f972f1299e54527439f29d9bbbe414a))
 * **ci:** catch retired format reasons in loose and reversed comparisons ([#21538](https://github.com/morluto/rea/issues/21538)) ([5cece41](https://github.com/morluto/rea/commit/5cece41e14101b8fe362d0107bd408da37d2ce1e))
 * **ci:** check for macOS tests in mixed selections ([#19830](https://github.com/morluto/rea/issues/19830)) ([3415e49](https://github.com/morluto/rea/commit/3415e49c82bcc68ad3a30bc199197904dddc0cfc))
+* **ci:** check source comments across pushes to main ([#22094](https://github.com/morluto/rea/issues/22094)) ([83aa817](https://github.com/morluto/rea/commit/83aa81751bd2d76051bae3c424c066cd71778f76))
 * **ci:** clarify release proposal failures and reduce history calls ([#20047](https://github.com/morluto/rea/issues/20047)) ([4c4f403](https://github.com/morluto/rea/commit/4c4f4034f660db2d6db850e29eb617dfb9a7412f))
 * **ci:** clear stale typed diagnostics before validating changed files ([#19032](https://github.com/morluto/rea/issues/19032)) ([b955ce3](https://github.com/morluto/rea/commit/b955ce314ec893480e731e028f7e3f5aa0344532))
 * **ci:** clear the built-shard deadline from selected test children ([#21760](https://github.com/morluto/rea/issues/21760)) ([07f9623](https://github.com/morluto/rea/commit/07f96236e9ceb8f69069c0989b30c7b36c55a536))
