@@ -808,6 +808,7 @@ def main():
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    preview_syncing = False
     try:
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
@@ -866,7 +867,9 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
+            preview_syncing = True
             sync_pages(root)
+            preview_syncing = False
             run_script(root, "prepare-website.py")
             prefix = args.base_path
 
@@ -884,8 +887,9 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
-        if args.command == "sync" or (args.command == "translations" and args.action == "extract"):
-            action = "HTML sync" if args.command == "sync" else "Translation extraction"
+        extracting = args.command == "translations" and args.action == "extract"
+        if preview_syncing or args.command == "sync" or extracting:
+            action = "Translation extraction" if extracting else "HTML sync"
             print(f"{action} interrupted.", file=sys.stderr)
             for note in getattr(error, "__notes__", ()):
                 print(note, file=sys.stderr)

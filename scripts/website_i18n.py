@@ -855,6 +855,12 @@ def publish_files(directory, pending, *, label, prefix):
         if discard_staging:
             try:
                 shutil.rmtree(staging)
+            except KeyboardInterrupt as cleanup:
+                outcome = f"{label}s were published." if primary_error is None else f"{label} publication stopped."
+                cleanup.add_note(f"{outcome} Cleanup interrupted at {staging}.")
+                if primary_error is not None:
+                    cleanup.add_note(f"Publication error: {primary_error!r}")
+                raise
             except OSError as cleanup:
                 detail = f"{label} cleanup failed at {staging}: {cleanup}"
                 if primary_error is None:
