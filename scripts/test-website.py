@@ -1523,6 +1523,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             snapshot = WEBSITE.collect_contributors()
         self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
 
+    def test_invalid_user_avatar_paths_do_not_bypass_identity_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            person = {"id": 42, "type": "User", "login": "reader", "commits": 1,
+                      "html_url": "https://github.com/reader"}
+            snapshot = {"repository": "morluto/rea", "revision": "a" * 40, "updated": "2026-01-01"}
+            for route in ("u", "u/", "u/not-an-id", "u/43/extra", "u/42%2Fextra"):
+                with self.subTest(route=route), self.assertRaisesRegex(ValueError, "avatar"):
+                    record = {**person, "avatar_url": "https://avatars.githubusercontent.com/" + route}
+                    WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+            for route in ("u/42?v=4", "in/15368?v=4"):
+                record = {**person, "avatar_url": "https://avatars.githubusercontent.com/" + route}
+                WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
     def test_contributor_avatar_matches_user_id_without_rejecting_app_images(self):
         snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         person = snapshot["contributors"][0]

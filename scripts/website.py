@@ -115,9 +115,10 @@ def checked_contributors(data):
             if key == "avatar_url":
                 if "\\" in path or any(segment in (".", "..") for segment in path.split("/")):
                     raise ValueError(f"Invalid public avatar path: {login}")
-                user = re.fullmatch(r"/u/([0-9]+)/?", path)
-                if user and user[1] != str(identity):
-                    raise ValueError(f"Contributor avatar does not match ID: {login}")
+                if path == "/u" or path.startswith("/u/"):
+                    user = re.fullmatch(r"/u/([0-9]+)/?", path)
+                    if not user or user[1] != str(identity):
+                        raise ValueError(f"Contributor avatar does not match ID: {login}")
             if key == "html_url" and person["type"] == "User":
                 if path.rstrip("/").casefold() != "/" + login.casefold():
                     raise ValueError(f"Contributor profile does not match login: {login}")
