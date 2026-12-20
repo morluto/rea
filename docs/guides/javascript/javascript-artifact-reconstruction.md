@@ -163,8 +163,18 @@ The result and summary retain `source_selection.requested_paths` and
 `source_selection.unselected_files`. Selecting every relevant file leaves this
 count at zero and adds no unselected-source caveat. Every relevant file keeps its
 original inventory identity; unselected files report `text_status:
-"outside-analysis-scope"`. Their relationships remain unknown, and application
-coverage is partial while any file remains outside scope. Selection does not
+"outside-analysis-scope"`. Application coverage is partial while any file
+remains outside scope.
+
+An import from a selected source can still resolve to an unselected file.
+For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
+`./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
+`resolved_path: "dep.js"` and `resolution_status: "resolved"` from the
+inventory. The imports declared inside `dep.js` remain unknown. Add
+`--source-path dep.js` to the same command to follow the next link to
+`leaf.js`.
+
+Selection does not
 claim whole-application completeness or change integrity policy. Summary detail
 only reduces delivery; source selection reduces text acquisition and analysis.
 Explicit native provider or snapshot routing rejects `--source-path` and
