@@ -3128,6 +3128,7 @@
 * **javascript:** distinguish same-name SQLite storage candidates ([#22683](https://github.com/morluto/rea/issues/22683)) ([6c4954f](https://github.com/morluto/rea/commit/6c4954fd0ef787539d5289e631ef285d7639cc08))
 * **javascript:** distinguish truncated source map framing from invalid JSON ([#21668](https://github.com/morluto/rea/issues/21668)) ([e4a6572](https://github.com/morluto/rea/commit/e4a657235189e96dbb9e0f5e61deb88bc131edd6))
 * **javascript:** explain budgeted delivery for application analysis ([#21217](https://github.com/morluto/rea/issues/21217)) ([6f0befb](https://github.com/morluto/rea/commit/6f0befb2c87f1208828a2687d62fd98a0f163d8a))
+* **javascript:** explain candidate destructuring after an iterator prototype write ([#22778](https://github.com/morluto/rea/issues/22778)) ([68a14db](https://github.com/morluto/rea/commit/68a14db495a1512a2ce76983b62ee0a8602a9919))
 * **javascript:** explain feature seed defaults and multiple matches per file ([#22487](https://github.com/morluto/rea/issues/22487)) ([8607975](https://github.com/morluto/rea/commit/86079752ad82f1b0a36ba5787a99d18030e41c18))
 * **javascript:** explain how spread order affects spawn stdio evidence ([#22734](https://github.com/morluto/rea/issues/22734)) ([d0bfa26](https://github.com/morluto/rea/commit/d0bfa26b5dfb15451af9b863b4e8375c6d44e917))
 * **javascript:** explain partial semantic traces after structure-only analysis ([#22517](https://github.com/morluto/rea/issues/22517)) ([ba42f93](https://github.com/morluto/rea/commit/ba42f9318e92598a0c44d00d347690030de42976))
