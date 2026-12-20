@@ -91,8 +91,18 @@ REA falls back to `extension/out/index.js`. Both results have
 `present: true`. Compare the returned path with the nested declaration
 before concluding that the packaged entry matches the intended file.
 
-`activation_events` lists each package.json event with `eager` true for `*`
-and `onStartupFinished`. `contributes` lists contribute key names and counts.
+`activation_events` keeps the first occurrence of each nonempty string
+in `activationEvents`, preserving whitespace. Only the exact strings
+`*` and `onStartupFinished` have `eager: true`.
+
+For example, `["*", "*", "* ", "onStartupFinished"]` produces three
+rows. The repeated `"*"` contributes one row, while `"* "` contributes
+a separate row with `eager: false`. In the CLI summary, check
+`summary.normalized_result.summary` for `activation_event_count: 3` and
+`eager_activation_event_count: 2`. These counts describe the retained
+events, so they cannot reveal duplicate declarations.
+
+`contributes` lists contribute key names and counts.
 A single `commands`, `configuration` or `keybindings` object counts as one
 entry, as VS Code accepts one entry or a list for these keys. `contributes` also
 has a capped command list (`commands_total` and `commands_omitted` keep the
