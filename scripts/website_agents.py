@@ -18,7 +18,7 @@ from website import (
     NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, guide_edition, indexable_pages,
     page_route, page_url, social_image_path, write_download_member,
 )
-from website_references import URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
+from website_references import HTML_IDREF_TOKENS, URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -91,7 +91,7 @@ class ReadingMarkdown(MarkdownConverter):
             if code.parent is None or code.find_parent("pre") is not None:
                 continue
             while (sibling := code.next_sibling) is not None:
-                if isinstance(sibling, Comment):
+                if isinstance(sibling, Comment) or sibling.name == "wbr":
                     sibling.extract()
                 elif sibling.name in inline_code:
                     code.extend(list(sibling.extract().contents))
@@ -131,7 +131,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" "):
+        if "_noformat" in parent_tags or text == text.strip(" \t"):
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
@@ -264,10 +264,14 @@ def index_guide(site, edition, path, main, indexes):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = {}
+    owners = {}
     for heading in main.select("section[id] > h2:not([hidden], [hidden] *)"):
         identifier = heading.parent["id"]
-        if identifier and identifier not in sections and (label := label_text(heading, visible_only=True)):
-            sections[identifier] = [label, quote(identifier, safe="")]
+        if not identifier or not (label := label_text(heading, visible_only=True)):
+            continue
+        if owners.setdefault(identifier, heading.parent) is not heading.parent:
+            raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
+        sections.setdefault(identifier, [label, quote(identifier, safe="")])
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": list(sections.values()),
     })
@@ -296,11 +300,15 @@ def prepare_markdown(site):
         indexable_paths.append(path)
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
-        soup = BeautifulSoup(source, "html.parser")
+        soup = BeautifulSoup(
+            source, "html.parser", preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
+        )
+        has_payload_id = any(
+            node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
+        )
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        has_payload_id = soup.find(id="section-markdown") is not None
         main = soup.select_one(
             'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
         )
@@ -308,13 +316,16 @@ def prepare_markdown(site):
             continue
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
-            requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
+            references = [
+                (link, dict.fromkeys(HTML_IDREF_TOKENS.findall(link["aria-labelledby"]))) for link in labelled_links
+            ]
+            requested = {key for _, keys in references for key in keys}
             labels = {
                 node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
                 for node in soup.select("[id]") if node["id"] in requested
             }
-            for link in labelled_links:
-                names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
+            for link, keys in references:
+                names = (labels.get(key) for key in keys)
                 if label := " ".join(filter(None, names)):
                     link["aria-label"] = label
         for link in main.select("a[href]"):

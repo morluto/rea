@@ -302,6 +302,20 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
   --allowed-file-paths /Users/me/site/index.html --json
 ```
 
+The first command can also list unrelated HTTP(S) pages, including their
+titles and URLs. `--allowed-file-paths` only controls admission of file
+pages. To narrow the HTTP(S) results as well, supply both filters:
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html \
+  --allowed-origins http://127.0.0.1:3000 --json
+```
+
+With those two pages open, another file contributes to
+`excluded.unsupported_url` and a page on port 3001 contributes to
+`excluded.disallowed_origin`.
+
 A capture of a file page records `document_file` with the path, SHA-256 and
 size of the companion file in REA's local filesystem, read after the capture.
 The browser may use a different filesystem, even through a loopback CDP

@@ -154,6 +154,15 @@ classification:
   Nodes beneath a mapped artifact prefix also stay unknown when a runtime
   script or worker under that mapping has no artifact path.
 
+Before attributing a `loaded` asset to a particular build, check the
+corresponding `script` row in `normalized_result.reconciliations`. For
+example, capture a Node process with `observe-javascript-runtime`, then
+replace `main.mjs` at the same path before static analysis. The new asset
+can still appear as `loaded` in `static_load_states`. A row with
+`basis: "artifact-path"`, `reason: "unique-location-match"` and
+`confidence: "medium"` establishes only the path correspondence. The
+Inspector observation does not establish which file contents ran.
+
 Script inventory completeness remains a separate reported fact. Unavailable,
 truncated, or attach-limited worker inventory prevents negative code-presence
 claims even when the selected page's script inventory is complete. Accepted

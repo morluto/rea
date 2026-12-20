@@ -432,6 +432,9 @@ it.each([
   ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
   ["scripts/lib/browser-runtime-fixture-lifecycle.mjs", "web_source_map"],
   ["src/cli/browserScenarioCommands.ts", "browser"],
+  ["src/cli/webScriptCommands.ts", "browser"],
+  ["src/cli/browserScenarioCommands.ts", "web_source_map"],
+  ["src/cli/webScriptCommands.ts", "web_source_map"],
   ["src/application/BrowserScenarioCaptureService.ts", "browser"],
   ["src/application/PublishWebScripts.ts", "browser"],
   ["src/application/WebScriptExportService.ts", "browser"],
@@ -527,6 +530,15 @@ it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
     });
   },
 );
+
+it("selects only the signal capture lane for its MCP bindings", async () => {
+  expect(
+    await classifyPaths(["src/server/signals/signalRecordingToolBindings.ts"]),
+  ).toMatchObject({
+    signal_recording: true,
+    packet_capture: false,
+  });
+});
 
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();

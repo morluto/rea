@@ -133,6 +133,22 @@ eight-byte padding run at the first padding byte with
 `field: "WIN_CERTIFICATE alignment padding"`. The
 [PE format specification](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)
 requires the sum of the rounded entry lengths to equal the directory size.
+
+Compare the file length with the declared directory size before
+requesting a longer capture. For example, a PE32 file of 528 bytes can
+store one type-1 entry at offset 512 with `dwLength` 11 and five padding
+bytes. The complete 16-byte table yields one examined entry.
+
+| File bytes | Directory size | Result from `inspect-pe-certificates --json`              |
+| ---------- | -------------- | --------------------------------------------------------- |
+| 527        | 16             | `truncated` at offset 512, 15 of 16 table bytes available |
+| 528        | 15             | `truncated` at offset 523, 4 of 5 padding bytes available |
+| 528        | 10             | `malformed` because `dwLength` exceeds the table          |
+
+Only the first case lacks bytes in the file. In the other two, the
+directory ends too early for the entry or its padding. Appending bytes
+to the file would leave that boundary unchanged.
+
 The reader checks the next entry's header and rounded extent before applying
 `max_entries`. Only a framed entry can exhaust the count budget.
 SignedData must contain at least one `SignerInfo`, and each `SignerInfo` must

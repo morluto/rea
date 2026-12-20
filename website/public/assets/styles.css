@@ -228,7 +228,7 @@ section[id] {
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 0.5rem);
-  z-index: 12;
+  z-index: 21;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem;
@@ -1941,6 +1941,7 @@ main:has(.home-art) {
 }
 .home-intro h1 {
   margin-inline: auto;
+  overflow-wrap: anywhere;
   font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
@@ -2838,8 +2839,8 @@ html[dir="rtl"] .showcase-progress {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 1.1rem;
-    margin-inline: -1.25rem;
-    padding-inline: 1.25rem;
+    margin: -7px -1.25rem;
+    padding: 7px 1.25rem;
     overflow-x: auto;
     font-size: 0.875rem;
     scrollbar-width: none;
