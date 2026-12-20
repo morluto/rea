@@ -22,6 +22,7 @@ import {
   type ApiContractArtifact,
   type ApiContractDiagnostic,
   type ApiContractOperation,
+  type ApiContractRequestBodyReference,
 } from "./apiContract.js";
 import { asRecord } from "../../kernel/isRecord.js";
 
@@ -81,9 +82,30 @@ type PathItemResolution =
       readonly sources: readonly PathItemSource[];
     };
 
+const recordedReference = (value: unknown) => {
+  const credentials =
+    typeof value === "string"
+      ? parseRecordedTransportUrl(value).credentials
+      : null;
+  return {
+    reference:
+      typeof value !== "string" || credentials === "ambiguous"
+        ? null
+        : credentials === null
+          ? value
+          : value.slice(0, credentials.start) + value.slice(credentials.end),
+    credential_redacted: credentials !== null,
+  };
+};
+
 class ContractInventory {
   readonly operations: ApiContract["operations"] = [];
   readonly references: ApiContract["path_item_references"] = [];
+  readonly requestBodyReferences: ApiContractRequestBodyReference[] = [];
+  readonly sharedRequestBodyRanges = new Map<
+    string,
+    { readonly start: number; readonly end: number }
+  >();
   readonly diagnostics: ApiContractDiagnostic[] = [];
   readonly #diagnosticPointers = new Map<
     ApiContractDiagnostic["code"],
@@ -91,7 +113,10 @@ class ContractInventory {
   >();
   readonly #retainedBytes = new Budget(API_CONTRACT_FACT_BYTES);
 
-  constructor(readonly artifact: ApiContractArtifact) {}
+  constructor(
+    readonly artifact: ApiContractArtifact,
+    readonly root: Record<string, unknown>,
+  ) {}
 
   reserve(bytes: number): Result<void, AnalysisError> {
     return this.#retainedBytes.tryCharge(bytes)
@@ -156,16 +181,6 @@ class ContractInventory {
         (typeof value === "string" ? value.length * 12 : 0),
     );
     if (!admitted.ok) return admitted;
-    const credentials =
-      typeof value === "string"
-        ? parseRecordedTransportUrl(value).credentials
-        : null;
-    const reference =
-      typeof value !== "string" || credentials === "ambiguous"
-        ? null
-        : credentials === null
-          ? value
-          : value.slice(0, credentials.start) + value.slice(credentials.end);
     this.references.push({
       reference_id: prefixedCanonicalId("api_path_reference", [
         this.artifact.sha256,
@@ -173,8 +188,7 @@ class ContractInventory {
       ]),
       path,
       source_pointer: pointer,
-      reference,
-      credential_redacted: credentials !== null,
+      ...recordedReference(value),
       ...(resolution && "targetPointer" in resolution
         ? {
             state: "resolved" as const,
@@ -195,55 +209,80 @@ class ContractInventory {
       : this.invalidPathReference(pointer);
   }
 
-  operation(value: unknown, slot: OperationSlot): Result<void, AnalysisError> {
+  #recordOperation(
+    slot: OperationSlot,
+    malformed: boolean,
+    declaredId: string | null,
+  ): Result<ApiContractOperation | undefined, AnalysisError> {
+    if (slot.seenMethods?.has(slot.method)) return ok(undefined);
+    slot.seenMethods?.add(slot.method);
+    const admitted = this.reserve(
+      1536 +
+        slot.path.length * 32 +
+        slot.method.length * 24 +
+        (slot.referenced ? slot.pointer.length * 12 : 0) +
+        (declaredId?.length ?? 0) * 12,
+    );
+    if (!admitted.ok) return admitted;
+    const reason: ApiContractOperation["reason"] = malformed
+      ? "malformed-operation"
+      : slot.unresolvedReference
+        ? "unresolved-path-item-reference"
+        : null;
+    const operation: ApiContractOperation = {
+      operation_id: prefixedCanonicalId("api_operation", [
+        this.artifact.sha256,
+        slot.pointer,
+        ...(slot.referenced ? [slot.path] : []),
+      ]),
+      operation_key: prefixedCanonicalId("api_operation_key", [
+        slot.path,
+        slot.method,
+      ]),
+      method: slot.method,
+      path: slot.path,
+      declared_id: declaredId,
+      source_pointer: slot.pointer,
+      state: reason === null ? "declared" : "unknown",
+      reason,
+    };
+    this.operations.push(operation);
+    return ok(operation);
+  }
+
+  *operation(
+    value: unknown,
+    slot: OperationSlot,
+  ): Generator<void, Result<void, AnalysisError>> {
     const object = asRecord(value);
     const declaredId =
       typeof object?.operationId === "string" ? object.operationId : null;
-    if (!slot.seenMethods?.has(slot.method)) {
-      slot.seenMethods?.add(slot.method);
-      const admitted = this.reserve(
-        1536 +
-          slot.path.length * 32 +
-          slot.method.length * 24 +
-          (slot.referenced ? slot.pointer.length * 12 : 0) +
-          (declaredId?.length ?? 0) * 12,
-      );
-      if (!admitted.ok) return admitted;
-      const reason: ApiContractOperation["reason"] =
-        object === undefined
-          ? "malformed-operation"
-          : slot.unresolvedReference
-            ? "unresolved-path-item-reference"
-            : null;
-      this.operations.push({
-        operation_id: prefixedCanonicalId("api_operation", [
-          this.artifact.sha256,
-          slot.pointer,
-          ...(slot.referenced ? [slot.path] : []),
-        ]),
-        operation_key: prefixedCanonicalId("api_operation_key", [
-          slot.path,
-          slot.method,
-        ]),
-        method: slot.method,
-        path: slot.path,
-        declared_id: declaredId,
-        source_pointer: slot.pointer,
-        state: reason === null ? "declared" : "unknown",
-        reason,
-      });
-    }
+    const recorded = this.#recordOperation(
+      slot,
+      object === undefined,
+      declaredId,
+    );
+    if (!recorded.ok) return recorded;
     if (object === undefined)
       return this.diagnostic(
         "invalid-operation",
         slot.pointer,
         "The method's value is not an Operation Object.",
       );
-    if (Object.hasOwn(object, "operationId") && declaredId === null)
-      return this.diagnostic(
+    if (Object.hasOwn(object, "operationId") && declaredId === null) {
+      const diagnosed = this.diagnostic(
         "invalid-operation-id",
         `${slot.pointer}/operationId`,
         "operationId is present but is not a string; its identity remains unavailable.",
+      );
+      if (!diagnosed.ok) return diagnosed;
+    }
+    if (recorded.value !== undefined && Object.hasOwn(object, "requestBody"))
+      return yield* collectRequestBodyReference(
+        object.requestBody,
+        recorded.value,
+        this,
+        slot.referenced,
       );
     return ok(undefined);
   }
@@ -302,7 +341,7 @@ function* additionalOperations(
             source,
             "The additional HTTP method is not a token or duplicates a fixed method; it is not treated as a valid operation.",
           )
-        : inventory.operation(operations[method], {
+        : yield* inventory.operation(operations[method], {
             ...context,
             method,
             pointer: source,
@@ -382,6 +421,173 @@ function* resolvePathItem(
     current = { item, pointer };
     sources.push(current);
   }
+}
+
+function* resolveRequestBody(
+  object: Record<string, unknown>,
+  inventory: ContractInventory,
+): Generator<
+  void,
+  Result<
+    Pick<
+      ApiContractRequestBodyReference,
+      | "state"
+      | "reason"
+      | "target_pointer"
+      | "description"
+      | "required"
+      | "content_types"
+    >,
+    AnalysisError
+  >
+> {
+  if (typeof object.$ref !== "string")
+    return ok({ state: "malformed", reason: "invalid-target" });
+  const seen = new Set([object]);
+  let current = object;
+  for (;;) {
+    const reference = current.$ref;
+    if (typeof reference !== "string")
+      return ok({ state: "unresolved", reason: "invalid-target" });
+    if (!reference.startsWith("#"))
+      return ok({ state: "unresolved", reason: "external-reference" });
+    const admitted = inventory.reserve(256 + reference.length * 24);
+    if (!admitted.ok) return admitted;
+    const pointer = localPointer(reference);
+    if (pointer === undefined)
+      return ok({ state: "unresolved", reason: "invalid-fragment" });
+    const target = pointerTarget(inventory.root, pointer);
+    if (target === undefined)
+      return ok({ state: "unresolved", reason: "missing-target" });
+    const item = asRecord(target);
+    if (item === undefined)
+      return ok({ state: "unresolved", reason: "invalid-target" });
+    if (seen.has(item))
+      return ok({ state: "unresolved", reason: "cyclic-reference" });
+    seen.add(item);
+    if (!Object.hasOwn(item, "$ref")) {
+      const content = asRecord(item.content);
+      if (
+        content === undefined ||
+        (Object.hasOwn(item, "description") &&
+          typeof item.description !== "string") ||
+        (Object.hasOwn(item, "required") && typeof item.required !== "boolean")
+      )
+        return ok({ state: "unresolved", reason: "invalid-target" });
+      const contentTypes: string[] = [];
+      let examined = 0;
+      for (const mediaType in content) {
+        if (!Object.hasOwn(content, mediaType) || mediaType.startsWith("x-"))
+          continue;
+        if (examined++ % 128 === 0) yield;
+        if (asRecord(content[mediaType]) === undefined)
+          return ok({ state: "unresolved", reason: "invalid-target" });
+        const retained = inventory.reserve(512 + mediaType.length * 12);
+        if (!retained.ok) return retained;
+        contentTypes.push(mediaType);
+      }
+      const description =
+        typeof item.description === "string" ? item.description : undefined;
+      const retained = inventory.reserve(
+        12 * ((description?.length ?? 0) + pointer.length),
+      );
+      if (!retained.ok) return retained;
+      return ok({
+        state: "resolved",
+        target_pointer: pointer,
+        ...(description === undefined ? {} : { description }),
+        required: item.required === true,
+        content_types: contentTypes,
+      });
+    }
+    current = item;
+    if (seen.size % 128 === 0) yield;
+  }
+}
+
+const reserveRequestBodyBinding = (
+  inventory: ContractInventory,
+  operation: ApiContractOperation,
+  textLength: number,
+) =>
+  inventory.reserve(
+    1536 + 12 * (operation.path.length + operation.method.length + textLength),
+  );
+
+function* collectRequestBodyReference(
+  value: unknown,
+  operation: ApiContractOperation,
+  inventory: ContractInventory,
+  referenced: boolean,
+): Generator<void, Result<void, AnalysisError>> {
+  const pointer = `${operation.source_pointer}/requestBody`;
+  const rows = inventory.requestBodyReferences;
+  const cached = referenced
+    ? inventory.sharedRequestBodyRanges.get(operation.source_pointer)
+    : undefined;
+  if (cached !== undefined) {
+    for (let index = cached.start; index < cached.end; index++) {
+      if ((index - cached.start) % 128 === 0) yield;
+      const row = rows[index]!;
+      const admitted = reserveRequestBodyBinding(
+        inventory,
+        operation,
+        row.source_pointer.length +
+          (row.reference?.length ?? 0) +
+          (row.target_pointer?.length ?? 0) +
+          (row.description?.length ?? 0) +
+          (row.content_types ?? []).reduce(
+            (total, mediaType) => total + mediaType.length,
+            0,
+          ),
+      );
+      if (!admitted.ok) return admitted;
+      rows.push({
+        ...row,
+        operation_id: operation.operation_id,
+        path: operation.path,
+        method: operation.method,
+      });
+    }
+    return ok(undefined);
+  }
+  const start = rows.length;
+  const finish = (result: Result<void, AnalysisError>) => {
+    if (referenced)
+      inventory.sharedRequestBodyRanges.set(operation.source_pointer, {
+        start,
+        end: rows.length,
+      });
+    return result;
+  };
+  const body = asRecord(value);
+  if (body === undefined)
+    return finish(
+      inventory.diagnostic(
+        "invalid-operation-request-body",
+        pointer,
+        "Operation requestBody must be a Request Body or Reference Object; its reference could not be inventoried.",
+      ),
+    );
+  if (!Object.hasOwn(body, "$ref")) return finish(ok(undefined));
+  const reference = body.$ref;
+  const admitted = reserveRequestBodyBinding(
+    inventory,
+    operation,
+    pointer.length + (typeof reference === "string" ? reference.length : 0),
+  );
+  if (!admitted.ok) return admitted;
+  const resolved = yield* resolveRequestBody(body, inventory);
+  if (!resolved.ok) return resolved;
+  rows.push({
+    operation_id: operation.operation_id,
+    path: operation.path,
+    method: operation.method,
+    source_pointer: `${pointer}/$ref`,
+    ...recordedReference(reference),
+    ...resolved.value,
+  });
+  return finish(ok(undefined));
 }
 
 function* pathItem(
@@ -467,7 +673,7 @@ function* pathItemFields(
     if (!Object.hasOwn(item, key)) continue;
     if (examined++ % 128 === 0) yield;
     if (fixedMethods.includes(key)) {
-      const added = inventory.operation(item[key], {
+      const added = yield* inventory.operation(item[key], {
         ...context,
         method: key.toUpperCase(),
         pointer: `${pointer}/${key}`,
@@ -522,23 +728,29 @@ const contractReport = (
     info: context.info,
     operations: inventory.operations,
     path_item_references: inventory.references,
+    request_body_references: inventory.requestBodyReferences,
     diagnostics: inventory.diagnostics,
     summary: {
       operation_slots: inventory.operations.length,
       declared,
       unknown: inventory.operations.length - declared,
       unresolved_path_items: unresolved,
+      request_body_references: inventory.requestBodyReferences.length,
       diagnostics: inventory.diagnostics.length,
     },
     source_coverage: {
       scope: "path-operations",
       status:
-        incomplete || unresolved > 0 || inventory.diagnostics.length > 0
+        incomplete ||
+        unresolved > 0 ||
+        inventory.diagnostics.length > 0 ||
+        inventory.requestBodyReferences.some((row) => row.state !== "resolved")
           ? "partial"
           : "complete-within-scope",
       paths_state: context.pathsState,
       path_entries_examined: context.examined,
-      reference_resolution: "same-document-path-items",
+      reference_resolution:
+        "same-document-path-items-and-operation-request-bodies",
       schema_validation: "not-performed",
       duplicate_json_members:
         context.format === "openapi-yaml" ? "rejected" : "last-value-wins",
@@ -550,8 +762,9 @@ const contractReport = (
           ]
         : []),
       "Operations are document declarations, not evidence of runtime implementation, reachability or authorization.",
-      "Operations are inventoried under paths, including reachable same-document Path Items. Callbacks, webhooks, standalone components, servers, parameters, schemas, request/response contracts and security are outside this inventory.",
+      "Operations are inventoried under paths, including reachable same-document Path Items. Callbacks, webhooks, standalone components, servers, parameters, schemas, inline request bodies, response contracts and security are outside this inventory.",
       "Path Item resolution follows same-document JSON Pointer fragments. External, invalid, cyclic, missing or conflicting targets leave adjacent inline operations unknown.",
+      "Operation requestBody references follow same-document JSON Pointer chains to the declared description, required flag and content media types. Request schemas, examples, encoding and schema validity are outside this inventory.",
       "Transport userinfo credentials are excluded from reference URIs. credential_redacted marks the exclusion; an ambiguous credential span leaves the displayed reference unknown. Other reference text is preserved.",
       "This is a structural inventory, not full OpenAPI schema validation. operationId values are preserved without assuming uniqueness; operation_key matches exact method/path spelling, not semantic equivalence across APIs.",
       context.format === "openapi-yaml"
@@ -620,7 +833,7 @@ export function* parseApiContractSteps(
         `Only OpenAPI 3.0, 3.1 and 3.2 ${documentKind} documents are supported.`,
       ),
     );
-  const inventory = new ContractInventory(artifact);
+  const inventory = new ContractInventory(artifact, root);
   const versionAdmitted = inventory.reserve(root.openapi.length * 12);
   if (!versionAdmitted.ok) return versionAdmitted;
   const info = infoFacts(root, inventory);
@@ -643,6 +856,7 @@ export function* parseApiContractSteps(
     const retainedRows =
       inventory.operations.length +
       inventory.references.length +
+      inventory.requestBodyReferences.length +
       inventory.diagnostics.length;
     if (retainedRows > 0)
       error.retainPartialObservation(contractReport(inventory, context, true));

@@ -75,6 +75,9 @@ it("inventories the same declarations from the published YAML and JSON contracts
     contract.operations.map(({ operation_id: _id, ...rest }) => rest);
   expect(declarations(fromYaml)).toEqual(declarations(fromJson));
   expect(fromYaml.path_item_references).toEqual(fromJson.path_item_references);
+  expect(fromYaml.request_body_references).toEqual(
+    fromJson.request_body_references,
+  );
   expect(fromYaml.diagnostics).toEqual(fromJson.diagnostics);
   expect(fromYaml.info).toEqual(fromJson.info);
   expect(fromYaml.openapi).toBe(fromJson.openapi);

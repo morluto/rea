@@ -7,12 +7,14 @@ import {
   apiContractSchema,
   apiContractOperationSchema,
   apiContractPathReferenceSchema,
+  apiContractRequestBodyReferenceSchema,
   apiContractDiagnosticSchema,
   API_CONTRACT_OPERATION,
   type ApiContract,
 } from "../apiContract/apiContract.js";
 import { apiContractViewRequestSchema } from "../apiContract/apiContractQuery.js";
-import { ok } from "../result.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { err, ok } from "../result.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -25,11 +27,15 @@ import {
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  INSPECT_ANALYSIS_VIEW_OPERATION,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
   operations: true,
   path_item_references: true,
+  request_body_references: true,
   diagnostics: true,
   limitations: true,
 });
@@ -47,6 +53,12 @@ const requiredFields = {
     state: true,
     credential_redacted: true,
   },
+  requestBodyReferences: {
+    operation_id: true,
+    source_pointer: true,
+    state: true,
+    credential_redacted: true,
+  },
   diagnostics: { diagnostic_id: true, source_pointer: true, code: true },
 } as const;
 export const apiContractViewItemsSchema = z.union([
@@ -57,6 +69,11 @@ export const apiContractViewItemsSchema = z.union([
     apiContractPathReferenceSchema
       .partial()
       .required(requiredFields.pathReferences),
+  ),
+  z.array(
+    apiContractRequestBodyReferenceSchema
+      .partial()
+      .required(requiredFields.requestBodyReferences),
   ),
   z.array(
     apiContractDiagnosticSchema.partial().required(requiredFields.diagnostics),
@@ -81,7 +98,8 @@ const selectRows = (
   ) => {
     const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
     const referenceFields =
-      view.collection === "path-item-references"
+      view.collection === "path-item-references" ||
+      view.collection === "request-body-references"
         ? [...fields, "reason"]
         : fields;
     return selectViewPageWithSingleRowFallback(
@@ -125,6 +143,26 @@ const selectRows = (
       requiredFields.pathReferences,
     );
   }
+  if (view.collection === "request-body-references") {
+    if (report.request_body_references === undefined) return undefined;
+    return select(
+      report.request_body_references,
+      [
+        ["operation_id", view.operation_ids],
+        ["state", view.states],
+      ],
+      [
+        "method",
+        "path",
+        "reference",
+        "target_pointer",
+        "description",
+        "required",
+        "content_types",
+      ],
+      requiredFields.requestBodyReferences,
+    );
+  }
   return select(
     report.diagnostics,
     [["code", view.codes]],
@@ -151,6 +189,7 @@ export const projectApiContractView = (
   const {
     operations: _operations,
     path_item_references: _references,
+    request_body_references: _requestBodyReferences,
     diagnostics: _diagnostics,
     limitations,
     ...context
@@ -161,7 +200,7 @@ export const projectApiContractView = (
     unknowns:
       context.source_coverage.status === "partial"
         ? [
-            'This inventory is partial. Inspect limitations for coverage and query path-item-references with states ["unresolved","malformed"] and diagnostics for any retained source pointers.',
+            'This inventory is partial. Inspect limitations and diagnostics for coverage. Filter reference pages by states ["unresolved","malformed"] for retained source pointers.',
           ]
         : [],
   };
@@ -173,5 +212,20 @@ export const projectApiContractView = (
     kind: "api-contract" as const,
     view,
   };
-  return ok({ ...envelope, ...selectRows(parsed.value, view, envelope) });
+  const selected = selectRows(parsed.value, view, envelope);
+  if (selected === undefined)
+    return err(
+      new AnalysisInputError(
+        INSPECT_ANALYSIS_VIEW_OPERATION,
+        {
+          conformsToInputContract: true,
+          userMessage:
+            "The parent Evidence did not record operation requestBody references.",
+          remediationAction:
+            "Run inspect_api_contract on the original OpenAPI document to obtain this collection.",
+        },
+        [{ path: ["view", "collection"], reason: "invalid_value" }],
+      ),
+    );
+  return ok({ ...envelope, ...selected });
 };
