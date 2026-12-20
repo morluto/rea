@@ -879,7 +879,11 @@ def check_publisher(root):
     workflows = root / ".github/workflows"
     errors = []
     publishers = []
-    for path in sorted(workflows.iterdir()):
+    try:
+        paths = sorted(workflows.iterdir())
+    except OSError as error:
+        return [f"Cannot scan {workflows.relative_to(root)} for Pages publishers: {error}"]
+    for path in paths:
         if path.suffix not in (".yml", ".yaml"):
             continue
         try:
