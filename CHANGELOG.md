@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Omit successful `rea mcp add` reports and schemas when a TOON token window selects a missing field. Thanks @Plastic-time.
+- Omit successful `rea mcp add` reports and schemas when a TOON token window selects a missing field. [#22881](https://github.com/morluto/rea/pull/22881). Thanks @Plastic-time.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
