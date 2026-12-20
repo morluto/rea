@@ -39,6 +39,28 @@ stop the writer or obtain a consistent database/WAL pair using the application's
 backup workflow before inspection. A file copy of a live pair does not establish
 an atomic SQLite snapshot, even if no change is detected during inspection.
 
+## Find all SQLite snapshots in a directory
+
+A single `inspect_sqlite_database` suggestion in `normalized_result.next_probes`
+can cover several files. Directory inspection lists each suggested operation
+once. To find the recognized databases, read the inventory occurrences.
+
+```sh
+rea inspect-artifact ./snapshots --detail complete --json |
+  jq -r '.normalized_result.substeps[].evidence.normalized_result.occurrences[]?
+    | select(.artifact_format == "sqlite") | .logical_path'
+```
+
+For example, a directory containing `a.db` with an `accounts` table and
+`b.db` with a `messages` table yields both paths and one suggestion.
+Directory inspection has not queried either schema. Select each snapshot
+separately to see which tables it contains.
+
+```sh
+rea inspect-sqlite-database ./snapshots/a.db --json
+rea inspect-sqlite-database ./snapshots/b.db --json
+```
+
 ## Returned evidence
 
 Without a table selection, the default `schema_scope` is `inventory`: compact
