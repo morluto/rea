@@ -91,7 +91,7 @@ class ReadingMarkdown(MarkdownConverter):
             if code.parent is None or code.find_parent("pre") is not None:
                 continue
             while (sibling := code.next_sibling) is not None:
-                if isinstance(sibling, Comment):
+                if isinstance(sibling, Comment) or sibling.name == "wbr":
                     sibling.extract()
                 elif sibling.name in inline_code:
                     code.extend(list(sibling.extract().contents))
