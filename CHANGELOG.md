@@ -709,6 +709,8 @@
 
 - Refuse a PyTorch checkpoint whose byteorder record is not exactly `little` or `big`, such as `little` with a trailing newline or a leading space, as `torch.load` does, instead of trimming it and reporting little-endian storage. Thanks @mvanhorn.
 
+- Describe a PyTorch archive's missing byteorder record as an unknown checkpoint byte order.
+
 - Read Mega Drive region letters around leading and inner spaces in the 0x1F0 region field, so `" U"` and `"J U"` report `letters` (and `"  E"` reports `ambiguous`, like a bare `E`) instead of `other`. Thanks @mvanhorn.
 
 - Keep the explicitly selected Vineflower executable when setup creates or updates an MCP client registration.
