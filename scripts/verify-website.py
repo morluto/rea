@@ -977,14 +977,15 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
 
 
 class WorkflowLoader(yaml.SafeLoader):
-    def construct_mapping(self, node, deep=False):
+    def compose_mapping_node(self, anchor):
+        node = super().compose_mapping_node(anchor)
         seen = set()
         for key, _ in node.value:
             if key.tag == "tag:yaml.org,2002:str":
                 if key.value in seen:
                     raise ValueError(f"Duplicate workflow key {key.value!r} at line {key.start_mark.line + 1}")
                 seen.add(key.value)
-        return super().construct_mapping(node, deep=deep)
+        return node
 
 
 def check_publisher(root):

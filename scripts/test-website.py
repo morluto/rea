@@ -2138,6 +2138,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             extra.write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}\njobs: {}")
             errors = VERIFY.check_publisher(root)
             self.assertTrue(any("extra.yml" in error and "jobs" in error for error in errors))
+            extra.write_text("jobs: {<<: {ship: {steps: [{uses: actions/deploy-pages@v4}]}, ship: {steps: []}}}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("extra.yml" in error and "ship" in error for error in errors))
             extra.write_text("defaults: &base {steps: []}\njobs: {test: {<<: *base, steps: []}}")
             self.assertEqual(VERIFY.check_publisher(root), [])
 
