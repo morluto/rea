@@ -146,6 +146,25 @@ counts would double-count the only data record. The root reports
 `data_record_count: 1`, `data_bytes: 4` and `region_count: 2`.
 Concatenating the extracted files in address order would put `43 44` first.
 
+### Check an S5 count when records repeat
+
+Count every preceding data record when diagnosing an S5 mismatch.
+For example, both S1 records below write `41` at address `0x10`.
+
+```text
+S104001041AA
+S104001041AA
+S5030002FA
+S9030000FC
+```
+
+The inventory reports `data_record_count: 2` and
+`declared_data_record_count: 2`, but `data_bytes: 1` and
+`duplicate_bytes: 1`. The single region contains just one byte.
+Replacing line 3 with `S5030001FB` gives a valid checksum but declares
+only one record. Inspection then fails at line 3 even though the
+address range and data values are unchanged.
+
 ## Facts, limitations and failures
 
 | Situation                                                                                   | Outcome                                                                                    |

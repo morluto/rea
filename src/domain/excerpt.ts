@@ -1,3 +1,5 @@
+import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
+
 declare const excerptBrand: unique symbol;
 
 export type ExcerptText = string & { readonly [excerptBrand]: true };
@@ -26,6 +28,4 @@ export const quotedExcerpt = (text: string, maximum: number): ExcerptText =>
       );
 
 export const excerptEnd = (text: string, maximum: number): number =>
-  maximum > 0 && (text.codePointAt(maximum - 1) ?? 0) > 0xffff
-    ? maximum - 1
-    : Math.max(0, maximum);
+  splitsSurrogatePair(text, maximum) ? maximum - 1 : Math.max(0, maximum);

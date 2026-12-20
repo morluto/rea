@@ -16,8 +16,21 @@ Detection uses the following signatures for complete headers.
 | `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
-The shortest recognized prefix ends at the RIFF format tag (22 bytes) or
-the Bink 2 magic (3 bytes). Vulkan recognition reads the size and version
+A short Ogg capture can select the Opus reader before the codec is known.
+For example, on a file containing only `OggS`, `inspect-artifact --json`
+reports `details.format: "ogg-opus"` and `failure_kind: "truncated"` with
+4 of 27 page header bytes available. Recover the first packet before
+identifying the stream as Opus.
+
+The available packet bytes matter too. Consider a version-zero page with
+one segment of length 8. If the file ends after the first two packet bytes
+`Op`, REA reports a truncated page (30 of 36 bytes). Change those bytes
+to `Oq` and the same-length capture gives `file_format_rejected` because
+the partial identifier no longer matches `OpusHead`.
+
+Without a matching filename, the shortest recognized prefix ends at the RIFF
+format tag (22 bytes) or the Bink 2 magic (3 bytes). Vulkan recognition reads
+the size and version
 words (8 bytes). A file of exactly 7 bytes that matches the first 7 bytes of
 the VersionOne signature is recognized as a truncated Vulkan pipeline cache
 with 7 available bytes and 32 required bytes. Longer files need both
@@ -26,8 +39,12 @@ Inspection reports a file cut off after its signature as truncated with its
 available and required byte counts. A Bink 2 file containing only `KB2`, for
 example, needs 44 bytes for its fixed header.
 
-The filename can affect the diagnosis of a short RIFF header. For example,
-suppose a WAVE file ends at 16 bytes just after the first `fmt ` chunk ID,
+The filename can affect the diagnosis of a short RIFF header. With an `.xma`
+or `.xma2` name, a bare four-byte `RIFF` prefix is already selected as
+`riff-xma2`, and `inspect-artifact --json` reports `truncated` at offset 0
+with 4 of the 12 header bytes available. Without that filename the same four
+bytes are not selected as `riff-xma2`. For example, suppose a WAVE file ends at 16 bytes
+just after the first `fmt ` chunk ID,
 with the declared form extending past the file. When selected as `.xma` or
 `.xma2`, `inspect-artifact --json` reports `truncated` at offset 12 with
 4 of the 8 chunk header bytes available. The same bytes selected as `.wav`
@@ -92,6 +109,27 @@ header before identifying the codec.
   `extent_check` is `consistent` and inventory coverage is complete.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
+
+## Distinguish an empty Bink 2 track list from an unread table
+
+Check `audio_track_count` alongside `audio_tracks`. The count comes from
+the fixed header, so it can remain available even when the reader cannot
+locate the track table.
+
+For example, these revision `j` files each declare two frames and have
+a file length that agrees with the header. All three report
+`extent_check: "consistent"`.
+
+| Video flags | `audio_track_count` | `audio_tracks` | `frame_offset_table_offset` |
+| ----------- | ------------------- | -------------- | --------------------------- |
+| `0x10`      | 0                   | `[]`           | 48                          |
+| `0x10`      | 1                   | One track      | 60                          |
+| `0x4`       | 1                   | `null`         | `null`                      |
+
+The first two files expose a 12-byte `frame-offsets.bin`. In the last
+case the inventory contains only the root and coverage is `unknown`.
+Read the limitation before trying to locate frames. Reusing offset 60
+would assume a header layout the reader could not establish.
 
 ## RIFF chunk extraction
 
