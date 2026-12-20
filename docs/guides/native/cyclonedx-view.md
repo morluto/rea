@@ -37,10 +37,13 @@ Components use Package URLs:
   path. `rea:go:original` is that module's Package URL, and it is absent when
   the path cannot name one. A local path, such as `./dep` or an absolute path,
   has no module identity. Neither does a malformed path, such as one with an
-  empty, `.` or `..` segment. Such a component has no Package URL, its
-  `bom-ref` is `go-module:<index>`, and the path stays unknown. A Go module
-  with a single-segment name, such as `standalone`, keeps its recorded module
-  name, version, and graph edges. It also uses a local `bom-ref` because the
+  empty, `.` or `..` segment. Such a component has no Package URL and its
+  `bom-ref` is `go-module:<index>`. The recorded path remains the component
+  `name`, and an `rea:unknown` entry explains that it has no module identity.
+  When such a path is a replacement, `rea:go:local-replacement` records it.
+  A Go module with a single-segment name, such as `standalone`, keeps its
+  recorded module name, version, and graph edges. It also uses a local
+  `bom-ref` because the
   [Go Package URL type requires a namespace](https://github.com/package-url/purl-spec/blob/5e4dd947d9f535616124f1f870ef9c04f5846227/types/golang-definition.json).
 - Rust crates from crates.io use `pkg:cargo/<name>@<version>`. A slash in a
   crate name is encoded. `pkg:cargo` resolves to crates.io, so a `local`, `git`
