@@ -104,8 +104,17 @@ The reader admits at most 4,096 vendor ramdisk table entries and an entry size
 of at most 4,096 bytes. It verifies that the table dimensions agree and the
 declared bytes fit in the image before applying those limits and reading the
 table. A vendor `header_size` above 1 MiB also exceeds a capacity limit. Unsupported
-header revisions, truncated declared structures and malformed layouts all
-return `unsupported_target`. Truncated and malformed refusals carry
+header revisions, truncated declared components and overlapping ramdisk
+entries return `unsupported_target`.
+
+A version 4 vendor ramdisk table can fit in the image even when an entry
+extends beyond the ramdisk section. For example, if the only entry declares
+1 MiB in an eight-byte section, REA retains the header, `dtb` and `bootconfig`
+when present. Check the limitations for a table parsing failure. Coverage is
+`unknown` and the inventory omits the ramdisk. If two entries overlap, REA
+refuses the image even when one entry also exceeds the section.
+
+Truncated and malformed refusals carry
 `details.failure_kind` (`truncated` or `malformed`), `details.format`
 (`android-boot-image`) and, when the parser names them, `details.offset` and
 `details.field`. Truncated refusals also report `details.available_bytes` and
