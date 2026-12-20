@@ -5246,6 +5246,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn("#local", svg[0][0].get("style"))
             self.assertEqual(svg[1][0].get("style"), "fill:url(colors.svg#red)")
 
+    def test_localized_figure_scripts_keep_shared_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/demo.svg"
+            path.parent.mkdir(parents=True)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                      '<script href="../player.js?v=1"/><script xlink:href="init.js"/>'
+                      '<script href="https://example.org/app.js"/><g xml:base="https://example.org/">'
+                      '<script href="remote.js"/></g></svg>')
+            edits = website_i18n.figure_resource_edits(website_i18n.FigureDocument(source), path, site, "fr", set())
+            rendered = ET.fromstring(website_i18n.apply_edits(source, edits))
+            self.assertEqual(rendered[0].get("href"), "../../../player.js?v=1")
+            self.assertEqual(rendered[1].get("{http://www.w3.org/1999/xlink}href"), "../../../figures/init.js")
+            self.assertEqual(rendered[2].get("href"), "https://example.org/app.js")
+            self.assertEqual(rendered[3][0].get("href"), "remote.js")
+
     def test_localized_figure_links_reach_shared_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
