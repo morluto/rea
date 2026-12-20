@@ -694,8 +694,6 @@ export class PickleWalker {
 
   #stop(): void {
     const value = this.#pop();
-    if (this.#marks.length > 0)
-      throw this.malformed("Pickle STOP leaves a MARK open");
     this.trailingValues = this.#stack.length;
     this.#stack = [];
     this.result = value;
