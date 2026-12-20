@@ -1845,8 +1845,10 @@ initial target or loading optional providers. Shutdown cancels the initial open,
 waits for late startup handles, and closes them through the same retryable owner
 as a running server, retaining provider documents. Incoming stdio bytes during
 startup are staged without parsing, within the installed SDK's stdio buffer
-capacity, then handed unchanged to its single framing owner. Exceeding that
-startup capacity ends startup with a transport resource constraint; it has no
+capacity, then sent to its single framing owner before live input. An orderly
+EOF with buffered input lets the server finish startup and drain complete
+requests. EOF with no input to drain cancels startup. Exceeding the startup
+capacity ends startup with a transport resource constraint; it has no
 runtime override. HTTP startup never reads stdin.
 
 stdio is the default transport and the only one that client registrations,
