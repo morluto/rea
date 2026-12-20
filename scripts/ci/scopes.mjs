@@ -74,6 +74,11 @@ const CHROME_VERIFICATION_ACTIONS = [
   HOST_APT_PACKAGES_ACTION,
 ];
 
+const WEB_SCRIPT_EXPORT_INPUTS = [
+  "src/application/PublishWebScripts.ts",
+  "src/application/WebScriptExportService.ts",
+];
+
 const CLI_LAUNCHER_INPUTS = [
   "scripts/rea.mjs",
   "scripts/lib/cli-compiled-runtime.mjs",
@@ -562,7 +567,7 @@ const PATH_SCOPES = {
     "src/composition/webModules.ts",
     "src/resources/readStableArtifact.ts",
     "src/resources/ArtifactPaths.ts",
-    "src/application/WebScriptExportService.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
     "src/server/browserToolBindings.ts",
@@ -785,6 +790,7 @@ const PATH_SCOPES = {
     "src/application/WebSourceLocation*.ts",
     "src/ports/WebSourceLocation*.ts",
     "src/application/ValidateSelectedWebScript.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
     "src/server/createServer.ts",
     "src/contracts/webScriptToolContracts.ts",
