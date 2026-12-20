@@ -9,6 +9,7 @@ import {
 import { malformedInput, unsupportedInput } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
@@ -112,6 +113,12 @@ const inflateLimitError = (
     "gzip",
   );
 
+const inflateTrailingBytesMessage = (
+  path: string,
+  trailingBytes: number,
+): string =>
+  `${path} zlib payload has ${String(trailingBytes)} trailing byte(s) after the zlib stream`;
+
 export const inflateXarMemberBytes = (
   archived: Buffer,
   encoding: string,
@@ -128,7 +135,21 @@ export const inflateXarMemberBytes = (
       ),
     );
   try {
-    return ok(zlib.inflateSync(archived, { maxOutputLength: maxOutputBytes }));
+    const { buffer, consumedBytes } = nodeCodecResult(
+      zlib.inflateSync(archived, {
+        info: true,
+        maxOutputLength: maxOutputBytes,
+      }),
+    );
+    if (consumedBytes !== archived.length)
+      return err(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          inflateTrailingBytesMessage(path, archived.length - consumedBytes),
+          { field: "gzip" },
+        ),
+      );
+    return ok(buffer);
   } catch (cause: unknown) {
     if (isZlibOutputLimitError(cause))
       return err(inflateLimitError(path, maxOutputBytes));
@@ -172,9 +193,34 @@ export const createBoundedXarInflate = (
 ): Transform => {
   const inflate = zlib.createInflate();
   let emitted = 0;
+  let inputBytes = 0;
+  let streamEnded = false;
+  let flushed = false;
+  const checkTrailing = (): boolean => {
+    if (inflate.destroyed) return true;
+    if (inputBytes > inflate.bytesWritten) {
+      inflate.destroy(
+        malformedArtifact(
+          MACOS_PKG_FORMAT,
+          inflateTrailingBytesMessage(path, inputBytes - inflate.bytesWritten),
+          { field: "gzip" },
+        ),
+      );
+      return true;
+    }
+    return false;
+  };
   const push = inflate.push.bind(inflate);
   inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
-    if (chunk !== null && chunk !== undefined) {
+    if (chunk === null) {
+      streamEnded = true;
+      if (!flushed) {
+        if (checkTrailing()) return false;
+        return true;
+      }
+      return push(null);
+    }
+    if (chunk !== undefined) {
       emitted += (chunk as Buffer).length;
       if (emitted > maxOutputBytes) {
         inflate.destroy(
@@ -191,6 +237,54 @@ export const createBoundedXarInflate = (
     }
     return push(chunk, encoding);
   }) as typeof inflate.push;
+  const transformStream = inflate as Transform & {
+    _transform: (
+      chunk: Buffer | string,
+      encoding: BufferEncoding,
+      callback: (error?: Error | null) => void,
+    ) => void;
+    _flush: (callback: (error?: Error | null) => void) => void;
+  };
+  const originalTransform = transformStream._transform.bind(inflate);
+  transformStream._transform = (chunk, encoding, callback) => {
+    inputBytes +=
+      typeof chunk === "string"
+        ? Buffer.byteLength(chunk, encoding)
+        : chunk.length;
+    if (streamEnded) {
+      checkTrailing();
+      callback();
+      return;
+    }
+    originalTransform(chunk, encoding, (error) => {
+      if (error !== undefined && error !== null) {
+        callback(error);
+        return;
+      }
+      if (streamEnded) checkTrailing();
+      callback();
+    });
+  };
+  const originalFlush = transformStream._flush.bind(inflate);
+  transformStream._flush = (callback) => {
+    flushed = true;
+    if (checkTrailing()) {
+      callback();
+      return;
+    }
+    originalFlush((error) => {
+      if (error !== undefined && error !== null) {
+        callback(error);
+        return;
+      }
+      if (checkTrailing()) {
+        callback();
+        return;
+      }
+      if (streamEnded) push(null);
+      callback();
+    });
+  };
   const emit = inflate.emit.bind(inflate);
   inflate.emit = ((event: string | symbol, ...args: unknown[]) => {
     if (event === "error") {
