@@ -47,8 +47,17 @@ directory. Keep the inventory to account for such nodes.
 ## Compression, encryption and malformed input
 
 Data blocks and blocks-info tables compressed with none, LZMA, LZ4 or LZ4HC are
-supported. Other compression values keep the directory when possible and report
-unsupported coverage or an `unavailable` member read.
+supported. For other compression codes, check which part of the bundle
+uses the code. A `verified` hash on the root only confirms that REA hashed
+the bundle itself.
+
+For example, inspect a format 8 bundle containing one file, `data.txt`,
+with `inspect-artifact --detail complete --json`. With compression code 4
+on the blocks-info table, `directory_status` is `unsupported-compression`,
+`block_count` is null and there is no row for `data.txt`. With a readable
+table and code 4 on the data block instead, `directory_status` is
+`available`, `block_count` is 1 and `data.txt` has `hash_status: "unavailable"`.
+The root hash is `verified` in both inventories.
 
 UnityFS writers emit one LZMA block for a whole data stream, so a large LZMA
 bundle is often one block. A block above the per-decode budget below keeps the
