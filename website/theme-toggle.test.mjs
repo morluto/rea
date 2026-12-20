@@ -297,3 +297,53 @@ await test("restoring the same stored choice keeps a page-only theme", async (t)
   );
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 });
+
+await test("the home page navigation is omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page"><details class="home-page-nav" data-home-nav open>' +
+    '<summary>On this page</summary><nav><a href="#setup">Set up REA</a></nav>' +
+    '</details><section class="section" id="setup"><h2>Set up REA</h2>' +
+    "<p>Install REA.</p></section></main></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const navigation = page.locator(".home-page-nav");
+  const display = () =>
+    navigation.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.equal(
+    await page
+      .locator("#setup")
+      .evaluate((element) => getComputedStyle(element).display),
+    "block",
+    "page content remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.notEqual(
+    await display(),
+    "none",
+    "on-screen navigation stays available",
+  );
+});
