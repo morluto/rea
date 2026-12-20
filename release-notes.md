@@ -1329,6 +1329,7 @@
 * **website:** keep shared SVG sprite references working in translated figures ([#21611](https://github.com/morluto/rea/issues/21611)) ([6f00e91](https://github.com/morluto/rea/commit/6f00e91da7549988f189ac24f3d41e055848ec25))
 * **website:** keep showcase tabs manual without Web Animations ([#21893](https://github.com/morluto/rea/issues/21893)) ([55299cf](https://github.com/morluto/rea/commit/55299cfb588a63d173eced1418b4ae843fd43c63))
 * **website:** keep significant spaces inside exported inline code ([#21808](https://github.com/morluto/rea/issues/21808)) ([17cd5af](https://github.com/morluto/rea/commit/17cd5af500428417ba87097087655c9be2d4c970))
+* **website:** keep SVG text styles linked to shared resources after localization ([#22472](https://github.com/morluto/rea/issues/22472)) ([41e4701](https://github.com/morluto/rea/commit/41e47010e61ba80cb07d5e4c09dd1bd85ad6b203))
 * **website:** keep table captions in one translation unit ([#21447](https://github.com/morluto/rea/issues/21447)) ([21b5627](https://github.com/morluto/rea/commit/21b5627ce8a42d32a41d5f5dd3a74bd4a17ce033))
 * **website:** keep table cells translatable after an omitted colgroup end ([#21766](https://github.com/morluto/rea/issues/21766)) ([eabc61e](https://github.com/morluto/rea/commit/eabc61e34931b5ddc1e4199905d68ed2e44f8725))
 * **website:** keep the Aegis demo interactive when translations fail ([#21412](https://github.com/morluto/rea/issues/21412)) ([7e4c89c](https://github.com/morluto/rea/commit/7e4c89ca16ba3e7a2c017b877d973371e4fb3feb))
