@@ -109,6 +109,7 @@ jobs:
             root="$(cygpath -u "$root")"
           fi
           mkdir -p "$root/input"
+          bash scripts/verify/jvm/fetch-vineflower.sh "$root/input/vineflower.jar"
           cd "$root"
           "$jdk/bin/java" -XshowSettings:properties -version 2>&1 | tee runtime.txt
           grep -E 'java\.specification\.version = 21[[:space:]]*$' runtime.txt
@@ -118,11 +119,6 @@ jobs:
             *) exit 1 ;;
           esac
           grep -E "os\\.arch = ${arch}[[:space:]]*$" runtime.txt
-          curl --proto '=https' --proto-redir '=https' --location --fail --silent \
-            --show-error --retry 3 --max-time 60 \
-            https://github.com/Vineflower/vineflower/releases/download/1.12.0/vineflower-1.12.0.jar \
-            -o input/vineflower.jar
-          node -e 'const crypto=require("node:crypto");const bytes=require("node:fs").readFileSync("input/vineflower.jar");require("node:assert/strict").equal(crypto.createHash("sha256").update(bytes).digest("hex"),"1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d")'
           if [[ "$RUNNER_OS" == Windows ]]; then
             "$jdk/bin/jpackage" --type app-image --name vineflower --win-console \
               --runtime-image "$jdk" --input input --main-jar vineflower.jar \

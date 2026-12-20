@@ -163,6 +163,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
+- [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)

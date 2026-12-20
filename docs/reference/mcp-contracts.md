@@ -982,8 +982,25 @@ modified UTF-8. A decoding failure leaves the affected value null and
 preserves the other observations. Flag labels depend on the table and class
 version. The descriptor identifies overloads without inferring source types.
 
-Supply `name` or `descriptor` for an exact, case-sensitive match, or both
-to select one signature, for example
+Use `{"table":"interfaces","name":"java/lang/Runnable"}` to check for a
+direct interface by its exact internal name. Omit `name` to page through
+the interfaces in declaration order.
+Each two-byte entry points to a class constant at `class_index`, whose
+`name_index` points to the internal name. Inherited interfaces require
+inspecting the relevant parent classes or interfaces separately.
+
+Use `{"table":"class_constants","name":"[Ljava/lang/String;"}` to find
+class constants for an array of strings. Omit `name` to page through all
+`CONSTANT_Class` entries, including the class itself and repeated names.
+`index` counts those entries from zero in pool order. `class_index` is
+the original one-based pool slot. The three-byte range covers the tag
+and the two-byte `name_index`. Names can be internal names or array
+descriptors. An unused entry can still appear, and a type mentioned
+only in a descriptor can be absent. This table cannot establish the
+classpath or which classes were loaded.
+
+For fields, methods and references, supply `name` or `descriptor` for an
+exact, case-sensitive match, or both to select one signature, for example
 `{"table":"methods","name":"read","descriptor":"(I)V"}`. Offsets and
 `coverage.total` count confirmed matches. Each row keeps its original
 table index. With filters, `filter_coverage.table_total` counts all
@@ -1015,6 +1032,12 @@ the class and name-and-type indexes, and the indexes of the three UTF-8
 values. The `owner` is the class or interface the entry names. A reference
 can be unused or repeated. This table does not resolve a dependency or
 identify instructions, call sites or dynamic targets.
+
+On the references table, `owner` filters by the exact symbolic name.
+For example, `{"table":"references","owner":"java/lang/StringBuilder"}`
+selects references to that class. Combine it with `name` and `descriptor`
+for one member. The query compares decoded names exactly. It does not
+search supertypes, convert dotted names or load dependencies.
 
 ## Offline Windows event log records
 

@@ -838,7 +838,7 @@ const STANDALONE_FORMAT_READERS = {
   "jvm-class": {
     operation: "inspect_jvm_members",
     rationale:
-      'Open this class with open_binary. Select "methods" or "fields" for declarations, or "references" for symbolic member references and their original byte ranges.',
+      'Open this class with open_binary. Select "fields", "methods" or "interfaces" for declarations, "class_constants" for stored class and array names, or "references" for symbolic member references. Each table includes original byte ranges.',
   },
   evtx: {
     operation: "inspect_evtx_archive",

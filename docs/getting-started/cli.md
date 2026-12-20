@@ -355,12 +355,22 @@ read declarations and symbolic references without loading the class or installin
 ```bash
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
-rea inspect-jvm-members /absolute/path/Example.class --table references --name read --json
+rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
+rea inspect-jvm-members /absolute/path/Example.class --table class_constants --name '[Ljava/lang/String;' --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
 rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
 ```
 
-Use `--name` alone to find all overloads, or add `--descriptor` to narrow
-the page to an exact signature. Both filters are case-sensitive. Offsets
+Select `interfaces` to see which interfaces a class implements directly
+or an interface extends directly. Omit `--name` to list them in declaration
+order. REA does not load dependencies to find inherited types.
+
+Use `class_constants` to find every pool entry for a class, interface
+or array type. Use its stored name, such as `java/lang/String` or
+`[Ljava/lang/String;`. A match alone cannot establish a dependency.
+
+For fields, methods or references, use `--name` alone to find all overloads
+or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
 count matching rows. If `filter_coverage.unresolved` is nonzero,
 omit the filters to examine rows with undecodable text. Each
 row identifies the original entry by its zero-based table index, byte offset
@@ -369,7 +379,9 @@ UTF-8 could not be decoded. The constant-pool index remains available.
 
 Select `references` to see which fields, methods and interface methods
 appear in the constant pool. The owner is the class or interface named in
-the reference. REA does not load dependencies or establish whether code
+the reference. Use `--owner` with its exact internal name to select that
+class or interface alone. Combine it with `--name` or `--descriptor` when
+needed. REA does not load dependencies or establish whether code
 uses the entry. Duplicate references keep their original pool indexes.
 
 For methods, add `--include-bytecode` to inspect the original code array as
@@ -381,6 +393,9 @@ The default page contains up to 32 entries. Pass the returned
 `coverage.next_offset` as `--offset` until it is null. A page can end before
 the requested limit when the next row would exceed the byte budget.
 These are bytecode declarations. They do not reconstruct Java source.
+
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
 
 ## Native analysis
 

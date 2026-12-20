@@ -1,6 +1,7 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type {
   JvmBytecode,
+  JvmClassNamePage,
   JvmMemberPage,
   JvmReferencePage,
 } from "./jvmMembers.js";
@@ -16,7 +17,7 @@ export const JVM_CLASS_IDENTITY_LIMIT_REASON =
 
 class ClassFileCursor {
   private offset = 0;
-  private readonly reader: BinaryReader;
+  readonly reader: BinaryReader;
 
   constructor(bytes: Uint8Array) {
     const view = bufferView(bytes);
@@ -77,94 +78,117 @@ const readClassVersion = (cursor: ClassFileCursor) => {
 export const hasJvmClassHeader = (bytes: Uint8Array): boolean =>
   readClassVersion(new ClassFileCursor(bytes)) !== null;
 
-interface ConstantPool {
-  readonly tags: (number | null)[];
-  readonly first: (number | null)[];
-  readonly second: (number | null)[];
+const fixedConstantBytes: Readonly<Partial<Record<number, number>>> = {
+  3: 4,
+  4: 4,
+  5: 8,
+  6: 8,
+  7: 2,
+  8: 2,
+  9: 4,
+  10: 4,
+  11: 4,
+  12: 4,
+  15: 3,
+  16: 2,
+  17: 4,
+  18: 4,
+  19: 2,
+  20: 2,
+};
+
+class ConstantPool {
+  constructor(
+    private readonly reader: BinaryReader,
+    readonly offsets: Uint32Array,
+  ) {}
+
+  tag(slot: number | null): number | undefined {
+    const offset = slot === null ? undefined : this.offsets[slot];
+    return offset ? this.reader.u8(offset) : undefined;
+  }
+
+  hasTag(slot: number | null, tag: number): boolean {
+    return this.tag(slot) === tag;
+  }
+
+  u2(slot: number, at: 1 | 2 | 3 = 1): number {
+    return this.reader.u16(this.offsets[slot]! + at);
+  }
+
+  readonly utf8 = (slot: number): string | null => {
+    const start = this.offsets[slot]! + 3;
+    return decodeJvmModifiedUtf8(
+      this.reader.range(start, this.u2(slot), "JVM UTF-8 constant"),
+    );
+  };
+
+  className(slot: number): string | null {
+    return slot === 0 ? null : this.utf8(this.u2(slot));
+  }
+
+  validReference(slot: number, major: number): boolean {
+    const tag = this.tag(slot);
+    switch (tag) {
+      case 7:
+      case 8:
+        return this.hasTag(this.u2(slot), 1);
+      case 16:
+        return major >= 51 && this.hasTag(this.u2(slot), 1);
+      case 19:
+      case 20:
+        return major >= 53 && this.hasTag(this.u2(slot), 1);
+      case 12:
+        return (
+          this.hasTag(this.u2(slot), 1) && this.hasTag(this.u2(slot, 3), 1)
+        );
+      case 15:
+        return validMethodHandle(
+          this,
+          this.reader.u8(this.offsets[slot]! + 1),
+          this.u2(slot, 2),
+          major,
+        );
+      case 17:
+      case 18:
+        return (
+          major >= (tag === 17 ? 55 : 51) && this.hasTag(this.u2(slot, 3), 12)
+        );
+      default:
+        return (
+          memberReferenceKind(tag) === null ||
+          (this.hasTag(this.u2(slot), 7) && this.hasTag(this.u2(slot, 3), 12))
+        );
+    }
+  }
 }
 
 const readConstantPool = (
   cursor: ClassFileCursor,
-  count: number,
-  offsets?: Uint32Array,
+  major: number,
 ): ConstantPool | null => {
-  if ((count - 1) * 3 + 14 > cursor.remaining) return null;
-  const pool: ConstantPool = {
-    tags: Array.from({ length: count }, () => null),
-    first: Array.from({ length: count }, () => null),
-    second: Array.from({ length: count }, () => null),
-  };
-  for (let index = 1; index < count; index += 1) {
-    if (offsets) offsets[index] = cursor.position;
+  const count = cursor.u2();
+  if (count === null || count === 0 || (count - 1) * 3 + 14 > cursor.remaining)
+    return null;
+  const offsets = new Uint32Array(count);
+  for (let slot = 1; slot < count; slot += 1) {
+    offsets[slot] = cursor.position;
     const tag = cursor.u1();
     if (tag === null) return null;
-    if (!readConstant(cursor, tag, index, pool)) return null;
-    if (tag === 5 || tag === 6) index += 1;
+    const size = tag === 1 ? cursor.u2() : fixedConstantBytes[tag];
+    if (size === null || size === undefined || !cursor.skip(size)) return null;
+    if (tag === 5 || tag === 6) {
+      slot += 1;
+      if (slot >= count) return null;
+    }
   }
+  const pool = new ConstantPool(cursor.reader, offsets);
+  for (let slot = 1; slot < count; slot += 1)
+    if (!pool.validReference(slot, major)) return null;
   return pool;
 };
 
-const readConstant = (
-  cursor: ClassFileCursor,
-  tag: number,
-  index: number,
-  pool: ConstantPool,
-): boolean => {
-  switch (tag) {
-    case 1: {
-      const length = cursor.u2();
-      if (length === null) return false;
-      pool.first[index] = cursor.position;
-      pool.second[index] = length;
-      if (!cursor.skip(length)) return false;
-      break;
-    }
-    case 3:
-    case 4:
-      if (cursor.u4() === null) return false;
-      break;
-    case 5:
-    case 6:
-      if (index + 1 >= pool.tags.length || !cursor.skip(8)) return false;
-      break;
-    case 7:
-    case 8:
-    case 16:
-    case 19:
-    case 20:
-      pool.first[index] = cursor.u2();
-      if (pool.first[index] === null) return false;
-      break;
-    case 9:
-    case 10:
-    case 11:
-    case 12:
-    case 15:
-    case 17:
-    case 18:
-      pool.first[index] = tag === 15 ? cursor.u1() : cursor.u2();
-      pool.second[index] = cursor.u2();
-      if (pool.first[index] === null || pool.second[index] === null)
-        return false;
-      break;
-    default:
-      return false;
-  }
-  pool.tags[index] = tag;
-  return true;
-};
-
-const poolHasTag = (
-  pool: ConstantPool,
-  index: number | null,
-  ...tags: number[]
-): boolean =>
-  index !== null &&
-  Number.isInteger(index) &&
-  index > 0 &&
-  tags.includes(pool.tags[index] ?? -1);
-
-const memberReferenceKind = (tag: number | null | undefined) => {
+const memberReferenceKind = (tag: number | undefined) => {
   switch (tag) {
     case 9:
       return "field";
@@ -177,46 +201,20 @@ const memberReferenceKind = (tag: number | null | undefined) => {
   }
 };
 
-const hasValidPoolReferences = (pool: ConstantPool, major: number): boolean => {
-  for (let index = 1; index < pool.tags.length; index += 1) {
-    const tag = pool.tags[index] ?? null;
-    const first = pool.first[index] ?? null;
-    const second = pool.second[index] ?? null;
-    if ([7, 8, 16, 19, 20].includes(tag ?? -1)) {
-      if (!poolHasTag(pool, first, 1)) return false;
-      if (
-        (tag === 16 && major < 51) ||
-        ((tag === 19 || tag === 20) && major < 53)
-      )
-        return false;
-    } else if (memberReferenceKind(tag) !== null) {
-      if (!poolHasTag(pool, first, 7) || !poolHasTag(pool, second, 12))
-        return false;
-    } else if (tag === 12) {
-      if (!poolHasTag(pool, first, 1) || !poolHasTag(pool, second, 1))
-        return false;
-    } else if (tag === 15 && !validMethodHandle(pool, first, second, major)) {
-      return false;
-    } else if (tag === 17 || tag === 18) {
-      if (!poolHasTag(pool, second, 12) || major < (tag === 17 ? 55 : 51))
-        return false;
-    }
-  }
-  return true;
-};
-
 const validMethodHandle = (
   pool: ConstantPool,
-  kind: number | null,
-  reference: number | null,
+  kind: number,
+  reference: number,
   major: number,
 ): boolean => {
-  if (kind === null || kind < 1 || kind > 9 || major < 51) return false;
-  if (kind <= 4) return poolHasTag(pool, reference, 9);
-  if (kind === 5 || kind === 8) return poolHasTag(pool, reference, 10);
+  if (kind < 1 || kind > 9 || major < 51) return false;
+  if (kind <= 4) return pool.hasTag(reference, 9);
+  if (kind === 5 || kind === 8) return pool.hasTag(reference, 10);
   if (kind === 6 || kind === 7)
-    return poolHasTag(pool, reference, ...(major >= 52 ? [10, 11] : [10]));
-  return poolHasTag(pool, reference, 11);
+    return (
+      pool.hasTag(reference, 10) || (major >= 52 && pool.hasTag(reference, 11))
+    );
+  return pool.hasTag(reference, 11);
 };
 
 const readAttributes = (
@@ -230,7 +228,7 @@ const readAttributes = (
     const length = cursor.u4();
     if (
       name === null ||
-      !poolHasTag(pool, name, 1) ||
+      !pool.hasTag(name, 1) ||
       length === null ||
       !cursor.skip(length)
     )
@@ -322,11 +320,10 @@ const readMembers = (
   pool: ConstantPool,
   page?: JvmMemberPage,
 ): number | null => {
-  const readText = (index: number) => utf8Constant(cursor, pool, index);
   const codeMatch = page?.includeBytecode
     ? matchUtf8Constant("Code")
     : undefined;
-  const isCode = codeMatch && ((index: number) => codeMatch(index, readText));
+  const isCode = codeMatch && ((index: number) => codeMatch(index, pool.utf8));
   const count = cursor.u2();
   if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
@@ -339,12 +336,12 @@ const readMembers = (
       access === null ||
       name === null ||
       descriptor === null ||
-      !poolHasTag(pool, name, 1) ||
-      !poolHasTag(pool, descriptor, 1) ||
+      !pool.hasTag(name, 1) ||
+      !pool.hasTag(descriptor, 1) ||
       attributes === null
     )
       return null;
-    const selected = page?.select(name, descriptor, readText);
+    const selected = page?.select(name, descriptor, pool.utf8);
     let bytecode: JvmBytecode | undefined;
     if (selected && isCode) {
       const body = readMethodCode(cursor, pool, attributes, isCode);
@@ -363,100 +360,126 @@ const readMembers = (
         attribute_count: attributes,
         ...(bytecode === undefined ? {} : { bytecode }),
       },
-      readText,
+      pool.utf8,
     );
   }
   return count;
 };
 
-const utf8Constant = (
-  cursor: ClassFileCursor,
-  pool: ConstantPool,
-  name: number,
-): string | null => {
-  const offset = pool.first[name] ?? null;
-  const length = pool.second[name] ?? null;
-  return offset === null || length === null
-    ? null
-    : decodeJvmModifiedUtf8(cursor.bytesAt(offset, length));
-};
-
-const className = (
-  cursor: ClassFileCursor,
-  pool: ConstantPool,
-  reference: number,
-): string | null => {
-  const name = pool.first[reference] ?? null;
-  return name === null ? null : utf8Constant(cursor, pool, name);
-};
-
 const readMemberReferences = (
-  cursor: ClassFileCursor,
   pool: ConstantPool,
-  offsets: Uint32Array,
   page: JvmReferencePage,
 ): void => {
-  const read = (index: number) => utf8Constant(cursor, pool, index);
   let index = 0;
-  for (let slot = 1; slot < pool.tags.length; slot += 1) {
-    const kind = memberReferenceKind(pool.tags[slot]);
+  for (let slot = 1; slot < pool.offsets.length; slot += 1) {
+    const kind = memberReferenceKind(pool.tag(slot));
     if (kind === null) continue;
-    const owner = pool.first[slot]!;
-    const pair = pool.second[slot]!;
-    const name = pool.first[pair]!;
-    const descriptor = pool.second[pair]!;
-    if (page.select(name, descriptor, read))
+    const owner = pool.u2(slot);
+    const ownerName = pool.u2(owner);
+    const pair = pool.u2(slot, 3);
+    const name = pool.u2(pair);
+    const descriptor = pool.u2(pair, 3);
+    if (page.select(name, descriptor, pool.utf8, ownerName))
       page.add(
         {
           index,
           kind,
           constant_pool_index: slot,
-          byte_offset: offsets[slot]!,
+          byte_offset: pool.offsets[slot]!,
           byte_length: 5,
           class_index: owner,
-          owner_index: pool.first[owner]!,
+          owner_index: ownerName,
           name_and_type_index: pair,
           name_index: name,
           descriptor_index: descriptor,
         },
-        read,
+        pool.utf8,
       );
     index += 1;
   }
 };
 
-export const parseJvmClassMetadata = (
-  bytes: Uint8Array,
-  page?: JvmMemberPage | JvmReferencePage,
-): JvmClassMetadata | null => {
-  const cursor = new ClassFileCursor(bytes);
-  const version = readClassVersion(cursor);
-  if (version === null) return null;
-  const poolCount = cursor.u2();
-  if (poolCount === null || poolCount === 0) return null;
-  const offsets =
-    page?.table === "references" ? new Uint32Array(poolCount) : undefined;
-  const pool = readConstantPool(cursor, poolCount, offsets);
-  if (pool === null || !hasValidPoolReferences(pool, version.major))
-    return null;
-  if (offsets && page?.table === "references")
-    readMemberReferences(cursor, pool, offsets, page);
+const readClassConstants = (
+  pool: ConstantPool,
+  page: JvmClassNamePage,
+): void => {
+  let index = 0;
+  for (let slot = 1; slot < pool.offsets.length; slot += 1) {
+    if (!pool.hasTag(slot, 7)) continue;
+    page.add(
+      {
+        index,
+        byte_offset: pool.offsets[slot]!,
+        byte_length: 3,
+        class_index: slot,
+        name_index: pool.u2(slot),
+      },
+      pool.utf8,
+    );
+    index += 1;
+  }
+};
+
+const readClassDeclaration = (cursor: ClassFileCursor, pool: ConstantPool) => {
   const accessFlags = cursor.u2();
   if (accessFlags === null) return null;
   const thisClass = cursor.u2();
   const superClass = cursor.u2();
   if (
     thisClass === null ||
-    !poolHasTag(pool, thisClass, 7) ||
+    !pool.hasTag(thisClass, 7) ||
     superClass === null ||
-    (superClass !== 0 && !poolHasTag(pool, superClass, 7))
+    (superClass !== 0 && !pool.hasTag(superClass, 7))
   )
     return null;
-  const interfaces = cursor.u2();
-  if (interfaces === null) return null;
-  for (let index = 0; index < interfaces; index += 1) {
-    if (!poolHasTag(pool, cursor.u2(), 7)) return null;
+  return { accessFlags, thisClass, superClass };
+};
+
+const readInterfaces = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  page?: JvmClassNamePage,
+): number | null => {
+  const count = cursor.u2();
+  if (count === null) return null;
+  for (let index = 0; index < count; index += 1) {
+    const offset = cursor.position;
+    const reference = cursor.u2();
+    if (reference === null || !pool.hasTag(reference, 7)) return null;
+    page?.add(
+      {
+        index,
+        byte_offset: offset,
+        byte_length: 2,
+        class_index: reference,
+        name_index: pool.u2(reference),
+      },
+      pool.utf8,
+    );
   }
+  return count;
+};
+
+export const parseJvmClassMetadata = (
+  bytes: Uint8Array,
+  page?: JvmMemberPage | JvmReferencePage | JvmClassNamePage,
+): JvmClassMetadata | null => {
+  const cursor = new ClassFileCursor(bytes);
+  const version = readClassVersion(cursor);
+  if (version === null) return null;
+  const pool = readConstantPool(cursor, version.major);
+  if (pool === null) return null;
+  if (page?.table === "references") readMemberReferences(pool, page);
+  if (page?.table === "class_constants") readClassConstants(pool, page);
+  const declaration = readClassDeclaration(cursor, pool);
+  if (declaration === null) return null;
+  const { accessFlags, thisClass, superClass } = declaration;
+  const interfaces = readInterfaces(
+    cursor,
+    pool,
+    page?.table === "interfaces" ? page : undefined,
+  );
+  if (interfaces === null) return null;
   const fields = readMembers(
     cursor,
     pool,
@@ -478,17 +501,17 @@ export const parseJvmClassMetadata = (
     return null;
   return {
     kind: "jvm-class",
-    internal_name: className(cursor, pool, thisClass),
+    internal_name: pool.className(thisClass),
     this_class_index: thisClass,
     super_class_index: superClass,
-    super_internal_name: className(cursor, pool, superClass),
+    super_internal_name: pool.className(superClass),
     major_version: version.major,
     minor_version: version.minor,
     access_flags: accessFlags,
     access_flag_names: JVM_CLASS_FLAGS.filter(
       ([bit]) => (accessFlags & bit) !== 0,
     ).map(([, name]) => name),
-    constant_pool_slots: poolCount - 1,
+    constant_pool_slots: pool.offsets.length - 1,
     interface_count: interfaces,
     field_count: fields,
     method_count: methods,

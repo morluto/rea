@@ -149,7 +149,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "inspect_jvm_members",
     evidenceEffects,
-    "Read JVM field or method declarations or symbolic member references from the active class without loading it. The references table shows constant-pool owners, names and descriptors without resolving targets or proving calls. All tables retain original indexes and byte ranges. Filter by exact name, descriptor or both. Set include_bytecode for original method bytes and SHA-256. Follow coverage.next_offset within matches. Check filter_coverage.unresolved for undecodable candidates. Extract a selected JAR class first. Use Android tools for DEX.",
+    "Read fields, methods, direct interfaces, class constants or member references from the active JVM class without loading it. Keep original indexes and byte ranges. Filter by exact name. Use internal names for interfaces and class constants, or array descriptors for array constants. Class constants may repeat or be unused. Fields, methods and references accept descriptor. References accept owner and do not prove calls. Set include_bytecode for original method bytes and SHA-256. Follow coverage.next_offset within matches. Check filter_coverage.unresolved for undecodable candidates. Extract a selected JAR class first. Use Android tools for DEX.",
     jvmMemberInputSchema,
   ),
   artifact(

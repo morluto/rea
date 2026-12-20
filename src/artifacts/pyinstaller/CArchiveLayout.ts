@@ -32,6 +32,9 @@ export interface PyInstallerCookie {
   readonly pythonVersion: number;
   readonly pythonLibrary: string | null;
   readonly cookieOffset: number;
+  readonly trailingBytes: number;
+  readonly precedingCookieOffset: number | null;
+  readonly unsearchedPrecedingBytes: number;
 }
 
 type CArchiveEntryRole =
@@ -109,6 +112,7 @@ export const observePyInstallerCookie = async (
   if (!read.ok) return read;
   const observed = read.value;
   let failure: PyInstallerFailure | undefined;
+  let selected: PyInstallerCookie | undefined;
   let from = observed.length;
   while (from >= PYINSTALLER_COOKIE_MAGIC.length) {
     const relative = observed
@@ -116,10 +120,51 @@ export const observePyInstallerCookie = async (
       .lastIndexOf(PYINSTALLER_COOKIE_MAGIC);
     if (relative < 0) break;
     const cookieOffset = fileSize - tailSize + relative;
+    if (selected !== undefined && cookieOffset >= selected.archiveStart) {
+      from = relative;
+      continue;
+    }
     const parsed = parseCookieAt(observed, relative, cookieOffset);
-    if (parsed.ok) return ok({ state: "located", cookie: parsed.value });
-    failure = parsed.error;
+    if (parsed.ok) {
+      if (selected === undefined) selected = parsed.value;
+      else
+        return ok({
+          state: "located",
+          cookie: { ...selected, precedingCookieOffset: cookieOffset },
+        });
+    } else if (selected === undefined) failure = parsed.error;
     from = relative;
+  }
+  if (selected !== undefined) {
+    const unsearchedEnd = Math.min(selected.archiveStart, fileSize - tailSize);
+    if (unsearchedEnd === 0) return ok({ state: "located", cookie: selected });
+    if (unsearchedEnd > PYINSTALLER_COOKIE_SEARCH_BYTES)
+      return ok({
+        state: "located",
+        cookie: { ...selected, unsearchedPrecedingBytes: unsearchedEnd },
+      });
+    const prefix = await readPyInstallerBytes(handle, {
+      measuredEnd: fileSize,
+      position: 0,
+      length: Math.min(fileSize, unsearchedEnd + PYINSTALLER_COOKIE_V21_BYTES),
+      label: "CArchive prefix",
+      signal,
+    });
+    if (!prefix.ok) return prefix;
+    let prefixFrom = unsearchedEnd;
+    while (prefixFrom > 0) {
+      const relative = prefix.value
+        .subarray(0, prefixFrom + PYINSTALLER_COOKIE_MAGIC.length - 1)
+        .lastIndexOf(PYINSTALLER_COOKIE_MAGIC);
+      if (relative < 0) break;
+      if (parseCookieAt(prefix.value, relative, relative).ok)
+        return ok({
+          state: "located",
+          cookie: { ...selected, precedingCookieOffset: relative },
+        });
+      prefixFrom = relative;
+    }
+    return ok({ state: "located", cookie: selected });
   }
   return ok(
     failure === undefined
@@ -275,6 +320,9 @@ const parseCookieAt = (
     pythonVersion,
     pythonLibrary: library.value === "" ? null : library.value,
     cookieOffset,
+    trailingBytes: tail.length - relative - cookieBytes,
+    precedingCookieOffset: null,
+    unsearchedPrecedingBytes: 0,
   });
 };
 
