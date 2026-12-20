@@ -37,8 +37,9 @@ relative to the current directory; MCP paths must be absolute.
     its table index, and `primary_index` is the entry the chain reaches. Hot and
     cold splitting produces these fragments, and they are not separate
     functions.
-  - `unknown` means that the unwind information is not file-backed or declares
-    an unknown version.
+  - `unknown` means that the unwind information is not file-backed, declares an
+    unknown version, or has a declared code array that leaves the file-backed
+    bytes.
 - `issues` flags `empty_range`, `unsorted`, `overlaps_previous`,
   `unwind_unmapped`, `unwind_version_unknown`, `unwind_codes_unmapped`
   (the declared code array leaves the file-backed bytes), `chain_parent_missing`,

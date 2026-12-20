@@ -295,6 +295,86 @@ describe("queries the state can always answer", () => {
     }
   });
 
+  it("orders mixed numeric and text keys as text regardless of the input order", () => {
+    const a = entity({ id: 1, rank: 2 });
+    const b = entity({ id: 2, rank: 10 });
+    const c = entity({ id: 3, rank: "11" });
+    const parameters = {
+      sort: { role: "sort" },
+      limit: { role: "limit" },
+    } as const;
+    for (const rows of [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ]) {
+      const sorted = (query: string) =>
+        evaluateQuery(parameters, singleQueryValues(query)!, rows)?.page;
+      expect(sorted("?sort=rank")).toEqual([b, c, a]);
+      expect(sorted("?sort=-rank")).toEqual([a, c, b]);
+      expect(sorted("?sort=rank&limit=1")).toEqual([b]);
+    }
+  });
+
+  it("keeps mixed ties together and in their original order", () => {
+    const a = entity({ id: 1, rank: 2 });
+    const b = entity({ id: 2, rank: 10 });
+    const c = entity({ id: 3, rank: "2" });
+    for (const [first, last] of [
+      [a, c],
+      [c, a],
+    ] as const) {
+      expect(
+        evaluateQuery(
+          { sort: { role: "sort" } },
+          singleQueryValues("?sort=rank")!,
+          [first, b, last],
+        ),
+      ).toEqual({
+        page: [b, first, last],
+        total: 3,
+        positional: [first, last],
+      });
+    }
+  });
+
+  it("uses numeric order when the filter excludes all text keys", () => {
+    const a = entity({ id: 1, rank: 2, shelf: "a" });
+    const b = entity({ id: 2, rank: 10, shelf: "a" });
+    const c = entity({ id: 3, rank: "11", shelf: "b" });
+    expect(
+      evaluateQuery(
+        {
+          shelf: { role: "filter", field: "shelf" },
+          sort: { role: "sort" },
+          limit: { role: "limit" },
+        },
+        singleQueryValues("?shelf=a&sort=rank&limit=1")!,
+        [c, b, a],
+      )?.page,
+    ).toEqual([a]);
+  });
+
+  it("keeps numeric page offsets when other keys are null", () => {
+    const a = entity({ id: 1, rank: 2 });
+    const b = entity({ id: 2, rank: 10 });
+    const c = entity({ id: 3, rank: null });
+    expect(
+      evaluateQuery(
+        {
+          sort: { role: "sort" },
+          limit: { role: "limit" },
+          offset: { role: "offset" },
+        },
+        singleQueryValues("?sort=rank&offset=1&limit=1")!,
+        [c, b, a],
+      ),
+    ).toEqual({ page: [b], total: 3, positional: [] });
+  });
+
   it("keeps numeric ties and case-insensitive text ties positional after sorting", () => {
     const rows = [
       entity({ id: 1, rank: 2, name: "delta" }),

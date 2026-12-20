@@ -2193,6 +2193,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     cleanup = KeyboardInterrupt() if after_publish else OSError("staging locked")
                     with (
                         patch.object(sys, "argv", ["website.py", command]),
+                        patch.object(WEBSITE, "ThreadingHTTPServer") as server,
                         patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
                         patch.object(website_i18n, "languages", return_value=[]),
                         patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
@@ -2202,6 +2203,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     ):
                         self.assertEqual(WEBSITE.main(), 130)
 
+                    if command == "serve":
+                        server.return_value.__exit__.assert_called_once()
+                        server.return_value.__enter__.return_value.serve_forever.assert_not_called()
                     staging, = site.parent.glob(".sync-*")
                     expected = original.replace("Old", "New") if after_publish else original
                     for page in (first, last):
@@ -2209,6 +2213,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertEqual(list(site.glob(".sync-*")), [])
                     self.assertIn(str(staging), error.getvalue())
                     self.assertIn("Pages were published." if after_publish else "staging locked", error.getvalue())
+
+    def test_preview_bind_failure_does_not_rewrite_sources_or_publish(self):
+        with (
+            patch.object(sys, "argv", ["website.py", "serve"]),
+            patch.object(WEBSITE, "sync_pages") as sync,
+            patch.object(WEBSITE, "run_script") as build,
+            patch.object(WEBSITE, "ThreadingHTTPServer", side_effect=OSError("address in use")),
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
+            self.assertEqual(WEBSITE.main(), 1)
+        self.assertIn("address in use", error.getvalue())
+        sync.assert_not_called()
+        build.assert_not_called()
 
     def test_preview_stops_quietly_after_startup(self):
         with (
@@ -2624,6 +2641,48 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "cursor.png").touch()
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
+    def test_stylesheet_paints_resolve_svg_fragments_without_treating_images_as_paints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<style>.icon { fill:url(colors.svg#missing) }</style>')
+            (site / "colors.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{stroke:url(#stale)}</style></svg>')
+            (site / "theme.css").write_text(
+                '@media screen { .icon { filter:url(colors.svg#gone);background:url(colors.svg#view) } }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: colors.svg#missing",
+                "colors.svg: missing SVG fragment: #stale",
+                "theme.css: missing SVG fragment: colors.svg#gone",
+            ])
+
+    def test_linked_stylesheet_fragments_use_each_document_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "css").mkdir()
+            linked = '<link rel="stylesheet" href="css/theme.css?build=1">'
+            imported = '<style>@import "css/theme.css";</style>'
+            (site / "index.html").write_text(linked + '<svg><g id="paint"/><g id="imported"/></svg>')
+            (site / "second.html").write_text(linked + '<svg><g id="imported"/></svg>')
+            (site / "third.html").write_text(imported + '<svg><g id="paint"/></svg>')
+            (site / "art.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<style>@import "css/theme.css";</style><g id="paint"/></svg>')
+            (site / "defs.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="valid"/></svg>')
+            (site / "css/theme.css").write_text(
+                '@import url("nested.css"); .icon { fill:url(#paint);'
+                ' filter:url(../defs.svg#valid); background:url(#media-fragment) }')
+            (site / "css/nested.css").write_text('.icon { filter:url(#imported) }')
+            (site / "css/unlinked.css").write_text('.icon { filter:url(#unlinked) }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors
+                                   if "missing local target" in e or "missing HTML fragment" in e
+                                   or "missing SVG fragment" in e], [
+                "second.html (stylesheet css/theme.css): missing HTML fragment: #paint",
+                "third.html (stylesheet css/nested.css): missing HTML fragment: #imported",
+                "art.svg (stylesheet css/nested.css): missing SVG fragment: #imported",
+            ])
+
     def test_svg_style_paint_in_inline_svg_checks_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2801,6 +2860,46 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             )
             errors = VERIFY.check_site(site)[3]
             self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
+
+    def test_assets_cannot_resolve_to_a_directory_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "index.html").write_text(
+                '<a href="docs/">Docs</a><iframe src="docs/"></iframe>'
+                '<script src="docs/?js"></script><img src="docs" srcset="docs/?large 2x">'
+                '<input type="IMAGE" src="docs/?input"><link rel="shortcut ICON" href="docs/?icon">'
+                '<svg><image href="docs/?svg"/><image xlink:href="docs/?legacy"/>'
+                '<feImage href="docs/?filter"/></svg>'
+                '<video poster="docs/?poster"></video><link rel="stylesheet" href="docs/?css">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing local target" in e], [
+                f"index.html: missing local target: {target}"
+                for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css",
+                               "docs/?input", "docs/?icon", "docs/?svg", "docs/?legacy", "docs/?filter")
+            ])
+
+    def test_filter_images_validate_the_selected_fragment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="tile"/><filter id="preview">'
+                '<feImage href="#tile" xlink:href="#unused"/>'
+                '<feImage href="#missing"/><feImage xlink:href="filters.svg#tile"/>'
+                '<feImage href="filters.svg#absent"/>'
+                '</filter></svg>')
+            (site / "filters.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><g id="tile"/>'
+                '<filter id="preview"><feImage href="#tile"/><feImage href="#missing"/>'
+                '</filter></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([error for error in errors
+                                   if "missing HTML fragment" in error or "missing SVG fragment" in error], [
+                "index.html: missing HTML fragment: #missing",
+                "index.html: missing SVG fragment: filters.svg#absent",
+                "filters.svg: missing SVG fragment: #missing",
+            ])
 
     def test_blank_frame_sources_do_not_resolve_to_the_containing_page(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4597,10 +4696,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.subTest(command=command),
                 patch.object(sys, "argv", ["website.py", command]),
                 patch.object(WEBSITE, "sync_pages"),
+                patch.object(WEBSITE, "ThreadingHTTPServer") as server,
                 patch.object(WEBSITE, operation, side_effect=interrupted),
                 contextlib.redirect_stderr(io.StringIO()) as error,
             ):
                 self.assertEqual(WEBSITE.main(), 130)
+                if command == "serve":
+                    server.return_value.__exit__.assert_called_once()
+                    server.return_value.__enter__.return_value.serve_forever.assert_not_called()
                 self.assertIn("interrupted", error.getvalue())
                 self.assertIn("cleanup pending", error.getvalue())
 
@@ -5924,6 +6027,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Two minutes", "Deux minutes")
                          .replace("Playback position", "Position de lecture"))
+
+    def test_named_textarea_markup_is_literal_beside_a_real_title(self):
+        source = ('<html><head><title>Read this</title></head><body>'
+                  '<textarea name="query"><title>Read this</title><img alt="Read this"></textarea></body></html>')
+        messages = {("page:guide", "Read this"): "Lire ceci"}
+        with patch.object(Document, "RCDATA_CONTENT_ELEMENTS", (), create=True):
+            rendered = website_i18n.render_prose(source, "guide", messages)
+            self.assertEqual(website_i18n.render_attributes(rendered, "guide", messages),
+                             source.replace("Read this", "Lire ceci", 1))
+
+    def test_named_textarea_keeps_submitted_text_while_translating_its_prompt(self):
+        source = ('<label>Query<textarea name="query" placeholder="Enter text">'
+                  'Read &amp; write</textarea></label><p>Read &amp; write</p>')
+        messages = {("page:guide", "Query"): "Requête", ("page:guide", "Enter text"): "Saisir",
+                    ("page:guide", "Read & write"): "Lire et écrire"}
+        units = prose_units(source, "guide")
+        self.assertEqual([unit[1] for unit in units].count("Read & write"), 1)
+        rendered = website_i18n.render_prose(source, "guide", messages, units=units)
+        result = website_i18n.render_attributes(rendered, "guide", messages)
+        self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
+        self.assertIn("<p>Lire et écrire</p>", result)
 
     def test_input_captions_translate_without_rewriting_submitted_values(self):
         source = ('<input type="BUTTON" value="Preview"><input type="reset" value="Clear">'

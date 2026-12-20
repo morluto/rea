@@ -121,6 +121,22 @@ runtime dependency coverage. A missing section remains unknown rather than an
 empty dependency set. Retained views describe the captured artifact digest;
 they do not assert that the current file or running application is unchanged.
 
+For example, compare two WebAssembly modules with `--detail summary --json`.
+Both can report `coverage.status: "complete-within-view"` and
+`coverage.total: 1` because the view contains one summary. Read
+`source_coverage` and `summary.auditable_metadata` under
+`summary.normalized_result` to tell what that summary covers.
+
+| Module                                        | `source_coverage.embedded_records` | `summary.auditable_metadata`     |
+| --------------------------------------------- | ---------------------------------- | -------------------------------- |
+| No `.dep-v0` section                          | `"unknown"`                        | `null`                           |
+| Valid compressed metadata with `packages: []` | `"complete"`                       | Object with `counts.packages: 0` |
+
+In the complete result (`--detail complete --json`), the second module
+retains `normalized_result.auditable_metadata.packages: []` and
+`root_package_index: null`. A reader that substitutes zero for missing
+counts loses this distinction.
+
 ELF section names are resolved through the section-header string table.
 Zlib- and Zstandard-compressed name tables are decoded within the native structural
 budget. Zstandard decoding also uses a 128 MiB window limit.

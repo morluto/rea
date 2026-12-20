@@ -61,6 +61,21 @@ that share one unambiguous file translation. It stops at the first slot that
 cannot be admitted, even if later slots map independently. Later import
 versions remain unexamined and coverage is `partial`.
 
+A version maximum alone cannot establish a minimum runtime version.
+For example, consider an image with these two requirements for
+`libc.so.6` and a single import, `puts`, at version index 2.
+
+| Version index | Name          | `flags.weak` |
+| ------------- | ------------- | ------------ |
+| 2             | `GLIBC_2.2.5` | `false`      |
+| 3             | `GLIBC_2.34`  | `true`       |
+
+Running `rea inspect-elf-dependencies ./program --detail complete --json`
+reports `GLIBC_2.34` in `derived_version_maxima` even though the only
+import resolves to `GLIBC_2.2.5`. Clearing the weak flag on index 3
+leaves the maximum unchanged. Check `version_requirements.files[].versions`
+for the flag and `imports[].version` for the symbols using each index.
+
 When a GNU version requirement or definition is located through its dynamic
 address alone, decoding stays inside the starting load's contiguous
 file-mapped prefix. A conflict later in that span leaves earlier complete

@@ -58,9 +58,9 @@ prototype's instruction array, so extraction writes those bytes unchanged.
 
 - `prototype`, `parent` and `depth`. The main chunk has `parent: null`.
 - `source`, `linedefined`, `lastlinedefined`, `parameters`, `is_vararg` and
-  `max_stack`. A prototype that declares no source name inherits the name of
-  the prototype that encloses it; one that declares a name the reader cannot
-  retain reports `null` rather than borrowing the enclosing name.
+  `max_stack`. In Lua 5.1, 5.3 and 5.4, a missing source name inherits the
+  enclosing prototype's name. A declared name that the reader cannot
+  retain gives `null` in every version.
 - `instructions`, the declared code length in instructions, and `code`, the
   byte range those instructions occupy. Every instruction is 4 bytes.
 - `constants`, `upvalues` and `children`: the counts the prototype declares.
@@ -72,6 +72,19 @@ many bytes it occupies, and the reader uses that to find the next one. String
 constants are skipped without being decoded, so an undecodable string constant
 is not a limitation. A tag outside the set the version writes is refused as
 malformed.
+
+### Read a child prototype's source in Lua 5.2
+
+Lua 5.2 stores the source name in the debug block after the children.
+REA reads the children before it knows the parent's name and does not
+fill in their missing names afterward.
+
+For example, when the main prototype declares `@parent.lua` and its
+first child omits the name, `prototypes/0001/code.bin` reports
+`source: null` in 5.2 and `source: "@parent.lua"` in the other three
+versions. All four inventories can have complete coverage. An explicitly
+empty name gives `source: ""` in all four. Check the chunk version and
+the child's `parent` index before attributing its code to a source file.
 
 ### Compare chunks with matching instruction arrays
 
