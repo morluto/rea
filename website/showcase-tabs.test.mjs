@@ -147,6 +147,13 @@ await test("showcase arrow keys move visually left and right in each edition", a
     await t.test(route, async (t) => {
       const page = await openShowcase(browser, route);
       t.after(() => page.close());
+      const caption = await page
+        .locator('.home-reading-links a[href$="showcase/"] + p')
+        .innerText();
+      assert.equal(
+        await page.getByRole("tablist", { name: caption, exact: true }).count(),
+        1,
+      );
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
