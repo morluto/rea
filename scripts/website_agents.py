@@ -17,7 +17,7 @@ from website import (
     NOTES_FIXTURES, SITE_ORIGIN, available_markdown_sidecar, indexable_pages,
     page_route, page_url, write_download_member,
 )
-from website_references import URL_EDGE_SPACE
+from website_references import URL_EDGE_SPACE, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -113,6 +113,8 @@ def section_payload(main, canonical):
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
+        if not valid_html_id(section["id"]):
+            raise ValueError(f"Invalid copyable section ID {section['id']!r} on {canonical}")
         if section["id"] in sections:
             raise ValueError(f"Duplicate copyable section ID {section['id']!r} on {canonical}")
         source = canonical + "#" + quote(section["id"], safe="")
