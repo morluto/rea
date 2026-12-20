@@ -1213,6 +1213,12 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
+    styles = {}
+    if any(node.tag == "style" and node.namespace == "svg" for node in document.nodes):
+        root = ElementTree.fromstring(document.source)
+        elements = (el for el in root.iter() if el.tag.split("}")[-1].lower() == "style")
+        nodes = (node for node in document.nodes if node.tag == "style")
+        styles = {node.start: "".join(el.itertext()) for node, el in zip(nodes, elements, strict=True)}
     for node in document.nodes:
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
@@ -1226,8 +1232,7 @@ def figure_resource_edits(document, path, site, code, figures):
         if ancestor:
             continue
         if stylesheet:
-            raw = document.source[node.open_end:node.end_start]
-            source = ElementTree.fromstring(f"<style>{raw}</style>").text or ""
+            source = styles[node.start]
             updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
                 value, path, output, site, (), code, (),
             ))
