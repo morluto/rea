@@ -62,10 +62,24 @@ With modes `0644` and `0600`, the comparison reports `"unchanged"`.
 Check file modes separately if the release requires specific read or
 write permissions.
 
+## Account for symlinks marked `not-hashed`
+
+A symlink occurrence can have `hash_status: "not-hashed"` and a null
+`artifact_id` even when `root_digest.status` is `complete`. The directory
+digest includes the stored link target bytes. REA does not follow the
+link to hash the destination.
+
+For example, take two otherwise identical build trees with a file named
+`target` and a symlink named `link`. In one tree the link stores `target`,
+in the other it stores `./target`. Both spellings resolve to the same
+relative file. The root digests differ and `compare-artifacts` reports
+a `content` change for both `.` and `link`. Compare `link_target.hex` on
+the two occurrences to see the extra `2e2f` prefix.
+
 ## Partial walks
 
-Hashing reads every member, so it is bounded by the existing inventory limits
-and coverage. When a limit stops the walk, or a member cannot be read (a
+Computing the directory digest requires a complete inventory within the
+walk limits. When a limit stops the walk, or a member cannot be read (a
 directory or file the host denies, a name that is not valid UTF-8, a symlink
 whose target cannot be read), `root_digest` is:
 
