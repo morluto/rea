@@ -85,6 +85,13 @@ def read_contributors(path):
     return checked_contributors(data)
 
 
+def contributor_id(person):
+    identity = person.get("id")
+    if type(identity) is not int or identity <= 0:
+        raise ValueError("Contributor IDs must be unique positive integers")
+    return identity
+
+
 def checked_contributors(data):
     """Validate the public snapshot once, before rendering or replacing it."""
     if not isinstance(data, dict) or data.get("repository") != "morluto/rea":
@@ -101,8 +108,8 @@ def checked_contributors(data):
     for person in people:
         if not isinstance(person, dict):
             raise ValueError("Invalid contributor record")
-        identity, login = person.get("id"), person.get("login")
-        if type(identity) is not int or identity <= 0 or identity in ids:
+        identity, login = contributor_id(person), person.get("login")
+        if identity in ids:
             raise ValueError("Contributor IDs must be unique positive integers")
         if not isinstance(login, str) or not login.strip() or login.casefold() in logins:
             raise ValueError("Contributor usernames must be nonempty and unique")
@@ -215,10 +222,10 @@ def collect_contributors():
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
-            profiles = {node["user"]["id"]: node["user"] for node in authors["nodes"] if node["user"]}
+            profiles = {contributor_id(node["user"]): node["user"] for node in authors["nodes"] if node["user"]}
             author = primary.pop(sha)
             if author:
-                profiles[author["id"]] = author
+                profiles[contributor_id(author)] = author
             for identity, profile in profiles.items():
                 person = people.setdefault(identity, {**profile, "commits": 0})
                 if author and identity == author["id"]:
@@ -697,22 +704,25 @@ def sync_pages(root, check=False):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
-        original = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as stream:
+            original = stream.read()
         source = original
-        blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
+        normalized = source.replace("\r\n", "\n").replace("\r", "\n")
+        blocks = shared_blocks(root, path, normalized, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         regions = []
         for name, block in blocks.items():
-            start = f"    <!-- website:{name}:start -->\n"
+            start = re.compile(rf"    <!-- website:{name}:start -->(\r\n|\r|\n)")
             end = f"    <!-- website:{name}:end -->"
-            if source.count(start) != 1 or source.count(end) != 1:
+            markers = list(start.finditer(source))
+            if len(markers) != 1 or source.count(end) != 1:
                 raise ValueError(f"{path.relative_to(site)}: needs one {name} region; use new-page for a new reading page")
-            before, _, remaining = source.partition(start)
-            _, found, after = remaining.partition(end)
-            if not found:
+            marker = markers[0]
+            right = source.find(end, marker.end())
+            if right < 0:
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
-            regions.append((len(before) + len(start), len(original) - len(after) - len(end), block))
+            regions.append((marker.end(), right, block.replace("\n", marker[1])))
         boundary = len(original)
         for left, right, block in sorted(regions, reverse=True):
             if right > boundary:
@@ -739,6 +749,13 @@ def available_markdown_sidecar(site, path):
     return sidecar
 
 
+def check_draft_download(site, path):
+    download = available_markdown_sidecar(site, path)
+    for sibling in path.parent.glob("index.[hH][tT][mM][lL]"):
+        if sibling != path and sibling.is_file():
+            raise ValueError(f"{sibling.relative_to(site)} already reserves {download.relative_to(site)}")
+
+
 def new_page(root, route, title, description):
     """Create a draft reading page with correct depth, metadata and shared regions."""
     parts = PurePosixPath(route)
@@ -760,6 +777,15 @@ def new_page(root, route, title, description):
     inventory = languages(root)
     edition_codes = {language["code"].casefold() for language in inventory[1:]}
     edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    markdown_parents = {
+        parent for route_path in (folded, edition_route)
+        for parent in route_path.parents if parent.suffix == ".md"
+    }
+    if markdown_parents:
+        for page in reading_pages(site):
+            download = page.relative_to(site).with_suffix(".md")
+            if PurePosixPath(download.as_posix().casefold()) in markdown_parents:
+                raise ValueError(f"{download.as_posix()} is a generated Markdown file. Choose another route.")
     if edition_route.is_relative_to(GUIDE_INDEX_PATH):
         raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
     if alias in edition_codes:
@@ -771,7 +797,7 @@ def new_page(root, route, title, description):
         raise ValueError("The new page must stay inside website/public.")
     if path.exists() or path.is_symlink():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
-    available_markdown_sidecar(site, path)
+    check_draft_download(site, path)
     for language in inventory[1:]:
         edition = site / localized_path(path.relative_to(site), language["code"])
         for parent in edition.relative_to(site).parents:
@@ -780,7 +806,7 @@ def new_page(root, route, title, description):
                 raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
         if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
-        available_markdown_sidecar(site, edition)
+        check_draft_download(site, edition)
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
@@ -911,14 +937,15 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
-            preview_syncing = True
-            sync_pages(root)
-            preview_syncing = False
-            run_script(root, "prepare-website.py")
+            if not 0 <= args.port <= 65535:
+                parser.error("--port must be between 0 and 65535")
             prefix = args.base_path
-
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
+                preview_syncing = True
+                sync_pages(root)
+                preview_syncing = False
+                run_script(root, "prepare-website.py")
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
                 try:
                     server.serve_forever()

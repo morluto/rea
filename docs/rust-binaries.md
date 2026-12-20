@@ -58,8 +58,17 @@ of returning the complete graph:
 }
 ```
 
-`detail: "summary"` returns section ranges, root index, package/edge/cycle counts
-and compiler-hash count. A `view` selects compact delivery automatically;
+`detail: "summary"` returns section ranges, root index, package and edge counts,
+the number of packages participating in cycles, and the compiler-hash count.
+
+For example, suppose package 0 lists dependencies `[1, 1]`, package 1 lists
+`[2]` and package 2 lists `[1]`. In the summary, `auditable_metadata.counts`
+reports `edges: 4` because both references from package 0 are retained.
+The single cycle between packages 1 and 2 gives `cyclic_packages: 2`.
+The complete record lists `cyclic_dependency_indices: [1, 2]`. Package 0
+reaches the cycle but stays outside it.
+
+A `view` selects compact delivery automatically;
 combining it with explicit `detail: "complete"` is an input error. The complete
 parent Evidence is retained in the MCP session and remains exportable. Subsequent
 `inspect_analysis_view` calls accept that `parent_evidence_id`, or its portable
@@ -111,6 +120,22 @@ Compact results distinguish complete embedded-record coverage from unknown
 runtime dependency coverage. A missing section remains unknown rather than an
 empty dependency set. Retained views describe the captured artifact digest;
 they do not assert that the current file or running application is unchanged.
+
+For example, compare two WebAssembly modules with `--detail summary --json`.
+Both can report `coverage.status: "complete-within-view"` and
+`coverage.total: 1` because the view contains one summary. Read
+`source_coverage` and `summary.auditable_metadata` under
+`summary.normalized_result` to tell what that summary covers.
+
+| Module                                        | `source_coverage.embedded_records` | `summary.auditable_metadata`     |
+| --------------------------------------------- | ---------------------------------- | -------------------------------- |
+| No `.dep-v0` section                          | `"unknown"`                        | `null`                           |
+| Valid compressed metadata with `packages: []` | `"complete"`                       | Object with `counts.packages: 0` |
+
+In the complete result (`--detail complete --json`), the second module
+retains `normalized_result.auditable_metadata.packages: []` and
+`root_package_index: null`. A reader that substitutes zero for missing
+counts loses this distinction.
 
 ELF section names are resolved through the section-header string table.
 Zlib- and Zstandard-compressed name tables are decoded within the native structural

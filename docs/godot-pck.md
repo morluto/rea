@@ -38,6 +38,23 @@ by default; `--integrity-policy record-and-continue` retains the observed bytes
 and an explicit untrusted contradiction. An all-zero MD5 is an unknown claim,
 not a verified digest.
 
+For a readable plaintext member, check `format_metadata.md5_status`
+before interpreting `hash_status: "verified"`. For example, inspect two
+format 1 packs containing the same four bytes in `res://main.txt`. One
+directory entry carries the matching MD5 and the other carries 16 zero
+bytes.
+
+| Member field                 | Matching MD5 | Zero-filled MD5 |
+| ---------------------------- | ------------ | --------------- |
+| `hash_status`                | `verified`   | `verified`      |
+| `format_metadata.md5_status` | `declared`   | `all-zero`      |
+| `declared_integrity`         | MD5 claim    | absent          |
+
+Both inventories can have complete coverage. If the stored member MD5
+is the only difference, `compare-artifacts` reports a content change
+on the root and counts `main.txt` as unchanged. Consult the member's
+limitations to see which pack supplied no integrity claim.
+
 Artifact comparison pairs members by `logical_path`, the stored path without
 `res://` and any redundant leading `/` or `./` segments after it, and compares
 their bytes and occurrence facts. It does not compare
@@ -210,6 +227,25 @@ members available. Extraction refuses an
 unreadable directory or encrypted member. This capability does not recover
 keys, decode Godot resources, decompile GDScript bytecode, analyze signals,
 apply patch/removal entries or execute targets.
+
+### Distinguish an empty file from a patch removal
+
+Suppose a format 3 pack declares two entries, `ok.txt` and a zero-length
+`other.txt`. Both cases below report `directory_status: "available"` and
+`declared_file_count: 2` on the root. Check the child paths and coverage
+before interpreting the extracted tree.
+
+| Flags on `other.txt` | Container coverage | Files written by `extract-artifact` |
+| -------------------- | ------------------ | ----------------------------------- |
+| `0`                  | `complete`         | `ok.txt` and an empty `other.txt`   |
+| `2` (removal)        | `unknown`          | Only `ok.txt`                       |
+
+In the second case, extraction succeeds even though the inventory omits
+the removal record. Check `limitations` for the removal count. To determine
+which files remain after applying the patch, consult the base pack and
+patch directory together.
+
+### Resource limits
 
 Readable logical member bytes, including repeated physical ranges, share the ZIP
 archive expansion policy by default: at most the larger of 256 MiB or 500 times the PCK's

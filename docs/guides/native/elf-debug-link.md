@@ -89,6 +89,25 @@ even a non-ELF file with that CRC32 passes the linkage check. In that case
 `candidate.format` is `null` and both section fields report `not_elf`.
 Choose another candidate if you need an ELF with debug information.
 
+### Resolve conflicting linkage checks
+
+An ELF candidate can carry the expected build ID and still fail the
+whole-file comparison. For example, suppose `prog.debug` matches both
+checks and `long.debug` contains the same bytes followed by one extra
+zero byte.
+
+```sh
+rea inspect-elf-debug-link linked.elf --candidate-path prog.debug --json
+rea inspect-elf-debug-link linked.elf --candidate-path long.debug --json
+```
+
+Both results have `verification.build_id.status: "match"`. The second
+reports `verification.crc32.status: "mismatch"`,
+`verification.status: "does_not_match"` and `reason: "crc32_mismatch"`.
+Compare `verification.crc32.expected_hex` and `observed_hex` and check
+the candidate's provenance before using it. The mismatch alone cannot
+locate the differing bytes.
+
 ### Check a malformed name
 
 If `debuglink.reason` is `debuglink_empty_name`, check `debuglink.crc32_hex`.
@@ -98,6 +117,19 @@ empty even when an explicit `--candidate-path` yields
 `verification.status: "matches"`. Check `verification.crc32.status` for
 `match` or `mismatch`. If the image supplies neither a CRC32 nor a build-id,
 the candidate's observed CRC32 alone leaves the result at `cannot_verify`.
+
+### Check for duplicate debug links
+
+Read `debuglink.status` even when `coverage.status` is `complete`.
+Two identical `.gnu_debuglink` sections produce `malformed` with reason
+`debuglink_duplicate_section`. REA reports both sections in
+`coverage.examined_sections` but leaves the link's `location`, `filename`
+and `crc32_hex` null.
+
+For example, an image with one GNU build-id and a single link to
+`prog.debug` can have three lookup paths. Duplicating the link section
+leaves only the build-id path. The build-id remains available for a
+candidate comparison.
 
 ### Check candidate size and decoding limits
 

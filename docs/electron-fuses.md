@@ -58,6 +58,14 @@ Version 1 names, in index order, are `RunAsNode`, `EnableCookieEncryption`,
 and `WasmTrapHandlers`. An index past that table, or any index on another wire
 version, keeps `name: null` and the raw byte.
 
+Check `wire_version` before using a fuse state to predict Inspector behavior.
+For example, a complete wire with fuse bytes `31 30 30 31` in hex reports
+`state: "enabled"` at index 3 for both versions 1 and 2. With version 1,
+REA names the fuse `EnableNodeCliInspectArguments` and reports the
+`node_cli_inspect_arguments` outcome as `honored`. With version 2, the name
+is `null` and that wire contributes no rows to `runtime_implications`.
+The `complete` flag only tells you whether the declared wire was fully read.
+
 Wire bytes are `0x30` disabled, `0x31` enabled, and `0x72` removed. Any other
 byte is `unknown`. A removed fuse is not enabled: Inspector flags and
 `ELECTRON_RUN_AS_NODE` are not honored, and application code is not restricted

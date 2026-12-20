@@ -148,6 +148,14 @@ it.each([
   ["run > /tmp/output", true],
   ["t 1", false],
   ["tt /dev/pts/2", true],
+  ["w inferior-t /tmp/output -- run", true],
+  ["W inferior-tty /tmp/output -- run", true],
+  ["wit inferior-t /tmp/output -- run", true],
+  ["pi gdb.execute('set inferior-t /tmp/output')", true],
+  ['pi(gdb.execute("tty /tmp/output"))', true],
+  ['python-interactive(gdb.execute("tty /tmp/output"))', true],
+  ["pipe print 1 | cat", false],
+  ["define-prefix redirect", true],
 ] as const)("classifies inferior output mutations: %s", (command, expected) => {
   expect(commandMayChangeInferiorOutput(command)).toBe(expected);
 });
@@ -165,6 +173,10 @@ it.each([
   ["so commands.gdb", true],
   ["de", true],
   ["p 1; python print(2)", true],
+  ["pi print(1)", true],
+  ["python-interactive print(1)", true],
+  ["pi(print(1))", true],
+  ["pipe print 1", false],
   ["show inferior-tty", false],
 ] as const)("classifies one-shot GDB commands: %s", (command, expected) => {
   expect(gdbOneShotCommandMayInvalidateDetachProof(command)).toBe(expected);

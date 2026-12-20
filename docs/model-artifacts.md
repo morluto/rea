@@ -95,6 +95,23 @@ directory, it is the directory end; no tensor payload is implied. A partial
 alignment gap is rejected as `truncated`. `header_length` still ends at the
 directory, before any padding.
 
+For example, compare three GGUF v3 files with zero metadata rows,
+zero tensors and the default 32-byte alignment. Each directory ends
+at byte 24. Running `rea inspect-model-artifact sample.gguf --json`
+on each file distinguishes an absent padding region from a short one.
+
+| File size | Result                             | `tensor_data_offset` |
+| --------- | ---------------------------------- | -------------------- |
+| 24 bytes  | Accepted at the directory end      | 24                   |
+| 28 bytes  | Truncated inside the alignment gap | No completed result  |
+| 32 bytes  | Accepted at the aligned boundary   | 32                   |
+
+For the 28-byte file, the message compares whole-file sizes (28 of 32).
+The structured error counts bytes from `details.offset: 24`, so
+`details.available_bytes` is 4 and `details.required_bytes` is 8.
+Both describe the same four-byte shortfall. Recover the original file
+before retrying. Adding or removing padding would change the evidence.
+
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
 header digest. It uses bounded buffers and does not interpret tensor data, but
@@ -406,11 +423,16 @@ set to `4`.
   archive prefix. `pytorch.records` lists `data.pkl`, `version` (or
   `.data/version`), `byteorder`, `.data/serialization_id`, `.format_version`,
   `.storage_alignment`, unreferenced `data/<key>` records and any other record,
-  with small text values. `version` and `alignment` come from the `version` and
-  `.storage_alignment` records. `byte_order` comes from the `byteorder` record;
-  when it is absent, PyTorch's loader assumes little-endian, but REA reports
-  `null`. `header_length` and `header_sha256` cover the uncompressed `data.pkl`
-  record, and header-mode `bytes_read` counts the record bytes REA read, not
+  with small text values. REA reads recognized text records up to 4,096 bytes
+  and trims their values except for `byteorder`. An inspected `byteorder`
+  record must contain exactly `little` or `big`. Values such as `little\n`,
+  ` little`, or `Big` are reported as `malformed`. An absent record or one
+  skipped because of its size yields `byte_order: null` with a limitation.
+  PyTorch exposes a [configurable fallback byte order](https://docs.pytorch.org/docs/stable/notes/serialization.html#torch.serialization.set_default_load_endianness)
+  for archives that omit the record. `version` and `alignment` come from the
+  `version` and `.storage_alignment` records. `header_length` and
+  `header_sha256` cover the uncompressed `data.pkl` record, and header-mode
+  `bytes_read` counts the record bytes REA read, not
   ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
   `tensor_data_offset` are `null`, `data_offset` is relative to the storage
   record and `source_offset` is relative to `data.pkl`. A storage that the

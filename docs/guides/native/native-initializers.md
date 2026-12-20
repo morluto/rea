@@ -92,6 +92,21 @@ Each `entries[]` item reports:
 | `unresolved_import` | A relocation or bind against an undefined symbol                     |
 | `unresolved`        | A slot whose value this inspection cannot establish                  |
 
+Keep `slot_va` when matching ELF entries to relocations. Two load
+segments can map the same file bytes to different virtual addresses.
+For example, run `rea inspect-native-initializers program --json` on
+an image where both arrays start at file offset 512 and only the first
+virtual slot has a relative relocation.
+
+| `kind`          | `slot_file_offset` | `slot_va` | `resolution`      | `value_va` |
+| --------------- | ------------------ | --------- | ----------------- | ---------- |
+| `preinit_array` | 512                | `0x200`   | `relative_addend` | `0x100`    |
+| `init_array`    | 512                | `0x1200`  | `raw`             | `0x0`      |
+
+The relocation applies at `0x200`. The second mapping retains the
+stored zero. Grouping rows by file offset alone would lose the distinction
+and could assign the first target to both arrays.
+
 A bound import name over the 1024-byte name budget is reported as no name and
 makes the report `incomplete` with a counted limitation.
 

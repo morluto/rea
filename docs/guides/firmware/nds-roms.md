@@ -54,6 +54,23 @@ produces no overlay member. Look for the reason in the inventory
 limitations. A valid FAT file without an overlay or filesystem name
 remains available by ID, such as `fat/00000.bin` for file ID 0.
 
+## Locate an ARM9 entry in the extracted binary
+
+Complete container coverage can coexist with an entry address outside
+`arm9.bin`. Run `rea inspect-artifact game.nds --detail complete --json`
+and check the root's `arm9` fields before mapping the entry.
+
+For a directly loaded ARM9 image with an aligned ARM entry, subtract
+`ram_address` from `entry_address`. The result is an offset in `arm9.bin`.
+Check that the entire instruction fits before adding `rom_offset` to
+locate it in the cartridge.
+
+For example, take a 256-byte member loaded at `0x02000000` from ROM
+offset `0x4000`. An entry of `0x02000080` maps to member offset `0x80`
+and ROM offset `0x4080`. An entry of `0x02000800` would be `0x800`
+bytes into that member, beyond its end. In the second case, inspect
+the loader's memory mapping before assigning a file offset.
+
 ## Comparison
 
 `compare-artifacts` / `compare_artifacts` reports a metadata change for a
@@ -102,9 +119,14 @@ make coverage `unknown`. The reader names each problem in a limitation.
   Other directories can still be read, and FAT entries without usable names
   remain available by file ID.
 - A name that is not a portable path segment (`/`, `\`, `..`, non-ASCII
-  bytes, or a Windows-reserved character, trailing dot/space or device name),
-  or the same name twice in one directory, is reported, and its file is listed
-  under `fat/` instead.
+  bytes, or a Windows-reserved character, trailing dot/space or device name)
+  is reported. Its file is listed under `fat/` if the FAT entry is valid
+  and unclaimed.
+- If two files in one directory share a name, the first keeps the path.
+  For example, if file IDs 1 and 2 both have the name `a.bin` in the `data`
+  directory, look for `data/data/a.bin` and `fat/00002.bin`. The same two paths
+  can appear when ID 2 simply has no name. Check `limitations` for the
+  duplicate name and `coverage.status` for `unknown` to tell them apart.
 - An FNT name for a file ID an overlay or another directory already claimed
   is reported, and the earlier listing is kept.
 - An overlay that names a file ID another entry already claimed is reported,

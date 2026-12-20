@@ -81,10 +81,15 @@ UUID and `uuid_unknown` are retained once on that image. Resolve the reference
 when using those facts; an absent or out-of-range index leaves the image
 unknown. This avoids repeating image text for every stack frame.
 
-A present value whose JSON type differs from the documented one is never read
-as absent: it is listed in `coverage.type_mismatches` with its path, the
-expected type, and the observed type, and `coverage.status` becomes
-`partial`. A crash body without `threads` or `usedImages` is also `partial`.
+Check `coverage.type_mismatches` when a frame has `image_index: null`.
+An omitted `imageIndex` and an explicit JSON `null` both leave the lookup
+unavailable and can have `complete` coverage. A string such as `"0"` also
+leaves the lookup unavailable, but records a type mismatch and makes
+coverage `partial`. In all three cases a recorded `imageOffset` survives
+in `image_offset` while `runtime_address` stays null.
+
+A type mismatch records the field path, expected type and observed type.
+A crash body without `threads` or `usedImages` is also `partial`.
 Malformed image UUID strings likewise make coverage partial; their exact spelling
 is retained in the mismatch's `recorded_value`, while the canonical image UUID
 remains unknown. Both 32 hexadecimal digits and canonical hyphenated UUIDs are accepted.
@@ -158,6 +163,21 @@ frame reports `static_address`, the slice `__TEXT` vmaddr plus the frame's
 recorded `imageOffset`, in decimal and hexadecimal. An unjoined frame reports
 a reason instead; an unknown image UUID, an absent `imageIndex` row, and a
 frame without `imageOffset` all stay unjoined rather than treated as aligned.
+
+Check `join.frames[].status` before using a static address.
+For example, run `rea inspect-apple-ips report.ips --join-path App --json`
+with a matching armv7 UUID, an image base of `0x8000`, a Mach-O
+`__TEXT` vmaddr of `0x1000` and a frame at `imageOffset: 96`.
+Changing only the image source gives these results.
+
+| Image source | `join.status` | Frame `runtime_address.hex` | Join frame status | Static address |
+| ------------ | ------------- | --------------------------- | ----------------- | -------------- |
+| `P`          | `selected`    | `0x8060`                    | `joined`          | `0x1060`       |
+| `S`          | `selected`    | `0x8060`                    | `unjoined`        | `null`         |
+
+The second report keeps the runtime address. Check `join.limitations`
+for the shared-cache explanation before using a standalone image to
+interpret the frame.
 
 An artifact that is not a Mach-O image or FAT container reports
 `join.status: "unreadable"` with a typed reason and leaves every report fact

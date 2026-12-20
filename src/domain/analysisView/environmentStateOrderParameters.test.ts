@@ -36,6 +36,30 @@ describe("parameters that ask for an order", () => {
   );
 });
 
+describe("bracketed sort directions", () => {
+  it.each([
+    ["sort[0]", "dir", "desc"],
+    ["sorters[0]", "dir", "DESC"],
+    ["sort[0]", "direction", "descending"],
+  ])(
+    "learns the field and direction separately for %s[%s]=%s",
+    (prefix, suffix, value) => {
+      const field = `${prefix}[field]`;
+      const direction = `${prefix}[${suffix}]`;
+      expect(orderRole(field, "id")).toBe("sort");
+      expect(orderRole(direction, value)).toBe("direction");
+      expect(namesDirection(direction)).toBe(true);
+    },
+  );
+
+  it("leaves unrelated bracketed names and other sort fields alone", () => {
+    expect(namesDirection("filter[dir]")).toBe(false);
+    expect(orderRole("filter[dir]", "desc")).toBeUndefined();
+    expect(orderRole("sort[0][field]", "desc")).toBe("sort");
+    expect(orderRole("sort[1][field]", "title")).toBe("sort");
+  });
+});
+
 describe("directions", () => {
   it.each([
     "dir",

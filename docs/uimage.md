@@ -60,6 +60,19 @@ rea extract-artifact ./multi.img --occurrence-id "$component_id" --output-root "
 This writes only `selected/image-1.bin`. Extracting all three entries
 would write 23 bytes because the components overlap the stored payload.
 
+## Locate bytes after the last component
+
+Use the end of `payload.bin` to distinguish bytes inside the declared
+payload from bytes appended to the image. For example, a multi-image
+with one three-byte component uses eight bytes for the size and terminator.
+The component occupies offsets 72 through 74. Suppose two more bytes follow.
+
+- With `payload_size` 13, offsets 75 and 76 belong to `payload.bin` alone.
+  Coverage can be `complete` even though extracting `image-0.bin` omits them.
+- With `payload_size` 11, the same offsets fall outside the payload. Coverage
+  is `unknown` and the limitation identifies two bytes starting at offset 75.
+  Extracting `payload.bin` also omits them.
+
 ## Inspecting a payload after a CRC mismatch
 
 A header CRC32 mismatch makes the header malformed under either integrity
@@ -92,7 +105,7 @@ selected integrity policy applies.
 Shared artifact identity hashing has separate cost. The
 same prefix participates in the native incremental CRC32 calculation; no
 custom bytewise CRC table or full-payload buffer is retained. Remaining CRC
-reads and member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
+reads use 256 KiB chunks; member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
 directory preparation, at member open and after stream completion; metadata
 getters return the retained facts. Close joins active member
 pipelines and final validation before releasing the descriptor; failed cleanup

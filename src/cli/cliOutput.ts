@@ -6,7 +6,7 @@ import {
 } from "../cliBuiltinArguments.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
-import { formatCliOutput } from "./cliOutputFormatter.js";
+import { formatCliOutput, terminateCliOutput } from "./cliOutputFormatter.js";
 import {
   parseOutputFilter,
   type OutputFilterSelection,
@@ -50,7 +50,7 @@ export const renderCliDocument = (
 ): string =>
   format === "json" || format === "jsonl"
     ? [...jsonOutputParts(value, format, stdoutIsTerminal)].join("")
-    : `${formatCliOutput(value, format)}\n`;
+    : terminateCliOutput(formatCliOutput(value, format), format);
 
 export type CliOutputArgumentValidation =
   | { readonly ok: true }

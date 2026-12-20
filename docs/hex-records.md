@@ -48,8 +48,15 @@ record type and fixed length. The file name does not matter. A byte-order mark,
 a leading blank line or an invalid first record prevents recognition as
 `intel-hex` or `srec`. REA never searches later lines for a valid first record.
 
-If no other format matches, the CLI and MCP reject the file with
-`file_format_rejected`. On MCP, `open_binary` can select a file with a
+If no other format matches, `inspect-artifact --json` reports
+`code: "target_unavailable"` and `details.constraint: "file_format_rejected"`.
+Check `details.leading_bytes` for a newline before the first record.
+For example, `0a3a` starts with LF followed by the Intel HEX colon, and
+`0a53` starts with LF followed by the S-record marker. After a valid first
+record, blank lines contribute to `line_count` but leave `record_count`
+unchanged.
+
+On MCP, `open_binary` can select a file with a
 valid first record even if a later record is incomplete. Inspection and
 extraction then fail on the newly selected file.
 
@@ -102,6 +109,25 @@ Root `format_metadata` (`hex-records`) records:
 record establishes an address width. Start addresses are declared facts, not
 proven entry points.
 
+### Distinguish an Intel EOF offset from a start address
+
+In this Intel HEX file, both records have offset `1234`. Only the data
+record uses it to place a byte.
+
+```text
+:01123400A514
+:00123401B9
+```
+
+REA lists `0x00001234-0x00001234.bin` and reports `termination: "present"`
+with `start_address: null`. Replacing the second line with `:00000001FF`
+gives the same result.
+
+Insert `:0400000512345678E3` before the EOF record and `start_address`
+becomes 305419896 (`0x12345678`). The single region stays at `0x1234`.
+Check the region bounds before looking for code at a declared start
+address.
+
 ### Counting records across a 32-bit wrap
 
 Use the root `data_record_count` to count source data records. A single
@@ -134,7 +160,7 @@ Concatenating the extracted files in address order would put `43 44` first.
 | Line longer than 521 (Intel) or 514 (S-record) characters, excluding the line ending        | Fails before the line is decoded                                                           |
 | Intel type `06` or higher, `S4`, wrong fixed length for Intel `01`–`05` or `S5`–`S9`        | Fails                                                                                      |
 | Intel `01` or `S7`–`S9` entirely absent                                                     | Regions are returned with unknown coverage                                                 |
-| A non-blank record after termination, or a second `S0`                                      | Fails; blank lines are allowed anywhere                                                    |
+| A non-blank record after termination, or a second `S0`                                      | Fails; blank lines are allowed after the first record                                      |
 | `S5`/`S6` count different from the preceding data records                                   | Fails                                                                                      |
 | Data records after the final `S5`/`S6` count                                                | Regions are retained and a limitation identifies the count that does not cover all records |
 | Termination type not matching the data address width                                        | Reported as a limitation; the declared fact is kept                                        |

@@ -3,8 +3,9 @@
 This guide describes repository main. npm 4.1.0 includes the Windows
 native bundle; check the [release boundary](../getting-started/installation.md#released-package-and-main)
 before applying these instructions to an older published package.
-Native x86 (32-bit) PE support is available on repository main; npm releases
-through 5.0.0 admit x86-64 PE targets on Windows.
+Native x86 (32-bit) PE support shipped in npm 6.0.0; releases through 5.0.0
+admit x86-64 PE targets on Windows. Check the installed release before
+selecting an x86 target.
 
 Status: experimental Windows x64 support for the read-only P0 boundary. Windows
 package builds bundle native process, filesystem, and DACL controls. REA

@@ -42,7 +42,40 @@ response outcome (`response_code`, `response_status`, `response_reason`). Each
 entry in `stages` identifies the stage, response code and one-based source
 `line`.
 
-The request's `response_code` is the first non-null code in file order.
+The first interpreted stage in file order supplies the sampled request's
+`verb` and `username`. Later stages can contribute to `verb_counts`
+without filling those fields. For example, save these lines as
+`stages.jsonl` and run `rea inspect-artifact stages.jsonl --detail complete --json`.
+
+```jsonl
+{"auditID":"r","stage":"RequestReceived"}
+{"auditID":"r","stage":"ResponseComplete","verb":"get","user":{"username":"demo"},"responseStatus":{"code":200}}
+```
+
+The histogram counts `get` once. The single sampled request has
+`verb: null` and `username: null`, even though its `response_code` is
+200 from line 2. Check the original lines for that `auditID` before
+concluding that the log lacks a verb or user.
+
+The request's `response_code` is the first code REA can read as a safe
+integer from a JSON number in file order. Check the original
+`responseStatus.code` when a stage reports `null`. The value can be
+present but unusable.
+
+For example, suppose line 1 is `ResponseStarted` and line 2 is
+`ResponseComplete` with code 403 for the same request. Changing only the
+JSON value on line 1 gives these results.
+
+| Line 1 code        | First stage's `response_code` | Request's `response_code` | `response_code_line` |
+| ------------------ | ----------------------------- | ------------------------- | -------------------- |
+| `200.0`            | 200                           | 200                       | 1                    |
+| `"200"`            | `null`                        | 403                       | 2                    |
+| `200.5`            | `null`                        | 403                       | 2                    |
+| `9007199254740992` | `null`                        | 403                       | 2                    |
+
+All four logs have `event_count: 2` and `malformed_line_count: 0`. A
+zero malformed-line count does not establish that every code was read.
+
 `response_code_line` identifies its source even if the four-stage sample
 later drops that line. For example, a repeated `ResponseStarted` on line 4
 can supply the first code (201) and then give up its slot to

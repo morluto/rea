@@ -14,12 +14,21 @@ relative to the current directory; MCP paths must be absolute.
 
 The complete Evidence includes the artifact path, SHA-256, directory file ranges,
 and callback-array file ranges. `tls` reports the raw data range, index address,
-zero-fill size, characteristics and null-terminated callback array. Callback VAs
+zero-fill size, characteristics and any callbacks before the terminator. Callback VAs
 are hexadecimal strings to preserve 64-bit precision. RVA, mapped file offset,
 and section are derived locations; unknown mappings are `null`.
 TLS template file offsets require file-backed bytes within the declared image;
 file-alignment padding outside a section's virtual extent leaves the offset
 unknown while retaining the stored address range.
+
+When `examined_callbacks` is zero, check `tls` to distinguish three cases.
+
+- With no TLS directory, `tls` is `null`.
+- A TLS directory with `address_of_callbacks: "0x0"` has empty `callbacks`
+  and `callback_array_locations` arrays.
+- A nonzero address can point to an array whose first slot is null.
+  `callbacks` is still empty, but `callback_array_locations` records the
+  terminator's file range, four bytes for PE32 or eight bytes for PE32+.
 
 `load_config` reports fields only when its declared `Size` covers the entire
 field. MSVC x86 images often declare a 64-byte load-config data directory while
@@ -37,6 +46,21 @@ table/count, and XFG check pointer. CHPE and dynamic relocation pointers are raw
 values. The dynamic relocation table offset (DWORD) and section (WORD) are
 reported separately when `Size` covers them, including zero values; REA does
 not infer a VA from that pair or decode the target and mitigation-table entries.
+
+For example, run `rea inspect-pe-load-config app.exe --json` on a
+PE32+ image with a 64-byte directory declaration and a file-backed
+load configuration. The eight-byte security cookie pointer begins
+at byte 88 of the structure. If those bytes are all zero, changing
+the structure's own `Size` by one byte can change the result.
+
+| `load_config.directory.size` | `load_config.size` | `load_config.security_cookie` |
+| ---------------------------- | ------------------ | ----------------------------- |
+| 64                           | 95                 | `null`                        |
+| 64                           | 96                 | Object with `va: "0x0"`       |
+
+Check whether the pointer object exists before reading its
+`file_offset`. The first result leaves the pointer unknown. The
+second records a zero address with a null file offset.
 
 Guard flags retain the raw DWORD, recognized names, unknown bits, and the CFG
 entry stride. Mitigation claims derived from those flags carry

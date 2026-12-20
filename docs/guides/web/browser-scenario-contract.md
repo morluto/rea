@@ -77,6 +77,13 @@ duplicate or reserved step IDs, duplicate secret identities and
 environment-variable names, undeclared secret references, request-step
 violations, and unknown fields.
 
+Use a unique `step_id` for each action. REA reserves `scenario_start` for
+the initial state at `normalized_result.steps[0]`. If the second action
+uses that ID, both validation and capture report the input path
+`["actions", 1, "step_id"]`. Rename it to an unused ID such as
+`scenario_start_2`. The two actions then occupy step indices 1 and 2 in
+the capture, while validation reports `"actions": 2`.
+
 Validation performs no browser discovery, launch, attachment, or navigation and
 constructs no provider. It does not read secret environment variables, so a
 scenario whose declared variables are unset still validates; the missing-value
@@ -278,9 +285,19 @@ token. Other literal values are ordinary evidence; secrecy is not inferred from
 names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
-storage value still needs a declaration. Ordinary query values
-and fragments remain intact. Durable results replace resolved secret values
-with their secret references.
+storage value still needs a declaration. Durable results replace resolved
+secret values with their secret references.
+
+When the server compares raw query strings, check how the step appends
+structured `query` entries. Adding an entry named `tag` with value `x y`
+to `/items?flag&q=a%20b` produces different request targets:
+
+- A `start_url` or `goto` destination with structured entries uses form
+  encoding for the entire query: `/items?flag=&q=a+b&tag=x+y`.
+- A `request` step keeps the query in `path` and appends the encoded entry:
+  `/items?flag&q=a%20b&tag=x%20y`.
+
+A URL fragment stays in the navigation URL and is never sent to the server.
 
 The exact `start_url`, navigation destinations, and storage-seed origins define
 the inputs to a scenario; ordinary page requests are handled by the browser.
@@ -799,6 +816,20 @@ and their completeness records are not rewritten.
 browser scenario captures. Over MCP, each may instead be a retained Evidence
 reference to the capture or its summary; see
 [comparison input shapes](../../reference/mcp-contracts.md#comparison-input-shapes).
+
+For the CLI, extract `normalized_result` from each complete
+`capture-browser-scenario` reply. Passing the whole Evidence record to
+`compare-web-captures` returns `invalid_request`. For example, if you ran
+the [minimal launch example](#minimal-launch-example) twice with
+`--detail complete --json`, compare the saved replies with `jq`:
+
+```bash
+jq -e '.normalized_result' before-capture.json > before-scenario.json &&
+  jq -e '.normalized_result' after-capture.json > after-scenario.json &&
+  rea compare-web-captures before-scenario.json after-scenario.json --json
+```
+
+Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
 browser/origin capture context are returned as alignment failures. They prevent
@@ -827,6 +858,34 @@ replacements over named artifact kinds. Rules and artifact-kind lists are
 sorted canonically before application, making the same policy reproducible
 regardless of input order. Rules operate only on already-redacted durable
 capture fields and are preserved in the result.
+
+Rules run in ascending `rule_id` order. A later rule can match text inserted
+by an earlier one. For example, pass this policy with `--normalization-json`
+when comparing two DOM captures that differ only in their build label:
+
+```json
+{
+  "rules": [
+    {
+      "rule_id": "a",
+      "artifacts": ["dom"],
+      "match": "build-before",
+      "replacement": "build-after"
+    },
+    {
+      "rule_id": "b",
+      "artifacts": ["dom"],
+      "match": "build-after",
+      "replacement": "build"
+    }
+  ]
+}
+```
+
+Both labels become `build`, even if you reverse the array. Swapping the IDs
+instead runs the second replacement first. The labels then become
+`build-after` and `build`, so the comparison reports a change. Check
+`normalized_result.normalization.rules` for the applied order.
 
 Cookies, local storage, and session storage are compared as unordered inventories
 after caller literal rules apply. Enumeration order alone does not establish a

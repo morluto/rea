@@ -193,6 +193,12 @@ function initializeHomeNavigation() {
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
   document.addEventListener("toggle", schedulePosition, true);
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedulePosition);
+    entries.forEach(({ target }) =>
+      observer.observe(target, { box: "border-box" }),
+    );
+  }
   updateLayout();
 }
 
