@@ -168,6 +168,7 @@ def check_repository_links(root):
         parser = HtmlReferences()
         parser.feed(source)
         sources[path] = [reference for reference, _ in parser.references]
+        sources[path].extend(reference for reference, _ in parser.presentation_targets)
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):

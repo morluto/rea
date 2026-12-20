@@ -1943,6 +1943,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"website/public/index.html: missing repository file: {missing_sprite}",
             ])
 
+    def test_repository_checks_include_inline_svg_presentation_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            raw = "https://raw.githubusercontent.com/morluto/rea/main/website/public/"
+            paint = raw + "palette.svg#paint"
+            cursor = raw + "cursor.png"
+            (site / "index.html").write_text(
+                f'<svg><path fill="url({paint})" cursor="url({cursor}), auto"/></svg>'
+                f'<template><svg><path stroke="url({raw}inert.svg#stroke)"/></svg></template>',
+                encoding="utf-8")
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                f"website/public/index.html: missing repository file: {url}" for url in (paint, cursor)
+            ])
+            (site / "palette.svg").write_text('<svg><pattern id="paint"/></svg>', encoding="utf-8")
+            (site / "cursor.png").touch()
+            self.assertEqual(VERIFY.check_repository_links(root), [])
+
     def test_svg_presentation_urls_check_paint_and_filter_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
