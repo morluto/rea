@@ -24,6 +24,9 @@ const element = (tag, onAttribute) => ({
     this.children.push(child);
     return child;
   },
+  closest(selector) {
+    return selector === ".article-section[id]" ? this.section : null;
+  },
   addEventListener() {},
 });
 

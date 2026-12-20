@@ -629,11 +629,19 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [184, 16],
 ];
 
+const KTX2_ASTC_SFLOAT_FORMATS = { first: 1000066000, last: 1000066013 };
+const ASTC_BLOCK_BYTES = 16;
+
 const ktx2LevelAlignment = async (
   vkFormat: number,
   dfd: { readonly offset: number; readonly length: number },
   read: AssetRead,
 ): Promise<number | undefined> => {
+  if (
+    vkFormat >= KTX2_ASTC_SFLOAT_FORMATS.first &&
+    vkFormat <= KTX2_ASTC_SFLOAT_FORMATS.last
+  )
+    return ASTC_BLOCK_BYTES;
   if (vkFormat !== 0)
     return KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
   const sizeWordBytes = 4;

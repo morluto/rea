@@ -81,6 +81,15 @@ whitespace. For an exact `%key%` title, `default_title` records the matching
 default string from `extension/package.nls.json` when available within the
 manifest budget. A title such as `" %key% "` stays literal.
 
+If `default_title` is missing, check `limitations`. REA applies
+`max_manifest_bytes` separately to reading the default catalog and to the
+combined JSON string sizes of the titles it returns. Each use of a translation
+counts again. For example, suppose two commands share the only catalog
+entry, a string of 3,000 lowercase letters `a`. At 2,048 bytes the catalog
+exceeds the limit. At 4,096 bytes both commands appear but only the first
+gets a `default_title`. Retry this example with `--max-manifest-bytes 8192`
+to recover both translations.
+
 `extension_dependencies` and `extension_pack` keep both
 manifests' declared ids and a `disagreement` flag. A side is `null` when its
 manifest was missing or could not be read, and `disagreement` is only true
@@ -115,7 +124,10 @@ The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 default (16 MiB maximum); exceeding that budget fails without partial success.
 Interesting members are hashed up to 1 MiB by default (16 MiB maximum);
 exceeding that budget lists the member without a digest. Invalid ZIP input
-fails without a partial inventory.
+fails without a partial inventory. A file that ends inside the ZIP signature,
+or inside the fixed record a complete signature opens, reports `truncated` at
+offset 0 with `field: "header"`. `required_bytes` is 4 for the signature and
+the record size otherwise, for example 30 for a local file header.
 
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is

@@ -110,6 +110,26 @@ class SelfClosingStructureChecks(unittest.TestCase):
         metadata.feed(source)
         self.assertEqual(metadata.body_end_offset(source), source.index("</html>"))
 
+    def test_breadcrumb_urls_trim_edge_spaces_and_encode_filename_spaces(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = ('<p class="breadcrumb"><a href=" ../ ">Guides</a> / '
+                 '<a href="../release notes%20v2/ ">Release notes</a> / Setup</p>')
+        items = PREPARE.breadcrumb_list(trail, url)["itemListElement"]
+        self.assertEqual(items[0]["item"], "https://rea.tools/guides/")
+        self.assertEqual(items[1]["item"], "https://rea.tools/guides/release%20notes%20v2/")
+
+    def test_linked_current_breadcrumb_keeps_the_visible_trail(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = ('<p class="breadcrumb"><a href="../">Guides</a> / '
+                 '<span><a href="./" aria-current="PAGE">Quick <em>setup</em></a></span></p>')
+        data = PREPARE.breadcrumb_list(trail, url)
+        self.assertIsNotNone(data)
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Guides", "item": "https://rea.tools/guides/"},
+            {"@type": "ListItem", "position": 2, "name": "Quick setup"},
+        ])
+        self.assertIsNone(PREPARE.breadcrumb_list(trail.replace("PAGE", "false"), url))
+
     def test_self_closing_foreign_templates_do_not_hide_breadcrumbs(self):
         url = "https://rea.tools/guide/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
@@ -261,6 +281,22 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
         payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
         self.assertEqual(payload["inLanguage"], "en")
         self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
+
+
+class LanguagePickerReferenceChecks(unittest.TestCase):
+    def test_only_html_class_separators_mark_edition_specific_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guides/index.html"
+            page.parent.mkdir(parents=True)
+            source = (
+                '<details class="nav&#9;language-picker"><a data-language="en" href="../">English</a></details>'
+                '<details class="nav&nbsp;language-picker"><a data-language="python" '
+                'href="../files/demo.py">Example</a></details>'
+            )
+            result = I18N.rewrite_edition_tags(root, page, source, {"code": "fr", "dir": "ltr"})
+            self.assertIn('data-language="en" href="../"', result)
+            self.assertIn('data-language="python" href="../../files/demo.py"', result)
 
 
 class DuplicateTranslationAttributeChecks(unittest.TestCase):

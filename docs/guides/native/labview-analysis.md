@@ -110,7 +110,8 @@ the inventory identifies a block.
   `details.format: "labview-rsrc"`, the failing `offset` and `field`, and
   `details.available_bytes` and `details.required_bytes` measured from that
   offset to the enclosing file, info list, or data section. A header cut before
-  32 bytes reports `offset: 0`, `field: "header"`; a data or info range past the
+  32 bytes reports `offset: 0`, `field: "header"`, including a file that ends
+  inside the six-byte `RSRC\r\n` magic; a data or info range past the
   file names the failing range. A short block count, block header list,
   section-start table, section name, or section data reports its own start
   offset and the bytes it needs. The reader accepts complete

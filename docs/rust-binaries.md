@@ -185,7 +185,10 @@ For damaged WebAssembly framing, `inspect-rust-binary --json` returns
 that the reader crossed determines `details.failure_kind`.
 
 - `truncated` means the file ends inside the header, a section or its size
-  field. Retrieve the complete module.
+  field. Retrieve the complete module. A file cut inside the 8-byte module
+  header reports `details.field` as `header` with the available and required
+  byte counts. This includes a two- or three-byte file that matches the start
+  of the `\0asm` preamble.
 - `malformed` applies when a custom section fits in the file but its name
   or encoded name length exceeds the section, even at the end of the file.
   For example, a one-byte custom section containing only `0x80` reports

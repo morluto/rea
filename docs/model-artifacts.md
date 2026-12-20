@@ -12,8 +12,8 @@ Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
 refused as "Big-endian GGUF requires version 3". Other versions are refused
 with the four version bytes and both UINT32 interpretations, byte order
 unknown, rather than inferring big-endian from an unrecognized little-endian
-value. A file that begins with the `GGUF` magic but ends before the fixed
-24-byte header (magic, version, tensor count and metadata count) fails with
+value. A file that begins with the `GGUF` magic, or holds only its first one
+to three bytes, but ends before the fixed 24-byte header (magic, version, tensor count and metadata count) fails with
 `failure_kind: "truncated"`, `details.format: "model"`, `details.offset: 0`,
 `details.field: "header"`, `details.available_bytes`, and
 `details.required_bytes: 24`. An unsupported version in a file of at least 8
@@ -393,6 +393,12 @@ is missing. `inspect-model-artifact --json` reports `unsupported_target` with
 `details.failure_kind` set to `truncated` and `details.offset` set to `0`.
 Retrieve the complete file before checking which protocol it uses. A lone
 `0x7f`, for example, does not identify a pickle and is reported as `malformed`.
+
+A file holding only the first one to three bytes of the ZIP local header
+signature (`50 4B 03 04`) is reported as `unsupported_target` with
+`details.failure_kind` set to `truncated`, `details.field` set to `header`,
+`details.available_bytes` set to the file length, and `details.required_bytes`
+set to `4`.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 

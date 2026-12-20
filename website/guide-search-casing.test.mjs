@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-await test("Turkish guide search folds ASCII acronyms and preserves Turkish dotted i", async (t) => {
+await test("Turkish guide search preserves casing and reconciles restored input", async (t) => {
   const makeElement = () => ({
     children: [],
     events: {},
@@ -24,7 +24,9 @@ await test("Turkish guide search folds ASCII acronyms and preserves Turkish dott
     ['meta[name="guide-search" i]', { content: "/tr/guide-search.json" }],
     [".page-heading .breadcrumb", { after: (element) => (search = element) }],
   ]);
+  const view = makeElement();
   globalThis.document = {
+    defaultView: view,
     baseURI: "https://rea.example/tr/get-started/",
     documentElement: { lang: "tr" },
     getElementById: () => null,
@@ -61,4 +63,16 @@ await test("Turkish guide search folds ASCII acronyms and preserves Turkish dott
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
+
+  input.value = "ida";
+  await view.events.pageshow();
+  assert.equal(list.childElementCount, 1);
+  assert.equal(list.children[0].children[0].href.hash, "#ida");
+  const result = list.children[0];
+  await view.events.pageshow();
+  assert.equal(list.children[0], result);
+  input.value = "";
+  await view.events.pageshow();
+  assert.equal(list.childElementCount, 0);
+  assert.equal(search.children[1].textContent, "");
 });
