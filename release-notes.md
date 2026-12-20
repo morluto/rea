@@ -2264,6 +2264,7 @@
 * **website:** avoid quadratic source reference scans for repeated translation messages ([#21531](https://github.com/morluto/rea/issues/21531)) ([f73b1c0](https://github.com/morluto/rea/commit/f73b1c0e81b0a3d49272bd015f9bc48fe38e7f4f))
 * **website:** avoid reparsing escaped plain text for every translated sentence ([#21081](https://github.com/morluto/rea/issues/21081)) ([159dd83](https://github.com/morluto/rea/commit/159dd83057fe7e778ec0a36b0991ed4957a1676e))
 * **website:** avoid repeated HTML prefix copies during translation extraction ([#20943](https://github.com/morluto/rea/issues/20943)) ([47ead3e](https://github.com/morluto/rea/commit/47ead3e267c39cea37626f2e751b18b3f19d69b3))
+* **website:** avoid two full site scans in verifier regressions ([#22880](https://github.com/morluto/rea/issues/22880)) ([1170845](https://github.com/morluto/rea/commit/11708458b8e8368f0369c311b2a0ccc366256350))
 * **website:** deduplicate script paths before resolving runtime translations ([#21559](https://github.com/morluto/rea/issues/21559)) ([621c473](https://github.com/morluto/rea/commit/621c47359d47979a0a18b825a090ddb61ced45e4))
 * **website:** index active translation keys during catalog validation ([#20923](https://github.com/morluto/rea/issues/20923)) ([e0398ff](https://github.com/morluto/rea/commit/e0398ff97ffc3c69ff6197bc449c3a5ef2c1dc8d))
 * **website:** load shared templates once per synchronization pass ([#21018](https://github.com/morluto/rea/issues/21018)) ([4d318c7](https://github.com/morluto/rea/commit/4d318c77a5cd7fad46b962b0957df57a6f9793e8))
