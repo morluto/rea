@@ -20,7 +20,7 @@ from website_references import html_named_anchors, render_markdown, valid_html_i
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, guide_edition, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
-    css_references,
+    css_targets,
     declaration_urls,
     html_references,
     markdown_references,
@@ -408,7 +408,7 @@ class HtmlReferences(PageMetadata):
                 yield current
 
     def handle_stylesheet(self, text):
-        self.style_references.extend(css_references(text))
+        self.presentation_targets.extend(css_targets(text))
 
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
@@ -872,7 +872,8 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is not None:
-            check_local_references(path, label, css_references(source))
+            for reference, checks_fragment in css_targets(source):
+                check_reference(path, label, reference, checks_fragment, document_links=False)
 
     svg_ids = {}
     for path in sorted(site.rglob("*.[sS][vV][gG]")):
