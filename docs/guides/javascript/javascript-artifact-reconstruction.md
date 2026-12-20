@@ -561,6 +561,14 @@ Selected bounded text is then parsed as inert data to recover:
 - utility-process entrypoints and native `.node` binding requests without
   parsing or executing the add-on.
 
+Two `storage` nodes can name the same SQLite database. For example,
+`new Database("shared")` with `import Database from "better-sqlite3"` yields
+an `observed` constructor call with `exact` confidence. Inside a function
+whose parameter shadows `Database`, the same expression yields a separate
+`inferred` observation with `low` confidence and
+`properties.interpretation: "candidate"`. Check the binding and evidence
+before counting databases. Neither observation proves that a file was opened.
+
 Electron's `net.fetch` and `net.request` contribute network endpoint
 observations when Electron API identity proves the `net` export at the call
 site; the same method on another receiver remains a candidate. `net.fetch`
