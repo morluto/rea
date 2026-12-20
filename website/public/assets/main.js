@@ -273,7 +273,7 @@ function isPlainFragmentClick(event) {
     !event.ctrlKey &&
     !event.shiftKey &&
     !event.altKey &&
-    link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0]
+    isSameDocumentFragment(link)
   );
 }
 
@@ -335,3 +335,7 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
+
+function isSameDocumentFragment(link) {
+  return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}
