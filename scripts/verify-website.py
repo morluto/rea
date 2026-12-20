@@ -228,6 +228,7 @@ class HtmlReferences(PageMetadata):
     def __init__(self):
         super().__init__()
         self.ids = set()
+        self.foreign_ids = set()
         self.has_named_anchors = False
         self.named_anchors = ()
         self.references = []
@@ -298,7 +299,10 @@ class HtmlReferences(PageMetadata):
         if identifier is not None:
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
-            elif namespace != "html" or (
+            elif namespace != "html":
+                self.foreign_ids.add(identifier)
+                self.non_labelable_ids.add(identifier)
+            elif (
                 "-" not in tag
                 and tag not in ("button", "meter", "output", "progress", "select", "textarea")
                 and (tag != "input" or input_type == "hidden")
@@ -808,6 +812,8 @@ def check_site(site, *, edition_codes=None):
                 errors.append(f"{label}: missing commandfor target: {target}")
             elif command in ("show-modal", "close", "request-close") and target not in page.dialog_ids:
                 errors.append(f"{label}: {command} commandfor requires a dialog: {target}")
+            elif command in ("show-popover", "hide-popover", "toggle-popover") and target in page.foreign_ids:
+                errors.append(f"{label}: {command} commandfor requires an HTML element: {target}")
         for target in page.popover_targets:
             if not target:
                 errors.append(f"{label}: empty popovertarget")
