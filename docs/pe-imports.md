@@ -77,7 +77,14 @@ import tables remain inspectable. A recognized machine whose width contradicts
 the optional header is malformed.
 
 Each `imports[]` item reports the DLL name, descriptor RVAs, and named or
-ordinal functions with ILT/IAT RVAs. `delay_imports[]` reports RVA-based
+ordinal functions with their IAT slots. When `original_first_thunk_rva` is
+zero, REA reads the lookup entries from `first_thunk_rva` in the file. Each
+function then has `ilt_rva: null` and retains its `iat_rva` and `iat_va`.
+For example, a PE32+ image with two readable name imports at an IAT starting
+at `0x1040` can report slots `0x1040` and `0x1048`, complete coverage and a
+populated `imphash.md5` without a separate lookup table.
+
+`delay_imports[]` reports RVA-based
 delay-load descriptors separately. `imphash` is pefile's `get_imphash()` over
 the standard import table only; delay-load rows do not participate. Ordinal
 imports use pefile's ordinal name tables and otherwise its `ord<decimal>`
