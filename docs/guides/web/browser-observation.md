@@ -162,7 +162,17 @@ correspondence merely from their different retained registrations.
 
 - `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
 - `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
-- The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
+- The CLI comparison commands accept captures and screenshot artifacts as
+  inline JSON or JSON file paths. Use files for screenshot artifacts and
+  scenario captures, whose embedded PNG bytes can exceed the host's
+  command-line length limit.
+- Only recorded browser scenarios accept a normalization policy as inline
+  JSON or a file path. When reusing a scenario comparison script for passive
+  page inspections, remove `--normalization-json` entirely. Even
+  `--normalization-json '{"rules":[]}'` returns `invalid_request` with
+  `details.issues[0].path` set to `["normalizationJson"]` for a valid page
+  pair. In MCP, omit `normalization` when sending `before` and `after`.
+  Supply it only with `before_scenario` and `after_scenario`.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
 - For MCP tools that accept `detail`, omitting it can return a retained summary with `delivery` metadata when the complete Evidence exceeds the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). Request `detail: "complete"` for inline Evidence with its ID. Selected summary views return a projection and retain the complete parent Evidence. Export session Evidence with `export_evidence_bundle`.
 
