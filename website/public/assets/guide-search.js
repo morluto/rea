@@ -137,6 +137,8 @@ function foldGuideCharacters(text) {
     .replaceAll(/[\uFF01-\uFF5E\uFF61-\uFF9F]+/gu, (run) =>
       run.normalize("NFKC"),
     )
+    .replaceAll("\u0d4d\u200c", "\u0d4d")
+    .replaceAll(/\s?[?؟]/gu, "?")
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 

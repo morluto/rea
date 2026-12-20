@@ -100,7 +100,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().convert_soup(main)
 
     def convert_img(self, el, text, parent_tags):
-        if not parent_tags.isdisjoint(("th", "td")):
+        if not parent_tags.isdisjoint(("th", "td")) or ("a" in parent_tags and el.get("alt")):
             parent_tags = parent_tags - {"_inline"}
         return super().convert_img(el, text, parent_tags)
 

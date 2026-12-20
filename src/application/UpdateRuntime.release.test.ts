@@ -1,5 +1,8 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
@@ -31,6 +34,31 @@ const lookup = async (
     probe.mockRestore();
   }
 };
+
+it("disables workspace selection for both global npm installation probes", async () => {
+  const prefix = await createTestTempDirectory("rea-npm-global-");
+  const root = join(prefix, "node_modules");
+  const packageRoot = join(root, PRODUCT_IDENTITY.packageName);
+  await mkdir(packageRoot, { recursive: true });
+  const host = systemUpdateHost(packageRoot, prefix, {
+    BUN_INSTALL_GLOBAL_DIR: join(prefix, "bun"),
+    npm_config_workspaces: "true",
+  });
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValueOnce(ok(root))
+    .mockResolvedValueOnce(ok(prefix));
+  try {
+    expect(await host.installation()).toMatchObject({ manager: "npm", prefix });
+    expect(probe.mock.calls.map(([command]) => command)).toEqual([
+      ["npm", "root", "--global", "--workspaces=false"],
+      ["npm", "prefix", "--global", "--workspaces=false"],
+    ]);
+  } finally {
+    probe.mockRestore();
+    await host.close?.();
+  }
+});
 
 describe("npm latest release metadata", () => {
   it.each(['"6.0.0"', '[\n  "6.0.0"\n]\n'])(
@@ -96,6 +124,7 @@ describe("npm latest release metadata", () => {
       "npm",
       "view",
       "--global",
+      "--workspaces=false",
       "--prefix",
       installation.prefix,
       `${PRODUCT_IDENTITY.packageName}@latest`,
@@ -109,6 +138,7 @@ describe("npm latest release metadata", () => {
       "npm",
       "view",
       "--global",
+      "--workspaces=false",
       `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
