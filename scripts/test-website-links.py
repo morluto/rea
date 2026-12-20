@@ -492,6 +492,17 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 self.assertIn("empty ref", report["reason"])
                 lookup.assert_not_called()
 
+    def test_symlink_evidence_does_not_confirm_a_github_directory(self):
+        sha = "a" * 40
+        for route, expected in (("tree", "unknown"), ("blob", "ok"), ("raw", "ok")):
+            with self.subTest(route=route), patch.object(
+                AUDIT, "github_api", return_value={"type": "symlink", "target": "../docs"}
+            ):
+                report = AUDIT.probe_url(f"https://github.com/example/project/{route}/{sha}/link")
+                self.assertEqual(report["status"], expected)
+                if route == "tree":
+                    self.assertIn("symlink", report["reason"])
+
     def test_github_tree_routes_require_a_directory(self):
         sha = "a" * 40
         base = f"https://github.com/example/project/tree/{sha}"

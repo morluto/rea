@@ -30,7 +30,6 @@ import {
 import {
   CLI_DOCUMENT_OUTPUT_FORMATS,
   readCliOutputArguments,
-  renderCliDocument,
   renderCliOutputArgumentError,
   validateReportOutput,
 } from "./cliOutput.js";
@@ -172,24 +171,16 @@ const createRegistrationPresentation = (
   const result =
     providedOutput ??
     createCliResultOutput(output, cliResultDestination(options.stdout));
-  result?.begin(output);
+  if (result === undefined)
+    throw new Error("Admitted CLI output has no output owner");
+  result.begin(output);
   const document = async (value: unknown, failure = false) => {
-    const handled = await result?.write(value, {
+    await result.write(value, {
       command: "mcp add",
       duration: duration(),
       failure,
     });
-    if (!handled) {
-      write(
-        renderCliDocument(
-          value,
-          output.format,
-          result?.isTerminal ?? process.stdout.isTTY === true,
-        ),
-      );
-      await providedOutput?.finish();
-    }
-    if (result?.error !== undefined) fail();
+    if (result.error !== undefined) fail();
   };
   return {
     write,

@@ -801,3 +801,17 @@ await test("HTML precondition and range errors vary with the requested represent
     assert.equal(html.headers.get("Vary"), "Origin, Accept");
   }
 });
+
+await test("duplicate weights invalidate only the affected Accept range", async () => {
+  for (const [accept, body] of [
+    ["text/markdown;q=1;q=0, text/html;q=0.5", "<h1>Guide</h1>"],
+    ["text/html;q=1;Q=0, text/markdown;q=0.5", "# Guide"],
+    ["text/markdown;q=0;q=1, text/html;q=0, */*;q=1", "# Guide"],
+    ["text/markdown;q=1;q, text/html;q=0.5", "<h1>Guide</h1>"],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(await response.text(), body, accept);
+  }
+});

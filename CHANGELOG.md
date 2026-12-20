@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
+
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
@@ -13,9 +15,13 @@
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
+- Keep global npm updates working when the user enables workspaces in their npm configuration. [#22874](https://github.com/morluto/rea/pull/22874). Thanks @Plastic-time.
+
 - Prevent Knip from caching unresolved CLI and worker imports in an unbuilt checkout. [#22673](https://github.com/morluto/rea/pull/22673). Thanks @Plastic-time.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
+
+- Refresh the CLI update notice when the selected npm registry changes. [#22870](https://github.com/morluto/rea/pull/22870). Thanks @Plastic-time.
 
 - Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
 
@@ -63,13 +69,21 @@
 
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.
 
+- Omit successful `rea mcp add` reports and schemas when a TOON token window selects a missing field. [#22881](https://github.com/morluto/rea/pull/22881). Thanks @Plastic-time.
+
 - Skip main JavaScript source analysis when cancellation arrives during preload analyzer cleanup.
 
 - Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
 
 - Report cancellation during JavaScript artifact reader cleanup before classifying the input.
 
+- Optionally return Apktool's decoded resource ID declarations in the Android resource inspection result.
+
 - Mark Android boot and vendor-boot image coverage unknown when trailing bytes are not decoded as an AVB footer. Thanks @Plastic-time.
+
+- Report APK native library ABI directories in Android application graph results.
+
+- Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
 
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
@@ -94,6 +108,8 @@
 - Include tests that reference a changed file through a module URL with a query or fragment in CI test selection. [#22368](https://github.com/morluto/rea/pull/22368). Thanks @Plastic-time.
 
 - Include tests that read fixture URLs with template expressions in affected-test plans. Keep the full test plan when exact fixture coverage is unknown. [#22360](https://github.com/morluto/rea/pull/22360). Thanks @MalikAhed.
+
+- Validate JVM Code exception_table bounds and catch_type references before reporting method bytecode present. Thanks @Plastic-time.
 
 - Skip unrelated source files when discovering numeric environment limits in the CI guard. [#22176](https://github.com/morluto/rea/pull/22176). Thanks @Plastic-time.
 
@@ -1074,6 +1090,8 @@
 - Report truncated bFLT headers with their available and required byte counts once the format is recognized. [#20926](https://github.com/morluto/rea/pull/20926). Thanks @2SinceJuly.
 
 - Report iNES ROMs with recognized magic and an incomplete header as truncated. [#21466](https://github.com/morluto/rea/pull/21466). Thanks @XiaoBinGan.
+
+- Report a truncated iNES header when a `.nes` file ends inside the NES signature. [#22842](https://github.com/morluto/rea/pull/22842). Thanks @XiaoBinGan.
 
 - Preserve Markdown link destinations and visible labels when link text contains brackets or backslashes. [#21070](https://github.com/morluto/rea/pull/21070). Thanks @ShuaixinHuang.
 

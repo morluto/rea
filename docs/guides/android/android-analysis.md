@@ -686,9 +686,23 @@ summary's `normalized_result.parent_evidence_id`:
 ```
 
 The projection reports exact component paths and hashes, runtime-family hints,
-and path-based bridge hypotheses. File and slice occurrences supply component
-endpoints; directory trees and symlinks retain their identities in the source
-inventory without being classified as code files. It does not decode DEX or
+and path-based bridge hypotheses. Each native library includes its
+`abi_directory` from the stored path of a direct APK member named
+`lib/<abi>/<name>.so`. A null value means the member does not establish that
+directory. The field preserves the stored spelling. Inspect the binary to
+establish its machine architecture.
+
+When a projected `path` looks like a direct library but `abi_directory`
+is null, check the occurrence's `source_path` in the complete inventory.
+For example, two APKs can both show `lib/arm64-v8a/libsample.so` in the
+graph. A ZIP entry stored under that exact name reports `arm64-v8a`.
+An entry stored as `./lib/arm64-v8a/libsample.so` retains the leading
+`./` in `source_path` and reports null. The logical path drops the prefix,
+so splitting the graph path would assign the same ABI directory to both.
+
+File and slice occurrences supply component endpoints. Directory trees and
+symlinks retain their identities in
+the source inventory without being classified as code files. It does not decode DEX or
 claim observed runtime calls. DEX/JVM runtime hints summarize the classified
 bytecode component lists. Framework hints match complete native library names,
 such as

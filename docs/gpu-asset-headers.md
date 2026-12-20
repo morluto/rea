@@ -61,7 +61,8 @@ Detection reads the bytes, so the file name does not matter:
   and the supercompression scheme (`none`, `BasisLZ`, `Zstandard`, `ZLIB`).
   The root also reports the DFD, KVD and SGD extents and the level index
   (offset, length and uncompressed length per level). Each non-empty extent
-  and each level is a region.
+  and each level within the file is a region. A level index entry can
+  survive even when its region is omitted.
 
 ## Declared extents that disagree
 
@@ -83,6 +84,14 @@ disagreement is reported as a fact, not a refusal:
   such as UASTC, the texel block size comes from `bytesPlane0` when the DFD
   declares a complete Khronos basic descriptor of a supported version.
   Declared regions that fit within the file still list.
+
+For example, consider a 212-byte KTX2 file whose DFD ends at offset 148.
+Set the only level's stored length to zero. With an offset of 148,
+`levels/0.bin` is present with `declared_size: 0` and the remaining 64
+bytes give `extent_check: "trailing-bytes"`. Move that offset to 216 and
+`levels[0]` still records the zero length, but the member disappears and
+`extent_check` becomes `truncated`. Check the member list before selecting
+a level for extraction.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 

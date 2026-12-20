@@ -13,6 +13,36 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+cliTest.for([
+  { kind: "report", flags: ["--token-limit", "1"] },
+  { kind: "schema", flags: ["--schema", "--token-offset", "0"] },
+])(
+  "mcp add omits the full $kind for an empty TOON window",
+  async ({ flags }, { cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-window-");
+    const environment = await registrationEnvironment(home);
+    const result = await cli.run({
+      arguments: [
+        "mcp",
+        "add",
+        "--agent",
+        "cursor",
+        "--command",
+        "node example.js",
+        "--format",
+        "toon",
+        "--filter-output",
+        "missing",
+        ...flags,
+      ],
+      cwd: home,
+      environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  },
+);
+
 cliTest(
   "mcp add keeps help and version available with JSON Lines selected",
   async ({ cli }) => {

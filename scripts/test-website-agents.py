@@ -352,6 +352,7 @@ class AgentPublishingChecks(unittest.TestCase):
                             '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
                             '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Split on <code>&#9;</code> or match <samp>&#9;name&#9;</samp>.</p>'
+                            '<p>Compare <samp>&nbsp;trace&nbsp;</samp>.</p>'
                             '<p>Use <code> </code> as a delimiter.</p><pre><code>  x</code></pre>'
                             '</section></main></body></html>')
             prepare_markdown(site)
@@ -359,7 +360,7 @@ class AgentPublishingChecks(unittest.TestCase):
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html5lib")
                 self.assertEqual([node.text for node in rendered.select("p code")], [
-                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", "\t", "\tname\t", " ",
+                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", "\t", "\tname\t", "\u00a0trace\u00a0", " ",
                 ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 
@@ -484,13 +485,14 @@ class AgentPublishingChecks(unittest.TestCase):
             reference.write_text("Second revision")
             self.assertNotEqual(build()["digest"], before["digest"])
 
-    def test_table_images_survive_download_and_section_copy(self):
+    def test_heading_and_table_images_survive_download_and_section_copy(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main>'
-                            '<section class="article-section" id="demo"><h2>Guide</h2>'
+                            '<section class="article-section" id="demo"><h2>Guide '
+                            '<a href="status/"><img src="build status.svg" alt="Build status"></a></h2>'
                             '<table><tr><th><img src="key.png" alt="Key"></th><th>Result</th></tr>'
                             '<tr><td><a href="full.png"><img src="small chart.png" alt="A | B"></a></td>'
                             '<td>Ready</td></tr></table></section></main></body></html>')
@@ -500,6 +502,9 @@ class AgentPublishingChecks(unittest.TestCase):
             base = "https://rea.tools/guides/demo/"
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(parser.render(content), "html.parser")
+                self.assertEqual(rendered.select_one("h2 a")["href"], base + "status/")
+                self.assertEqual([img["src"] for img in rendered.select("h2 img")], [base + "build%20status.svg"])
+                self.assertEqual(rendered.select_one("h2 img")["alt"], "Build status")
                 self.assertEqual([img["src"] for img in rendered.select("table img")],
                                  [base + "key.png", base + "small%20chart.png"])
                 self.assertEqual(rendered.select_one("td a")["href"], base + "full.png")
