@@ -32,6 +32,7 @@ from website_references import (
     srcset_candidates,
     svg_css_targets,
     svg_presentation_targets,
+    svg_style_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
@@ -323,7 +324,10 @@ class HtmlReferences(PageMetadata):
         if namespace == "svg":
             self.presentation_targets.extend(svg_presentation_targets(attributes))
         if style := attributes.get("style"):
-            self.style_references.extend(declaration_urls(style))
+            if namespace == "svg":
+                self.presentation_targets.extend(svg_style_targets(style))
+            else:
+                self.style_references.extend(declaration_urls(style))
         if namespace == "html":
             if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
                 self.textless_ids[identifier] = tag
@@ -633,6 +637,9 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
         return
     try:
         guides = json.loads(source, parse_constant=reject_json_constant, object_pairs_hook=guide_object)
+    except RecursionError:
+        errors.append(f"{label}: JSON nesting exceeds the decoder limit")
+        return
     except ValueError as error:
         errors.append(f"{label}: invalid JSON: {error}")
         return
@@ -870,9 +877,8 @@ def check_site(site, *, edition_codes=None):
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
     indexable, metadata_errors = check_search_metadata(
-        site, search_pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
     )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors

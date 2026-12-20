@@ -250,10 +250,21 @@ SVG_URL_PRESENTATION_ATTRIBUTES = {
 }
 
 
-def _declaration_url_tokens(components):
+def _declaration_targets(components):
     for item in parse_blocks_contents(components, skip_comments=True, skip_whitespace=True):
         if item.type == "declaration":
-            yield from _css_component_url_tokens(item.value)
+            for token in _css_component_url_tokens(item.value):
+                yield item.lower_name, token
+
+
+def _declaration_url_tokens(components):
+    for _, token in _declaration_targets(components):
+        yield token
+
+
+def svg_style_targets(style):
+    for name, token in _declaration_targets(style):
+        yield token.value, name in SVG_URL_PRESENTATION_ATTRIBUTES and name != "cursor"
 
 
 def declaration_urls(declaration):
@@ -306,8 +317,7 @@ def svg_css_targets(root):
             for reference in css_references("".join(element.itertext())):
                 yield reference, False
         if style := element.get("style"):
-            for reference in declaration_urls(style):
-                yield reference, False
+            yield from svg_style_targets(style)
         yield from svg_presentation_targets(element.attrib)
 
 

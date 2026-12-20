@@ -1811,6 +1811,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
+    def test_sync_mixed_case_html_matches_sitemap_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            page = site / "Guide.HtMl"
+            page.write_text("    <!-- website:footer:start -->\n    <!-- website:footer:end -->")
+            with patch.object(website_i18n, "languages", return_value=[]), patch.object(
+                WEBSITE, "shared_blocks", return_value={"footer": "Updated\n"}
+            ):
+                with self.assertRaisesRegex(ValueError, "Guide.HtMl"):
+                    WEBSITE.sync_pages(root, check=True)
+                self.assertEqual(WEBSITE.sync_pages(root), [page])
+                self.assertIn("Updated", page.read_text())
+                self.assertEqual(WEBSITE.sync_pages(root), [])
+            PREPARE.prepare_sitemap(site)
+            self.assertIn("Guide.HtMl", (site / "sitemap.xml").read_text())
+            self.assertFalse(any(e.startswith("sitemap.xml:") for e in VERIFY.check_site(site)[3]))
+
     def test_sync_rolls_back_earlier_pages_when_a_later_page_is_locked(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2218,6 +2237,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "cursor.png").touch()
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
+    def test_svg_style_paint_in_inline_svg_checks_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="ok"/><path style="fill:url(#missing);stroke:url(#ok)"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e],
+                             ["index.html: missing HTML fragment: #missing"])
+
+    def test_svg_style_paint_checks_local_and_external_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "colors.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="ok"/></svg>')
+            (site / "icon.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:url(#missing);'
+                'stroke:url(colors.svg#lost);filter:url(colors.svg#ok);cursor:url(colors.svg#point),auto"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if e.startswith("icon.svg:")], [
+                "icon.svg: missing SVG fragment: #missing",
+                "icon.svg: missing SVG fragment: colors.svg#lost",
+            ])
+
     def test_svg_presentation_urls_check_paint_and_filter_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2434,6 +2475,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertCountEqual([call.args[0] for call in probe.call_args_list], [
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
+
+    def test_guide_search_depth_failure_keeps_other_edition_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for lang, edition in (("en", site), ("fr", site / "fr")):
+                edition.mkdir(exist_ok=True)
+                (edition / "index.html").write_text(
+                    f'<html lang="{lang}"><head><meta name="guide-search" content="guide-search.json"></head></html>'
+                )
+            (site / "guide-search.json").write_text("{}")
+            (site / "fr/guide-search.json").write_text("[]")
+            decode = json.loads
+
+            def limited_decode(source, **kwargs):
+                if source == "[]":
+                    raise RecursionError
+                return decode(source, **kwargs)
+
+            with patch.object(VERIFY.json, "loads", side_effect=limited_decode):
+                errors = VERIFY.check_site(site)[3]
+            self.assertTrue(any(e.startswith("fr/guide-search.json:") and "nesting" in e for e in errors))
+            self.assertIn("guide-search.json: expected a list of guides", errors)
 
     def test_guide_search_checks_each_language_index(self):
         with tempfile.TemporaryDirectory() as directory:

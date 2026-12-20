@@ -11,7 +11,7 @@ from urllib.parse import quote, urljoin
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 from markdownify import MarkdownConverter
 import yaml
 
@@ -59,8 +59,8 @@ def escape_markdown_label(text):
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
-def escape_dash_lines(text):
-    return re.sub(r"^([ \t]*)(?=-(?:[ \t]*-){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
+def escape_separator_lines(text):
+    return re.sub(r"^([ \t]*)(?=(?:=+|--|-(?:[ \t]*-){2,})[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
 
 
 class ReadingMarkdown(MarkdownConverter):
@@ -80,18 +80,23 @@ class ReadingMarkdown(MarkdownConverter):
             text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
-                text = escape_dash_lines(text)
+                text = escape_separator_lines(text)
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
-        if main.select_one("code[hidden]") is not None:
+        inline_code = ("code", "kbd", "samp")
+        if main.find(inline_code, hidden=True) is not None:
             main = copy(main)
-        for code in main.find_all("code"):
+        for code in main.find_all(inline_code):
             if code.parent is None or code.find_parent("pre") is not None:
                 continue
-            while getattr(code.next_sibling, "name", None) == "code":
-                sibling = code.next_sibling.extract()
-                code.extend(list(sibling.contents))
+            while (sibling := code.next_sibling) is not None:
+                if isinstance(sibling, Comment):
+                    sibling.extract()
+                elif sibling.name in inline_code:
+                    code.extend(list(sibling.extract().contents))
+                else:
+                    break
         return super().convert_soup(main)
 
     def convert_img(self, el, text, parent_tags):
@@ -101,7 +106,7 @@ class ReadingMarkdown(MarkdownConverter):
 
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
-            text = escape_dash_lines(text)
+            text = escape_separator_lines(text)
         return super().convert_p(el, text, parent_tags)
 
     def convert_hN(self, n, el, text, parent_tags):
@@ -127,6 +132,8 @@ class ReadingMarkdown(MarkdownConverter):
         delimiter = "`" * (longest + 1)
         padding = " " if text.strip(" ") else ""
         return f"{delimiter}{padding}{text}{padding}{delimiter}"
+
+    convert_kbd = convert_samp = convert_code
 
     def convert_br(self, el, text, parent_tags):
         if "pre" in parent_tags:
@@ -273,7 +280,7 @@ def prepare_markdown(site):
         return (
             tag.name in excluded_tags
             or "home-page-nav" in tag.get("class", ())
-            or tag.get("aria-hidden") == "true"
+            or tag.get("aria-hidden", "").lower() == "true"
         )
 
     indexes = {}

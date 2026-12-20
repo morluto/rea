@@ -72,7 +72,24 @@ on either check is `does_not_match`. A match on either check, with no
 mismatch, is `matches`. If neither check can run, the status is
 `cannot_verify`. `candidate.debug_info` and `candidate.symtab` say whether
 those sections are present, and the legacy compressed `.zdebug_info` name
-also counts, so the result shows what the file would add.
+also counts. A section name alone cannot establish that its contents decode.
+
+### Check what a matching candidate contains
+
+Before using a match for source or symbol lookup, read `candidate.format`,
+`candidate.debug_info` and `candidate.symtab`. Two candidates can both
+return `verification.status: "matches"` and differ in the information
+available for debugging.
+
+For example, when the image supplies only a GNU build-id, a stripped ELF
+and a separate debug ELF with that ID both pass the build-id check. The
+stripped file can report `absent` for both sections while the debug file
+reports `present` for both. When the image supplies only a debuglink CRC32,
+even a non-ELF file with that CRC32 passes the linkage check. In that case
+`candidate.format` is `null` and both section fields report `not_elf`.
+Choose another candidate if you need an ELF with debug information.
+
+### Check a malformed name
 
 If `debuglink.reason` is `debuglink_empty_name`, check `debuglink.crc32_hex`.
 An empty name makes `debuglink.status` report `malformed`, but the section
@@ -81,6 +98,8 @@ empty even when an explicit `--candidate-path` yields
 `verification.status: "matches"`. Check `verification.crc32.status` for
 `match` or `mismatch`. If the image supplies neither a CRC32 nor a build-id,
 the candidate's observed CRC32 alone leaves the result at `cannot_verify`.
+
+### Check candidate size and decoding limits
 
 The candidate is streamed in bounded chunks, so its size is not limited by
 `max_file_bytes`. A candidate within `max_file_bytes` is also decoded for its
