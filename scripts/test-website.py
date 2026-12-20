@@ -5374,6 +5374,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn("Preview published", notes)
             self.assertIn(str(backup), notes)
 
+    def test_preview_cleanup_keeps_the_build_error_and_recovery_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "version").write_text("previous")
+            (root / "website/public").mkdir()
+            with (
+                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}]),
+                patch.object(shutil, "rmtree", side_effect=PermissionError("cleanup denied")),
+                self.assertRaisesRegex(ValueError, "invalid page") as caught,
+            ):
+                build_translations(root, site, finalize=unittest.mock.Mock(side_effect=ValueError("invalid page")))
+            retained, = site.parent.glob(".i18n-*")
+            self.assertIn(str(retained), caught.exception.__notes__[0])
+            self.assertIn("cleanup denied", caught.exception.__notes__[0])
+            self.assertEqual((site / "version").read_text(), "previous")
+
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
