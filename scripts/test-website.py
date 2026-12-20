@@ -4387,6 +4387,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
             selector, _ = language_markup(root, "index.html")
             self.assertIn('aria-label="English (US)"', selector)
 
+    def test_language_inventory_keeps_root_readme_with_english(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory = root / "website/locales/languages.json"
+            inventory.parent.mkdir(parents=True)
+            (root / "README.md").touch()
+            translated = "docs/readme/README_fr.md"
+            (root / translated).parent.mkdir(parents=True)
+            (root / translated).touch()
+            items = [
+                {"code": "en", "name": "English", "dir": "ltr", "readme": translated},
+                {"code": "fr", "name": "French", "dir": "ltr", "readme": "README.md"},
+            ]
+            inventory.write_text(json.dumps(items))
+            with self.assertRaisesRegex(ValueError, "English.*README.md"):
+                languages(root)
+            items[0]["readme"], items[1]["readme"] = "README.md", translated
+            inventory.write_text(json.dumps(items))
+            self.assertEqual(languages(root), items)
+
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
