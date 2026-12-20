@@ -2166,3 +2166,32 @@ describe("array fields a view lists sorted", () => {
     });
   });
 });
+
+describe("served document patches answered with the patch", () => {
+  const document = (theme: string) => ({ theme, lang: "en" });
+  const settings = () =>
+    servedFrom([
+      ["GET", "/api/settings", document("light")],
+      ["PATCH", "/api/settings", { theme: "dark" }, 200, { theme: "dark" }],
+      ["GET", "/api/settings", document("dark")],
+    ]);
+
+  it("serves the recorded patch and its read", () => {
+    const served = settings();
+    expect(
+      served.answer("patch_settings", { body: { theme: "dark" } }).body,
+    ).toEqual({ theme: "dark" });
+    expect(served.answer("get_settings").body).toEqual(document("dark"));
+  });
+
+  it.each([{ body: { theme: "blue" } }, { body: {} }, {}])(
+    "refuses %j without changing the stored document",
+    (args) => {
+      const served = settings();
+      const before = served.snapshot();
+      expect(served.call("patch_settings", args).ok).toBe(false);
+      expect(served.snapshot()).toBe(before);
+      expect(served.answer("get_settings").body).toEqual(document("light"));
+    },
+  );
+});

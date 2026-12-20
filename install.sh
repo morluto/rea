@@ -125,6 +125,7 @@ main() {
 
   install_args=(install --global)
   if [ "$platform" = "Linux" ]; then
+    [[ "${HOME:-}" = /* ]] || fail "Set HOME to the absolute path of your home folder, then run the installer again."
     install_args+=(--prefix "$HOME/.local")
     install_bin="$HOME/.local/bin/rea"
   else
