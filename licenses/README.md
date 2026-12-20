@@ -39,6 +39,10 @@ The `incur@0.6.1` notice remains for the CLI code derived from that release,
 even though Incur is no longer an npm dependency. Its preserved MIT text and
 the copyright headers in the derived source remain unchanged. Other remaining
 runtime archive identities and notices are unchanged by this removal.
+When retaining code from a removed dependency, document the reason here and
+add its exact identity to `retainedSourceNotices` in
+`scripts/generate-third-party-inventory.mjs`. The check requires those notices
+and rejects sections outside the runtime, build helper and retained source sets.
 
 For releases that omit original documents, the collection uses pinned upstream
 texts, embedded source/README license sections, or the same release's parent

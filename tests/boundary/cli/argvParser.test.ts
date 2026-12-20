@@ -2,6 +2,7 @@ import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { cliJsonText } from "../../../src/cli/cliJsonOption.js";
 import { cliDecimalField } from "../../../src/cli/options.js";
 
 const schemas = {
@@ -303,6 +304,36 @@ describe("parseCliArgv", () => {
           message: 'Invalid option: expected one of "a"|"b"',
         },
       ],
+    });
+  });
+
+  it("distinguishes supplied and omitted fields inside decoded JSON options", () => {
+    const rows = z.array(z.object({ count: z.int().positive() }));
+    const selected = {
+      options: z.object({
+        rows: cliJsonText("Supply JSON", rows).describe("Selected rows"),
+      }),
+    };
+    expect(z.toJSONSchema(selected.options)).toEqual(
+      z.toJSONSchema(z.object({ rows: rows.describe("Selected rows") })),
+    );
+    const invalid = failure(
+      ["--rows", '[{"count":0},{},{"count":null}]'],
+      selected,
+    );
+    expect(invalid).toMatchObject({
+      kind: "validation",
+      fieldErrors: [
+        { path: "rows.0.count", code: "too_small", missing: false },
+        { path: "rows.1.count", code: "invalid_type", missing: true },
+        { path: "rows.2.count", code: "invalid_type", missing: false },
+      ],
+    });
+    expect(failure(["--rows", "{"], selected)).toMatchObject({
+      fieldErrors: [{ path: "rows", missing: false, message: "Supply JSON" }],
+    });
+    expect(bound(["--rows", '[{"count":1}]'], selected).options).toEqual({
+      rows: [{ count: 1 }],
     });
   });
 

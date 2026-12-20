@@ -158,6 +158,7 @@ absolute block still needs its declared block numbers.
 | Not-main-flash blocks (`0x1`)                                 | Excluded from regions; their count and payload byte count are reported; coverage is unaffected |
 | File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
 | MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |
+| Nonzero bytes after the payload of an ordinary block (below)  | Not examined; coverage is unknown and a limitation names the byte count and the first offset   |
 
 After recognition, REA excludes and reports individual blocks with invalid
 framing. Each block carries its own framing and address, so its neighbours
@@ -172,6 +173,12 @@ pages, whose MD5 a flashing tool compares to skip writing. Producers also
 disagree on its place: the specification puts it in the last 24 bytes of the
 data area, while esptool v4.12.0 and v5.6.0 write it right after a shorter final
 payload, so those 24 bytes hold zeros or part of that structure.
+
+The specification pads the rest of the 476-byte data area with zeros.
+File-container blocks store their file name there, and MD5 and extension-tag
+blocks store their structures there. In every other block, not-main-flash
+blocks included, a nonzero byte after the payload is data that REA does not
+read.
 
 ## DfuSe regions and metadata
 
