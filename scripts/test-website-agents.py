@@ -1085,6 +1085,22 @@ class AgentPublishingChecks(unittest.TestCase):
                     self.assertEqual(list(markdown_references(content)), ["https://rea.tools/next/"])
                     self.assertIn(marker, BeautifulSoup(MarkdownIt().render(content), "html.parser").get_text())
 
+    def test_ordered_list_start_cannot_abort_markdown_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo">'
+                            '<h2>Steps</h2><ol start="²"><li>Begin</li></ol>'
+                            '<p>Reset</p><ol start="1234567890"><li>Retry</li></ol>'
+                            '<p>Continue</p><ol start="  +4"><li>Finish</li></ol></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                self.assertIn("1. Begin", content)
+                self.assertIn("1. Retry", content)
+                self.assertIn("4. Finish", content)
+
     def test_numeric_examples_remain_paragraphs_alongside_real_lists(self):
         from website_references import parse_markdown, render_markdown
 
