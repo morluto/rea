@@ -73,6 +73,20 @@ constants are skipped without being decoded, so an undecodable string constant
 is not a limitation. A tag outside the set the version writes is refused as
 malformed.
 
+### Compare chunks with matching instruction arrays
+
+Compare the original chunks as well as their extracted `code.bin` files.
+The same instructions can refer to different values at the same constant
+index. A matching `constants` count only tells you how many entries each
+prototype declares.
+
+For example, take two Lua 5.4 chunks with three identical instructions and
+one string constant in the main prototype. Change only `alpha` to `bravo`.
+Both inventories report `instructions: 3` and `constants: 1`, and both
+extractions produce the same 12 bytes in `prototypes/0000/code.bin`.
+Keep the original chunks for a version-aware reader that can resolve the
+constant referenced by an instruction.
+
 ## Layout differences
 
 The four versions differ in the ways the reference `lundump.c` differs, and

@@ -61,6 +61,7 @@ const PORTABLE_CI_REPORTERS = new Set([
 const STATIC_CODE_ONLY_INPUTS = [
   "scripts/ci/duplicate-report-path.mjs",
   "scripts/ci/static-check-report.mjs",
+  "scripts/ci/static-task-context.*",
   "scripts/lib/module-layers.baseline.json",
   "scripts/lib/module-layers.*",
   "scripts/lib/module-boundaries.*",
