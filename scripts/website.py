@@ -86,7 +86,7 @@ def read_contributors(path):
 
 
 def contributor_id(person):
-    identity = person.get("id")
+    identity = person.get("id") if isinstance(person, dict) else None
     if type(identity) is not int or identity <= 0:
         raise ValueError("Contributor IDs must be unique positive integers")
     return identity
@@ -222,9 +222,9 @@ def collect_contributors():
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
-            profiles = {contributor_id(node["user"]): node["user"] for node in authors["nodes"] if node["user"]}
+            profiles = {contributor_id(node["user"]): node["user"] for node in authors["nodes"] if node["user"] is not None}
             author = primary.pop(sha)
-            if author:
+            if author is not None:
                 profiles[contributor_id(author)] = author
             for identity, profile in profiles.items():
                 person = people.setdefault(identity, {**profile, "commits": 0})

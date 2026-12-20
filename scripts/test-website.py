@@ -1911,6 +1911,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         ):
             WEBSITE.collect_contributors()
 
+    def test_malformed_contributor_profiles_are_not_anonymous(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        for primary, secondary in ((author, {}), ({}, author), (author, False), ([], author)):
+            with self.subTest(primary=primary, secondary=secondary):
+                commit = json.dumps({"sha": sha, "author": primary})
+                authors = {"totalCount": 1, "nodes": [{"user": secondary}]}
+                history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": authors}]}
+                page = {"data": {"repository": {"object": {"history": history}}}}
+                with (
+                    patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": sha}}, [page]]),
+                    patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+                    self.assertRaisesRegex(ValueError, "Contributor"),
+                ):
+                    WEBSITE.collect_contributors()
+
     def test_partial_graphql_errors_cannot_silently_drop_coauthors(self):
         sha = "a" * 40
         author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
