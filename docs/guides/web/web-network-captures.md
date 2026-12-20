@@ -1335,6 +1335,15 @@ by null; there is no single events pointer shared by all traces.
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
 
+If a STREAM frame appears in an event but its stream is missing from
+`qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.
+For example, a frame with length 10 and no offset contributes no range or
+byte count. If it is the only frame for that stream and direction, there is
+no stream row. A zero-length frame with offset 12 and FIN set does produce a
+row. On its own it has `covered_ranges: []`, `unique_bytes: "0"` and
+`reported_final_sizes: ["12"]`. None of the first 12 bytes were observed
+in that frame.
+
 QUIC integer fields interpreted here accept exact nonnegative JSON integer
 values through `2^62 - 1`, including equivalent exponent notation. Offsets plus
 lengths must fit that range. Derived sums are decimal strings and are not
