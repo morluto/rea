@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Require the recorded values for a simulated document write when its reply echoes only the request body. Thanks @Plastic-time.
+- Require the recorded values for a simulated document write when its reply echoes only the request body. [#22650](https://github.com/morluto/rea/pull/22650). Thanks @Plastic-time.
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
