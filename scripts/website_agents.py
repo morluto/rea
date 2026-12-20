@@ -302,7 +302,7 @@ def prepare_markdown(site):
                 if node.has_attr(attribute):
                     reference = node[attribute].strip(URL_EDGE_SPACE)
                     destination = urljoin(canonical, reference).replace(" ", "%20")
-                    destination = escape_entity_prefixes(destination)
+                    destination = escape_entity_prefixes(destination.replace('\\', "%5C"))
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
             if node.name in {"a", "img"} and node.get("title"):
                 node["title"] = escape_entity_prefixes(resource_label(node["title"]).replace("\\", "\\\\"))
