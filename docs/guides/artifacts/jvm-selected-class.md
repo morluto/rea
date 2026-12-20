@@ -280,14 +280,18 @@ arrays in `Document.class` stay the same across both views.
 ### A Java 8 bridge method
 
 For a class `sample/Word` that implements `Comparable<Word>`, check
-both forms of `compareTo` before reporting that one is missing.
+both forms of `compareTo` before reporting that one is missing. From
+the repository root, compile the fixture into a fresh directory. The
+`sample` package adds a directory under the `-d` output root.
 
 ```sh
-rea inspect-jvm-members ./input/Word.class --table methods --name compareTo --include-bytecode --json
+javac --release 8 -g:none -d ./input tests/fixtures/jvm/Word.java
+rea inspect-jvm-members ./input/sample/Word.class --table methods --name compareTo --include-bytecode --json
 ```
 
-In a fixture compiled with `javac --release 8 -g:none`, the typed method
-had descriptor `(Lsample/Word;)I`. The compiler also emitted a method with
+In `normalized_result.items`, compare `descriptor`, `access_flag_names`
+and `bytecode.byte_length` for the two rows. The typed method has
+descriptor `(Lsample/Word;)I`. The compiler also emitted a method with
 descriptor `(Ljava/lang/Object;)I` and flags `bridge` and `synthetic`.
 Its bytecode casts the argument to `Word` and calls the typed method.
 
