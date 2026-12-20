@@ -368,6 +368,52 @@ await test("a stale code copy cannot replace another button's announcement or se
   }
 });
 
+await test("GitHub stars appear while translations are pending and the label updates afterward", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  const ready = Promise.withResolvers();
+  t.after(ready.resolve);
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html lang="de"><a class="nav-github" href="/">
+        <span class="nav-github-count" hidden></span></a>
+        <script type="application/json" id="website-messages">{"REA on GitHub ({count})":"REA auf GitHub ({count})"}</script>
+        <script src="/main.js"></script>`,
+    }),
+  );
+  for (const file of ["main.js", "i18n.js"]) {
+    await page.route(origin + "/" + file, async (route) => {
+      if (file === "i18n.js") await ready.promise;
+      await route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      });
+    });
+  }
+  await page.route("https://api.github.com/repos/morluto/rea", (route) =>
+    route.fulfill({
+      headers: { "Access-Control-Allow-Origin": origin },
+      json: { stargazers_count: 42 },
+    }),
+  );
+  await page.goto(origin, { waitUntil: "domcontentloaded" });
+  const count = page.locator(".nav-github-count");
+  await count.waitFor({ timeout: 3000 });
+  assert.equal(await count.textContent(), "42");
+  assert.equal(
+    await page.getByRole("link").getAttribute("aria-label"),
+    "REA on GitHub (42)",
+  );
+  ready.resolve();
+  const link = page.getByRole("link", { name: "REA auf GitHub (42)" });
+  await link.waitFor({ timeout: 3000 });
+  assert.equal(await link.getAttribute("title"), "REA auf GitHub (42)");
+});
+
 await test("a future GitHub star timestamp cannot suppress cache refresh", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -614,4 +660,34 @@ await test("canceled copy actions preserve the clipboard and the page address", 
   });
   assert.deepEqual(writes, []);
   assert.equal(page.url(), "https://rea.tools/");
+});
+
+await test("printed setup commands wrap instead of clipping the download URL", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 720, height: 960 } });
+  await page.route("**/*", (route) => route.abort());
+  await page.setContent(
+    await readFile(
+      new URL("public/get-started/index.html", import.meta.url),
+      "utf8",
+    ),
+  );
+  await page.addStyleTag({
+    path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+  });
+  await page.locator("#install-curl").evaluate((code) => {
+    for (let node = code.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+  });
+  const command = page.locator("pre:has(#install-curl)");
+  const overflows = () =>
+    command.evaluate((node) => node.scrollWidth > node.clientWidth);
+  assert.ok(await overflows());
+  await page.emulateMedia({ media: "print" });
+  assert.ok(await command.isVisible());
+  assert.equal(await overflows(), false);
 });

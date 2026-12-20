@@ -1864,6 +1864,18 @@ as one JSON log line on stderr (`"msg":"MCP transport listening"` with `url`)
 at every `REA_LOG_LEVEL`, because an ephemeral port is otherwise unreachable;
 stdout stays unused.
 
+For IPv6 loopback, pass the bare address to `--host` or `MCP_HOST`.
+
+```sh
+rea mcp --http --host ::1 --port 0
+```
+
+The announced URL includes brackets around the address, for example
+`http://[::1]:62892/mcp`. Give the client the full URL with the actual
+port from stderr. Copying `[::1]` or the entire URL back into `--host`
+fails validation before the listener starts. To request a specific port,
+pass it separately with `--port`.
+
 This endpoint uses plain HTTP without TLS or client authentication. Use it only
 within a trusted local or isolated environment; an explicit non-loopback bind
 makes the same tools and active analysis state reachable at that address. It

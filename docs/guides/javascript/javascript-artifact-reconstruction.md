@@ -34,8 +34,17 @@ Generic `rea analyze` selects this static provider for directories and `.asar`
 paths when neither `--provider` nor `--snapshot` is supplied. With `--detail`
 omitted, both CLI routes use the agent result budget to choose whether to print
 complete Evidence or a summary. See [Read the analysis](#read-the-analysis).
-Native targets, single JavaScript files, `.app` bundles, and explicit
+Native files, single JavaScript files, `.app` bundles, and explicit
 deep-provider or snapshot requests retain the native deep-analysis route.
+
+Selecting a native build directory differs from selecting its executable.
+If the complete directory inventory contains files but no recognized
+JavaScript application inputs, both commands return `unsupported_target`.
+Check `details.diagnostics.entries_by_format` for counts such as `pe` or
+`mach-o-universal`. To identify candidate executables, run
+[`rea inspect-desktop-application`](../../desktop-applications.md) on the
+directory. For a complete inventory with no files, analysis instead
+succeeds with a no-input warning in `normalized_result.limitations`.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
 parsing, graph construction, validation, and Evidence hashing begin. Per-source
