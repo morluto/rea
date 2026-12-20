@@ -226,6 +226,23 @@ of `0xff` except for one byte at `0x1080`. The inventory reports the entire
 files remain listed. Inspect that range in the original image to locate
 the non-erased bytes.
 
+To investigate a possible second volume, run
+`rea inspect-uefi-firmware ./flash.bin --json` and find the suffix in
+`normalized_result.unknown_regions`. The `_FVH` signature starts 40 bytes
+into a volume header. After a mapped 4096-byte volume, compare these
+suffixes at offset 4096.
+
+| Bytes after the volume           | `classification` |
+| -------------------------------- | ---------------- |
+| A single `_`                     | `no-fv-magic`    |
+| 40 zero bytes followed by `_`    | `truncated`      |
+| 40 zero bytes followed by `_FV`  | `truncated`      |
+| 40 zero bytes followed by `_FVX` | `no-fv-magic`    |
+
+In the first case the implied header would start inside the mapped
+volume. In the middle cases the capture ends inside a possible signature.
+Recover the missing bytes before counting another volume.
+
 An aligned first volume can also declare 4096 bytes in a capture
 that ends after 68 bytes. If the header is plausible, artifact inventory
 can still identify `uefi` and report `coverage.status` as `unknown`. Check
