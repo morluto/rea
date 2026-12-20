@@ -791,8 +791,6 @@ def check_site(site):
                 errors.append(f"{label}: missing commandfor target: {target}")
             elif command in ("show-modal", "close", "request-close") and target not in page.dialog_ids:
                 errors.append(f"{label}: {command} commandfor requires a dialog: {target}")
-            elif command in ("show-popover", "hide-popover", "toggle-popover") and target not in page.popover_ids:
-                errors.append(f"{label}: {command} commandfor requires a popover element: {target}")
         for target in page.popover_targets:
             if not target:
                 errors.append(f"{label}: empty popovertarget")

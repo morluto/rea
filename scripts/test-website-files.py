@@ -76,13 +76,12 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: invalid usemap: '#'",
         ])
 
-    def test_builtin_commands_require_compatible_targets(self):
+    def test_dialog_commands_require_dialog_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(
                 '<button command="SHOW-MODAL" commandfor="panel">Open</button>'
                 '<button command="request-close" commandfor="menu">Close</button>'
-                '<button command="toggle-popover" commandfor="settings">Toggle</button>'
                 '<button command="show-popover" commandfor="menu">Show</button>'
                 '<button command="close" commandfor="settings">Close</button>'
                 '<button command="--refresh" commandfor="panel">Refresh</button>'
@@ -93,8 +92,20 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
         self.assertEqual([error for error in errors if "commandfor" in error], [
             "index.html: show-modal commandfor requires a dialog: panel",
             "index.html: request-close commandfor requires a dialog: menu",
-            "index.html: toggle-popover commandfor requires a popover element: settings",
         ])
+
+    def test_popover_commands_allow_script_handled_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-popover" commandfor="target">Open</button>'
+                '<div id="target"></div>'
+                '<script>document.getElementById("target").addEventListener("command", '
+                '(event) => event.currentTarget.textContent = event.command);</script>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [])
 
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
