@@ -75,6 +75,8 @@ const CHROME_VERIFICATION_ACTIONS = [
 ];
 
 const WEB_SCRIPT_EXPORT_INPUTS = [
+  "src/cli/browserScenarioCommands.ts",
+  "src/cli/webScriptCommands.ts",
   "src/application/PublishWebScripts.ts",
   "src/application/WebScriptExportService.ts",
 ];
@@ -573,7 +575,6 @@ const PATH_SCOPES = {
     "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
-    "src/cli/browserScenarioCommands.ts",
     "src/application/BrowserEvidence.ts",
     "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
@@ -581,7 +582,6 @@ const PATH_SCOPES = {
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolEffects.ts",
-    "src/cli/webScriptCommands.ts",
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
