@@ -89,7 +89,9 @@ does not establish an XMA2 codec.
 
 ## RIFF chunk extraction
 
-Match each `chunks[]` entry to its extracted file by zero-based index.
+For an extractable chunk, its zero-based index in `chunks[]` gives the
+number in its filename. If the declared payload extends beyond the file
+or the RIFF form, its row stays in `chunks[]` and has no extracted file.
 REA strips trailing spaces from the FourCC for the filename suffix only.
 It uses the remaining one to four ASCII letters or digits as written and
 falls back to `bin` for any other result. The original ID stays in
@@ -111,11 +113,11 @@ disagreement is reported as a fact, not a refusal:
   reports unknown coverage. A file that ends after OpusHead, before the
   OpusTags packet RFC 7845 requires, is `truncated` with unknown coverage. A first page whose declared payload runs past
   EOF refuses with a truncated-input failure, not malformed.
-- A RIFF chunk whose payload does not fit inside the declared RIFF end is
-  not listed. An odd-sized final chunk whose pad byte is omitted at the form
-  end stays listed with a limitation; a partial trailing chunk header inside the form
-  makes coverage unknown. Bytes after the RIFF end are trailing and are not
-  inventoriable WAVE members.
+- An odd-sized final RIFF chunk with a complete payload and a missing pad
+  byte remains extractable, with a limitation. A partial trailing chunk
+  header inside the form makes coverage unknown. Bytes after the RIFF end
+  are trailing data. See [RIFF chunk extraction](#riff-chunk-extraction)
+  for the treatment of incomplete payloads.
 - A RIFF `fmt ` chunk whose `cbSize` extends past its own body has a
   truncated extent and unknown coverage. Verified fields and in-bounds
   chunks remain available.
