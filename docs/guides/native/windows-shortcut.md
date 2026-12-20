@@ -85,7 +85,17 @@ The report retains readable values and following fields. Command-line arguments
 are exempt from that format limit and count toward the retained string budget.
 [MS-SHLLINK StringData](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/17b69472-0f34-4bcf-b290-eccdb8de224b)
 
-`extra_data` enumerates every block: signature, size, and offset.
+`extra_data.blocks` lists each parsed block's signature, size and offset.
+The four-byte terminal record has its own `extra_data.terminal_offset`.
+A size value below 4 ends the list. For example, after a 76-byte header
+with no optional fields, `03 00 00 00` gives an empty block list and a
+terminal offset of 76. Two bytes appended after that record leave the
+terminal offset unchanged but make coverage partial at offset 80.
+
+With `04 00 00 00` instead, the declared block is too short for its
+eight-byte header. The terminal offset is null and
+`coverage.failing_offset` is 76.
+
 `EnvironmentVariableDataBlock` and `IconEnvironmentDataBlock` expose ANSI and
 Unicode targets. `TrackerDataBlock` exposes the NetBIOS machine id and droid /
 birth-droid GUIDs. Version-1 UUID MAC and timestamp values are labelled
