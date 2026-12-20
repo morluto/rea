@@ -6785,14 +6785,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertIn("<p>Lire et écrire</p>", result)
 
     def test_named_input_keeps_implicit_datalist_values_during_translation(self):
-        source = ('<datalist id="modes"><option>Review</option><option value="edit">Edit</option></datalist>'
-                  '<input list="modes" name="mode"><p>Review</p>')
         messages = {("page:guide", "Review"): "Réviser", ("page:guide", "Edit"): "Modifier"}
-        self.assertEqual(
-            website_i18n.render_prose(source, "guide", messages),
-            '<datalist id="modes"><option>Review</option><option value="edit">Modifier</option></datalist>'
-            '<input list="modes" name="mode"><p>Réviser</p>',
-        )
+        for opening, closing in (("", ""), ("<select>", "</select>")):
+            with self.subTest(fallback=bool(opening)):
+                source = (f'<datalist id="modes">{opening}<option>Review</option>'
+                          f'<option value="edit">Edit</option>{closing}</datalist>'
+                          '<input list="modes" name="mode"><p>Review</p>')
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<datalist id="modes">{opening}<option>Review</option>'
+                    f'<option value="edit">Modifier</option>{closing}</datalist>'
+                    '<input list="modes" name="mode"><p>Réviser</p>',
+                )
 
     def test_named_select_preserves_implicit_option_values_during_translation(self):
         source = ('<select name="mode"><option label="Preview">Read &amp; write'
