@@ -214,6 +214,12 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 ):
                     self.assertEqual(audit_fixture_url(url)["status"], status)
 
+    def test_latest_download_requires_one_asset_name(self):
+        with patch.object(AUDIT, "github_api") as api:
+            report = audit_fixture_url("https://github.com/example/project/releases/latest/download/dist/tool.zip")
+            self.assertEqual(report["status"], "broken")
+            api.assert_not_called()
+
     def test_release_routes_check_the_requested_tag_and_asset(self):
         cases = (
             ('tag/series/v1', 'tags/series%2Fv1', 'ok'),
