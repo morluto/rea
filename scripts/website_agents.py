@@ -252,12 +252,10 @@ def index_guide(site, edition, path, main, indexes):
     parts = path.parent.relative_to(edition).parts
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
-    title = main.select_one("h1:not([hidden], [hidden] *)")
-    if not title:
-        return ""
-
-    title_text = label_text(title, visible_only=True)
-    if not title_text:
+    for title in main.select("h1:not([hidden], [hidden] *)"):
+        if title_text := label_text(title, visible_only=True):
+            break
+    else:
         return ""
     target = edition / GUIDE_INDEX_PATH
     if edition not in indexes and (target.exists() or target.is_symlink()):
@@ -301,7 +299,8 @@ def prepare_markdown(site):
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
         soup = BeautifulSoup(
-            source, "html.parser", preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
+            source, "html.parser", on_duplicate_attribute="ignore",
+            preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
         )
         has_payload_id = any(
             node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
@@ -357,6 +356,10 @@ def prepare_markdown(site):
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
+            elif node.name == "ol" and node.has_attr("start"):
+                match = re.match(r"[ \t\n\r\f]*\+?([0-9]+)", node["start"])
+                digits = (match[1].lstrip("0") or "0") if match else "1"
+                node["start"] = digits if len(digits) <= 9 else "1"
             elif node.name == "img" and node.has_attr("alt"):
                 label = escape_entity_prefixes(escape_markdown_label(resource_label(node["alt"])))
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")

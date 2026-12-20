@@ -2282,6 +2282,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_publisher_cannot_lose_a_job_to_yaml_null_coercion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            path.write_text("jobs:\n  null:\n    steps: [{uses: actions/deploy-pages@v4}]\n"
+                            "  NULL:\n    steps: [{uses: actions/deploy-pages@v4}]\n")
+            self.assertEqual(VERIFY.check_publisher(Path(directory)), [
+                ".github/workflows/website-pages.yml: found 2 deployment steps for Pages"
+            ])
+
     def test_publisher_keeps_yes_and_on_jobs_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             workflows = Path(directory) / ".github/workflows"
@@ -6813,6 +6824,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         result = website_i18n.render_attributes(rendered, "guide", messages)
         self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
         self.assertIn("<p>Lire et écrire</p>", result)
+
+    def test_named_input_keeps_implicit_datalist_values_during_translation(self):
+        messages = {("page:guide", "Review"): "Réviser", ("page:guide", "Edit"): "Modifier"}
+        for opening, closing in (("", ""), ("<select>", "</select>")):
+            with self.subTest(fallback=bool(opening)):
+                source = (f'<datalist id="modes">{opening}<option>Review</option>'
+                          f'<option value="edit">Edit</option>{closing}</datalist>'
+                          '<input list="modes" name="mode"><p>Review</p>')
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<datalist id="modes">{opening}<option>Review</option>'
+                    f'<option value="edit">Modifier</option>{closing}</datalist>'
+                    '<input list="modes" name="mode"><p>Réviser</p>',
+                )
 
     def test_named_select_preserves_implicit_option_values_during_translation(self):
         source = ('<select name="mode"><option label="Preview">Read &amp; write'

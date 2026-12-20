@@ -968,6 +968,24 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
                 "sprite.svg: missing SVG fragment: #missing",
             ])
 
+    def test_svg_filter_inheritance_requires_live_fragment_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<filter id="base"/><filter href="#base"/><filter href="#missing"/>'
+                '<filter xlink:href="#missing-xlink"/></svg>', encoding="utf-8")
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("diagram.svg:")], [
+            "diagram.svg: missing SVG fragment: #missing",
+            "diagram.svg: missing SVG fragment: #missing-xlink",
+        ])
+
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
