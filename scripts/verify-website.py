@@ -604,7 +604,7 @@ def reject_json_constant(value):
     raise ValueError(f"invalid JSON constant {value}")
 
 
-def check_guide_index(path, site, errors, check_local_reference, check_fragment):
+def check_guide_index(path, site, pages, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
@@ -637,7 +637,13 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
             continue
         target = check_local_reference(path, label, *checked, document_links=True)
         if target is not None:
-            if not target.is_relative_to(path.parent) or target.suffix.lower() != ".html":
+            page = pages.get(target)
+            language = (page.lang or "").lower() if page else ""
+            parts = target.relative_to(site).parts
+            translated = len(parts) > 1 and language not in ("", "en") and parts[0].lower() == language
+            edition = site / parts[0] if translated else site
+            if (not target.is_relative_to(path.parent) or target.suffix.lower() != ".html"
+                    or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
             for _, fragment in guide["sections"]:
@@ -745,7 +751,7 @@ def check_site(site):
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
                 elif expected not in checked_indexes:
                     checked_indexes.add(expected)
-                    check_guide_index(expected, site, errors, check_local_reference, check_fragment)
+                    check_guide_index(expected, site, pages, errors, check_local_reference, check_fragment)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
