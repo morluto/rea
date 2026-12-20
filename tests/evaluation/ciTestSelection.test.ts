@@ -1275,6 +1275,32 @@ it("adds fixture URL readers with a static extension after interpolation", () =>
   ).toEqual([dynamic, exact]);
 });
 
+it("traces filename-only module-relative fixture URLs in adjacent helpers", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const filename = "tests/boundary/cli/filename.test.ts";
+  const template = "tests/boundary/cli/template.test.ts";
+  const wrongBase = "tests/boundary/cli/wrong-base.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+    [filename]: 'import "../../fixtures/cards/filename.js";',
+    "tests/fixtures/cards/filename.ts":
+      'new URL("item.json", import.meta.url);',
+    [template]: 'import "../../fixtures/cards/template.js";',
+    "tests/fixtures/cards/template.ts":
+      "new URL(`${name}.json`, import.meta.url);",
+    [wrongBase]: 'import "../../fixtures/cards/wrong-base.js";',
+    "tests/fixtures/cards/wrong-base.ts":
+      'new URL("item.json", base); import "item.json";',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    filename,
+    template,
+  ]);
+});
+
 it("resolves bare relative fixture URLs only against the module URL", () => {
   const fixture = "tests/fixtures/cards/item.json";
   const direct = "tests/boundary/cli/direct.test.ts";

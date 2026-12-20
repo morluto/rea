@@ -324,6 +324,11 @@ const endsArgument = (tokens, index, allowAdditionalArguments = true) => {
   );
 };
 
+const isUrlConstructorArgument = (tokens, index) =>
+  tokens[index - 3]?.text === "new" &&
+  tokens[index - 2]?.text === "URL" &&
+  tokens[index - 1]?.text === "(";
+
 const hasModuleUrlBase = (tokens, comma) =>
   [",", "import", ".", "meta", ".", "url"].every(
     (text, offset) => tokens[comma + offset]?.text === text,
@@ -369,7 +374,7 @@ const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
         (commonJs &&
           callee === "require" &&
           ![".", "?."].includes(tokens[index - 3]?.text)) ||
-        (callee === "URL" && tokens[index - 3]?.text === "new"));
+        isUrlConstructorArgument(tokens, index));
     if (call) {
       if (!endsArgument(tokens, index, !resolvesPath)) continue;
       if (callee === "URL" && hasModuleUrlBase(tokens, index + 1)) {
@@ -413,9 +418,7 @@ const vitestSpecifiers = function* (source, tokens, literals) {
 
 const fixtureUrlDirectory = (path, source, tokens, index) => {
   if (
-    tokens[index - 3]?.text !== "new" ||
-    tokens[index - 2]?.text !== "URL" ||
-    tokens[index - 1]?.text !== "(" ||
+    !isUrlConstructorArgument(tokens, index) ||
     tokens[index + 1]?.kind !== "id" ||
     tokens[index + 2]?.kind !== "substitution-end" ||
     tokens[index + 2].opensSubstitution ||
@@ -434,7 +437,10 @@ const fixtureUrlDirectory = (path, source, tokens, index) => {
 };
 
 const referencesOf = (path, source) => {
-  const tokens = source.includes("/") ? tokenize(source).tokens : [];
+  const tokens =
+    source.includes("/") || source.includes("URL")
+      ? tokenize(source).tokens
+      : [];
   const literals = new Map();
   const fixtureDirectories = [];
   tokens.forEach((token, index) => {
@@ -445,7 +451,11 @@ const referencesOf = (path, source) => {
       return;
     }
     const value = literalPath(source, token);
-    if (value?.includes("/")) literals.set(index, value);
+    if (
+      value !== undefined &&
+      (value.includes("/") || isUrlConstructorArgument(tokens, index))
+    )
+      literals.set(index, value);
   });
   const imports = [
     ...moduleSpecifiers(source, tokens, literals, path.endsWith(".cjs")),
