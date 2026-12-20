@@ -23,7 +23,7 @@ from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WI
 from website_references import (
     css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
-    preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    SVG_FILE_ELEMENTS, preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
 
 
@@ -1448,6 +1448,11 @@ class FigureDocument:
             raise ValueError(f"Invalid SVG: {error}") from error
 
 
+FIGURE_HREF_ELEMENTS = frozenset(name.lower() for name in SVG_FILE_ELEMENTS) | {
+    "a", "use", "lineargradient", "radialgradient", "pattern", "textpath", "mpath",
+}
+
+
 def figure_resource_edits(document, path, site, code, figures, *, resolve_target=None):
     output = site / localized_figure_path(path.relative_to(site), code)
     if resolve_target is None:
@@ -1461,8 +1466,7 @@ def figure_resource_edits(document, path, site, code, figures, *, resolve_target
     for node in document.nodes:
         if not node.attribute_spans:
             continue
-        has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
-                                "textpath", "mpath")
+        has_href = node.tag in FIGURE_HREF_ELEMENTS
         style = node.attrs.get("style") if "style" in node.attribute_spans else None
         paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
         if not has_href and not style and not paints:
