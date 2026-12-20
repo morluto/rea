@@ -3447,6 +3447,7 @@
 * **shortcut:** distinguish missing and submillisecond FILETIMEs ([#22489](https://github.com/morluto/rea/issues/22489)) ([d242cf4](https://github.com/morluto/rea/commit/d242cf41dc379b0563d8f66666c8255ec4141a80))
 * **shortcut:** distinguish the ExtraData terminal from an undersized block ([#22424](https://github.com/morluto/rea/issues/22424)) ([e5db022](https://github.com/morluto/rea/commit/e5db02207018bc6b720a2c832fb02d91dce34436))
 * **shortcut:** name the per-call budget controls ([#22659](https://github.com/morluto/rea/issues/22659)) ([346ce33](https://github.com/morluto/rea/commit/346ce33a255f5699da5c5052fce4a70defa3a724))
+* **signals:** document the shared producer output-bytes setting ([#22720](https://github.com/morluto/rea/issues/22720)) ([19a37b3](https://github.com/morluto/rea/commit/19a37b368f3f5527d2dd36697f301fabcab7ae88))
 * **skill:** ask before navigating an existing browser tab ([#20795](https://github.com/morluto/rea/issues/20795)) ([9cc33ba](https://github.com/morluto/rea/commit/9cc33bab28ddf204e9dca695ce9d63278192ce3d))
 * **skill:** document UEFI, Android view, and budget refusal workflows ([#17452](https://github.com/morluto/rea/issues/17452)) ([9747d80](https://github.com/morluto/rea/commit/9747d80a75833594973c08d3f193290e451b8dbe)), refs [#17389](https://github.com/morluto/rea/issues/17389)
 * **skill:** flag hidden-window throttling in passive browser observation ([#3124](https://github.com/morluto/rea/issues/3124)) ([bae0f23](https://github.com/morluto/rea/commit/bae0f23d2a05971d9eb2bb5ebe075efe1ee9c36d))
