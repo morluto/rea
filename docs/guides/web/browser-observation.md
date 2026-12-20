@@ -272,6 +272,16 @@ Bounds may enclose unchanged pixels between separate changes. They locate pixel
 changes, not DOM elements or CSS causes. Use matching viewport, device scale,
 fonts and page state; verify interactions separately from screenshot equality.
 
+Also check the page scale before attributing a difference to a layout
+change. In a `capture-web-screenshot` result, `normalized_result.viewport`
+gives the PNG dimensions. Two 400 × 300 captures can show different
+amounts of the same page. For example, at device scale 1, increasing
+Chromium's page scale from 1 to 2 can shrink the visual viewport from
+400 × 300 to 200 × 150 CSS pixels while both PNGs remain 400 × 300.
+A 20 × 20 CSS pixel square at (100, 100) then occupies 40 × 40 image
+pixels at (200, 200). A comparison region around the original square
+will miss its new position.
+
 Both images are decoded once; comparisons cover the full image and each
 selected region without cropped buffers. Region input and result records use
 a conservative representation estimate within the same 256 MiB working-memory
