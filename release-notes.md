@@ -142,6 +142,7 @@
 * **apktool:** preserve oversized retained resource strings ([#18609](https://github.com/morluto/rea/issues/18609)) ([a0cbab7](https://github.com/morluto/rea/commit/a0cbab74dacbede5d4308989a217ed32e33eec67))
 * **apktool:** read Apktool 2.9-2.11 null version facts as absent ([#20555](https://github.com/morluto/rea/issues/20555)) ([96a6ae1](https://github.com/morluto/rea/commit/96a6ae1468b4098e14f6575e6a38f11e455f0fe7))
 * **apple-pef:** report a short Joy! header as truncated ([#21515](https://github.com/morluto/rea/issues/21515)) ([877c1d6](https://github.com/morluto/rea/commit/877c1d62a4a286e1a8888e585b2dc216f01a5fd6))
+* **apple-pef:** report bytes after the last section as unknown coverage ([#22068](https://github.com/morluto/rea/issues/22068)) ([95ddeb1](https://github.com/morluto/rea/commit/95ddeb16d292fc2545ca0f2d1cb514d6735986d0))
 * **apple:** bound retained Interface Builder pages by bytes ([#18601](https://github.com/morluto/rea/issues/18601)) ([1d0b047](https://github.com/morluto/rea/commit/1d0b047072b07b28819fb303e1db6d269eaa4d1d))
 * **apple:** compare Image4 manifest DGST with the payload digest ([#20371](https://github.com/morluto/rea/issues/20371)) ([fdb56ac](https://github.com/morluto/rea/commit/fdb56acbafa53038cb6317c463330776fcd23637))
 * **apple:** grade arm64 process slices as dyld does with keys off ([#11839](https://github.com/morluto/rea/issues/11839)) ([86e8f9b](https://github.com/morluto/rea/commit/86e8f9bac7c6642459777e8a283f806f63694b1b))
@@ -840,6 +841,7 @@
 * **native:** preserve the first UI interruption on shared signals ([#19651](https://github.com/morluto/rea/issues/19651)) ([fde2091](https://github.com/morluto/rea/commit/fde2091ef8d503de212f67d761df5f837eb89f25))
 * **native:** qualify an empty recovered parameter list at inspection ([#20526](https://github.com/morluto/rea/issues/20526)) ([5cf25a8](https://github.com/morluto/rea/commit/5cf25a87f20eea1c2a9e631dbd70ab63d89fc70a))
 * **native:** read Objective-C metadata strings to their terminator ([#16356](https://github.com/morluto/rea/issues/16356)) ([141803a](https://github.com/morluto/rea/commit/141803ad5e3ed7d1eeccd9042a4470592031ee40))
+* **native:** report a cut ELF magic as truncated in native readers ([#22066](https://github.com/morluto/rea/issues/22066)) ([cbe7808](https://github.com/morluto/rea/commit/cbe7808a2049f45245d0b157c03fde40d3ca5c0f))
 * **native:** report mapped WOW64 module paths ([#18622](https://github.com/morluto/rea/issues/18622)) ([56edbda](https://github.com/morluto/rea/commit/56edbda9ac458fa7e28ec9a511fc13347f71beb0))
 * **native:** report non-ELF and non-PE inputs as unrecognized ([#19181](https://github.com/morluto/rea/issues/19181)) ([2238699](https://github.com/morluto/rea/commit/22386997f5e1b117e66206336dafc443feb28287))
 * **native:** retire stalled Windows sampling probes on caller abort ([#19791](https://github.com/morluto/rea/issues/19791)) ([cf360fe](https://github.com/morluto/rea/commit/cf360fe6d826518686b2d5e00172ddb615f0e678))
@@ -1477,6 +1479,7 @@
 * **yara:** retain long unclassified yr diagnostics without spreading lines ([#20087](https://github.com/morluto/rea/issues/20087)) ([6ec7c46](https://github.com/morluto/rea/commit/6ec7c46960692904117301eaa05303d7bd45ac2c))
 * **zip:** read consistent optional ZIP64 tails ([#19148](https://github.com/morluto/rea/issues/19148)) ([b7377db](https://github.com/morluto/rea/commit/b7377dbdc1341fc0c0ba3d28c4793b7fd51f1046))
 * **zip:** report a fixed record cut after its signature as truncated ([#21302](https://github.com/morluto/rea/issues/21302)) ([00204dc](https://github.com/morluto/rea/commit/00204dce1ebe6a1296f59daf9ff30ca6150e7714))
+* **zip:** report package files cut inside a fixed ZIP record as truncated ([#22067](https://github.com/morluto/rea/issues/22067)) ([89434b6](https://github.com/morluto/rea/commit/89434b6ba923a4951d39168b734498ddb1e1372c))
 
 
 ### Performance Improvements
