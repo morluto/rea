@@ -43,7 +43,8 @@ function initializePercentDemo() {
   }
 
   operations.forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       operation = button.getAttribute("data-percent-operation");
       stage = "input";
       operations.forEach((candidate) => {
@@ -53,7 +54,8 @@ function initializePercentDemo() {
     });
   });
   demo.querySelectorAll("[data-percent-key]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
