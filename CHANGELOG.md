@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Preserve vertical tabs at the edges of Markdown table headers and cells. Thanks @Plastic-time.
+- Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
