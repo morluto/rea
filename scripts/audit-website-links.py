@@ -343,11 +343,7 @@ def main():
         if args.report.is_symlink():
             parser.error("Choose a report file rather than a symbolic link.")
         destination = args.report.resolve()
-        if destination.is_relative_to(root / "website/public"):
-            parser.error("Keep audit reports outside website/public.")
-        if destination.is_relative_to(root / "website/_site"):
-            parser.error("Keep audit reports outside website/_site.")
-        for folder in ("locales", "templates", "artwork"):
+        for folder in ("public", "_site", "locales", "templates", "artwork"):
             inputs = root / "website" / folder
             if destination.is_relative_to(inputs.resolve()):
                 parser.error(f"Keep audit reports outside website/{folder}.")
