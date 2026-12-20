@@ -904,3 +904,27 @@ await test("back-to-top follows a fragment resolved against another document", a
   await top.click();
   assert.equal(page.url(), "https://rea.tools/other/#top");
 });
+
+await test("home navigation ignores fragments resolved to another document", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><head><base href="/other/"></head>
+      <body><details data-home-nav>
+      <summary><span data-home-nav-current>Menu</span></summary>
+      <a href="#entry">Other entry</a></details>
+      <section id="entry"><h2>Local entry</h2></section>
+      <script src="/home.js"></script>`,
+  );
+  assert.equal(
+    await page.locator("[data-home-nav-current]").textContent(),
+    "Menu",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav] a").getAttribute("aria-current"),
+    null,
+  );
+});

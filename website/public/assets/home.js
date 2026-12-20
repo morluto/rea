@@ -74,6 +74,10 @@ function initializeHomeNavigation() {
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
+    .filter(
+      (link) =>
+        link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0],
+    )
     .map((link) => {
       const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
       let target = document.getElementById(fragment);
