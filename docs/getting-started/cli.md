@@ -2211,6 +2211,23 @@ takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
+When scripting a successful JSON object result, check that each requested
+key exists. A missing key can still give exit status `0`. For example, run
+these commands with `GHIDRA_INSTALL_DIR` unset in both the environment and
+the user configuration.
+
+```sh
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output value
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output values
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output setting,value
+```
+
+The first command prints `null` because the single selected field exists
+and has no configured value. The extra `s` in the second selector names
+a missing field, so the result is `{}`. The third command retains the
+keys in `{"setting":"GHIDRA_INSTALL_DIR","value":null}`. Selecting
+`setting,values` would leave only `setting` in that object.
+
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
 `rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,

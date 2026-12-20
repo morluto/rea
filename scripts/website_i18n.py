@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from html import escape, unescape
+from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
@@ -744,7 +745,7 @@ def figure_units(source, name, *, document=None):
 
     context = "figure:" + name
     if document is None:
-        document = Document(source)
+        document = FigureDocument(source)
     for node in document.nodes:
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
@@ -822,6 +823,8 @@ def publish_catalogs(directory, pending):
 def publish_files(directory, pending, *, label, prefix):
     if not pending:
         return
+    if directory.is_symlink():
+        raise ValueError(f"Refusing to publish through a linked directory: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(dir=directory, prefix=prefix))
     backups = staging / "previous"
@@ -830,6 +833,11 @@ def publish_files(directory, pending, *, label, prefix):
     try:
         staged = {}
         for index, (path, content) in enumerate(pending.items()):
+            parent = directory
+            for part in path.parent.relative_to(directory).parts:
+                parent /= part
+                if parent.is_symlink():
+                    raise ValueError(f"Refusing to publish a {label.lower()} through a linked directory: {parent}")
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.is_symlink():
                 raise ValueError(f"Refusing to replace a {label.lower()} link: {path}")
@@ -1336,12 +1344,105 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     return source
 
 
+class FigureDocument:
+    """Read standalone SVG as XML, retaining source spans for localized edits."""
+
+    def __init__(self, source):
+        self.source = source
+        self.nodes = []
+        self.stylesheets = []
+        parser = expat.ParserCreate("utf-8", namespace_separator="}")
+        parser.ordered_attributes = True
+        data = source.encode("utf-8")
+        stack = [Node("document", [], 0, 0, 1)]
+        byte = offset = 0
+        opening = re.compile(r"""(?:[^>"']|"[^"]*"|'[^']*')*>""")
+        attributes = re.compile(r"""([^\s=]+)\s*=\s*("[^"]*"|'[^']*')""")
+        aliases = {
+            "http://www.w3.org/XML/1998/namespace}base": "xml:base",
+            "http://www.w3.org/1999/xlink}href": "xlink:href",
+        }
+
+        def position():
+            nonlocal byte, offset
+            current = parser.CurrentByteIndex
+            offset += len(data[byte:current].decode("utf-8"))
+            byte = current
+            return offset
+
+        def append(node):
+            parent = stack[-1]
+            left = parent.children[-1].end if parent.children else parent.open_end
+            if left < node.start:
+                parent.children.append((left, node.start))
+            parent.children.append(node)
+            self.nodes.append(node)
+
+        def start(name, pairs):
+            left = position()
+            match = opening.match(source, left)
+            if not match or not source.startswith("<", left):
+                raise ValueError(f"Expected explicit SVG element on line {parser.CurrentLineNumber}")
+            uri, _, local = name.rpartition("}")
+            svg = uri in ("", "http://www.w3.org/2000/svg")
+            attrs = {aliases.get(key, key): value for key, value in zip(pairs[::2], pairs[1::2])}
+            node = Node(local.lower() if svg else name, attrs, left, match.end(), parser.CurrentLineNumber,
+                        parent=stack[-1], namespace="svg" if svg else uri)
+            spans = [
+                (item.start(2), item.end(2), "")
+                for item in attributes.finditer(source, left, match.end())
+                if item[1] != "xmlns" and not item[1].startswith("xmlns:")
+            ]
+            explicit_names = list(attrs)[:len(spans)]
+            node.attribute_spans = dict(zip(explicit_names, spans, strict=True))
+            append(node)
+            stack.append(node)
+            node.css = [] if node.tag == "style" and is_css_style(attrs) else None
+
+        def text(value):
+            if len(stack) > 1 and stack[-1].css is not None:
+                stack[-1].css.append(value)
+
+        def end(name):
+            node = stack.pop()
+            if source.startswith("/>", node.open_end - 2):
+                return
+            node.end_start = position()
+            node.end = source.index(">", node.end_start) + 1
+            left = node.children[-1].end if node.children else node.open_end
+            if left < node.end_start:
+                node.children.append((left, node.end_start))
+            if node.css and not any("xml:base" in ancestor.attrs for ancestor in (*stack, node)):
+                self.stylesheets.append((node.open_end, node.end_start, "".join(node.css)))
+
+        def comment(value):
+            left = position()
+            append(Node("!--", [], left, source.index("-->", left) + 3, parser.CurrentLineNumber, parent=stack[-1]))
+
+        parser.StartElementHandler = start
+        parser.CharacterDataHandler = text
+        parser.EndElementHandler = end
+        parser.CommentHandler = comment
+        try:
+            parser.Parse(data, True)
+        except expat.ExpatError as error:
+            raise ValueError(f"Invalid SVG: {error}") from error
+
+
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
+    for left, right, source in document.stylesheets:
+        updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
+            value, path, output, site, (), code, (),
+        ))
+        if updated != source:
+            yield left, right, escape(updated, quote=False)
     for node in document.nodes:
+        if not node.attribute_spans:
+            continue
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
-        style = node.attrs.get("style") if node.tag != "tspan" else None
+        style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
         if not has_href and not style:
             continue
         ancestor = node
@@ -1358,7 +1459,7 @@ def figure_resource_edits(document, path, site, code, figures):
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
-            value = node.attrs.get(name)
+            value = node.attrs.get(name) if name in node.attribute_spans else None
             if not value or value.lstrip().startswith("/"):
                 continue
             localized = figures if node.tag == "use" else ()
@@ -1422,7 +1523,7 @@ def build_translations(root, destination, finalize=None):
         figure_routes = {path.relative_to(site).as_posix() for path in figure_paths}
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
-            document = Document(source, track_attribute_spans=True)
+            document = FigureDocument(source)
             resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes))
             spans = [
                 (key, node.open_end, node.end_start, slots)

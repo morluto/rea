@@ -329,6 +329,32 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
         self.assertNotIn("authored_references", reports[-1])
 
+    def test_link_report_preserves_authored_markdown_and_symlink_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guide = root / "website/guide.MD"
+            guide.parent.mkdir()
+            guide.write_bytes(b"# Guide")
+            target = root / "other.json"
+            target.write_bytes(b"original")
+            alias = root / "report.json"
+            alias.symlink_to(target)
+            (guide.parent / "linked.md").symlink_to(target)
+            for path in (guide, alias, target):
+                with (
+                    patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                    patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    AUDIT.main()
+                self.assertEqual(caught.exception.code, 2)
+                discover.assert_not_called()
+            self.assertEqual(guide.read_bytes(), b"# Guide")
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(target.read_bytes(), b"original")
+
     def test_malformed_external_links_do_not_hide_other_audit_results(self):
         invalid = (
             "https://[::1/guide",
@@ -4228,6 +4254,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertFalse((root / "website/locales/messages.pot").exists())
 
+    def test_catalog_publication_rejects_linked_parent_before_creating_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "locales"
+            locales.mkdir()
+            sibling = root / "other"
+            sibling.mkdir()
+            (locales / "fr").symlink_to(sibling, target_is_directory=True)
+            catalog = sibling / "messages.po"
+            catalog.write_bytes(b"existing")
+            template = locales / "messages.pot"
+            with self.assertRaisesRegex(ValueError, "linked directory"):
+                website_i18n.publish_catalogs(locales / "fr", {locales / "fr/messages.po": b"new"})
+            self.assertEqual(catalog.read_bytes(), b"existing")
+            for target in ("messages.po", "nested/messages.po"):
+                pending = {template: b"new", locales / "fr" / target: b"replacement"}
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, "linked directory"):
+                    website_i18n.publish_catalogs(locales, pending)
+                self.assertEqual(catalog.read_bytes(), b"existing")
+                self.assertFalse(template.exists())
+                self.assertFalse((sibling / "nested").exists())
+                self.assertEqual(list(locales.glob(".extract-*")), [])
+
     def test_catalog_write_failure_restores_previous_files_and_removes_new_ones(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4444,10 +4493,10 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/flow.svg"
-            source = ('<svg><text><textPath href="../curves.svg#label">Start</textPath></text>'
+            source = ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text><textPath href="../curves.svg#label">Start</textPath></text>'
                       '<animateMotion><mpath xlink:href="../curves.svg#motion"/></animateMotion>'
                       '<textPath href="#local"/><g xml:base="https://example.org/"><mpath href="remote.svg"/></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
@@ -4485,13 +4534,77 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/graph.svg"
-            source = ('<svg><defs><linearGradient href="../palette.svg#red"/>'
+            source = ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient href="../palette.svg#red"/>'
                       '<radialGradient xlink:href="../palette.svg#blue"/>'
                       '<pattern href="../patterns.svg#grid"/><pattern href="#local"/>'
                       '<pattern href="https://example.org/grid.svg#grid"/></defs></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
+
+    def test_figure_namespaces_and_non_css_style_types(self):
+        source = ('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns="http://www.w3.org/2000/svg">'
+                  '<path/><s:style type="text/plain">url(../plain.svg)</s:style>'
+                  '<style type="text/less">url(../less.svg)</style>'
+                  '<style type="text/css">.a{fill:url(../color.svg)}</style></s:svg>')
+        document = website_i18n.FigureDocument(source)
+        self.assertEqual([css for _, _, css in document.stylesheets], [".a{fill:url(../color.svg)}"])
+        self.assertEqual(document.nodes[1].tag, "path")
+
+    def test_localized_figure_xml_style_spans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:_s="http://www.w3.org/2000/svg">'
+                      '<s:title>色</s:title><_s:style data-label="a>b"><![CDATA[.a{fill:url(../first.svg)}]]></_s:style>'
+                      '<s:style>.b{fill:url(../next.svg)}</s:style><s:style/></s:svg>')
+            document = website_i18n.FigureDocument(source)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertEqual(svg[0].text, "色")
+            self.assertIn("../../../first.svg", svg[1].text)
+            self.assertIn("../../../next.svg", svg[2].text)
+
+    def test_localized_figure_mixed_style_prefixes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg xmlns:s="http://www.w3.org/2000/svg">'
+                      '<s:style>.x{fill:url(../first.svg)}</s:style>'
+                      '<style>.y{fill:url(../second.svg)}</style></svg>')
+            document = website_i18n.FigureDocument(source)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../first.svg", svg[0].text)
+            self.assertIn("../../../second.svg", svg[1].text)
+
+    def test_localized_figure_stylesheet_uses_document_entities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<!DOCTYPE svg [<!ENTITY paint "red">]><svg xmlns="http://www.w3.org/2000/svg">'
+                      '<style>.x{fill:&paint;;stroke:url(../colors.svg#blue)}</style></svg>')
+            document = website_i18n.FigureDocument(source)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("fill:red;stroke:", svg[0].text)
+            self.assertIn("../../../colors.svg#blue", svg[0].text)
+
+    def test_localized_figure_stylesheet_keeps_shared_resources(self):
+        from xml.etree import ElementTree
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg><style>.bar{fill:url(../colors.svg#red);stroke:url(#local)}.x{fill:url(../colors&amp;tones.svg#red)}</style>'
+                      '<g xml:base="https://example.org/"><style>.x{fill:url(other.svg)}</style></g></svg>')
+            document = website_i18n.FigureDocument(source)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../colors.svg#red", svg[0].text)
+            self.assertIn("../../../colors%26tones.svg#red", svg[0].text)
+            self.assertIn("#local", svg[0].text)
+            self.assertEqual(svg[1][0].text, ".x{fill:url(other.svg)}")
 
     def test_localized_figure_styles_resolve_shared_resources(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4502,7 +4615,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             source = ('<svg><g style="filter:url(../filters.svg#shadow)">'
                       '<rect style="fill:url(#local);stroke:url(../colors.svg#red)"/></g>'
                       '<g xml:base="https://example.org/"><path style="fill:url(colors.svg#red)"/></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertIn("../../../filters.svg#shadow", svg[0].get("style"))
@@ -4514,10 +4627,10 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/chart.svg"
-            source = ('<svg><a href="../data%20set.csv?v=1#row">Download</a>'
+            source = ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a href="../data%20set.csv?v=1#row">Download</a>'
                       '<a xlink:href="../data.csv">Legacy</a><a href="#key">Key</a>'
                       '<g xml:base="https://example.org/"><a href="data.csv">Remote</a></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../data", "../../../data"))
 
@@ -4527,11 +4640,13 @@ class WebsiteTranslationChecks(unittest.TestCase):
             figures = root / "website/public/assets/figures"
             figures.mkdir(parents=True)
             (figures.parent / "chart one.png").write_bytes(b"shared")
-            source = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            source = ('<!DOCTYPE svg [<!ATTLIST g xml:base CDATA "https://example.org/assets/">]>'
+                      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
                       '<image href="../chart%20one.png?v=2&amp;size=3#crop"/>'
                       '<image xlink:href="../chart%20one.png"/><image href="#local"/>'
                       '<image href="https://example.org/logo.png"/><image href="/logo.png"/>'
                       '<g xml:base="https://example.org/"><image href="icon.png"/></g>'
+                      '<g id="remote"><style>.swatch{fill:url(colors.svg#red)}</style><image href="icon.png"/></g>'
                       '<feImage href="../chart%20one.png"/><text id="local">Start</text></svg>')
             (figures / "flow.svg").write_text(source)
             inventory = [{"code": code} for code in ("en", "de", "fr")]

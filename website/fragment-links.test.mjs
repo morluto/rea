@@ -656,7 +656,7 @@ await test("translated labels and manual language links work without Intl.Locale
   );
 });
 
-await test("home navigation tracks sections shifted by disclosures without scrolling", async (t) => {
+await test("home navigation tracks section reflow without scrolling", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -691,6 +691,18 @@ await test("home navigation tracks sections shifted by disclosures without scrol
   await expectSection("First");
   await page.locator("#more summary").click();
   await expectSection("Second");
+
+  const height = await page.evaluate(() => {
+    const before = document.documentElement.scrollHeight;
+    document.getElementById("first").style.paddingBottom = "150px";
+    document.getElementById("second").style.height = "1350px";
+    return before;
+  });
+  await expectSection("First");
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollHeight),
+    height,
+  );
 });
 
 await test("removing a focused language suggestion preserves the reading position", async (t) => {

@@ -60,6 +60,19 @@ rea extract-artifact ./multi.img --occurrence-id "$component_id" --output-root "
 This writes only `selected/image-1.bin`. Extracting all three entries
 would write 23 bytes because the components overlap the stored payload.
 
+## Locate bytes after the last component
+
+Use the end of `payload.bin` to distinguish bytes inside the declared
+payload from bytes appended to the image. For example, a multi-image
+with one three-byte component uses eight bytes for the size and terminator.
+The component occupies offsets 72 through 74. Suppose two more bytes follow.
+
+- With `payload_size` 13, offsets 75 and 76 belong to `payload.bin` alone.
+  Coverage can be `complete` even though extracting `image-0.bin` omits them.
+- With `payload_size` 11, the same offsets fall outside the payload. Coverage
+  is `unknown` and the limitation identifies two bytes starting at offset 75.
+  Extracting `payload.bin` also omits them.
+
 ## Inspecting a payload after a CRC mismatch
 
 A header CRC32 mismatch makes the header malformed under either integrity
