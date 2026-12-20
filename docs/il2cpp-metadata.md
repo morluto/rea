@@ -157,6 +157,22 @@ rea inspect-analysis-view --evidence-bundle metadata-evidence.json \
   --json
 ```
 
+Replace `9785` with a method index from the same observation. An
+out-of-range index can produce a successful query with no matches.
+For example, in a bundle with five methods (indices 0 through 4), the
+query above gives the following results under `normalized_result` when
+only the `indices` filter changes.
+
+| `indices`         | Returned `items[].index` | `coverage.status` | `coverage.total` | `counts.methods` |
+| ----------------- | ------------------------ | ----------------- | ---------------- | ---------------- |
+| `[9785]`          | None                     | `empty`           | 0                | 5                |
+| `[1, 0, 0, 9785]` | `0`, `1`                 | `page`            | 2                | 5                |
+
+Both pages have `coverage.exhausted: true`. This means no further
+matches remain. To check whether every requested method was found,
+compare the distinct requested indices with the returned indices across
+all pages. Use `counts.methods` for the size of the original collection.
+
 `--binary PATH` links method addresses, `--architecture arm64|amd64` selects
 exactly one slice of a universal Mach-O and `--generic-instances` adds generic
 method instances. The report retains the native reader's

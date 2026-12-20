@@ -1100,6 +1100,8 @@ makes no network call: whoever records the probes drives the application with it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once
 percent-decoded). A path argument is the raw segment, which the environment decodes once.
+For example, `Caf%C3%A9` and `Caf%c3%a9` match the same collection segment.
+Collection selection prefers the exact spelling when both are available.
 It answers the call as the served environment would, and compares that answer with the application's.
 
 A re-seeded application holds the same entities under other ids, so the comparison maps them. Objects in the two answers

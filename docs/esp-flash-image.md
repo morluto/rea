@@ -101,6 +101,24 @@ them again instead of reusing the earlier reading. The `open_binary` summary
 reports them as `flash_offset` and `partition_table_offset`, null when
 omitted.
 
+### Selecting a table in a shifted dump
+
+Suppose a dump starts at flash address `0x1000` and a hex editor shows
+the table at file offset `0x7000`. Add the dump origin to the file offset
+to get the address for `--partition-table-offset`.
+
+```sh
+rea inspect-artifact from-0x1000.bin --target-format esp-flash-image \
+  --flash-offset 0x1000 --partition-table-offset 0x8000 --json
+```
+
+Check `partition_table.flash_address` in the root metadata. It should be
+`32768` (`0x8000`), with `method: "caller"`. Omitting just the table
+option finds the same table by default with `method: "default"`.
+Passing `0x7000` selects file offset `0x6000` and disables fallback.
+An empty first entry there can produce `target_unavailable` even when the
+table at file offset `0x7000` is intact.
+
 ## Layout facts
 
 The root `format_metadata` (`esp-flash-image`) records:

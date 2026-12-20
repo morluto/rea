@@ -38,8 +38,9 @@ paths must be absolute.
   an empty `issues` array and complete coverage. A start outside every
   executable segment carries `out_of_text` in `issues` and leaves coverage
   partial. Its section may also be null.
-- Each data-in-code entry has its `data_in_code_entry` `offset`, its VM
-  address, `length`, and `kind`. ld64 writes the offset as the entry's address
+- `data_in_code_entries` lists each decoded entry with `index`, `offset`, its
+  VM address (`vmaddr`), `length`, `kind`, `section`, `owner`, and `issues`.
+  ld64 writes the offset as the entry's address
   minus the `mach_header` address, and dyld documents it as a delta from the
   `mach_header`, so the VM address is that header address plus the offset. A
   relocatable object (`MH_OBJECT`) does not map its header, so its offset is
@@ -108,10 +109,12 @@ without `architecture` is refused.
 bounds decoded starts plus complete data-in-code entries, and bounds the
 decoding work as well as the result. A data table larger than the allowance
 is refused from its byte count before any entry is examined, and the start
-walk stops once the combined count would pass it. When the image has no
-function starts to decode, the data count is the whole total and the refusal
-reports it as `required_value`. Otherwise decoding stopped before the total
-was measured, so `details.limit` omits `required_value`. The call returns no partial report.
+walk stops once the combined count would pass it. When the function-start
+command is absent or has no bytes, or its `__TEXT` anchor is missing, the
+data count is the whole total and the refusal reports it as `required_value`.
+Otherwise `details.limit` omits `required_value`, including when a present
+table holds only its zero terminator and decodes no starts. The call returns
+no partial report.
 
 The default [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance)
 is 64 MiB (`max_file_bytes`, floor 64 bytes, ceiling 512 MiB). The identity

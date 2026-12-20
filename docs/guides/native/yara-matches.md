@@ -169,8 +169,9 @@ rather than replaced by the default.
 - `max_file_bytes` bounds the scanned file and each rule file.
 - At most 64 rule files can be passed in one call.
 
-`fast_scan` passes `--fast-scan`, which stops at the first match of each
-string; string match counts are then lower bounds.
+`fast_scan` passes `-f` to YARA 4.x or `--fast-scan` to YARA-X. The engines
+may omit repeat matches when the rule can be evaluated with the matches
+already found. Treat reported string match counts as lower bounds.
 
 ## Errors
 
@@ -227,8 +228,8 @@ differ in:
   differs, yr does not name the rule (`rule` is `null`), and for a syntax
   error at the end of a file yr gives the line where the file ends and yara
   gives line 0.
-- `fast_scan`: both stop early, at different points, so counts may differ;
-  both are lower bounds.
+- `fast_scan`: the engines can omit different repeat matches. Reported counts
+  may differ and are lower bounds.
 - `meta` of type `float` exists only in YARA-X.
 
 ## What the Evidence does not establish

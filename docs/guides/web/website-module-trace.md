@@ -56,8 +56,14 @@ capability limitations.
 - Static imports, re-exports and literal dynamic imports receive the native
   engine's resolved URL or exact rejection message. Empty strings are retained.
 - Computed dynamic imports retain their expression and source positions with
-  `computed-specifier` unknown resolution. Erased type-only imports/exports and
-  inferred bundler IDs are excluded from native import claims.
+  `computed-specifier` unknown resolution. Inferred bundler IDs are excluded
+  from native import claims.
+- In a selected `.ts` file, `import type { X } from "./a.js"` produces no
+  import record. Moving `type` inside the braces, as in
+  `import { type X } from "./a.js"`, retains `./a.js` for native resolution.
+  The same distinction applies to `export type` and inline type re-exports.
+  Check `normalized_result.parser.diagnostics`: without compiler options,
+  REA cannot tell whether the emitted code keeps a side-effect dependency.
 - Locations use UTF-16 offsets and columns, with one-based lines. Parse recovery
   diagnostics and unparseable input are explicit.
 - An `exact-reported-url` candidate matches the entire resolved URL, including

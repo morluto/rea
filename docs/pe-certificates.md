@@ -47,6 +47,21 @@ signer identifier facts. A signer identified by subject key identifier reports
 that value as `subject_key_identifier_hex`. Other certificate types keep
 `pkcs7` null.
 
+Check `coverage.examined_entries` and `coverage.certificates` separately.
+For example, inspect a PE32 file whose table contains a type-2 entry
+with one embedded certificate followed by a type-1 entry.
+
+```sh
+rea inspect-pe-certificates pair.exe --json
+```
+
+The report can show complete coverage with two entries examined and
+one certificate counted. For the second entry, `certificate_type_name`
+is `x509` and `pkcs7` is `null`. The name comes from the type field.
+The payload range and SHA-256 remain available even if the bytes do
+not encode a valid X.509 certificate. Use `pkcs7.certificates` on each
+type-2 entry to find the decoded certificate fields.
+
 Each name attribute reports `rdn_index`, the zero-based position of its relative
 distinguished name (RDN) in the encoded name. Attributes in the same RDN share
 an index. Older retained Evidence may omit the index.

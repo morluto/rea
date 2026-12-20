@@ -10,6 +10,12 @@ rea inspect-artifact ./MFT --json
 rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --max-rows 50 --json
 ```
 
+Recognition of an MFT stream reads its leading `FILE` magic and record header.
+A whole file of one to three bytes that matches the start of that magic is
+recognized as `ntfs-mft`; `inspect-artifact` reports it as truncated, with the
+available length and the 42-byte record header it requires. The same prefix in
+a longer file does not establish the format.
+
 MCP accepts absolute local paths:
 
 ```json

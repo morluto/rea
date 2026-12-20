@@ -35,8 +35,15 @@ rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json 
 If no scripts were exported, `normalized_result.analysis_input` is null
 and the output directory contains only `manifest.json`. The export can still
 succeed. In that case `jq -e` exits nonzero and the command chain skips
-analysis. Read the recorded reasons for unavailable sources before deciding
-whether to capture again.
+analysis. If `scripts` contains unavailable sources, read their recorded
+reasons. If the array is empty for a scenario, check the `request` events
+in the capture's `normalized_result.events.items`.
+
+For example, `fetch("/app.js")` can retain the entire JavaScript response
+while exporting no script. Its request has `resource_type: "fetch"`.
+Loading the same URL through `<script src="/app.js"></script>` produces
+a `script` request eligible for export. Use `transaction_id` to connect
+the request to its retained body when the URL appears more than once.
 
 MCP uses `export_web_scripts` with `capture` or an absolute `capture_path`, and
 an absolute `output_directory`. Supply exactly one capture selector. Pass a
@@ -84,6 +91,11 @@ its own descriptor. It does not duplicate script bytes.
   collisions, inline sources, and unrepresentable paths use unique isolated
   names with a stated reason. Missing competing sources also prevent selection
   of an apparently canonical version.
+- An empty query or fragment still counts as a variant. A lone `main.js?`
+  or `main.js#` gets `content.layout: "isolated"`. If a capture contains
+  both `main.js` and `main.js?` at the same origin and path, both get
+  distinct isolated files even when their SHA-256 digests match. Use each
+  manifest entry's `content.relative_path` to find its bytes.
 - Case-distinct URL spellings keep their relative paths when the destination
   filesystem can store both. If a later spelling collides at publication, that
   record is isolated while an earlier canonical spelling can remain. Read each
