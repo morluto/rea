@@ -3461,6 +3461,12 @@ html[dir="rtl"] .scroll-progress {
   .guide-route span {
     color: #000;
   }
+  pre {
+    white-space: pre-wrap;
+  }
+  pre code {
+    overflow-wrap: anywhere;
+  }
   .agent-terminal,
   :where(:root[data-theme="dark"]) .agent-terminal,
   :where(:root[data-theme="dark"]) .flow-node,
