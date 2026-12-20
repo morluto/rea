@@ -442,7 +442,7 @@ describe(
 );
 
 describe("Linux user-prefix installer", () => {
-  it.each(["", "relative-home"])(
+  it.each([undefined, "", "relative-home"])(
     "rejects HOME=%j before planning an unintended installation",
     async (HOME) => {
       const fixture = await createFixture();
@@ -770,7 +770,7 @@ const installerEnvironment = (
 const runInstaller = async (
   fixture: InstallerFixture,
   args: readonly string[] = [],
-  overrides: Readonly<Record<string, string>> = {},
+  overrides: Readonly<NodeJS.ProcessEnv> = {},
   script = join(process.cwd(), "install.sh"),
 ): Promise<{ readonly stdout: string; readonly stderr: string }> =>
   execFileAsync("/bin/bash", [script, ...args], {
