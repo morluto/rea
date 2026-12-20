@@ -87,8 +87,9 @@ interpreted stage that supplies `impersonatedUser`. `response_status` and
 from the first interpreted stage that supplies `responseStatus` when no stage
 supplies a code), so a later `ResponseComplete` stage fills them when earlier
 stages omit them without mixing code and text across different stages. When
-the stage that supplies the first readable code omits `responseStatus`, both
-fields become `null` even if an earlier stage supplied them.
+the stage that supplies the first readable code omits `responseStatus.status`
+or `responseStatus.reason`, REA reports `null` for the omitted field even if
+an earlier stage supplied its text.
 
 For a retained stage, use its `source_range.offset` and `source_range.length` to read the line from
 the same log. The offset counts bytes from zero, including skipped lines.
