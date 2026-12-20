@@ -1120,6 +1120,12 @@ entity the plan rebuilds, whether or not it sent the reference member, is
 `unexplained-change`. So is a create that left out an echoed member yet shows a
 value different from the learned default, or that stored a field no rule writes
 otherwise than the plan keeps it.
+
+If several request fields produce the same slug after conversion, their
+order cannot establish which one supplied it. When no higher-priority rule
+explains the value, a create keeps all candidate inputs fixed. An update
+that needs the ambiguous rule stays unexplained.
+
 A `composed` string is literal text and parts read from the fields other rules
 write: a field's value, its slug, or a clock's calendar digits
 (`YYYYMMDDhhmmss`, `YYYYMMDD`, `YYYY-MM-DD` or `YYYY/MM/DD`, in the clock's
