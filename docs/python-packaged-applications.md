@@ -214,6 +214,15 @@ complete common header can size a layout 2.1 cookie at 88 bytes; ending after
 those 24 bytes reports `24 of 88 bytes available`. A file shorter than the
 signature, or with a different signature, has no admitted cookie. A complete
 common header whose declared package dimensions are invalid is `malformed`.
+These cookie diagnostics describe the reader. Check
+`normalized_result.subject.root_format` before interpreting
+`rea inspect-artifact ./app --detail complete --json`. For example, a
+minimal ELF executable ending in just the eight signature bytes can
+still be inspected as `elf` with a root-only inventory. If the same
+eight bytes follow a valid CArchive cookie, the search continues past
+them to the valid cookie. The format is then `pyinstaller` and the
+limitation counts eight trailing bytes.
+
 Any trailing bytes after the cookie leave
 traversal coverage unknown, with a limitation naming their count and offset,
 because the reader does not account for a trailing code signature or carrier
