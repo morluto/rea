@@ -11,6 +11,17 @@ In MCP, open the executable with `open_binary`, then call `inspect_artifact`. Us
 
 The recognized carriers are a Mach-O `__SUI` section named `d3n0l4nd`, an Intel Mach-O `<~sui-data~>` trailer, an ELF `PT_NOTE` or `SHT_NOTE` owned by `SUI` with type `0x53554901` and descriptor name `d3n0l4nd`, and a PE `RT_RCDATA` resource named `D3N0L4ND`. These are structural layouts. The metadata JSON has no Deno version field, so the compiler version stays unknown unless another record establishes it. Other layouts, including older eszip trailers, are unsupported.
 
+When a Mach-O file contains two `d3n0l4nd` sections in `__SUI`, check
+the section bytes before interpreting the virtual file count. Two
+identical sections describing a single `main.ts` yield one `main.ts`
+occurrence and can give complete coverage.
+
+If the sections store different file data, `inspect-artifact --json`
+returns `unsupported_target` with `details.format: "deno-standalone"`
+and `details.failure_kind: "malformed"`. The reason identifies the
+conflicting declarations. REA cannot select one section by its position
+or combine the files from both.
+
 The PE probe follows the DOS header's PE offset and reads the declared header
 records and matching resource directories by file position. After confirming
 the resource name, it reports malformed ranges separately from the fixed

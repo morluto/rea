@@ -2,13 +2,15 @@
 
 ## Unreleased
 
-- Reject simulated bulk writes that would replay a response keyed by the original target ids. [#22587](https://github.com/morluto/rea/pull/22587). Thanks @Plastic-time.
+- Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
 - Match equivalent percent-encoded collection names in simulated environments. [#22518](https://github.com/morluto/rea/pull/22518). Thanks @Plastic-time.
 
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
+
+- Reject simulated bulk writes that would replay a response keyed by the original target ids. [#22587](https://github.com/morluto/rea/pull/22587). Thanks @Plastic-time.
 
 - Recognize bracketed directions such as `sorters[0][dir]` in simulated list queries. [#22502](https://github.com/morluto/rea/pull/22502). Thanks @Plastic-time.
 
@@ -25,6 +27,10 @@
 - Check for cancellation while scanning an Evidence record for its first JSON page. A retry can read the same record.
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
+
+- Stop a cancelled JavaScript application package-scope scan before starting a source worker.
+
+- Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
 
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 

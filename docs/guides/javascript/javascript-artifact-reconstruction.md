@@ -455,6 +455,15 @@ utility-process runtime paths retain the runtime filename selected by the caller
 Application `.js` and `.ts` sources use the nearest readable, same-container
 `package.json` type; explicit module/CommonJS suffixes keep their own meaning.
 The parser applies this context to grammar as well as dependency identity.
+
+Check the importing file's suffix when an inventoried dependency appears
+unresolved. In a package with `"type": "commonjs"`, a call to
+`require("./dep.cjs")` in `lower.js` can resolve to its sibling `dep.cjs`.
+REA also analyzes `entry.JS`, but the uppercase suffix leaves the loader
+uncertain. The same call there produces `imports` edges with
+`loader_authority: "candidate"` and `resolved_path: null` even when
+`dep.cjs` is present.
+
 CommonJS JavaScript retains wrapper-only `return` and `new.target` syntax and
 sloppy-mode diagnostics; a detected script in an untyped `.js` package follows
 the same rule. Module sources retain their module-only errors, including an
@@ -1354,6 +1363,15 @@ in `/` are invalid. Imports arrays skip invalid parent-relative, absolute, and
 URL targets before selecting a later package-local file; an unsupported bare
 package or recursive alias keeps its unresolved outcome rather than selecting
 a later fallback.
+
+Keep the original specifier when investigating a relative CommonJS
+`require()`. A trailing `/` or `/.` requests a directory. For example, if
+`dep.js` and `dep/index.js` are both present and `dep` has no package
+manifest, `require("./dep")` resolves to `dep.js`, while `require("./dep/")`
+and `require("./dep/.")` resolve to `dep/index.js`. With only `dep.js`
+present, the directory requests report `resolution_status: "not-found"`.
+Compare `properties.specifier` with `properties.resolved_path` on the
+`imports` edges before normalizing paths.
 
 For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the

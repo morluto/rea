@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import subprocess
 from urllib.parse import quote, urljoin
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup, Comment
@@ -42,9 +41,13 @@ def generated_asset_paths():
     return (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images))
 
 
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_bytes(json_bytes(value))
 
 
 def escape_entity_prefixes(text):
@@ -192,23 +195,21 @@ def prepare_discovery(root, site):
     if name != source.name:
         raise ValueError(f"Public skill name {name!r} must match its folder {source.name!r}")
     artifact = site / SKILL_ARCHIVE_PATH
-    artifact.parent.mkdir(parents=True, exist_ok=True)
     contents = BytesIO()
     with ZipFile(contents, "w") as archive:
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
-    with TemporaryDirectory(dir=artifact.parent) as directory:
-        staged = Path(directory) / artifact.name
-        staged.write_bytes(contents.getvalue())
-        staged.replace(artifact)
+    from website_i18n import publish_files
+    payload = contents.getvalue()
+    pending = {artifact: payload}
     artifact_url = f"{SITE_ORIGIN}/{SKILL_ARCHIVE_PATH}"
-    write_json(site / SKILL_INDEX_PATH, {
+    pending[site / SKILL_INDEX_PATH] = json_bytes({
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
         "skills": [{
             "name": name, "type": "archive", "description": description,
             "url": artifact_url,
-            "digest": "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            "digest": "sha256:" + hashlib.sha256(payload).hexdigest(),
         }],
     })
     entry = {
@@ -218,12 +219,12 @@ def prepare_discovery(root, site):
         "type": "application/zip",
         "url": artifact_url,
     }
-    write_json(site / AI_CATALOG_PATH, {
+    pending[site / AI_CATALOG_PATH] = json_bytes({
         "specVersion": "1.0",
         "host": {"displayName": "REA", "documentationUrl": f"{SITE_ORIGIN}/get-started/"},
         "entries": [entry],
     })
-    write_json(site / ARD_PATH, {"entries": [{
+    pending[site / ARD_PATH] = json_bytes({"entries": [{
         **entry,
         "representativeQueries": [
             "Explain how a feature works in a shipped executable using REA.",
@@ -231,6 +232,7 @@ def prepare_discovery(root, site):
             "Build an AgentEnv bundle from a web application capture.",
         ],
     }]})
+    publish_files(site, pending, label="Discovery file", prefix=".discovery-")
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
@@ -264,12 +266,13 @@ def index_guide(site, edition, path, main, indexes):
     if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
-    sections = [
-        [label, quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := label_text(heading, visible_only=True))
-    ]
+    sections = {}
+    for heading in main.select("section[id] > h2:not([hidden], [hidden] *)"):
+        identifier = heading.parent["id"]
+        if identifier and identifier not in sections and (label := label_text(heading, visible_only=True)):
+            sections[identifier] = [label, quote(identifier, safe="")]
     indexes.setdefault(edition, []).append({
-        "title": title_text, "path": route, "sections": sections,
+        "title": title_text, "path": route, "sections": list(sections.values()),
     })
     return "../" * len(parts) + GUIDE_INDEX_PATH
 
@@ -307,7 +310,10 @@ def prepare_markdown(site):
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
             requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
-            labels = {node["id"]: label_text(node) for node in soup.select("[id]") if node["id"] in requested}
+            labels = {
+                node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
+                for node in soup.select("[id]") if node["id"] in requested
+            }
             for link in labelled_links:
                 names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
                 if label := " ".join(filter(None, names)):
@@ -315,10 +321,13 @@ def prepare_markdown(site):
         for link in main.select("a[href]"):
             if (link.get("aria-label") or "").strip():
                 continue
-            icon = link.select_one(
-                ':scope svg > title:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
-            )
-            label = icon.get_text(strip=True) if icon else ""
+            label = ""
+            for icon in link.select('svg:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'):
+                label = (icon.get("aria-label") or "").strip()
+                if not label and (title := icon.select_one(':scope > title:not([hidden], [aria-hidden="true" i])')):
+                    label = title.get_text(strip=True)
+                if label:
+                    break
             if label or link.get("title"):
                 link["aria-label"] = label or link["title"]
         for node in main.find_all(excluded):

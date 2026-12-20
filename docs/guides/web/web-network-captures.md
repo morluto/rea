@@ -422,6 +422,13 @@ not register or wrap the Fiddler MCP server.
   multipart body. Native byte fields also have an exact UTF-8 display view
   when valid; binary sidecars establish their actual representation. Native
   missing content and empty content remain distinct.
+- For HAR responses marked `encoding: "base64"`, REA removes spaces, tabs,
+  carriage returns and line feeds before checking for canonical base64.
+  For example, `"Y Q=\n="` stays as reported in `response.content.text`,
+  while `binary_fields[].content_base64` contains `YQ==` for the single byte
+  `a`. Missing padding (`YQ`) or nonzero padding bits (`YR==`) cause
+  `invalid_request` even if `--record` selects a different entry. Check
+  `/response/content/text` across the capture when diagnosing this error.
 - `redactions` identify known transport authentication exclusions and explicit
   sensitive-value exclusions. Redacted byte fields retain neither original
   bytes nor their digest. Unknown extension names and token-looking query

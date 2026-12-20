@@ -64,13 +64,26 @@ executable name and hash while `run_count` and `run_time_slots` remain null.
 
 For the v17 and v23 generations this reader reports:
 
-- the recorded executable name and the four-byte name-hash, as lowercase
-  hexadecimal;
+- `executable_name`, with the recorded spelling, and `executable_path_hash`,
+  the four-byte field at offset `0x4c` as eight lowercase hexadecimal digits;
 - the recorded run count, which sits at the generation's own offset (0x90 for
   v17, 0x98 for v23), and whether the capture contains all eight bytes of
   the last-run FILETIME slot (0x78 for v17, 0x80 for v23);
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
+
+### Compare the header with the capture name
+
+For example, run `rea inspect-artifact OTHER.EXE-12345678.pf --detail complete --json`
+on a v23 capture that stores `Tool.EXE` at offset 16 and `bc 0a 00 00`
+at offset `0x4c`. The root occurrence's `format_metadata` reports
+`executable_name: "Tool.EXE"` and `executable_path_hash: "00000abc"`.
+Both fields come from the header even when the file name suggests a
+different executable and hash.
+
+Use `subject.identity.sha256` to compare the captures themselves.
+Two 512-byte captures differing only in their final byte have the same
+Prefetch header fields but different whole-file digests.
 
 ### Locate a malformed executable name
 

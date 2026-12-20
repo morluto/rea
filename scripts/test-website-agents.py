@@ -304,6 +304,32 @@ class AgentPublishingChecks(unittest.TestCase):
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
 
+    def test_discovery_rollback_keeps_the_archive_and_catalogs_together(self):
+        from unittest.mock import patch
+        from website_agents import ARD_PATH, DISCOVERY_PATHS, PUBLIC_SKILL_NAME
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in DISCOVERY_PATHS:
+                path = site / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"previous")
+            replace = Path.replace
+
+            def locked(path, target):
+                if target == site / ARD_PATH:
+                    raise PermissionError("catalog locked")
+                return replace(path, target)
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "replace", locked):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": PUBLIC_SKILL_NAME, "description": "Example"})
+                with self.assertRaisesRegex(PermissionError, "catalog locked"):
+                    prepare_discovery(ROOT, site)
+            for name in DISCOVERY_PATHS:
+                self.assertEqual((site / name).read_bytes(), b"previous")
+            self.assertEqual(list(site.glob(".discovery-*")), [])
+
     def test_failed_archive_write_keeps_previous_download(self):
         from unittest.mock import patch
         from website_agents import SKILL_ARCHIVE_PATH
@@ -514,6 +540,19 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('alt="Quick start"', page.read_text())
             self.assertIn("# Quick start", page.with_suffix(".md").read_text())
 
+    def test_guide_index_keeps_one_visible_heading_per_section_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Demo</h1>'
+                            '<section id="one"><h2 hidden>Old</h2><h2> </h2><h2>First</h2><h2>More</h2></section>'
+                            '<section id="two"><h2>First</h2></section></main>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["sections"], [["First", "one"], ["First", "two"]])
+            self.assertIn("More", page.with_suffix(".md").read_text())
+
     def test_guide_index_does_not_offer_invisible_section_names(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -692,6 +731,22 @@ class AgentPublishingChecks(unittest.TestCase):
                     rendered = BeautifulSoup(parser.render(content), "html.parser")
                     self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
 
+    def test_icon_links_use_the_explicit_name_of_a_referenced_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf" aria-labelledby="action file"><svg></svg></a>'
+                            '</section></main><button id="action" aria-label="Download"><svg></svg></button>'
+                            '<img id="file" aria-label="Notes" alt="Icon">')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                link = BeautifulSoup(MarkdownIt().render(content), "html.parser").find("a")
+                self.assertEqual(link.text, "Download Notes")
+                self.assertEqual(link["href"], "https://rea.tools/guides/demo/notes.pdf")
+
     def test_icon_links_retain_their_accessible_label_and_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -713,6 +768,24 @@ class AgentPublishingChecks(unittest.TestCase):
                     ("Read notes", "https://rea.tools/guides/demo/more/"),
                     ("Download [WebAssembly]", "https://rea.tools/guides/demo/labels/"),
                     ("Start", "https://rea.tools/guides/demo/start/"),
+                ])
+
+    def test_icon_links_keep_svg_accessible_names_in_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf"><svg aria-label="Read [notes]"><title>Icon</title></svg></a>'
+                            '<a href="more"><svg aria-hidden="true" aria-label="Hidden"></svg>'
+                            '<svg aria-label="Details"></svg></a></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
+                    ("Details", "https://rea.tools/guides/demo/more"),
                 ])
 
     def test_icon_titles_survive_removal_of_graphics_from_both_exports(self):
