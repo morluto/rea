@@ -17,7 +17,7 @@ from zlib import error as DeflateError
 import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, guide_edition, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
     css_references,
@@ -630,7 +630,7 @@ def guide_object(pairs):
     return fields
 
 
-def check_guide_index(path, site, errors, check_local_reference, check_fragment):
+def check_guide_index(path, site, pages, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
@@ -664,8 +664,19 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
         checked = checked_reference(route, label, errors)
         if checked is None:
             continue
+        url = checked[1]
+        if url.scheme or url.netloc:
+            errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
+            continue
         target = check_local_reference(path, label, *checked, document_links=True)
         if target is not None:
+            page = pages.get(target)
+            language = page.lang if page else None
+            edition = guide_edition(site, target, language)
+            if (not target.is_relative_to(path.parent) or target.suffix.lower() != ".html"
+                    or (language and edition != path.parent)):
+                errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
+                continue
             for _, fragment in guide["sections"]:
                 check_fragment(target, label, f"{route}#{fragment}", fragment)
 
@@ -761,9 +772,7 @@ def check_site(site, *, edition_codes=None):
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
-            parts = path.parent.relative_to(site).parts
-            language = (page.lang or "").lower()
-            edition = site / parts[0] if parts and language != "en" and parts[0].lower() == language else site
+            edition = guide_edition(site, path, page.lang)
             expected = edition / "guide-search.json"
             values = page.meta["guide-search"]
             if len(values) != 1 or not values[0].strip():
@@ -774,7 +783,7 @@ def check_site(site, *, edition_codes=None):
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
                 elif expected not in checked_indexes:
                     checked_indexes.add(expected)
-                    check_guide_index(expected, site, errors, check_local_reference, check_fragment)
+                    check_guide_index(expected, site, pages, errors, check_local_reference, check_fragment)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:

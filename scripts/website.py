@@ -593,6 +593,12 @@ class PageMetadata(HeadTitleParser):
             )
 
 
+def guide_edition(site, path, language):
+    parts = path.parent.relative_to(site).parts
+    language = (language or "").lower()
+    return site / parts[0] if parts and language not in ("", "en") and parts[0].lower() == language else site
+
+
 def page_route(site, path):
     """Map an HTML file to its encoded public route relative to the site root."""
     route = path.relative_to(site).as_posix()

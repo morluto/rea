@@ -2464,6 +2464,41 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
             self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
 
+    def test_root_search_cannot_send_readers_to_a_translated_guide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><meta name="guide-search" content="guide-search.json"></head></html>')
+            for route, lang in (("fr", "fr"), ("ai", "en")):
+                (site / route).mkdir()
+                (site / route / "index.html").write_text(f'<html lang="{lang}"><h1>Guide</h1></html>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Guide", "path": route, "sections": []} for route in ("fr/", "ai/")
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if e.startswith("guide-search.json:")], [
+                "guide-search.json: expected an edition-relative HTML guide: fr/",
+            ])
+
+    def test_guide_results_reject_external_cross_edition_and_asset_routes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            edition = site / "fr"
+            edition.mkdir()
+            (site / "index.html").write_text("<main>English</main>")
+            (edition / "index.html").write_text(
+                '<html lang="fr"><head><meta name="guide-search" content="guide-search.json"></head></html>')
+            (edition / "notes.html").write_text("<main>Notes</main>")
+            (edition / "chart.png").touch()
+            invalid = ["../index.html", "https://example.org/", "chart.png"]
+            (edition / "guide-search.json").write_text(json.dumps([
+                {"title": "Notes", "path": route, "sections": []} for route in [*invalid, "notes.html"]
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if e.startswith("fr/guide-search.json:")], [
+                f"fr/guide-search.json: expected an edition-relative HTML guide: {route}" for route in invalid
+            ])
+
     def test_guide_results_resolve_to_real_pages_and_headings(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
