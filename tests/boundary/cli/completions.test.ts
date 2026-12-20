@@ -170,6 +170,15 @@ it("completes one enum value per occurrence of a repeatable option", () => {
   expect(completeInstructions("--labels=desk")).toEqual([]);
 });
 
+it("distinguishes enum flags from values consumed by a previous option", () => {
+  for (const flag of ["--target-format", "-f"]) {
+    expect(completeInstructions("--procedure", flag, "r")).toEqual([]);
+    expect(completeInstructions("--procedure", flag, flag, "r")).toEqual([
+      "raw-binary",
+    ]);
+  }
+});
+
 it("completes whole-word inline values with their option spelling", () => {
   expect(
     JSON.parse(
