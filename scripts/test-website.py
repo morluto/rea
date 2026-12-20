@@ -951,6 +951,39 @@ class WebsiteSearchChecks(unittest.TestCase):
             PREPARE.prepare_search_images(site)
             self.assertNotIn("application/ld+json", page.read_text())
 
+    def test_sharing_batch_can_retry_after_late_metadata_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            first = site / "a.html"
+            last = site / "z.html"
+
+            def page(name):
+                return ('<html lang="en"><head><meta property="og:image" content="card.png">'
+                        f'<meta property="og:url" content="https://rea.tools/{name}">'
+                        '<meta property="og:title" content="Notes"><meta property="og:type" content="website">'
+                        '</head><body>Notes</body></html>')
+
+            first.write_text(page(first.name))
+            last.write_text('<html lang="en"><head><meta property="og:image" content="card.png"></head></html>')
+            with self.assertRaisesRegex(ValueError, "z.html.*incomplete"):
+                PREPARE.prepare_search_images(site)
+            self.assertEqual(first.read_text(), page(first.name))
+            last.write_text(page(last.name))
+            replace = Path.replace
+
+            def fail_last(path, target):
+                if target == last:
+                    raise OSError("locked")
+                return replace(path, target)
+
+            with patch.object(Path, "replace", fail_last), self.assertRaisesRegex(OSError, "locked"):
+                PREPARE.prepare_search_images(site)
+            for path in (first, last):
+                self.assertEqual(path.read_text(), page(path.name))
+            PREPARE.prepare_search_images(site)
+            for path in (first, last):
+                self.assertEqual(path.read_text().count("application/ld+json"), 1)
+
     def test_duplicate_sharing_url_does_not_publish_conflicting_json_ld(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
