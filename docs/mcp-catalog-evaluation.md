@@ -72,7 +72,7 @@ npm run eval:mcp-catalog -- --model gpt-6.1-sol \
 `enabled_tools` filters the catalog after client discovery. It does not reduce
 the server's original `tools/list` transport. Server tool-family scope is a
 separate existing control; do not attribute client filtering results to it.
-The output-schema profile remains REA's default in these experiments.
+The output-schema profile defaults to `off`, which omits output schemas from the server's `tools/list`; select `compact` to advertise them. The built catalog file in the evidence below still records REA's canonical output schemas, so compare its sizes as catalog facts, not as the server advertisement or model input.
 
 ## Read the evidence
 
@@ -99,7 +99,7 @@ The metrics have distinct meanings:
 
 | Metric                              | Meaning and limit                                                                                               |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Catalog bytes and SHA-256           | Built server advertisement, including output schemas; not model input.                                          |
+| Catalog bytes and SHA-256           | Built catalog file, including canonical output schemas; not the default server advertisement or model input.    |
 | `turn.completed.usage.input_tokens` | Observed whole-turn usage reported by Codex; includes cached input.                                             |
 | Cached/uncached input               | Report both. Cache hits do not remove tokens from the context.                                                  |
 | Per-response usage                  | Retained usage records help locate discovery and continuation costs. Do not add cumulative thread counts again. |
