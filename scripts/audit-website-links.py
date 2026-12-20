@@ -343,6 +343,8 @@ def main():
         destination = args.report.resolve()
         if destination.is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
+        if destination.is_relative_to(root / "website/_site"):
+            parser.error("Keep audit reports outside website/_site.")
         if any(path.resolve() == destination for path in authored_markdown(root)):
             parser.error("Choose a report path outside authored website Markdown.")
     discovered = external_links(root)
