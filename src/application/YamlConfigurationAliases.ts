@@ -213,9 +213,8 @@ export const preserveYamlAliasValues = (
       const target = targets.get(node);
       const name =
         target === undefined ? undefined : context.survivingNames.get(target);
-      return name === undefined
-        ? undefined
-        : copyAliasComments(node, new Alias(name));
+      if (name !== undefined) node.source = name;
+      return undefined;
     },
   });
   return context.copied;

@@ -9,6 +9,80 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 cliTest(
+  "mcp add keeps help and version available with JSON Lines selected",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-jsonl-discovery-");
+    const environment = await registrationEnvironment(home);
+    for (const flag of ["--help", "-h", "--version"]) {
+      const result = await cli.run({
+        arguments: ["mcp", "add", "--format=jsonl", flag],
+        cwd: home,
+        environment,
+      });
+      expect(result.exitCode, flag).toBe(0);
+      if (flag === "--version")
+        expect(result.stdout).toMatch(/^\d+\.\d+\.\d+/u);
+      else expect(result.stdout).toContain("Usage: rea mcp add");
+    }
+  },
+);
+
+cliTest(
+  "mcp add rejects JSON Lines before creating or replacing settings",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-jsonl-");
+    const environment = await registrationEnvironment(home);
+    const path = join(home, ".cursor", "mcp.json");
+    const run = (...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "mcp",
+          "add",
+          "--agent",
+          "cursor",
+          "--command",
+          "node example.js",
+          ...flags,
+        ],
+        cwd: home,
+        environment,
+      });
+    const rejected = {
+      exitCode: 1,
+      json: {
+        $rea: "jsonl/v1",
+        type: "error",
+        result: {
+          error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+          remediation: { action: expect.stringContaining("--format json") },
+        },
+      },
+    };
+    const first = await run("--format=jsonl");
+    await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(first).toMatchObject(rejected);
+    await mkdir(join(home, ".cursor"), { recursive: true });
+    const original = '{"existing":true}\n';
+    await writeFile(path, original);
+    expect(
+      await run("--format", "jsonl", "--filter-output", "clients"),
+    ).toMatchObject(rejected);
+    expect(await readFile(path, "utf8")).toBe(original);
+    await expect(access(path + ".rea.backup")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await run("--schema", "--format=jsonl")).toMatchObject(rejected);
+    expect((await run("--help")).stdout).toContain(
+      "--format <toon|json|yaml|md>",
+    );
+    expect(await run("--format=jsonl", "--json")).toMatchObject({
+      exitCode: 0,
+      json: { ok: true, clients: [{ client: "cursor", status: "configured" }] },
+    });
+  },
+);
+
+cliTest(
   "packaged mcp add advertises named schemas without changing settings",
   async ({ cli }) => {
     const home = await createTestTempDirectory("rea-mcp-discovery-");

@@ -53,8 +53,8 @@ MCP's `open_binary` can select an incomplete file. In both the CLI and MCP,
 inspection and extraction report `truncated` with `available_bytes` and
 `required_bytes` in two cases.
 
-- Below 27 bytes, the file ends immediately after `DfuSe` or has version 1
-  after that signature. The minimum is 27 bytes.
+- Below 27 bytes, the file ends within or immediately after `DfuSe`, or
+  has version 1 after the signature. The minimum is 27 bytes.
 - At 27 bytes or more, the file starts with `DfuSe` and version 1, lacks a
   valid suffix and ends before `DFUImageSize`. REA reports the declared size
   as `required_bytes`.
@@ -65,6 +65,8 @@ suffix can go unrecognized. Obtain the complete update from its source
 before retrying.
 
 Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
+When a file contains only `D`, general artifact recognition selects `dds`
+because that byte also starts the DDS signature.
 
 ## UF2 regions and metadata
 
@@ -229,6 +231,22 @@ Root `format_metadata` (`dfuse`) records:
 | `overlapping_element_count`                          | Elements that overlap an earlier element in address order within the same alternate setting |
 | `device_version`, `product_id`, `vendor_id`          | `bcdDevice`, `idProduct` and `idVendor` from the suffix                                     |
 | `suffix_crc`, `computed_crc`                         | The stored `dwCRC`, and the same CRC computed over every byte before it                     |
+
+Before using `data_bytes` to estimate how much memory an image covers,
+group the element ranges by `alternate_setting` and count each address
+once within its group. Distinct target names can share a setting.
+For example, suppose targets A and B each contain the same two bytes.
+A starts at `0x10` in setting 0.
+
+| B's setting | B's start | `data_bytes` | `overlapping_element_count` | Distinct addressed bytes |
+| ----------- | --------- | ------------ | --------------------------- | ------------------------ |
+| 0           | `0x10`    | 4            | 1                           | 2                        |
+| 1           | `0x10`    | 4            | 0                           | 4                        |
+| 0           | `0x12`    | 4            | 0                           | 4                        |
+
+All three inventories retain both files with `complete` coverage. Only
+the first reports an overlap, even though the two elements agree on
+every byte in that range.
 
 Recognition already requires `bVersion` 1 and `bcdDFU` `0x011A`, so they are
 not repeated. The DFU suffix CRC is CRC-32 without the final inversion, as

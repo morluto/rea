@@ -98,6 +98,25 @@ it has read and reports `unknown` coverage instead of refusing:
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
 
+### Distinguish missing member padding from a missing end marker
+
+A member can remain readable when the archive ends after its last data
+byte but before its block padding is complete. For example, take an
+uncompressed tar with a 512-byte header, a one-byte file, 511 padding
+bytes and two zero blocks. Inspecting these prefixes keeps the file in
+all four inventories.
+
+| Captured bytes | Last complete part | `end_state`  | `end_offset` | Coverage   |
+| -------------- | ------------------ | ------------ | ------------ | ---------- |
+| 513            | File contents      | `truncated`  | 513          | `unknown`  |
+| 1024           | Member padding     | `eof`        | 1024         | `unknown`  |
+| 1536           | First zero block   | `truncated`  | 1024         | `unknown`  |
+| 2048           | Both zero blocks   | `end-marker` | 1024         | `complete` |
+
+Check `end_state` alongside `end_offset` before concluding the walk
+finished. The last three captures report the same offset even though
+only the last includes the full marker.
+
 ## Members that are not read
 
 Hard links, character and block devices, FIFOs, GNU sparse members (typeflag

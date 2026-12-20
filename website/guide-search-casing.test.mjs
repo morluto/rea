@@ -47,6 +47,12 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
           path: "/tr/guides/setup/",
           sections: [
             ["IDA kurulumu", "ida"],
+            ["২. একটি কোডিং এজেন্ট বেছে নিন", "choose-agent"],
+            ["2. CSV কোথায় লেখা হয় জিজ্ঞাসা করুন", "ask"],
+            ["Where does “Export notes” go?", "english"],
+            ["Wohin führt „Notizen exportieren“?", "german"],
+            ["Où va « Exporter les notes » ?", "french"],
+            ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
             ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
@@ -81,9 +87,25 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("IDA kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ｉｄａ kurulumu"), ["#ida"]);
+  assert.deepEqual(await lookup('"Export notes"'), [
+    "#english",
+    "#french",
+    "#chinese",
+  ]);
+  assert.deepEqual(await lookup('"Notizen exportieren"'), ["#german"]);
+  assert.deepEqual(await lookup('"Exporter les notes"'), ["#french"]);
+  assert.deepEqual(await lookup("'Export notes'"), []);
+  document.documentElement.lang = "bn";
+  for (const step of ["2.", "২.", "２."]) {
+    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
+  }
+  assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
+  assert.deepEqual(await lookup("২. CSV"), ["#ask"]);
+  assert.deepEqual(await lookup("৩. CSV"), []);
   document.documentElement.lang = "ja";
   assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("Ghidra ｾｯﾄｱｯﾌﾟ"), ["#ja-ghidra"]);
   document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
