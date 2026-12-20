@@ -1142,7 +1142,8 @@ def replace_language_markup(source, root, relative, code, available, suggestions
     picker = pickers[0]
     edits = [(picker.start, picker.end, selector)]
     if reserved_id and any(
-        not node.in_template and node.attrs.get("id") == reserved_id for node in document.nodes
+        node.attrs.get("id") == reserved_id and not (node.parent and node.parent.in_template)
+        for node in document.nodes
     ):
         raise ValueError(f"{relative}: duplicate {reserved_id} ID")
     if head_content:

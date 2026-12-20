@@ -5835,6 +5835,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 page.write_text(source.format(marker))
                 with self.assertRaisesRegex(ValueError, "website-messages"):
                     website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                page.write_text(source.format('<template id="website-messages"></template>'))
+                with self.assertRaisesRegex(ValueError, "website-messages"):
+                    website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
                 page.write_text(source.format(f"<template>{marker}</template>"))
                 result = website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
                 self.assertIn(f"<template>{marker}</template>", result)
