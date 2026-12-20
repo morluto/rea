@@ -71,7 +71,21 @@ not proof that no callback or mitigation exists by another mechanism.
 The default [read allowance](reference/limits-and-recovery.md#static-reader-read-allowance) is 64 MiB of reads (`max_file_bytes`, ceiling 512 MiB),
 whatever the file size. The default
 callback budget is 64 (`max_callbacks`, ceiling 4096). An exact-budget array is
-accepted if its next slot is null. A TLS directory `Size` below its structure is
+accepted if its next slot is null.
+
+Count the nonzero slots when choosing `--max-callbacks`. Repeated
+addresses each consume one slot. The null terminator appears in
+`tls.callback_array_locations` but does not consume a callback.
+
+For example, run `rea inspect-pe-load-config sample.exe --max-callbacks 2 --json`
+on a PE32+ image whose array contains the same address twice followed by
+a null slot. The report has `examined_callbacks: 2` and the three slots
+occupy 24 bytes. A third copy of the address before the terminator causes
+a `resource_constraint` refusal. The same refusal occurs with four copies.
+The `effective_value` of 2 in `details.limit` tells you where the walk
+stopped. Raising the limit to 3 admits the three-copy case only.
+
+A TLS directory `Size` below its structure is
 read at its RVA, cited as `tls.structure_location`, and reported in
 `header_anomalies`, and a zero directory RVA is
 absent, as the loader treats them; see
