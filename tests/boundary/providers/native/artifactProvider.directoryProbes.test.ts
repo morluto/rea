@@ -6,6 +6,7 @@ import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
 import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
+import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
@@ -49,6 +50,22 @@ const probeOperations = async (path: string): Promise<string[]> =>
   (await nextProbes(path)).map(({ operation }) => operation);
 
 describe("directory inspection probes", () => {
+  it("proposes offline SQLite inspection only for recognized database members", async () => {
+    const root = await createTestTempDirectory("rea-artifact-sqlite-");
+    await writeFile(join(root, "notes.db"), "ordinary text\n");
+    expect(await nextProbes(root)).toEqual([]);
+
+    const fixture = createSqliteDatabaseFixture(root);
+    fixture.close();
+
+    expect(await nextProbes(root)).toEqual([
+      expect.objectContaining({
+        operation: "inspect_sqlite_database",
+        authority: "artifact-bytes",
+      }),
+    ]);
+  });
+
   it("proposes native and plist probes for an application bundle without JavaScript", async () => {
     const root = await createTestTempDirectory("rea-artifact-bundle-");
     const bundle = join(root, "Fixture.app");
