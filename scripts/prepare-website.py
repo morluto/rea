@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from website import (
     PageMetadata, REDIRECT_ROUTES, REDIRECT_RULES_PATH, SOCIAL_FIGURES, SITE_ORIGIN,
-    head_meta_keys, indexable_pages, page_url, write_download_member,
+    head_meta_keys, html_documents, indexable_pages, page_url, write_download_member,
 )
 from website_agents import NOTES_DOWNLOAD_PATH, SITEMAP_PATH, generated_asset_paths, prepare_discovery, prepare_markdown
 from website_references import URL_EDGE_SPACE
@@ -201,7 +201,7 @@ class SharingHeadParser(PageMetadata):
 
 
 def prepare_search_images(site):
-    for path in site.rglob("*.html"):
+    for path in html_documents(site):
         source = path.read_text(encoding="utf-8")
         head = SharingHeadParser(source)
         end = head.head_end_offset(source)
