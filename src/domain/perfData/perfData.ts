@@ -70,6 +70,7 @@ export const perfDiagnosticSchema = z.strictObject({
     "event-limit-reached",
     "header-attribute-overlap",
     "unsafe-attribute-size",
+    "unsafe-attribute-value",
     "unsafe-section-extent",
   ]),
   message: z.string(),

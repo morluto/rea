@@ -63,6 +63,12 @@ identifier inventory incomplete. A disjoint data or feature payload leaves
 readable attributes available unless the data endpoint is needed to locate
 a missing feature descriptor table.
 
+If `config`, `sample_period`, `sample_type` or `read_format` exceeds
+`Number.MAX_SAFE_INTEGER`, the field is `null` and coverage is partial.
+One `unsafe-attribute-value` diagnostic per affected event lists the field
+names and their exact decimal values. The reader still inventories the
+event's identifiers and continues to the next entry.
+
 ## What this step does not do
 
 Feature payloads and sample records are not decoded. Callchains, sampled

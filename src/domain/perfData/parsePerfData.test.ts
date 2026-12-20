@@ -112,6 +112,78 @@ describe("parsePerfData event attributes", () => {
     expect(archive.events[0]?.ids).toEqual([7]);
   });
 
+  it.each([
+    ["config", 0x08],
+    ["sample_period", 0x10],
+    ["sample_type", 0x18],
+    ["read_format", 0x20],
+  ] as const)(
+    "marks coverage partial when %s exceeds the safe range",
+    (field, offset) => {
+      const bytes = buildPerfRecording();
+      const at = PERF_HEADER_BYTES + offset;
+      bytes.writeBigUInt64LE(BigInt(Number.MAX_SAFE_INTEGER), at);
+      const exact = parsed(bytes);
+      expect(exact.events[0]?.[field]).toBe(Number.MAX_SAFE_INTEGER);
+      expect(exact.source_coverage.status).toBe("complete-within-scope");
+      expect(exact.diagnostics).toEqual([]);
+
+      bytes.writeBigUInt64LE(1n << 53n, at);
+      const archive = perfDataSchema.parse(parsed(bytes));
+      expect(archive.events[0]?.[field]).toBeNull();
+      expect(archive.source_coverage.status).toBe("partial");
+      expect(archive.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "unsafe-attribute-value",
+          ordinal: 0,
+          message: expect.stringContaining(`${field}=9007199254740992`),
+        }),
+      ]);
+    },
+  );
+
+  it("groups unsafe words by event without losing identifiers or later events", () => {
+    const bytes = buildPerfRecording({
+      little: false,
+      entries: [
+        perfEntry(),
+        perfEntry({ freq: true, ids: [11] }),
+        perfEntry({ config: 3, ids: [12] }),
+      ],
+    });
+    const second = PERF_HEADER_BYTES + PERF_STRIDE;
+    bytes.writeBigUInt64BE(0xffffffffffffffffn, second + 8);
+    bytes.writeBigUInt64BE(1n << 60n, second + 0x18);
+    const archive = parsed(bytes);
+    expect(archive.diagnostics).toHaveLength(1);
+    expect(archive.diagnostics[0]).toMatchObject({
+      code: "unsafe-attribute-value",
+      ordinal: 1,
+    });
+    expect(archive.diagnostics[0]?.message).toContain(
+      "config=18446744073709551615",
+    );
+    expect(archive.diagnostics[0]?.message).toContain(
+      "sample_type=1152921504606846976",
+    );
+    expect(archive.events[1]).toMatchObject({
+      config: null,
+      sample_type: null,
+      sample_period: 1000,
+      read_format: 1,
+      sample_freq: true,
+      ids: [11],
+    });
+    expect(archive.events[2]).toMatchObject({ config: 3, ids: [12] });
+    expect(archive.summary).toEqual({
+      events: 3,
+      identifiers: 3,
+      identifiers_present: true,
+      diagnostics: 1,
+    });
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
   it("conforms to the published schema", () => {
     expect(perfDataSchema.safeParse(parsed(buildPerfRecording())).success).toBe(
       true,
@@ -924,15 +996,6 @@ describe("parsePerfData attribute widths", () => {
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "unsafe-identifier", ordinal: 0 }),
     ]);
-  });
-
-  it("reports an unrepresentable 64-bit config as unknown rather than truncated", () => {
-    const bytes = buildPerfRecording();
-    bytes.writeBigUInt64LE(
-      BigInt("18446744073709551615"),
-      PERF_HEADER_BYTES + 0x08,
-    );
-    expect(parsed(bytes).events[0]?.config).toBe(null);
   });
 });
 

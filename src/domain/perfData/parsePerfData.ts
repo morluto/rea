@@ -26,10 +26,12 @@ const EVENT_TYPES_SECTION_FIELD = 0x38;
 
 const ATTR_TYPE_OFFSET = 0x00;
 const ATTR_SIZE_OFFSET = 0x04;
-const ATTR_CONFIG_OFFSET = 0x08;
-const ATTR_SAMPLE_PERIOD_OFFSET = 0x10;
-const ATTR_SAMPLE_TYPE_OFFSET = 0x18;
-const ATTR_READ_FORMAT_OFFSET = 0x20;
+const ATTR_WORD_OFFSETS = {
+  config: 0x08,
+  sample_period: 0x10,
+  sample_type: 0x18,
+  read_format: 0x20,
+} as const;
 const ATTR_FLAGS_OFFSET = 0x28;
 const ATTR_SIZE_MIN = 64;
 const ATTR_FLAG_FREQ = 0x400n;
@@ -198,6 +200,35 @@ const featureSections = (
   return owners;
 };
 
+const readAttributeWords = (
+  read: BinaryReader,
+  cursor: number,
+  state: DecodeState,
+  ordinal: number,
+) => {
+  const unsafe: string[] = [];
+  const word = (name: keyof typeof ATTR_WORD_OFFSETS) => {
+    const raw = read.word(cursor + ATTR_WORD_OFFSETS[name], 64);
+    const value = safeInteger(raw);
+    if (value === null) unsafe.push(`${name}=${raw}`);
+    return value;
+  };
+  const values = {
+    config: word("config"),
+    sample_type: word("sample_type"),
+    read_format: word("read_format"),
+    sample_period: word("sample_period"),
+  };
+  if (unsafe.length > 0)
+    diagnose(
+      state,
+      ordinal,
+      "unsafe-attribute-value",
+      `The following fields at entry ${cursor} exceed Number.MAX_SAFE_INTEGER and are reported as null: ${unsafe.join(", ")}.`,
+    );
+  return values;
+};
+
 const readEvents = (
   read: BinaryReader,
   state: DecodeState,
@@ -337,12 +368,7 @@ const readEvents = (
       event_id: digest("perf_event", state.recording, section.offset, cursor),
       ordinal,
       type: read.u32(cursor + ATTR_TYPE_OFFSET),
-      config: safeInteger(read.word(cursor + ATTR_CONFIG_OFFSET, 64)),
-      sample_type: safeInteger(read.word(cursor + ATTR_SAMPLE_TYPE_OFFSET, 64)),
-      read_format: safeInteger(read.word(cursor + ATTR_READ_FORMAT_OFFSET, 64)),
-      sample_period: safeInteger(
-        read.word(cursor + ATTR_SAMPLE_PERIOD_OFFSET, 64),
-      ),
+      ...readAttributeWords(read, cursor, state, ordinal),
       sample_freq: flagBitSet(flags, read.little),
       attr_bytes: declared,
       ids_section: ids,
