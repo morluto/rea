@@ -180,6 +180,17 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             with self.subTest(data=data), patch.object(AUDIT, "github_api", return_value=data):
                 self.assertEqual(audit_fixture_url(url)["status"], status)
 
+    def test_github_draft_release_pages_are_not_public_links(self):
+        base = "https://github.com/example/project/"
+        for route in ("releases/tag/v1", "releases/latest"):
+            for draft, status in ((True, "broken"), (False, "ok")):
+                with self.subTest(route=route, draft=draft), patch.object(
+                    AUDIT, "github_api", return_value={"draft": draft}
+                ):
+                    self.assertEqual(audit_fixture_url(base + route)["status"], status)
+        with patch.object(AUDIT, "github_api", return_value={"draft": True}):
+            self.assertEqual(audit_fixture_url(base + "pull/42")["status"], "ok")
+
     def test_uploaded_asset_in_a_draft_is_not_a_public_download(self):
         url = "https://github.com/example/project/releases/download/v1/tool.zip"
         release = {"draft": True, "assets": [{"name": "tool.zip", "state": "uploaded"}]}
