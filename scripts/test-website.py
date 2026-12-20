@@ -1911,11 +1911,31 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         ):
             WEBSITE.collect_contributors()
 
+    @unittest.skipUnless(shutil.which("jq"), "requires jq for the REST projection")
+    def test_rest_projection_distinguishes_false_from_null(self):
+        run = subprocess.run
+
+        def project(command, **kwargs):
+            expression = command[command.index("--jq") + 1]
+            rows = [{"sha": str(index), "author": value} for index, value in enumerate((False, None))]
+            result = run(["jq", "-r", expression], input=json.dumps(rows), **kwargs)
+            authors = [json.loads(line)["author"] for line in result.stdout.splitlines()]
+            self.assertIs(authors[0], False)
+            self.assertIsNone(authors[1])
+            raise StopIteration
+
+        with (
+            patch.object(WEBSITE, "github_json", return_value={"object": {"sha": "a" * 40}}),
+            patch.object(WEBSITE.subprocess, "run", side_effect=project),
+            self.assertRaises(StopIteration),
+        ):
+            WEBSITE.collect_contributors()
+
     def test_malformed_contributor_profiles_are_not_anonymous(self):
         sha = "a" * 40
         author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
                   "avatar_url": "https://avatars.githubusercontent.com/u/1"}
-        for primary, secondary in ((author, {}), ({}, author), (author, False), ([], author)):
+        for primary, secondary in ((author, {}), ({}, author), (author, False), (False, author), ([], author)):
             with self.subTest(primary=primary, secondary=secondary):
                 commit = json.dumps({"sha": sha, "author": primary})
                 authors = {"totalCount": 1, "nodes": [{"user": secondary}]}
