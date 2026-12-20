@@ -1915,6 +1915,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"website/public/index.html: missing repository file: {missing_sprite}",
             ])
 
+    def test_svg_paint_templates_must_resolve_the_selected_fragment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "a.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<linearGradient href="z.svg#absent"/><pattern xlink:href="#lost"/>'
+                '<radialGradient href="z.svg#ok" xlink:href="z.svg#ignored"/></svg>'
+            )
+            (site / "z.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="ok"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing SVG fragment" in e], [
+                "a.svg: missing SVG fragment: z.svg#absent",
+                "a.svg: missing SVG fragment: #lost",
+            ])
+
     def test_svg_use_checks_symbols_in_other_local_files_after_parsing(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
