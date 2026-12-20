@@ -1216,13 +1216,21 @@ def figure_resource_edits(document, path, site, code, figures):
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
         style = node.attrs.get("style") if node.tag != "tspan" else None
-        if not has_href and not style:
+        stylesheet = node.tag == "style" and node.namespace == "svg"
+        if not has_href and not style and not stylesheet:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
             ancestor = ancestor.parent
         if ancestor:
             continue
+        if stylesheet:
+            source = document.source[node.open_end:node.end_start]
+            updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != source:
+                yield node.open_end, node.end_start, updated
         if style:
             updated = rewrite_declaration_urls(style, lambda value: relative_reference(
                 value, path, output, site, (), code, (),

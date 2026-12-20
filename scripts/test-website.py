@@ -3615,6 +3615,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
+    def test_localized_figure_stylesheet_keeps_shared_resources(self):
+        from xml.etree import ElementTree
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg><style>.bar{fill:url(../colors.svg#red);stroke:url(#local)}</style>'
+                      '<g xml:base="https://example.org/"><style>.x{fill:url(other.svg)}</style></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../colors.svg#red", svg[0].text)
+            self.assertIn("#local", svg[0].text)
+            self.assertEqual(svg[1][0].text, ".x{fill:url(other.svg)}")
+
     def test_localized_figure_styles_resolve_shared_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             from xml.etree import ElementTree
