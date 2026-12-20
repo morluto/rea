@@ -1647,6 +1647,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_multiple_deploy_steps_in_one_workflow_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            deploy = "{uses: actions/deploy-pages@v4}"
+            for jobs in (f"publish: {{steps: [{deploy}, {deploy}]}}",
+                         f"first: {{steps: [{deploy}]}}, second: {{steps: [{deploy}]}}"):
+                with self.subTest(jobs=jobs):
+                    path.write_text("jobs: {" + jobs + "}")
+                    errors = VERIFY.check_publisher(Path(directory))
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn("website-pages.yml", errors[0])
+                    self.assertIn("2 deployment steps", errors[0])
+
     def test_bad_workflow_does_not_hide_duplicate_publishers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -865,11 +865,14 @@ def check_publisher(root):
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
         if not isinstance(jobs, dict):
             continue
-        if any(
+        deployments = sum(
             isinstance(step, dict) and str(step.get("uses", "")).strip().lower().startswith("actions/deploy-pages@")
             for job in jobs.values() if isinstance(job, dict) and isinstance(job.get("steps"), list)
             for step in job["steps"]
-        ):
+        )
+        if deployments > 1:
+            errors.append(f"{path.relative_to(root)}: found {deployments} deployment steps for Pages")
+        if deployments:
             publishers.append(path)
     if publishers != [expected] and (publishers or not errors):
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
