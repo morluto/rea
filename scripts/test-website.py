@@ -329,6 +329,32 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
         self.assertNotIn("authored_references", reports[-1])
 
+    def test_link_report_preserves_authored_markdown_and_symlink_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guide = root / "website/guide.MD"
+            guide.parent.mkdir()
+            guide.write_bytes(b"# Guide")
+            target = root / "other.json"
+            target.write_bytes(b"original")
+            alias = root / "report.json"
+            alias.symlink_to(target)
+            (guide.parent / "linked.md").symlink_to(target)
+            for path in (guide, alias, target):
+                with (
+                    patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                    patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    AUDIT.main()
+                self.assertEqual(caught.exception.code, 2)
+                discover.assert_not_called()
+            self.assertEqual(guide.read_bytes(), b"# Guide")
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(target.read_bytes(), b"original")
+
     def test_malformed_external_links_do_not_hide_other_audit_results(self):
         invalid = (
             "https://[::1/guide",
