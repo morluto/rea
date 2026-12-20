@@ -703,10 +703,12 @@ export const createCliResultOutput = (
       );
     }
     if (ownsSuccessfulTokenWindow) {
-      const formatted = formatCliOutput(
-        format === "md" && !options.fullOutput ? document : filtered,
-        format,
-      );
+      const windowValue =
+        format === "md" && !options.fullOutput ? document : filtered;
+      const formatted =
+        format === "toon" && typeof windowValue === "string"
+          ? windowValue
+          : formatCliOutput(windowValue, format);
       const window = formatTokenWindow(formatted, options);
       if (!window.truncated && !options.fullOutput && formatted === "")
         return false;
