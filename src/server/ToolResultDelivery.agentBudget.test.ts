@@ -29,6 +29,7 @@ import {
 
 const VALID_SEED_BYTES = 16_384;
 import { createEvidence, type Evidence } from "../domain/evidence.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err } from "../domain/result.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
@@ -765,4 +766,44 @@ it("scans a retained link when its escaped size may exceed either limit", async 
   } finally {
     serialize.mockRestore();
   }
+});
+
+it("keeps the complete remediation when summarizing an oversized error message", () => {
+  const remediationAction = "Reduce the requested range and retry.";
+  const message = "Large diagnostic. ".repeat(800);
+  const ledger = new EvidenceLedger();
+  const record = vi.fn((evidence: Evidence) => ledger.record(evidence));
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record,
+  };
+
+  const result = runMcpToolRequest(request, () =>
+    createToolResultDelivery(1024 * 1024, {
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: "4096",
+    }).toErrorToolResult(
+      new ProviderAdapterError("fixture", request.tool, {
+        userMessage: message,
+        remediationAction,
+      }),
+      false,
+    ),
+  );
+  expect(result.isError).toBe(true);
+  const [body] = result.content;
+  if (body?.type !== "text") throw new Error("Expected an MCP error body");
+  const summary: unknown = JSON.parse(body.text);
+  expect(summary).toMatchObject({
+    error: {
+      remediation: { action: remediationAction },
+      details: { truncated_fields: ["message"] },
+    },
+  });
+  expect(Buffer.byteLength(body.text)).toBeLessThanOrEqual(4096);
+  expect(record).toHaveBeenCalledOnce();
+  expect(record.mock.calls[0]?.[0].normalized_result).toMatchObject({
+    error: { message, remediation: { action: remediationAction } },
+  });
 });

@@ -39,14 +39,16 @@ export const failureEvidence = (
 };
 
 const ELLIPSIS = "…";
+const ELLIPSIS_BYTES = jsonValueByteLength(ELLIPSIS);
 
 const shortened = (text: string, bytes: number): string => {
+  if (jsonValueByteLength(text, bytes) <= bytes) return text;
   let low = 0;
-  let high = text.length;
+  let high = Math.min(text.length - 1, bytes);
   while (low < high) {
     const length = Math.ceil((low + high) / 2);
-    if (jsonValueByteLength(text.slice(0, length) + ELLIPSIS) <= bytes)
-      low = length;
+    const prefix = text.slice(0, excerptEnd(text, length));
+    if (jsonValueByteLength(prefix + ELLIPSIS, bytes) <= bytes) low = length;
     else high = length - 1;
   }
   return text.slice(0, excerptEnd(text, low)) + ELLIPSIS;
@@ -84,27 +86,68 @@ export const boundedFailureSummary = (
 
   let head = core;
   let truncated: string[] = [];
-  const bare = build(head, new Set(), truncated);
-  if (size(bare) > limitBytes) {
-    truncated = ["message", "remediation.action"];
-    const fixed = size(
-      build(
-        { ...core, message: ELLIPSIS, remediation: { action: ELLIPSIS } },
-        new Set(),
-        truncated,
-      ),
-    );
-    const share = Math.max(
-      jsonValueByteLength(ELLIPSIS),
-      Math.floor((limitBytes - fixed) / 2) + jsonValueByteLength(ELLIPSIS),
-    );
-    head = {
-      ...core,
-      message: shortened(core.message, share),
-      remediation: { action: shortened(core.remediation.action, share) },
-    };
-  }
   const kept = new Set<string>();
+  const bare = build(head, kept, truncated);
+  if (size(bare) > limitBytes) {
+    const originalMessage = core.message;
+    const originalAction = core.remediation.action;
+    const messageBytes = jsonValueByteLength(originalMessage);
+    const actionBytes = jsonValueByteLength(originalAction);
+    const withText = (message: string, action: string) => ({
+      ...core,
+      message,
+      remediation: { ...core.remediation, action },
+    });
+    const blank = withText("", "");
+    const emptyTextBytes = 2 * jsonValueByteLength("");
+    const allowance = (fields: readonly string[]) =>
+      limitBytes -
+      jsonValueByteLength(build(blank, kept, fields) as JsonValue) +
+      emptyTextBytes;
+    const messageField = "message";
+    const actionField = "remediation.action";
+    const messageOnly = [messageField];
+    const actionOnly = [actionField];
+    const both = [messageField, actionField];
+    const fairShare = Math.max(ELLIPSIS_BYTES, Math.floor(allowance(both) / 2));
+    const preferred =
+      actionBytes <= fairShare
+        ? messageOnly
+        : messageBytes <= fairShare
+          ? actionOnly
+          : both;
+    let bestBytes = jsonValueByteLength(bare as JsonValue);
+    for (const fields of new Set([preferred, both, messageOnly, actionOnly])) {
+      const available = allowance(fields);
+      const messageAllowance =
+        fields === both ? Math.floor(available / 2) : available - actionBytes;
+      const actionAllowance =
+        fields === both
+          ? available - messageAllowance
+          : available - messageBytes;
+      const message = fields.includes(messageField)
+        ? shortened(originalMessage, Math.max(ELLIPSIS_BYTES, messageAllowance))
+        : originalMessage;
+      const action = fields.includes(actionField)
+        ? shortened(originalAction, Math.max(ELLIPSIS_BYTES, actionAllowance))
+        : originalAction;
+      const changed = fields.filter((field) =>
+        field === messageField
+          ? message !== originalMessage
+          : action !== originalAction,
+      );
+      const candidate = withText(message, action);
+      const bytes = jsonValueByteLength(
+        build(candidate, kept, changed) as JsonValue,
+        bestBytes,
+      );
+      if (bytes >= bestBytes) continue;
+      head = candidate;
+      truncated = changed;
+      bestBytes = bytes;
+      if (bytes <= limitBytes) break;
+    }
+  }
   const candidates = keys
     .map((key) => ({
       key,

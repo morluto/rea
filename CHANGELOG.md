@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve complete message and remediation text when only the other field exceeds the failure result budget, and report only the fields actually shortened. [#22280](https://github.com/morluto/rea/issues/22280). Thanks @wang-yp-whu.
+
 - Skip unrelated source files when discovering numeric environment limits in the CI guard. [#22176](https://github.com/morluto/rea/pull/22176). Thanks @Plastic-time.
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
