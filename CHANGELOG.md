@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix `rea update` reporting an npm 404 when the configured default tag is missing but `latest` exists. Thanks @Plastic-time.
+
 - Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
 
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
