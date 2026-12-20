@@ -822,6 +822,8 @@ def publish_catalogs(directory, pending):
 def publish_files(directory, pending, *, label, prefix):
     if not pending:
         return
+    if directory.is_symlink():
+        raise ValueError(f"Refusing to publish through a linked directory: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(dir=directory, prefix=prefix))
     backups = staging / "previous"
@@ -830,6 +832,11 @@ def publish_files(directory, pending, *, label, prefix):
     try:
         staged = {}
         for index, (path, content) in enumerate(pending.items()):
+            parent = directory
+            for part in path.parent.relative_to(directory).parts:
+                parent /= part
+                if parent.is_symlink():
+                    raise ValueError(f"Refusing to publish a {label.lower()} through a linked directory: {parent}")
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.is_symlink():
                 raise ValueError(f"Refusing to replace a {label.lower()} link: {path}")
