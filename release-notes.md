@@ -650,6 +650,7 @@
 * **environment:** avoid stack overflow when previewing deep JSON differences ([#20241](https://github.com/morluto/rea/issues/20241)) ([da84925](https://github.com/morluto/rea/commit/da84925dcc1062c957b86fa72b8ebb5e8f9b7a8a))
 * **environment:** isolate create counters across fields and collections ([#20032](https://github.com/morluto/rea/issues/20032)) ([5febcc6](https://github.com/morluto/rea/commit/5febcc6011b3b18f5c73fcbe92f0eb3517018ceb))
 * **environment:** keep page sizes out of field projections ([#22491](https://github.com/morluto/rea/issues/22491)) ([990cb76](https://github.com/morluto/rea/commit/990cb76764cfc3f4f36f6cb35d4831c074740293))
+* **environment:** match derived text in JSON values ([#22807](https://github.com/morluto/rea/issues/22807)) ([7dfd5f8](https://github.com/morluto/rea/commit/7dfd5f8f9ab05de59ca8e7a56cd455ac2f316ba2))
 * **environment:** match equivalent encoded collection segments ([#22518](https://github.com/morluto/rea/issues/22518)) ([29cc112](https://github.com/morluto/rea/commit/29cc112ee676162363a60d2be53cf1279456bac8))
 * **environment:** preserve ambiguous references across member and type names ([#20239](https://github.com/morluto/rea/issues/20239)) ([7fe2d97](https://github.com/morluto/rea/commit/7fe2d974fb1309bec001b02a79dd96137aa1599c))
 * **environment:** preserve explicit match totals on simulated pages ([#22608](https://github.com/morluto/rea/issues/22608)) ([1ab4ed1](https://github.com/morluto/rea/commit/1ab4ed188405add55f624f3f85c1920df3f02000))
