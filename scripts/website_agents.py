@@ -59,8 +59,8 @@ def escape_markdown_label(text):
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
-def escape_dash_lines(text):
-    return re.sub(r"^([ \t]*)(?=-(?:[ \t]*-){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
+def escape_separator_lines(text):
+    return re.sub(r"^([ \t]*)(?=(?:=+|--|-(?:[ \t]*-){2,})[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
 
 
 class ReadingMarkdown(MarkdownConverter):
@@ -80,7 +80,7 @@ class ReadingMarkdown(MarkdownConverter):
             text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
-                text = escape_dash_lines(text)
+                text = escape_separator_lines(text)
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
@@ -101,7 +101,7 @@ class ReadingMarkdown(MarkdownConverter):
 
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
-            text = escape_dash_lines(text)
+            text = escape_separator_lines(text)
         return super().convert_p(el, text, parent_tags)
 
     def convert_hN(self, n, el, text, parent_tags):
