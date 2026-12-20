@@ -27,6 +27,21 @@ The inline Evidence result contains the artifact path, SHA-256, and byte length.
 Repeated names retain separate chunk occurrences. Decoded tables and the Code
 header use the last occurrence of each name, matching OTP's loader; the chunk
 inventory still exposes earlier payloads and their source ranges.
+
+To verify `payload.sha256`, hash exactly the range in `payload.location`.
+The chunk's own `location` also includes the eight-byte IFF header and
+any padding to a four-byte boundary. Request both ranges for the same
+occurrence.
+
+```sh
+rea inspect-erlang-beam demo.beam --detail summary --evidence_output chunks.json \
+  --view '{"kind":"beam","collection":"chunks","names":["AtU8"],"fields":["location","payload"]}' --json
+```
+
+For example, an `AtU8` chunk at offset 12 with a 50-byte payload spans
+60 bytes. Hash bytes 20 through 69 inclusive. Bytes 70 and 71 are
+padding, and the next chunk starts at 72.
+
 The BEAM form size bounds the parsed chunks. Bytes after the form remain part
 of the artifact's byte length and SHA-256. They are unexamined by the chunk
 reader, so the report sets `coverage.status` to `partial` and gives their exact

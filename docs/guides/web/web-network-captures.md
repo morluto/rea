@@ -489,6 +489,13 @@ For `/products?category=books&page=1` and
 `/products?category=games&sort=price`, names are `category`, `page` and `sort`.
 Query values and fragments are not copied into this inventory.
 
+The name inventory reads the query in `reported.request.url`. It does
+not merge names from the HAR `request.queryString` array. For example,
+suppose record 0 requests `/items?tag=a&tag=b` and record 1 requests
+`/items` on the same origin with the same method. Even if both arrays list
+`page`, the group reports only `{ "name": "tag", "record_ordinals": [0] }`.
+Check the complete parent records for differences between the two fields.
+
 Names use WHATWG `URLSearchParams` form-query decoding: literal `+` becomes
 space, `%2B` becomes `+`, percent escapes decode as UTF-8, and empty names are
 retained. Empty query pairs are ignored. Original URLs stay in parent Evidence;
