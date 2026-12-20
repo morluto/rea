@@ -46,8 +46,17 @@ try {
     process.env,
   );
   run(install.command, install.arguments, runtime);
-  run("tar", ["-cJf", archive, "-C", work, "rea-prod"], work);
-  const { size } = await stat(archive);
+  const staging = await mkdtemp(join(dirname(archive), ".rea-pack-"));
+  let size;
+  try {
+    const pending = join(staging, "runtime.tar.xz");
+    run("tar", ["-cJf", pending, "-C", work, "rea-prod"], work);
+    size = (await stat(pending)).size;
+    if (size === 0) throw new Error("tar produced an empty runtime archive");
+    await rename(pending, archive);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
   process.stdout.write(
     `${archive} (${(size / 1024 / 1024).toFixed(1)} MiB): set REA_BUILD_COMPUTER_REA_ARCHIVE to it.\n`,
   );
