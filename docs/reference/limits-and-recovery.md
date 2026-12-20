@@ -560,6 +560,15 @@ the delivery facts describe how to recover the complete result:
   An explicit `limit` counts code units, up to 1,048,576, and is not sized
   to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
+- When replaying a paging request against an exported `evidence-file` or
+  `inline` source, remove `retain_page`. Both `true` and `false` are
+  rejected for these sources. Keep the same parent and follow
+  `normalized_result.coverage.next_offset` until it is null.
+  To reconstruct the parent from saved page replies in offset order, use
+  `jq -j '.normalized_result.text' page-1.json page-2.json > parent.json`
+  for a two-page result. Plain `jq -r` inserts a newline between pages.
+  If the page boundary falls inside a JSON string, that newline makes the
+  reconstructed record invalid.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named
   `complete-evidence`, whose `size` is the complete record's UTF-8 JSON
