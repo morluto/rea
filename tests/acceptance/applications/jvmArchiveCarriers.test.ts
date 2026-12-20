@@ -324,12 +324,13 @@ cliTest(
 );
 
 cliTest(
-  "extracts the effective stored JAR class by Java release through CLI and MCP",
+  "extracts effective stored JAR classes by Java release through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jvm-effective-class-");
     const path = join(root, "releases.jar");
     const eligible = "META-INF/versions/11/app/Main.class";
     const displayed = "other.class";
+    const companion = "app/Main$Options.class";
     await writeFile(
       path,
       zipArchive([
@@ -346,6 +347,7 @@ cliTest(
             displayed,
           ),
         },
+        { name: companion, data: "options" },
         { name: eligible, data: "effective" },
         { name: "META-INF/versions/9/app/Main.class/" },
         { name: "META-INF/versions/17/app/Main.class", data: "future" },
@@ -354,30 +356,35 @@ cliTest(
     );
     const { call } = await connectLocalToolsMcp();
     await callOk(call, "open_binary", { path });
-    for (const { internalName, release, entry, data } of [
+    for (const { internalName, release, files } of [
       {
         internalName: "app/Main",
         release: 8,
-        entry: "app/Main.class",
-        data: "base",
+        files: [{ entry: "app/Main.class", data: "base" }],
       },
       {
         internalName: "app/Main",
         release: 9,
-        entry: "app/Main.class",
-        data: "base",
+        files: [{ entry: "app/Main.class", data: "base" }],
       },
       {
         internalName: "app/Main",
         release: 16,
-        entry: eligible,
-        data: "effective",
+        files: [{ entry: eligible, data: "effective" }],
       },
       {
         internalName: "app/Stored",
         release: 17,
-        entry: displayed,
-        data: "stored",
+        files: [{ entry: displayed, data: "stored" }],
+      },
+      {
+        internalName: ["app/Main", "app/Stored", "app/Main$Options"],
+        release: 21,
+        files: [
+          { entry: "META-INF/versions/17/app/Main.class", data: "future" },
+          { entry: companion, data: "options" },
+          { entry: displayed, data: "stored" },
+        ],
       },
     ]) {
       const selection = { internal_name: internalName, java_release: release };
@@ -397,13 +404,17 @@ cliTest(
       const cliResult = artifactExtractionResultSchema.parse(
         parseEvidence(result.json).normalized_result,
       );
-      expect(cliResult.artifacts).toEqual([
-        expect.objectContaining({
-          relative_path: entry,
-          sha256: createHash("sha256").update(data).digest("hex"),
-        }),
-      ]);
-      expect(await readFile(join(output, entry), "utf8")).toBe(data);
+      expect(cliResult.artifacts).toEqual(
+        files.map(({ entry, data }) =>
+          expect.objectContaining({
+            relative_path: entry,
+            sha256: createHash("sha256").update(data).digest("hex"),
+          }),
+        ),
+      );
+      expect(
+        cliResult.extraction_manifest.selected_occurrence_ids,
+      ).toHaveLength(files.length);
       const mcpOutput = join(root, `mcp-${release}`);
       const mcp = await call("extract_artifact", {
         jar_class: selection,
@@ -417,7 +428,9 @@ cliTest(
       expect(mcpResult.extraction_manifest.selected_occurrence_ids).toEqual(
         cliResult.extraction_manifest.selected_occurrence_ids,
       );
-      expect(await readFile(join(mcpOutput, entry), "utf8")).toBe(data);
+      for (const directory of [output, mcpOutput])
+        for (const { entry, data } of files)
+          expect(await readFile(join(directory, entry), "utf8")).toBe(data);
     }
   },
 );
@@ -498,7 +511,19 @@ const override = {
   data: "versioned",
 };
 
-for (const { name, members, reason } of [
+for (const { name, members, reason, names } of [
+  {
+    name: "missing companion",
+    members: [manifest, base, override],
+    names: ["app/Main", "app/Missing"],
+    reason: "app/Missing.class",
+  },
+  {
+    name: "two names selecting the same file",
+    members: [manifest, base, override],
+    names: ["app/Main", "META-INF/versions/11/app/Main"],
+    reason: "same JAR entry",
+  },
   {
     name: "ambiguous manifest",
     members: [
@@ -541,7 +566,7 @@ for (const { name, members, reason } of [
     );
     const path = join(root, "selection.jar");
     const output = join(root, "output");
-    const selection = { internal_name: "app/Main", java_release: 11 };
+    const selection = { internal_name: names ?? "app/Main", java_release: 11 };
     await writeFile(path, zipArchive(members));
     const result = await cli.run({
       arguments: [
@@ -666,6 +691,7 @@ cliTest(
       fieldErrors: [
         {
           path: "jarClass.internal_name",
+          missing: false,
           message: expect.stringContaining("app/Main"),
         },
       ],
@@ -673,6 +699,22 @@ cliTest(
     const { call } = await connectLocalToolsMcp();
     await callOk(call, "open_binary", { path });
     await writeFile(path, "changed after admission");
+    for (const [internal_name, suffix] of [
+      [[], []],
+      [["app/Main", "app/Main"], []],
+      [["app/Main", "app.Missing"], [1]],
+    ] as const) {
+      const response = await call("extract_artifact", {
+        jar_class: { ...selection, internal_name },
+        output_root: output,
+      });
+      expect(parseMcpToolError(response).error).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [{ path: ["jar_class", "internal_name", ...suffix] }],
+        },
+      });
+    }
     for (const internal_name of [
       "",
       "app.Main",
@@ -695,5 +737,137 @@ cliTest(
       );
     }
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+const realArchives = process.env.REA_TEST_JVM_ARCHIVES;
+
+cliTest.skipIf(realArchives === undefined)(
+  "walks a JAR and an EAR through nested archives and matches JDK class lookups",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-nested-");
+    const { call } = await connectLocalToolsMcp();
+    const fixture = (name: string) => join(realArchives!, name);
+    let step = 0;
+    const extract = async (
+      path: string,
+      entry: string,
+      expected: Buffer,
+      release?: number,
+    ) => {
+      const original = await readFile(path);
+      const label = String(++step);
+      const cliOutput = join(root, "cli-" + label);
+      const mcpOutput = join(root, "mcp-" + label);
+      const inspect = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(inspect.exitCode, inspect.stderr).toBe(0);
+      const inventory = inventoryFromInspection(inspect.json);
+      await callOk(call, "open_binary", { path });
+      const active = await callOk(call, "inspect_artifact");
+      expect(inventoryFromInspection(active.structuredContent)).toEqual(
+        inventory,
+      );
+      const outputs = new Map([[entry, expected]]);
+      if (release === 17) {
+        expect(inventory.occurrences).toContainEqual(
+          expect.objectContaining({
+            logical_path: "META-INF/versions/11/example/Version.class",
+          }),
+        );
+        const base = await readFile(fixture("companion.class"));
+        const name = await readFile(fixture("companion.entry"), "utf8");
+        expect(name).toBe("example/Companion.class");
+        expect(base.readUInt16BE(6)).toBe(52);
+        outputs.set(name, base);
+      }
+      const ids = [...outputs.keys()].map((name) => {
+        const selected = inventory.occurrences.find(
+          (row) => row.logical_path === name,
+        );
+        if (selected === undefined)
+          throw new Error("Missing JDK member " + name);
+        return selected.occurrence_id;
+      });
+      const selection =
+        release === undefined
+          ? { occurrence_ids: ids }
+          : {
+              jar_class: {
+                internal_name:
+                  outputs.size === 1
+                    ? "example/Version"
+                    : ["example/Version", "example/Companion"],
+                java_release: release,
+              },
+            };
+      const args =
+        selection.jar_class === undefined
+          ? ["--occurrence-id", ids[0]!]
+          : ["--jar-class", JSON.stringify(selection.jar_class)];
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          ...args,
+          "--output-root",
+          cliOutput,
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const mcp = await callOk(call, "extract_artifact", {
+        ...selection,
+        output_root: mcpOutput,
+      });
+      for (const [output, raw] of [
+        [cliOutput, result.json],
+        [mcpOutput, mcp.structuredContent],
+      ] as const) {
+        const extracted = artifactExtractionResultSchema.parse(
+          parseEvidence(raw).normalized_result,
+        );
+        expect(extracted.containment_verified).toBe(true);
+        expect(
+          extracted.extraction_manifest.selected_occurrence_ids.toSorted(),
+        ).toEqual(ids.toSorted());
+        expect(extracted.artifacts).toHaveLength(outputs.size);
+        for (const [name, bytes] of outputs) {
+          expect(extracted.artifacts).toContainEqual(
+            expect.objectContaining({
+              relative_path: name,
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+            }),
+          );
+          expect((await readFile(join(output, name))).equals(bytes)).toBe(true);
+        }
+      }
+      expect((await readFile(path)).equals(original)).toBe(true);
+      return join(cliOutput, entry);
+    };
+    const library = await readFile(fixture("library.jar"));
+    await extract(fixture("desktop.jar"), "lib/library.jar", library);
+    const war = await extract(
+      fixture("server.ear"),
+      "app.war",
+      await readFile(fixture("app.war")),
+    );
+    const baseClass = await readFile(fixture("8.class"));
+    await extract(war, "WEB-INF/classes/example/Version.class", baseClass);
+    const nested = await extract(war, "WEB-INF/lib/library.jar", library);
+    for (const release of [8, 11, 17, 21]) {
+      const entry = await readFile(fixture(String(release) + ".entry"), "utf8");
+      const expected = await readFile(fixture(String(release) + ".class"));
+      expect(expected.readUInt16BE(6)).toBe(
+        (release === 17 ? 11 : release) + 44,
+      );
+      await extract(nested, entry, expected, release);
+    }
+    const inactiveEntry = await readFile(fixture("inactive.entry"), "utf8");
+    const inactiveClass = await readFile(fixture("inactive.class"));
+    expect(inactiveEntry).toBe("example/Version.class");
+    expect(inactiveClass.equals(baseClass)).toBe(true);
+    await extract(fixture("inactive.jar"), inactiveEntry, inactiveClass, 17);
   },
 );

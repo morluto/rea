@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 
 export const digest = async (path) =>
   createHash("sha256")
@@ -123,6 +123,10 @@ export async function buildJvmFixture(directory, environment, commands) {
   const probePath = join(classes, "fixture", "Probe.class");
   const helper = join(dependencies, "dependency", "Helper.class");
   const caseFixture = await buildCaseFixture(tool, directory, execute);
+  const damagedPath = await buildDamagedJar(tool, directory, execute, {
+    java8Path,
+    probePath,
+  });
   const truncatedPath = join(directory, "truncated.jar");
   await writeFile(truncatedPath, Buffer.from("504b0304", "hex"));
   const inputs = await Promise.all(
@@ -131,6 +135,7 @@ export async function buildJvmFixture(directory, environment, commands) {
       java8Path,
       jarPath,
       truncatedPath,
+      damagedPath,
       zipPath,
       probePath,
       helper,
@@ -148,6 +153,7 @@ export async function buildJvmFixture(directory, environment, commands) {
     probePath,
     helper,
     jarPath,
+    damagedPath,
     truncatedPath,
     zipPath,
     classpath,
@@ -155,6 +161,33 @@ export async function buildJvmFixture(directory, environment, commands) {
     javacVersion,
     ...caseFixture,
   };
+}
+
+async function buildDamagedJar(
+  tool,
+  directory,
+  execute,
+  { java8Path, probePath },
+) {
+  const damagedPath = join(directory, "damaged.jar");
+  const damagedRoot = join(directory, "damaged");
+  await mkdir(join(damagedRoot, "fixture"), { recursive: true });
+  await writeFile(
+    join(damagedRoot, "fixture", "Probe.class"),
+    (await readFile(probePath)).subarray(0, 14),
+  );
+  await execute(tool("jar"), [
+    "--create",
+    "--file",
+    damagedPath,
+    "-C",
+    dirname(java8Path),
+    basename(java8Path),
+    "-C",
+    damagedRoot,
+    "fixture/Probe.class",
+  ]);
+  return damagedPath;
 }
 
 async function buildCaseFixture(tool, directory, execute) {
@@ -230,6 +263,7 @@ export function jvmScenarios(fixture) {
     },
     {
       name: "prefix",
+      summary: true,
       path: fixture.jarPath,
       classpath: fixture.classpath,
       class_prefix: "fixture/Probe",
