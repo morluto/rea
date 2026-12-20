@@ -255,6 +255,7 @@ class HtmlReferences(PageMetadata):
         self.header_targets = []
         self.header_errors = []
         self.image_maps = set()
+        self.duplicate_maps = set()
         self.image_map_targets = []
         self.dialog_ids = set()
         self.command_targets = []
@@ -345,7 +346,9 @@ class HtmlReferences(PageMetadata):
             if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
                 self.textless_ids[identifier] = tag
             if tag == "map":
-                self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
+                names = {value for value in (identifier, attributes.get("name")) if value}
+                self.duplicate_maps.update(self.image_maps & names)
+                self.image_maps.update(names)
             if tag == "img" and "usemap" in attributes:
                 self.image_map_targets.append(attributes["usemap"] or "")
             if tag in ("td", "th"):
@@ -879,6 +882,8 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
                 errors.append(f"{label}: {tag}[headers] requires a header cell: {target}")
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
+        for name in sorted(page.duplicate_maps):
+            errors.append(f"{label}: duplicate image map: #{name}")
         for target in page.image_map_targets:
             if not target.startswith("#") or len(target) == 1:
                 errors.append(f"{label}: invalid usemap: {target!r}")
@@ -988,7 +993,7 @@ def check_publisher(root):
             continue
         try:
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, OverflowError, yaml.YAMLError) as error:
+        except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as error:
             errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
             continue
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
