@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, readFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, stat } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { dirname } from "node:path";
 import { appendCallerPath } from "../filesystem/callerPath.js";
@@ -10,6 +10,7 @@ import {
   ArtifactReaderFailure,
 } from "../resources/index.js";
 
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   NonRegularFileReadError,
@@ -330,6 +331,32 @@ const readOptionalSkillState = async (
   }
 };
 
+const blockedSkillAncestor = (path: string): Result<void, SkillPathIssue> =>
+  err({
+    path,
+    kind: "not_directory",
+    detail: "A component of the skill path is not a directory (ENOTDIR).",
+  });
+
+const inspectMissingSkillPath = async (
+  path: string,
+): Promise<Result<void, SkillPathIssue>> => {
+  if (HOST_PLATFORM.platform !== "win32") return ok(undefined);
+  let current = path;
+  while (dirname(current) !== current) {
+    current = dirname(current);
+    try {
+      return (await stat(current)).isDirectory()
+        ? ok(undefined)
+        : blockedSkillAncestor(path);
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({ path, kind: "unreadable", detail: errorMessage(cause) });
+    }
+  }
+  return ok(undefined);
+};
+
 const inspectSkillDirectory = async (
   path: string,
 ): Promise<Result<void, SkillPathIssue>> => {
@@ -349,13 +376,9 @@ const inspectSkillDirectory = async (
       });
     return ok(undefined);
   } catch (cause: unknown) {
-    if (isEnoentError(cause)) return ok(undefined);
+    if (isEnoentError(cause)) return inspectMissingSkillPath(path);
     if (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR")
-      return err({
-        path,
-        kind: "not_directory",
-        detail: "A component of the skill path is not a directory (ENOTDIR).",
-      });
+      return blockedSkillAncestor(path);
     return err({
       path,
       kind: "unreadable",
