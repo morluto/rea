@@ -91,6 +91,8 @@
 
 - Explain how to read a larger JavaScript analysis in the setup guide and request the complete record in the Electron walkthrough that uses its graph.
 
+- Add a runnable Notes export trace to the Electron walkthrough. It points to the IPC call and handler in the example source.
+
 - Keep the previous website link audit report when a write fails and preserve its file permissions when replacing it. [#22212](https://github.com/morluto/rea/pull/22212). Thanks @ShuaixinHuang.
 
 - Refuse a website link audit report destination that would overwrite authored Markdown or write through a file symlink. [#22287](https://github.com/morluto/rea/pull/22287). Thanks @ShuaixinHuang.
