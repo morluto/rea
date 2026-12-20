@@ -12,9 +12,8 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  formatSvdDimName,
   readSvdDeviceElement,
-  svdDimIndexToken,
+  svdDimNames,
 } from "./firmwareSvdXml.js";
 import {
   formatHexAddress,
@@ -590,9 +589,9 @@ const buildScopeLookupMap = (
       dimCount > 0 &&
       dimCount <= MAX_INDEXED_DIM_LOOKUP_COUNT
     ) {
-      const tokenAt = svdDimIndexToken(dimCount, item.dimIndex);
+      const names = svdDimNames(item.name, dimCount, item.dimIndex);
       for (let idx = 0; idx < dimCount; idx += 1) {
-        const expanded = formatSvdDimName(item.name, tokenAt(idx));
+        const expanded = names.nameAt(idx);
         if (!map.has(expanded)) {
           map.set(expanded, {
             item,
@@ -1631,7 +1630,8 @@ const svdPeripheralArrayInstances = (
       { name: "max_svd_xml_nodes", maximum: admission.maxSvdNodes },
     );
   }
-  const tokenAt = svdDimIndexToken(
+  const names = svdDimNames(
+    name,
     dim,
     xmlFirstChildTrimmedText(periphEl, "dimIndex"),
   );
@@ -1639,10 +1639,9 @@ const svdPeripheralArrayInstances = (
   for (let idx = 0; idx < dim; idx += 1) {
     const instanceBase = baseAddress + idx * (dimIncrement ?? 0);
     if (instanceBase > 0xffff_ffff) break;
-    const instanceName = formatSvdDimName(name, tokenAt(idx));
-    const limitErr = admission.chargeExpandedChars(instanceName.length);
+    const limitErr = admission.chargeExpandedChars(names.lengthAt(idx));
     if (limitErr !== null) return limitErr;
-    instances.push({ name: instanceName, baseAddress: instanceBase });
+    instances.push({ name: names.nameAt(idx), baseAddress: instanceBase });
   }
   return instances;
 };

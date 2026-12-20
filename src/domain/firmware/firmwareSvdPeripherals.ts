@@ -8,9 +8,9 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  formatSvdDimName,
   readSvdPeripherals,
-  svdDimIndexToken,
+  svdDimNames,
+  type SvdDimNames,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
 import { stripSvdLeadingZeros } from "./firmwareMmio.js";
@@ -197,7 +197,7 @@ const buildSvdIntervalIndex = (
 interface SvdPeripheralArray {
   readonly count: number;
   readonly increment: bigint;
-  readonly instanceName: (index: number) => string;
+  readonly names: SvdDimNames;
 }
 
 const readSvdPeripheralArray = (
@@ -206,21 +206,25 @@ const readSvdPeripheralArray = (
 ): SvdPeripheralArray | null => {
   const dimText = xmlFirstChildTrimmedText(pEl, "dim");
   if (dimText === null) {
-    return { count: 1, increment: 0n, instanceName: () => pName };
+    return {
+      count: 1,
+      increment: 0n,
+      names: { lengthAt: () => pName.length, nameAt: () => pName },
+    };
   }
   const dim = parseBigUint(dimText, 0xffff_ffffn);
   const incText = xmlFirstChildTrimmedText(pEl, "dimIncrement");
   const increment = incText === null ? null : parseBigUint(incText);
   if (dim === null || dim === 0n) return null;
   if (dim > 1n && (increment === null || increment === 0n)) return null;
-  const tokenAt = svdDimIndexToken(
-    Number(dim),
-    xmlFirstChildTrimmedText(pEl, "dimIndex"),
-  );
   return {
     count: Number(dim),
     increment: increment ?? 0n,
-    instanceName: (index) => formatSvdDimName(pName, tokenAt(index)),
+    names: svdDimNames(
+      pName,
+      Number(dim),
+      xmlFirstChildTrimmedText(pEl, "dimIndex"),
+    ),
   };
 };
 
@@ -265,20 +269,20 @@ export const parseSvdPeripheralMap = (
     for (let idx = 0; idx < array.count; idx += 1) {
       const baseAddress = base + BigInt(idx) * array.increment;
       if (baseAddress > MAX_UINT64) break;
-      const name = array.instanceName(idx);
+      if (idx > 0) {
+        const limitErr = chargeExpandedChars(
+          array.names.lengthAt(idx) +
+            (template.ownAddressBlocks?.length ?? 0) *
+              CHAR_COST_PER_EXPANDED_INTERVAL,
+        );
+        if (limitErr !== null) return limitErr;
+      }
+      const name = array.names.nameAt(idx);
       if (byName.has(name)) {
         return malformedInput(
           "cmsis-svd",
           `Duplicate CMSIS-SVD <peripheral> name ${name}.`,
         );
-      }
-      if (idx > 0) {
-        const limitErr = chargeExpandedChars(
-          name.length +
-            (template.ownAddressBlocks?.length ?? 0) *
-              CHAR_COST_PER_EXPANDED_INTERVAL,
-        );
-        if (limitErr !== null) return limitErr;
       }
       const entry: RawPeripheral = { ...template, name, baseAddress };
       rawPeripherals.push(entry);

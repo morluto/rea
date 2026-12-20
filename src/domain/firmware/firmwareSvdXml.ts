@@ -73,7 +73,7 @@ export const createSvdExpansionCharge = (
         });
 };
 
-export const svdDimIndexToken = (
+const svdDimIndexToken = (
   dim: number,
   dimIndexRaw: string | null,
 ): ((index: number) => string) => {
@@ -102,7 +102,30 @@ export const svdDimIndexToken = (
   return (index) => String(index);
 };
 
-export const formatSvdDimName = (rawName: string, token: string): string =>
+const formatSvdDimName = (rawName: string, token: string): string =>
   rawName.includes("%s")
     ? rawName.replaceAll("%s", () => token)
     : `${rawName}${token}`;
+
+export interface SvdDimNames {
+  readonly lengthAt: (index: number) => number;
+  readonly nameAt: (index: number) => string;
+}
+
+export const svdDimNames = (
+  rawName: string,
+  dim: number,
+  dimIndexRaw: string | null,
+): SvdDimNames => {
+  const tokenAt = svdDimIndexToken(dim, dimIndexRaw);
+  const placeholders = rawName.split("%s").length - 1;
+  return {
+    lengthAt: (index) => {
+      const tokenLength = tokenAt(index).length;
+      return placeholders === 0
+        ? rawName.length + tokenLength
+        : rawName.length + placeholders * (tokenLength - 2);
+    },
+    nameAt: (index) => formatSvdDimName(rawName, tokenAt(index)),
+  };
+};
