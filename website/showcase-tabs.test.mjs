@@ -151,6 +151,33 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
   assert.deepEqual(await progressAnimations(page), []);
   await setMotion(page, "no-preference");
   assert.deepEqual(await progressAnimations(page), ["running"]);
+  await t.test(
+    "canceled tab interactions keep the same rotation running",
+    async () => {
+      const results = await page
+        .locator(".showcase-progress")
+        .evaluate((progress) => {
+          const [animation] = progress.getAnimations();
+          const tab = document.querySelector("#showcase-tab-dino");
+          return [
+            new MouseEvent("click", { bubbles: true, cancelable: true }),
+            new KeyboardEvent("keydown", {
+              key: "ArrowRight",
+              bubbles: true,
+              cancelable: true,
+            }),
+          ].map((event) => {
+            event.preventDefault();
+            tab.dispatchEvent(event);
+            return (
+              progress.getAnimations()[0] === animation &&
+              animation.playState === "running"
+            );
+          });
+        });
+      assert.deepEqual(results, [true, true]);
+    },
+  );
   const initial = await page
     .locator('[role="tab"][aria-selected="true"]')
     .getAttribute("id");
