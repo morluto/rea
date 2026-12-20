@@ -906,6 +906,27 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.a["href"], "https://rea.tools/guides/demo/api_reference/")
                 self.assertEqual(rendered.code.text, "__file__")
 
+    def test_markdown_line_breaks_do_not_turn_literal_operators_into_headings(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Operators</h2><p>Strict equality<br>==<span>=</span><br>Decrement<br>--</p>'
+                            '<div>Assignment<br>=</div><pre>===</pre>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([tag.text for tag in rendered.select("h1, h2")], ["Operators"])
+                self.assertEqual([tag.get_text(strip=True) for tag in rendered.select("p")][:2],
+                                 ["Strict equality===Decrement--", "Assignment="])
+                self.assertEqual(len(rendered.select("p br")), 4)
+                self.assertEqual(rendered.select_one("pre code").text, "===\n")
+
     def test_literal_separators_survive_beside_real_thematic_breaks(self):
         from website_references import parse_markdown, render_markdown
 
