@@ -652,11 +652,27 @@ def page_url(site, path):
     return f"{SITE_ORIGIN}/{page_route(site, path)}"
 
 
-def shared_blocks(root, path, source, *, templates=None, inventory=None):
+class SyncMetadata(PageMetadata):
+    def __init__(self, source):
+        super().__init__()
+        self.source = source
+        self.markers = set()
+        self.feed(source)
+        self.close()
+        for values in (self.titles, self.descriptions):
+            values[:] = [value.replace("\r\n", "\n").replace("\r", "\n") for value in values]
+
+    def handle_comment(self, data):
+        if not self.template_depth and data.startswith(" website:"):
+            self.markers.add(self.end_offset(self.source, self.getpos()))
+
+
+def shared_blocks(root, path, source, *, templates=None, inventory=None, metadata=None):
     """Render shared regions while keeping the page's body and metadata authored."""
     site = root / "website/public"
-    metadata = PageMetadata()
-    metadata.feed(source)
+    if metadata is None:
+        metadata = PageMetadata()
+        metadata.feed(source)
     for name, values in (("title", metadata.titles), ("description", metadata.descriptions)):
         if len(values) != 1 or not values[0].strip():
             raise ValueError(f"{path.relative_to(site)}: needs one nonempty head {name}")
@@ -711,20 +727,21 @@ def sync_pages(root, check=False):
         with path.open(encoding="utf-8", newline="") as stream:
             original = stream.read()
         source = original
-        normalized = source.replace("\r\n", "\n").replace("\r", "\n")
-        blocks = shared_blocks(root, path, normalized, templates=templates, inventory=inventory)
+        metadata = SyncMetadata(original)
+        blocks = shared_blocks(root, path, original, templates=templates, inventory=inventory, metadata=metadata)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         regions = []
         for name, block in blocks.items():
             start = re.compile(rf"    <!-- website:{name}:start -->(\r\n|\r|\n)")
             end = f"    <!-- website:{name}:end -->"
-            markers = list(start.finditer(source))
-            if len(markers) != 1 or source.count(end) != 1:
+            markers = [m for m in start.finditer(source) if m.start() + 4 in metadata.markers]
+            ends = [m.start() for m in re.finditer(re.escape(end), source) if m.start() + 4 in metadata.markers]
+            if len(markers) != 1 or len(ends) != 1:
                 raise ValueError(f"{path.relative_to(site)}: needs one {name} region; use new-page for a new reading page")
             marker = markers[0]
-            right = source.find(end, marker.end())
-            if right < 0:
+            right = ends[0]
+            if right < marker.end():
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
             regions.append((marker.end(), right, block.replace("\n", marker[1])))
         boundary = len(original)
