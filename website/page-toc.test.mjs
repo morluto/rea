@@ -163,7 +163,7 @@ await test("contents and copy labels use visible heading text and image alternat
 <section class="article-section" id="first"><h2>First<script type="application/json">{"id":1}</script><noscript>Fallback</noscript><svg aria-label=""><style>.mark{fill:red}</style></svg></h2><p>One.</p></section>
 <section class="article-section" id="keys"><h2>Press <img src="key.png" alt="Enter"><img hidden src="old.png" alt="Old"></h2><p>Two.</p></section>
 <section class="article-section" id="quick"><h2><img src="title.png" alt="Quick start"></h2><p>Three.</p></section>
-<section class="article-section" id="last"><h2>Last<br>part</h2><p>Four.</p></section>
+<section class="article-section" id="keys:~:text=Last"><h2>Last<br>part</h2><p>Four.</p></section>
 </article></main></body></html>`;
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -222,6 +222,25 @@ await test("contents and copy labels use visible heading text and image alternat
         .locator('.toc a[href="#keys"][aria-current]')
         .waitFor({ timeout: 2000 });
       assert.equal(await page.evaluate(() => scrollY), 0);
+    },
+  );
+  await t.test(
+    "section IDs can contain the fragment directive delimiter",
+    async () => {
+      const last = page.locator(".toc a").last();
+      await last.click();
+      assert.equal(
+        await page
+          .locator("section:target")
+          .getAttribute("id", { timeout: 2000 }),
+        "keys:~:text=Last",
+      );
+      const href = await last.evaluate((el) => el.href);
+      await page.evaluate(() => {
+        location.hash = "first";
+      });
+      await page.locator(".anchor-btn").last().click();
+      assert.equal(page.url(), href);
     },
   );
 });
