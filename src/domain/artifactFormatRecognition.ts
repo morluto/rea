@@ -497,7 +497,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mega-drive-rom" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
+    hasAndroidSuperGeometry(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
   when("game-boy-rom", hasGameBoyRomSignature),
