@@ -1295,6 +1295,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertNotIn("open", menus[0].attrs)
         self.assertIn("data-home-nav", menus[0].attrs)
 
+    def test_notes_download_rejects_non_file_members_with_matching_bytes(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"same")
+            PREPARE.prepare_notes_example(site)
+            path = site / "examples/notes-example.zip"
+            with ZipFile(path) as archive:
+                members = archive.infolist()
+            members[0].external_attr = 0o120777 << 16
+            with ZipFile(path, "w") as archive:
+                for member in members:
+                    archive.writestr(member, b"same")
+            self.assertEqual(VERIFY.check_example_archive(site), [
+                f"Notes example ZIP needs a regular file: {members[0].filename}",
+            ])
+
     def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
         from zipfile import ZipFile
 
