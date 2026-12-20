@@ -25,7 +25,7 @@ defines seven little-endian 32-bit words followed by pointer-alignment padding.
 Four-byte alignment produces a 28-byte header. Eight-byte alignment produces a
 32-byte header with a zero padding word. The reader derives the candidate header
 extent from the container length and declared payload length. Each observed word
-appears in `header.fields` with its byte offset, value, role, and confidence.
+appears in `header.fields` with its byte offset, value, role, and status.
 
 | Offset         | Role           | Status      |
 | -------------- | -------------- | ----------- |
