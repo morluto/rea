@@ -237,10 +237,15 @@ await test("code and section copy work while translations are still loading", as
   const translatedField = page.getByRole("textbox", {
     name: "Manuell kopieren",
   });
-  assert.ok(
-    await translatedField.evaluate((el) => el === document.activeElement),
+  assert.deepEqual(
+    await translatedField.evaluate((field) => [
+      field === document.activeElement,
+      field.value,
+      field.selectionStart,
+      field.selectionEnd,
+    ]),
+    [true, "## Hilfe", 0, "## Hilfe".length],
   );
-  assert.equal(await translatedField.inputValue(), "## Hilfe");
   await page.clock.runFor(500);
   assert.equal(await section.textContent(), "Abschnitt kopieren");
   assert.equal(await command.textContent(), "Befehl kopieren");
