@@ -330,16 +330,17 @@ def svg_presentation_urls(attributes):
 
 def svg_css_targets(root):
     namespace = "{http://www.w3.org/2000/svg}"
+    html_style = "{http://www.w3.org/1999/xhtml}style"
     for element in root.iter():
-        if not element.tag.startswith(namespace):
-            continue
-        if element.tag == namespace + "style" and is_css_style(element.attrib):
+        in_svg = element.tag.startswith(namespace)
+        if element.tag in (namespace + "style", html_style) and is_css_style(element.attrib):
             yield from css_targets("".join(element.itertext()))
         if style := element.get("style"):
             for reference, fragment in svg_style_targets(style):
                 yield reference, fragment, False
-        for reference, fragment in svg_presentation_targets(element.attrib):
-            yield reference, fragment, False
+        if in_svg:
+            for reference, fragment in svg_presentation_targets(element.attrib):
+                yield reference, fragment, False
 
 
 def svg_css_references(root):
