@@ -321,3 +321,78 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
     },
   );
 });
+
+await test("GitHub star refresh bounds the request and body without AbortSignal.timeout", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  for (const scenario of [
+    "stalled fetch",
+    "stalled body",
+    "success",
+    "failure",
+  ]) {
+    await t.test(scenario, async (t) => {
+      const page = await browser.newPage();
+      t.after(() => page.close());
+      const now = Date.now();
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(now + 60_000);
+      await page.route("https://rea.tools/", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: '<a class="nav-github"><span class="nav-github-count" hidden></span></a>',
+        }),
+      );
+      await page.route("https://rea.tools/i18n.js", (route) => route.abort());
+      await page.goto("https://rea.tools/");
+      await page.evaluate((scenario) => {
+        delete AbortSignal.timeout;
+        window.aborts = 0;
+        window.fetch = async (_, { signal }) => {
+          const pending = Promise.withResolvers();
+          signal.addEventListener("abort", () => {
+            window.aborts++;
+            pending.reject(signal.reason);
+          });
+          if (scenario === "stalled fetch") {
+            window.phase = "fetch";
+            return pending.promise;
+          }
+          if (scenario === "failure") {
+            window.phase = "failed";
+            throw new Error("Network error");
+          }
+          return {
+            ok: true,
+            json() {
+              window.phase = "body";
+              return scenario === "stalled body"
+                ? pending.promise
+                : { stargazers_count: 42 };
+            },
+          };
+        };
+      }, scenario);
+      await page.addScriptTag({
+        path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+      });
+      await page.waitForFunction(() => window.phase, undefined, {
+        timeout: 3000,
+      });
+      if (scenario === "success")
+        assert.equal(
+          await page.locator(".nav-github-count").textContent(),
+          "42",
+        );
+      await page.clock.fastForward(4999);
+      assert.equal(await page.evaluate(() => window.aborts), 0);
+      await page.clock.fastForward(1);
+      assert.equal(
+        await page.evaluate(() => window.aborts),
+        scenario.startsWith("stalled") ? 1 : 0,
+      );
+    });
+  }
+});
