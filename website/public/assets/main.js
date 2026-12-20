@@ -294,8 +294,23 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
+    const label = heading.cloneNode(true);
+    for (const node of label.querySelectorAll(
+      'button, .anchor-btn, [hidden], [inert], [aria-hidden="true" i], script, style, noscript',
+    ))
+      node.remove();
+    for (const node of label.querySelectorAll("br, img"))
+      node.replaceWith(node.alt ?? " ");
+    const title = label.textContent.replace(/\s+/g, " ").trim();
+    const setLabel = (getText) => {
+      setCopyLabel(button, () => {
+        const action = getText();
+        if (title) button.setAttribute("aria-label", `${action}: ${title}`);
+        return action;
+      });
+    };
     const idleLabel = () => t("Copy section as Markdown");
-    setCopyLabel(button, idleLabel);
+    setLabel(idleLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
@@ -306,15 +321,15 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
       try {
         await navigator.clipboard.writeText(markdown);
         if (!isCurrent()) return;
-        setCopyLabel(button, () => t("Copied"));
+        setLabel(() => t("Copied"));
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          setCopyLabel(button, idleLabel);
+          setLabel(idleLabel);
         }, 2000);
       } catch {
         if (!canSelect()) return;
         window.clearTimeout(reset);
-        setCopyLabel(button, idleLabel);
+        setLabel(idleLabel);
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;

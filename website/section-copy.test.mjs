@@ -31,8 +31,26 @@ await test("copy one guide section and recover from a denied clipboard write", a
     .grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.goto(`${origin}/get-started/?preview=1#choose-agent`);
   const button = page.locator("#choose-agent .section-copy");
+  await button.waitFor({ timeout: 3000 });
+  const namedAction = (name) => page.getByRole("button", { name, exact: true });
+  assert.equal(
+    await namedAction(
+      "Copy section as Markdown: 2. Choose a coding agent",
+    ).count(),
+    1,
+  );
+  assert.equal(
+    await namedAction(
+      "Copy section as Markdown: 1. Prepare your computer",
+    ).count(),
+    1,
+  );
   await button.press("Enter");
   await page.locator("#choose-agent .section-copy:text-is('Copied')").waitFor();
+  assert.equal(
+    await namedAction("Copied: 2. Choose a coding agent").count(),
+    1,
+  );
   const text = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(text, /^## 2\. Choose a coding agent/);
   assert.doesNotMatch(text, /## 3\. Connect REA/);
@@ -173,7 +191,7 @@ await test("code and section copy work while translations are still loading", as
         <button data-copy="help">Hilfe kopieren</button>
         <code id="help">rea --help</code>
         <p id="copy-status" role="status"></p>
-        <section id="start"><h2>Setup</h2></section>
+        <section id="start"><h2>Set<span hidden>Draft</span><span aria-hidden="TRUE">★</span>up<button class="anchor-btn">#</button></h2></section>
         <section id="more"><h2>Hilfe</h2></section>
         <script type="application/json" id="section-markdown">{"start":"## Setup","more":"## Hilfe"}</script>
         <script type="application/json" id="website-messages">{"Copy section as Markdown":"Abschnitt kopieren","Copied":"Kopiert","Selected":"Ausgewählt","Copy manually":"Manuell kopieren","Code selected. Use your keyboard to copy it.":"Code ausgewählt."}</script>
@@ -247,6 +265,10 @@ await test("code and section copy work while translations are still loading", as
     [true, "## Hilfe", 0, "## Hilfe".length],
   );
   await page.clock.runFor(500);
+  assert.equal(
+    await section.getAttribute("aria-label"),
+    "Abschnitt kopieren: Setup",
+  );
   assert.equal(await section.textContent(), "Abschnitt kopieren");
   assert.equal(await command.textContent(), "Befehl kopieren");
   assert.equal(await help.textContent(), "Hilfe kopieren");
