@@ -12,6 +12,9 @@ import yaml
 from website import HeadTitleParser, is_css_style, link_relations
 
 
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
+
+
 def valid_html_id(identifier):
     return bool(identifier) and not re.search(r"[ \t\n\r\f]", identifier)
 
