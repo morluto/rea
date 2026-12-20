@@ -4051,10 +4051,10 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/flow.svg"
-            source = ('<svg><text><textPath href="../curves.svg#label">Start</textPath></text>'
+            source = ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text><textPath href="../curves.svg#label">Start</textPath></text>'
                       '<animateMotion><mpath xlink:href="../curves.svg#motion"/></animateMotion>'
                       '<textPath href="#local"/><g xml:base="https://example.org/"><mpath href="remote.svg"/></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
@@ -4092,13 +4092,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/graph.svg"
-            source = ('<svg><defs><linearGradient href="../palette.svg#red"/>'
+            source = ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient href="../palette.svg#red"/>'
                       '<radialGradient xlink:href="../palette.svg#blue"/>'
                       '<pattern href="../patterns.svg#grid"/><pattern href="#local"/>'
                       '<pattern href="https://example.org/grid.svg#grid"/></defs></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
+
+    def test_figure_namespaces_and_non_css_style_types(self):
+        source = ('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns="http://www.w3.org/2000/svg">'
+                  '<path/><s:style type="text/plain">url(../plain.svg)</s:style>'
+                  '<style type="text/less">url(../less.svg)</style>'
+                  '<style type="text/css">.a{fill:url(../color.svg)}</style></s:svg>')
+        document = website_i18n.FigureDocument(source)
+        self.assertEqual([css for _, _, css in document.stylesheets], [".a{fill:url(../color.svg)}"])
+        self.assertEqual(document.nodes[1].tag, "path")
 
     def test_localized_figure_xml_style_spans(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4107,7 +4116,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             source = ('<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:_s="http://www.w3.org/2000/svg">'
                       '<s:title>色</s:title><_s:style data-label="a>b"><![CDATA[.a{fill:url(../first.svg)}]]></_s:style>'
                       '<s:style>.b{fill:url(../next.svg)}</s:style><s:style/></s:svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertEqual(svg[0].text, "色")
@@ -4121,7 +4130,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             source = ('<svg xmlns:s="http://www.w3.org/2000/svg">'
                       '<s:style>.x{fill:url(../first.svg)}</s:style>'
                       '<style>.y{fill:url(../second.svg)}</style></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertIn("../../../first.svg", svg[0].text)
@@ -4133,7 +4142,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             path = site / "assets/figures/chart.svg"
             source = ('<!DOCTYPE svg [<!ENTITY paint "red">]><svg xmlns="http://www.w3.org/2000/svg">'
                       '<style>.x{fill:&paint;;stroke:url(../colors.svg#blue)}</style></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertIn("fill:red;stroke:", svg[0].text)
@@ -4147,7 +4156,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             path = site / "assets/figures/chart.svg"
             source = ('<svg><style>.bar{fill:url(../colors.svg#red);stroke:url(#local)}.x{fill:url(../colors&amp;tones.svg#red)}</style>'
                       '<g xml:base="https://example.org/"><style>.x{fill:url(other.svg)}</style></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertIn("../../../colors.svg#red", svg[0].text)
@@ -4164,7 +4173,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             source = ('<svg><g style="filter:url(../filters.svg#shadow)">'
                       '<rect style="fill:url(#local);stroke:url(../colors.svg#red)"/></g>'
                       '<g xml:base="https://example.org/"><path style="fill:url(colors.svg#red)"/></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertIn("../../../filters.svg#shadow", svg[0].get("style"))
@@ -4176,10 +4185,10 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/chart.svg"
-            source = ('<svg><a href="../data%20set.csv?v=1#row">Download</a>'
+            source = ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a href="../data%20set.csv?v=1#row">Download</a>'
                       '<a xlink:href="../data.csv">Legacy</a><a href="#key">Key</a>'
                       '<g xml:base="https://example.org/"><a href="data.csv">Remote</a></g></svg>')
-            document = website_i18n.Document(source, track_attribute_spans=True)
+            document = website_i18n.FigureDocument(source)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../data", "../../../data"))
 
