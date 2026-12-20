@@ -297,6 +297,7 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
+        has_payload_id = soup.find(id="section-markdown") is not None
         main = soup.select_one(
             'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
         )
@@ -363,7 +364,10 @@ def prepare_markdown(site):
         head_end = metadata.head_end_offset(source)
         if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
             body_end = metadata.body_end_offset(source)
-            source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
+            payload = section_payload(main, canonical)
+            if payload and has_payload_id:
+                raise ValueError(f"Duplicate section-markdown ID on {canonical}")
+            source = source[:body_end] + payload + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
         outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
