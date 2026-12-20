@@ -48,6 +48,17 @@ await test("copy one guide section and recover from a denied clipboard write", a
     ).count(),
     1,
   );
+  const codex = page.locator("#client-codex");
+  await codex.locator("summary").first().click();
+  for (const platform of ["Windows PowerShell", "macOS / Linux", "Terminal"]) {
+    assert.equal(
+      await codex
+        .getByRole("button", { name: `Copy command: ${platform}`, exact: true })
+        .count(),
+      1,
+    );
+  }
+  await codex.locator("summary").first().click();
   await button.press("Enter");
   await page.locator("#choose-agent .section-copy:text-is('Copied')").waitFor();
   assert.equal(

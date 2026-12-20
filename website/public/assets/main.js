@@ -95,6 +95,7 @@ async function initializeWebsite() {
   }
 
   function initializeCopyButtons() {
+    distinguishCopyCommands();
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
       // Each click restarts the label's lifetime; an earlier timer must not
@@ -366,4 +367,22 @@ initializeWebsite().catch((cause) => {
 
 function isSameDocumentFragment(link) {
   return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}
+
+function distinguishCopyCommands() {
+  const groups = new Map();
+  for (const button of document.querySelectorAll(
+    ".code-header > span + button[data-copy][aria-label]",
+  )) {
+    const name = button.getAttribute("aria-label");
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(button);
+  }
+  for (const [name, buttons] of groups) {
+    if (buttons.length < 2) continue;
+    for (const button of buttons) {
+      const context = button.previousElementSibling?.textContent.trim();
+      if (context) button.setAttribute("aria-label", `${name}: ${context}`);
+    }
+  }
 }
