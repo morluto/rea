@@ -73,9 +73,10 @@ export const batchDecompileResultSchema = z
     remaining: z
       .int()
       .min(0)
-      .default(0)
+      .nullable()
+      .default(null)
       .describe(
-        "Requested addresses without a retained item result because the batch stopped, including any interrupted attempt; zero for a complete batch.",
+        "Requested addresses without a retained item result because the batch stopped, including any interrupted attempt; zero for a complete batch, or null when older Evidence did not record the remainder.",
       ),
   })
   .superRefine(({ items, total, succeeded, failed, remaining }, context) => {
@@ -85,7 +86,7 @@ export const batchDecompileResultSchema = z
         path: ["succeeded"],
         message: "Succeeded and failed must count every item.",
       });
-    if (items.length + remaining !== total)
+    if (items.length + (remaining ?? 0) !== total)
       context.addIssue({
         code: "custom",
         path: ["remaining"],

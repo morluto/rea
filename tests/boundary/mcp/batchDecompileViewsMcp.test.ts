@@ -970,6 +970,10 @@ it("binds views to their parent and each page to its own collection", async () =
     artifact: null,
     decompiling_provider: null,
     source_analysis_profile_digest: null,
+    batch: { total: 1, succeeded: 1, failed: 0, remaining: null },
+    unknowns: expect.arrayContaining([
+      "Older batch Evidence does not record how many requested addresses remained; total is the stored count.",
+    ]),
   });
   const historicalEmpty = createEvidence(
     unknownTarget("not-observed"),

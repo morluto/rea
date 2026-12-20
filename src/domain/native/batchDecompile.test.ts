@@ -8,7 +8,7 @@ const item = {
   pseudocode: "code",
 } as const;
 
-it("defaults remaining for historical batch results", () => {
+it("preserves an unknown remainder for historical batch results", () => {
   expect(
     batchDecompileResultSchema.parse({
       items: [item],
@@ -16,7 +16,7 @@ it("defaults remaining for historical batch results", () => {
       succeeded: 1,
       failed: 0,
     }),
-  ).toMatchObject({ total: 1, remaining: 0 });
+  ).toMatchObject({ total: 1, remaining: null });
 });
 
 it.each([

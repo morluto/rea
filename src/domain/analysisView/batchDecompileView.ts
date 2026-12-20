@@ -134,7 +134,7 @@ export const batchDecompileViewContextSchema = z.strictObject({
     total: z.int().nonnegative(),
     succeeded: z.int().nonnegative(),
     failed: z.int().nonnegative(),
-    remaining: z.int().nonnegative(),
+    remaining: z.int().nonnegative().nullable(),
   }),
   source_provider: providerSchema.nullable(),
   source_analysis_profile_digest: digestSchema.nullable(),
@@ -283,11 +283,15 @@ export const projectBatchDecompileView = createReportProjector(
           : [
               `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
             ]),
-        ...(batch.remaining === 0
-          ? []
-          : [
-              `${String(batch.remaining)} of ${String(batch.total)} requested addresses have no retained item result because the batch stopped; this Evidence covers only the ${String(batch.items.length)} retained items.`,
-            ]),
+        ...(batch.remaining === null
+          ? [
+              "Older batch Evidence does not record how many requested addresses remained; total is the stored count.",
+            ]
+          : batch.remaining === 0
+            ? []
+            : [
+                `${String(batch.remaining)} of ${String(batch.total)} requested addresses have no retained item result because the batch stopped; this Evidence covers only the ${String(batch.items.length)} retained items.`,
+              ]),
         "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
       ]),
     });
