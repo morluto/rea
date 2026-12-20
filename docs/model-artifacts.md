@@ -406,16 +406,16 @@ set to `4`.
   archive prefix. `pytorch.records` lists `data.pkl`, `version` (or
   `.data/version`), `byteorder`, `.data/serialization_id`, `.format_version`,
   `.storage_alignment`, unreferenced `data/<key>` records and any other record,
-  with small text values. Text outside the `byteorder` record is trimmed. The
-  `byteorder` value is kept exactly as stored: only `little` and `big` are
-  accepted, while a padded or capitalized value such as `little\n`, ` little`
-  or `Big` is refused as `malformed` instead of producing a `byte_order` value
-  or `null`. `version` and `alignment` come from the `version` and
-  `.storage_alignment` records. `byte_order` comes from an accepted `byteorder`
-  record; when the record is absent, PyTorch's loader assumes little-endian, but
-  REA reports `null`. `header_length` and `header_sha256` cover the uncompressed
-  `data.pkl`
-  record, and header-mode `bytes_read` counts the record bytes REA read, not
+  with small text values. REA reads recognized text records up to 4,096 bytes
+  and trims their values except for `byteorder`. An inspected `byteorder`
+  record must contain exactly `little` or `big`. Values such as `little\n`,
+  ` little`, or `Big` are reported as `malformed`. An absent record or one
+  skipped because of its size yields `byte_order: null` with a limitation.
+  PyTorch exposes a [configurable fallback byte order](https://docs.pytorch.org/docs/stable/notes/serialization.html#torch.serialization.set_default_load_endianness)
+  for archives that omit the record. `version` and `alignment` come from the
+  `version` and `.storage_alignment` records. `header_length` and
+  `header_sha256` cover the uncompressed `data.pkl` record, and header-mode
+  `bytes_read` counts the record bytes REA read, not
   ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
   `tensor_data_offset` are `null`, `data_offset` is relative to the storage
   record and `source_offset` is relative to `data.pkl`. A storage that the
