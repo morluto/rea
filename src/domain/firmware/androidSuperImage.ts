@@ -273,7 +273,7 @@ const readCopy = async (
   };
   return {
     copy,
-    partitions: readSuperPartitions(
+    ...readSuperPartitions(
       bytes,
       tablesOffset,
       descriptors,
@@ -373,6 +373,20 @@ const readSelectedGeometry = async (
   return result.value;
 };
 
+const unexaminedDeviceTail = (
+  fileSize: number,
+  deviceSizes: readonly bigint[],
+): string | undefined => {
+  if (deviceSizes.length === 0) return undefined;
+  const deviceBytes = deviceSizes.reduce((max, size) =>
+    size > max ? size : max,
+  );
+  const extra = BigInt(fileSize) - deviceBytes;
+  return extra > 0n
+    ? `${String(extra)} byte(s) follow the ${String(deviceBytes)}-byte Android super block device declared by the metadata, the first at offset ${String(deviceBytes)}, and were not examined.`
+    : undefined;
+};
+
 interface Inventory {
   readonly metadata: AndroidSuperImageMetadata;
   readonly partitions: readonly SuperPartition[];
@@ -435,6 +449,7 @@ export const readAndroidSuperImage = async (
     const copies: Copy[] = [];
     const failedCopies: CopyFailure[] = [];
     let coverage: Inventory["coverage"] = "complete";
+    const superDeviceSizes: bigint[] = [];
     let recordLimit: ParseFailureError | undefined;
     const partitions: SuperPartition[] = [];
     if (template) {
@@ -496,6 +511,7 @@ export const readAndroidSuperImage = async (
         }
         copies.push(result.value.copy);
         partitions.push(...result.value.partitions);
+        superDeviceSizes.push(result.value.superDeviceBytes);
       }
       const firstFailure = failedCopies[0];
       if (copies.length === 0 && firstFailure !== undefined)
@@ -521,6 +537,11 @@ export const readAndroidSuperImage = async (
       limitations.push(
         "Some Android super linear extents extend beyond the captured image.",
       );
+    const deviceTail = unexaminedDeviceTail(fileSize, superDeviceSizes);
+    if (deviceTail !== undefined) {
+      coverage = "unknown";
+      limitations.push(deviceTail);
+    }
     const inventory: Inventory = {
       metadata: {
         kind: ANDROID_SUPER_FORMAT,
