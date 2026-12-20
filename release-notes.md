@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-19)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-20)
 
 
 ### ⚠ BREAKING CHANGES
@@ -733,6 +733,7 @@
 * **kernel:** keep cancelled queue reservations behind active work ([#19663](https://github.com/morluto/rea/issues/19663)) ([0690b7c](https://github.com/morluto/rea/commit/0690b7c426a346cd02ad48821417b990aefcec7c))
 * **keyed-archive:** keep colliding binary integers exact ([#20202](https://github.com/morluto/rea/issues/20202)) ([8b69576](https://github.com/morluto/rea/commit/8b695768ee2038932d4714e12065f3af82892f3d))
 * **keyed-archive:** require selectors for bundle archives ([#15879](https://github.com/morluto/rea/issues/15879)) ([7f25c37](https://github.com/morluto/rea/commit/7f25c37c9b02aff38958fc3a5f02d623259ed44d))
+* **ktx2:** recognize mip padding for ASTC SFLOAT textures ([#22071](https://github.com/morluto/rea/issues/22071)) ([56aea00](https://github.com/morluto/rea/commit/56aea0047f7be0c13ec16419cfd1a9aa697bcfaa))
 * **ktx:** report a cut KTX identifier as truncated ([#21522](https://github.com/morluto/rea/issues/21522)) ([268cfe8](https://github.com/morluto/rea/commit/268cfe84c012f83d4ea24fbc8ba67a429277786f))
 * **kuna:** detach cancelled callers from shared function runs ([#19652](https://github.com/morluto/rea/issues/19652)) ([548caa2](https://github.com/morluto/rea/commit/548caa2f51348c7448292ceba28b21e411f95374))
 * **kuna:** detach cancelled export waiters during progress replay ([#19746](https://github.com/morluto/rea/issues/19746)) ([0b6f943](https://github.com/morluto/rea/commit/0b6f943a28966845c576598273787515c0386cb8))
