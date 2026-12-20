@@ -2170,6 +2170,12 @@ Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE
 before command execution. These errors use YAML or JSONL when selected and
 JSON otherwise.
 
+Use `--format json` for a complete report from `mcp add`, `config --set`,
+`config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
+before making changes because their reports have no JSON Lines collection.
+Configuration writes and Evidence exports also reject CSV and TSV. Their
+reports contain setting names or summary counts, with no rows of named fields.
+
 For TOON and Markdown, token limits and offsets must be nonnegative safe
 integers. `--token-offset 0` starts at the beginning and returns the whole
 document if you omit the limit. `--token-limit 0` selects no tokens and

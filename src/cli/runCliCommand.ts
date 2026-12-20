@@ -17,6 +17,7 @@ import {
   readCliOutputArguments,
   renderCliOutputArgumentError,
   structuredOutputRequested,
+  validateReportOutput,
 } from "./cliOutput.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -28,7 +29,11 @@ import {
 } from "./argumentErrors.js";
 import { parseCliArgv } from "./argvParser.js";
 import { commandCancellationStatus } from "./commandCancellation.js";
-import { cliCommand, cliCommands } from "./commandRegistry.js";
+import {
+  cliCommand,
+  cliCommands,
+  reportFormatsFor,
+} from "./commandRegistry.js";
 import {
   withCliEvidencePublication,
   type CliPublicationInvocation,
@@ -159,6 +164,15 @@ export const runCliCommand = async (
     const parsed = parseCliArgv(global.command.slice(1), entry.definition);
     if (!parsed.ok) {
       report(cliArgumentFailure(cli.name, entry.name, parsed.error));
+      return;
+    }
+    const validation = validateReportOutput(
+      controls,
+      reportFormatsFor(entry.definition, parsed.value.options),
+    );
+    if (!validation.ok) {
+      writer(options)(renderCliOutputArgumentError(validation));
+      exit(options, 1);
       return;
     }
     await withCliEvidencePublication(
