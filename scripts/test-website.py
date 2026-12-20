@@ -1699,6 +1699,37 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn("messages.po", error.getvalue())
                     self.assertNotIn("untranslated/fuzzy", error.getvalue())
 
+    def test_strict_check_reports_all_selected_catalogs_and_later_successes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory = [{"code": code} for code in ("en", "de", "fr", "es")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="Read"))
+            with (
+                patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+            ):
+                extract_catalogs(root)
+                locales = root / "website/locales"
+                spanish = locales / "es/messages.po"
+                catalog = polib.pofile(spanish, encoding="utf-8")
+                catalog[0].msgstr = "Leer"
+                catalog.save(spanish)
+                for options, failures in (([], ["de", "fr"]), (["--language", "fr"], ["fr"])):
+                    with (
+                        self.subTest(options=options),
+                        patch.object(sys, "argv", ["website.py", "translations", "check", "--strict", *options]),
+                        contextlib.redirect_stdout(io.StringIO()) as output,
+                        contextlib.redirect_stderr(io.StringIO()) as error,
+                    ):
+                        self.assertEqual(WEBSITE.main(), 1)
+                        lines = error.getvalue().splitlines()
+                        self.assertEqual(len(lines), len(failures))
+                        for code, line in zip(failures, lines, strict=True):
+                            self.assertIn(str(locales / code / "messages.po"), line)
+                        self.assertEqual("es: 1/1 translated" in output.getvalue(), not options)
+
     def test_blank_language_selector_does_not_check_every_catalog(self):
         for action in ("status", "check"):
             for value in ("", " \t"):
