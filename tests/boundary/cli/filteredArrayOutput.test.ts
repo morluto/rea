@@ -95,6 +95,16 @@ it.each([
   },
 );
 
+it.each([
+  "This diagnostic has a single space on the next line.\n \nend",
+  "a".repeat(77) + "📁archive.txt\nend",
+])("round-trips long quoted YAML text through UTF-8: %j", async (text) => {
+  const result = await runFilteredCli({ text }, "yaml", "text");
+  const [document] = parseAllDocuments(Buffer.from(result).toString("utf8"));
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toBe(text);
+});
+
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
   const result = await runFilteredCli(value, "yaml");

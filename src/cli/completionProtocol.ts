@@ -224,21 +224,26 @@ const valueCandidates = (
   return isFlagOption(field) ? undefined : [];
 };
 
-const expectsCommandValue = (
+const pendingCommandFlag = (
   words: readonly string[],
   options: z.ZodObject,
   alias: Readonly<Record<string, string>> | undefined,
-): boolean => {
+): string | undefined => {
   const shape = options.shape as Record<string, z.ZodType>;
-  let pending = false;
+  let pending: string | undefined;
   for (const word of words) {
-    if (pending || !word.startsWith("-") || word.startsWith("--no-")) {
-      pending = false;
+    if (
+      pending !== undefined ||
+      !word.startsWith("-") ||
+      word.startsWith("--no-")
+    ) {
+      pending = undefined;
       continue;
     }
     const flag = word.startsWith("--") ? word : `-${word.slice(-1)}`;
     const key = optionKey(flag, options, alias);
-    pending = key !== undefined && !isFlagOption(shape[key]!);
+    pending =
+      key !== undefined && !isFlagOption(shape[key]!) ? flag : undefined;
   }
   return pending;
 };
@@ -274,17 +279,21 @@ export const completeWords = (
   if (equals >= 0 || (!current.startsWith("-") && previous.startsWith("-"))) {
     const option = equals >= 0 ? current.slice(0, equals) : previous;
     const prefix = equals >= 0 ? current.slice(equals + 1) : current;
+    const pending =
+      leaf?.options === undefined
+        ? undefined
+        : pendingCommandFlag(precedingWords, leaf.options, leaf.alias);
     if (
       equals >= 0 &&
-      leaf?.options !== undefined &&
-      optionKey(option, globals.schema, globals.alias) === undefined &&
-      expectsCommandValue(precedingWords, leaf.options, leaf.alias)
+      pending !== undefined &&
+      optionKey(option, globals.schema, globals.alias) === undefined
     )
       return [];
+    const commandFlag = equals >= 0 ? option : pending;
     const values =
-      (leaf?.options === undefined
+      (leaf?.options === undefined || commandFlag === undefined
         ? undefined
-        : valueCandidates(option, prefix, leaf.options, leaf.alias)) ??
+        : valueCandidates(commandFlag, prefix, leaf.options, leaf.alias)) ??
       valueCandidates(option, prefix, globals.schema, globals.alias);
     if (equals >= 0)
       return (values ?? []).map(({ value }) => ({

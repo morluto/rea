@@ -2282,6 +2282,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_publisher_cannot_lose_a_job_to_yaml_null_coercion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            path.write_text("jobs:\n  null:\n    steps: [{uses: actions/deploy-pages@v4}]\n"
+                            "  NULL:\n    steps: [{uses: actions/deploy-pages@v4}]\n")
+            self.assertEqual(VERIFY.check_publisher(Path(directory)), [
+                ".github/workflows/website-pages.yml: found 2 deployment steps for Pages"
+            ])
+
     def test_publisher_keeps_yes_and_on_jobs_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             workflows = Path(directory) / ".github/workflows"
@@ -3663,6 +3674,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([e for e in errors if "duplicate guide section" in e],
                              ["guide-search.json: duplicate guide section: demo.html#s%74ep"])
             self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
+
+    def test_guide_search_distinguishes_authored_top_from_page_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="top">Actual section</h2>')
+            routes = ("demo.html", "demo.html#top", "demo.html#TOP", "demo.html#%54op")
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": route, "path": route, "sections": []} for route in routes
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate guide path" in e], [
+                "guide-search.json: duplicate guide path: demo.html#TOP",
+                "guide-search.json: duplicate guide path: demo.html#%54op",
+            ])
 
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -6061,6 +6087,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("figure:inert.svg", "Key"), keys)
             self.assertNotIn(("figure:plain.svg", "Key"), keys)
 
+    def test_readiness_follows_translated_svg_use_dependencies_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            figures = page.parent / "assets/figures"
+            figures.mkdir(parents=True)
+            page.write_text('<img src="assets/figures/chart.svg">')
+            (figures / "chart.svg").write_text('<svg><use href="labels.svg#text"/><image href="shared.svg"/></svg>')
+            (figures / "labels.svg").write_text('<svg><use href="chart.svg#axis"/><text id="text">Start</text></svg>')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("labels.svg", "shared.svg")]
+            self.assertEqual(required_messages(root, page, template, runtime_labels=[]), {
+                ("figure:labels.svg", "Start"),
+            })
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6783,6 +6824,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         result = website_i18n.render_attributes(rendered, "guide", messages)
         self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
         self.assertIn("<p>Lire et écrire</p>", result)
+
+    def test_named_input_keeps_implicit_datalist_values_during_translation(self):
+        messages = {("page:guide", "Review"): "Réviser", ("page:guide", "Edit"): "Modifier"}
+        for opening, closing in (("", ""), ("<select>", "</select>")):
+            with self.subTest(fallback=bool(opening)):
+                source = (f'<datalist id="modes">{opening}<option>Review</option>'
+                          f'<option value="edit">Edit</option>{closing}</datalist>'
+                          '<input list="modes" name="mode"><p>Review</p>')
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<datalist id="modes">{opening}<option>Review</option>'
+                    f'<option value="edit">Modifier</option>{closing}</datalist>'
+                    '<input list="modes" name="mode"><p>Réviser</p>',
+                )
 
     def test_named_select_preserves_implicit_option_values_during_translation(self):
         source = ('<select name="mode"><option label="Preview">Read &amp; write'

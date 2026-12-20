@@ -74,6 +74,26 @@ mismatch, is `matches`. If neither check can run, the status is
 those sections are present, and the legacy compressed `.zdebug_info` name
 also counts. A section name alone cannot establish that its contents decode.
 
+### Distinguish an alternate lookup path from a candidate match
+
+Check the `kind` of a build-ID path before using it to explain a
+verification result. For example, suppose the only link section is
+`.gnu_debugaltlink` and its ID equals the GNU build ID in `alt.debug`.
+
+```sh
+rea inspect-elf-debug-link program --candidate-path alt.debug --json
+```
+
+If `program` has no GNU build-ID note, the report lists an
+`alt_build_id` path but returns `verification.status: "cannot_verify"`
+with reason `no_comparable_identity`. The candidate ID is available
+in `verification.build_id.candidate_hex`, while `binary_hex` is null.
+
+If the image also carries that ID in its own GNU note, the same path
+appears twice, with kinds `build_id` and `alt_build_id`. Verification
+then reports `matches` based on the image note. The two identical paths
+represent different declarations.
+
 ### Check what a matching candidate contains
 
 Before using a match for source or symbol lookup, read `candidate.format`,

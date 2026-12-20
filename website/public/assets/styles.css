@@ -228,7 +228,7 @@ section[id] {
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 0.5rem);
-  z-index: 12;
+  z-index: 21;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem;
@@ -813,6 +813,16 @@ pre code {
   top: 2rem;
   padding-top: 2.4rem;
   font-size: 0.875rem;
+}
+@media screen and (min-width: 641px) {
+  .contents {
+    max-height: calc(100svh - 4rem);
+    overflow-y: auto;
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    padding-bottom: 0.5rem;
+    scroll-padding-block: 0.5rem;
+  }
 }
 .contents p {
   font-weight: 600;
@@ -2839,8 +2849,8 @@ html[dir="rtl"] .showcase-progress {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 1.1rem;
-    margin-inline: -1.25rem;
-    padding-inline: 1.25rem;
+    margin: -7px -1.25rem;
+    padding: 7px 1.25rem;
     overflow-x: auto;
     font-size: 0.875rem;
     scrollbar-width: none;
