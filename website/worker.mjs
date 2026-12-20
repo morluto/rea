@@ -142,7 +142,11 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
       ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
       : candidate;
   if (metadata !== candidate) await discard(metadata);
-  if (!metadata?.ok || mediaType(metadata) === "text/html") {
+  if (
+    !metadata?.ok ||
+    [204, 205].includes(metadata.status) ||
+    mediaType(metadata) === "text/html"
+  ) {
     await discard(candidate);
     return {
       unavailable:
