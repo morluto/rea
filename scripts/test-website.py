@@ -1943,6 +1943,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"website/public/index.html: missing repository file: {missing_sprite}",
             ])
 
+    def test_svg_presentation_urls_check_paint_and_filter_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><rect fill="url(defs.svg#paint)" stroke="url(defs.svg#%6Fk)"/>'
+                '<path filter="url(#blur)" marker-end="url(#arrow)"/><filter id="blur"/></svg>'
+                '<template><svg><path fill="url(defs.svg#ignored)"/></svg></template>', encoding="utf-8")
+            (site / "chart.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path clip-path="url(#gone)" '
+                'filter="url(defs.svg#shadow)" cursor="url(cursor.png), auto"/></svg>', encoding="utf-8")
+            (site / "defs.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="ok"/></svg>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: defs.svg#paint",
+                "chart.svg: missing SVG fragment: #gone",
+                "chart.svg: missing SVG fragment: defs.svg#shadow",
+            ])
+            self.assertEqual(errors.count("chart.svg: missing local target: cursor.png"), 1)
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e],
+                             ["index.html: missing HTML fragment: #arrow"])
+
     def test_svg_geometry_and_inline_paint_check_selected_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

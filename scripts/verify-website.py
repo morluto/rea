@@ -30,8 +30,8 @@ from website_references import (
     url_path_requires_directory,
     srcset_attribute,
     srcset_references,
-    svg_css_references,
-    svg_presentation_urls,
+    svg_css_targets,
+    svg_presentation_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
@@ -312,7 +312,11 @@ class HtmlReferences(PageMetadata):
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
-            self.style_references.extend(svg_presentation_urls(attributes))
+            for reference, checks_fragment in svg_presentation_targets(attributes):
+                if checks_fragment:
+                    self.references.append((reference, True))
+                else:
+                    self.style_references.append(reference)
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
@@ -830,7 +834,11 @@ def check_site(site):
         svg_ids[path] = identifiers
         for reference, checks_svg_fragment in svg_reference_attributes(root_element):
             check_document_reference(path, label, reference, checks_svg_fragment)
-        check_local_references(path, label, svg_css_references(root_element))
+        for reference, checks_fragment in svg_css_targets(root_element):
+            if checks_fragment:
+                check_document_reference(path, label, reference, True)
+            else:
+                check_local_references(path, label, [reference])
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
