@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from html import escape, unescape
+from xml.etree import ElementTree
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
@@ -1303,17 +1304,33 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
+    styles = {}
+    nodes = [node for node in document.nodes if node.tag.rsplit(":", 1)[-1] == "style"]
+    if nodes:
+        root = ElementTree.fromstring(document.source)
+        elements = (el for el in root.iter() if el.tag.split("}")[-1].lower() == "style")
+        for node, element in zip(nodes, elements, strict=True):
+            if node.namespace == "svg" and element.tag in ("style", "{http://www.w3.org/2000/svg}style"):
+                styles[node.start] = "".join(element.itertext())
     for node in document.nodes:
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
         style = node.attrs.get("style") if node.tag != "tspan" else None
-        if not has_href and not style:
+        stylesheet = node.start in styles
+        if not has_href and not style and not stylesheet:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
             ancestor = ancestor.parent
         if ancestor:
             continue
+        if stylesheet:
+            source = styles[node.start]
+            updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != source:
+                yield node.open_end, node.end_start, escape(updated, quote=False)
         if style:
             updated = rewrite_declaration_urls(style, lambda value: relative_reference(
                 value, path, output, site, (), code, (),

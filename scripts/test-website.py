@@ -3924,6 +3924,47 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
+    def test_localized_figure_mixed_style_prefixes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg xmlns:s="http://www.w3.org/2000/svg">'
+                      '<s:style>.x{fill:url(../first.svg)}</s:style>'
+                      '<style>.y{fill:url(../second.svg)}</style></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../first.svg", svg[0].text)
+            self.assertIn("../../../second.svg", svg[1].text)
+
+    def test_localized_figure_stylesheet_uses_document_entities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<!DOCTYPE svg [<!ENTITY paint "red">]><svg xmlns="http://www.w3.org/2000/svg">'
+                      '<style>.x{fill:&paint;;stroke:url(../colors.svg#blue)}</style></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ET.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("fill:red;stroke:", svg[0].text)
+            self.assertIn("../../../colors.svg#blue", svg[0].text)
+
+    def test_localized_figure_stylesheet_keeps_shared_resources(self):
+        from xml.etree import ElementTree
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg><style>.bar{fill:url(../colors.svg#red);stroke:url(#local)}.x{fill:url(../colors&amp;tones.svg#red)}</style>'
+                      '<g xml:base="https://example.org/"><style>.x{fill:url(other.svg)}</style></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../colors.svg#red", svg[0].text)
+            self.assertIn("../../../colors%26tones.svg#red", svg[0].text)
+            self.assertIn("#local", svg[0].text)
+            self.assertEqual(svg[1][0].text, ".x{fill:url(other.svg)}")
+
     def test_localized_figure_styles_resolve_shared_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             from xml.etree import ElementTree
