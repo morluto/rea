@@ -848,6 +848,18 @@ class WebsiteSearchChecks(unittest.TestCase):
                 PREPARE.prepare_search_images(site)
             self.assertEqual(page.read_text(), source)
 
+    def test_mixed_extension_page_gets_sharing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "Notes.HtMl"
+            page.write_text('<html lang="en"><head><meta property="og:image" content="card.png">'
+                            '<meta property="og:url" content="https://rea.tools/Notes.HtMl">'
+                            '<meta property="og:title" content="Notes"><meta property="og:type" content="website">'
+                            '</head><body><main>Notes</main></body></html>')
+            PREPARE.prepare_search_images(site)
+            self.assertIn('application/ld+json', page.read_text())
+            self.assertIn('"url": "https://rea.tools/Notes.HtMl"', page.read_text())
+
     def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
         from bs4 import BeautifulSoup
 
@@ -1811,6 +1823,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
+    def test_new_page_rejects_generated_file_ancestors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            with patch.object(WEBSITE, "shared_blocks", return_value={}):
+                for route in ("sitemap.xml/demo", "SiteMap.XML/demo", "Examples/Notes-Example.ZIP/info",
+                              "examples/notes-example.zip/info", "favicon.ico/help",
+                              ".well-known/ard.json/demo", "assets/rea-social-card.png/detail"):
+                    with self.subTest(route=route), self.assertRaisesRegex(ValueError, "generated file"):
+                        WEBSITE.new_page(root, route, "Guide", "Example")
+                self.assertFalse((root / "website/public").exists())
+                page = WEBSITE.new_page(root, "blog/sitemap.xml/demo", "Guide", "Example")
+                self.assertTrue(page.is_file())
+
     def test_new_pages_cannot_occupy_generated_redirect_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1913,6 +1941,39 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             ])
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"website/public/index.html: missing repository file: {missing_sprite}",
+            ])
+
+    def test_svg_geometry_and_inline_paint_check_selected_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "defs.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><path id="ok"/></svg>')
+            (site / "index.html").write_text(
+                '<svg><linearGradient href="defs.svg#paint"/><text><textPath href="defs.svg#ok" '
+                'xlink:href="defs.svg#ignored"/></text><mpath xlink:href="defs.svg#motion"/></svg>')
+            (site / "figure.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><text><textPath href="defs.svg#curve"/></text>'
+                '<mpath href="#missing"/><a href="defs.svg#view">Link</a></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: defs.svg#paint",
+                "index.html: missing SVG fragment: defs.svg#motion",
+                "figure.svg: missing SVG fragment: defs.svg#curve",
+                "figure.svg: missing SVG fragment: #missing",
+            ])
+
+    def test_svg_paint_templates_must_resolve_the_selected_fragment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "a.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<linearGradient href="z.svg#absent"/><pattern xlink:href="#lost"/>'
+                '<radialGradient href="z.svg#ok" xlink:href="z.svg#ignored"/></svg>'
+            )
+            (site / "z.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="ok"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing SVG fragment" in e], [
+                "a.svg: missing SVG fragment: z.svg#absent",
+                "a.svg: missing SVG fragment: #lost",
             ])
 
     def test_svg_use_checks_symbols_in_other_local_files_after_parsing(self):
@@ -2049,6 +2110,38 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_checks_each_language_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for lang, edition in (("en", site), ("fr", site / "fr")):
+                edition.mkdir(exist_ok=True)
+                (edition / "guide-search.json").write_text("[")
+                for name in ("index.html", "other.html"):
+                    (edition / name).write_text(
+                        f'<html lang="{lang}"><head><meta name="guide-search" content="guide-search.json"></head></html>'
+                    )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e.split(":")[0] for e in errors if "guide-search.json: invalid JSON" in e],
+                                  ["guide-search.json", "fr/guide-search.json"])
+
+    def test_guide_search_reports_invalid_data_once_per_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in ("index.html", "other.html"):
+                (site / name).write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            index = site / "guide-search.json"
+            invalid_numbers = [
+                '[{"title":"Demo","path":"demo/","sections":[],"extra":' + value + '}]'
+                for value in ("NaN", "Infinity", "-Infinity")
+            ]
+            for data in ("[", "{}", '[{"title":"Demo","path":"demo/","sections":[["Step"]]}]', *invalid_numbers):
+                with self.subTest(data=data):
+                    index.write_text(data)
+                    errors = VERIFY.check_site(site)[3]
+                    self.assertEqual(len([e for e in errors if "guide-search.json:" in e]), 1)
+            index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
+            self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
+
     def test_guide_search_must_resolve_to_the_current_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2159,6 +2252,34 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             errors = VERIFY.check_site(site)[3]
             self.assertEqual([e for e in errors if "[headers]" in e],
                              ["index.html: td[headers] requires a header in the same table: outer"] * 2)
+
+    def test_disjoint_ownership_cycles_and_deep_chain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            chain = "".join(f'<div id="n{i}" aria-owns="n{i+1}"></div>' for i in reversed(range(1500)))
+            (site / "index.html").write_text(
+                chain + '<div id="n1500"></div>'
+                '<div id="a" aria-owns="b"></div><div id="b" aria-owns="a"></div>'
+                '<div id="c" aria-owns="d"></div><div id="d" aria-owns="c"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            cycles = [e.split()[-1] for e in errors if "aria-owns cycle" in e]
+            self.assertEqual(len(cycles), 2)
+            self.assertTrue(set(cycles) & {"a", "b"})
+            self.assertTrue(set(cycles) & {"c", "d"})
+
+    def test_indirect_aria_ownership_cycles_are_reported_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id="a" aria-owns="b"></div><div id="b" aria-owns="c"></div>'
+                '<div id="c" aria-owns="a"></div><div id="x" aria-owns="y"></div>'
+                '<div id="y"></div><template><div aria-owns="x"></div></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            cycles = [e for e in errors if "aria-owns cycle" in e]
+            self.assertEqual(len(cycles), 1)
+            self.assertNotIn("x", cycles[0].split("cycle")[-1])
 
     def test_aria_owns_rejects_multiple_owners_and_self_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2944,6 +3065,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
             ]
             self.assertEqual(len(set(outputs)), 1)
 
+    def test_table_header_abbr_is_localized_without_changing_other_attributes(self):
+        source = ('<table><tr><th abbr="Amount">Total</th></tr></table>'
+                  '<div abbr="Amount"></div><th translate="no" abbr="Amount">Fixed</th>')
+        messages = {("page:guide", "Amount"): "Montant"}
+        units = website_i18n.attribute_units(source, "guide")
+        self.assertEqual([unit[1] for unit in units], ["Amount"])
+        self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
+                         source.replace("Amount", "Montant", 1))
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
@@ -3515,6 +3645,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../", "../../../"))
 
+    def test_localized_figure_styles_resolve_shared_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from xml.etree import ElementTree
+
+            site = Path(directory)
+            path = site / "assets/figures/chart.svg"
+            source = ('<svg><g style="filter:url(../filters.svg#shadow)">'
+                      '<rect style="fill:url(#local);stroke:url(../colors.svg#red)"/></g>'
+                      '<g xml:base="https://example.org/"><path style="fill:url(colors.svg#red)"/></g></svg>')
+            document = website_i18n.Document(source, track_attribute_spans=True)
+            edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
+            svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
+            self.assertIn("../../../filters.svg#shadow", svg[0].get("style"))
+            self.assertIn("../../../colors.svg#red", svg[0][0].get("style"))
+            self.assertIn("#local", svg[0][0].get("style"))
+            self.assertEqual(svg[1][0].get("style"), "fill:url(colors.svg#red)")
+
     def test_localized_figure_links_reach_shared_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -3764,6 +3911,32 @@ class WebsiteTranslationChecks(unittest.TestCase):
             keys = required_messages(root, page, template, runtime_labels=[])
             self.assertIn(("figure:flow.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
+
+    def test_embedded_stylesheet_assets_follow_the_edition(self):
+        from website_references import html_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<style>@import "../assets/base.css";'
+                      '@media screen { p { background: url(../assets/figures/map.svg#key) } }'
+                      'a { filter: url(#local); cursor: url(https://example.org/c), auto }</style>'
+                      '<template><style>b { background: url(../assets/figures/inert.svg) }</style></template>')
+            page.write_text(source)
+            result = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/map.svg"},
+            )
+            self.assertEqual(html_references(result, include_css=True), [
+                "../../assets/base.css", "../../assets/localized/fr/figures/map.svg#key",
+                "#local", "https://example.org/c",
+            ])
+            self.assertIn("url(../assets/figures/inert.svg)", result)
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Key")
+                        for name in ("map.svg", "inert.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:map.svg", "Key"), keys)
+            self.assertNotIn(("figure:inert.svg", "Key"), keys)
 
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:

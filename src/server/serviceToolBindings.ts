@@ -19,6 +19,7 @@ import {
   androidSymbolInspectionInputSchemas,
 } from "../domain/android/androidAnalysis.js";
 import { dartAotInspectionInputSchema } from "../domain/flutter/flutterBuildAnalysis.js";
+import { decompileJvmArtifactRequestSchema } from "../contracts/jvm/jvmToolContracts.js";
 import { decodeAndroidResourcesRequestSchema } from "../contracts/apktool/apktoolToolContracts.js";
 import {
   executeRetainedSummaryOperation,
@@ -345,11 +346,21 @@ const SERVICE_TOOL_BINDINGS = {
         ),
     },
   })) satisfies Bind<ApktoolResourceAnalysisService>,
-  jvmAnalysis: ((service) =>
-    contractServiceBindings(service, [
-      "inspect_jvm_decompiler",
-      "decompile_jvm_artifact",
-    ])) satisfies Bind<JvmAnalysisService>,
+  jvmAnalysis: ((service, retention) => ({
+    ...contractServiceBindings(service, ["inspect_jvm_decompiler"]),
+    decompile_jvm_artifact: {
+      admission: "sdk",
+      run: (input, options) =>
+        executeRetainedSummaryOperation(
+          service,
+          "decompile_jvm_artifact",
+          decompileJvmArtifactRequestSchema,
+          input,
+          retention,
+          options,
+        ),
+    },
+  })) satisfies Bind<JvmAnalysisService>,
   jebAnalysis: ((service) =>
     contractServiceBindings(service, [
       "inspect_jeb_client",

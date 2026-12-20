@@ -43,6 +43,7 @@ import {
 } from "./apple/KeyedArchiveReader.js";
 import { traceDylibResolution } from "./apple/DylibResolutionReader.js";
 import { dirname } from "node:path";
+import { readJvmMemberPage } from "./JvmMemberReader.js";
 import { inventoryArtifact } from "./inventory/ArtifactInventory.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { analyzeInterfaceBuilderBundle } from "./apple/InterfaceBuilderAnalysis.js";
@@ -353,6 +354,29 @@ class ArtifactClient implements AnalysisClient {
       const targetRefusal = artifactTargetRefusal(operation, this.target);
       if (targetRefusal !== undefined)
         throw this.unsupportedTarget(operation, targetRefusal.reason);
+      if (
+        operation === "inspect_jvm_members" &&
+        this.target.format === "jvm-class"
+      ) {
+        const result = await readJvmMemberPage(
+          this.target,
+          parameters,
+          this.#resourceScope,
+          options?.signal,
+        );
+        const path = artifactTargetSelectedPath(this.target);
+        return ok(
+          createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
+            limitations: result.limitations,
+            locations: [{ kind: "artifact-path", path }],
+            subject: {
+              path,
+              sha256: this.target.sha256,
+              format: this.target.format,
+            },
+          }),
+        );
+      }
       if (operation === "inspect_artifact") {
         const inspected = await this.inspectArtifact(
           parameters,
@@ -459,6 +483,9 @@ class ArtifactClient implements AnalysisClient {
             ...(parsed.occurrence_ids === undefined
               ? {}
               : { occurrenceIds: parsed.occurrence_ids }),
+            ...(parsed.jar_class === undefined
+              ? {}
+              : { jarClass: parsed.jar_class }),
             environment: this.environment,
             asarHeaderAdmission: runtimeAsarHeaderAdmission(
               this.environment,

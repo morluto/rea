@@ -16,7 +16,7 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website_references import html_named_anchors, render_markdown
+from website_references import html_named_anchors, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
@@ -32,9 +32,10 @@ from website_references import (
     srcset_references,
     svg_css_references,
     svg_presentation_urls,
-    svg_reference_attributes,
+    SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
+INLINE_FRAGMENT_TAGS = frozenset(tag.lower() for tag in SVG_FRAGMENT_ELEMENTS)
 LEGACY_ORIGIN = "morluto.github.io"
 HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
@@ -241,7 +242,7 @@ class HtmlReferences(PageMetadata):
         self.copy_targets = []
         self.textless_ids = {}
         self.aria_targets = []
-        self.owned_ids = set()
+        self.owner_by_id = {}
         self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
@@ -288,9 +289,7 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
-        if namespace == "html" and "id" in attributes and (
-            not identifier or re.search(r"[ \t\n\r\f]", identifier)
-        ):
+        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
             self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
@@ -302,14 +301,14 @@ class HtmlReferences(PageMetadata):
             ):
                 self.non_labelable_ids.add(identifier)
             self.ids.add(identifier)
-        selected_use_href = None
+        selected_fragment_href = None
         elements = self._elements.elements
-        if tag == "use" and elements and elements[-1][:2] == ("use", "svg"):
-            selected_use_href = "href" if "href" in attributes else "xlink:href"
+        if namespace == "svg" and tag in INLINE_FRAGMENT_TAGS:
+            selected_fragment_href = "href" if "href" in attributes else "xlink:href"
         for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
-                self.references.append((reference, attribute == selected_use_href))
+                self.references.append((reference, attribute == selected_fragment_href))
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
@@ -321,8 +320,8 @@ class HtmlReferences(PageMetadata):
                 self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
-            if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
-                self.image_map_targets.append(attributes["usemap"])
+            if tag == "img" and "usemap" in attributes:
+                self.image_map_targets.append(attributes["usemap"] or "")
             if tag in ("td", "th"):
                 table = next((element for element in reversed(elements) if element[:2] == ("table", "html")), None)
                 if tag == "th" and identifier:
@@ -364,10 +363,10 @@ class HtmlReferences(PageMetadata):
             for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
                 if target == identifier:
                     self.ownership_errors.append(f"aria-owns references its own element: {target}")
-                elif target in self.owned_ids:
+                elif target in self.owner_by_id:
                     self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
                 else:
-                    self.owned_ids.add(target)
+                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -377,6 +376,18 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def ownership_cycles(self):
+        visited = set()
+        for start in self.owner_by_id:
+            current = start
+            chain = set()
+            while current in self.owner_by_id and current not in visited:
+                chain.add(current)
+                visited.add(current)
+                current = self.owner_by_id[current]
+            if current in chain:
+                yield current
 
     def handle_stylesheet(self, text):
         self.style_references.extend(css_references(text))
@@ -589,6 +600,34 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
     return len(indexable), errors
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def check_guide_index(path, site, errors):
+    label = path.relative_to(site).as_posix()
+    source = read_utf8(path, label, errors)
+    if source is None:
+        return
+    try:
+        guides = json.loads(source, parse_constant=reject_json_constant)
+    except ValueError as error:
+        errors.append(f"{label}: invalid JSON: {error}")
+        return
+    if not isinstance(guides, list):
+        errors.append(f"{label}: expected a list of guides")
+        return
+    for position, guide in enumerate(guides, 1):
+        if not (
+            isinstance(guide, dict)
+            and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
+            and isinstance(guide.get("sections"), list)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+                    for pair in guide["sections"])
+        ):
+            errors.append(f"{label}: invalid guide at position {position}")
+
+
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
@@ -644,13 +683,13 @@ def check_site(site):
         for reference in checked_references(raw_references, label, errors):
             check_local_reference(path, label, *reference)
 
-    def check_document_reference(path, label, reference, is_use_target, *, obsolete_hint=""):
+    def check_document_reference(path, label, reference, checks_svg_fragment, *, obsolete_hint=""):
         checked = checked_reference(reference, label, errors, obsolete_hint=obsolete_hint)
         if checked is None:
             return
         target = check_local_reference(path, label, *checked, document_links=True)
         _, url, _ = checked
-        if is_use_target and target is not None and url.fragment and (url.path or not url.query):
+        if checks_svg_fragment and target is not None and url.fragment and (url.path or not url.query):
             sprite_links.append((label, reference, target, unquote(url.fragment)))
 
     for path in html_documents(site):
@@ -669,6 +708,7 @@ def check_site(site):
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
+    checked_indexes = set()
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
@@ -683,6 +723,9 @@ def check_site(site):
                 checked = checked_reference(values[0], label, errors)
                 if checked is None or check_local_reference(path, label, *checked) != expected:
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
+                elif expected not in checked_indexes:
+                    checked_indexes.add(expected)
+                    check_guide_index(expected, site, errors)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
@@ -690,6 +733,8 @@ def check_site(site):
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
         errors.extend(f"{label}: {error}" for error in page.ownership_errors)
+        for identifier in page.ownership_cycles():
+            errors.append(f"{label}: aria-owns cycle involving {identifier}")
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
@@ -713,7 +758,9 @@ def check_site(site):
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
         for target in page.image_map_targets:
-            if target[1:] not in page.image_maps:
+            if not target.startswith("#") or len(target) == 1:
+                errors.append(f"{label}: invalid usemap: {target!r}")
+            elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
         for target in page.command_targets:
             if not target:
@@ -735,8 +782,8 @@ def check_site(site):
             elif identifier in page.textless_ids:
                 errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
-            check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
+        for reference, checks_svg_fragment in page.references + [(url, False) for url in text_urls]:
+            check_document_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
         check_local_references(path, label, page.style_references)
 
     for path in sorted(site.rglob("*.[cC][sS][sS]")):
@@ -768,8 +815,8 @@ def check_site(site):
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
         svg_ids[path] = identifiers
-        for reference, is_use_target in svg_reference_attributes(root_element):
-            check_document_reference(path, label, reference, is_use_target)
+        for reference, checks_svg_fragment in svg_reference_attributes(root_element):
+            check_document_reference(path, label, reference, checks_svg_fragment)
         check_local_references(path, label, svg_css_references(root_element))
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
