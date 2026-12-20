@@ -19,6 +19,25 @@ rea extract-artifact ./system.img --json
 With MCP, `open_binary` then `inspect_artifact`, and `extract_artifact` to
 write the expanded image.
 
+## When the partition is inside a ZIP
+
+Inspecting a factory ZIP can report `artifact_format: "android-sparse-image"`
+for `system.img` with complete ZIP entry coverage. That inventory describes
+the stored partition file. Its `declared_size` is the size of the sparse
+image, and the ZIP inventory has no separate `image.raw` entry for it.
+
+Extract the ZIP to a fresh directory, then inspect the extracted member
+directly to get the sparse header and expanded size. For a ZIP with
+`system.img` at its root, run these commands.
+
+```sh
+rea extract-artifact ./factory.zip --output-root "$PWD/factory" --json
+rea inspect-artifact ./factory/system.img --detail complete --json
+```
+
+For example, a 44-byte sparse image with one 4,096-byte FILL block has
+`expanded_size: 4096`. Use that size when budgeting for `image.raw`.
+
 ## Header and chunks
 
 Root `format_metadata` (kind `android-sparse-image`) records the header:

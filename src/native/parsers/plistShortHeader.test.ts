@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { parseBinaryTarget } from "../../application/BinaryTargetResolver.js";
-import { hasBinaryPlistHeaderPrefix } from "../../domain/apple/appleArchiveFormat.js";
+import {
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "../../domain/apple/appleArchiveFormat.js";
 import { recognizeBoundedArtifactFormat } from "../../domain/artifactFormatRecognition.js";
 import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -53,6 +56,37 @@ it("reports a cut binary plist header as truncated", () => {
       field: "header",
       offset: 0,
       extent: { availableBytes: 6, requiredBytes: 8 },
+    },
+  });
+});
+
+it("recognizes a file that ends inside the binary plist magic", async () => {
+  const cutMagic = Buffer.from("bpli", "latin1");
+  expect(endsInsideBinaryPlistMagic(cutMagic, 4)).toBe(true);
+  expect(endsInsideBinaryPlistMagic(cutMagic, 64)).toBe(false);
+  expect(endsInsideBinaryPlistMagic(Buffer.from("bplj", "latin1"), 4)).toBe(
+    false,
+  );
+  expect(
+    recognizeBoundedArtifactFormat({
+      ...recognitionInput(cutMagic),
+      xmlPlistSignature: false,
+    }),
+  ).toBe("plist");
+  expect(await resolveShortHeader(cutMagic)).toMatchObject({
+    ok: true,
+    value: { format: "plist" },
+  });
+  const parsed = parsePlistBinary(cutMagic);
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "plist",
+      field: "header",
+      offset: 0,
+      extent: { availableBytes: 4, requiredBytes: 8 },
     },
   });
 });

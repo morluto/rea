@@ -100,6 +100,7 @@ import {
 import { IL2CPP_METADATA_PROVIDER_IDENTITY } from "../il2cpp/Il2CppMetadataProviderIdentity.js";
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "../inspector/providerIdentity.js";
 import { WAKARU_PROVIDER_IDENTITY } from "../javascript/recovery/WakaruProviderIdentity.js";
+import { VINEFLOWER_PROVIDER_IDENTITY } from "../jvm/VineflowerProviderIdentity.js";
 import { JEB_PROVIDER_IDENTITY } from "../jeb/JebProviderIdentity.js";
 import {
   KUNA_OPERATIONS,
@@ -401,6 +402,13 @@ export const CAPABILITY_DECLARATIONS = {
     JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
     "reconcile_javascript_runtime",
   ),
+  jvm: {
+    providers: [
+      providerBinding(VINEFLOWER_PROVIDER_IDENTITY, {
+        group: "JVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   jeb: {
     providers: [
       providerBinding(JEB_PROVIDER_IDENTITY, { group: "JEB_TOOL_CONTRACTS" }),

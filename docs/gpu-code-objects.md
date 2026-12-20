@@ -89,7 +89,11 @@ decoded bytes.
 A recognized CUDA fatbin, Clang bundle or CCOB container whose header ends
 before its fixed fields is refused as a truncated target failure (`format`
 `cuda-fatbin` or `hip-bundle`, `offset` at the container start, `field: "header"`,
-and `available_bytes`/`required_bytes`). An unsupported CCOB version remains
+and `available_bytes`/`required_bytes`). A selected file that ends inside one
+of those magics is refused the same way, with the minimum header size as
+`required_bytes`: 16 for CUDA fatbin, 32 for a Clang bundle and 20 for CCOB.
+A longer file that differs inside a magic stays `unsupported`. An
+unsupported CCOB version remains
 `unsupported`; a short Clang bundle directory after a complete header stays
 `malformed`.
 

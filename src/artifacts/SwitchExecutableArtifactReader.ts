@@ -29,6 +29,7 @@ import {
   type NsoHeader,
   type NsoSegment,
 } from "../domain/switchExecutable.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -497,9 +498,26 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         null,
       );
     if (assets !== undefined) {
-      let assetEnd = assets.offset + NRO_ASSET_HEADER_SIZE;
+      const assetStart = assets.offset + NRO_ASSET_HEADER_SIZE;
+      let assetEnd = assetStart;
       for (const asset of assets.assets)
         assetEnd = Math.max(assetEnd, asset.fileOffset + asset.size);
+      const examinedEnd = Math.min(assetEnd, fileSize);
+      const gaps = unaccountedBytes(
+        assetStart,
+        examinedEnd,
+        assets.assets.map((asset) => {
+          const offset = Math.min(asset.fileOffset, examinedEnd);
+          return {
+            offset,
+            size: Math.min(asset.fileOffset + asset.size, examinedEnd) - offset,
+          };
+        }),
+      );
+      if (gaps.firstOffset !== null)
+        limitations.push(
+          `NRO has ${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) between the ASET header and its declared asset ranges, the first at offset ${String(gaps.firstOffset)}; they are not interpreted.`,
+        );
       if (assetEnd < fileSize)
         limitations.push(
           `NRO has ${String(fileSize - assetEnd)} byte(s) at offset ${String(assetEnd)} after the ASET header and declared asset ranges; they are not interpreted.`,

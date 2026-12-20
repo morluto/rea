@@ -143,10 +143,12 @@ if (pendingWindowsTests) {
         "Duplicate Windows test coverage for " + JSON.stringify(path),
       );
     seenPaths.add(identity);
-    statesByPath.set(path, state);
+    statesByPath.set(identity, state);
   }
   const missing = expected.filter(
-    (file) => statesByPath.get(file) !== "passed",
+    (file) =>
+      typeof file !== "string" ||
+      statesByPath.get(file.toLowerCase()) !== "passed",
   );
   if (missing.length)
     throw new Error(

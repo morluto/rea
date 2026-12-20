@@ -936,6 +936,11 @@ with an incomplete revision. `rea inspect-plist <path> --json` returns
 the 8 bytes reported in `details.required_bytes`. Retrieve the complete
 plist before retrying.
 
+A file that ends inside the six-byte `bplist` magic is reported the same
+way, with the shorter available byte count. A leading `bplist` fragment read
+from a longer file stays unrecognized, because the observed bytes are not
+the whole file.
+
 Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle
 sessions resolve relative selections from the bundle root with the same path
@@ -1229,6 +1234,8 @@ complete observation.
   remains a recognized empty document.
 - When `archive_decode` is partial, check the limitation for each named
   archive. A NIBArchive table offset inside the 50-byte header is invalid.
+  A file that ends before byte 50, including one that ends inside the
+  ten-byte `NIBArchive` magic, reports `NIBArchive header is truncated`.
   An offset beyond the available bytes indicates truncation. For example,
   a key table starting at byte 55 cannot be read from a 50-byte archive.
   Check the original bundle for a complete copy before treating missing

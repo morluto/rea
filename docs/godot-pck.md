@@ -16,7 +16,9 @@ Zero-offset removal records remain unsupported; REA does not apply patches.
 A `GDPC` file cut short inside its fixed header (84 bytes for format 1, 96 for
 format 2 and 104 for formats 3 and 4) is reported as a truncated target failure
 with `details.field: "header"`, `details.offset`, `details.available_bytes` and
-`details.required_bytes`, not as a malformed pack.
+`details.required_bytes`, not as a malformed pack. A file that ends inside the
+four-byte `GDPC` magic is reported the same way with the 84-byte format 1
+requirement, because no format version byte is available.
 
 Formats 3 and 4 can have a complete header but stop before the declared
 directory. For example, a 104-byte pack with directory offset 128 reports
