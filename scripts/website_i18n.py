@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
+from functools import cache
 from html import escape, unescape
 from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
@@ -20,7 +21,7 @@ import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
-    css_references, rewrite_stylesheet_urls,
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
@@ -225,7 +226,9 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
-        self._start_tag(tag, attrs, self_closing=False)
+        namespace = self._start_tag(tag, attrs, self_closing=False)
+        if namespace == "html" and tag == "textarea":
+            self.set_cdata_mode(tag)
 
     def _close_implicit(self, node, position):
         self.stack.pop()
@@ -596,6 +599,8 @@ def document_prose_units(document, path):
                     if isinstance(child, Node):
                         visit(child)
             return
+        if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
+            return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
@@ -723,7 +728,8 @@ def document_runtime(root, page, document, units):
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:
-                if f"{reference.scheme}://{reference.netloc}" == SITE_ORIGIN:
+                if (reference.scheme in ("", "https") and reference.hostname == split_reference(SITE_ORIGIN).hostname
+                        and reference.port in (None, 443) and reference.username is None):
                     paths[site / unquote(reference.path).lstrip("/")] = None
             elif reference.path:
                 paths[page.parent / unquote(reference.path)] = None
@@ -1047,19 +1053,32 @@ def render_prose(source, relative, messages, *, units=None):
     return apply_edits(source, edits)
 
 
-def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolved_site=None):
-    """Resolve links once, keeping assets shared and reading links in the selected edition."""
+def reference_target(site):
+    """Resolve authored paths once per build, independently of the output edition."""
+    resolved_site = site.resolve()
+
+    @cache
+    def resolve(directory, path):
+        target = (directory / path).resolve()
+        if not target.is_relative_to(resolved_site):
+            return None
+        relative = target.relative_to(resolved_site)
+        lookup = relative / "index.html" if target.is_dir() else relative
+        return relative, lookup.as_posix()
+
+    return resolve
+
+
+def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolve_target):
+    """Keep assets shared and reading links in the selected edition."""
     parsed = local_reference(reference)
     if parsed is None:
         return reference
-    target = (source_path.parent / unquote(parsed.path)).resolve()
-    if resolved_site is None:
-        resolved_site = site.resolve()
-    if not target.is_relative_to(resolved_site):
+    resolved = resolve_target(source_path.parent, unquote(parsed.path))
+    if resolved is None:
         raise ValueError(f"Reference leaves the website: {reference}")
-    relative = target.relative_to(resolved_site)
-    lookup = relative / "index.html" if target.is_dir() else relative
-    if lookup.as_posix() in available and code != "en":
+    relative, lookup = resolved
+    if lookup in available and code != "en":
         relative = Path(code) / relative
     if relative.as_posix() in figures and code != "en":
         relative = localized_figure_path(relative, code)
@@ -1140,7 +1159,7 @@ def embedded_stylesheet(node, source):
     return (style.text or "") + "".join(child.tail or "" for child in style)
 
 
-def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
+def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=(), resolve_target=None):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
     site = root / "website/public"
@@ -1148,7 +1167,15 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     code = language["code"]
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
-    resolved_site = site.resolve()
+    if resolve_target is None:
+        resolve_target = reference_target(site)
+
+    def rewrite_reference(reference):
+        return relative_reference(
+            reference, source_path, output_path, site,
+            available, code, figures, resolve_target=resolve_target,
+        )
+
     replacements = []
     for node in Document(source, track_attribute_spans=True).nodes:
         if node.in_template:
@@ -1169,10 +1196,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if target is not None:
                 start, end, reference = target
                 content = node.attrs["content"]
-                value = relative_reference(
-                    reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
-                )
+                value = rewrite_reference(reference)
                 if value != reference:
                     replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
                 continue
@@ -1193,35 +1217,26 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 reference = node.attrs[attribute]
                 if reference is None:
                     continue
-                value = relative_reference(
-                    reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
-                )
+                value = rewrite_reference(reference)
             replacements.append(attribute_edit(node, attribute, value))
         srcset_key = srcset_attribute(node.tag, node.attrs)
         srcset = node.attrs.get(srcset_key)
         if srcset:
             edits = []
             for reference, start, end in srcset_candidates(srcset):
-                value = relative_reference(
-                    reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
-                )
+                value = rewrite_reference(reference)
                 if value != reference:
                     edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
         if (stylesheet := embedded_stylesheet(node, source)) is not None:
-            value = rewrite_stylesheet_urls(stylesheet, lambda reference: relative_reference(
-                reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
-            ))
+            value = rewrite_stylesheet_urls(stylesheet, rewrite_reference)
             if value != stylesheet:
                 if node.namespace == "svg":
                     value = escape(value, quote=False)
                 replacements.append((node.open_end, node.end_start, value))
         if style := node.attrs.get("style"):
-            value = rewrite_declaration_urls(style, lambda reference: relative_reference(
-                reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
-            ))
+            value = rewrite_declaration_urls(style, rewrite_reference)
             if value != style:
                 replacements.append(attribute_edit(node, "style", value))
     return apply_edits(source, replacements)
@@ -1236,7 +1251,7 @@ def render_attributes(source, relative, messages):
     return apply_edits(source, replacements)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None, authored=None):
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None, authored=None, resolve_target=None):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
     site = root / "website/public"
@@ -1247,7 +1262,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
     metadata = PageMetadata()
     source = render_attributes(source, relative, messages)
     metadata.feed(source)
-    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
+    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures, resolve_target=resolve_target)
     runtime = {text: messages[("runtime", text)] for text in runtime_labels}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     font_stylesheet = ""
@@ -1311,13 +1326,13 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
     return PageTranslation(source, prose, required, runtime_labels)
 
 
-def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None, source=None):
+def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None, source=None, resolve_target=None):
     """Expose a clear English fallback instead of a stale or partially translated article."""
     relative = path.relative_to(root / "website/public").as_posix()
     code = language["code"]
     if source is None:
         source = path.read_text(encoding="utf-8")
-    source = rewrite_edition_tags(root, path, source, language)
+    source = rewrite_edition_tags(root, path, source, language, resolve_target=resolve_target)
     source = replace_language_markup(
         source, root, relative, code, page_languages, suggestions,
         inventory=inventory, head_content='<meta name="robots" content="noindex, follow" />\n  ',
@@ -1330,7 +1345,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
         if node.tag != "main" or node.namespace != "html" or node.in_template:
             return False
         while node:
-            if "hidden" in node.attrs:
+            if "hidden" in node.attrs or (node.attrs.get("aria-hidden") or "").lower() == "true":
                 return False
             node = node.parent
         return True
@@ -1429,11 +1444,13 @@ class FigureDocument:
             raise ValueError(f"Invalid SVG: {error}") from error
 
 
-def figure_resource_edits(document, path, site, code, figures):
+def figure_resource_edits(document, path, site, code, figures, *, resolve_target=None):
     output = site / localized_figure_path(path.relative_to(site), code)
+    if resolve_target is None:
+        resolve_target = reference_target(site)
     for left, right, source in document.stylesheets:
         updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
-            value, path, output, site, (), code, (),
+            value, path, output, site, (), code, (), resolve_target=resolve_target,
         ))
         if updated != source:
             yield left, right, escape(updated, quote=False)
@@ -1442,8 +1459,9 @@ def figure_resource_edits(document, path, site, code, figures):
             continue
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
-        style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
-        if not has_href and not style:
+        style = node.attrs.get("style") if "style" in node.attribute_spans else None
+        paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
+        if not has_href and not style and not paints:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
@@ -1452,10 +1470,17 @@ def figure_resource_edits(document, path, site, code, figures):
             continue
         if style:
             updated = rewrite_declaration_urls(style, lambda value: relative_reference(
-                value, path, output, site, (), code, (),
+                value, path, output, site, (), code, (), resolve_target=resolve_target,
             ))
             if updated != style:
                 yield attribute_edit(node, "style", updated)
+        for name in sorted(paints):
+            declaration = f"{name}:{node.attrs[name]}"
+            updated = rewrite_declaration_urls(declaration, lambda value: relative_reference(
+                value, path, output, site, (), code, (), resolve_target=resolve_target,
+            ))
+            if updated != declaration:
+                yield attribute_edit(node, name, updated.partition(":")[2])
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
@@ -1463,7 +1488,7 @@ def figure_resource_edits(document, path, site, code, figures):
             if not value or value.lstrip().startswith("/"):
                 continue
             localized = figures if node.tag == "use" else ()
-            target = relative_reference(value, path, output, site, (), code, localized)
+            target = relative_reference(value, path, output, site, (), code, localized, resolve_target=resolve_target)
             if target != value:
                 yield attribute_edit(node, name, target)
 
@@ -1523,20 +1548,24 @@ def build_translations(root, destination, finalize=None):
             output.write_text(replace_language_markup(authored[path].source, root, relative, "en", page_languages[relative], suggestions, inventory=inventory), encoding="utf-8")
         figure_sources = {}
         figure_routes = {path.relative_to(site).as_posix() for path in figure_paths}
+        resolve_target = reference_target(site)
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
             document = FigureDocument(source)
-            resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes))
+            resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes, resolve_target=resolve_target))
+            if resources:
+                source = apply_edits(source, resources)
+                document = FigureDocument(source)
             spans = [
                 (key, node.open_end, node.end_start, slots)
                 for key, node, slots in figure_units(source, path.name, document=document)
             ]
-            figure_sources[path] = source, spans, resources
+            figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
-            for path, (source, spans, resources) in figure_sources.items():
-                edits = resources + [
+            for path, (source, spans) in figure_sources.items():
+                edits = [
                     (start, end, restore_inline(messages[key], slots))
                     for key, start, end, slots in spans
                     if key in messages
@@ -1552,12 +1581,12 @@ def build_translations(root, destination, finalize=None):
                 rendered = (
                     render_page(
                         root, path, language, messages, available, figure_routes, page_languages[relative], suggestions,
-                        runtime_labels=page.runtime_labels, inventory=inventory, authored=page,
+                        runtime_labels=page.runtime_labels, inventory=inventory, authored=page, resolve_target=resolve_target,
                     )
                     if relative in available
                     else render_fallback(
                         root, path, language, page_languages[relative], messages, suggestions,
-                        inventory=inventory, source=page.source,
+                        inventory=inventory, source=page.source, resolve_target=resolve_target,
                     )
                 )
                 output.write_text(rendered, encoding="utf-8")

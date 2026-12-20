@@ -124,7 +124,7 @@ const npmLatestVersionCommand = (
   "view",
   "--global",
   ...(installation === undefined ? [] : ["--prefix", installation.prefix]),
-  PRODUCT_IDENTITY.packageName,
+  PRODUCT_IDENTITY.packageSpecifier,
   "dist-tags.latest",
   "--json",
   "--fetch-retries=0",

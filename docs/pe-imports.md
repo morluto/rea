@@ -96,6 +96,22 @@ would read a different row sequence (names it treats as invalid or truncates,
 ordinal 0, descriptors without functions, or tables its bounds and import
 symbol cap truncate). Delay-load issues do not withhold the hash.
 
+`coverage.delay_imports` counts decoded functions. Check the
+`delay_imports` array for DLL descriptors even when that count is zero.
+For example, run `rea inspect-pe-imports sample.exe --detail complete --json`
+on an image with two ordinary imports from one DLL and one delay-loaded
+function from `ADVAPI32.dll`. Clearing only the delay descriptor's
+`import_name_table_rva` changes the result as follows.
+
+| Delay name table | `coverage.status` | `coverage.examined_dlls` | `coverage.imports` | `coverage.delay_imports` |
+| ---------------- | ----------------- | ------------------------ | ------------------ | ------------------------ |
+| Valid            | `complete`        | 2                        | 2                  | 1                        |
+| Zero RVA         | `partial`         | 2                        | 2                  | 0                        |
+
+In the second result, `delay_imports[0]` still names `ADVAPI32.dll` with
+`functions: []`. The `malformed_entry` issue explains why REA cannot
+decode the functions. The standard imports and `imphash.md5` stay unchanged.
+
 Import inspection uses a forensic file-backed RVA mapping that can include raw
 alignment bytes beyond a section's `VirtualSize`. The hash compatibility check
 compares the consumed spans with pefile's section selection and raw read bounds.

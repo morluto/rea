@@ -163,8 +163,18 @@ The result and summary retain `source_selection.requested_paths` and
 `source_selection.unselected_files`. Selecting every relevant file leaves this
 count at zero and adds no unselected-source caveat. Every relevant file keeps its
 original inventory identity; unselected files report `text_status:
-"outside-analysis-scope"`. Their relationships remain unknown, and application
-coverage is partial while any file remains outside scope. Selection does not
+"outside-analysis-scope"`. Application coverage is partial while any file
+remains outside scope.
+
+An import from a selected source can still resolve to an unselected file.
+For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
+`./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
+`resolved_path: "dep.js"` and `resolution_status: "resolved"` from the
+inventory. The imports declared inside `dep.js` remain unknown. Add
+`--source-path dep.js` to the same command to follow the next link to
+`leaf.js`.
+
+Selection does not
 claim whole-application completeness or change integrity policy. Summary detail
 only reduces delivery; source selection reduces text acquisition and analysis.
 Explicit native provider or snapshot routing rejects `--source-path` and
@@ -1057,18 +1067,24 @@ spreads use iterative syntax traversal.
 `complete`, parses, static-analyzes and semantic-analyzes every selected
 source. `structure-only` returns the static and application-graph facts —
 package and Electron roles, preload and renderer structure, IPC and route
-structure — without building semantic IR, semantic graph content, semantic
-traces, or the application-graph source-module and export-binding nodes those
-facts feed. Each file's semantic coverage is recorded as not examined with
-that reason. The application graph's `coverage` is `partial`, with
+structure — without extracting semantic relations or the application-graph
+source-module and export-binding nodes those facts feed. The result can still
+include a `semantic_graph` that records the coverage gap. Each file's semantic
+coverage is recorded as not examined for that reason.
+
+The application graph's `coverage` is `partial`, with
 `truncated: false`, `omitted_count: null` and no extra limits: the number of
 omitted module and export nodes is not known, so a comparison reports those
 nodes as unknown rather than removed or added. The result states the omission
 once in `limitations`.
-Use it for a first pass over a large application when the structural surface
-is the question; request `complete` analysis afterwards, narrowed with
-`source_paths`, for semantic detail. The selection stays in Evidence
-parameters. The CLI accepts `--semantic-analysis structure-only`.
+
+Use `--semantic-analysis structure-only` for a first pass over a large
+application. For example, even if a selected function calls `Number(raw)`,
+a `trace-javascript-semantics` query for the `Number` boundary can return
+`status: "partial"` and `seed_node_ids: []` on that first pass. Rerun
+`analyze-javascript-application` with `--semantic-analysis complete`, then
+trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
+Changing only `--detail` changes delivery and cannot recover skipped analysis.
 
 Member-mutation analysis also has a work allowance of 524,288 alias states
 per source, selected by the `javascript.member_mutation_alias_states` setting

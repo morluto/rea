@@ -209,6 +209,8 @@ def probe_url(value):
                 if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
             if target.release_asset is not None:
+                if data.get("draft") is True:
+                    return dict(result, status="broken", reason="Download belongs to an unpublished draft release")
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
                     return dict(result, status="unknown", reason="Missing GitHub release asset inventory")
@@ -345,6 +347,10 @@ def main():
             parser.error("Keep audit reports outside website/public.")
         if destination.is_relative_to(root / "website/_site"):
             parser.error("Keep audit reports outside website/_site.")
+        for folder in ("locales", "templates", "artwork"):
+            inputs = root / "website" / folder
+            if destination.is_relative_to(inputs.resolve()):
+                parser.error(f"Keep audit reports outside website/{folder}.")
         if any(path.resolve() == destination for path in authored_markdown(root)):
             parser.error("Choose a report path outside authored website Markdown.")
     discovered = external_links(root)

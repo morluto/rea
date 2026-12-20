@@ -29,7 +29,12 @@ Root `format_metadata` (`kind: "psx-exe"`) holds the header fields as stored:
   Preserve that numeric zero when reading the JSON. Only a zero **base**
   produces `initial_sp: null`, meaning the loader keeps its own stack
   regardless of the offset.
-- `region_marker`: printable ASCII from `0x4C` up to the first NUL.
+- `region_marker`: text from `0x4C` up to the first NUL. The reader replaces
+  each byte outside printable ASCII (`0x20` through `0x7E`) with `?`.
+  For example, `41 3f 42` and `41 ff 42` both display as `A?B`, while
+  `41 00 42` displays as `A`. To distinguish a literal question mark
+  from a replacement, check the bytes at `0x4C` in the extracted
+  `header.bin`.
   `region` is `north-america`, `japan` or `europe` when the marker is one of
   the three licensed region strings, and null otherwise.
 - `declared_file_bytes` (`0x800` plus the text size) and `size_agrees`,

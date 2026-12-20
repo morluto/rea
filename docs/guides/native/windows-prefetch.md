@@ -72,6 +72,25 @@ For the v17 and v23 generations this reader reports:
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
 
+### Locate a malformed executable name
+
+If `inspect-artifact` reports `failure_kind: "malformed"` for
+`field: "executable_name"`, `offset: 16` points to the start of the
+60-byte field. The invalid UTF-16LE code unit can occur later. Read
+two bytes at a time from offset 16 up to the first zero code unit or
+the end of the field.
+
+For example, these v23 captures differ only in where the name ends.
+
+| Bytes from offset 16      | Result                                                        |
+| ------------------------- | ------------------------------------------------------------- |
+| `41 00 42 00 00 00 00 dc` | `AB`. The reader stops before the unpaired surrogate.         |
+| `41 00 42 00 00 dc 00 00` | Inspection fails. The unpaired surrogate starts at offset 20. |
+| `00 00 42 00 00 00 00 dc` | `executable_name: null`. The first code unit ends the name.   |
+
+A leading U+FEFF also belongs to the recorded name. Check for it when
+two names look identical but compare differently.
+
 ### Check the declared size before interpreting a run count
 
 Compare `declared_file_bytes` with `file_bytes` in the root occurrence's

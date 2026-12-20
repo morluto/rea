@@ -396,17 +396,8 @@ export class ToolResultDelivery {
     viewSource?: JsonValue | (() => JsonValue | undefined),
     recordSummary?: EvidenceWriter["recordEvidence"],
   ): CallToolResult {
-    if (recorded !== undefined && !recorded.ok)
-      return this.toErrorToolResult(
-        recorded.error,
-        contract.returnsTargetContent,
-      );
-    const signal = currentMcpToolRequest()?.cancellation.signal;
-    if (isAborted(signal))
-      return this.toErrorToolResult(
-        cancelledBy(contract.name, signal),
-        contract.returnsTargetContent,
-      );
+    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    if (refusal !== undefined) return refusal;
     const budgeted =
       recorded === undefined
         ? undefined
@@ -475,20 +466,38 @@ export class ToolResultDelivery {
     contract: ToolContract,
     recorded: Result<unknown, AnalysisError> | undefined,
   ): CallToolResult {
-    return recorded !== undefined && !recorded.ok
-      ? this.toErrorToolResult(recorded.error, contract.returnsTargetContent)
-      : this.successResult(
-          view,
-          contract,
-          retainedEvidenceOverflow(
-            selection.parent.evidence_id,
-            {
-              evidence_id: view.evidence_id,
-              ...this.nativeContinuation(selection.parent, selection.request),
-            },
-            this.retainedRecoveryTools,
-          ),
-        );
+    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    if (refusal !== undefined) return refusal;
+    return this.successResult(
+      view,
+      contract,
+      retainedEvidenceOverflow(
+        selection.parent.evidence_id,
+        {
+          evidence_id: view.evidence_id,
+          ...this.nativeContinuation(selection.parent, selection.request),
+        },
+        this.retainedRecoveryTools,
+      ),
+    );
+  }
+
+  private evidenceDeliveryRefusal(
+    contract: ToolContract,
+    recorded: Result<unknown, AnalysisError> | undefined,
+  ): CallToolResult | undefined {
+    if (recorded !== undefined && !recorded.ok)
+      return this.toErrorToolResult(
+        recorded.error,
+        contract.returnsTargetContent,
+      );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    if (isAborted(signal))
+      return this.toErrorToolResult(
+        cancelledBy(contract.name, signal),
+        contract.returnsTargetContent,
+      );
+    return undefined;
   }
 
   toErrorToolResult(

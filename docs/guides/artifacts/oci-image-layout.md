@@ -84,12 +84,13 @@ tree digest. Verified blob digests and mismatches remain in the report.
 size, platform (`os`, `architecture`, `variant`, `os_version`) and annotations
 such as `org.opencontainers.image.ref.name`.
 
-`images` lists each image manifest: config digest; config `architecture`, `os`,
-`variant`, `created`, `author`, `User`; Env names and values (set
-`include_env_values` to false to leave the values `null`);
-`Entrypoint`, `Cmd`, `WorkingDir`, `ExposedPorts`, `Volumes`, `Labels`,
-`StopSignal`; `rootfs.diff_ids`; `history` (`created_by`, `empty_layer`); and
-layers (media type, compressed size, digest, whether the blob is present).
+`images` lists each image manifest with its `digest`, `media_type` and
+`config_digest`, and the config's `architecture`, `os`, `variant`, `created`,
+`author`, `user`, `env` names and values (set `include_env_values` to false to
+leave the values `null`), `entrypoint`, `cmd`, `working_dir`, `exposed_ports`,
+`volumes`, `labels`, `stop_signal` and `rootfs_diff_ids`. Each entry also
+carries `history` (`created`, `created_by`, `empty_layer`, `comment`) and
+`layers` (media type, compressed size, digest, whether the blob is present).
 
 The following command omits environment values from the CLI report.
 
