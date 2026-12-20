@@ -91,6 +91,18 @@ such as `org.opencontainers.image.ref.name`.
 `StopSignal`; `rootfs.diff_ids`; `history` (`created_by`, `empty_layer`); and
 layers (media type, compressed size, digest, whether the blob is present).
 
+The following command omits environment values from the CLI report.
+
+```sh
+rea inspect-oci-image-layout ./busybox.oci --no-include-env-values --detail complete --json
+```
+
+This option applies only to `images[].env`. For example, an image with
+`BUILD_CHANNEL=staging` returns the name `BUILD_CHANNEL` and a null value.
+If the image also records `ENV BUILD_CHANNEL=staging` in
+`history[].created_by` or `staging` in a label, those strings remain visible.
+Review the full report before sharing it.
+
 Check `blobs[].referenced` before treating a file as unused. A value of
 `true` means REA found a reference. When the reference graph is incomplete,
 unreached files have `referenced: null` even if `present: true`. Only a
@@ -110,8 +122,15 @@ unreferenced blobs, unknown media types, unsupported digest algorithms, symlink
 blobs, nested-index depth exceeded, malformed nested JSON, and blob oversize.
 Those conditions do not crash the inventory.
 
-Child symbolic links are not followed. A blob that is a symlink is a
-`symlink_blob` finding. Paths that leave the selected root are refused by the
+For a referenced blob with `present: false`, check `kind` before concluding
+the file is missing. REA skips symbolic links even when they point inside
+the layout. If the blob itself or a parent such as `blobs/sha256` is a
+symlink, the row shows `kind: "symlink"` and `hashed: false`. Look for
+`symlink_blob` in `findings` to identify the skipped path. A missing image
+manifest has `kind: "missing"` and a `missing_blob` finding.
+
+To verify the digest, inspect a layout with regular files under real
+directories. Paths that leave the selected root are refused by the
 directory admission helpers.
 
 ## Limits and failures

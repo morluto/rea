@@ -262,3 +262,113 @@ await test("modified primary clicks preserve focus and leave the demo idle", asy
   await canvas.click();
   assert.equal(await start.textContent(), "Pause");
 });
+
+await test("the speed check remains available without Path2D", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    delete window.Path2D;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/");
+  assert.deepEqual(errors, []);
+  assert.ok(await page.locator(".dino-fallback").isVisible());
+  assert.ok(await page.locator("canvas").isHidden());
+  assert.ok(await page.locator(".dino-controls").isHidden());
+  await page.locator("[data-speed-check]").click({ timeout: 3000 });
+  assert.equal(
+    await page.locator("[data-speed-updates]").textContent(),
+    "6.000",
+  );
+});
+
+await test("a second touch on the canvas does not start the demo", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 2,
+  });
+  const box = await canvas.boundingBox();
+  const outside = { x: box.x + box.width + 100, y: box.y + 40, id: 0 };
+  const inside = { x: box.x + 40, y: box.y + 40, id: 1 };
+  const touch = (touchPoints) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: touchPoints.length ? "touchStart" : "touchEnd",
+      touchPoints,
+    });
+  await touch([outside]);
+  await touch([outside, inside]);
+  assert.equal(await start.textContent(), "Play");
+  await touch([]);
+  await touch([inside]);
+  assert.equal(await start.textContent(), "Pause");
+  await touch([]);
+});
+
+await test("canceled keyboard and pointer input leave the demo idle", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  await page.evaluate(() => {
+    for (const type of ["keydown", "pointerdown"]) {
+      document.addEventListener(type, (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    }
+  });
+  await canvas.press("Space");
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Pause");
+});
+
+await test("the dinosaur demo restores the selected fixed speed on history navigation", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.route(origin + "/other", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
+  );
+  await page.goto(origin + "/");
+  const slider = page.locator("[data-dino-slider]");
+  const auto = page.locator("[data-dino-auto]");
+  const speed = page.locator("[data-dino-speed]");
+  await slider.press("End");
+  assert.equal(await speed.textContent(), "18.0");
+  await page.goto(origin + "/other");
+  await page.goBack();
+  assert.equal(await auto.isChecked(), false);
+  assert.equal(await slider.inputValue(), "18");
+  assert.equal(await speed.textContent(), "18.0");
+  await page.locator("[data-dino-reset]").click();
+  assert.equal(await speed.textContent(), "18.0");
+});
+
+await test("restoring a cached page preserves a paused fixed-speed game", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const start = page.locator("[data-dino-start]");
+  const status = page.locator("[data-dino-status]");
+  const slider = page.locator("[data-dino-slider]");
+  await slider.press("End");
+  await start.click();
+  assert.equal(await start.textContent(), "Pause");
+  await start.click();
+  assert.equal(await status.textContent(), "Paused. Press Play to continue.");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+  });
+  assert.equal(await status.textContent(), "Paused. Press Play to continue.");
+  assert.equal(await start.textContent(), "Play");
+  assert.equal(await page.locator("[data-dino-speed]").textContent(), "18.0");
+  assert.equal(await slider.inputValue(), "18");
+  assert.equal(await page.locator("[data-dino-auto]").isChecked(), false);
+});

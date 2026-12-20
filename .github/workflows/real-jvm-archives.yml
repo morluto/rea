@@ -1,0 +1,85 @@
+name: Real JVM archives
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/real-jvm-archives.yml
+      - tests/fixtures/jvm/ArchiveFixture.java
+      - tests/acceptance/applications/jvmArchiveCarriers.test.ts
+      - tests/acceptance/artifactClassification.test.ts
+      - src/domain/formatMetadata/jarMetadata.ts
+      - src/domain/java/jar*.ts
+      - src/resources/zipJarManifest*.ts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive-selection:
+    name: JAR selection (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - { os: ubuntu-24.04-arm, architecture: arm64, jdk: JAVA_HOME_21_X64 }
+          - { os: macos-15, architecture: arm64, jdk: JAVA_HOME_21_arm64 }
+          - { os: macos-15-intel, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - { os: windows-2025, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - {
+              os: windows-11-arm,
+              architecture: arm64,
+              jdk: JAVA_HOME_21_AARCH64,
+            }
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_ARCH: ${{ matrix.architecture }}
+      JDK_VARIABLE: ${{ matrix.jdk }}
+      HUSKY: "0"
+      TURBO_TOKEN: ""
+      TURBO_CACHE: local:rw
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          architecture: ${{ matrix.architecture }}
+          package-manager-cache: false
+      - uses: ./.github/actions/npm-cache
+      - name: Build archives and record JDK lookups
+        run: |
+          node -e 'require("node:assert/strict").equal(process.arch, process.env.EXPECTED_ARCH)'
+          jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
+          root="$RUNNER_TEMP/rea-jvm-archives"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jdk="$(cygpath -u "$jdk")"
+            root="$(cygpath -u "$root")"
+          fi
+          "$jdk/bin/java" -XshowSettings:properties -version 2>&1 | tee "$RUNNER_TEMP/jvm-host.txt"
+          grep -E 'java\.specification\.version = 21[[:space:]]*$' "$RUNNER_TEMP/jvm-host.txt"
+          case "$EXPECTED_ARCH" in
+            x64) arch='(amd64|x86_64)' ;;
+            arm64) arch='(aarch64|arm64)' ;;
+          esac
+          grep -E "os\\.arch = ${arch}[[:space:]]*$" "$RUNNER_TEMP/jvm-host.txt"
+          "$jdk/bin/java" -Xmx256m -XX:ActiveProcessorCount=2 tests/fixtures/jvm/ArchiveFixture.java "$root"
+          if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
+          echo "REA_TEST_JVM_ARCHIVES=$root" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Check fixture handoff
+        run: node -e 'require("node:fs").accessSync(require("node:path").join(process.env.REA_TEST_JVM_ARCHIVES, "server.ear"))'
+      - name: Verify archive selection through CLI and MCP
+        if: runner.os != 'Windows'
+        run: npm run test:focused -- tests/acceptance/applications/jvmArchiveCarriers.test.ts tests/acceptance/artifactClassification.test.ts
+      - name: Verify archive selection on isolated Windows runner
+        if: runner.os == 'Windows'
+        run: |
+          npm run compile
+          node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmArchiveCarriers.test.ts tests/acceptance/artifactClassification.test.ts

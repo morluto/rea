@@ -19,6 +19,25 @@ rea extract-artifact ./system.img --json
 With MCP, `open_binary` then `inspect_artifact`, and `extract_artifact` to
 write the expanded image.
 
+## When the partition is inside a ZIP
+
+Inspecting a factory ZIP can report `artifact_format: "android-sparse-image"`
+for `system.img` with complete ZIP entry coverage. That inventory describes
+the stored partition file. Its `declared_size` is the size of the sparse
+image, and the ZIP inventory has no separate `image.raw` entry for it.
+
+Extract the ZIP to a fresh directory, then inspect the extracted member
+directly to get the sparse header and expanded size. For a ZIP with
+`system.img` at its root, run these commands.
+
+```sh
+rea extract-artifact ./factory.zip --output-root "$PWD/factory" --json
+rea inspect-artifact ./factory/system.img --detail complete --json
+```
+
+For example, a 44-byte sparse image with one 4,096-byte FILL block has
+`expanded_size: 4096`. Use that size when budgeting for `image.raw`.
+
 ## Header and chunks
 
 Root `format_metadata` (kind `android-sparse-image`) records the header:
@@ -34,9 +53,11 @@ the first 16 CRC32 chunks. A limitation says when a further distinct pattern or
 CRC32 chunk was counted but not listed.
 
 A header or chunk header larger than the 28-byte and 12-byte version 1.0
-structures keeps the known fields. `undecoded_file_header_bytes`,
-`undecoded_file_header_hex` and `undecoded_chunk_header_bytes` record what was
-not decoded. Bytes after the declared chunks are counted in `trailing_bytes`.
+structures keeps the known fields. `undecoded_file_header_bytes` and
+`undecoded_chunk_header_bytes` count the extension bytes that were not decoded.
+`undecoded_file_header_hex` previews the first 64 extension bytes, and a
+limitation reports the omitted byte count when that extension is longer. Bytes
+after the declared chunks are counted in `trailing_bytes`.
 
 ## Expansion
 
@@ -52,6 +73,25 @@ The image has one child, `image.raw`, written in chunk order:
 `checksums_verified` is always `false`. The expanded child is hashed and
 classified like any other member: a boot image becomes `android-boot-image`,
 and ext4 or EROFS partitions stay `file`.
+
+## When two expanded images match
+
+Before treating matching `image.raw` hashes as evidence of identical
+original blocks, check `covered_bytes.dont_care` in each root's
+`format_metadata`. For example, compare two single-block images with a
+4,096-byte block size. Let `fill.img` contain one FILL chunk with pattern
+`00000000` and `skip.img` contain one DONT_CARE chunk.
+
+```sh
+rea compare-artifacts '{"left":{"kind":"path","path":"fill.img"},"right":{"kind":"path","path":"skip.img"}}' --json
+```
+
+Both children contain 4,096 zero bytes. The comparison counts one
+unchanged child and reports only the root (`.`) as changed in `content`
+and `size`. Inspecting `skip.img` shows `covered_bytes.dont_care: 4096`
+and a limitation on `image.raw`. All those zeros came from expansion.
+Keep the sparse inventory alongside the raw file to preserve that
+distinction.
 
 ## Failures and bounded work
 

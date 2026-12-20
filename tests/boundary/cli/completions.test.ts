@@ -77,10 +77,29 @@ it("resolves enabled builtin scopes in the same tree as registered commands", ()
   expect(complete(["rea", "mcp"], 2)).toEqual(["add", "doctor"]);
   expect(complete(["rea", ""])).toEqual(["instructions", "mcp", "completions"]);
   expect(complete(["rea", "completions", "b"])).toEqual(["bash"]);
-  expect(complete(["rea", "mcp", "add", "--c"])).toEqual([
-    "--command",
-    "--columns",
-  ]);
+  expect(complete(["rea", "mcp", "add", "--c"])).toEqual(["--command"]);
+});
+
+it("offers only document formats for mcp add", () => {
+  const add = ["rea", "mcp", "add"];
+  const formats = ["toon", "json", "yaml", "md", "jsonl"];
+  expect(complete([...add, "--format", ""])).toEqual(formats);
+  expect(complete([...add, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(
+    completeBash("mcp add --format=c", "c", [
+      "mcp",
+      "add",
+      "--format",
+      "=",
+      "c",
+    ]),
+  ).toBe("");
+  expect(complete([...add, "--filter-output", "clients", "--col"])).toEqual([]);
+  expect(complete([...add, "--fi"])).toEqual(["--filter-output"]);
+  expect(completeInstructions("--col")).toEqual(["--columns"]);
+  expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
 });
 
 it("uses canonical global flag metadata and retains command options and enum hints", () => {

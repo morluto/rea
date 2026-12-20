@@ -44,6 +44,20 @@ const truncatedMzHeader: TargetFailureCase = {
   identity: true,
 };
 
+const shortForeignPrefix: TargetFailureCase = {
+  name: "short-foreign-prefix",
+  kind: "unrecognized",
+  bytes: () => Buffer.from("MZ"),
+  identity: true,
+};
+
+const shortElfMismatch: TargetFailureCase = {
+  name: "short-elf-mismatch",
+  kind: "unrecognized",
+  bytes: () => Buffer.from([0x7f, 0x00]),
+  identity: true,
+};
+
 const foreignElfHeader: TargetFailureCase = {
   ...elfMagicOnly,
   kind: "unrecognized",
@@ -251,17 +265,20 @@ export default targetFailureReaders([
       },
     ],
   },
-  ...["inspect_elf_notes", "inspect_elf_dependencies"].map((operation) => ({
-    operation,
-    cases: [malformedElfMagic, machoObject],
-  })),
   ...[
+    "inspect_elf_notes",
+    "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
     "inspect_kernel_module",
   ].map((operation) => ({
     operation,
-    cases: [truncatedElfHeader, machoObject],
+    cases: [
+      truncatedElfHeader,
+      machoObject,
+      shortForeignPrefix,
+      shortElfMismatch,
+    ],
   })),
   {
     operation: "inspect_elf_unwind_ranges",

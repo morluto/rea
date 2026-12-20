@@ -58,8 +58,17 @@ of returning the complete graph:
 }
 ```
 
-`detail: "summary"` returns section ranges, root index, package/edge/cycle counts
-and compiler-hash count. A `view` selects compact delivery automatically;
+`detail: "summary"` returns section ranges, root index, package and edge counts,
+the number of packages participating in cycles, and the compiler-hash count.
+
+For example, suppose package 0 lists dependencies `[1, 1]`, package 1 lists
+`[2]` and package 2 lists `[1]`. In the summary, `auditable_metadata.counts`
+reports `edges: 4` because both references from package 0 are retained.
+The single cycle between packages 1 and 2 gives `cyclic_packages: 2`.
+The complete record lists `cyclic_dependency_indices: [1, 2]`. Package 0
+reaches the cycle but stays outside it.
+
+A `view` selects compact delivery automatically;
 combining it with explicit `detail: "complete"` is an input error. The complete
 parent Evidence is retained in the MCP session and remains exportable. Subsequent
 `inspect_analysis_view` calls accept that `parent_evidence_id`, or its portable
@@ -185,7 +194,10 @@ For damaged WebAssembly framing, `inspect-rust-binary --json` returns
 that the reader crossed determines `details.failure_kind`.
 
 - `truncated` means the file ends inside the header, a section or its size
-  field. Retrieve the complete module.
+  field. Retrieve the complete module. A file cut inside the 8-byte module
+  header reports `details.field` as `header` with the available and required
+  byte counts. This includes a two- or three-byte file that matches the start
+  of the `\0asm` preamble.
 - `malformed` applies when a custom section fits in the file but its name
   or encoded name length exceeds the section, even at the end of the file.
   For example, a one-byte custom section containing only `0x80` reports

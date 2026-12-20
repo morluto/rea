@@ -15299,23 +15299,23 @@ msgid ""
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:83
+#: website/public/assets/aegis-demo.js:90
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:99
+#: website/public/assets/aegis-demo.js:106
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:107
+#: website/public/assets/aegis-demo.js:114
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
 
-#: website/public/assets/contributors.js:21
+#: website/public/assets/contributors.js:25
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
@@ -15367,43 +15367,43 @@ msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:246
-#: website/public/assets/dino-demo.js:251
+#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:259
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:226
+#: website/public/assets/dino-demo.js:228
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:229
+#: website/public/assets/dino-demo.js:231
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:240
+#: website/public/assets/dino-demo.js:248
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:241
+#: website/public/assets/dino-demo.js:249
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:287
+#: website/public/assets/dino-demo.js:295
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-game check "
 "when rounded to three decimals."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:290
+#: website/public/assets/dino-demo.js:298
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed rule and "
@@ -15415,18 +15415,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:80
+#: website/public/assets/guide-search.js:92
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr ""
 
-#: website/public/assets/guide-search.js:85
+#: website/public/assets/guide-search.js:97
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:91
+#: website/public/assets/guide-search.js:104
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
@@ -15452,63 +15452,63 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:81 website/public/assets/main.js:246
+#: website/public/assets/main.js:115 website/public/assets/main.js:290
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
 
-#: website/public/assets/main.js:83
+#: website/public/assets/main.js:117
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr ""
 
-#: website/public/assets/main.js:93
+#: website/public/assets/main.js:127
 msgctxt "runtime"
 msgid "Selected"
 msgstr ""
 
-#: website/public/assets/main.js:95
+#: website/public/assets/main.js:130
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:246
+#: website/public/assets/main.js:279
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:274
+#: website/public/assets/main.js:305
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
 
-#: website/public/assets/page.js:99
+#: website/public/assets/page.js:110
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:113
+#: website/public/assets/page.js:124
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:117 website/public/assets/page.js:121
+#: website/public/assets/page.js:128 website/public/assets/page.js:132
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:140 website/public/assets/page.js:145
+#: website/public/assets/page.js:151 website/public/assets/page.js:156
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
-#: website/public/assets/theme.js:46
+#: website/public/assets/theme.js:57
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr ""
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:58
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr ""

@@ -100,16 +100,18 @@ function initializeHomeNavigation() {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.target.matches(":target"));
       const selectedTop = selected?.target.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     entries.forEach((entry) => {
       if (entry === current)
@@ -117,18 +119,22 @@ function initializeHomeNavigation() {
       else entry.link.removeAttribute("aria-current");
     });
     currentLabel.textContent = current.link.textContent;
+    return current.link;
   };
   const summary = menu.querySelector("summary");
   const updateLayout = () => {
     const nextSidebarLayout =
       window.getComputedStyle(menu).position === "fixed";
+    const summaryBecomesHidden =
+      nextSidebarLayout && !sidebarLayout && document.activeElement === summary;
     if (nextSidebarLayout !== sidebarLayout) {
       sidebarLayout = nextSidebarLayout;
       if (!sidebarLayout && menu.contains(document.activeElement))
         summary?.focus({ preventScroll: true });
       menu.open = sidebarLayout;
     }
-    updatePosition();
+    const currentLink = updatePosition();
+    if (summaryBecomesHidden) currentLink.focus();
   };
   let scheduled = false;
   const schedulePosition = () => {
@@ -139,12 +145,18 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
+  const sameTabTarget = (link) => {
+    const target =
+      link.getAttribute("target") ||
+      document.querySelector("base[target]")?.target;
+    return (
+      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
+    );
+  };
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
-    (
-      event.currentTarget.getAttribute("target") ??
-      document.querySelector("base[target]")?.target
-    )?.toLowerCase() !== "_blank" &&
+    sameTabTarget(event.currentTarget) &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -168,7 +180,8 @@ function initializeHomeNavigation() {
     return true;
   };
   menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && dismiss()) summary?.focus();
+    if (!event.defaultPrevented && event.key === "Escape" && dismiss())
+      summary?.focus();
   });
   const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
@@ -179,7 +192,20 @@ function initializeHomeNavigation() {
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
+  document.addEventListener("toggle", schedulePosition, true);
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedulePosition);
+    entries.forEach(({ target }) =>
+      observer.observe(target, { box: "border-box" }),
+    );
+  }
   updateLayout();
+}
+
+function listenForMotionChanges(media, listener) {
+  if (typeof media.addEventListener === "function")
+    media.addEventListener("change", listener);
+  else media.addListener(listener);
 }
 
 function initializeShowcaseTabs() {
@@ -193,7 +219,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
-  let stoppedForInteraction = false;
+  let stoppedForInteraction = root.matches(":focus-within");
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
@@ -222,6 +248,7 @@ function initializeShowcaseTabs() {
   const play = () => {
     stop();
     if (still.matches || stoppedForInteraction || document.hidden) return;
+    if (typeof progress?.animate !== "function") return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -234,11 +261,13 @@ function initializeShowcaseTabs() {
   };
 
   tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => {
+    tab.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
         return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
@@ -269,7 +298,7 @@ function initializeShowcaseTabs() {
   root.addEventListener("pointerenter", pause);
   root.addEventListener("pointerleave", resume);
   root.addEventListener("focusin", stopForInteraction);
-  still.addEventListener("change", () => {
+  listenForMotionChanges(still, () => {
     if (still.matches) stop();
     else play();
   });
@@ -296,7 +325,7 @@ function initializeHeroArt() {
     video.play().catch(() => {});
   };
   syncPlayback();
-  reduced.addEventListener("change", syncPlayback);
+  listenForMotionChanges(reduced, syncPlayback);
   window.addEventListener("website-theme-change", syncPlayback);
   document.addEventListener("visibilitychange", syncPlayback);
 }

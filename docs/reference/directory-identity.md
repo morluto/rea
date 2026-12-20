@@ -40,6 +40,28 @@ ownership, permission bits or the order the host lists entries in.
 The inventory result carries the same fact as `root_digest`, with
 `member_count`, and the root node's `sha256` is the root digest.
 
+## Check executable changes when digests match
+
+On a POSIX host, suppose `a/tool` and `b/tool` are the only files in two
+directories and have identical bytes. The first has mode `0644` and the
+second has mode `0755`. Both inspections report the same
+`subject.identity.sha256`.
+
+```sh
+rea inspect-artifact a --json
+rea inspect-artifact b --json
+rea compare-artifacts '{"left":{"kind":"path","path":"a"},"right":{"kind":"path","path":"b"}}' --json
+```
+
+The comparison reports `normalized_result.status: "changed"`. Find
+`tool` in `normalized_result.changes` and check `dimensions`. It contains
+only `"executable"`, even though the artifact and occurrence IDs match
+across the two sides.
+
+With modes `0644` and `0600`, the comparison reports `"unchanged"`.
+Check file modes separately if the release requires specific read or
+write permissions.
+
 ## Partial walks
 
 Hashing reads every member, so it is bounded by the existing inventory limits

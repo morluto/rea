@@ -4,6 +4,27 @@ Use `rea inspect-artifact /artifacts/audit.log --json` on a local text
 capture. In the `inventory_artifact` substep, look for the root occurrence
 with `logical_path: "."` and `format_metadata.kind: "auditd-log"`.
 
+## Reconcile repeated records across nodes
+
+Keep the node in the event identity when combining logs. Save these lines
+as `nodes.log` and run `rea inspect-artifact nodes.log --detail complete --json`.
+
+```text
+node=a type=PATH msg=audit(1748451600.321:7): item=0 name="/a"
+node=a type=PATH msg=audit(1748451600.321:7): item=1 name="/b"
+node=b type=PATH msg=audit(1748451600.321:7): item=0 name="/a"
+```
+
+The timestamp and serial match on all three lines. The two paths on node
+`a` belong to one event. Node `b` contributes a second event, and
+`duplicate_record_count` is zero.
+
+Change only `node=b` to `node=a` and inspect again. Line 3 now repeats
+line 1 exactly. The root reports one event and three records, with a
+`PATH` count of three in `event_type_counts`. The event's `record_types`
+counts two distinct `PATH` records, and its `duplicate_record_count` of
+one accounts for the difference.
+
 ## Check what survived a cut record
 
 Suppose the capture contains these two lines and ends immediately after
@@ -25,3 +46,23 @@ fails with `details.format: "auditd-log"` and
 `details.failure_kind: "truncated"`. Recover the original log segment
 before relying on the final event. Adding a delimiter cannot restore
 the missing fields.
+
+## Check the event count on large captures
+
+The `events` array samples up to 32 events. The reader retains up to
+4,096 distinct event identities for grouping. Beyond that window,
+consecutive records for the same new identity count as one event.
+
+For example, after 4,096 distinct events, three records for two new
+identities in the order A, A, B bring `event_count` to 4,098. In the
+order A, B, A the reader counts A twice and reports 4,099. Both captures
+have the same `record_count` of 4,099.
+
+Check `event_count_identity_omitted` first. If it is true, the reader
+ran out of space to track new identities beyond the grouping window.
+It sets neither bound flag, so `event_count_upper_bound: false` does
+not establish an exact count.
+
+When `event_count_upper_bound` is true, a split event may have inflated
+both `event_count` and `omitted_events`. Use the original records to
+confirm the number of distinct events in either case.

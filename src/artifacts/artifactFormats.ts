@@ -230,6 +230,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.zip.member_count,
+        options.integrity,
       ),
   );
 
@@ -714,7 +715,11 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new UefiArtifactReader(path, sourceOf(options)),
   }),
-  plist: described("plist", plain),
+  plist: described("plist", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "plist", sourceOf(options)),
+  }),
   evtx: described("evtx", plain),
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", {
@@ -723,6 +728,7 @@ const NON_ZIP_FORMATS = {
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
   "python-pyc": described("python-pyc", plain),
+  "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
@@ -940,7 +946,7 @@ const NON_ZIP_FORMATS = {
     role: "resource",
     retainClassifiedSource: true,
     readerLimitation:
-      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, impersonation metadata and audit policy are not interpreted. Source completeness and authenticity are unknown.",
+      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
     createReader: (path, options) =>
       new KubernetesAuditLogArtifactReader(
         path,

@@ -63,6 +63,12 @@ async function initializeAegisDemo() {
   };
 
   if (!(await updateTime(Number(clock.value)))) return refreshLabels;
+  const syncRestoredClock = () => {
+    const seconds = Number(clock.value);
+    if (displayedTime.seconds !== seconds) void updateTime(seconds);
+  };
+  window.addEventListener("pageshow", syncRestoredClock);
+  syncRestoredClock();
   controls.forEach((control) => {
     control.disabled = false;
   });
@@ -79,7 +85,8 @@ async function initializeAegisDemo() {
   const checkButton = document.querySelector("[data-aegis-check]");
   checkButton.disabled = false;
   checkButton.addEventListener("click", async () => {
-    checkButton.disabled = true;
+    if (checkButton.getAttribute("aria-disabled") === "true") return;
+    checkButton.setAttribute("aria-disabled", "true");
     checkLabel = () => t("Checking…");
     renderCheckLabel();
     try {
@@ -107,7 +114,7 @@ async function initializeAegisDemo() {
       checkLabel = () => t("Could not run the reference checks. Try again.");
     } finally {
       renderCheckLabel();
-      checkButton.disabled = false;
+      checkButton.removeAttribute("aria-disabled");
     }
   });
   return refreshLabels;

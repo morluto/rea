@@ -5,8 +5,10 @@ Event Log (`.evtx`) file and lists its records. It never contacts a live Event
 Log service, boots the source system, or executes event-provided content.
 
 `rea inspect-artifact ./capture.data` recognizes the complete `ElfFile` signature
-and recommends `inspect_evtx_archive`, regardless of the filename. Recognition
-names the format; the dedicated reader reports malformed or incomplete structure.
+and recommends `inspect_evtx_archive`, regardless of the filename. A file of 4 to
+7 bytes that ends inside the signature, starting `ElfF`, is also recognized.
+Recognition names the format; the dedicated reader reports malformed or
+incomplete structure.
 
 ## What this version reads
 
@@ -53,6 +55,19 @@ and the count that reached it; `source_coverage.xml_projection_limit` says
 whether the ceiling refused any listed record. Handling the ceiling is the
 record's own `Data` shape, not `max_records`, which pages records rather than
 bounding one record's nodes.
+
+## Match a record across pages and copies
+
+Use `event_id` to match the same record in overlapping pages of one
+snapshot. REA derives this identifier from the archive digest and record
+location. Copying the same bytes to another path preserves it. Adding a
+record changes the archive digest, so a record at the same location in the
+new snapshot can have a different `event_id` even if its own bytes match.
+
+For example, a one-record log and a two-record log can both begin with
+`event_record_id: "1"`. Keep the snapshot identity with that header number.
+For the provider's event type, look for `xml_event_id` and `provider_name`.
+Both can be `null` even when REA assigned an `event_id`.
 
 ## Page through the records
 
@@ -135,20 +150,26 @@ partial coverage; readable chunks are still inventoried. Both endpoint identifie
 and each record must carry a matching trailing size. Child identifiers include
 the source digest, so identical paths or positions do not conflate different logs.
 
-A wrapped log leaves stale bytes after its last record. Those bytes are not
-reported as a truncation, and they do not discard the events the chunk did
-contain.
+The chunk's last-record offset bounds the last record's start. The free-space
+offset marks the end of the used region. Stale bytes at or beyond that
+boundary can remain after a log wraps. REA skips those bytes.
 
-The chunk's last-record offset bounds the last record's start, and the
-free-space offset bounds its end. Bytes after the last record are not
-inventoried. Invalid or inconsistent offsets leave the live region unknown and
-make coverage partial. An incomplete final chunk is also reported and skipped.
+If the last declared record ends before the free-space offset, REA accepts
+zero padding in the gap. Nonzero bytes there trigger `invalid-chunk` and
+partial coverage even when the chunk checksum matches. REA keeps the records
+it read, leaves `last_event_record_id` and `last_timestamp_ms` null and
+does not count another record in the gap. Check the byte range in the
+diagnostic before treating the last listed event as the chunk's final event.
+
+Invalid or inconsistent offsets leave the live region unknown and make
+coverage partial. An incomplete final chunk is also reported and skipped.
 
 ## Structure and bounds
 
 A file without the `ElfFile` signature is reported as `not-an-evtx-file`. If
 the signature is present and the file ends before the 128-byte header, the
-diagnostic is `truncated-header`. A complete header with an invalid block size
+diagnostic is `truncated-header`. A file of 4 to 7 bytes that ends inside the
+signature gets the same diagnostic. A complete header with an invalid block size
 is reported as `invalid-header`. A chunk that does not start with `ElfChnk` is
 skipped with `invalid-chunk`, and its neighbours are still read.
 

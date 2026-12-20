@@ -97,6 +97,22 @@ facts for that selection. Read declarations for source metadata and load edges
 for the selected candidate; there is no derived package `renderer` alias.
 Previously retained Evidence keeps its original properties.
 
+### Diagnose a missing renderer entry
+
+REA chooses the field before resolving its path. Suppose the package declares
+`"renderer": "missing.js"` and `"browser": "browser.js"`, and only
+`browser.js` exists. Run `rea analyze-javascript-application ./app --detail complete --json`
+and inspect the `loads` edges in `normalized_result.graph.edges` whose
+`properties.resolution_context` is `package-entrypoint`. The renderer edge
+still reports `source_field: "renderer"`, `resolution_status: "not-found"`
+and `resolved_path: null`. A separate resolved `main` edge describes the
+main process only.
+
+An empty `"renderer": ""` changes the selection. In the same example the
+edge then reports `source_field: "browser"` and `resolved_path: "browser.js"`.
+Check the selected field before concluding that the package lacks a
+browser script.
+
 ## Select sources before analysis
 
 Explicit `source_paths` retain the acquisition owner's requested order, including
@@ -389,8 +405,8 @@ logic the bundle holds remains unknown, not absent.
 
 When inspecting a standalone bundle with `inspect-artifact`, the Hermes
 reader also needs the four-byte version after the magic. A file ending
-immediately after the magic fails with a `truncated` header at offset 0,
-with 8 bytes available and 12 required. Obtain the complete bundle before
+inside the magic or immediately after it fails with a `truncated` header at
+offset 0, with the bytes it holds available and 12 required. Obtain the complete bundle before
 retrying. Passing this header check does not validate the bytecode body
 or recover JavaScript source.
 

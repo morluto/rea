@@ -178,3 +178,287 @@ await test("the theme switch initializes when the script loads after DOMContentL
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
   assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
 });
+
+await test("dark-theme homepage content stays readable when printed", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en" data-theme="dark"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page"><section class="home-intro"><div class="home-art"></div>' +
+    '<h1>REA</h1><p class="lede">Read the guide.</p>' +
+    '<div class="community-links"><a href="/community">Community</a></div></section>' +
+    '<div class="home-announcement"><a href="/news">News</a></div>' +
+    '<div class="home-setup">Install</div>' +
+    '<div class="showcase-tablist"><button aria-selected="true">Game</button></div>' +
+    "</main></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const styles = await page.evaluate(() => {
+    const read = (selector, ...properties) => {
+      const style = getComputedStyle(document.querySelector(selector));
+      return properties.map((property) => style[property]);
+    };
+    const color = (selector) =>
+      read(selector, "color", "backgroundColor", "borderColor", "textShadow");
+    return {
+      art: read(".home-art", "display")[0],
+      lede: read(".home-intro .lede", "color", "textShadow"),
+      community: color(".home-intro .community-links a"),
+      announcement: color(".home-announcement a"),
+      setup: read(".home-setup", "backgroundColor")[0],
+      tabs: read(".showcase-tablist", "backgroundColor")[0],
+      selected: read(
+        ".showcase-tablist button[aria-selected]",
+        "backgroundColor",
+        "color",
+      ),
+    };
+  });
+  const black = [
+    "rgb(0, 0, 0)",
+    "rgba(0, 0, 0, 0)",
+    "rgb(204, 204, 204)",
+    "none",
+  ];
+  assert.deepEqual(styles, {
+    art: "none",
+    lede: ["rgb(0, 0, 0)", "none"],
+    community: black,
+    announcement: black,
+    setup: "rgb(247, 249, 251)",
+    tabs: "rgb(247, 249, 251)",
+    selected: ["rgb(224, 239, 248)", "rgb(0, 0, 0)"],
+  });
+});
+
+await test("a cached page picks up theme changes missed while frozen", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const restore = (choice) =>
+    page.evaluate((value) => {
+      if (value === null) localStorage.removeItem("rea-theme");
+      else localStorage.setItem("rea-theme", value);
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+      return [
+        document.documentElement.dataset.theme,
+        document.querySelector('meta[name="theme-color"]').content,
+        document
+          .querySelector("[data-theme-toggle]")
+          .getAttribute("aria-label"),
+      ];
+    }, choice);
+  assert.deepEqual(await restore("light"), [
+    "light",
+    "#ffffff",
+    "Switch to dark mode",
+  ]);
+  assert.deepEqual(await restore(null), [
+    "dark",
+    "#0b0e11",
+    "Switch to light mode",
+  ]);
+});
+
+await test("restoring the same stored choice keeps a page-only theme", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("Storage full");
+    };
+  });
+  await page.locator("[data-theme-toggle]").click();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    ),
+  );
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+});
+
+await test("the home page navigation is omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page"><details class="home-page-nav" data-home-nav open>' +
+    '<summary>On this page</summary><nav><a href="#setup">Set up REA</a></nav>' +
+    '</details><section class="section" id="setup"><h2>Set up REA</h2>' +
+    "<p>Install REA.</p></section></main></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const navigation = page.locator(".home-page-nav");
+  const display = () =>
+    navigation.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.equal(
+    await page
+      .locator("#setup")
+      .evaluate((element) => getComputedStyle(element).display),
+    "block",
+    "page content remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.notEqual(
+    await display(),
+    "none",
+    "on-screen navigation stays available",
+  );
+});
+
+await test("the contributor search is omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="contributors-toolbar"><h2 id="contributors-title">Contributors</h2>' +
+    '<div class="contributors-search"><label for="contributor-search">Find a contributor</label>' +
+    '<input id="contributor-search" type="search" placeholder="GitHub username" /></div></div>' +
+    '<ul class="contributors-grid"><li><a class="contributor-card" href="/person">@person</a></li></ul>' +
+    "</body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const search = page.locator(".contributors-search");
+  const display = () =>
+    search.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.equal(
+    await page
+      .locator(".contributors-grid")
+      .evaluate((element) => getComputedStyle(element).display),
+    "grid",
+    "the contributor directory remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(
+    await display(),
+    "grid",
+    "on-screen contributor search stays available",
+  );
+});
+
+await test("the dinosaur demo controls are omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<figure class="dino-demo" data-dino-demo><div class="dino-stage">' +
+    '<canvas width="600" height="180"></canvas></div>' +
+    '<div class="dino-controls"><div class="dino-buttons">' +
+    '<button class="button" type="button">Play</button>' +
+    '<button type="button">Jump</button>' +
+    '<button type="button">Restart</button></div>' +
+    '<label class="dino-speed-label">Speed <output>6.0</output>' +
+    '<input type="range" /></label>' +
+    '<label class="dino-auto-label"><input type="checkbox" /> Use the rule</label>' +
+    '</div><p class="dino-status" role="status">Original rule: 6 → 13.</p>' +
+    "</figure></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const controls = page.locator(".dino-controls");
+  const display = () =>
+    controls.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.notEqual(
+    await page
+      .locator(".dino-stage")
+      .evaluate((element) => getComputedStyle(element).display),
+    "none",
+    "the dinosaur scene remains printable",
+  );
+  assert.notEqual(
+    await page
+      .locator(".dino-status")
+      .evaluate((element) => getComputedStyle(element).display),
+    "none",
+    "the speed rule text remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(
+    await display(),
+    "grid",
+    "on-screen demo controls stay available",
+  );
+});

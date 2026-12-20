@@ -1,8 +1,10 @@
 # U-Boot legacy uImage containers
 
 `inspect-artifact` and `extract-artifact` recognize the big-endian
-`0x27051956` legacy uImage signature regardless of filename. They read local
-stored bytes without booting, executing, decompressing or modifying the image.
+`0x27051956` legacy uImage signature regardless of filename. A file that ends
+just before the last signature byte is recognized and reported as a truncated
+header. They read local stored bytes without booting, executing, decompressing
+or modifying the image.
 FIT is a different format; its analysis is outside this reader.
 
 The same domain header/table facts and artifact reader serve CLI and MCP.
@@ -33,6 +35,43 @@ The fixed 32-byte name field is retained as `name_bytes_hex`. `name` contains
 the UTF-8 bytes before the first NUL, or null when those bytes cannot be decoded
 exactly. For example, a producer can truncate a multibyte character at the
 32-byte boundary; replacement characters do not establish a source name.
+
+## Extract one component by its file range
+
+Use `source_location` to match a component to a known range in the
+original image. For example, two components of three and two bytes
+require a 12-byte size table including the zero terminator. After the
+64-byte header, `image-0.bin` starts at offset 76. Offset 79 holds
+padding, so `image-1.bin` starts at 80. The complete `payload.bin`
+covers all 18 bytes from offset 64, including the table and padding.
+
+```sh
+rea inspect-artifact ./multi.img --detail complete --json
+```
+
+In the `inventory_artifact` substep, find the occurrence whose
+`source_location.offset` is 80 and whose `source_location.length` is 2.
+Set `component_id` to its `occurrence_id` and choose a fresh directory.
+
+```sh
+rea extract-artifact ./multi.img --occurrence-id "$component_id" --output-root "$PWD/selected" --json
+```
+
+This writes only `selected/image-1.bin`. Extracting all three entries
+would write 23 bytes because the components overlap the stored payload.
+
+## Locate bytes after the last component
+
+Use the end of `payload.bin` to distinguish bytes inside the declared
+payload from bytes appended to the image. For example, a multi-image
+with one three-byte component uses eight bytes for the size and terminator.
+The component occupies offsets 72 through 74. Suppose two more bytes follow.
+
+- With `payload_size` 13, offsets 75 and 76 belong to `payload.bin` alone.
+  Coverage can be `complete` even though extracting `image-0.bin` omits them.
+- With `payload_size` 11, the same offsets fall outside the payload. Coverage
+  is `unknown` and the limitation identifies two bytes starting at offset 75.
+  Extracting `payload.bin` also omits them.
 
 ## Inspecting a payload after a CRC mismatch
 

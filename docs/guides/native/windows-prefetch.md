@@ -8,9 +8,30 @@ live endpoint.
 rea inspect-artifact ./GOOGLE.EXE-1A2B3C4D.pf --json
 ```
 
-For MCP, open the file with `open_binary`, then call `inspect_artifact`. The
-summary keeps the complete Evidence; use `parent_evidence_id` with
-`inspect_analysis_view` to read the recorded header fields.
+For MCP, open the file with `open_binary`, then call `inspect_artifact`.
+
+## Delivery budget
+
+`inspect_artifact` is an agent-budget operation. With `detail` omitted, the
+CLI returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results include `delivery` information and a summary when the summary
+fits. The summary keeps the Prefetch header fields in `root_format_metadata`;
+check `delivery.retained` to see whether the complete Evidence was saved. When
+`delivery.next` is present, follow it to page the saved result with
+`rea inspect-analysis-view`. To save the complete result in a bundle, pass
+`--detail summary --evidence_output PATH`. `--detail complete` returns every
+recorded field inline.
+
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+returns the summary above the budget; other sessions receive complete Evidence
+within the transport limit. If the summary is withheld, the
+`resource_constraint` error carries the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
+complete Evidence and returns its summary; `detail: "complete"` requests
+inline Evidence. Use `parent_evidence_id` with `inspect_analysis_view` kind
+`inventory` for occurrences and artifacts, or kind `evidence-json` for the
+complete record.
 
 ## Recognition
 
@@ -34,11 +55,38 @@ For the v17 and v23 generations this reader reports:
 - the recorded executable name and the four-byte name-hash, as lowercase
   hexadecimal;
 - the recorded run count, which sits at the generation's own offset (0x90 for
-  v17, 0x98 for v23), and whether a last-run timestamp is present, which
-  requires the eight FILETIME bytes at the generation's own offset (0x78 for
-  v17, 0x80 for v23);
+  v17, 0x98 for v23), and whether the capture contains all eight bytes of
+  the last-run FILETIME slot (0x78 for v17, 0x80 for v23);
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
+
+### Check the declared size before interpreting a run count
+
+Compare `declared_file_bytes` with `file_bytes` in the root occurrence's
+`format_metadata`. Inventory coverage can be `complete` for
+`container-entries` even when those sizes disagree. The reader uses the
+captured bytes to read the count.
+
+For example, a 156-byte v23 capture with `0c 00 00 00` at offset `0x98`
+reports `run_count: 12` in both of these cases.
+
+- With `declared_file_bytes: 128`, the count lies entirely beyond the
+  declared end. Verify the source before attributing those bytes to the
+  Prefetch record.
+- With `declared_file_bytes: 512`, the count lies inside the declared
+  file, but 356 declared bytes are missing from the capture.
+
+### Distinguish a missing field from a recorded zero
+
+Read `run_time_slots` and `run_count` separately in the root occurrence's
+`format_metadata`. For example, consider a v23 file declaring 156 bytes
+with zeros in both fields. At 135 captured bytes, both results are `null`.
+At 136 bytes, `run_time_slots` becomes `1` even though the FILETIME bytes
+are all zero. At 156 bytes, `run_count` becomes `0`.
+
+Use the slot count to check whether the timestamp field survived capture.
+It cannot establish a valid last-run time. If the run count is `null`,
+obtain the missing bytes before reporting a total.
 
 ## What stays unknown
 
