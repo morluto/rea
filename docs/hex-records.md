@@ -102,6 +102,24 @@ Root `format_metadata` (`hex-records`) records:
 record establishes an address width. Start addresses are declared facts, not
 proven entry points.
 
+### Counting records across a 32-bit wrap
+
+Use the root `data_record_count` to count source data records. A single
+I32HEX record can contribute to two regions. Save these lines as `wrap.hex`
+and run `rea inspect-artifact wrap.hex --detail complete --json`.
+
+```text
+:02000004FFFFFC
+:04FFFE0041424344F5
+:00000001FF
+```
+
+Line 2 writes `41 42` at `0xfffffffe` and wraps to write `43 44` at zero.
+Both regions report `record_count: 1` and point to line 2. Summing their
+counts would double-count the only data record. The root reports
+`data_record_count: 1`, `data_bytes: 4` and `region_count: 2`.
+Concatenating the extracted files in address order would put `43 44` first.
+
 ## Facts, limitations and failures
 
 | Situation                                                                                   | Outcome                                                                                    |
