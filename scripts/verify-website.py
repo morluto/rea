@@ -314,16 +314,23 @@ class HtmlReferences(PageMetadata):
         for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
-                self.references.append((reference, attribute == selected_fragment_href))
+                asset = (attribute == "src" and tag in {"img", "video", "audio", "track", "source", "script"}
+                         or attribute == "src" and tag == "input" and input_type == "image"
+                         or attribute in {"poster", "background"}
+                         or namespace == "svg" and tag in {"image", "feimage"} and attribute in {"href", "xlink:href"}
+                         or attribute == "href" and tag == "link"
+                         and not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(
+                             link_relations(attributes)))
+                self.references.append((reference, attribute == selected_fragment_href, not asset))
         candidate_attribute = srcset_attribute(tag, attributes)
         if candidate_attribute is not None and candidate_attribute in attributes:
             found_candidate = False
             for reference, _, _ in srcset_candidates(attributes[candidate_attribute]):
                 found_candidate = True
-                self.references.append((reference, False))
+                self.references.append((reference, False, False))
             if not found_candidate:
                 self.empty_asset_attributes.append((tag, candidate_attribute))
-        self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
+        self.references.extend((reference, False, True) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
             self.presentation_targets.extend(svg_presentation_targets(attributes))
         if style := attributes.get("style"):
@@ -876,8 +883,9 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
             elif identifier in page.textless_ids:
                 errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        for reference, checks_svg_fragment in page.references + [(url, False) for url in text_urls]:
-            check_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
+        for reference, checks_svg_fragment, document_links in page.references + [(url, False, True) for url in text_urls]:
+            check_reference(path, label, reference, checks_svg_fragment, document_links=document_links,
+                            obsolete_hint="; use rea.tools")
         for reference, checks_fragment in page.presentation_targets:
             check_reference(path, label, reference, checks_fragment, document_links=False)
         check_local_references(path, label, page.style_references)
