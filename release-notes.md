@@ -3208,6 +3208,7 @@
 * **il2cpp:** distinguish truncated version 108 headers from unsupported layouts ([#21486](https://github.com/morluto/rea/issues/21486)) ([aa62eed](https://github.com/morluto/rea/commit/aa62eedaf84cd8b524ac3527b7efb5bae8f21319))
 * **il2cpp:** explain unmatched method indices in retained queries ([#22514](https://github.com/morluto/rea/issues/22514)) ([595b045](https://github.com/morluto/rea/commit/595b0458df0c7f61d861cc936774703161a37698))
 * **image4:** distinguish missing IM4P types from short type strings ([#22522](https://github.com/morluto/rea/issues/22522)) ([54d942d](https://github.com/morluto/rea/commit/54d942dc4c552cefdaf7327f8f58b9e0379fe719))
+* **image4:** state that a cut magic is recognized as truncated ([#22871](https://github.com/morluto/rea/issues/22871)) ([eafd5be](https://github.com/morluto/rea/commit/eafd5bef4ec4cd8a91f815391305c23d6287e697))
 * **ines:** compare equal PRG payloads across NES 2.0 size encodings ([#22451](https://github.com/morluto/rea/issues/22451)) ([ee9d016](https://github.com/morluto/rea/commit/ee9d016a813f83d9091b02ccfc5eebbc061dea76))
 * **ines:** diagnose reserved byte 13 by NES 2.0 console selection ([#22623](https://github.com/morluto/rea/issues/22623)) ([5812248](https://github.com/morluto/rea/commit/5812248b5c5fca86429a78f148ecedce3ff54383))
 * **ines:** distinguish CHR memory declarations from stored ROM ([#22714](https://github.com/morluto/rea/issues/22714)) ([23dd439](https://github.com/morluto/rea/commit/23dd439ad071bbafe6579a9a8f911e2260f1ce96))
