@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Avoid choosing a simulated slug source by request field order when several fields yield the same slug. [#22785](https://github.com/morluto/rea/pull/22785). Thanks @Plastic-time.
+- Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
+
+- Prevent Knip from caching unresolved CLI and worker imports in an unbuilt checkout. [#22673](https://github.com/morluto/rea/pull/22673). Thanks @Plastic-time.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
@@ -27,6 +29,8 @@
 - Keep simulated list pages that use `maxSize`, `maxResults` or `max_results` when later items add optional fields. [#22491](https://github.com/morluto/rea/pull/22491). Thanks @Plastic-time.
 
 - Require the recorded values for a simulated document write when its reply echoes only the request body. [#22650](https://github.com/morluto/rea/pull/22650). Thanks @Plastic-time.
+
+- Avoid choosing a simulated slug source by request field order when several fields yield the same slug. [#22785](https://github.com/morluto/rea/pull/22785). Thanks @Plastic-time.
 
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
@@ -57,6 +61,8 @@
 - Report Python analysis-efficiency tests that unittest would silently skip because of their filenames. [#22348](https://github.com/morluto/rea/pull/22348). Thanks @Plastic-time.
 
 - Run the real-browser and browser source-map checks when browser script export changes.
+
+- Run the packet-capture verifier when its MCP tool bindings change.
 
 - Run the signal-recording verifier when its MCP tool bindings change.
 

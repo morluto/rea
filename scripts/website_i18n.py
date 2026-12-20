@@ -580,6 +580,11 @@ def document_prose_units(document, path):
     source = document.source
     units = []
     shared_bounds = document.shared_regions.values()
+    submitted_lists = {
+        node.attrs["list"] for node in document.nodes
+        if node.namespace == "html" and node.tag == "input" and not node.in_template
+        and node.attrs.get("name") and node.attrs.get("list")
+    }
 
     def context(start):
         if any(begin < start < end for begin, end in shared_bounds):
@@ -615,10 +620,12 @@ def document_prose_units(document, path):
             return
         if node.namespace == "html" and node.tag == "option" and "value" not in node.attrs:
             owner = node.parent
-            while owner and owner.tag not in {"select", "datalist"}:
+            while owner:
+                if owner.tag == "datalist" and owner.attrs.get("id") in submitted_lists:
+                    return
+                if owner.tag == "select" and owner.attrs.get("name"):
+                    return
                 owner = owner.parent
-            if owner and owner.tag == "select" and owner.attrs.get("name"):
-                return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
@@ -1329,7 +1336,7 @@ def required_messages(root, path, template, *, runtime_labels=None):
     return inspect_page_translation(root, path, template, runtime_labels=runtime_labels).required
 
 
-def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None):
+def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None, figure_documents=None):
     """Collect required keys and ordered runtime labels from the same page document."""
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
@@ -1364,6 +1371,27 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
                 target = (path.parent / unquote(reference.path)).resolve()
                 if target.parent == figure_root:
                     figures.add("figure:" + target.name)
+    if figure_documents is None:
+        figure_documents = {}
+    pending = list(figures)
+    while pending:
+        figure = figure_root / pending.pop().removeprefix("figure:")
+        if figure.suffix.lower() != ".svg" or not figure.is_file():
+            continue
+        if figure not in figure_documents:
+            figure_documents[figure] = FigureDocument(figure.read_text(encoding="utf-8"))
+        for node in figure_documents[figure].nodes:
+            if node.tag != "use" or has_xml_base(node):
+                continue
+            value = node.attrs.get("href", node.attrs.get("xlink:href", ""))
+            reference = local_reference(value)
+            if reference is None:
+                continue
+            target = (figure_root / unquote(reference.path)).resolve()
+            context = "figure:" + target.name
+            if target.parent == figure_root and context not in figures:
+                figures.add(context)
+                pending.append(context)
     if figures:
         required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
     return PageTranslation(source, prose, required, runtime_labels)
@@ -1492,6 +1520,14 @@ FIGURE_HREF_ELEMENTS = frozenset(name.lower() for name in SVG_FILE_ELEMENTS) | {
 }
 
 
+def has_xml_base(node):
+    while node is not None:
+        if "xml:base" in node.attrs:
+            return True
+        node = node.parent
+    return False
+
+
 def figure_resource_edits(document, path, site, code, figures, *, resolve_target=None):
     output = site / localized_figure_path(path.relative_to(site), code)
     if resolve_target is None:
@@ -1510,10 +1546,7 @@ def figure_resource_edits(document, path, site, code, figures, *, resolve_target
         paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
         if not has_href and not style and not paints:
             continue
-        ancestor = node
-        while ancestor and "xml:base" not in ancestor.attrs:
-            ancestor = ancestor.parent
-        if ancestor:
+        if has_xml_base(node):
             continue
         if style:
             updated = rewrite_declaration_urls(style, lambda value: relative_reference(
@@ -1569,7 +1602,11 @@ def build_translations(root, destination, finalize=None):
             if (site / route).exists() or (site / route).is_symlink():
                 raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
     units = list(runtime_units(root))
-    authored = {path: inspect_page_translation(root, path, template, units=units) for path in pages}
+    figure_documents = {}
+    authored = {
+        path: inspect_page_translation(root, path, template, units=units, figure_documents=figure_documents)
+        for path in pages
+    }
     page_languages = {
         path.relative_to(site).as_posix(): {"en"} | {
             code for code, messages in catalogs.items() if page.required <= messages.keys()
@@ -1594,8 +1631,10 @@ def build_translations(root, destination, finalize=None):
         figure_routes = {path.relative_to(site).as_posix() for path in figure_paths}
         resolve_target = reference_target(site)
         for path in figure_paths:
-            source = path.read_text(encoding="utf-8")
-            document = FigureDocument(source)
+            document = figure_documents.pop(path.resolve(), None)
+            if document is None:
+                document = FigureDocument(path.read_text(encoding="utf-8"))
+            source = document.source
             resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes, resolve_target=resolve_target))
             if resources:
                 source = apply_edits(source, resources)
