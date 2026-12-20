@@ -546,6 +546,49 @@ it("projects sibling fields over the same open slice without losing empty rows",
   });
 });
 
+it("expires whole-row and field selections at shared boundaries and skips gaps", async () => {
+  const rows = Array.from({ length: 8 }, (_, id) => ({
+    id,
+    name: String(id),
+    extra: true,
+  }));
+  const selectors = [
+    "rows[0,3].id",
+    "rows[1,2]",
+    "rows[2,4].name",
+    "rows[3].id",
+    "rows[5,5]",
+    "rows[-2,].id",
+  ];
+  for (const order of [selectors, selectors.toReversed()]) {
+    const output = await runFilteredCli({ rows }, "json", order.join(","));
+    expect(JSON.parse(output)).toEqual({
+      rows: [
+        { id: 0 },
+        rows[1],
+        { id: 2, name: "2" },
+        { id: 3, name: "3" },
+        { id: 6 },
+        { id: 7 },
+      ],
+    });
+  }
+});
+
+it("reports conflicting nested properties in selector order even when their slices start later", async () => {
+  const rows = [{}, Object.assign([1], { label: "one" })];
+  const { output } = captureResultOutput([
+    "--json",
+    "--filter-output",
+    "rows[1,2].label,rows[0,2].length,rows[1,2][0]",
+  ]);
+  await output?.write({ rows }, { command: "rows", duration: "0ms" });
+  expect(output?.error).toMatchObject({
+    code: "invalid_request",
+    message: expect.stringContaining('non-index property "label"'),
+  });
+});
+
 it("projects consecutive slices through nested root arrays and merges cell fields", async () => {
   const value = freezeRecursively([
     [
