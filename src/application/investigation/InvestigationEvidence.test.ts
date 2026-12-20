@@ -160,6 +160,36 @@ it("reuses a complete shared source graph without weakening missing-source check
   expect(check([source.evidence_id, missing])).toBe(false);
 });
 
+it("checks a shared broken source path once without rejecting its healthy siblings", () => {
+  const missing = `ev_${"0".repeat(64)}`;
+  const healthy = observation("/healthy");
+  const shared = observation("/shared", [missing]);
+  const branch = observation("/branch", [shared.evidence_id]);
+  const other = observation("/other", [
+    shared.evidence_id,
+    healthy.evidence_id,
+  ]);
+  const records = new Map(
+    [healthy, shared, branch, other].map((record) => [
+      record.evidence_id,
+      record,
+    ]),
+  );
+  const reads: string[] = [];
+  const check = createInvestigationEvidenceClosureChecker({
+    evidenceForAnalysis(id) {
+      reads.push(id);
+      return records.get(id);
+    },
+  });
+  expect(check([branch.evidence_id, healthy.evidence_id])).toBe(false);
+  expect(check([other.evidence_id])).toBe(false);
+  expect(check([healthy.evidence_id])).toBe(true);
+  expect(check([healthy.evidence_id, shared.evidence_id])).toBe(false);
+  expect(reads.filter((id) => id === shared.evidence_id)).toHaveLength(1);
+  expect(reads.filter((id) => id === missing)).toHaveLength(1);
+});
+
 it("collects other reachable sources after a missing ancestor", () => {
   const missing = `ev_${"0".repeat(64)}`;
   const first = observation("/reachable");
