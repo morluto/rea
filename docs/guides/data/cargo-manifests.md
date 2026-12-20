@@ -89,6 +89,31 @@ partial. For example, if `[dependencies]` declares `helper = "1"` and
 still describes the registry declaration. Read the override in the supplied
 `Cargo.toml` before drawing conclusions about the dependency's source.
 
+## Check a dependency diagnostic against the inventory
+
+An `invalid-dependency-declaration` diagnostic can refer to a retained
+row or a skipped one. Match its `source_pointer` against the dependency
+rows and read the message before interpreting defaults.
+
+For example, inspect this manifest with `inspect_cargo_manifest`.
+
+```toml
+[package]
+name = "demo"
+
+[dependencies]
+serde = { version = "1", optional = "yes", features = 7 }
+```
+
+REA retains the row because it can identify the source. The row reports
+`optional: false` and `features: []`, the same values as if both fields
+were omitted. The diagnostic at `/dependencies/serde` identifies the two
+invalid fields and `source_coverage.status` is `partial`.
+
+Replacing the declaration with `serde = { optional = true }` gives the
+same diagnostic code at the same pointer, but there is no dependency
+row. The message identifies the missing source.
+
 ## Compare declarations across revisions
 
 First match the manifests by project and path. Two unrelated packages can
