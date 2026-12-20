@@ -99,7 +99,7 @@
 
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
 
-- Report an Ogg Opus file whose OpusTags packet ends inside its vendor or comment list as truncated, instead of listing the bytes after it as complete audio. Thanks @Plastic-time.
+- Report an Ogg Opus file whose OpusTags packet ends inside its vendor or comment list as truncated, instead of listing the bytes after it as complete audio. [#22565](https://github.com/morluto/rea/pull/22565). Thanks @Plastic-time.
 
 - Report a macOS package CPIO payload cut inside its odc magic as truncated.
 
