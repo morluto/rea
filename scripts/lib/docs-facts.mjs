@@ -1,10 +1,6 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import MarkdownIt from "markdown-it";
-
-const skillMarkdown = new MarkdownIt("commonmark");
-
 const leavesRelativeRoot = (path) =>
   path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
 
@@ -57,7 +53,7 @@ const requireText = (issues, path, content, expected) => {
   if (!content.includes(expected)) issues.push(`${path}: missing ${expected}`);
 };
 
-function* skillLinkTargets(content) {
+function* skillLinkTargets(skillMarkdown, content) {
   for (const block of skillMarkdown.parse(content, {})) {
     for (const token of block.children ?? []) {
       if (token.type === "link_open") yield token.attrGet("href");
@@ -76,13 +72,15 @@ const skillReferencePath = (destination) => {
 };
 
 export const skillReferenceIssues = async (skillRoot) => {
+  const { default: MarkdownIt } = await import("markdown-it");
+  const skillMarkdown = new MarkdownIt("commonmark");
   const issues = [];
   const paths = (await readdir(skillRoot, { recursive: true }))
     .filter((path) => path.endsWith(".md"))
     .sort();
   for (const path of paths) {
     const content = await readFile(join(skillRoot, path), "utf8");
-    for (const destination of skillLinkTargets(content)) {
+    for (const destination of skillLinkTargets(skillMarkdown, content)) {
       if (
         destination === "" ||
         /^[?#]/u.test(destination) ||
