@@ -63,11 +63,16 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
     def test_image_maps_report_ambiguous_names_but_allow_matching_id_and_name(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
-            (site / "index.html").write_text(
+            page = site / "index.html"
+            allowed = (
                 '<img usemap="#chart"><map id="chart" name="chart"></map>'
                 '<template><map name="chart"></map></template><map name="Chart"></map>'
-                '<map name="chart"></map><img usemap="#missing">'
             )
+            page.write_text(allowed)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "image map" in e], [])
+
+            page.write_text(allowed + '<map name="chart"></map><img usemap="#missing">')
             errors = VERIFY.check_site(site)[3]
             self.assertCountEqual([e for e in errors if "image map" in e], [
                 "index.html: duplicate image map: #chart",
