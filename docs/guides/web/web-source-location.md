@@ -42,6 +42,20 @@ and the pinned codec do. Absolute virtual or file contexts can be selected as we
 does not prove deployment authenticity or execution. Use
 [import tracing](website-module-trace.md) to inspect outgoing native module edges.
 
+To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
+locally, find the matching script's map in
+`normalized_result.observations.source_maps.items`. Pass its
+`effective_url` as the fourth positional argument to
+`trace-web-source-location`. After a redirect, `declared_url` can give
+a different source identity even with the same map bytes.
+
+For example, suppose `/src/app.js.map` redirects to
+`/maps/v1/app.js.map?revision=2` on the same origin. With no `sourceRoot`,
+`../src/original.js` resolves to `/maps/src/original.js`. Passing the
+original request URL instead gives `/src/original.js`. Both traces can
+succeed, so compare `matches[].resolved_url` with the browser result's
+`original_sources[].source`.
+
 ## Meaning of the evidence
 
 REA checks the requested position against the retained script before looking
