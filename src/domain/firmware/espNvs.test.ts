@@ -574,6 +574,84 @@ describe("parseEspNvsPartition", () => {
     ]);
   });
 
+  it("resolves namespace definitions by page sequence number and entry index rather than physical page order", async () => {
+    const wrappedNewer = initActivePage(2);
+    wrappedNewer.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(wrappedNewer, 0, "newer_ns", 1);
+    writeU32Slot({
+      page: wrappedNewer,
+      slotIdx: 1,
+      nsId: 1,
+      key: "on_newer",
+      val: 2,
+    });
+    const wrappedOlder = initActivePage(1);
+    wrappedOlder.writeUInt32LE(0xffff_fff8, 0);
+    writeNamespaceSlot(wrappedOlder, 0, "older_ns", 1);
+    writeU32Slot({
+      page: wrappedOlder,
+      slotIdx: 1,
+      nsId: 1,
+      key: "on_older",
+      val: 1,
+    });
+    const wrappedReport = await parse(
+      Buffer.concat([wrappedNewer, wrappedOlder]),
+    );
+    expect(wrappedReport.namespaces).toEqual([
+      { namespace_id: 1, name: "newer_ns", page_index: 0, entry_index: 0 },
+    ]);
+    expect(
+      wrappedReport.entries.map((entry) => [
+        entry.page_index,
+        entry.key,
+        entry.namespace,
+      ]),
+    ).toEqual([
+      [0, "on_newer", "newer_ns"],
+      [1, "on_older", "newer_ns"],
+    ]);
+
+    const sameSeqPage = initActivePage(5);
+    writeNamespaceSlot(sameSeqPage, 0, "first_ns", 1);
+    writeNamespaceSlot(sameSeqPage, 1, "second_ns", 1);
+    writeU32Slot({
+      page: sameSeqPage,
+      slotIdx: 2,
+      nsId: 1,
+      key: "item",
+      val: 3,
+    });
+    const sameSeqReport = await parse(sameSeqPage);
+    expect(sameSeqReport.namespaces).toEqual([
+      { namespace_id: 1, name: "second_ns", page_index: 0, entry_index: 1 },
+    ]);
+    expect(sameSeqReport.entries[0]?.namespace).toBe("second_ns");
+
+    const ascOlder = initActivePage(0);
+    ascOlder.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(ascOlder, 0, "zero_ns", 1);
+    const ascNewer = initActivePage(1);
+    writeNamespaceSlot(ascNewer, 0, "one_ns", 1);
+    writeU32Slot({
+      page: ascNewer,
+      slotIdx: 1,
+      nsId: 1,
+      key: "item",
+      val: 4,
+    });
+    const ascReport = await parse(Buffer.concat([ascOlder, ascNewer]));
+    expect(ascReport.namespaces).toEqual([
+      { namespace_id: 1, name: "one_ns", page_index: 1, entry_index: 0 },
+    ]);
+    expect(ascReport.entries[0]?.namespace).toBe("one_ns");
+
+    const zeroHigherPhys = await parse(Buffer.concat([ascNewer, ascOlder]));
+    expect(zeroHigherPhys.namespaces).toEqual([
+      { namespace_id: 1, name: "one_ns", page_index: 0, entry_index: 0 },
+    ]);
+  });
+
   it.each([
     ["sz", 0x21, Buffer.from([0xc3, 0x28, 0x00])],
     ["blob_v1", 0x41, Buffer.from([0x41, 0x00, 0x42])],
