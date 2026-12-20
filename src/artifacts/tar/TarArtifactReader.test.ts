@@ -403,23 +403,32 @@ describe.each([
   );
 
   it.each([
-    [
-      { name: "PaxHeader", type: "x", data: paxRecords({ path: "first" }) },
-      { name: "PaxHeader", type: "x", data: paxRecords({ path: "second" }) },
-    ],
-    [gnuLongNameMember("first"), gnuLongNameMember("second")],
-    [
-      { name: "././@LongLink", type: "K", data: "first\u0000" },
-      { name: "././@LongLink", type: "K", data: "second\u0000" },
-    ],
+    {
+      type: "x",
+      extension: (path: string): TarFixtureMember => ({
+        name: "PaxHeader",
+        type: "x",
+        data: paxRecords({ path }),
+      }),
+    },
+    { type: "L", extension: gnuLongNameMember },
+    {
+      type: "K",
+      extension: (path: string): TarFixtureMember => ({
+        name: "././@LongLink",
+        type: "K",
+        data: `${path}\u0000`,
+        dialect: "gnu",
+      }),
+    },
   ])(
-    "reports a per-file extension that repeats before its member (case %#)",
-    async (first, second) => {
+    "reports a per-file extension ($type) that repeats before its member",
+    async ({ extension }) => {
       const result = await read(
         build([
           { name: "prior", data: "ok" },
-          first,
-          second,
+          extension("first"),
+          extension("second"),
           { name: "member", data: "body" },
         ]),
       );
@@ -435,19 +444,34 @@ describe.each([
     },
   );
 
-  it("reads a pax path and a GNU long name that describe the same member", async () => {
+  it("reads a long link, a long name and a pax path that describe one member", async () => {
     const result = await read(
       build([
+        {
+          name: "././@LongLink",
+          type: "K",
+          data: "long-target\u0000",
+          dialect: "gnu",
+        },
+        gnuLongNameMember("gnu-name"),
         {
           name: "PaxHeader",
           type: "x",
           data: paxRecords({ path: "pax-name" }),
         },
-        gnuLongNameMember("gnu-name"),
-        { name: "member", data: "body" },
+        { name: "link", type: "2", linkname: "ignored" },
+        { name: "after", data: "ok" },
       ]),
     );
-    expect(result.entries.map((entry) => entry.path)).toEqual(["pax-name"]);
+    expect(
+      result.entries.map(({ path, linkTarget }) => ({
+        path,
+        target: linkTarget?.text ?? null,
+      })),
+    ).toEqual([
+      { path: "pax-name", target: "long-target" },
+      { path: "after", target: null },
+    ]);
     expect(result.coverage[0]?.status).toBe("complete");
     expect(result.metadata).toMatchObject({ end_state: "end-marker" });
   });
@@ -1246,32 +1270,47 @@ describe("tar header edge cases", () => {
     const fifo = (index: number) =>
       tarHeader({ name: `fifo${String(index)}`, type: "6" }, 0);
     const count = Math.floor(metadataBytes / (2 * 8_000)) + 2;
-    const archives = [
-      Array.from({ length: count }, (_, index) =>
-        Buffer.concat([local, fifo(index)]),
-      ),
-    ];
-    for (const [index, pieces] of archives.entries()) {
+    const limits = {
+      ...DEFAULT_TAR_READER_LIMITS,
+      metadata_bytes: metadataBytes,
+    };
+    const walk = async (name: string, pieces: Buffer[]) => {
       const reader = new TarArtifactReader(
-        await write(
-          `local-pax-binary-refund-${String(index)}.tar`,
-          Buffer.concat([...pieces, end]),
-        ),
+        await write(name, Buffer.concat([...pieces, end])),
         undefined,
         undefined,
-        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
+        limits,
       );
       const omissions: ArtifactTraversalOmission[] = [];
+      const coverage: ArtifactReaderTraversal[] = [];
       try {
         for await (const entry of reader.entries(undefined, {
           onOmission: (value) => omissions.push(value),
+          onCoverage: (value) => coverage.push(value),
         }))
           void entry;
+        return { omissions, coverage, metadata: reader.formatMetadata() };
       } finally {
         await reader.close();
       }
-      expect(omissions.length).toBeGreaterThan(0);
-    }
+    };
+    const kept = await walk(
+      "local-pax-binary-refund.tar",
+      Array.from({ length: count }, (_, index) =>
+        Buffer.concat([local, fifo(index)]),
+      ),
+    );
+    expect(kept.omissions).toHaveLength(count);
+    const repeated = await walk("local-pax-binary-repeated.tar", [
+      ...Array.from({ length: count }, () => local),
+      fifo(0),
+    ]);
+    expect(repeated.omissions).toEqual([]);
+    expect(repeated.coverage[0]?.status).toBe("unknown");
+    expect(repeated.metadata).toMatchObject({
+      end_state: "malformed",
+      end_offset: local.length,
+    });
   });
 
   it("stops as malformed at a pax size that is not a number, keeping earlier members", async () => {

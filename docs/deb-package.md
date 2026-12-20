@@ -83,7 +83,8 @@ EOF, or a tar header whose checksum fails reports `unsupported_target` with
 a `failure_kind` of `malformed` or `truncated`. Members and control facts
 already parsed stay on the refusal as partial diagnostics. A per-file pax
 header, GNU long name or long link with no following member also reports
-`malformed` and retains the preceding entries.
+`malformed` and retains the preceding entries, and so does a second one of the
+same type before the member they describe.
 
 For an early `truncated` failure, check `details.reason` to see whether the
 reader reached the first member. A file containing only `!<arch>` lacks

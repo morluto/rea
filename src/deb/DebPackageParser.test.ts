@@ -1086,7 +1086,7 @@ it("records one bounded issue for a field with many unreadable alternatives", as
 it("refuses a run of PAX headers with no entry before it costs work", async () => {
   const headers = Array.from({ length: 9 }, (_, index) => ({
     name: `./PaxHeaders/${String(index)}`,
-    type: "x",
+    type: "g",
     content: paxRecord(`key${String(index)}`, "value"),
   }));
   const error = await expectFailure(
@@ -1276,6 +1276,52 @@ it.each(["x", "L", "K"])(
     ]);
   },
 );
+
+it.each(["x", "L", "K"])(
+  "stops at a second %s header before its member",
+  async (type) => {
+    const extension = (name: string) => ({
+      name: "extension",
+      type,
+      content: type === "x" ? paxRecord("path", name) : `${name}\0`,
+    });
+    const bytes = tarArchive([
+      { name: "prior", content: "ok" },
+      extension("first"),
+      extension("second"),
+      { name: "member", content: "body" },
+    ]);
+    const error = await expectFailure(
+      () => parseDataTar(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.message).toContain(
+      "follows another of the same type before its member",
+    );
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
+it("reads a long link, a long name and a PAX path that describe one member", async () => {
+  const report = await parseDataTar(
+    tarArchive([
+      { name: "././@LongLink", type: "K", content: "long-target\0" },
+      { name: "././@LongLink", type: "L", content: "gnu-name\0" },
+      {
+        name: "./PaxHeaders/link",
+        type: "x",
+        content: paxRecord("path", "pax-name"),
+      },
+      { name: "link", type: "2", content: "" },
+    ]),
+  );
+  expect(
+    report.data_entries.map(({ path, link_target }) => [path, link_target]),
+  ).toEqual([["pax-name", "long-target"]]);
+});
 
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");
