@@ -146,7 +146,7 @@ export const registerCoreNativeCommands = (
     {
       description:
         "Inspect native load observations and supported snapshot verification",
-      sessionTarget: executable,
+      sessionTarget: nativeTarget("Local executable path", true),
       evidenceDelivery: true,
     },
     run,
