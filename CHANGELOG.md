@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Refresh the CLI update notice when the selected npm registry changes. Thanks @Plastic-time.
+- Refresh the CLI update notice when the selected npm registry changes. [#22870](https://github.com/morluto/rea/pull/22870). Thanks @Plastic-time.
 
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
 
