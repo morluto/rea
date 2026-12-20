@@ -9,6 +9,11 @@ import {
   createTestTempFile,
 } from "../../fixtures/temporaryDirectory.js";
 
+import { processTest } from "../../support/process/processFixture.js";
+import {
+  providerCatalog,
+  toolFamilyCatalog,
+} from "../../../scripts/lib/catalog-builders.mjs";
 import { BYTE_ENTROPY_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { SUPPORTED_CLIENT_DEFINITIONS } from "../../../src/application/SupportedClients.js";
 import { CLI_COMMAND_NAMES } from "../../../src/contracts/catalog/catalogIdentity.js";
@@ -46,6 +51,73 @@ import {
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
 describe("canonical product catalog", () => {
+  it("orders catalog identifiers by code unit across inventories", () => {
+    const names = ["alpha_1", "alpha0"];
+    const expected = ["alpha0", "alpha_1"];
+    const contracts = names.map((name) => ({ name }));
+    const entries = names.map((name) => ({
+      name,
+      source: { kind: "host" as const },
+      operations: [],
+      definition: {
+        run: () => {
+          throw new Error("Unexpected command execution");
+        },
+      },
+    }));
+    const toolContracts = {
+      TOOL_CONTRACTS: contracts,
+      TOOL_CONTRACT_GROUPS: {},
+    };
+    const tools = toolFamilyCatalog({
+      toolContracts,
+      toolFamilies: {
+        TOOL_FAMILY_DEFINITIONS: [
+          { id: "example", surface: "example", contracts },
+        ],
+      },
+      catalogIdentity: {
+        DEFAULT_CATALOG_IDENTITY: { counts: { mcp_tools: contracts.length } },
+      },
+    });
+    const providers = names.map((id) => ({
+      identity: { id, name: id, version: null },
+      operations: names,
+    }));
+    const catalog = providerCatalog({
+      toolContracts,
+      capabilityDeclarations: {
+        CAPABILITY_DECLARATIONS: { example: { providers } },
+      },
+    });
+    expect({
+      commands: createCliInventory(entries).primary,
+      tools: tools.families[0]?.tools,
+      providers: catalog.map(({ id }) => id),
+      capabilities: catalog[0]?.capabilities,
+    }).toEqual({
+      commands: expected,
+      tools: expected,
+      providers: expected,
+      capabilities: expected,
+    });
+  });
+
+  processTest(
+    "checks the generated product catalog with LC_ALL set to lt_LT.UTF-8",
+    async ({ processes }) => {
+      const result = await processes.run(
+        process.execPath,
+        ["scripts/generate-product-catalog.mjs", "--check"],
+        {
+          cwd: root,
+          env: { ...process.env, LC_ALL: "lt_LT.UTF-8", LANG: "lt_LT.UTF-8" },
+        },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+    },
+  );
+
   it("admits every documented browser scenario through the named contract", async () => {
     const guide = await readFile(
       join(root, "docs/guides/web/browser-scenario-contract.md"),
