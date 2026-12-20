@@ -74,6 +74,36 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertFalse((site / "a.md").exists())
             self.assertEqual((site / "z.md").read_text(), "Authored")
 
+    def test_markdown_collision_rollback_on_index_failure(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = "<html><head></head><body><main><h1>Demo</h1></main></body></html>"
+            page.write_text(source)
+            index = site / "guide-search.json"
+            replace = Path.replace
+            write = Path.write_bytes
+
+            def fail_index(path, target):
+                if target == index:
+                    raise OSError("index failure")
+                return replace(path, target)
+
+            def fail_write(path, data):
+                if path == index:
+                    raise OSError("index failure")
+                return write(path, data)
+
+            with patch.object(Path, "replace", fail_index), patch.object(Path, "write_bytes", fail_write):
+                with self.assertRaisesRegex(OSError, "index failure"):
+                    prepare_markdown(site)
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+            self.assertFalse(index.exists())
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
